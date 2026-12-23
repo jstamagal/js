@@ -19,6 +19,7 @@ from js import swarm
 
 room = swarm.Room(sys.argv[2])
 room.join("kivu")
+kivu = swarm.Agent(room.root / "kivu")
 seq = room.send("steer", "kivu", "hello", "say").seq
 room.send("steer", "kivu", "", swarm.STOP)
 cell = room.post_cell("steer", "a title", "a body")

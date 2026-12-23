@@ -43,6 +43,7 @@ lines come from its hooks), /tmp and js's var files are not posted at all.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import os
 import shutil
@@ -330,7 +331,6 @@ def _said(lines: list[str], where: str) -> str:
 # -- the shim ----------------------------------------------------------------------
 
 _SOURCE = Path(__file__).with_name("board_shim.c")
-_built: dict[str, Path | None] = {}
 _building = threading.Lock()
 
 
@@ -339,19 +339,16 @@ def shim() -> Path | None:
     the first time it is needed and kept by the source's hash. None when it
     cannot be built: no compiler, or a failed build."""
     with _building:
-        return _shim()
+        return _built()
 
 
-def _shim() -> Path | None:
-    source = _SOURCE.read_bytes()
-    key = hashlib.sha256(source).hexdigest()[:16]
-    if key in _built:
-        return _built[key]
+@functools.cache
+def _built() -> Path | None:
+    key = hashlib.sha256(_SOURCE.read_bytes()).hexdigest()[:16]
     target = paths.var_lib_dir() / "board" / f"libjsboard-{key}.so"
     if not target.is_file():
         compiler = next((found for name in ("cc", "gcc", "clang") if (found := shutil.which(name))), None)
         if compiler is None:
-            _built[key] = None
             return None
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_name(f".{target.name}.{os.getpid()}")
@@ -361,7 +358,5 @@ def _shim() -> Path | None:
             os.replace(partial, target)
         except (OSError, subprocess.SubprocessError):
             partial.unlink(missing_ok=True)
-            _built[key] = None
             return None
-    _built[key] = target
     return target

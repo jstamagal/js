@@ -18,8 +18,7 @@ ROOT/<name>/subs       the kinds <name> subscribed to, one per line
 ROOT/<name>/asleep     present while <name> waits on its inbox
 ROOT/<name>/spawned    present when another agent's `recruit` started <name>
 ROOT/hold              seconds an asleep agent lets messages that are not addressed to it pile up before it wakes
-ROOT/<name>/ping       the stamp of the last rollcall
-ROOT/<name>/pong       <name>'s answer to it: the stamp, pid, asleep or working, when it last stepped
+ROOT/<name>/pid        the process <name> runs in; its mtime is when <name> last stepped
 ROOT/<name>/stderr     what <name> wrote to stderr while js.swarm_run ran it
 
 An agent on the bus never spends a model call waiting:
@@ -27,9 +26,9 @@ An agent on the bus never spends a model call waiting:
 - while a turn runs, its inbox is drained at every tool boundary and the messages
   ride in as a user message (``runtime.run_turn_async``'s ``steer``);
 - when the model stops calling tools, the agent sleeps on the inbox and wakes
-  into a new turn with whatever landed. The sleep is a harness-side poll every
-  ``POLL_S`` seconds; the model is not called. A burst that lands within
-  ``COALESCE_S`` of the first message is one wake. On a bus with a hold, a
+  into a new turn with whatever landed. The sleep is a harness-side look every
+  ``POLL_S`` seconds (`next_look`); the model is not called. A burst that lands
+  within ``COALESCE_S`` of the first message is one wake. On a bus with a hold, a
   message addressed to the agent by name still wakes it at once; broadcasts
   and subscribed kinds wait in the inbox for the hold and wake it once.
 
@@ -42,9 +41,11 @@ own inbox reads leave them, and `js.swarm_run` takes them. ``cancel`` ends the
 agent's current turn at once; ``restart`` runs an agent that has ended again
 from its spec, on its session, the body as its first message.
 
-A rollcall is a ping file in every member's directory. The agent's process
-answers it from a thread of its own; the model is not called and nothing lands
-in an inbox or the log. A member whose process is gone stays silent.
+Presence is a lock: an agent on the bus holds an flock on its directory
+(`Room.take_seat`) from before it runs until its run ends, and the kernel lets
+go of it when its process dies. A member is a name whose directory is locked,
+so a name that was only written to, an agent that ended and one that was
+killed are not members, whatever files they left.
 """
 
 from __future__ import annotations
@@ -60,15 +61,16 @@ import sys
 import threading
 import time
 import weakref
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import messages as msgs
+from . import oslock
 
 POLL_S = 0.25
 COALESCE_S = 0.3
-PULSE_S = 1.0
+# How often a seat is tried, 10 ms apart, before it counts as another agent's.
+SEAT_TRIES = 50
 ROLLCALL_WAIT_S = 3.0
 CLAIM_TTL_S = 600.0
 STOP = "stop"
@@ -89,6 +91,8 @@ _NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 def check_name(name: str) -> str:
     if name in {".", ".."} or not _NAME.fullmatch(name or ""):
+        from . import messages as msgs
+
         raise ValueError(msgs.SWARM_SWARM_NAME_MUST_BE_ONE_WORD_OF.format(name=name))
     return name
 
@@ -96,6 +100,8 @@ def check_name(name: str) -> str:
 def check_kind(kind: str) -> str:
     kind = (kind or "").strip() or "say"
     if not _NAME.fullmatch(kind):
+        from . import messages as msgs
+
         raise ValueError(msgs.SWARM_A_MESSAGE_KIND_IS_ONE_WORD_OF.format(kind=kind))
     return kind
 
@@ -112,12 +118,12 @@ class Msg:
     # board alone (`Room.send`'s ``deliver``).
     delivered: bool = True
 
+    def as_dict(self) -> dict:
+        return {"seq": self.seq, "ts": self.ts, "from": self.sender, "to": self.to, "kind": self.kind,
+                "body": self.body}
+
     def dumps(self) -> str:
-        d = {"seq": self.seq, "ts": self.ts, "from": self.sender, "to": self.to, "kind": self.kind,
-             "body": self.body}
-        if not self.delivered:
-            d["delivered"] = False
-        return json.dumps(d, ensure_ascii=False)
+        return json.dumps(self.as_dict() | ({} if self.delivered else {"delivered": False}), ensure_ascii=False)
 
     @classmethod
     def loads(cls, text: str) -> Msg:
@@ -146,14 +152,7 @@ class Cell:
         return f"task:{self.id}"
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "title": self.title, "body": self.body, "by": self.by, "ts": self.ts,
-                "status": self.status, "holder": self.holder, "result": self.result}
-
-    @classmethod
-    def from_dict(cls, d: dict) -> Cell:
-        return cls(int(d["id"]), str(d.get("title") or ""), str(d.get("body") or ""), str(d.get("by") or ""),
-                   float(d.get("ts") or 0), str(d.get("status") or "open"), str(d.get("holder") or ""),
-                   str(d.get("result") or ""))
+        return asdict(self)
 
 
 class Room:
@@ -164,21 +163,59 @@ class Room:
         self.log = self.root / "log.jsonl"
 
     def join(self, name: str) -> Inbox:
+        """<name>'s inbox, made when it is not there: broadcasts are dropped
+        in it from now on. <name> is a member once an agent takes its seat."""
         inbox = Inbox(self, check_name(name))
         inbox.path.mkdir(parents=True, exist_ok=True)
         return inbox
 
+    def take_seat(self, name: str) -> int:
+        """Make <name> a member: the descriptor that holds its directory's
+        lock, which closing gives up. A ValueError when another agent has it."""
+        self.join(name)
+        home = self.root / name
+        for _ in range(SEAT_TRIES):
+            try:
+                seat = oslock.take(home, oslock.EXCLUSIVE, wait=False)
+            except oslock.Busy:  # an agent, or for microseconds a look at the lock (`present`)
+                time.sleep(0.01)
+                continue
+            # What an agent that was killed in its sleep left.
+            (home / "asleep").unlink(missing_ok=True)
+            return seat
+        raise ValueError(f"{name} is already on the bus")
+
+    def present(self, name: str) -> bool:
+        """Whether an agent has <name>'s seat."""
+        try:
+            os.close(oslock.take(self.root / name, oslock.SHARED, wait=False))
+        except oslock.Busy:
+            return True
+        except OSError:
+            pass
+        return False
+
     def leave(self, name: str) -> None:
-        """Drop <name> from the bus: its inbox, subscriptions and sleep marker. Its claims expire."""
+        """Take <name>'s inbox and subscriptions off the bus. Its claims expire."""
         home = self.root / name
         shutil.rmtree(home / "inbox", ignore_errors=True)
-        for marker in ("subs", "asleep", "ping", "pong"):
+        for marker in ("subs", "asleep"):
             (home / marker).unlink(missing_ok=True)
 
-    def members(self) -> list[str]:
-        if not self.root.is_dir():
+    def _names(self) -> list[str]:
+        """Every name with an inbox, its agent there or not."""
+        try:
+            names = os.listdir(self.root)
+        except OSError:
             return []
-        return sorted(p.name for p in self.root.iterdir() if (p / "inbox").is_dir())
+        return sorted(name for name in names if os.path.isdir(f"{self.root}/{name}/inbox"))
+
+    def members(self) -> list[str]:
+        return [name for name in self._names() if self.present(name)]
+
+    def had_agent(self, name: str) -> bool:
+        """Whether an agent has run as <name>, ended by now or not."""
+        return os.path.exists(f"{self.root}/{name}/pid")
 
     def asleep(self, name: str) -> bool:
         return (self.root / name / "asleep").is_file()
@@ -200,51 +237,24 @@ class Room:
         self.root.mkdir(parents=True, exist_ok=True)
         _replace_text(self.root / "hold", repr(max(0.0, float(seconds))))
 
-    # rollcall: a ping file per member, answered by the member's process, never by its model
+    # rollcall: presence is the lock, so nobody is asked and nobody answers
 
     def ping(self) -> float:
-        """Call the roll: stamp every member's ping file. Returns the stamp."""
-        stamp = time.time()
-        for name in self.members():
-            _replace_text(self.root / name / "ping", repr(stamp))
-        return stamp
-
-    def pinged(self, name: str) -> float | None:
-        try:
-            return float((self.root / name / "ping").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-
-    def pong(self, name: str) -> dict | None:
-        """<name>'s last answer: ping (the stamp it answers), ts, pid, state, step."""
-        try:
-            answer = json.loads((self.root / name / "pong").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        return answer if isinstance(answer, dict) else None
+        """The stamp of a rollcall, for `answered`."""
+        return time.time()
 
     def answered(self, name: str, stamp: float) -> dict | None:
-        """<name>'s answer to the rollcall stamped `stamp`, or None while it has not answered."""
-        answer = self.pong(name)
-        return answer if answer is not None and answer.get("ping") == stamp else None
-
-    def silent_since(self, name: str) -> float | None:
-        """The stamp of a rollcall <name> has left unanswered past the wait, or None."""
-        stamp = self.pinged(name)
-        if stamp is None or time.time() - stamp < ROLLCALL_WAIT_S or self.answered(name, stamp):
+        """What <name> answers the rollcall stamped `stamp`: that stamp, now,
+        its pid, asleep or working, and when it last stepped (joined, crossed
+        a tool boundary, went to sleep or woke). None when its process is gone."""
+        pid = self.root / name / "pid"
+        try:
+            if not self.present(name):
+                return None
+            return {"ping": stamp, "ts": time.time(), "pid": int(pid.read_text(encoding="utf-8")),
+                    "state": "asleep" if self.asleep(name) else "working", "step": pid.stat().st_mtime}
+        except (OSError, ValueError):  # it left as it was looked at
             return None
-        return stamp
-
-    def rollcall(self, wait: float = ROLLCALL_WAIT_S) -> dict[str, dict | None]:
-        """Ping every member and wait up to `wait` seconds: each member's answer, None for one that stayed silent."""
-        stamp = self.ping()
-        names = self.members()
-        deadline = time.monotonic() + wait
-        while True:
-            answers = {name: self.answered(name, stamp) for name in names}
-            if all(answers.values()) or time.monotonic() >= deadline:
-                return answers
-            time.sleep(POLL_S)
 
     @contextlib.contextmanager
     def _locked(self):
@@ -271,10 +281,11 @@ class Room:
                 f.write(msg.dumps() + "\n")
             self._echo(msg)
             if deliver:
-                members = [m for m in self.members() if m != sender]
-                named = members if to == BROADCAST else [to]
-                subscribed = [m for m in members if kind in self.subs_of(m)]
-                for name in dict.fromkeys(named + subscribed):
+                names = {name for name in self._names() if name != sender
+                         and (to == BROADCAST or kind in self.subs_of(name))
+                         # Nobody reads what lands for an agent that ended.
+                         and (self.present(name) or not self.had_agent(name))}
+                for name in sorted(names if to == BROADCAST else names | {to}):
                     self._drop(name, msg)
         return msg
 
@@ -318,7 +329,8 @@ class Room:
 
     def subs_of(self, name: str) -> set[str]:
         try:
-            return set((self.root / name / "subs").read_text(encoding="utf-8").split())
+            with open(f"{self.root}/{name}/subs", encoding="utf-8") as f:
+                return set(f.read().split())
         except OSError:
             return set()
 
@@ -463,7 +475,7 @@ class Room:
             raw = json.loads((self.root / "cells.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raw = []
-        return [Cell.from_dict(d) for d in raw if isinstance(d, dict)]
+        return [Cell(**d) for d in raw]
 
     def _write_cells(self, cells: list[Cell]) -> None:
         _replace_text(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False))
@@ -536,16 +548,13 @@ def _replace_text(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _pulse(ref: weakref.ref[Agent]) -> None:
-    """The thread that answers rollcalls for one agent, for as long as the agent is on the bus."""
-    while True:
-        agent = ref()
-        if agent is None or agent.retired:
-            return
-        with contextlib.suppress(OSError):
-            agent.answer_ping()
-        del agent
-        time.sleep(PULSE_S)
+async def next_look() -> None:
+    """Wait for the next look at an inbox, at most ``POLL_S`` away. The looks
+    fall on multiples of ``POLL_S`` of the clock every process shares, so
+    however many waits an event loop has, they are one wake-up of it."""
+    import asyncio
+
+    await asyncio.sleep(POLL_S - time.monotonic() % POLL_S)
 
 
 def render(msgs: list[Msg], me: str) -> str:
@@ -571,62 +580,66 @@ def echo_line(bus: str, msg: Msg) -> str:
     return "\n".join([head, *(f"    {line}" for line in lines[1:])]) + "\n"
 
 
-def roster(room: Room, me: str | None = None) -> str:
-    """One line per member: name, you, asleep or working or silent at rollcall, what it holds."""
-    from .toolkit.presentation import BookkeepingText
-
+def standing(room: Room, me: str | None = None) -> list[dict]:
+    """Each member: its name, whether it is `me`, asleep or working, the claims it holds."""
     held: dict[str, list[str]] = {}
     for key, claim in room.claims().items():
         held.setdefault(claim["holder"], []).append(key)
+    return [{"name": name, "self": name == me, "state": "asleep" if room.asleep(name) else "working",
+             "claims": sorted(held.get(name, []))} for name in room.members()]
+
+
+def roster_text(members: list[dict]) -> str:
+    """`standing` as the model and the operator read it: one line per member."""
+    from . import messages as msgs
+
     lines = []
-    members = []
-    for name in room.members():
-        bits = [name]
-        if name == me:
+    for member in members:
+        bits = [member["name"]]
+        if member["self"]:
             bits.append(msgs.SWARM_ROSTER_YOU.format())
-        silent = None if name == me else room.silent_since(name)
-        state = "silent" if silent is not None else "asleep" if room.asleep(name) else "working"
-        members.append({"name": name, "self": name == me, "state": state,
-                        "silent_since": silent, "claims": sorted(held.get(name, []))})
-        if silent is not None:
-            bits.append(msgs.SWARM_ROSTER_SILENT.format(value=clock(silent)))
-        else:
-            bits.append(msgs.SWARM_ROSTER_ASLEEP.words() if state == "asleep" else msgs.SWARM_ROSTER_WORKING.words())
-        if held.get(name):
-            bits.append(msgs.SWARM_ROSTER_HOLDS.words(claims=", ".join(sorted(held[name]))))
+        bits.append((msgs.SWARM_ROSTER_ASLEEP if member["state"] == "asleep" else msgs.SWARM_ROSTER_WORKING).words())
+        if member["claims"]:
+            bits.append(msgs.SWARM_ROSTER_HOLDS.words(claims=", ".join(member["claims"])))
         lines.append(" ".join(bits))
-    bus_view(members=members)
-    if not members:
-        return msgs.SWARM_ROSTER_EMPTY
-    return BookkeepingText("\n".join(lines), row=("", msgs.plural(len(members), "agent")))
+    return "\n".join(lines) or msgs.SWARM_ROSTER_EMPTY
 
 
-def board(room: Room) -> str:
+def roster(room: Room, me: str | None = None) -> str:
+    return roster_text(standing(room, me))
+
+
+def board_text(cells: list[Cell]) -> str:
     """The work board as the model and the operator read it."""
-    from .toolkit.presentation import BookkeepingText
+    from . import messages as msgs
 
     lines = []
-    cells = room.cells()
-    bus_view(tasks=[cell.as_dict() for cell in cells])
     for c in cells:
         state = {"open": msgs.SWARM_BOARD_OPEN.words(), "taken": msgs.SWARM_BOARD_TAKEN.format(holder=c.holder), "done": msgs.SWARM_BOARD_DONE.format(holder=c.holder)}[c.status]
         lines.append(msgs.SWARM_BOARD_ROW.format(id=c.id, state=state, title=c.title) + (msgs.SWARM_BOARD_FROM.format(by=c.by) if c.by else ""))
         first = (c.result if c.status == "done" else c.body).strip().splitlines()
         if first:
             lines.append(f'    {first[0][:160]}')
-    if not cells:
-        return msgs.SWARM_BOARD_EMPTY
-    return BookkeepingText("\n".join(lines), row=("", msgs.plural(len(cells), "task")))
+    return "\n".join(lines) or msgs.SWARM_BOARD_EMPTY
+
+
+def board(room: Room) -> str:
+    return board_text(room.cells())
 
 
 class Agent:
     """One agent on the bus at ROOT/NAME, as `js.swarm_run` runs it."""
 
-    def __init__(self, path: str | os.PathLike[str]) -> None:
+    def __init__(self, path: str | os.PathLike[str], seat: int | None = None) -> None:
+        """Takes the seat; ``seat`` is its lock when it was taken before (`Room.take_seat`)."""
         p = Path(path).expanduser()
         self.name = check_name(p.name)
         self.room = Room(p.parent)
-        self.inbox = self.room.join(self.name)
+        # Gives up the seat: no member any more, its inbox left for the next to take it.
+        self.vacate = weakref.finalize(self, os.close, self.room.take_seat(self.name) if seat is None else seat)
+        self.inbox = Inbox(self.room, self.name)
+        self._pid = p / "pid"
+        self._pid.write_text(str(os.getpid()), encoding="utf-8")
         self.stop_seen = False
         self.retired = False
         self.alarm: float | None = None
@@ -639,25 +652,19 @@ class Agent:
         # changes js posts for it are delivered, not kept on the board alone.
         self.live = False
         self.prefix = ""
-        # When the agent last stepped: joined, crossed a tool boundary, went to sleep or woke.
-        self.step = time.time()
-        self._answered: float | None = None
-        threading.Thread(target=_pulse, args=(weakref.ref(self),), name=f"swarm-pulse-{self.name}", daemon=True).start()
 
-    def answer_ping(self) -> bool:
-        """Answer the rollcall waiting in this agent's ping file. True when there was a new one."""
-        stamp = self.room.pinged(self.name)
-        if stamp is None or stamp == self._answered:
-            return False
-        home = self.room.root / self.name
-        state = "asleep" if (home / "asleep").is_file() else "working"
-        _replace_text(home / "pong", json.dumps(
-            {"ping": stamp, "ts": time.time(), "pid": os.getpid(), "state": state, "step": self.step}))
-        self._answered = stamp
-        return True
+    def leave(self) -> None:
+        """Off the bus for good: the inbox and the seat."""
+        self.retired = True
+        self.room.leave(self.name)
+        self.vacate()
+
+    def _step(self) -> None:
+        """Note that the agent took a step: joined, crossed a tool boundary, went to sleep or woke."""
+        os.utime(self._pid)
 
     def _take(self, msgs: list[Msg]) -> list[Msg]:
-        self.step = time.time()
+        self._step()
         if any(m.kind == STOP for m in msgs):
             self.stop_seen = True
         return msgs
@@ -672,16 +679,16 @@ class Agent:
     async def sleep_async(self) -> list[Msg]:
         """Wait until something lands, or the alarm set by `wake_me` goes off.
         No model call is made while waiting. A burst is handed over as one wake."""
-        import asyncio
-
-        marker = self._asleep()
+        marker = self.room.root / self.name / "asleep"
+        marker.touch()
+        self._step()
         try:
             first = None
             while True:
                 first, landed = self._wake(first)
                 if landed:
                     return landed
-                await asyncio.sleep(POLL_S)
+                await next_look()
         finally:
             marker.unlink(missing_ok=True)
 
@@ -689,23 +696,17 @@ class Agent:
         """One look at the inbox while asleep. `first` is when the oldest waiting message was
         first seen. Returns it, and what to wake with: nothing while the wait goes on."""
         now = time.monotonic()
+        rung = self.alarm is not None and now >= self.alarm
         waiting = self.inbox.peek(skip=RUNNER_KINDS)
         if not waiting:
-            if self.alarm is not None and now >= self.alarm:
-                return None, [self._tick()]
-            return None, []
+            return None, [self._tick()] if rung else []
         first = now if first is None else first
         for_me = any(m.to == self.name or m.kind == STOP for m in waiting)
-        if now - first >= (COALESCE_S if for_me else max(COALESCE_S, self.room.hold_s())):
-            return first, self._take(self.inbox.drain(skip=RUNNER_KINDS))
-        return first, []
-
-    def _asleep(self) -> Path:
-        marker = self.room.root / self.name / "asleep"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-        self.step = time.time()
-        return marker
+        if now - first < (COALESCE_S if for_me else max(COALESCE_S, self.room.hold_s())):
+            return first, []
+        landed = self._take(self.inbox.drain(skip=RUNNER_KINDS))
+        # An alarm that went off while they waited is part of this wake, not one of its own after it.
+        return first, [*landed, self._tick()] if rung and not self.stop_seen else landed
 
     def _tick(self) -> Msg:
         self.alarm = None
@@ -725,19 +726,9 @@ class Agent:
     def retire(self, handoff: str) -> Msg:
         """Post the handoff to everyone, leave the bus, end after this turn."""
         msg = self.send(BROADCAST, handoff, RETIRE)
-        self.room.leave(self.name)
+        self.leave()
         self.stop_seen = True
-        self.retired = True
         return msg
-
-
-
-def bus_view(**fields: Any) -> None:
-    # Here, not at the top: the toolkit needs js's third-party packages, and
-    # the bus is imported by programs that have only the standard library.
-    from .toolkit.core import view
-
-    view(**fields)
 
 
 def expiry(seconds: float, now: float, *, minimum: float = 0.0) -> float:
@@ -764,9 +755,7 @@ def clock(ts: float) -> str:
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
-    # The runner imports the bus tools, which import this module.
-    from . import swarm_run
-
+    from . import messages as msgs
 
     ap = argparse.ArgumentParser(prog="python -m js.swarm", description=msgs.SWARM_CLI.words())
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -805,6 +794,9 @@ def main(argv: list[str] | None = None) -> int:
         cell = Room(a.root).post_cell(a.by, a.title, body)
         print(msgs.SWARM_POSTED.words(id=cell.id))
     else:
+        # Here: it loads all of js, which no other command needs.
+        from . import swarm_run
+
         return swarm_run.main(a.spec)
     return 0
 

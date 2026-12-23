@@ -207,7 +207,7 @@ def test_a_model_of_a_provider_with_no_login_is_a_model_problem(home, monkeypatc
 def test_a_model_its_provider_does_not_list_is_a_model_problem(home, monkeypatch):
     _no_env_key(monkeypatch, "deepseek")
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
-    logins.save_model_cache({"deepseek": ["deepseek-chat"]})
+    logins.cache_models("deepseek", ["deepseek-chat"])
     _agent(home, "listed", manifest="model: deepseek/deepseek-chat\n")
     _agent(home, "unlisted", manifest="model: deepseek/deepseek-gone\n")
     entries = _entries()
@@ -227,7 +227,7 @@ def test_a_model_whose_provider_has_no_cached_list_is_a_note(home, monkeypatch):
 def test_a_model_without_a_provider_goes_to_the_configured_one(home, monkeypatch):
     _no_env_key(monkeypatch, "deepseek")
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
-    logins.save_model_cache({"deepseek": ["deepseek-chat"]})
+    logins.cache_models("deepseek", ["deepseek-chat"])
     _agent(home, "bare-model", manifest="model: deepseek-chat\n")
     assert _entries(provider="deepseek")["bare-model"].healthy
     assert _codes(_entries(provider=None)["bare-model"]) == ["model"]

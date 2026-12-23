@@ -120,7 +120,7 @@ def close(seat: swarm.Agent | None) -> None:
     """End a main agent's seat and take its room away: the board log keeps what was said."""
     if seat is None or seat.retired:
         return
-    seat.retired = True
+    seat.leave()
     shutil.rmtree(seat.room.root, ignore_errors=True)
 
 
@@ -166,10 +166,8 @@ def first_worker(seat: swarm.Agent) -> None:
 
 def leave(seat: swarm.Agent | None) -> None:
     """A worker's seat is given up when its run ends."""
-    if seat is None or seat.retired:
-        return
-    seat.retired = True
-    seat.room.leave(seat.name)
+    if seat is not None and not seat.retired:
+        seat.leave()
 
 
 def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True) -> swarm.Msg | None:
@@ -177,7 +175,7 @@ def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True
     if seat.up is None:
         return None
     # A parent that has ended has no inbox to drop it in: the board keeps it.
-    deliver = deliver and seat.up in seat.room.members()
+    deliver = deliver and seat.room.present(seat.up)
     # A normal worker's pushes and outside changes are for the board alone;
     # its result's digest names them.
     if kind in (CHANGED, GIT) and not getattr(seat, "live", False):
@@ -263,9 +261,9 @@ async def ask(seat: swarm.Agent, question: str) -> list[swarm.Msg] | None:
         waiting = seat.inbox.peek(skip=swarm.RUNNER_KINDS)
         if any(m.sender in (seat.up, OWNER) or m.kind == ASK for m in waiting):
             return seat.inbox.drain(skip=swarm.RUNNER_KINDS)
-        if seat.up != OWNER and seat.up not in seat.room.members():
+        if seat.up != OWNER and not seat.room.present(seat.up):
             return None
-        await asyncio.sleep(swarm.POLL_S)
+        await swarm.next_look()
 
 
 async def until_message(seat: swarm.Agent | None) -> list[swarm.Msg]:
@@ -279,7 +277,7 @@ async def until_message(seat: swarm.Agent | None) -> list[swarm.Msg]:
         cut = [m for m in waiting if m.kind == ASK or m.sender in (seat.up, OWNER)]
         if cut:
             return cut
-        await asyncio.sleep(swarm.POLL_S)
+        await swarm.next_look()
 
 
 # -- what js posts for a worker --------------------------------------------------
