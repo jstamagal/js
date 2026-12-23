@@ -1,14 +1,12 @@
 """The pieces of a login the login screen (`js.login_tui`) and `js auth`
-(`js.auth_cli`) share: masking a key for the screen (`mask`), the API
-shapes a custom endpoint can speak (`API_SHAPES`), every provider one can
-log in to (`provider_choices`), the wire dialect of each model a gateway
-lists (`dialect_map`), and the one-line test request that proves a key can
-generate (`test_call`).
+(`js.auth_cli`) share, besides the store and its rules (`js.logins`): every
+provider one can log in to (`provider_choices`), the wire dialect of each
+model a gateway lists (`dialect_map`), and the one-line test request that
+proves a key can generate (`test_call`).
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -17,38 +15,13 @@ import ai
 
 from . import (
     config,
-    messages as msgs,
     model_client,
     providers,
     retry,
     turn_settings,
 )
 from .auth_cli import TEST_PROMPT
-from .logins import Login, load_logins, mask_key
-
-
-@dataclass(frozen=True)
-class ApiShape:
-    """A wire a custom endpoint can speak: its id, the SDK that speaks it and
-    what it is."""
-
-    id: str
-    sdk: str
-    description: str
-
-
-API_SHAPES: tuple[ApiShape, ...] = (
-    ApiShape("openai-completions", "openai", msgs.LOGIN_SHAPE_CHAT_COMPLETIONS),
-    ApiShape("openai-responses", "openai", msgs.LOGIN_SHAPE_RESPONSES),
-    ApiShape("anthropic-custom", "anthropic", msgs.LOGIN_SHAPE_ANTHROPIC),
-    ApiShape("cliproxyapi", "openai", msgs.LOGIN_SHAPE_PROXY),
-)
-API_SHAPE_IDS = frozenset(shape.id for shape in API_SHAPES)
-
-
-def mask(value: str) -> str:
-    """``value`` as the screen shows a key; `logins.mask_key` decides."""
-    return mask_key(value)
+from .logins import Login, load_logins
 
 
 @dataclass(frozen=True)
@@ -84,15 +57,6 @@ def provider_choices() -> list[ProviderChoice]:
     env_rows.sort(key=lambda row: row.name.lower())
     registry_rows.sort(key=lambda row: row.name.lower())
     return rows + env_rows + registry_rows
-
-
-def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
-    """The first of ``provider``'s key variables the environment sets, and
-    its value."""
-    for name in provider.api_key_env:
-        if os.environ.get(name):
-            return name, os.environ[name]
-    return None
 
 
 _NPM_DIALECT = {

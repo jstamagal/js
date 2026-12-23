@@ -1176,7 +1176,7 @@ class Repl:
 
     async def _board_wakes(self) -> None:
         while True:
-            await asyncio.sleep(swarm.POLL_S)
+            await swarm.next_look()
             if board.wake_due(self._seat):
                 self.turns.advance()
 

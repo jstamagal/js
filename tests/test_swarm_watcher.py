@@ -82,9 +82,9 @@ def run(tmp_path, monkeypatch):
     s.watcher_prompt = swarm_watcher.prompt_file()
     s.log = open(chat / "events.jsonl", "a", encoding="utf-8")
     s.began = 0.0
-    for name in ("a1", "a2"):
-        s.room.join(name)
-        s.event({"type": "agent_start", "agent": name})
+    seats = [swarm.Agent(s.room.root / name) for name in ("a1", "a2")]
+    for agent in seats:
+        s.event({"type": "agent_start", "agent": agent.name})
     yield s
     s.log.close()
 
