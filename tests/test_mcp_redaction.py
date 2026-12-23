@@ -42,6 +42,15 @@ def test_the_percent_encoded_form_is_masked_too(configured, encoded):
     assert redact(f"{configured} or ?t={encoded}.", env={"TOKEN": configured}) == "[REDACTED] or ?t=[REDACTED]."
 
 
+@pytest.mark.parametrize("text", [
+    "a+b", "a%2Bb", "a%252Bb", "100% a+b", "a+b and a%2bb", "a b", "x+a+b+y", "50%+a b", "a%252bb",
+])
+def test_a_secret_is_found_with_and_without_an_escape_beside_it(text):
+    shown = redact(text, env={"TOKEN": "a+b"})
+    assert "[REDACTED]" in shown
+    assert not any(form in shown for form in ("a+b", "a%2Bb", "a%2bb", "a%252Bb", "a%252bb", "a b"))
+
+
 @pytest.mark.parametrize("first, second", [("abc", "abcdef"), ("abcdef", "abc")])
 def test_a_credential_goes_before_a_shorter_one_inside_it(first, second):
     env = {"KEY_ONE": first, "KEY_TWO": second}

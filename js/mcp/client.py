@@ -85,7 +85,12 @@ class Connection:
         try:
             async with asyncio.timeout(timeout) as deadline:
                 if progress_token is not None and timeout is not None:
-                    self._restart_clock[progress_token] = lambda: deadline.reschedule(loop.time() + timeout)
+                    def restart() -> None:
+                        # A report can come in while a request that ran out is cancelled.
+                        with contextlib.suppress(RuntimeError):
+                            deadline.reschedule(loop.time() + timeout)
+
+                    self._restart_clock[progress_token] = restart
                 await self.transport.send(
                     {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
                 return await reply

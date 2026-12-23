@@ -6,7 +6,7 @@ import textwrap
 
 import pytest
 
-from js.mcp.client import MCPClient, MCPClientError
+from js.mcp.client import Connection, MCPClient, MCPClientError
 from js.mcp.transports import StdioTransport
 
 SERVER = textwrap.dedent("""
@@ -78,5 +78,39 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
         finally:
             await client.close()
         assert all(transport.process.returncode == 0 for transport in transports)
+
+    asyncio.run(scenario())
+
+
+def test_a_progress_report_for_a_request_that_ran_out_leaves_the_connection_up():
+    class Transport:
+        protocol_version = "2025-06-18"
+
+        def __init__(self):
+            self.incoming = asyncio.Queue()
+
+        async def send(self, message):
+            if message["method"] == "notifications/cancelled":
+                self.incoming.put_nowait({"jsonrpc": "2.0", "method": "notifications/progress",
+                                          "params": {"progressToken": "t", "progress": 1}})
+                await asyncio.sleep(0.02)   # a POST takes a round trip
+            elif message["method"] == "tools/list":
+                self.incoming.put_nowait({"jsonrpc": "2.0", "id": message["id"], "result": {"tools": []}})
+
+        async def receive(self):
+            return await self.incoming.get()
+
+        async def close(self):
+            self.incoming.put_nowait(None)
+
+        def output_tail(self):
+            return ""
+
+    async def scenario():
+        connection = Connection(Transport(), lambda method, params: None)
+        with pytest.raises(MCPClientError, match="timed out"):
+            await connection.request("tools/call", {}, timeout=0.02, progress_token="t")
+        assert await connection.request("tools/list", {}, timeout=2) == {"tools": []}
+        await connection.close()
 
     asyncio.run(scenario())
