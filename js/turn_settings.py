@@ -336,9 +336,12 @@ def _fields(rows) -> list[tuple[str, Any, Any]]:
     return [(row.attr, Any, field(default_factory=row.default)) for row in rows]
 
 
+# Bases only: `Config` and `ToolContext` write the methods over all their fields.
 ConfigSettings = make_dataclass(
     "ConfigSettings", _fields(TURN_SETTINGS), frozen=True, kw_only=True, module=__name__,
+    init=False, repr=False, eq=False,
 )
 ContextSettings = make_dataclass(
     "ContextSettings", _fields(row for row in TURN_SETTINGS if row.on_context), kw_only=True, module=__name__,
+    init=False, repr=False, eq=False,
 )
