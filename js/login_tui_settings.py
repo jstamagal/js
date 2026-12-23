@@ -43,10 +43,11 @@ from . import (
 )
 from .login_tui_kit import (
     Body,
-    Cursor,
+    Click,
     Line,
     LineEdit,
     ListPicker,
+    ListView,
     PickItem,
     TextEdit,
     View,
@@ -86,46 +87,36 @@ def ui() -> dict:
 
 @dataclass(frozen=True)
 class Entry:
-    """A row of the Settings tab: a setting, or an /fset entry (``fset``)."""
+    """A row of the Settings tab: a setting, or an /fset entry (``fset``),
+    with the words `settings_ui.json` has for it."""
 
     name: str
     tab: str
     section: str
-    fset: bool = False
+    spec: _s.SettingSpec | None
+    label: str
+    # What the label does not say; empty when the label is enough.
+    help: str
+    # The long version, shown when asked for.
+    details: str
+    example: str
+    when: str
 
     @property
-    def text(self) -> dict:
-        return ui()["settings"].get(self.name, {})
+    def fset(self) -> bool:
+        return self.spec is None
 
     @property
-    def label(self) -> str:
-        return self.text.get("label") or self.name
+    def secret(self) -> bool:
+        return self.spec is not None and self.spec.secret
 
-    @property
-    def help(self) -> str:
-        """What the label does not say; empty when the label is enough."""
-        return self.text.get("help", self.spec.doc if self.spec is not None else "")
 
-    @property
-    def details(self) -> str:
-        """The long version, shown when asked for."""
-        return self.text.get("details", "")
-
-    @property
-    def example(self) -> str:
-        return self.text.get("example", "")
-
-    @property
-    def when(self) -> str:
-        return "restart" if self.name in FILE_NEEDS_RESTART else self.text.get("when", "")
-
-    @property
-    def spec(self) -> _s.SettingSpec | None:
-        return _s.SPEC_BY_KEY.get(self.name)
-
-    @property
-    def search(self) -> str:
-        return " ".join((self.label, self.name, self.help, self.example, self.details))
+def _entry(name: str, tab: str, section: str, spec: _s.SettingSpec | None) -> Entry:
+    text = ui()["settings"].get(name, {})
+    return Entry(name, tab, section, spec, label=text.get("label") or name,
+                 help=text.get("help", spec.doc if spec is not None else ""), details=text.get("details", ""),
+                 example=text.get("example", ""),
+                 when="restart" if name in FILE_NEEDS_RESTART else text.get("when", ""))
 
 
 @functools.cache
@@ -139,8 +130,8 @@ def entries() -> tuple[Entry, ...]:
     for tab in _s.tabs():
         for section in _s.sections(tab):
             if (tab, section) == (settings_file.LOOK, "theme"):
-                out.extend(Entry(name, tab, section, fset=True) for name in fset.FIXED)
-            out.extend(Entry(spec.key, tab, section) for spec in by_place.get((tab, section), []))
+                out.extend(_entry(name, tab, section, None) for name in fset.FIXED)
+            out.extend(_entry(spec.key, tab, section, spec) for spec in by_place.get((tab, section), []))
     return tuple(out)
 
 
@@ -178,6 +169,15 @@ class Collected:
         return _s.get_dotted(self.settings, entry.spec.path, None)
 
 
+def _values(settings: dict) -> dict[str, Any]:
+    """Every setting and /fset entry as it is now, by name."""
+    values = {spec.key: _s.get_dotted(settings, spec.path, REMOVE) for spec in _s.REGISTRY}
+    # A layer changes a map in place.
+    values = {key: copy.deepcopy(value) if isinstance(value, dict) else value for key, value in values.items()}
+    set_here = fset.overrides()
+    return values | {name: set_here.get(name) for name in fset.FIXED}
+
+
 def collect(cwd: Path | None = None) -> Collected:
     """Every config file a run here reads (`js.config.config_files`), laid
     over the stock layer one at a time to see what each sets, then the
@@ -187,26 +187,20 @@ def collect(cwd: Path | None = None) -> Collected:
     settings = _s.seed_defaults()
     sources: dict[str, Path | str] = {}
     warnings: list[str] = []
-    missing = object()
+    before = _values(settings)
     for path in files:
         if not path.exists():
             continue
-        before = copy.deepcopy(settings)
-        entries_before = fset.overrides()
         try:
             warnings.extend(setting_layers.load_config_files([path], settings))
         except FileNotFoundError as exc:
             warnings.append(str(exc))
-        for spec in _s.REGISTRY:
-            if _s.get_dotted(before, spec.path, missing) != _s.get_dotted(settings, spec.path, missing):
-                sources[spec.key] = path
-        after = fset.overrides()
-        for name in fset.FIXED:
-            if entries_before.get(name) != after.get(name):
-                sources[name] = path
+        after = _values(settings)
+        sources.update((name, path) for name, value in after.items() if value != before[name])
+        before = after
     for spec in _s.REGISTRY:
-        value = setting_layers.env_value(spec, os.environ, missing)
-        if value is not missing:
+        value = setting_layers.env_value(spec, os.environ, REMOVE)
+        if value is not REMOVE:
             _s.set_dotted(settings, spec.path, value)
             sources[spec.key] = "env"
     shown = {name: fset.lookup(name) or "" for name in fset.FIXED}
@@ -246,7 +240,7 @@ def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
         return (value, False) if value else (msgs.LOGIN_VALUE_NONE.text(), True)
     if value is None:
         return _EMPTY.get(spec.empty, msgs.LOGIN_VALUE_NONE).text(), True
-    if spec.secret and hidden and value not in ("", {}, []):
+    if entry.secret and hidden and value not in ("", {}, []):
         return msgs.LOGIN_VALUE_HIDDEN.text(), False
     if isinstance(value, bool):
         return ("on" if value else "off"), False
@@ -291,21 +285,19 @@ def choices(entry: Entry) -> setting_choices.Choices | None:
 def editor(entry: Entry) -> str:
     """How a row is changed: bool, choice, open (choices and any word),
     model, roles, key, json or text."""
-    spec = entry.spec
     if entry.name == "MODEL_ROLES":
         return "roles"
-    if spec is not None and spec.type == "bool":
-        return "bool"
-    if spec is not None and spec.secret and spec.type == "str" and entry.name.endswith("_KEY"):
-        return "key"
     if entry.name in _MODEL_SETTINGS:
         return "model"
+    kind = entry.spec.type if entry.spec is not None else "str"
+    if kind == "bool":
+        return "bool"
+    if entry.secret and kind == "str" and entry.name.endswith("_KEY"):
+        return "key"
     found = choices(entry)
     if found is not None:
         return "open" if found.open else "choice"
-    if spec is not None and spec.type in ("json", "map"):
-        return "json"
-    return "text"
+    return "json" if kind in ("json", "map") else "text"
 
 
 def key_variable(entry: Entry) -> str:
@@ -326,35 +318,30 @@ def _phrase(text: str, query: str) -> bool:
     return typeahead_matches(text, query)
 
 
-def search_rank(entry: Entry, query: str) -> int:
-    """How well ``entry`` answers a search, 0 best."""
-    tests = (lambda: _phrase(entry.label, query), lambda: _phrase(entry.name, query),
-             lambda: matches(entry.label, query), lambda: matches(entry.name, query))
-    return next((rank for rank, test in enumerate(tests) if test()), len(tests))
+def search_rank(entry: Entry, query: str) -> int | None:
+    """How well ``entry`` answers a search, 0 best: the words run on in the
+    label, then in the /set name, then they are anywhere in the label, the
+    name, what is said of it. None: they are not there."""
+    if not matches(" ".join((entry.label, entry.name, entry.help, entry.example, entry.details)), query):
+        return None
+    tests = ((_phrase, entry.label), (_phrase, entry.name), (matches, entry.label), (matches, entry.name))
+    return next((rank for rank, (test, text) in enumerate(tests) if test(text, query)), len(tests))
 
 
-class RowsView(View):
-    """Rows of settings, each with its value; what they are and where a
-    change goes is the subclass's (`rows`, `value`, `write`, `source`)."""
+class RowsView(ListView):
+    """Rows of settings, each an `Entry` or a section heading; what they
+    are and where a change goes is the subclass's (`rows`, `value`, `write`)."""
 
     def __init__(self, app: Any) -> None:
         super().__init__(app)
-        self.cursor = 0
         self.editing: LineEdit | None = None
         self.error = ""
         self.detailed = ""  # the setting whose details show
 
     # -- what the subclass says ------------------------------------------------
 
-    def rows(self) -> list[Entry | str]:
-        """The rows: an `Entry`, or a section heading."""
-        return []
-
     def value(self, entry: Entry) -> Any:
-        return None
-
-    def stock_text(self, entry: Entry) -> str:
-        return shown_value(entry, stock(entry), self.app.hidden)[0]
+        raise NotImplementedError
 
     def display(self, entry: Entry) -> tuple[str, bool]:
         """The row's value as it shows, and whether it is empty."""
@@ -362,7 +349,7 @@ class RowsView(View):
 
     def changed(self, entry: Entry) -> bool:
         """Whether ``entry`` has a value other than its stock one here."""
-        return False
+        raise NotImplementedError
 
     def tag(self, entry: Entry) -> tuple[str, str]:
         """A short word at the row's end and its palette name."""
@@ -370,11 +357,11 @@ class RowsView(View):
 
     def write(self, entry: Entry, value: Any) -> str | None:
         """Save ``value`` (`REMOVE`: back to stock) for ``entry``; why not, or None."""
-        return None
+        raise NotImplementedError
 
     def meta(self, entry: Entry, room: int) -> list[Line]:
         """The description area's last lines for ``entry``, ``room`` cells wide."""
-        return []
+        raise NotImplementedError
 
     # -- rows -------------------------------------------------------------------
 
@@ -382,56 +369,46 @@ class RowsView(View):
     def typing(self) -> bool:  # type: ignore[override]
         return self.editing is not None
 
+    def heading(self, index: int) -> bool:
+        return isinstance(self.rows[index], str)
+
+    def show_rows(self, rows: list[Entry | str], cursor: int = 0) -> None:
+        """List ``rows``, the cursor on ``cursor`` or the setting nearest it."""
+        self.rows = rows
+        self.label_w = max((get_cwidth(row.label) for row in rows if isinstance(row, Entry)), default=10) + 2
+        self.cursor = cursor
+        self.move(0)
+
     def current(self) -> Entry | None:
-        rows = self.rows()
-        if not rows:
-            return None
-        self.cursor = max(0, min(self.cursor, len(rows) - 1))
-        if isinstance(rows[self.cursor], str):
-            self.cursor = Cursor.step(self.cursor, 1, len(rows), lambda i: isinstance(rows[i], str))
-        row = rows[self.cursor]
-        return row if isinstance(row, Entry) else None
+        return self.rows[self.cursor] if self.rows else None
 
-    def move(self, step: int) -> None:
-        rows = self.rows()
-        self.cursor = Cursor.step(self.cursor, step, len(rows), lambda i: isinstance(rows[i], str))
-        self.detailed = ""
+    def click(self, line: int) -> Click | None:
+        return super().click(line) if self.editing is None else None
 
-    def toggle_details(self) -> None:
-        entry = self.current()
-        self.detailed = "" if entry is None or self.detailed == entry.name else entry.name
-
-    def row_lines(self, room: int) -> tuple[list[Line], dict[int, Callable[[int], None]]]:
-        rows = self.rows()
-        labels = [get_cwidth(row.label) for row in rows if isinstance(row, Entry)]
-        label_w = min(max(labels, default=10) + 2, max(14, room * 2 // 5))
+    def settings_body(self, room: int, height: int, head: list[Line]) -> Body:
+        label_w = min(self.label_w, max(14, room * 2 // 5))
         tag_w = 8
         value_w = max(6, room - label_w - tag_w - 1)
-        lines: list[Line] = []
-        clicks: dict[int, Callable[[int], None]] = {}
-        for index, row in enumerate(rows):
+
+        def draw(index: int, row: Entry | str) -> Line:
             if isinstance(row, str):
-                lines.append([("heading", row)])
-                continue
-            if self.editing is None:
-                clicks[index] = self.click(index)
+                return [("heading", row)]
             changed = self.changed(row)
             if self.editing is not None and index == self.cursor:
-                cell = self.editing.render(value_w, focused=True, hide=self.app.hidden and bool(row.spec and row.spec.secret))
+                cell = self.editing.render(value_w, focused=True, hide=self.app.hidden)
             else:
                 text, empty = self.display(row)
-                kind = editor(row)
-                if kind == "bool" and not empty:
-                    on = text == "on"
-                    cell = fit([("good" if on else "quiet", "● " if on else "○ "),
-                                ("value" if changed else "plain", text)], value_w)
-                else:
-                    cell = fit([("quiet" if empty else ("value" if changed else "plain"), text.replace("\n", " "))],
-                               value_w)
+                style = "quiet" if empty else "value" if changed else "plain"
+                parts = [(style, text.replace("\n", " "))]
+                if not empty and row.spec is not None and row.spec.type == "bool":
+                    parts.insert(0, ("good", "● ") if text == "on" else ("quiet", "○ "))
+                cell = fit(parts, value_w)
             word, style = self.tag(row)
-            lines.append([("label" if not changed else "title", pad(row.label, label_w - 2)), ("", "  "), *cell, ("", " "),
-                          (style, pad(word, tag_w))])
-        return lines, clicks
+            return [("title" if changed else "label", pad(row.label, label_w - 2)), ("", "  "), *cell, ("", " "),
+                    (style, pad(word, tag_w))]
+
+        title, foot = self.describe(self.current(), room)
+        return self.listed(self.rows, draw, head=head, foot=foot, foot_title=title, foot_max=max(4, (height - 4) // 2))
 
     def describe(self, entry: Entry, room: int) -> tuple[Line, list[Line]]:
         """The description area for ``entry``: its title and lines."""
@@ -450,10 +427,14 @@ class RowsView(View):
 
     # -- changing a row -----------------------------------------------------------
 
-    def save(self, entry: Entry, value: Any) -> bool:
-        error = self.write(entry, value)
-        self.error = error or ""
-        return error is None
+    def typed(self, entry: Entry, text: str) -> str | None:
+        """Save what ``text`` sets ``entry`` to; why not, or None."""
+        value, error = parse(entry, text)
+        return error or self.write(entry, value)
+
+    def take(self, entry: Entry, text: str) -> None:
+        """`typed`, why not shown under the rows."""
+        self.error = self.typed(entry, text) or ""
 
     def activate(self, how: str) -> None:
         """Enter, space, ← or → on the row under the cursor."""
@@ -464,15 +445,13 @@ class RowsView(View):
         kind = editor(entry)
         current = self.value(entry)
         if kind == "bool":
-            if how in ("enter", " ", "left", "right"):
-                self.save(entry, not bool(current))
-        elif kind in ("choice", "open"):
-            if how == "enter":
-                self.pick_choice(entry)
-            else:
-                self.cycle(entry, -1 if how == "left" else 1)
+            self.error = self.write(entry, not current) or ""
+        elif kind in ("choice", "open") and how != "enter":
+            self.cycle(entry, -1 if how == "left" else 1)
         elif how != "enter":
             return
+        elif kind in ("choice", "open"):
+            self.pick_choice(entry)
         elif kind == "roles":
             self.app.go_tab("roles")
         elif kind == "key":
@@ -480,42 +459,20 @@ class RowsView(View):
         elif kind == "model":
             from .login_tui_models import ModelPicker
 
-            def picked(model: str) -> None:
-                value, error = parse(entry, model)
-                if error:
-                    self.error = error
-                else:
-                    self.save(entry, value)
-
-            self.app.push(ModelPicker(self.app, msgs.LOGIN_FRAME_PICK_SETTING.text(setting=entry.label), picked,
-                                      current=current if isinstance(current, str) else None))
+            self.app.push(ModelPicker(self.app, msgs.LOGIN_FRAME_PICK_SETTING.text(setting=entry.label),
+                                      lambda model: self.take(entry, model), current=current))
         elif kind == "json":
-            self.app.push(JsonEditor(self.app, entry, as_text(entry, current), lambda text: self._typed(entry, text)))
+            self.app.push(JsonEditor(self.app, entry, as_text(entry, current), lambda text: self.typed(entry, text)))
         else:
-            self.editing = LineEdit(as_text(entry, current), secret=bool(entry.spec and entry.spec.secret))
-
-    def _typed(self, entry: Entry, text: str) -> str | None:
-        value, error = parse(entry, text)
-        if error:
-            return error
-        return self.write(entry, value)
-
-    def choice_values(self, entry: Entry) -> list[str]:
-        found = choices(entry)
-        values = list(found.values) if found is not None else []
-        return ([""] if found is not None and found.empty is not None else []) + values
+            self.editing = LineEdit(as_text(entry, current), secret=entry.secret)
 
     def cycle(self, entry: Entry, step: int) -> None:
-        values = self.choice_values(entry)
-        if not values:
-            return
-        text = as_text(entry, self.value(entry))
-        at = values.index(text) if text in values else -1
-        value, error = parse(entry, values[(at + step) % len(values)])
-        if error:
-            self.error = error
-        else:
-            self.save(entry, value)
+        found = choices(entry)
+        values = [*([""] if found.empty is not None else []), *found.values]
+        if values:
+            text = as_text(entry, self.value(entry))
+            at = values.index(text) if text in values else -1
+            self.take(entry, values[(at + step) % len(values)])
 
     def pick_choice(self, entry: Entry) -> None:
         found = choices(entry)
@@ -540,47 +497,46 @@ class RowsView(View):
                                               ("quiet", meaning.words() if meaning is not None else "")],
                                       value, meaning.words() if meaning is not None else entry.help))
 
-        def picked(value: str) -> None:
-            parsed, error = parse(entry, value)
-            if error:
-                self.error = error
-            else:
-                self.save(entry, parsed)
-
         title = msgs.LOGIN_FRAME_PICK_SETTING.text(setting=entry.label)
         if found.open:
             items.insert(0, PickItem(None, [("quiet", msgs.LOGIN_PICK_OPEN.text())], heading=True))
-        self.app.push(ChoicePicker(self.app, title, items, picked, current=current, typed=found.open,
+        self.app.push(ChoicePicker(self.app, title, items, lambda value: self.take(entry, value),
+                                   current=current, typed=found.open,
                                    foot_title=entry.label))
 
-    def edit_key(self, key: str, data: str) -> bool:
-        """A key while a value is being typed in place."""
-        entry = self.current()
-        if entry is None or self.editing is None:
-            self.editing = None
-            return False
-        if key == "escape":
-            self.editing = None
-            self.error = ""
-            return True
-        if key == "enter":
-            value, error = parse(entry, self.editing.text)
-            if error:
-                self.error = error
-                return True
-            if self.save(entry, value):
+    def rows_key(self, key: str, data: str = "") -> bool:
+        """The keys every list of settings takes; those of a value being
+        typed in place first."""
+        if self.editing is not None:
+            if key == "enter":
+                self.take(self.current(), self.editing.text)
+                if not self.error:
+                    self.editing = None
+            elif key == "escape":
                 self.editing = None
+                self.error = ""
+            elif self.editing.key(key, data):
+                self.error = ""
             return True
-        if self.editing.key(key, data):
-            self.error = ""
-            return True
+        step = page_keys(key)
+        if step is not None:
+            self.error = self.detailed = ""
+            self.move(step)
+        elif key in ("enter", " ", "left", "right"):
+            self.activate(key)
+        elif key == "r":
+            self.reset()
+        elif key == "?":
+            entry = self.current()
+            self.detailed = "" if self.detailed == entry.name else entry.name
+        else:
+            return False
         return True
 
     def reset(self) -> None:
         entry = self.current()
         if entry is not None:
-            self.error = ""
-            self.save(entry, REMOVE)
+            self.error = self.write(entry, REMOVE) or ""
 
 
 class ChoicePicker(ListPicker):
@@ -592,9 +548,9 @@ class ChoicePicker(ListPicker):
         self.typed = typed
         super().__init__(app, title, items, on_pick, current=current, foot_title=foot_title)
 
-    def _filtered(self) -> list[PickItem]:
-        rows = super()._filtered()
-        query = self.edit.text.strip()
+    def found(self, query: str) -> list[PickItem]:
+        rows = super().found(query)
+        query = query.strip()
         if self.typed and query and " " not in query and not any(
                 not item.heading and item.value == query for item in rows):
             rows.append(PickItem(query, [("label", msgs.LOGIN_PICK_TYPED.text(model=query))], query,
@@ -627,7 +583,7 @@ class JsonEditor(View):
             foot_lines += [[("quiet", line)] for line in wrap(msgs.LOGIN_EXAMPLE.text(example=self.entry.example), room)]
         foot_rows = min(len(foot_lines), max(2, height // 3))
         editor_rows = max(3, height - foot_rows - 1)
-        return Body(head=self.edit.render(room, editor_rows), foot=foot_lines, foot_max=foot_rows,
+        return Body(head=self.edit.draw(room, editor_rows), foot=foot_lines, foot_max=foot_rows,
                     foot_title=[("value", self.entry.label), ("quiet", "  " + self.entry.name)])
 
     def hints(self) -> str:
@@ -666,39 +622,41 @@ class SettingsView(RowsView):
         self.search: LineEdit | None = None
         self.cursors: dict[int, int] = {}
         self.tab_spans: list[tuple[int, int, int]] = []
+        self.show_tab(0)
 
     @property
     def typing(self) -> bool:  # type: ignore[override]
         return self.editing is not None or self.search is not None
 
-    def rows(self) -> list[Entry | str]:
-        if self.search is not None:
-            query = self.search.text.strip()
-            if not query:
-                return []
-            # Best first: the words run on in the label, then in the /set
-            # name, then they are anywhere in the label, the name, the
-            # description. A section ranks as its best row.
-            groups: dict[tuple[str, str], list[tuple[int, Entry]]] = {}
-            for entry in entries():
-                if matches(entry.search, query):
-                    groups.setdefault((entry.tab, entry.section), []).append((search_rank(entry, query), entry))
-            out: list[Entry | str] = []
-            for (tab, section), found in sorted(groups.items(), key=lambda item: min(r for r, _e in item[1])):
-                out.append(f"{tab_label(tab)} › {section_label(tab, section)}")
-                out.extend(entry for _rank, entry in sorted(found, key=lambda pair: pair[0]))
-            return out
-        tab = self.tabs[self.tab]
-        out = []
+    def show_tab(self, tab: int) -> None:
+        """List ``tab``'s settings, the cursor where it was left there."""
+        self.tab = tab
+        name = self.tabs[tab]
+        rows: list[Entry | str] = []
         section = None
         for entry in entries():
-            if entry.tab != tab:
-                continue
-            if entry.section != section:
-                section = entry.section
-                out.append(section_label(tab, section))
-            out.append(entry)
-        return out
+            if entry.tab == name:
+                if entry.section != section:
+                    section = entry.section
+                    rows.append(section_label(name, section))
+                rows.append(entry)
+        self.show_rows(rows, self.cursors.get(tab, 0))
+
+    def show_found(self) -> None:
+        """List what the search finds, best first; a section ranks as its
+        best row."""
+        query = self.search.text.strip()
+        groups: dict[tuple[str, str], list[tuple[int, Entry]]] = {}
+        for entry in entries() if query else ():
+            rank = search_rank(entry, query)
+            if rank is not None:
+                groups.setdefault((entry.tab, entry.section), []).append((rank, entry))
+        rows: list[Entry | str] = []
+        for (tab, section), found in sorted(groups.items(), key=lambda item: min(rank for rank, _e in item[1])):
+            rows.append(f"{tab_label(tab)} › {section_label(tab, section)}")
+            rows.extend(entry for _rank, entry in sorted(found, key=lambda pair: pair[0]))
+        self.found = sum(map(len, groups.values()))
+        self.show_rows(rows)
 
     def value(self, entry: Entry) -> Any:
         return self.app.collected.value(entry)
@@ -732,27 +690,26 @@ class SettingsView(RowsView):
         return None
 
     def meta(self, entry: Entry, room: int) -> list[Line]:
-        parts: list[str] = [msgs.LOGIN_META_STOCK.text(value=self.stock_text(entry))]
+        stock_text = shown_value(entry, stock(entry), self.app.hidden)[0]
+        parts: list[str] = [msgs.LOGIN_META_STOCK.text(value=stock_text)]
         source = self.app.collected.sources.get(entry.name)
         if source == "env":
-            parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=key_variable(entry) if entry.spec else entry.name))
+            parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=key_variable(entry)))
         elif source is not None:
             parts.append(msgs.LOGIN_META_SET_IN.text(path=settings_file.shown(source)))
         when = _WHEN.get(entry.when)
         if when is not None:
             parts.append(when.text())
         out: list[Line] = []
-        if editor(entry) == "key":
+        kind = editor(entry)
+        if kind == "key":
             out += [[("label", line)] for line in wrap(msgs.LOGIN_SETTING_IS_A_KEY.text(variable=key_variable(entry)),
                                                        room)]
-        if self.editing is None:
-            found = (setting_choices.fset_listing(entry.name) if entry.fset
-                     else setting_choices.setting_listing(entry.name)) if editor(entry) not in ("bool", "model") else []
-            if editor(entry) in ("choice", "text") and found:
-                out += [[("quiet", line)] for line in wrap(found[0], room)[:2]]
-        else:
-            found = setting_choices.fset_listing(entry.name) if entry.fset else setting_choices.setting_listing(entry.name)
-            out += [[("quiet", line)] for text in found[:2] for line in wrap(text, room)[:2]]
+        # What it takes: at more length while it is being typed.
+        shown = 2 if self.editing is not None else 1 if kind in ("choice", "text") else 0
+        if shown:
+            listing = setting_choices.fset_listing if entry.fset else setting_choices.setting_listing
+            out += [[("quiet", line)] for text in listing(entry.name)[:shown] for line in wrap(text, room)[:2]]
         return out + [[("quiet", line)] for line in wrap(" · ".join(parts), room)]
 
     def _subtabs(self, room: int) -> tuple[Line, list[tuple[int, int, int]]]:
@@ -777,31 +734,21 @@ class SettingsView(RowsView):
         return out, spans
 
     def body(self, room: int, height: int) -> Body:
-        head: list[Line] = []
-        head_clicks: dict[int, Callable[[int], None]] = {}
-        if self.search is not None:
-            matched = sum(1 for row in self.rows() if isinstance(row, Entry))
-            head.append(search_line(self.search, room, shown=matched, total=len(entries()),
-                                    focused=self.editing is None, placeholder=msgs.LOGIN_SEARCH_SETTINGS.text()))
-        else:
-            line, spans = self._subtabs(room)
-            head.append(line)
-            head_clicks[0] = lambda x, spans=spans: self._click_tab(spans, x)
-        head.append([])
-        lines, clicks = self.row_lines(room)
-        entry = self.current()
-        if entry is None:
-            if self.search is not None and self.search.text.strip():
-                lines = [[("quiet", msgs.LOGIN_SEARCH_NOTHING.text())]]
-            elif self.search is not None:
-                lines = [[("quiet", msgs.LOGIN_SEARCH_HELP.text())]]
-            return Body(lines=lines, head=head, head_clicks=head_clicks)
-        title, foot = self.describe(entry, room)
-        return Body(lines=lines, cursor=self.cursor, head=head, head_clicks=head_clicks, foot=foot,
-                    foot_title=title, clicks=clicks, foot_max=max(4, (height - 4) // 2))
+        if self.search is None:
+            line, self.tab_spans = self._subtabs(room)
+            return self.settings_body(room, height, [line, []])
+        head = [search_line(self.search, room, shown=self.found, total=len(entries()),
+                            focused=self.editing is None, placeholder=msgs.LOGIN_SEARCH_SETTINGS.text()), []]
+        if self.rows:
+            return self.settings_body(room, height, head)
+        nothing = msgs.LOGIN_SEARCH_NOTHING if self.search.text.strip() else msgs.LOGIN_SEARCH_HELP
+        return Body(lines=[[("quiet", nothing.text())]], head=head)
 
-    def _click_tab(self, spans: list[tuple[int, int, int]], x: int) -> None:
-        for start, end, index in spans:
+    def head_click(self, line: int) -> Click | None:
+        return self._click_tab if line == 0 and self.search is None else None
+
+    def _click_tab(self, x: int) -> None:
+        for start, end, index in self.tab_spans:
             if start <= x < end:
                 self.switch(index - self.tab)
 
@@ -818,68 +765,47 @@ class SettingsView(RowsView):
 
     def switch(self, step: int) -> None:
         self.cursors[self.tab] = self.cursor
-        self.tab = (self.tab + step) % len(self.tabs)
-        self.cursor = self.cursors.get(self.tab, 0)
+        self.show_tab((self.tab + step) % len(self.tabs))
         self.top = 0
         self.error = ""
 
     def show(self, name: str) -> None:
         """Put the cursor on setting ``name``."""
-        for index, tab in enumerate(self.tabs):
-            if any(entry.name == name and entry.tab == tab for entry in entries()):
-                self.search = None
-                self.tab = index
-                rows = self.rows()
-                self.cursor = next(i for i, row in enumerate(rows) if isinstance(row, Entry) and row.name == name)
-                return
+        entry = next((entry for entry in entries() if entry.name == name), None)
+        if entry is not None:
+            self.search = None
+            self.show_tab(self.tabs.index(entry.tab))
+            self.cursor = self.rows.index(entry)
 
     def key(self, key: str, data: str = "") -> bool:
-        if self.editing is not None:
-            return self.edit_key(key, data)
-        step = page_keys(key)
-        if step is not None:
-            self.error = ""
-            self.move(step)
+        if self.search is None:
+            if self.editing is None and key in ("left", "right"):
+                self.switch(-1 if key == "left" else 1)
+            elif self.editing is None and key == "/":
+                self.cursors[self.tab] = self.cursor
+                self.search = LineEdit()
+                self.show_found()
+                self.top = 0
+            else:
+                return self.rows_key(key, data)
             return True
-        if self.search is not None:
-            if key == "escape":
-                found = self.current()
-                self.search = None
-                if found is not None:
-                    self.show(found.name)
-                else:
-                    self.cursor = self.cursors.get(self.tab, 0)
-                return True
-            if key == "enter":
-                self.activate("enter")
-                return True
-            if key == "c-r":
-                self.reset()
-                return True
-            if self.search.key(key, data):
-                self.cursor = 0
-                self.move(0)
-                return True
-            return False
-        if key in ("left", "right"):
-            self.switch(-1 if key == "left" else 1)
-            return True
-        if key in ("enter", " "):
-            self.activate(key)
-            return True
-        if key == "r":
+        if self.editing is not None or key == "enter" or page_keys(key) is not None:
+            return self.rows_key(key, data)
+        if key == "escape":
+            entry = self.current()
+            self.search = None
+            if entry is not None:
+                self.show(entry.name)
+            else:
+                self.show_tab(self.tab)
+        elif key == "c-r":
             self.reset()
-            return True
-        if key == "?":
-            self.toggle_details()
-            return True
-        if key == "/":
-            self.search = LineEdit()
-            self.cursors[self.tab] = self.cursor
-            self.cursor = 0
-            self.top = 0
-            return True
-        return False
+        elif self.search.key(key, data):
+            self.detailed = ""
+            self.show_found()
+        else:
+            return False
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -890,9 +816,9 @@ def default_entries() -> list[Entry | str]:
     """The rows of the parameters editor: `login_defaults.KEYS`, the model's
     own settings and then sampling."""
     by_name = {entry.name: entry for entry in entries()}
-    model = [by_name[key] for key in login_defaults.KEYS if by_name[key].section != "sampling"]
-    sampling = [by_name[key] for key in login_defaults.KEYS if by_name[key].section == "sampling"]
-    return [section_label("model", "model"), *model, section_label("model", "sampling"), *sampling]
+    rows = [by_name[key] for key in login_defaults.KEYS]
+    return [section_label("model", "model"), *(entry for entry in rows if entry.section != "sampling"),
+            section_label("model", "sampling"), *(entry for entry in rows if entry.section == "sampling")]
 
 
 class DefaultsView(RowsView):
@@ -907,18 +833,13 @@ class DefaultsView(RowsView):
         self.get = get
         self.put = put
         self.scope_help = scope_help
-
-    def rows(self) -> list[Entry | str]:
-        return default_entries()
+        self.show_rows(default_entries())
 
     def value(self, entry: Entry) -> Any:
         return self.get().get(entry.name)
 
     def changed(self, entry: Entry) -> bool:
         return entry.name in self.get()
-
-    def stock_text(self, entry: Entry) -> str:
-        return msgs.LOGIN_VALUE_FALLS_BACK.text()
 
     def display(self, entry: Entry) -> tuple[str, bool]:
         value = self.value(entry)
@@ -948,33 +869,18 @@ class DefaultsView(RowsView):
         return [("title", self._title)]
 
     def body(self, room: int, height: int) -> Body:
-        lines, clicks = self.row_lines(room)
-        entry = self.current()
-        title, foot = self.describe(entry, room) if entry is not None else ([], [])
-        return Body(lines=lines, cursor=self.cursor, foot=foot, foot_title=title, clicks=clicks,
-                    foot_max=max(4, (height - 4) // 2))
+        return self.settings_body(room, height, [])
 
     def hints(self) -> str:
         return (msgs.LOGIN_HINT_SETTING_EDIT if self.editing is not None else msgs.LOGIN_HINT_DEFAULTS).text()
 
     def key(self, key: str, data: str = "") -> bool:
-        if self.editing is not None:
-            return self.edit_key(key, data)
-        step = page_keys(key)
-        if step is not None:
-            self.error = ""
-            self.move(step)
+        if self.rows_key(key, data):
             return True
-        if key in ("enter", " ", "left", "right"):
-            self.activate(key)
-            return True
-        if key in ("r", "d", "delete"):
+        if key in ("d", "delete"):
             self.reset()
-            return True
-        if key == "?":
-            self.toggle_details()
-            return True
-        if key == "escape":
+        elif key == "escape":
             self.app.pop()
-            return True
-        return False
+        else:
+            return False
+        return True

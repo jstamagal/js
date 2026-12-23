@@ -19,17 +19,15 @@ from prompt_toolkit.utils import get_cwidth
 from . import messages as msgs, model_metadata, reasoning
 from .login_tui_kit import (
     Body,
-    Cursor,
     Line,
-    LineEdit,
-    View,
+    ListView,
+    SearchList,
     described,
     fit,
     humanize_tokens,
     matches,
     money,
     pad,
-    page_keys,
     rpad,
     search_line,
 )
@@ -128,132 +126,89 @@ def model_choices(cache: dict[str, list[str]], saved: Sequence[str] = ()) -> lis
     return [f"{pid}/{model}" for pid in order for model in cache[pid]]
 
 
-class ModelPicker(View):
+class ModelPicker(SearchList):
     """Pick a model for a role or a setting. ``on_pick`` gets the model as
-    `-m` takes it. ``provider`` keeps the list to one login's models;
-    ``roles`` says which roles hold each model, for the description."""
-
-    typing = True
+    `-m` takes it; an id no login listed can be picked as typed. ``roles``
+    says which roles hold each model, for the description."""
 
     def __init__(self, app: Any, title: str, on_pick: Callable[[str], None], *, current: str | None = None,
-                 provider: str | None = None, typed: bool = True,
-                 roles: Callable[[str], list[str]] | None = None) -> None:
-        super().__init__(app)
-        self._title = title
-        self.on_pick = on_pick
-        self.typed = typed
-        self.roles = roles or (lambda _choice: [])
-        self.edit = LineEdit()
-        self.all = model_choices(app.cache, list(app.saved))
+                 roles: Callable[[str], list[str]] = lambda _choice: []) -> None:
+        super().__init__(app, title, on_pick)
+        self.roles = roles
+        self.all = model_choices(app.cache, app.saved)
+        self.listed_ids = set(self.all)
         self.providers = [None, *dict.fromkeys(choice.partition("/")[0] for choice in self.all)]
-        self.provider = provider if provider in self.providers else None
-        self.locked = provider is not None
+        self.provider: str | None = None
         self.facts: ModelFacts = app.facts
-        self.rows: list[str] = []
-        self.cursor = 0
-        self._refilter()
-        if current in self.rows:
+        self.refilter()
+        if current in self.listed_ids:
             self.cursor = self.rows.index(current)
 
-    def _refilter(self) -> None:
-        query = self.edit.text.strip()
-        pool = [c for c in self.all if self.provider is None or c.startswith(self.provider + "/")]
-        self.rows = [c for c in pool if matches(c, query)] if query else pool
-        if query and self.typed and query not in self.rows and " " not in query:
-            # A model id no login listed: first when nothing matched it.
-            self.rows = [*self.rows, query] if self.rows else [query]
-        self.cursor = 0
-
-    def _is_typed(self, choice: str) -> bool:
-        return choice not in self.all
-
-    def title(self) -> Line:
-        return [("title", self._title)]
+    def found(self, query: str) -> list[str]:
+        query = query.strip()
+        self.pool = [c for c in self.all if self.provider is None or c.startswith(self.provider + "/")]
+        rows = [c for c in self.pool if matches(c, query)] if query else self.pool
+        # A model id no login listed goes under what matched it.
+        return [*rows, query] if query and " " not in query and query not in rows else rows
 
     def _pills(self, room: int) -> Line:
-        if self.locked:
-            return [("quiet", msgs.LOGIN_MODELS_OF.text(provider=self.provider))]
         out: Line = [("quiet", msgs.LOGIN_PICK_PROVIDER_PILLS.text() + " ")]
         for provider in self.providers:
             name = provider or msgs.LOGIN_PICK_ALL.text()
-            out.append(("pill", f" {name} ") if provider == self.provider else ("label", f" {name} "))
+            out.append(("pill" if provider == self.provider else "label", f" {name} "))
             out.append(("", " "))
         return fit(out, room)
 
     def body(self, room: int, height: int) -> Body:
-        pool = sum(1 for c in self.all if self.provider is None or c.startswith(self.provider + "/"))
-        shown = sum(1 for c in self.rows if not self._is_typed(c))
-        head = [search_line(self.edit, room, shown=shown, total=pool, placeholder=msgs.LOGIN_PICK_MODEL_PLACEHOLDER.text()),
-                self._pills(room), []]
+        # Only the last row can be one typed in.
+        shown = len(self.rows) - bool(self.rows and self.rows[-1] not in self.listed_ids)
+        head = [search_line(self.edit, room, shown=shown, total=len(self.pool),
+                            placeholder=msgs.LOGIN_PICK_MODEL_PLACEHOLDER.text()), self._pills(room), []]
+        if not self.rows:
+            return Body(lines=[[("quiet", msgs.LOGIN_PICK_NO_MODELS.text())]], head=head)
         ctx_w, price_w = 6, 13
         name_w = max(10, room - ctx_w - price_w - 4)
-        lines: list[Line] = []
-        clicks: dict[int, Callable[[int], None]] = {}
-        # Only the rows near the cursor ask the catalog.
-        near = range(max(0, self.cursor - height), min(len(self.rows), self.cursor + height + 1))
-        for index, choice in enumerate(self.rows):
-            clicks[index] = self.click(index)
-            if self._is_typed(choice):
-                lines.append([("label", "+ "), ("label", elide(msgs.LOGIN_PICK_TYPED.text(model=choice), room - 2))])
-                continue
-            provider_id, _slash, model = choice.partition("/")
-            context, _out, price, _images = self.facts.peek(choice) if index in near else (None, None, None, None)
-            name = elide(provider_id + "/" + model, name_w)
-            head_len = min(len(provider_id) + 1, len(name))
-            lines.append([("quiet", name[:head_len]), ("value", name[head_len:]),
-                          ("", " " * (name_w - get_cwidth(name))), ("", "  "),
-                          ("quiet", rpad(humanize_tokens(context), ctx_w)), ("", "  "),
-                          ("money", rpad(f"${money(price[0])}/{money(price[1])}" if price else "", price_w))])
-        if not self.rows:
-            lines.append([("quiet", msgs.LOGIN_PICK_NO_MODELS.text())])
-        foot = self._detail(room) if self.rows else []
-        return Body(lines=lines, cursor=self.cursor if self.rows else None, head=head, foot=foot,
-                    foot_title=[("value", self.rows[self.cursor])] if self.rows else [], clicks=clicks)
+
+        def draw(_index: int, choice: str) -> Line:
+            if choice not in self.listed_ids:
+                return [("label", "+ "), ("label", elide(msgs.LOGIN_PICK_TYPED.text(model=choice), room - 2))]
+            context, _out, price, _images = self.facts.peek(choice)
+            name = elide(choice, name_w)
+            head_len = min(choice.index("/") + 1, len(name))
+            return [("quiet", name[:head_len]), ("value", name[head_len:]),
+                    ("", " " * (name_w - get_cwidth(name))), ("", "  "),
+                    ("quiet", rpad(humanize_tokens(context), ctx_w)), ("", "  "),
+                    ("money", rpad(f"${money(price[0])}/{money(price[1])}" if price else "", price_w))]
+
+        return self.listed(self.rows, draw, head=head, foot=self._detail(room),
+                           foot_title=[("value", self.rows[self.cursor])])
 
     def _detail(self, room: int) -> list[Line]:
         choice = self.rows[self.cursor]
-        if self._is_typed(choice):
+        if choice not in self.listed_ids:
             return described(msgs.LOGIN_PICK_TYPED_HELP.text(model=choice), room)
-        lines: list[Line] = [self.facts.line(choice, room)]
         held = self.roles(choice)
-        lines.append([("quiet", elide(msgs.LOGIN_FACT_ROLES.text(roles=", ".join(held)) if held
-                                    else msgs.LOGIN_FACT_NO_ROLES.text(), room))])
-        return lines
+        return [self.facts.line(choice, room),
+                [("quiet", elide(msgs.LOGIN_FACT_ROLES.text(roles=", ".join(held)) if held
+                                 else msgs.LOGIN_FACT_NO_ROLES.text(), room))]]
 
     def hints(self) -> str:
-        return (msgs.LOGIN_HINT_MODEL_PICK_LOCKED if self.locked else msgs.LOGIN_HINT_MODEL_PICK).text()
+        return msgs.LOGIN_HINT_MODEL_PICK.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        step = page_keys(key)
-        if step is not None and key not in ("home", "end"):
-            self.cursor = Cursor.step(self.cursor, step, len(self.rows))
-            return True
-        if key in ("tab", "s-tab") and not self.locked:
-            at = self.providers.index(self.provider)
-            self.provider = self.providers[(at + (1 if key == "tab" else -1)) % len(self.providers)]
-            self._refilter()
-            return True
-        if key == "escape":
-            if self.edit.text:
-                self.edit.set("")
-                self._refilter()
-            else:
-                self.app.pop()
-            return True
-        if key == "enter":
-            if self.rows:
-                self.app.pop()
-                self.on_pick(self.rows[self.cursor])
-            return True
-        if self.edit.key(key, data):
-            self._refilter()
-            return True
-        return False
+        if key not in ("tab", "s-tab"):
+            return super().key(key, data)
+        at = self.providers.index(self.provider)
+        self.provider = self.providers[(at + (1 if key == "tab" else -1)) % len(self.providers)]
+        self.refilter()
+        return True
 
 
-class EffortPicker(View):
+class EffortPicker(ListView):
     """The efforts a model can run at, in a row; Enter hands the one under
     the cursor (None: no effort of its own) to ``on_pick``."""
+
+    rows = EFFORTS
 
     def __init__(self, app: Any, title: str, role: str, model: str, current: str | None,
                  on_pick: Callable[[str | None], None], *, inherit: str, inherit_help: str) -> None:
@@ -262,8 +217,8 @@ class EffortPicker(View):
         self.role = role
         self.model = model
         self.on_pick = on_pick
-        self.inherit = inherit
-        self.inherit_help = inherit_help
+        self.words = {None: inherit}
+        self.meanings = {None: inherit_help}
         self.cursor = EFFORTS.index(current) if current in EFFORTS else 0
         self.custom = current if current not in EFFORTS else None
         self.allowed = reasoning.supported_efforts(model.rpartition("/")[2] or model)
@@ -272,10 +227,14 @@ class EffortPicker(View):
         return [("title", self._title)]
 
     def _word(self, effort: str | None) -> str:
-        return self.inherit if effort is None else effort
+        return self.words.get(effort, effort)
 
     def _meaning(self, effort: str | None) -> str:
-        return self.inherit_help if effort is None else EFFORT_MEANINGS[effort].text()
+        return self.meanings.get(effort) or EFFORT_MEANINGS[effort].text()
+
+    def _off_ladder(self, effort: str | None) -> bool:
+        """Whether the model's own efforts leave this one out."""
+        return self.allowed is not None and effort not in (None, "off") and effort not in self.allowed
 
     def body(self, room: int, height: int) -> Body:
         head: list[Line] = [[("label", self.role.upper()), ("quiet", "  →  "), ("value", self.model)]]
@@ -284,35 +243,29 @@ class EffortPicker(View):
             head.append([("quiet", elide(msgs.LOGIN_EFFORT_TAKES.text(efforts=", ".join(ladder)), room))])
         head.append([])
         word_w = max(get_cwidth(self._word(effort)) for effort in EFFORTS) + 3
-        lines: list[Line] = []
-        clicks: dict[int, Callable[[int], None]] = {}
-        for index, effort in enumerate(EFFORTS):
-            off_ladder = effort not in (None, "off") and self.allowed is not None and effort not in self.allowed
-            lines.append([("quiet" if off_ladder else "value", pad(self._word(effort), word_w)),
-                          ("quiet", elide(self._meaning(effort), room - word_w))])
-            clicks[index] = self.click(index)
+
+        def draw(_index: int, effort: str | None) -> Line:
+            return [("quiet" if self._off_ladder(effort) else "value", pad(self._word(effort), word_w)),
+                    ("quiet", elide(self._meaning(effort), room - word_w))]
+
         effort = EFFORTS[self.cursor]
         extra: list[Line] = []
         if self.custom:
             extra.append([("quiet", msgs.LOGIN_EFFORT_CUSTOM.text(effort=self.custom))])
-        if self.allowed is not None and effort not in (None, "off") and effort not in self.allowed:
+        if self._off_ladder(effort):
             nearest = reasoning.snap_effort(effort, self.allowed) or ""
             extra.append([("money", elide(msgs.LOGIN_EFFORT_NEAREST.text(effort=effort, nearest=nearest), room))])
-        return Body(lines=lines, cursor=self.cursor, head=head, clicks=clicks,
-                    foot=described(self._meaning(effort), room, extra), foot_title=[("value", self._word(effort))])
+        return self.listed(EFFORTS, draw, head=head, foot=described(self._meaning(effort), room, extra),
+                           foot_title=[("value", self._word(effort))])
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_EFFORT.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        if key in ("left", "h", "up", "k", "s-tab"):
-            self.cursor = max(0, self.cursor - 1)
-        elif key in ("right", "l", "down", "j", "tab"):
-            self.cursor = min(len(EFFORTS) - 1, self.cursor + 1)
-        elif key == "home":
-            self.cursor = 0
-        elif key == "end":
-            self.cursor = len(EFFORTS) - 1
+        step = {"left": -1, "h": -1, "up": -1, "k": -1, "s-tab": -1, "right": 1, "l": 1, "down": 1, "j": 1, "tab": 1,
+                "home": -len(EFFORTS), "end": len(EFFORTS)}.get(key)
+        if step is not None:
+            self.move(step)
         elif key == "escape":
             self.app.pop()
         elif key in ("enter", " "):
@@ -321,5 +274,3 @@ class EffortPicker(View):
         else:
             return False
         return True
-
-

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **An agent is on a swarm's bus while it runs, and no longer.** `who`, `js.swarm members`, `quiet` and `*` leave out an agent that ended or was killed, and a name that was only written to; such an agent showed as working, or as `no answer at rollcall`, and kept `quiet` from ever coming true. A recruit no longer starts with its recruiter's seat file, which told it that it was its recruiter, and an alarm that comes due while messages are held is part of their wake. `js.swarm send`, `members`, `quiet`, `cells` and `post` start without loading all of js.
+
 - **A chat has one log, its `session.jsonl`.** js no longer writes `screen.log`, `debug.log`, `events.jsonl` or `compactions/` in a chat, or their counterparts under `var/log/` for a run that saves none; files already there are left alone. `session.jsonl` now also notes failed and retried calls and each compaction attempt, as `event:` marks that a resume skips, with credentials in URLs masked; `session.txt` is still its readable form. For the full request trace, run with `--debug-file FILE`; `-d` shows the concise trace and the answer on the terminal and writes no file. The settings `TRANSCRIPT_*`, `REQUEST_LOG`, `REQUEST_LOG_DIR`, `DEBUG_LOG` and `COMPACTION_LOG_DIR` are gone, and with them the `logs` tab of `settings.json`.
 
 - **A chat's turn count is the turns you took.** The `turns:` line of `session.txt`, the picker and `user_turns` of `js --list-sessions --json` no longer count a line typed into a running turn, the nudge after a reply hit its output cap, or a reminder js wrote on its own. An old chat's count is corrected when it is next written to.
