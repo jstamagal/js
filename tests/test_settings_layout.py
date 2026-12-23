@@ -44,7 +44,7 @@ def test_settings_wrap_retains_custom_format_colour_and_live_source(monkeypatch)
     monkeypatch.setattr(fset, "colour_on", lambda: True)
     monkeypatch.setattr(messages.SETTING_IS.__class__, "format", lambda self: "%C04$0 => %C03$1- END" if self is messages.SETTING_IS else self.default_format())
     values = {"banner": "visible banner"}
-    result = setcmd.show_lines_effective(values, {"BANNER": setcmd.LiveValue("wide 界 " * 30, "test-source")}, "BANNER", columns=50)
+    result = setcmd.show_lines(values, "BANNER", {"BANNER": setcmd.LiveValue("wide 界 " * 30, "test-source")}, columns=50)
     lines = result.lines
     assert all(text_layout.cells(line) <= 50 for line in lines)
     assert any("\x1b[" in line for line in lines)
@@ -56,7 +56,7 @@ def test_settings_wrap_retains_custom_format_colour_and_live_source(monkeypatch)
 @pytest.mark.parametrize("fmt", ["$0", "$1- and $1-"])
 def test_settings_custom_format_without_unique_value_stays_bounded(monkeypatch, fmt):
     monkeypatch.setattr(messages.SETTING_IS.__class__, "format", lambda self: fmt if self is messages.SETTING_IS else self.default_format())
-    result = setcmd.show_lines_effective({}, {"BANNER": setcmd.LiveValue("x" * 150, "source")}, "BANNER", columns=30)
+    result = setcmd.show_lines({}, "BANNER", {"BANNER": setcmd.LiveValue("x" * 150, "source")}, columns=30)
     assert all(text_layout.cells(line) <= 30 for line in result.lines)
     assert "".join(result.lines).count("x") == (300 if fmt.count("$1-") == 2 else 0)
 
@@ -65,7 +65,7 @@ def test_settings_list_wraps_and_still_masks_secret_values():
     values = {"PARANOID_MODE": "on"}
     spec = settings.spec_for("MCP_SERVERS")
     settings.set_dotted(values, spec.path, {"secret": "private" * 30})
-    result = setcmd.show_lines_effective(values, key="*_SERVERS", columns=40)
+    result = setcmd.show_lines(values, key="*_SERVERS", columns=40)
     assert all(text_layout.cells(line) <= 40 for line in result.lines)
     plain = "".join(result.lines)
     assert "MCP_SERVERS" in plain
@@ -114,7 +114,7 @@ def test_live_custom_prefix_is_included_in_value_alignment(monkeypatch):
     original_format = messages.Message.format
     monkeypatch.setattr(messages.Message, "format", lambda self: "prefix $0-" if self is messages.SETTING_LIVE else original_format(self))
     value = "word " * 40
-    result = setcmd.show_lines_effective({}, {"BANNER": setcmd.LiveValue(value, "source")}, "BANNER", columns=100)
+    result = setcmd.show_lines({}, "BANNER", {"BANNER": setcmd.LiveValue(value, "source")}, columns=100)
     marker = messages.SETTING_LIVE.plain(line=messages.SETTING_IS.said(key="BANNER", value="\x00"), source="source")
     indent = text_layout.cells(marker.partition("\x00")[0])
     assert all(fset.plain(line).startswith(" " * indent) for line in result.lines[1:])

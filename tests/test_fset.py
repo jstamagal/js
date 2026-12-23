@@ -31,13 +31,13 @@ def test_a_colour_code_paints_what_follows_and_bare_c_ends_it():
 
 def test_a_format_that_names_a_code_or_word_its_event_lacks_is_refused():
     for bad in ("model is %s", "$NOPE", "%C99", "$1", "100%"):
-        assert setcmd.fset_command({}, f"MODEL_SET {bad}").error is not None, bad
-    assert setcmd.fset_command({}, "NO_ALIASES none: $0").error is not None
-    assert setcmd.fset_command({}, "MODEL_SET %C04$0-%C is $* $$ 100%%").error is None
+        assert setcmd.fset_command(f"MODEL_SET {bad}").error is not None, bad
+    assert setcmd.fset_command("NO_ALIASES none: $0").error is not None
+    assert setcmd.fset_command("MODEL_SET %C04$0-%C is $* $$ 100%%").error is None
 
 
 def test_a_set_format_is_what_the_message_shows():
-    assert setcmd.fset_command({}, "MODEL_SET model is now $0!").error is None
+    assert setcmd.fset_command("MODEL_SET model is now $0!").error is None
     assert msgs.MODEL_SET.line(colour=False, model="m1") == "model is now m1!"
     assert msgs.MODEL_SET.text(model="m1") == "Model: m1"
 
@@ -58,8 +58,8 @@ def _save(path, before, live, *, fset_before):
 
 def test_fset_lines_survive_save_and_load(tmp_path):
     live = settings.seed_defaults()
-    setcmd.fset_command(live, "THEME paper")
-    setcmd.fset_command(live, "MODEL_SET now on $0-")
+    setcmd.fset_command("THEME paper")
+    setcmd.fset_command("MODEL_SET now on $0-")
     setcmd.set_command(live, "TOOLS_DISPLAY 2")
     path = tmp_path / "jsrc"
     _save(path, settings.seed_defaults(), live, fset_before={})
@@ -89,7 +89,7 @@ def _saved_then_reloaded(path, change):
 def test_a_cleared_entry_the_jsrc_sets_is_named_as_set_back_by_save(tmp_path):
     path = tmp_path / "jsrc"
     path.write_text("fset THEME paper\nfset THEME github\n", encoding="utf-8")
-    saved = _saved_then_reloaded(path, lambda live: setcmd.fset_command(live, "-THEME"))
+    saved = _saved_then_reloaded(path, lambda live: setcmd.fset_command("-THEME"))
     assert saved.set_back == ("THEME",)
     assert path.read_text(encoding="utf-8") == "fset THEME paper\nfset THEME github\n"
 
@@ -99,7 +99,7 @@ def test_a_cleared_entry_a_loaded_file_sets_is_named_as_set_back_by_save(tmp_pat
     (tmp_path / "child").write_text("fset THEME paper\n", encoding="utf-8")
     path = tmp_path / "jsrc"
     path.write_text("load child\n", encoding="utf-8")
-    saved = _saved_then_reloaded(path, lambda live: setcmd.fset_command(live, "-THEME"))
+    saved = _saved_then_reloaded(path, lambda live: setcmd.fset_command("-THEME"))
     # The jsrc runs over its settings file: the save says the file it loads sets THEME back.
     assert saved.set_back == ("THEME",)
     assert fset.theme_name() == "paper" != stock
@@ -131,7 +131,7 @@ def test_a_format_on_two_lines_survives_save_and_a_fresh_load(tmp_path):
 def test_an_entry_set_to_nothing_stays_set_to_nothing_after_save(tmp_path):
     path = tmp_path / "jsrc"
     live = settings.seed_defaults()
-    assert setcmd.fset_command(live, 'MODEL_SET ""').error is None
+    assert setcmd.fset_command('MODEL_SET ""').error is None
     _save(path, settings.seed_defaults(), live, fset_before={})
     fset.reset()
     setting_layers.load_config_files(_layer(path), settings.seed_defaults())
@@ -160,10 +160,10 @@ def test_a_theme_in_the_home_wins_over_the_built_in_and_an_unknown_one_is_refuse
     (tmp_path / "etc" / "themes").mkdir(parents=True)
     (tmp_path / "etc" / "themes" / "crush").write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
     (tmp_path / "etc" / "themes" / "broken").write_text("fset COLOR_ERROR #123456\n", encoding="utf-8")
-    assert setcmd.fset_command({}, "THEME crush").error is None
+    assert setcmd.fset_command("THEME crush").error is None
     assert fset.hex_for("COLOR_ERROR") == "#123456"
-    assert setcmd.fset_command({}, "THEME no-such-theme").error is not None
-    assert setcmd.fset_command({}, "THEME broken").error is not None
+    assert setcmd.fset_command("THEME no-such-theme").error is not None
+    assert setcmd.fset_command("THEME broken").error is not None
     assert fset.theme_name() == "crush"
 
 
@@ -171,4 +171,4 @@ def test_a_display_level_is_a_set_setting_and_fset_refuses_it():
     live = settings.seed_defaults()
     assert setcmd.set_command(live, "TOOLS_DISPLAY 2").error is None
     assert settings.knob(live, "TOOLS_DISPLAY") == 2
-    assert setcmd.fset_command(live, "TOOLS_DISPLAY 3").error is not None
+    assert setcmd.fset_command("TOOLS_DISPLAY 3").error is not None

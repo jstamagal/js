@@ -40,13 +40,12 @@ def test_untitled_chat_leaves_no_title():
 
 def test_topbar_format_default_and_none_hides_it():
     with fset.held():
-        settings: dict = {}
         assert status_bar.topbar_format() == status_bar.TOPBAR_DEFAULT_FORMAT
-        assert setcmd.fset_command(settings, "TOPBAR_FORMAT none").error is None
+        assert setcmd.fset_command("TOPBAR_FORMAT none").error is None
         assert status_bar.topbar_format() is None
-        assert setcmd.fset_command(settings, "TOPBAR_FORMAT %T").error is None
+        assert setcmd.fset_command("TOPBAR_FORMAT %T").error is None
         assert status_bar.topbar_format() == "%T"
-        assert setcmd.fset_command(settings, "-TOPBAR_FORMAT").changed
+        assert setcmd.fset_command("-TOPBAR_FORMAT").changed
         assert status_bar.topbar_format() == status_bar.TOPBAR_DEFAULT_FORMAT
 
 

@@ -2981,7 +2981,6 @@ EXPECTED_COMMAND = Message("expected a command", banner=False)
 
 SETTING_NOT_A_HEADER_WANT_NAME_VALUE = "not a header (want 'Name: value'): {entry}"
 
-SETTING_EMPTY_KEY = "empty key: {key!r}"
 
 LOGIN_DEFAULT_NOT_NAME_VALUE_WITH_NAME_ONE_OF = "not NAME=value with NAME one of {value}: {entry}"
 

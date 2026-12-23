@@ -280,7 +280,7 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
                 state.saved["fset"].pop(name, None)
             else:
                 state.saved["fset"][name] = value
-        lines.extend(setcmd.fset_rows(state.settings, name))
+        lines.extend(setcmd.fset_rows(name))
     count = len(reload.keys) + len(reload.entries)
     msgs.say(msgs.SETTINGS_FILE_RELOADED, path=shown, count=msgs.plural(count, "setting"))
     apply_settings_result(setcmd.CommandResult(handled=True, changed=True, lines=lines,
@@ -292,7 +292,7 @@ def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None
     """Render the values the NEXT turn uses, annotating knobs whose live source
     bypasses the store."""
     overlay = _live_settings_overlay_for_state(cfg, state)
-    result = setcmd.show_lines_effective(state.settings, overlay, key, columns=text_layout.block_width())
+    result = setcmd.show_lines(state.settings, key, overlay, columns=text_layout.block_width())
     for out in result.lines:
         print(out)
     return result.error
@@ -379,9 +379,7 @@ def _replayed(result: setcmd.CommandResult) -> str | None:
 
 
 def _cmd_fset(arg: str, state: ReplState, cfg: Config) -> str | None:
-    baseline = cfg.settings if isinstance(getattr(cfg, "settings", None), dict) else None
-    result = setcmd.fset_command(state.settings, arg, baseline,
-                                 columns=None if state.rc_replay else text_layout.block_width())
+    result = setcmd.fset_command(arg, columns=None if state.rc_replay else text_layout.block_width())
     return _replayed(result) if state.rc_replay else apply_settings_result(result, state, cfg)
 
 

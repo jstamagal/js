@@ -112,8 +112,7 @@ def test_every_secret_setting_is_masked_everywhere_settings_are_shown(tmp_path):
         setcmd.set_command(store, "PARANOID_MODE on")
         changed = setcmd.set_command(store, f"{key} {raw}")
         assert changed.error is None, (key, changed.error)
-        printed = [*changed.lines, *setcmd.show_lines(store, key).lines, *setcmd.show_lines(store).lines,
-                   *setcmd.show_lines_effective(store).lines]
+        printed = [*changed.lines, *setcmd.show_lines(store, key).lines, *setcmd.show_lines(store).lines]
         assert not any(SENTINEL in line for line in printed), key
 
         cfg = replace(_compact_test_cfg(tmp_path / key, {"COMPACTION_LOG_DIR": str(tmp_path / key / "f")}),

@@ -249,8 +249,7 @@ def test_colour_codes_paint_text_and_codes(monkeypatch):
 
 def test_fset_status_format_is_live_and_unset_goes_back():
     with fset.held():
-        settings: dict = {}
-        assert setcmd.fset_command(settings, "STATUS_FORMAT %m %e").error is None
+        assert setcmd.fset_command("STATUS_FORMAT %m %e").error is None
         assert fset.plain(status_bar.status_line(40, effort="low", **BAR)).rstrip() == "claude-opus-5-5 effort low"
-        assert setcmd.fset_command(settings, "-STATUS_FORMAT").changed
+        assert setcmd.fset_command("-STATUS_FORMAT").changed
         assert status_bar.status_format() == status_bar.DEFAULT_FORMAT

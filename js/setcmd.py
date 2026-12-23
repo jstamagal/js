@@ -90,14 +90,8 @@ def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
     if isinstance(value, (list, tuple)):
         if not value:
             return _empty_display(spec)
-        import json
         return json.dumps(value)
     return str(value)
-
-
-def _set_specs() -> list[_s.SettingSpec]:
-    """Every setting `set` owns, in the order of `defaults/settings.json`."""
-    return _s.in_layout_order()
 
 
 def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
@@ -108,36 +102,29 @@ def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
     over the names (`/set *_FILE`). No NAME is every setting.
     None when NAME matches nothing."""
     if name is None:
-        return _set_specs(), False
+        return _s.in_layout_order(), False
     spec = _s.spec_for(name)
     if spec is not None:
         return [spec], True
     if any(char in name for char in "*?["):
-        found = [spec for spec in _set_specs() if spelling.matches(name, spec.key)]
+        found = [spec for spec in _s.in_layout_order() if spelling.matches(name, spec.key)]
     else:
         wanted = name.lower()
-        found = [spec for spec in _set_specs()
+        found = [spec for spec in _s.in_layout_order()
                  if wanted in (spec.tab, f"{spec.tab}.{spec.section}")]
         if not found:
-            found = [spec for spec in _set_specs() if spec.section == wanted]
+            found = [spec for spec in _s.in_layout_order() if spec.section == wanted]
     return (found, False) if found else None
-
-
-def show_lines(settings: dict, key: str | None = None, *, columns: int | None = None) -> CommandResult:
-    """`set [NAME]`: the settings NAME selects (`select`) and their values. A
-    setting the store does not hold shows its stock value, the value that runs."""
-    return show_lines_effective(settings, None, key, columns=columns)
 
 
 # ---------------------------------------------------------------------------
 # Effective ("live") view
 #
-# `show_lines` renders the settings STORE — the values the config files set.
+# The settings STORE holds the values the config files set.
 # But a flag (`--model`), a saved login, and env-read sampling (JS_TEMPERATURE ...) feed
 # the next turn WITHOUT ever landing in the store, so the store lies about what
 # runs. The REPL overlays those live sources onto the display via a per-setting
-# ``LiveValue`` map computed at the call site (repl_settings_commands.py), keeping `show_lines`
-# itself pure for config-file processing.
+# ``LiveValue`` map computed at the call site (repl_settings_commands.py).
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -179,15 +166,12 @@ def _setting_lines(message: msgs.Message, key: str, value: str, *,
         line.message.runs(**line.fields), columns, indent)]
 
 
-def show_lines_effective(
-    settings: dict,
-    overlay: Mapping[str, LiveValue] | None = None,
-    key: str | None = None,
-    *,
-    columns: int | None = None,
-) -> CommandResult:
-    """Like `show_lines`, but a setting present in ``overlay`` shows its
-    effective value and a ``live: <source>`` tag instead of the store value."""
+def show_lines(settings: dict, key: str | None = None, overlay: Mapping[str, LiveValue] | None = None,
+               *, columns: int | None = None) -> CommandResult:
+    """`set [NAME]`: the settings NAME selects (`select`) and their values. A
+    setting the store does not hold shows its stock value, the value that
+    runs; one in ``overlay`` shows its effective value and a ``live:
+    <source>`` tag."""
     overlay = overlay or {}
     selected = select(key)
     if selected is None:
@@ -200,7 +184,7 @@ def show_lines_effective(
         live = overlay.get(spec.key)
         display = live.display if live is not None else render_value(
             spec, _s.knob(settings, spec.key), masked=masked)
-        name = spec.key.upper()
+        name = spec.key
         message = msgs.SETTING_IS if one else msgs.SETTING_ROW
         label = name if one else name.ljust(width)
         lines.extend(_setting_lines(message, label, display, live=live, columns=columns))
@@ -230,8 +214,6 @@ def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
               said: bool = True) -> CommandResult:
     """Set ``key`` to ``raw`` in ``settings``, coercing per the registry.
     ``said`` off leaves the confirmation lines out of the result."""
-    if any(not part for part in key.split(".")):
-        return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
     spec = _s.spec_for(key)
     if spec is not None:
         value, error = setting_values.coerce_value(spec, raw)
@@ -247,45 +229,29 @@ def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
         return CommandResult(
             handled=True,
             changed=True,
-            lines=_setting_lines(msgs.SETTING_CHANGED, spec.key.upper(),
+            lines=_setting_lines(msgs.SETTING_CHANGED, spec.key,
                                  render_value(spec, value, masked=masks_secrets(settings))
                                  if spec.secret else raw.strip(), columns=columns) if said else [],
             changed_keys=[spec.key],
         )
 
-    # A sub-key of a map setting (EXTRA_PARAMS.organization) is stored with
-    # loose scalar coercion, or as the string a JSON string literal spells. Any other name that is not a setting is refused,
-    # children of registered non-map settings included.
+    # An entry of a map setting (EXTRA_PARAMS.organization). Any other name
+    # that is not a setting is refused.
     key = _s.child_key(key)
-    path = tuple(key.split("."))
-    prefix_spec = _s.parent_spec(key)
-    if prefix_spec is not None and prefix_spec.type == "map":
-        # A JSON string literal is the string it spells, as for any string
-        # setting (`from_line_literal`); anything else is read loosely.
-        text = raw.strip()
-        decoded = jsrc_line.from_line_literal(text)
-        value = decoded if decoded != text else setting_values.coerce_extra_value(raw)
-        # The map with this entry set is checked as a whole value of it would be.
-        merged: dict = {}
-        current = _s.get_dotted(settings, prefix_spec.path, None)
-        _s.set_dotted(merged, prefix_spec.path, copy.deepcopy(current) if isinstance(current, dict) else {})
-        _s.set_dotted(merged, path, value)
-        _merged, error = setting_values.coerce_value(
-            prefix_spec, json.dumps(_s.get_dotted(merged, prefix_spec.path, None), default=str))
-        if error is not None:
-            return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=key, error=error))
-        _s.set_dotted(settings, path, value)
-        return CommandResult(
-            handled=True,
-            changed=True,
-            lines=_setting_lines(
-                msgs.SETTING_CHANGED, key,
-                msgs.SETTING_VALUE_SECRET.words() if prefix_spec is not None and prefix_spec.secret and masks_secrets(settings)
-                else raw.strip(), columns=columns) if said else [],
-            changed_keys=[key],
-        )
-
-    return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
+    spec = setting_values.map_spec(key)
+    if spec is None:
+        return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
+    value, error = setting_values.coerce_map_entry(spec, settings, key, raw)
+    if error is not None:
+        return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=key, error=error))
+    _s.set_dotted(settings, tuple(key.split(".")), value)
+    shown = msgs.SETTING_VALUE_SECRET.words() if spec.secret and masks_secrets(settings) else raw.strip()
+    return CommandResult(
+        handled=True,
+        changed=True,
+        lines=_setting_lines(msgs.SETTING_CHANGED, key, shown, columns=columns) if said else [],
+        changed_keys=[key],
+    )
 
 
 def _delete_dotted(settings: dict, path: tuple[str, ...]) -> bool:
@@ -307,54 +273,36 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, colum
     """`set -<key>` — clear a setting. With ``baseline`` (the layers below this
     one), the setting takes the baseline's value; a setting the baseline does not
     hold is removed from ``settings``."""
-    if any(not part for part in key.split(".")):
-        return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
     spec = _s.spec_for(key)
-    if spec is None:
-        key = _s.child_key(key)
-    path = spec.path if spec is not None else tuple(key.split("."))
-    if not path:
-        return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
-    if spec is None:
-        prefix_spec = _s.parent_spec(key)
-        if prefix_spec is None or prefix_spec.type != "map":
-            # Only a sub-key of a map setting is an unset target besides a
-            # setting (apply_set refuses the rest for the same reason).
-            return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
-    missing = object()
-    before = _s.get_dotted(settings, path, missing)
-    restored = _s.get_dotted(baseline, path, missing) if baseline is not None else missing
-    _delete_dotted(settings, path)
-    if restored is not missing:
-        _s.set_dotted(settings, path, copy.deepcopy(restored))
-    after = _s.get_dotted(settings, path, missing)
-    if spec is not None and spec.key == "BANNER":
-        msgs.set_banner(str(_s.knob(settings, "BANNER")))
-    changed = before is not after and before != after
-    if not said:
-        key = spec.key if spec is not None else key
-        return CommandResult(handled=True, changed=changed, changed_keys=[key] if changed else [])
     if spec is not None:
-        key = spec.key
-        display = render_value(spec, None if after is missing else after, masked=masks_secrets(settings))
-        name = key.upper()
+        key, path = spec.key, spec.path
     else:
-        prefix_spec = _s.parent_spec(key)
-        secret = prefix_spec is not None and prefix_spec.secret
-        if after is missing:
-            display = msgs.SETTING_VALUE_UNSET.words()
-        elif secret and masks_secrets(settings):
-            display = msgs.SETTING_VALUE_SECRET.words()
-        else:
-            display = str(after)
-        name = key
-    entry = msgs.SETTING_CHANGED if changed else msgs.SETTING_IS
-    return CommandResult(
-        handled=True,
-        changed=changed,
-        lines=_setting_lines(entry, name, display, columns=columns),
-        changed_keys=[key] if changed else [],
-    )
+        # Besides a setting, only an entry of a map setting can be unset.
+        key = _s.child_key(key)
+        owner = setting_values.map_spec(key)
+        if owner is None:
+            return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
+        path = tuple(key.split("."))
+    before = _s.get_dotted(settings, path, _UNSET)
+    after = _s.get_dotted(baseline or {}, path, _UNSET)
+    _delete_dotted(settings, path)
+    if after is not _UNSET:
+        _s.set_dotted(settings, path, copy.deepcopy(after))
+    if key == "BANNER":
+        msgs.set_banner(str(_s.knob(settings, "BANNER")))
+    changed = before != after
+    result = CommandResult(handled=True, changed=changed, changed_keys=[key] if changed else [])
+    if not said:
+        return result
+    masked = masks_secrets(settings)
+    if spec is not None:
+        display = render_value(spec, None if after is _UNSET else after, masked=masked)
+    elif after is _UNSET:
+        display = msgs.SETTING_VALUE_UNSET.words()
+    else:
+        display = msgs.SETTING_VALUE_SECRET.words() if owner.secret and masked else str(after)
+    result.lines = _setting_lines(msgs.SETTING_CHANGED if changed else msgs.SETTING_IS, key, display, columns=columns)
+    return result
 
 
 def set_command(settings: dict, arg: str, baseline: dict | None = None, *, columns: int | None = None) -> CommandResult:
@@ -375,7 +323,7 @@ def set_command(settings: dict, arg: str, baseline: dict | None = None, *, colum
 # fset
 # ---------------------------------------------------------------------------
 
-def fset_rows(settings: dict, pattern: str | None = None) -> list[str]:
+def fset_rows(pattern: str | None = None) -> list[str]:
     """`NAME value` for every /fset entry, or those ``pattern`` matches
     (`*` and `?` wildcards; a bare name matches itself), in any case and
     spelling (`js.spelling`)."""
@@ -390,23 +338,22 @@ def fset_rows(settings: dict, pattern: str | None = None) -> list[str]:
     return rows
 
 
-def fset_command(settings: dict, arg: str, baseline: dict | None = None, *, said: bool = True,
-                 columns: int | None = None) -> CommandResult:
+def fset_command(arg: str, *, said: bool = True, columns: int | None = None) -> CommandResult:
     """`fset` lists every entry, `fset NAME` (or a `*` pattern) shows them,
     `fset -NAME` clears one, `fset NAME value` sets one. NAME is in any
     case and spelling (`js.spelling`); the entry it names is the one set."""
     name, value = jsrc_line.first_word(arg)
     name = name.upper()
     if not name:
-        return CommandResult(handled=True, lines=fset_rows(settings))
+        return CommandResult(handled=True, lines=fset_rows())
     if name.startswith("-") and len(name) > 1:
         entry = _fset.name_for(name[1:])
         if entry is None:
             return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name[1:]))
         changed = _fset.unset_entry(entry)
-        return CommandResult(handled=True, changed=changed, lines=fset_rows(settings, entry) if said else [])
+        return CommandResult(handled=True, changed=changed, lines=fset_rows(entry) if said else [])
     if not value:
-        rows = fset_rows(settings, name)
+        rows = fset_rows(name)
         if not rows:
             return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
         if (entry := _fset.name_for(name)) is not None:
@@ -420,7 +367,7 @@ def fset_command(settings: dict, arg: str, baseline: dict | None = None, *, said
     error = _fset.set_entry(name, jsrc_line.from_line_literal(value))
     if error is not None:
         return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=name, error=error))
-    return CommandResult(handled=True, changed=True, lines=fset_rows(settings, name) if said else [])
+    return CommandResult(handled=True, changed=True, lines=fset_rows(name) if said else [])
 
 
 # ---------------------------------------------------------------------------
@@ -530,10 +477,9 @@ _EXPANDED_LATER = ("alias", "on")
 _NAME = re.compile(r"\$(\$|[A-Z][A-Z0-9_]*)")
 
 
-def expand_names(text: str, settings: dict | None = None) -> str:
+def expand_names(text: str, settings: dict) -> str:
     """``text`` with each `$NAME` of a setting or /fset entry replaced by its
-    value, from ``settings`` (else the live settings /fset is bound to); `$$`
-    is a `$`. One pass: a value put in is never read again. Any other `$` stays."""
+    value, from ``settings``; `$$` is a `$`. One pass: a value put in is never read again. Any other `$` stays."""
 
     def value(match: re.Match) -> str:
         name = match.group(1)
@@ -541,7 +487,7 @@ def expand_names(text: str, settings: dict | None = None) -> str:
             return "$"
         spec = _s.spec_for(name)
         if spec is not None:
-            found = _s.knob(settings, spec.key) if settings is not None else _fset.setting_value(spec.key)
+            found = _s.knob(settings, spec.key)
             return match.group(0) if found is None else setting_values.config_value_text(found)
         entry = _fset.name_for(name)
         if entry is not None:
@@ -552,7 +498,7 @@ def expand_names(text: str, settings: dict | None = None) -> str:
     return _NAME.sub(value, text)
 
 
-def expand_line(line: str, settings: dict | None = None) -> str:
+def expand_line(line: str, settings: dict) -> str:
     """A script, jsrc, alias or handler line with its `$NAME`s expanded once
     (`expand_names`). An `alias` or `on` line, and an `fset` line for
     a format or a colour, keep theirs: they are read when the text runs or is
@@ -603,7 +549,7 @@ def apply_config_line(settings: dict, line: str, baseline: dict | None = None) -
     if verb == "fset":
         if not jsrc_line.first_word(arg)[1] and not arg.startswith("-"):
             return CommandResult(handled=True, error=msgs.SET_NEEDS_TWO.said(line=line.strip()))
-        return fset_command(settings, arg, baseline, said=False)
+        return fset_command(arg, said=False)
     if verb != "set":
         arg = f"{verb} {arg}"
     key, value = jsrc_line.first_word(arg)

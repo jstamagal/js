@@ -213,7 +213,7 @@ def test_status_bar_line_never_raises_on_sparse_state(tmp_path, monkeypatch, tur
 
 def test_status_colour_survives_save_and_load(tmp_path):
     live = settings.seed_defaults()
-    assert setcmd.fset_command(live, "COLOR_STATUS_BACKGROUND #000000").error is None
+    assert setcmd.fset_command("COLOR_STATUS_BACKGROUND #000000").error is None
     path = tmp_path / "settings.json"
     settings_save.save_settings(path, path.with_name("jsrc"), live, keys=[], fset_names=["COLOR_STATUS_BACKGROUND"])
     fset.reset()

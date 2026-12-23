@@ -173,14 +173,14 @@ def test_fset_refuses_an_unknown_theme_naming_the_nearest():
 def test_fset_name_lists_its_choices_with_the_current_one_marked():
     with fset.held():
         assert fset.set_entry("CODE_STYLE", "monokai") is None
-        result = setcmd.fset_command({}, "CODE_STYLE")
+        result = setcmd.fset_command("CODE_STYLE")
     shown = "\n".join(result.lines)
     assert all(style in shown for style in get_all_styles())
     assert shown.count("[monokai]") == 1
 
 
 def test_fset_with_no_name_lists_no_choices():
-    rows = setcmd.fset_command({}, "").lines
+    rows = setcmd.fset_command("").lines
     assert len(rows) == len(fset.names())
 
 
