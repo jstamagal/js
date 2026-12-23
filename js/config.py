@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -548,19 +548,6 @@ def _set_by_invocation(key: str, env: Mapping[str, str], extras: tuple[str, ...]
     return any(tuple(setting_layers.parse_extra_arg(arg)[0]) == tuple(spec.path) for arg in extras)
 
 
-@dataclass(frozen=True)
-class ConfigAssembly:
-    """Dependencies used to assemble a Config from the invocation layers."""
-
-    prompt_roots: tuple[Path, ...] | None = None
-    collect: Callable | None = None
-    set_banner: Callable | None = None
-    bind_formats: Callable | None = None
-    resolve_route: Callable | None = None
-    missing_login: Callable | None = None
-    prompts_dir: tuple[Path, ...] | None = None
-
-
 def from_env(
     *,
     save_session: bool = True,
@@ -569,7 +556,8 @@ def from_env(
     session: str | None = None,
     inherit_session: bool = True,
     cwd: Path | None = None,
-    assembly: ConfigAssembly | None = None,
+    prompt_roots: tuple[Path, ...] | None = None,
+    prompts_dir: tuple[Path, ...] | None = None,
     chat_kind: str | None = None,
     sessions_dir: Path | None = None,
 ) -> Config:
@@ -591,28 +579,23 @@ def from_env(
     - Provider-specific env vars are scanned so a fresh shell with
       `DEEPSEEK_API_KEY` works without `js --login`.
     """
-    assembly = assembly or ConfigAssembly()
-    collect = setting_layers.collect_settings if assembly.collect is None else assembly.collect
-    set_banner = msgs.set_banner if assembly.set_banner is None else assembly.set_banner
-    bind_formats = _fset.bind_settings if assembly.bind_formats is None else assembly.bind_formats
-    resolve_route = _routing.resolve_model_route if assembly.resolve_route is None else assembly.resolve_route
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     config_paths = config_files(project_dir, sources)
 
-    jsrc_settings = collect(
+    jsrc_settings = setting_layers.collect_settings(
         config_paths=config_paths,
         env={},
         extras=None,
     )
     jsrc_warnings: list[str] = []
-    js_root_settings = collect(
+    js_root_settings = setting_layers.collect_settings(
         config_paths=config_paths,
         extras=sources.extras,
         warnings=jsrc_warnings,
     )
     agent_id = agent_from_settings(js_root_settings, agent_id)
-    set_banner(str(_settings.knob(js_root_settings, "BANNER")))
+    msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
     default_model = _settings.default_value("MODEL")
 
     model_metadata.bind_settings(js_root_settings)
@@ -627,7 +610,7 @@ def from_env(
     _cfg_api_key = _settings.get_dotted(js_root_settings, ("API_KEY",))
     has_unscoped_api_key = bool(_cfg_api_key) and not explicit_provider and not _cfg_base_url
     try:
-        route = resolve_route(
+        route = _routing.resolve_model_route(
             raw_model,
             configured_provider_id=_cfg_provider_id,
             configured_base_url=_cfg_base_url,
@@ -638,10 +621,8 @@ def from_env(
             prefix_overrides_provider=invocation_explicit_model and not explicit_provider,
             parse_prefix=not sources.explicit_endpoint,
         )
-    except _routing.ProviderNotLoggedInError as exc:
-        if assembly.missing_login is not None:
-            route = assembly.missing_login(exc, raw_model)
-        elif invocation_explicit_model:
+    except _routing.ProviderNotLoggedInError:
+        if invocation_explicit_model:
             raise
         # The base/default model names a provider the operator never logged into.
         # Don't fail config-build: a -m override, an agent `model:`, or a later
@@ -708,9 +689,10 @@ def from_env(
         project_dir,
         _settings.knob(js_root_settings, "GLOBAL_INSTRUCTION_FILES"),
         _settings.knob(js_root_settings, "PROJECT_INSTRUCTION_FILES")))
-    bind_formats(js_root_settings)
+    _fset.bind_settings(js_root_settings)
 
-    prompt_roots = assembly.prompt_roots if assembly.prompt_roots is not None else _paths.agent_roots(project_dir)
+    if prompt_roots is None:
+        prompt_roots = _paths.agent_roots(project_dir)
 
     return _login_defaults.for_turn(Config(
         agent_id=agent_id,
@@ -731,7 +713,7 @@ def from_env(
         literal_model=sources.explicit_endpoint,
         settings=js_root_settings,
         prompt_roots=prompt_roots,
-        prompts_dir=assembly.prompts_dir,
+        prompts_dir=prompts_dir,
         agents_files=instruction_files,
         project_dir=project_dir,
         mcp=mcp,

@@ -113,12 +113,11 @@ def test_missing_clipboard_tool_is_one_error(tmp_path, monkeypatch):
 
 def test_no_clipboard_prints_one_line_and_leaves_the_line_alone(no_display, capsys):
     capsys.readouterr()
-    with clipimage.using_store({}) as kept:
-        lines, left = _drive(["hello", CTRL_V], {})
+    lines, left = _drive(["hello", CTRL_V], {})
 
     assert left == "hello"
     assert lines == []
-    assert kept == {}
+    assert clipimage._images == {}
     assert len(capsys.readouterr().out.strip().splitlines()) == 1
 
 
@@ -187,14 +186,3 @@ def test_registered_clipboard_backends_control_fallback_order():
         {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"},
     )
     assert command == list(clipimage.X11_COMMAND)
-
-
-def test_image_storage_can_belong_to_each_assembly():
-    first, second = {}, {}
-    with clipimage.using_store(first):
-        token = clipimage.keep(b"first")
-        with clipimage.using_store(second):
-            other = clipimage.keep(b"second")
-            assert clipimage.lookup(other) == b"second"
-        assert clipimage.lookup(token) == b"first"
-    assert first == {1: b"first"} and second == {1: b"second"}

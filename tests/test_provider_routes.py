@@ -31,7 +31,7 @@ BASE = "https://endpoint.example/v1"
 
 def _builtin_rows() -> list[tuple[str, str | None, str | None, str]]:
     rows = []
-    for provider in providers.all_providers():
+    for provider in providers._BUILTINS:
         borrowed = provider.effective_sdk_provider_id != provider.id
         base = provider.default_base_url or (BASE if borrowed else None)
         rows.append((provider.id, provider.id, base, "test-model"))

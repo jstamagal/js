@@ -9,7 +9,6 @@ import copy
 import io
 import re
 import textwrap
-from collections.abc import Mapping
 from pathlib import Path
 
 from . import (
@@ -68,7 +67,7 @@ def _cmd_alias(arg: str, state: ReplState, cfg: Config) -> str | None:
             return msgs.NO_ALIAS.said(name=name)
         msgs.say(msgs.ALIAS_ROW, name=name, body=aliases[name])
         return None
-    if name in commands(state):
+    if name in COMMANDS:
         return msgs.ALIAS_IS_COMMAND.said(name=name)
     aliases[name] = parts[1].strip()
     msgs.say(msgs.ALIAS_ROW, name=name, body=aliases[name])
@@ -159,7 +158,7 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
     if topic.lower() == "window":
         repl_window_commands.say_lines(repl_window_commands.key_lines(repl_window_commands.keymap_of(state)))
         return None
-    table = commands(state)
+    table = COMMANDS
     sections: list[tuple[msgs.Message, list[tuple[str, msgs.Said]]]] = []
     grouped: set[str] = set()
     for heading, verbs in HELP_GROUPS:
@@ -233,10 +232,10 @@ def standalone(line: str) -> Command | None:
     return command if command is not None and command.stands_alone else None
 
 
-def waits_for_turn(command: Command, arg: str, state: ReplState | None) -> bool:
+def waits_for_turn(command: Command, arg: str) -> bool:
     """Whether ``command`` with ``arg`` is refused while a turn runs: a
     `turn_state` command, but for `/compact auto on|off`, which sets a setting."""
-    return (repl_state.repl_assembly(state).guard_turn_state and command.turn_state
+    return (command.turn_state
             and not (command is repl_session_commands.COMMANDS["compact"] and repl_session_commands.sets_auto(arg)))
 
 
@@ -249,7 +248,7 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
     if parsed is None:
         return True, None
     verb, arg = parsed
-    command = commands(state).get(verb)
+    command = COMMANDS.get(verb)
     if command is None:
         body = state.aliases.get(verb)
         if body is None:
@@ -266,8 +265,8 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
             return True, repl_session_commands.compact_window(arg, state, window)
         if command is repl_model_commands.COMMANDS["model"] and not repl_model_commands.names_no_model(arg):
             return True, repl_window_commands.window_model(arg, state, cfg, window.view, pick=not arg)
-    if waits_for_turn(command, arg, state) and (sup := supervisor.get_current()) is not None and sup.turn_active():
-        return True, repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command=f"/{verb}")
+    if waits_for_turn(command, arg) and (sup := supervisor.get_current()) is not None and sup.turn_active():
+        return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
     return True, command.run(arg, state, cfg)
 
 
@@ -288,21 +287,16 @@ def _run_script_line(line: str, state: ReplState, cfg: Config) -> str | None:
     return error
 
 
-def commands(state: ReplState | None) -> Mapping[str, Command]:
-    supplied = repl_state.repl_assembly(state).commands
-    return COMMANDS if supplied is None else supplied
-
-
 def handle_command(line: str, state: ReplState, cfg: Config, *, window=None) -> bool:
     """Return True if `line` was a command (already handled), False otherwise."""
-    if line in repl_state.repl_assembly(state).quit_words:
+    if line in repl_state.QUIT_WORDS:
         state.running = False
         return True
-    if not line.startswith("/") or is_skill_invocation(line, state):
+    if not line.startswith("/") or is_skill_invocation(line):
         return False
     with repl_state.LIVE_STATE_LOCK:
         handled, error = run_command(line, state, cfg, window=window)
-    if not handled and repl_state.repl_assembly(state).refuse_unknown and is_unknown_command(line):
+    if not handled and is_unknown_command(line):
         handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said(verb=line.split(maxsplit=1)[0])
     if isinstance(error, msgs.Said):
         msgs.say_said(error)
@@ -324,10 +318,9 @@ def is_unknown_command(line: str) -> bool:
             and prompt_commands.expand(line, prompt_commands.discover(Path.cwd())) is None)
 
 
-def is_skill_invocation(line: str, state: ReplState | None = None) -> bool:
+def is_skill_invocation(line: str) -> bool:
     """An invocation with a skill name is a turn carrying that skill."""
-    assembly = repl_state.repl_assembly(state)
-    match = skills.match_user_invocation(line, command=assembly.skill_command, pattern=assembly.skill_pattern)
+    match = skills.match_user_invocation(line)
     return match is not None and match.group(1) is not None
 
 

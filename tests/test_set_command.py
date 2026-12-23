@@ -62,16 +62,3 @@ def test_set_model_shows_the_model_the_agent_runs(monkeypatch, tmp_path, capsys)
     assert "review-agent-pick" in line and "agent reviewer" in line
     # The main chat's window runs it (`MODEL_SETTING_SCOPE`).
     assert "deepseek/review-agent-pick" in scope
-
-
-def test_banner_changes_can_belong_to_the_caller():
-    from js import setcmd
-
-    before = msgs.BANNER
-    changed = []
-    values = {}
-    result = setcmd.set_command(values, "BANNER custom", banner_changed=changed.append)
-    assert result.changed and changed == ["custom"]
-    setcmd.set_command(values, "-BANNER", {"BANNER": before}, banner_changed=changed.append)
-    assert changed == ["custom", before]
-    assert msgs.BANNER == before

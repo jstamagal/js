@@ -11,8 +11,6 @@ import os
 import re
 import time
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -461,30 +459,6 @@ for _provider in _BUILTINS:
         _ALIAS[_alias.lower()] = _provider.id
 
 
-_PROVIDERS: ContextVar[tuple[ProviderDef, ...] | None] = ContextVar("js_providers", default=None)
-
-
-@contextmanager
-def using_providers(definitions):
-    """Resolve providers against this assembly's builtin definitions."""
-    token = _PROVIDERS.set(tuple(definitions))
-    try:
-        yield
-    finally:
-        _PROVIDERS.reset(token)
-
-
-def _builtin_by_id() -> dict[str, ProviderDef]:
-    definitions = _PROVIDERS.get()
-    return _BUILTIN_BY_ID if definitions is None else {p.id: p for p in definitions}
-
-
-def _aliases() -> dict[str, str]:
-    definitions = _PROVIDERS.get()
-    if definitions is None:
-        return _ALIAS
-    return {name.lower(): p.id for p in definitions for name in (p.id, *p.aliases)}
-
 
 def _modelsdev_provider_supported(provider: modelsdotdev.Provider) -> bool:
     return provider.id in _PROVIDER_REGISTRY or provider.npm in _PROVIDER_REGISTRY
@@ -520,7 +494,7 @@ def _dynamic_login_providers() -> tuple[ProviderDef, ...]:
     global _dynamic
     from . import model_metadata
 
-    key = (*_catalog_identity(), _PROVIDERS.get())
+    key = _catalog_identity()
     now = time.monotonic()
     if _dynamic is not None and _dynamic[0] == key and now - _dynamic[1] < _CATALOG_RECHECK_S:
         return _dynamic[2]
@@ -528,7 +502,7 @@ def _dynamic_login_providers() -> tuple[ProviderDef, ...]:
         model_metadata.ensure_fresh_catalog()
         rows: list[ProviderDef] = []
         for provider in modelsdotdev.iter_providers():
-            if provider.id in _builtin_by_id() or provider.id.lower() in _aliases():
+            if provider.id in _BUILTIN_BY_ID or provider.id.lower() in _ALIAS:
                 continue
             if not _modelsdev_provider_supported(provider):
                 continue
@@ -538,7 +512,7 @@ def _dynamic_login_providers() -> tuple[ProviderDef, ...]:
         # path): routing must still work for builtins and saved logins. Nothing
         # is cached, so the next lookup tries the catalog again.
         return ()
-    _dynamic = ((*_catalog_identity(), _PROVIDERS.get()), now, tuple(rows))
+    _dynamic = (_catalog_identity(), now, tuple(rows))
     return _dynamic[2]
 
 
@@ -561,13 +535,8 @@ def _catalog_identity() -> tuple:
     return tuple(parts)
 
 
-def all_providers() -> tuple[ProviderDef, ...]:
-    definitions = _PROVIDERS.get()
-    return _BUILTINS if definitions is None else definitions
-
-
 def login_providers() -> tuple[ProviderDef, ...]:
-    return all_providers() + _dynamic_login_providers()
+    return _BUILTINS + _dynamic_login_providers()
 
 
 def normalize_provider_id(provider_id: str | None) -> str | None:
@@ -577,9 +546,8 @@ def normalize_provider_id(provider_id: str | None) -> str | None:
     if not key:
         return None
     lowered = key.lower()
-    aliases = _aliases()
-    if lowered in aliases:
-        return aliases[lowered]
+    if lowered in _ALIAS:
+        return _ALIAS[lowered]
     for provider in _dynamic_login_providers():
         if lowered == provider.id.lower():
             return provider.id
@@ -645,7 +613,7 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
 def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
     """The known provider a saved login is another key to: the shape it was
     stored with, else the one provider whose own endpoint its base URL is."""
-    builtin = _builtin_by_id()
+    builtin = _BUILTIN_BY_ID
     catalog = {p.id: p for p in _dynamic_login_providers()}
     shape_id = getattr(login, "shape_provider_id", None)
     if shape_id:
@@ -669,7 +637,7 @@ def get_provider(provider_id: str | None) -> ProviderDef | None:
     normalized = normalize_provider_id(provider_id)
     if normalized is None:
         return None
-    provider = _builtin_by_id().get(normalized)
+    provider = _BUILTIN_BY_ID.get(normalized)
     if provider is not None:
         return provider
     for candidate in _dynamic_login_providers():
@@ -679,7 +647,7 @@ def get_provider(provider_id: str | None) -> ProviderDef | None:
 
 
 def known_provider_ids() -> set[str]:
-    ids = set(_aliases())
+    ids = set(_ALIAS)
     ids.update(provider.id for provider in login_providers())
 
     ids.update(_logins.load_logins())

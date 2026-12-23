@@ -42,12 +42,9 @@ def _prefix(pool: Iterable[str], token: str) -> list[str]:
     return sorted({c for c in pool if c.startswith(token)})
 
 
-def value_candidates(key: str, token: str, enums: Mapping | None = None) -> list[str]:
+def value_candidates(key: str, token: str) -> list[str]:
     """The choices of setting `key` (`js.setting_choices`, any case and
-    spelling) that `token` starts; from ``enums`` instead when it is given."""
-    if enums is not None:
-        values = next((found for name, found in enums.items() if spelling.fold(name) == spelling.fold(key)), None)
-        return [] if values is None else _prefix(values, token.lower())
+    spelling) that `token` starts."""
     choices = setting_choices.for_setting(key)
     return [] if choices is None else choices.completions(token)
 
@@ -58,14 +55,13 @@ def fset_value_candidates(name: str, token: str) -> list[str]:
     return [] if choices is None else choices.completions(token)
 
 
-def command_candidates(token: str, verbs: Iterable[str], bare_words: Iterable[str] = (), *,
-                       command_prefix: str = "/") -> list[str]:
+def command_candidates(token: str, verbs: Iterable[str], bare_words: Iterable[str] = ()) -> list[str]:
     """First-word completion over the table's verbs. Prefix match; a slashless
     word gets an implicit ``/`` so ``comp`` completes to ``/compact``.
     ``bare_words`` are commands typed without the ``/`` (``exit``); they
     complete as themselves."""
-    word = token[len(command_prefix):] if token.startswith(command_prefix) else token
-    found = {command_prefix + verb for verb in verbs if verb.startswith(word)}
+    word = token.removeprefix("/")
+    found = {"/" + verb for verb in verbs if verb.startswith(word)}
     found.update(bare for bare in bare_words if bare.startswith(token))
     return sorted(found)
 
@@ -136,20 +132,12 @@ class JsCompleter(Completer):
         spell: Callable[[str], list[str]] | None = None,
         bare_words: Iterable[str] = (),
         fset_names: Iterable[str] = (),
-        path_completion: Callable[[str], list[str] | None] | None = None,
-        unknown_arguments: Callable[[str, str], list[str]] | None = None,
-        value_enums: Mapping | None = None,
-        command_prefix: str = "/",
     ) -> None:
-        self._command_prefix = command_prefix
         self._commands = commands
         self._fset_names = tuple(fset_names)
         self._bare_words = tuple(bare_words)
         self._setting_keys = tuple(setting_keys)
         self._spell = spell
-        self._path_completion = path_completion
-        self._unknown_arguments = unknown_arguments
-        self._value_enums = value_enums
 
     def candidates(self, text_before_cursor: str) -> tuple[list[str], int]:
         """Pure-ish: (candidate list, token length) for the text left of cursor."""
@@ -157,26 +145,22 @@ class JsCompleter(Completer):
         before = text_before_cursor[: len(text_before_cursor) - len(token)]
         table = self._commands()
         if before.strip() == "":  # nothing but whitespace before -> first word
-            found = command_candidates(token, table, self._bare_words, command_prefix=self._command_prefix)
+            found = command_candidates(token, table, self._bare_words)
             if not found and looks_like_path(token):
                 # A line may open with a path (`~/notes.md what is this`).
                 found = path_candidates(token)
             return found, len(token)
         words = before.split()
-        head = words[0].removeprefix(self._command_prefix).lower()
-        paths = (self._path_completion(token) if self._path_completion is not None
-                 else path_candidates(token) if looks_like_path(token) else None)
-        if paths is not None:
-            return paths, len(token)
+        head = words[0].removeprefix("/").lower()
+        if looks_like_path(token):
+            return path_candidates(token), len(token)
         if head not in table:
-            if self._unknown_arguments is not None:
-                return self._unknown_arguments(head, token), len(token)
             return (self._spell(token) if self._spell is not None else []), len(token)
         source = table[head]
         if source == "set" and len(words) >= 2:
             if words[1].startswith("-"):
                 return [], len(token)
-            return value_candidates(words[1], token, self._value_enums), len(token)
+            return value_candidates(words[1], token), len(token)
         unset = source in ("set", "fset") and token.startswith("-")
         key_token = token[1:] if unset else token
         prefix = "-" if unset else ""

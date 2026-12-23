@@ -38,7 +38,7 @@ def prompts(monkeypatch):
 def slow(monkeypatch):
     """`/stats` takes until ``release`` is set; ``started`` says it runs."""
     started, release = threading.Event(), threading.Event()
-    stock = repl_commands.commands(None)["stats"]
+    stock = repl_commands.COMMANDS["stats"]
 
     def run(arg, state, cfg):
         started.set()

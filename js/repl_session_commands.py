@@ -20,7 +20,6 @@ from . import (
     messages as msgs,
     paths,
     repl_settings_commands,
-    repl_state,
     resume_view,
     runtime,
     screen,
@@ -249,7 +248,7 @@ def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool]
         if len(tokens) < 2:
             return None
         model, focus = tokens[1], tokens[2].strip() if len(tokens) > 2 else ""
-    forced = focus == repl_state.repl_assembly(state).compact_force_focus
+    forced = focus == "up to here"
     return model, "" if forced else focus, forced
 
 
@@ -274,7 +273,7 @@ def compact_window(arg: str, state: ReplState, window) -> str | None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
     if not isinstance(window, SubagentWindow):
         return msgs.WINDOW_COMPACT_NO_CHAT.said()
-    busy = repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/compact")
+    busy = msgs.TURN_RUNNING.said(command="/compact")
     return _on_loop(lambda: window.start_compact(*options, busy=busy))
 
 

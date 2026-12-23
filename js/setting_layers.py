@@ -262,7 +262,6 @@ def collect_settings(
     env: dict[str, str] | None = None,
     extras: list[str] | None = None,
     *,
-    reset_formats=None,
     warnings: list[str] | None = None,
 ) -> dict:
     """Run precedence: defaults/settings.json < config files (in order) < env
@@ -276,7 +275,7 @@ def collect_settings(
     settings = seed_defaults()
 
     # The /fset entries the config files set are rebuilt with the settings.
-    (fset.reset if reset_formats is None else reset_formats)()
+    fset.reset()
 
     paths = config_paths if config_paths is not None else _paths.home_config_files()
     diagnostics = load_config_files(paths, settings)

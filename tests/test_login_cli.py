@@ -163,7 +163,7 @@ def test_login_shape_changes_only_when_explicit(monkeypatch):
 
 
 def test_login_cli_provider_list_includes_first_class_shortcuts():
-    rows = {provider.id: provider.display_name for provider in providers.all_providers()}
+    rows = {provider.id: provider.display_name for provider in providers._BUILTINS}
 
     for provider_id in ("ollama", "llama.cpp", "mimo", "mimo-token-plan"):
         assert rows[provider_id].strip()

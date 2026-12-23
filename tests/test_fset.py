@@ -26,7 +26,7 @@ def test_a_field_before_the_last_is_one_word_whatever_it_holds():
 def test_a_colour_code_paints_what_follows_and_bare_c_ends_it():
     red = fset.hex_for("PALETTE_04")
     assert fset.runs("%C04%G%C Unknown setting: %C04$0%C", fset.words(["X"])) == [
-        (red, msgs.current_banner()), ("", " Unknown setting: "), (red, "X")]
+        (red, msgs.BANNER), ("", " Unknown setting: "), (red, "X")]
 
 
 def test_a_format_that_names_a_code_or_word_its_event_lacks_is_refused():

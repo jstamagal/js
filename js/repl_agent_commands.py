@@ -298,7 +298,7 @@ def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = Fal
         except tool_policy.ToolPolicyError as exc:
             return msgs.of_error(exc)
     if _turn_running():
-        return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/tools")
+        return msgs.TURN_RUNNING.said(command="/tools")
     surface, journal, full = _next_surface(state, cfg)
     before = (_names(surface), _loadable(surface))
     operator_before = surface.snapshot().get("operator")

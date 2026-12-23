@@ -57,7 +57,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Part | Module | Key names |
 |---|---|---|
 | Startup, input loop, queue, steering, status-bar data, resume replay | `js/repl.py` | `start_repl`, `Repl.run`, `_on_line`, `_turn_consumer`, `_supervised_turn`, `_do_turn`, `_status_bar_line`, `_show_resume` |
-| Live session state, `Command` row, `ReplAssembly`, `LIVE_STATE_LOCK` | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
+| Live session state, `Command` row, `LIVE_STATE_LOCK` | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
 | Command table, dispatch, `/help` `/load` `/alias`, jsrc replay | `js/repl_commands.py` | `COMMANDS`, `_ROWS`, `handle_command`, `run_command` |
 | The other commands, by area | `js/repl_{agent,hook,job,model,session,settings,window,workspace}_commands.py` | each exports `COMMANDS` |
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
@@ -287,7 +287,7 @@ def test_hi(monkeypatch, tmp_path, capsys):
 
 ```
 js/repl.py                 start_repl, Repl.run, _on_line, queue/steer, status data, resume
-js/repl_state.py           ReplState, Command, ReplAssembly, LIVE_STATE_LOCK, QUIT_WORDS
+js/repl_state.py           ReplState, Command, LIVE_STATE_LOCK, QUIT_WORDS
 js/repl_commands.py        COMMANDS table, handle_command, run_command, /help /load /alias, rc replay
 js/repl_*_commands.py      agent hook job model session settings window workspace command rows
 js/setcmd.py               /set /fset /on implementations

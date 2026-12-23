@@ -19,43 +19,22 @@ from repl_driver import (
 )
 
 from js import (
-    cli,
     fset,
     messages as msgs,
     model_metadata,
     paths,
-    repl,
     repl_commands,
     setting_layers,
     settings,
 )
 from js.config import config_files, from_env
-from js.memory import append_message
-from js.repl_state import Command, ReplAssembly
+from js.repl_state import Command
 
 
 def _repl_cfg(tmp_path, monkeypatch):
     """The Config js starts with in `tmp_path`, on a session file of its own."""
     monkeypatch.chdir(tmp_path)
     return replace(from_env(), session_file=tmp_path / "session.jsonl")
-
-
-def test_assembly_command_is_dispatched_and_completed(tmp_path, monkeypatch):
-    def clear(arg, state, cfg):
-        state.messages.clear()
-
-    cfg = _repl_cfg(tmp_path, monkeypatch)
-    append_message(cfg.session_file, {"role": "user", "content": "old"})
-    turns = record_turns(monkeypatch)
-    assembly = ReplAssembly(commands={"clear": Command(clear, "clear", cli.msgs.CMD_NEW)})
-
-    state = run_async(monkeypatch, cfg, ["/clear", "new"], wait=True, assembly=assembly)
-
-    [turn] = turns
-    assert [message["content"] for message in turn.messages] == ["new"]
-    completer = repl.Repl(cfg, state, repl_state(cfg)[1]).completer
-    assert "clear" in [verb.lstrip("/") for verb in completer.candidates("/cle")[0]]
-    assert "new" not in [verb.lstrip("/") for verb in completer.candidates("/ne")[0]]
 
 
 def _launch(cwd):

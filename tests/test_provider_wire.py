@@ -89,12 +89,13 @@ def test_cpa_anthropic_cache_stream_reaches_transport(monkeypatch, enabled):
         id="cpa-ant", display_name="CPA Anthropic", transport="http",
         sdk_provider_id="anthropic",
     )
-    with providers.using_providers([provider]):
-        result = _stream(
-            monkeypatch, "cpa-ant", respond,
-            [ai.user_message("yo"), ai.assistant_message("hello"), ai.user_message("ping")],
-            cache_key="js-session", settings={"ANTHROPIC_PROMPT_CACHE": enabled},
-        )
+    monkeypatch.setitem(providers._BUILTIN_BY_ID, "cpa-ant", provider)
+    monkeypatch.setitem(providers._ALIAS, "cpa-ant", "cpa-ant")
+    result = _stream(
+        monkeypatch, "cpa-ant", respond,
+        [ai.user_message("yo"), ai.assistant_message("hello"), ai.user_message("ping")],
+        cache_key="js-session", settings={"ANTHROPIC_PROMPT_CACHE": enabled},
+    )
     assert result.text == "ok"
 
 

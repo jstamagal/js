@@ -27,8 +27,6 @@ import argparse
 import re
 import sys
 from collections.abc import Callable
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from string import Formatter
 from typing import Any
@@ -40,27 +38,6 @@ from . import fset
 # (`set_banner`).
 BANNER = "***"
 
-@dataclass
-class Banner:
-    value: str = "***"
-
-
-_BANNER: ContextVar[Banner | None] = ContextVar("js_message_banner", default=None)
-
-
-@contextmanager
-def using_banner(state: Banner):
-    """Render and update this assembly's banner for the duration of the body."""
-    token = _BANNER.set(state)
-    try:
-        yield state
-    finally:
-        _BANNER.reset(token)
-
-
-def current_banner() -> str:
-    state = _BANNER.get()
-    return BANNER if state is None else state.value
 
 
 _FORMATTER = Formatter()
@@ -226,11 +203,7 @@ def banner(text: str) -> str:
 def set_banner(value: str) -> None:
     """Make ``value``, the BANNER setting, the banner slot."""
     global BANNER
-    state = _BANNER.get()
-    if state is None:
-        BANNER = value
-    else:
-        state.value = value
+    BANNER = value
 
 
 # A format's leading banner glyph: `%G ` alone, or in one colour.

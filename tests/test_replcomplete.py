@@ -9,12 +9,6 @@ from js import repl_commands, repl_state
 from js.replcomplete import JsCompleter, path_candidates, value_candidates
 
 
-def test_completer_uses_supplied_command_prefix():
-    completer = JsCompleter(commands=lambda: {"set": "set"}, setting_keys=("MODEL",), command_prefix=":")
-    assert completer.candidates(":se") == ([":set"], 3)
-    assert completer.candidates(":set MO") == (["MODEL"], 2)
-
-
 def _table():
     """Verb -> argument completion source, as the command table gives it."""
     return {verb: command.complete for verb, command in repl_commands.COMMANDS.items()}
@@ -185,12 +179,3 @@ def test_registered_spellcheck_language_reaches_hunspell(monkeypatch):
     replcomplete.hunspell_suggest("wort")
     assert calls[0][0][-1] == "de_DE"
     assert calls[0][1]["timeout"] == 7
-
-
-def test_completion_routes_and_enums_come_from_the_caller():
-    completer = JsCompleter(commands=lambda: {"set": "set"},
-                            path_completion=lambda token: None,
-                            unknown_arguments=lambda head, token: [head + ":" + token],
-                            value_enums={"CUSTOM": ("chosen",)})
-    assert completer.candidates("/set CUSTOM ch") == (["chosen"], 2)
-    assert completer.candidates("hello ./file") == (["hello:./file"], 6)

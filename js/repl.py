@@ -245,7 +245,7 @@ def exec_session(target: session_picker.SessionTarget) -> None:
 def _command_completions(state: ReplState) -> dict[str, str | None]:
     """Verb -> argument completion source, for every command and alias."""
     table: dict[str, str | None] = {name: None for name in prompt_commands.discover(Path.cwd())}
-    table.update({verb: command.complete for verb, command in repl_commands.commands(state).items()})
+    table.update({verb: command.complete for verb, command in repl_commands.COMMANDS.items()})
     table.update({name: None for name in state.aliases})
     return table
 
@@ -285,7 +285,7 @@ def _isolation_lines() -> list[str]:
     return [msgs.STARTUP_ISOLATED.line(layer=found.layer, by=found.marker or "--isolate")]
 
 
-def _default_startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
+def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
     """What the REPL prints into its scrollback when it is up: the MOTD
     (`js.motd`) raw with its colours reset after, then the startup line,
     notices and errors."""
@@ -299,16 +299,11 @@ def _default_startup_banner(cfg: Config, state: ReplState, notices: list[str], e
         msgs.STARTUP_MEMORY.line(memory=cfg.session_file),
         *_isolation_lines(),
         "",
-        repl_state.repl_hint(msgs.STARTUP_HINT, state).line(),
+        msgs.STARTUP_HINT.line(),
         "",
         *notices,
         *(msgs.failure_line(error) for error in errors),
     ])
-
-
-def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
-    render = repl_state.repl_assembly(state).banner or _default_startup_banner
-    return render(cfg, state, notices, errors)
 
 
 def _prompt_origin(cfg: Config) -> prompt_history.Origin:
@@ -322,8 +317,7 @@ def _prompt_origin(cfg: Config) -> prompt_history.Origin:
 
 def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
                 system: str | None = None, model: str | None = None,
-                live_settings: dict | None = None, tool_registry=None,
-                assembly: repl_state.ReplAssembly | None = None) -> ReplState:
+                live_settings: dict | None = None, tool_registry=None) -> ReplState:
     """The REPL's live state for one session.
 
     ``model`` is a --model flag value; without one the session runs on
@@ -364,7 +358,6 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
         events=event_hooks,
         tool_registry=tool_registry,
         tool_selectors=prompt_spec.tool_selectors,
-        repl_assembly=assembly,
     )
     event_hooks.set_dispatcher(_event_dispatcher(state, cfg))
     return state
@@ -833,9 +826,8 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
 
 
 def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
-    """Expand the assembly's skill invocation, or a discovered markdown command."""
-    assembly = repl_state.repl_assembly(state)
-    match = skills.match_user_invocation(prompt_text, command=assembly.skill_command, pattern=assembly.skill_pattern)
+    """Expand a `/skill NAME` line, or a discovered markdown command."""
+    match = skills.match_user_invocation(prompt_text)
     if match is None:
         words = prompt_text.split(maxsplit=1)
         if not words or not words[0].startswith("/"):
@@ -843,13 +835,8 @@ def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
         expanded = prompt_commands.expand(prompt_text, prompt_commands.discover(Path.cwd()))
         return prompt_text if expanded is None else expanded
     catalog = skills.discover_skills(Path.cwd(), disabled=repl_state.disabled_skills(state))
-    expanded = skills.expand_user_invocation(catalog, prompt_text, command=assembly.skill_command,
-                                            pattern=assembly.skill_pattern)
+    expanded = skills.expand_user_invocation(catalog, prompt_text)
     return prompt_text if expanded is None else expanded
-
-
-def _repl_input_bindings(settings_store):
-    return [clipimage.key_bindings(settings_store), pastes.key_bindings(settings_store)]
 
 
 # Turns already cancelling that a press has said are still being waited on.
@@ -894,10 +881,10 @@ def _echoes(line: str, state: ReplState) -> bool:
     (`repl_commands.handle_command`) takes it as a command, a command or alias from the
     table or an invalid one; yes for what goes to the model, `/skill`, a
     markdown command and a slash-led message (`/usr/bin/x is broken`)."""
-    if not line.startswith("/") or repl_commands.is_skill_invocation(line, state):
+    if not line.startswith("/") or repl_commands.is_skill_invocation(line):
         return True
     verb = line[1:].split(maxsplit=1)[0].lower() if line[1:].strip() else ""
-    if verb in repl_commands.commands(state) or verb in state.aliases:
+    if verb in repl_commands.COMMANDS or verb in state.aliases:
         return False
     return not repl_commands.is_unknown_command(line)
 
@@ -907,24 +894,24 @@ def _quits(line: str, state: ReplState) -> bool:
     alias of it. The screen hands it over without waiting for the lines sent
     before it: a second `exit` is what stops the first one's wait on a tool
     call nothing can interrupt."""
-    if line in repl_state.repl_assembly(state).quit_words:
+    if line in repl_state.QUIT_WORDS:
         return True
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
-    table = repl_commands.commands(state)
+    table = repl_commands.COMMANDS
     if parsed is not None and parsed[0] not in table and parsed[0] in state.aliases:
         parsed = jsrc_line.split_command(state.aliases[parsed[0]])
     return parsed is not None and table.get(parsed[0]) is repl_session_commands.COMMANDS["quit"]
 
 
-def _is_turn_state_command(line: str, state: ReplState | None = None) -> bool:
+def _is_turn_state_command(line: str) -> bool:
     """Commands that rotate or compact the live message list. Running one while
     a turn appends to state.messages races the single-writer discipline the turn
     queue enforces (empty the list mid-turn -> IndexError, dropped output, spurious
     rollback marks) — refuse until the active turn ends."""
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
-    table = repl_commands.commands(state)
+    table = repl_commands.COMMANDS
     return (parsed is not None and parsed[0] in table
-            and repl_commands.waits_for_turn(table[parsed[0]], parsed[1], state))
+            and repl_commands.waits_for_turn(table[parsed[0]], parsed[1]))
 
 
 def _drain_queue(queue: asyncio.Queue) -> int:
@@ -1307,16 +1294,16 @@ class Repl:
                 # Reserve the focused chat before yielding to another input.
                 parsed = jsrc_line.split_command(line) if line.startswith("/") else None
                 if (parsed is not None
-                        and repl_commands.commands(state).get(parsed[0]) is repl_session_commands.COMMANDS["compact"]
+                        and repl_commands.COMMANDS.get(parsed[0]) is repl_session_commands.COMMANDS["compact"]
                         and not repl_session_commands.sets_auto(parsed[1])
-                        and not repl_commands.is_skill_invocation(line, state)):
+                        and not repl_commands.is_skill_invocation(line)):
                     with screen.writing(shown.scrollback):
                         if error := repl_session_commands.compact_window(parsed[1], state, shown):
                             msgs.say_said(error)
                     return
-                if _is_turn_state_command(line, state) and sup.turn_active():
+                if _is_turn_state_command(line) and sup.turn_active():
                     with screen.writing(shown.scrollback):
-                        msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
+                        msgs.say(msgs.TURN_RUNNING, command=line.split()[0])
                     return
                 command = contextvars.copy_context()
                 command.run(screen.writing_to.set, shown.scrollback)
@@ -1329,8 +1316,8 @@ class Repl:
                     return
                 shown.send(line)
                 return
-            if _is_turn_state_command(line, state) and sup.turn_active():
-                msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
+            if _is_turn_state_command(line) and sup.turn_active():
+                msgs.say(msgs.TURN_RUNNING, command=line.split()[0])
                 return
             # In this task's context, so a command that takes the terminal (/view) finds the screen.
             handled = await loop.run_in_executor(None, contextvars.copy_context().run,
@@ -1385,8 +1372,7 @@ class Repl:
                 asked.turn = True
             asked.acting()
             try:
-                handler = repl_state.repl_assembly(state).interrupt or _interrupt_turn_and_queue
-                return handler(sup, drop_pending)
+                return _interrupt_turn_and_queue(sup, drop_pending)
             finally:
                 asked.acted()
 
@@ -1429,7 +1415,7 @@ class Repl:
             await exline.run_ex(
                 line,
                 editor,
-                is_command=lambda verb: verb in repl_commands.commands(state) or verb in state.aliases,
+                is_command=lambda verb: verb in repl_commands.COMMANDS or verb in state.aliases,
                 dispatch=on_line,
             )
 
@@ -1466,9 +1452,8 @@ class Repl:
                 quits=lambda line: _quits(line, state),
                 running=lambda: state.running,
                 on_ex=on_ex,
-                key_bindings=merge_key_bindings([
-                    *(repl_state.repl_assembly(state).input_bindings or _repl_input_bindings)(lambda: state.settings),
-                ]),
+                key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
+                                                 pastes.key_bindings(lambda: state.settings)]),
                 keymap=state.keymap,
                 windows=windows,
                 agents=agents,

@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from js import repl_commands, repl_state
 from js.skills import (
     SkillCatalog,
     SkillInvocationError,
@@ -320,7 +319,7 @@ def test_user_invocation_ignores_other_lines_and_rejects_unknown_names(tmp_path)
         expand_user_invocation(catalog, "/skill")
 
 
-def test_repl_assembly_supplies_the_skill_invocation_command(tmp_path, monkeypatch):
+def test_the_user_invokes_a_skill_the_model_may_not(tmp_path, monkeypatch):
     from dataclasses import replace
 
     from repl_driver import record_turns, run_async
@@ -331,10 +330,9 @@ def test_repl_assembly_supplies_the_skill_invocation_command(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     _write(tmp_path / ".js" / "lib" / "skills" / "secret" / "SKILL.md", _USER_ONLY)
     cfg = replace(from_env(), session_file=tmp_path / "session.jsonl")
-    assembly = repl_state.ReplAssembly(commands={"use": repl_commands.COMMANDS["skill"]}, skill_command="/use")
     turns = record_turns(monkeypatch)
 
-    run_async(monkeypatch, cfg, ["/use secret sharpen this plan"], wait=True, assembly=assembly)
+    run_async(monkeypatch, cfg, ["/skill secret sharpen this plan"], wait=True)
 
     [turn] = turns
     message = turn.messages[-1]["content"]

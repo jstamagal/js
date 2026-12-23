@@ -56,7 +56,6 @@ import tempfile
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1055,28 +1054,8 @@ class Jail:
 ACTIVE: Jail | None = None
 
 
-@dataclass
-class JailState:
-    jail: Jail | None = None
-    environ: dict[str, str] = field(default_factory=dict)
-
-
-_STATE: ContextVar[JailState | None] = ContextVar("js_jail_state", default=None)
-
-
-@contextlib.contextmanager
-def using_state(state: JailState):
-    """Use this assembly's jail and environment marker for the duration of the body."""
-    token = _STATE.set(state)
-    try:
-        yield state
-    finally:
-        _STATE.reset(token)
-
-
 def active() -> Jail | None:
-    state = _STATE.get()
-    return ACTIVE if state is None else state.jail
+    return ACTIVE
 
 
 def apply_environment_map(env: dict[str, str], source: object) -> None:
@@ -1328,25 +1307,14 @@ def _activate(jail: Jail) -> None:
     """Make ``jail`` the one this process's tools run in, leaving any other."""
     global ACTIVE
     leave()
-    state = _STATE.get()
-    if state is None:
-        ACTIVE = jail
-        os.environ["JS_JAIL"] = str(jail.root)
-    else:
-        state.jail = jail
-        state.environ["JS_JAIL"] = str(jail.root)
+    ACTIVE = jail
+    os.environ["JS_JAIL"] = str(jail.root)
 
 
 def leave() -> None:
     """Take this process's tools out of the jail."""
     global ACTIVE
-    state = _STATE.get()
-    jail = ACTIVE if state is None else state.jail
-    if jail is not None:
-        jail.cleanup()
-    if state is None:
-        ACTIVE = None
-        os.environ.pop("JS_JAIL", None)
-    else:
-        state.jail = None
-        state.environ.pop("JS_JAIL", None)
+    if ACTIVE is not None:
+        ACTIVE.cleanup()
+    ACTIVE = None
+    os.environ.pop("JS_JAIL", None)

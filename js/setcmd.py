@@ -226,7 +226,7 @@ _UNSET = object()
 # set
 # ---------------------------------------------------------------------------
 
-def apply_set(settings: dict, key: str, raw: str, *, banner_changed=None, columns: int | None = None,
+def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
               said: bool = True) -> CommandResult:
     """Set ``key`` to ``raw`` in ``settings``, coercing per the registry.
     ``said`` off leaves the confirmation lines out of the result."""
@@ -243,7 +243,7 @@ def apply_set(settings: dict, key: str, raw: str, *, banner_changed=None, column
         _s.set_dotted(settings, spec.path, value)
         if spec.key == "BANNER":
             # The confirmation already speaks under the new banner.
-            (msgs.set_banner if banner_changed is None else banner_changed)(str(value))
+            msgs.set_banner(str(value))
         return CommandResult(
             handled=True,
             changed=True,
@@ -302,7 +302,7 @@ def _delete_dotted(settings: dict, path: tuple[str, ...]) -> bool:
     return False
 
 
-def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, banner_changed=None, columns: int | None = None,
+def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, columns: int | None = None,
                 said: bool = True) -> CommandResult:
     """`set -<key>` — clear a setting. With ``baseline`` (the layers below this
     one), the setting takes the baseline's value; a setting the baseline does not
@@ -329,7 +329,7 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, banne
         _s.set_dotted(settings, path, copy.deepcopy(restored))
     after = _s.get_dotted(settings, path, missing)
     if spec is not None and spec.key == "BANNER":
-        (msgs.set_banner if banner_changed is None else banner_changed)(str(_s.knob(settings, "BANNER")))
+        msgs.set_banner(str(_s.knob(settings, "BANNER")))
     changed = before is not after and before != after
     if not said:
         key = spec.key if spec is not None else key
@@ -357,7 +357,7 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, banne
     )
 
 
-def set_command(settings: dict, arg: str, baseline: dict | None = None, *, banner_changed=None, columns: int | None = None) -> CommandResult:
+def set_command(settings: dict, arg: str, baseline: dict | None = None, *, columns: int | None = None) -> CommandResult:
     """`set` shows every value, `set NAME` shows what NAME selects
     (`select`), `set -NAME` clears one (back to its ``baseline`` value, see
     `apply_unset`), `set NAME value` sets one."""
@@ -365,10 +365,10 @@ def set_command(settings: dict, arg: str, baseline: dict | None = None, *, banne
     if not key:
         return show_lines(settings, columns=columns)
     if key.startswith("-") and len(key) > 1:
-        return apply_unset(settings, key[1:], baseline, banner_changed=banner_changed, columns=columns)
+        return apply_unset(settings, key[1:], baseline, columns=columns)
     if not value:
         return show_lines(settings, key, columns=columns)
-    return apply_set(settings, key, value, banner_changed=banner_changed, columns=columns)
+    return apply_set(settings, key, value, columns=columns)
 
 
 # ---------------------------------------------------------------------------

@@ -7,8 +7,7 @@ from js.replcomplete import JsCompleter
 @pytest.fixture
 def completer():
     return JsCompleter(lambda: {"set": "set", "fset": "fset", "keys": "keys"},
-                       setting_keys=["EFFORT", "MODEL"], fset_names=["COLOR_OK"],
-                       value_enums={"EFFORT": ["low", "high"], "-EFFORT": ["forbidden"]})
+                       setting_keys=["EFFORT", "MODEL"], fset_names=["COLOR_OK"])
 
 
 @pytest.mark.parametrize(("text", "expected"), [

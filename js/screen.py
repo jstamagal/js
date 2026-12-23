@@ -880,7 +880,6 @@ def build_app(
     turn_active: Callable[[], bool] = lambda: False,
     status: Callable[[int], str] = lambda width: "",
     topbar: Callable[[int], str | None] | None = None,
-    status_colours: Callable[[], str] = status_bar.status_style,
     editing_mode: Callable[[], str] = lambda: "emacs",
     on_ex: Callable[[str, InputEditor], Coroutine] | None = None,
     key_bindings: KeyBindingsBase | None = None,
@@ -888,20 +887,15 @@ def build_app(
     echo: Callable[[str], bool] = lambda line: True,
     quits: Callable[[str], bool] = lambda line: False,
     running: Callable[[], bool] = lambda: True,
-    user_line: Callable[[str], str] | None = None,
-    layout_factory: Callable[[Layout], Layout] | None = None,
     application_factory: Callable | None = None,
-    complete_while_typing: bool = False,
-    complete_tab: Callable | None = None,
     handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
     agents=None,
     board=None,
 ) -> tuple[Application, screen_scrollback.Scrollback]:
     """`status(width)` renders the bar; `topbar(width)`, when given, renders
-    the bar across the top in the same style (None from it hides that bar);
-    `status_colours()` is their style, read on
-    every repaint so a changed setting shows on the next invalidate. In vi mode
+    the bar across the top in the same style (None from it hides that bar).
+    In vi mode
     the input is a multi-line buffer: Enter is a newline and `:` in normal mode
     opens the ex line, whose text goes to ``on_ex``. ``keymap`` names the keys
     of each action (`js.keys`); None is the defaults. The history_search key
@@ -943,7 +937,7 @@ def build_app(
         name=DEFAULT_BUFFER,  # the buffer js.pastes collapses large pastes in
         history=history,
         completer=completer,
-        complete_while_typing=complete_while_typing,
+        complete_while_typing=False,
         enable_history_search=True,
         multiline=vi_mode,
     )
@@ -983,7 +977,7 @@ def build_app(
     async def handle(line: str, sent: str) -> None:
         windows.scrollback().line_sent()
         if sent and echo(sent):
-            windows.scrollback().append((display.user_line if user_line is None else user_line)(line))
+            windows.scrollback().append(display.user_line(line))
         for pane in panes:
             pane.asked = False
         await on_line(sent)
@@ -1116,9 +1110,6 @@ def build_app(
             windows.switch(number)
 
     def _tab(event) -> None:
-        if complete_tab is not None:
-            complete_tab(event)
-            return
         # The first Tab fills in what every match shares and lists them all;
         # each Tab after that selects the next one.
         b = event.current_buffer
@@ -1202,7 +1193,7 @@ def build_app(
 
     def _resolve_colours() -> None:
         try:
-            colours = status_colours()
+            colours = status_bar.status_style()
         except Exception:  # noqa: BLE001
             colours = ""
         frame["sheet"] = status_bar.status_style_sheet(colours)
@@ -1287,8 +1278,6 @@ def build_app(
         windows.mark_folds()
         windows.place_sixels(app, erased[0])
 
-    if layout_factory is not None:
-        layout = layout_factory(layout)
     factory = Application if application_factory is None else application_factory
     app = factory(
         layout=layout,

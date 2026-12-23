@@ -14,8 +14,8 @@ from `Repl.run` with these arguments:
 - `key_bindings`: paste and clipboard image, merged after the screen's own;
 - `keymap=state.keymap`, `windows`.
 
-Tests swap parts through the hooks `layout_factory`, `application_factory`,
-`complete_tab` and `handler_factory`.
+Tests swap parts through the hooks `application_factory` and
+`handler_factory`.
 
 The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 
@@ -276,6 +276,6 @@ not change existing workers.
 
 ## Startup banner and resume
 
-- **The banner** (`repl._default_startup_banner`) is printed into the scrollback when `run` starts: the MOTD (`motd.pick(MOTD_FILE, MOTD_DIR)`), `STARTUP_TITLE`, agent, model, prompt dirs, session file, the isolation line, a hint, notices (resumed, prompt changed, empty session), then the rc and keybinding errors. A `ReplAssembly.banner` replaces it.
+- **The banner** (`repl._startup_banner`) is printed into the scrollback when `run` starts: the MOTD (`motd.pick(MOTD_FILE, MOTD_DIR)`), `STARTUP_TITLE`, agent, model, prompt dirs, session file, the isolation line, a hint, notices (resumed, prompt changed, empty session), then the rc and keybinding errors.
 - **Resume.** `_show_resume` then redraws the last `RESUME_EXCHANGES` exchanges with the screen's exchange factory, so the replayed tool rows fold and unfold like live ones.
 - **Leaving.** On exit, `print_resume_hint` prints the `js … --session …` command that reopens the chat.

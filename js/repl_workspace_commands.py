@@ -119,8 +119,8 @@ def _cmd_jail(arg: str, state: ReplState, cfg: Config) -> str | None:
     if verb != "drop":
         return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw] | drop <path>")
     sup = supervisor.get_current()
-    if repl_state.repl_assembly(state).guard_turn_state and sup is not None and sup.turn_active():
-        return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/jail drop")
+    if sup is not None and sup.turn_active():
+        return msgs.TURN_RUNNING.said(command="/jail drop")
     return _jail_drop(rest, state, cfg)
 
 

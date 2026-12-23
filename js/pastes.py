@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
 
 from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.key_binding import KeyBindings
@@ -23,23 +21,6 @@ from . import messages as msgs, settings as _settings
 
 _MARKER = re.compile(r"\[paste #(\d+)(?: \+\d+ lines| \d+ chars)\]")
 _pastes: dict[int, str] = {}
-
-_STORE: ContextVar[dict | None] = ContextVar("js_paste_store", default=None)
-
-
-@contextmanager
-def using_store(store: dict[int, str]):
-    """Keep and expand pastes in the caller's store for the duration of the body."""
-    token = _STORE.set(store)
-    try:
-        yield store
-    finally:
-        _STORE.reset(token)
-
-
-def _store() -> dict[int, str]:
-    store = _STORE.get()
-    return _pastes if store is None else store
 
 
 def normalize(data: str) -> str:
@@ -62,7 +43,7 @@ def collapses(text: str, line_limit: int, char_limit: int) -> bool:
 
 def keep(text: str, line_limit: int) -> str:
     """Keep ``text`` and return the marker that stands for it."""
-    store = _store()
+    store = _pastes
     n = len(store) + 1
     store[n] = text
     return marker(n, text, line_limit)
@@ -75,7 +56,7 @@ def expand(line: str) -> str:
         return line
 
     def fill(match: re.Match) -> str:
-        return _store().get(int(match.group(1)), match.group(0))
+        return _pastes.get(int(match.group(1)), match.group(0))
 
     return _MARKER.sub(fill, line)
 

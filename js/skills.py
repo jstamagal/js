@@ -285,27 +285,27 @@ class SkillInvocationError(ValueError):
     """A ``/skill`` line that names no skill, or one the catalog lacks."""
 
 
-def match_user_invocation(text: str, *, command: str = "/skill",
-                          pattern: re.Pattern | None = None) -> re.Match | None:
-    """Match an invocation. A supplied pattern captures the name and request."""
-    if pattern is None:
-        pattern = re.compile(re.escape(command) + r"(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL)
-    return pattern.fullmatch(text.strip())
+_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL)
 
-def expand_user_invocation(catalog: SkillCatalog, text: str, *, command: str = "/skill",
-                           pattern: re.Pattern | None = None) -> str | None:
+
+def match_user_invocation(text: str) -> re.Match | None:
+    """``text`` as a `/skill [NAME [request]]` line, or None."""
+    return _USER_INVOCATION.fullmatch(text.strip())
+
+
+def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
     """Turn a ``/skill <name> [request]`` line into the user message that carries it.
 
     This is the user's path into a skill, so it loads skills whose frontmatter
     disables model invocation. Returns None when ``text`` is not a ``/skill``
     line; raises SkillInvocationError when it names no known skill.
     """
-    match = match_user_invocation(text, command=command, pattern=pattern)
+    match = match_user_invocation(text)
     if match is None:
         return None
     name, request = match.group(1), (match.group(2) or "").strip()
     if not name:
-        raise SkillInvocationError(msgs.USAGE.said(usage=f"{command} <name> [request]"))
+        raise SkillInvocationError(msgs.USAGE.said(usage="/skill <name> [request]"))
     try:
         loaded = load_skill(catalog, name, user=True)
     except (OSError, ValueError) as exc:

@@ -111,15 +111,13 @@ def _work(payload: dict) -> int:
 
     child = child_run.rebuild(payload, mode="bench")
     cwd = Path.cwd()
-    assembly = config.ConfigAssembly(
-        prompt_roots=tuple(map(Path, payload["roots"])),
-        prompts_dir=tuple(map(Path, payload["directories"])),
-    )
     command = ["js", "--bench", payload["agent"]]
     with cli_options.invocation(child.options):
         try:
             cfg = config.from_env(save_session=False, agent_id=payload["agent"], sources=child.sources,
-                                  cwd=Path(payload["project"]), assembly=assembly)
+                                  cwd=Path(payload["project"]),
+                                  prompt_roots=tuple(map(Path, payload["roots"])),
+                                  prompts_dir=tuple(map(Path, payload["directories"])))
             cfg = child.layered(cfg)
             active = child.enter_jail(cwd, cfg)
             if active is not None:

@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -28,7 +28,6 @@ from .config import Config, _norm_effort, apply_route, vision_enabled_for_model
 from .toolkit import policy as tool_policy
 
 if TYPE_CHECKING:
-    import re
     from pathlib import Path
 
     from .agents_view import AgentsView
@@ -85,7 +84,6 @@ class ReplState:
     # While the jsrc replays: what the files before the running one set, the
     # value its `set -KEY` falls back to.
     rc_baseline: dict | None = None
-    repl_assembly: ReplAssembly | None = None
     mcp_host: MCPHost | None = None
     # Set once the eager MCP servers the REPL connects as it starts are up
     # (`repl_agent_commands.connect_eager_mcp`); None when it connects none.
@@ -191,37 +189,6 @@ class Command:
     # Reads and changes no REPL state: runs with a ``state`` of None, as an
     # `on` handler of a run outside the REPL.
     stands_alone: bool = False
-
-
-@dataclass(frozen=True)
-class ReplAssembly:
-    """Commands and input policy supplied to a REPL session."""
-
-    commands: Mapping[str, Command] | None = None
-    quit_words: tuple[str, ...] = QUIT_WORDS
-    refuse_unknown: bool = True
-    guard_turn_state: bool = True
-    compact_force_focus: str = "up to here"
-    skill_command: str = "/skill"
-    skill_pattern: re.Pattern | None = None
-    interrupt: Callable | None = None
-    banner: Callable | None = None
-    hint_renderer: Callable[[msgs.Message, ReplState], msgs.Message] | None = None
-    input_bindings: Callable | None = None
-
-
-DEFAULT_REPL_ASSEMBLY = ReplAssembly()
-
-
-def repl_assembly(state: ReplState | None) -> ReplAssembly:
-    if state is None or state.repl_assembly is None:
-        return DEFAULT_REPL_ASSEMBLY
-    return state.repl_assembly
-
-
-def repl_hint(message: msgs.Message, state: ReplState) -> msgs.Message:
-    render = repl_assembly(state).hint_renderer
-    return message if render is None else render(message, state)
 
 
 # Orders the async REPL's live-state writes against turn starts. A command holds

@@ -17,8 +17,6 @@ import shlex
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 
 from prompt_toolkit.application import run_in_terminal
@@ -40,23 +38,6 @@ _DETECT_NAME = Path("clipboard")
 _PLACEHOLDER = re.compile(r"\[image #([1-9][0-9]{0,8})\]")
 _images: dict[int, bytes] = {}
 
-_STORE: ContextVar[dict | None] = ContextVar("js_image_store", default=None)
-
-
-@contextmanager
-def using_store(store: dict[int, bytes]):
-    """Keep and resolve images in the caller's store for the duration of the body."""
-    token = _STORE.set(store)
-    try:
-        yield store
-    finally:
-        _STORE.reset(token)
-
-
-def _store() -> dict[int, bytes]:
-    store = _STORE.get()
-    return _images if store is None else store
-
 
 class ClipboardError(Exception):
     """The clipboard gave no image. ``message`` and ``fields`` are the one line
@@ -74,7 +55,7 @@ def placeholder(n: int) -> str:
 
 def keep(data: bytes) -> str:
     """Keep ``data`` and return the placeholder that names it."""
-    store = _store()
+    store = _images
     n = len(store) + 1
     store[n] = data
     return placeholder(n)
@@ -83,7 +64,7 @@ def keep(data: bytes) -> str:
 def lookup(token: str) -> bytes | None:
     """The bytes a placeholder names; None for any other text."""
     match = _PLACEHOLDER.fullmatch(token)
-    return _store().get(int(match.group(1))) if match else None
+    return _images.get(int(match.group(1))) if match else None
 
 
 def placeholders(text: str) -> list[str]:
@@ -91,7 +72,7 @@ def placeholders(text: str) -> list[str]:
     found: list[str] = []
     for match in _PLACEHOLDER.finditer(text):
         token = match.group(0)
-        if int(match.group(1)) in _store() and token not in found:
+        if int(match.group(1)) in _images and token not in found:
             found.append(token)
     return found
 

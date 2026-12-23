@@ -305,7 +305,7 @@ def banner_text() -> str:
     """The banner slot, the BANNER setting: what starts every line where js
     reports its state."""
 
-    return _msgs.current_banner()
+    return _msgs.BANNER
 
 
 # ---------------------------------------------------------------------------
