@@ -9,7 +9,10 @@ gold for money and green and red for good and bad.
 
 `LineEdit` is the one-line text field every form and search box uses,
 `TextEdit` the small multi-line editor for JSON values, and `View` what each
-screen of a tab is: what it draws (`Body`) and what each key does to it.
+screen of a tab is: what it draws (`Body`) and what each key does to it. A
+view that is a list is a `ListView`, with a filter to type a `SearchList`:
+it says what its rows are and how one is drawn, and only the rows on the
+screen are drawn (`Drawn`).
 Everything here is plain data and text, so a screen can be drawn and driven
 without a terminal.
 """
