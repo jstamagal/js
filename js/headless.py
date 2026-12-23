@@ -202,6 +202,14 @@ def json_run(run: Callable[[], int], *, stream: bool = True) -> int:
         with contextlib.redirect_stdout(err), contextlib.redirect_stderr(err):
             try:
                 code = run()
+            except KeyboardInterrupt:
+                msgs.warn(msgs.TURN_INTERRUPTED)
+                code = 130
+            except SystemExit as exc:
+                code = exc.code or 0
+                if not isinstance(code, int):
+                    print(code, file=sys.stderr)
+                    code = 1
             except Exception as exc:  # noqa: BLE001 - the stream must still end with a result
                 msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
                 code = 2 if isinstance(exc, snippets.SnippetError) else 1

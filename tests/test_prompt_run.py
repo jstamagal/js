@@ -16,7 +16,7 @@ from repl_driver import turn_stub
 from test_agent_messages import _agent, _model
 from turn_driver import js, reply
 
-from js import compaction, messages as msgs, runtime, session_store, snippets
+from js import compaction, messages as msgs, run_opening, runtime, session_store, settings, snippets
 from js.memory import load_messages
 
 CONTINUE = msgs.CONTINUE_HINT.text(command="")
@@ -169,6 +169,26 @@ def test_an_interrupted_json_run_ends_with_an_error_then_exit_130(tmp_path, monk
     assert records[0]["type"] == "start"
     assert [record["type"] for record in records[-2:]] == ["error", "end"]
     assert (records[-1]["ok"], records[-1]["exit_code"]) == (False, 130)
+
+
+@pytest.mark.parametrize("stopped, code, error", [
+    (KeyboardInterrupt(), 130, msgs.TURN_INTERRUPTED.text()),
+    (settings.DefaultsError("settings.json: no MODEL"), 1, "settings.json: no MODEL"),
+    (SystemExit(3), 3, "exit 3"),
+], ids=["interrupt", "message", "code"])
+def test_a_json_run_stopped_before_its_turn_still_ends_its_stream(tmp_path, monkeypatch, capsys, stopped, code, error):
+    _agent(tmp_path, monkeypatch, {})
+
+    def opening(*_args, **_kwargs):
+        raise stopped
+
+    monkeypatch.setattr(run_opening, "open_run", opening)
+    assert js(monkeypatch, "--json-stream", "-p", "look") == code
+
+    records = _records(capsys.readouterr().out)
+    assert [record["type"] for record in records] == ["start", "error", "end"]
+    assert records[1]["message"] == error
+    assert (records[2]["ok"], records[2]["exit_code"]) == (False, code)
 
 
 def test_a_run_that_saves_nothing_does_not_compact(tmp_path, monkeypatch):
