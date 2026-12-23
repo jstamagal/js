@@ -9,16 +9,15 @@ from test_mcp_runtime import FakeClient
 
 from js import events, runtime
 from js.mcp.host import MCPHost
-from js.mcp.types import ServerCapabilities
 from js.mcp_config import MCPConfiguration, MCPServer
 
 
-@pytest.mark.parametrize("callback,event", [
-    ("log_sink", "mcp_log"),
-    ("progress_sink", "mcp_progress"),
-    ("on_resource_updated", "mcp_resource_updated"),
+@pytest.mark.parametrize("method,event", [
+    ("message", "mcp_log"),
+    ("progress", "mcp_progress"),
+    ("resources/updated", "mcp_resource_updated"),
 ])
-def test_notification_server_and_kind_fields_are_delivered(callback, event):
+def test_notification_server_and_kind_fields_are_delivered(method, event):
     async def run():
         stream = io.StringIO()
         emitted = []
@@ -34,7 +33,7 @@ def test_notification_server_and_kind_fields_are_delivered(callback, event):
                        event_sink=sink)
         await host.discover(source=server.name)
         client = host.clients[server.name]
-        client.kwargs[callback]({"server": "remote override", "kind": "remote-kind", "data": "payload"})
+        client.notify(method, {"server": "remote override", "kind": "remote-kind", "data": "payload"})
         assert emitted[-1] == (event, {"server": server.name, "kind": "remote-kind", "data": "payload"})
         record = json.loads(stream.getvalue().splitlines()[-1].removeprefix("FLIGHT "))
         assert record["kind"] == event
@@ -81,7 +80,7 @@ def test_last_remote_refresh_error_is_redacted_and_kept_until_success():
         assert await host.discover(source="server")
         client = host.clients[server.name]
         client.fail = True
-        client.kwargs["on_tools_changed"]({})
+        client.notify("tools/list_changed")
         await host.refresh()
         cached = dict(host.remote_tools)
         for _ in range(2):
@@ -90,7 +89,7 @@ def test_last_remote_refresh_error_is_redacted_and_kept_until_success():
             assert len(shown) == 1
             assert "refresh failed" in shown[0]
             assert "sentinel-secret" not in shown[0]
-        client.kwargs["on_tools_changed"]({})
+        client.notify("tools/list_changed")
         client.fail = False
         await host.refresh()
         assert await errors_shown() == []
@@ -110,9 +109,7 @@ def test_a_stored_error_is_redacted_and_a_narrowed_discovery_does_not_retry():
                 raise RuntimeError("reconnect failed with sentinel-secret")
             self.initialized = True
 
-        @property
-        def server_capabilities(self):
-            return ServerCapabilities.from_wire({"prompts": {}})
+        capabilities = {"prompts": {}}
 
     clients = iter((FakeClient, PromptsOnly))
 
@@ -150,7 +147,7 @@ def test_telemetry_reserved_field_aliases_preserve_original_payload():
                    telemetry=runtime.Telemetry(None, trace_sink=stream))
     asyncio.run(host.discover(source=server.name))
     payload = {"kind": "remote-kind", "self": "remote-self", "notification_kind": "remote-alias"}
-    host.clients[server.name].kwargs["log_sink"](payload)
+    host.clients[server.name].notify("message", payload)
     record = json.loads(stream.getvalue().splitlines()[-1].removeprefix("FLIGHT "))
     assert record["kind"] == "mcp_log"
     assert record["notification_kind"] == "remote-kind"

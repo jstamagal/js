@@ -1,6 +1,6 @@
 # MCP in js
 
-Code: `js/mcp_config.py` (settings parse, normalization, `load`), `js/mcp/host.py` (catalog, naming, controls, redaction, events), `js/mcp/client.py` (session, retries, paging), `js/mcp/transports.py` (stdio, streamable HTTP), `js/mcp/protocol.py` (JSON-RPC peer), `js/mcp/types.py`, `js/mcp/redaction.py`. Contracts: `defaults/tool_descriptions/mcp_*.md`.
+Code: `js/mcp_config.py` (settings parse, normalization, `load`), `js/mcp/host.py` (each server's state, catalog, naming, controls, events), `js/mcp/client.py` (JSON-RPC, session, retries, paging), `js/mcp/transports.py` (stdio, streamable HTTP), `js/mcp/redaction.py` (what is masked). Contracts: `defaults/tool_descriptions/mcp_*.md`.
 
 ## Configuration
 
@@ -105,7 +105,7 @@ The server's `instructions` ride along. The tool is callable from the next model
 - An `isError` result reaches the model as an error.
 - `structuredContent` is passed through as a structured block.
 - The remote `inputSchema` is used as-is when it is `type: object`.
-- `list_changed` notifications refresh the server's catalog before the next model call.
+- A `tools/list_changed` notification refreshes the server's tools before the next model call. A listing that fails keeps the old tools, and is tried again when the server says so again or a discovery reaches it.
 
 ## Controls
 
@@ -119,6 +119,7 @@ The server's `instructions` ride along. The tool is callable from the next model
 | `mcp_prompt_get` | `server`, `name`, `arguments` (string→string) |
 
 - `server` must be the **exact configured name**, as shown in the `mcp:server:` row. The normalized name fails with `MCP server '…' is not initialized`, even though discovery's `source=` accepts either form.
+- A control connects a server that a discovery reached but that did not start then, or has dropped since.
 - Copy URIs and prompt names from a list call.
 
 **Push notifications.** A `notifications/claude/channel` push in the REPL becomes a queued user message, `External MCP channel "<server>"`.

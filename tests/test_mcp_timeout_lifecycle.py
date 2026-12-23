@@ -6,8 +6,7 @@ import textwrap
 
 import pytest
 
-from js.mcp.client import MCPClient, MCPClientError, TransportError
-from js.mcp.protocol import PeerClosedError
+from js.mcp.client import MCPClient, MCPClientError
 from js.mcp.transports import StdioTransport
 
 SERVER = textwrap.dedent("""
@@ -56,7 +55,7 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
         client = MCPClient(factory, reconnect_backoff=0, reconnect_attempts=2)
         try:
             await client.initialize(timeout=2)
-            original_peer = client.peer
+            original_peer = client.connection
             process = transports[0].process
             assert process is not None
             if method == "tools/call":
@@ -65,14 +64,14 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
                 call = client.list_prompts(timeout=0.05)
             with pytest.raises(MCPClientError, match="timed out"):
                 await call
-            assert client.peer is original_peer
+            assert client.connection is original_peer
             assert client.initialized
             assert process.returncode is None
             assert original_peer.requests_in_flight == 0
             result = await client.call_tool("stats", {}, timeout=2)
-            assert result.structured_content[method] == 1
+            assert result["structuredContent"][method] == 1
             assert await client.list_tools(timeout=2) == []
-            assert client.peer is original_peer
+            assert client.connection is original_peer
             assert transports[0].process is process
             assert len(transports) == 1
             assert original_peer.requests_in_flight == 0
@@ -81,8 +80,3 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
         assert all(transport.process.returncode == 0 for transport in transports)
 
     asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("error", [TransportError("timeout"), PeerClosedError(), ConnectionError(), OSError()])
-def test_real_transport_failures_still_reconnect(error):
-    assert MCPClient._is_transport_failure(error)

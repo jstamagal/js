@@ -22,9 +22,8 @@ from js import (
     tool_result_messages,
     turn_dispatch,
 )
-from js.mcp.client import CapabilityError, MCPClient, MCPClientError
+from js.mcp.client import CapabilityError, MCPClientError
 from js.mcp.host import MCPHost, mcp_tool_result
-from js.mcp.types import CallToolResult, GetPromptResult, ReadResourceResult, ServerCapabilities
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit.core import Tool, ToolContext, ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
@@ -32,6 +31,8 @@ from js.toolkit.registry import ToolRegistry, build_default_registry
 
 class FakeClient:
     instances = []
+    capabilities = {"tools": {"listChanged": True}}
+    instructions = ""
 
     def __init__(self, _factory, **kwargs):
         self.kwargs = kwargs
@@ -48,20 +49,24 @@ class FakeClient:
         self.subscriptions = []
         type(self).instances.append(self)
 
+    def notify(self, method, params=None):
+        """The server's notification ``method``, as the client passes it on."""
+        self.kwargs["on_notification"](f"notifications/{method}", params or {})
+
     async def initialize(self, *, timeout=None):
         self.initialized = True
 
     async def list_tools(self, *, timeout=None):
         return self.tools
 
-    async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
+    async def call_tool(self, name, arguments, *, timeout=None):
         self.calls.append((name, arguments))
-        return CallToolResult(content=[
+        return {"content": [
             {"type": "text", "text": "hello"},
             {"type": "image", "data": base64.b64encode(b"png").decode(), "mimeType": "image/png"},
             {"type": "resource_link", "uri": "file:///x", "name": "x"},
             {"type": "resource", "resource": {"uri": "file:///y", "text": "inside"}},
-        ], structured_content={"ok": True})
+        ], "structuredContent": {"ok": True}}
 
     async def list_resources(self, *, timeout=None):
         return [{"uri": "file:///x", "name": "x"}]
@@ -70,7 +75,7 @@ class FakeClient:
         return [{"uriTemplate": "file:///{name}", "name": "files"}]
 
     async def read_resource(self, uri, *, timeout=None):
-        return ReadResourceResult(contents=[{"uri": uri, "text": "body"}])
+        return {"contents": [{"uri": uri, "text": "body"}]}
 
     async def subscribe_resource(self, uri, *, timeout=None):
         self.subscriptions.append(("subscribe", uri))
@@ -82,9 +87,9 @@ class FakeClient:
         return [{"name": "review", "description": "Review"}]
 
     async def get_prompt(self, name, arguments, *, timeout=None):
-        return GetPromptResult(description="Review", messages=[{
+        return {"description": "Review", "messages": [{
             "role": "user", "content": {"type": "text", "text": f"{name}:{arguments['file']}"}
-        }])
+        }]}
 
     async def close(self):
         self.closed = True
@@ -104,7 +109,7 @@ def test_http_transport_uses_configured_request_timeout(monkeypatch):
             super().__init__(factory, **kwargs)
             self.factory = factory
 
-    host = MCPHost(MCPConfiguration((server,)), request_timeout=45, client_factory=FactoryClient)
+    host = MCPHost(MCPConfiguration((server,), 45), client_factory=FactoryClient)
     timeouts = []
 
     class Response:
@@ -143,7 +148,7 @@ def test_failed_server_is_visible_without_hiding_healthy_server_tools(failure_st
     class MixedClient(FakeClient):
         def __init__(self, factory, **kwargs):
             super().__init__(factory, **kwargs)
-            self.server_name = factory()._name
+            self.server_name = factory().name
             self.tools = [{
                 "name": "alpha",
                 "description": "healthy tool",
@@ -189,10 +194,7 @@ def test_silent_stdio_server_returns_within_configured_deadline():
             args=(str(fixture), "--mode", "silent"),
         )
         deadline = 0.1
-        host = MCPHost(
-            MCPConfiguration((server,)),
-            request_timeout=deadline,
-        )
+        host = MCPHost(MCPConfiguration((server,), deadline))
         started = time.monotonic()
         found = await host.discover(query="mcp")
         elapsed = time.monotonic() - started
@@ -274,7 +276,7 @@ def test_host_passes_deadline_to_metadata_calls_remote_calls_and_controls():
             self.seen.append(("list_tools", timeout))
             return await super().list_tools(timeout=timeout)
 
-        async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
+        async def call_tool(self, name, arguments, *, timeout=None):
             self.seen.append(("call_tool", timeout))
             return await super().call_tool(name, arguments, timeout=timeout)
 
@@ -285,9 +287,8 @@ def test_host_passes_deadline_to_metadata_calls_remote_calls_and_controls():
     async def drive():
         server = MCPServer("Timed", "timed", "stdio", command="fake")
         host = MCPHost(
-            MCPConfiguration((server,)),
+            MCPConfiguration((server,), 0.25),
             client_factory=DeadlineClient,
-            request_timeout=0.25,
         )
         await host.discover(query="mcp")
         client = DeadlineClient.instances[-1]
@@ -322,8 +323,8 @@ def test_lazy_discovery_policy_collision_schema_call_and_shutdown(config):
 
         client = FakeClient.instances[0]
         client.tools = [client.tools[0]]
-        client.kwargs["on_tools_changed"]({})
-        await host.before_model_call()
+        client.notify("tools/list_changed")
+        await host.refresh()
         found = await host.discover()
         assert any(entry.name == "alpha_server__read_file" for entry in found)
         assert host.load("mcp:alpha_server__read_file") == ["alpha_server__read_file"]
@@ -337,8 +338,8 @@ def test_lazy_discovery_policy_collision_schema_call_and_shutdown(config):
         ]
         assert client.calls == [("Read File", {"path": "a"})]
         client.tools[0]["inputSchema"]["properties"]["path"]["description"] = "refreshed"
-        client.kwargs["on_tools_changed"]({})
-        await host.before_model_call()
+        client.notify("tools/list_changed")
+        await host.refresh()
         refreshed = next(tool for tool in host.tools(loaded) if tool.name == "alpha_server__read_file")
         assert refreshed.params["path"]["description"] == "refreshed"
         history = result.dehydrated()
@@ -371,9 +372,9 @@ def test_resource_prompt_controls_notifications_and_redaction(config):
             value = await next(tool for tool in host.tools({name}) if tool.name == name).handler(**args)
             assert json.loads(value) if isinstance(value, str) else isinstance(value, ToolResult)
         assert client.subscriptions == [("subscribe", "file:///x"), ("unsubscribe", "file:///x")]
-        client.kwargs["log_sink"]({"level": "info", "data": "safe"})
-        client.kwargs["progress_sink"]({"progressToken": 1, "progress": 0.5})
-        client.kwargs["on_resource_updated"]({"uri": "file:///x"})
+        client.notify("message", {"level": "info", "data": "safe"})
+        client.notify("progress", {"progressToken": 1, "progress": 0.5})
+        client.notify("resources/updated", {"uri": "file:///x"})
         assert [kind for kind, _ in events[-3:]] == ["mcp_log", "mcp_progress", "mcp_resource_updated"]
         assert "SENTINEL" not in repr(events)
 
@@ -385,7 +386,7 @@ def test_discovery_respects_resource_or_prompt_only_capabilities(feature):
     class CapabilityClient(FakeClient):
         def __init__(self, factory, **kwargs):
             super().__init__(factory, **kwargs)
-            self.server_capabilities = ServerCapabilities({feature: {"listChanged": True}})
+            self.capabilities = {feature: {"listChanged": True}}
             self.list_tools_called = False
 
         async def list_tools(self, *, timeout=None):
@@ -409,8 +410,8 @@ def test_discovery_respects_resource_or_prompt_only_capabilities(feature):
         )
         assert json.loads(result)
 
-        client.kwargs[f"on_{feature}_changed"]({})
-        await host.before_model_call()
+        client.notify(f"{feature}/list_changed")
+        await host.refresh()
         assert not client.list_tools_called
 
     asyncio.run(drive())
@@ -535,7 +536,7 @@ def test_alias_match_preserves_first_search_fallback(tmp_path, monkeypatch, kind
 
 def test_loading_remote_tool_returns_server_instructions(tmp_path):
     class IRCClient(FakeClient):
-        initialize_result = SimpleNamespace(instructions="Silence is the default.")
+        instructions = "Silence is the default."
 
         async def list_tools(self, *, timeout=None):
             return [{"name": "send", "description": "Send IRC commands", "inputSchema": {"type": "object"}}]
@@ -561,10 +562,10 @@ def test_prompt_get_preserves_media_content(config):
         client = FakeClient.instances[-1]
 
         async def get_prompt(_name, _arguments, *, timeout=None):
-            return GetPromptResult(description="Media", messages=[
+            return {"description": "Media", "messages": [
                 {"role": "user", "content": {"type": "image", "data": "cG5n", "mimeType": "image/png"}},
                 {"role": "assistant", "content": {"type": "text", "text": "done"}},
-            ])
+            ]}
 
         client.get_prompt = get_prompt
         host.load("mcp:mcp_prompt_get")
@@ -719,8 +720,8 @@ def test_mcp_loaded_tools_are_scoped_to_one_turn(config, tmp_path):
         await host.discover(query="mcp")
         client = FakeClient.instances[-1]
         client.tools = [client.tools[0]]
-        client.kwargs["on_tools_changed"]({})
-        await host.before_model_call()
+        client.notify("tools/list_changed")
+        await host.refresh()
 
         from js.toolkit.registry import build_default_registry
 
@@ -731,8 +732,8 @@ def test_mcp_loaded_tools_are_scoped_to_one_turn(config, tmp_path):
         assert first.by_name["alpha_server__read_file"].params["path"]["type"] == "string"
 
         client.tools[0]["inputSchema"]["properties"]["path"]["description"] = "new schema"
-        client.kwargs["on_tools_changed"]({})
-        await host.before_model_call()
+        client.notify("tools/list_changed")
+        await host.refresh()
         assert first.by_name["alpha_server__read_file"].params["path"]["description"] == "new schema"
 
         second = allowed.lazy_surface(tmp_path, mcp_host=host)
@@ -758,18 +759,18 @@ def test_successful_server_data_is_redacted_everywhere(config):
             "description": "metadata SENTINEL",
             "inputSchema": {"type": "object", "properties": {"value": {"description": "SENTINEL"}}},
         }]
-        client.kwargs["on_tools_changed"]({})
-        await host.before_model_call()
+        client.notify("tools/list_changed")
+        await host.refresh()
         catalog = await host.discover(query="mcp")
 
-        async def call_tool(_name, _arguments, *, progress_token=None, timeout=None):
-            return CallToolResult(
-                content=[
+        async def call_tool(_name, _arguments, *, timeout=None):
+            return {
+                "content": [
                     {"type": "text", "text": "text SENTINEL"},
                     {"type": "resource", "resource": {"uri": "secret://SENTINEL", "text": "SENTINEL"}},
                 ],
-                structured_content={"SENTINEL": ["SENTINEL"]},
-            )
+                "structuredContent": {"SENTINEL": ["SENTINEL"]},
+            }
 
         async def list_resources(*, timeout=None):
             return [{"uri": "secret://SENTINEL", "name": "SENTINEL"}]
@@ -778,16 +779,16 @@ def test_successful_server_data_is_redacted_everywhere(config):
             return [{"uriTemplate": "secret://SENTINEL/{x}", "name": "SENTINEL"}]
 
         async def read_resource(_uri, *, timeout=None):
-            return ReadResourceResult(contents=[{"uri": "secret://SENTINEL", "text": "SENTINEL"}])
+            return {"contents": [{"uri": "secret://SENTINEL", "text": "SENTINEL"}]}
 
         async def list_prompts(*, timeout=None):
             return [{"name": "SENTINEL", "description": "SENTINEL"}]
 
         async def get_prompt(_name, _arguments, *, timeout=None):
-            return GetPromptResult(
-                description="SENTINEL",
-                messages=[{"role": "user", "content": {"type": "text", "text": "SENTINEL"}}],
-            )
+            return {
+                "description": "SENTINEL",
+                "messages": [{"role": "user", "content": {"type": "text", "text": "SENTINEL"}}],
+            }
 
         client.call_tool = call_tool
         client.list_resources = list_resources
@@ -808,9 +809,9 @@ def test_successful_server_data_is_redacted_everywhere(config):
             tool = host.tools({name})[0]
             outputs.append((tool.openai_spec(), await tool.handler(**args)))
 
-        client.kwargs["log_sink"]({"data": "SENTINEL"})
-        client.kwargs["progress_sink"]({"message": "SENTINEL"})
-        client.kwargs["on_resource_updated"]({"uri": "secret://SENTINEL"})
+        client.notify("message", {"data": "SENTINEL"})
+        client.notify("progress", {"message": "SENTINEL"})
+        client.notify("resources/updated", {"uri": "secret://SENTINEL"})
 
         provider_messages = []
         history = []
@@ -844,9 +845,9 @@ def test_runtime_delivers_all_mcp_events_through_strict_hooks(monkeypatch, confi
             hooks.add(name, "record")
 
         async def stream_stub(**_kwargs):
-            client.kwargs["log_sink"]({"level": "info", "data": "safe"})
-            client.kwargs["progress_sink"]({"progressToken": 1, "progress": 0.5})
-            client.kwargs["on_resource_updated"]({"uri": "file:///x"})
+            client.notify("message", {"level": "info", "data": "safe"})
+            client.notify("progress", {"progressToken": 1, "progress": 0.5})
+            client.notify("resources/updated", {"uri": "file:///x"})
             host.reserve_public_names({next(iter(host.remote_tools))})
             return SimpleNamespace(
                 text="done", tool_calls=[], reasoning="",
@@ -915,7 +916,7 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
         {"type": "image", "data": "not base64", "mimeType": "image/png"},
     ]
 
-    result = mcp_tool_result(CallToolResult(content=safe_blocks))
+    result = mcp_tool_result({"content": safe_blocks})
     messages = tool_result_messages.build_tool_result_messages("tc", "remote", result)
     media = [
         part.data for message in messages for part in message.parts
@@ -1038,12 +1039,13 @@ def test_patterned_context_argument_reaches_remote_server(config, tmp_path, monk
     }
 
     async def drive():
-        host = MCPHost(config, client_factory=FakeClient)
-        client = FakeClient(None)
-        host.clients["Alpha Server"] = client
-        host.remote_tools["alpha_server__patterned"] = (
-            "Alpha Server", "patterned", {"inputSchema": schema},
-        )
+        class Patterned(FakeClient):
+            async def list_tools(self, *, timeout=None):
+                return [{"name": "patterned", "inputSchema": schema}]
+
+        host = MCPHost(config, client_factory=Patterned)
+        await host.discover()
+        client = host.clients["Alpha Server"]
         tool = host.tools({"alpha_server__patterned"})[0]
         registry = ToolRegistry((tool,), {})
         specs = model_client.tool_specs_to_ai_tools(registry.openai_specs())
@@ -1098,19 +1100,19 @@ def test_cross_server_collisions_expose_loadable_aliases_and_status(tmp_path):
     class CrossServerClient(FakeClient):
         def __init__(self, factory, **kwargs):
             super().__init__(factory, **kwargs)
-            self.server_name = factory()._name
+            self.server_name = factory().name
             self.tools = [{
                 "name": "shared",
                 "description": f"shared tool from {self.server_name}",
                 "inputSchema": {"type": "object", "properties": {}},
             }]
 
-        async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
+        async def call_tool(self, name, arguments, *, timeout=None):
             self.calls.append((name, arguments))
-            return CallToolResult(content=[{
+            return {"content": [{
                 "type": "text",
                 "text": f"called {self.server_name}/{name}",
-            }])
+            }]}
 
     async def drive():
         CrossServerClient.instances.clear()
@@ -1212,17 +1214,15 @@ def test_wrapper_context_delivery():
     asyncio.run(drive())
 
 
-def test_client_errors_are_encoding_redacted_and_long_names_dispatch():
+def test_long_names_dispatch():
     from js.mcp.host import MAX_PUBLIC_TOOL_NAME, MCPHost
     from js.mcp_config import MCPConfiguration, MCPServer
 
-    captured = {}
     remote_names = ("remote_tool_" + "y" * 80, "remote_tool_" + "y" * 79 + "z")
 
-    class CapturingClient(FakeClient):
+    class LongNamesClient(FakeClient):
         def __init__(self, factory, **kwargs):
             super().__init__(factory, **kwargs)
-            captured.update(kwargs)
             self.tools = [
                 {
                     "name": name,
@@ -1244,7 +1244,7 @@ def test_client_errors_are_encoding_redacted_and_long_names_dispatch():
             "http",
             url="http://127.0.0.1:1/mcp?token=a%3Ab",
         )
-        host = MCPHost(MCPConfiguration((server,)), client_factory=CapturingClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=LongNamesClient)
         await host.discover(query="mcp")
         public_names = tuple(sorted(host.remote_tools))
         assert len(public_names) == len(remote_names)
@@ -1254,35 +1254,45 @@ def test_client_errors_are_encoding_redacted_and_long_names_dispatch():
         assert {tool.openai_spec()["function"]["name"] for tool in tools} == set(public_names)
         await tools[0].handler(value="ok")
         expected_remote = host.remote_tools[tools[0].name][1]
-        assert CapturingClient.instances[-1].calls == [(expected_remote, {"value": "ok"})]
+        assert LongNamesClient.instances[-1].calls == [(expected_remote, {"value": "ok"})]
 
-    CapturingClient.instances.clear()
+    LongNamesClient.instances.clear()
     asyncio.run(drive())
 
-    redactor = captured.get("redactor")
-    assert redactor is not None, "client must receive the host redactor"
-    for variant in ("a:b", "a%3Ab"):
-        def echoing(variant=variant):
-            raise MCPClientError(f"remote error echoed {variant}")
 
-        with pytest.raises(MCPClientError) as raised:
-            asyncio.run(MCPClient(echoing, redactor=redactor).initialize())
-        assert variant not in str(raised.value)
-        assert "[REDACTED]" in str(raised.value)
-
-
-def test_a_connected_servers_credentials_are_always_redacted():
+@pytest.mark.parametrize("error", [RuntimeError, MCPClientError, ValueError])
+def test_an_error_reaches_the_model_without_the_servers_credentials(error):
+    """Whatever a server puts in an error, from its start, its listing, a
+    tool or a control, its credentials stay out, and the kind of error in."""
     server = MCPServer(
-        name="s", normalized_name="s", transport="http", url="http://127.0.0.1:1/mcp",
+        name="s", normalized_name="s", transport="http", url="http://127.0.0.1:1/mcp?token=a%3Ab",
         headers={"Authorization": "Bearer abc123"},
     )
-    events = []
-    host = MCPHost(MCPConfiguration((server,)), client_factory=FakeClient,
-                   event_sink=lambda *a, **k: events.append(k))
-    FakeClient.instances.clear()
-    asyncio.run(host.discover())
-    client = FakeClient.instances[-1]
 
-    assert "abc123" not in client.kwargs["redactor"]("rejected abc123")
-    client.kwargs["log_sink"]({"data": "token abc123"})
-    assert "abc123" not in repr(events)
+    class Failing(FakeClient):
+        def fail(self, *_args, **_kwargs):
+            raise error("rejected abc123 from ?token=a%3Ab, a:b")
+
+        read_resource = call_tool = fail
+
+    async def drive():
+        events = []
+        host = MCPHost(MCPConfiguration((server,)), client_factory=Failing,
+                       event_sink=lambda kind, **payload: events.append((kind, payload)))
+        await host.discover()
+        result = await host.tools({"s__denied"})[0].handler()
+        with pytest.raises(error) as raised:
+            await host.tools({"mcp_resource_read"})[0].handler(server="s", uri="x")
+        client = host.clients["s"]
+        client.notify("message", {"data": "token abc123"})
+        client.list_tools = client.initialize = client.fail
+        client.notify("tools/list_changed")
+        await host.refresh()
+        listing = await host.discover()
+        client.initialized = False
+        start = await host.discover()
+        for shown in (result, raised.value, events, listing, start):
+            assert "[REDACTED]" in repr(shown)
+            assert not any(secret in repr(shown) for secret in ("abc123", "a:b", "a%3Ab"))
+
+    asyncio.run(drive())

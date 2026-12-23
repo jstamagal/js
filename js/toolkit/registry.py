@@ -838,13 +838,13 @@ class TurnToolSurface:
         if load_id.startswith("mcp:"):
             await self._connect_for_load(load_id)
         if self.mcp_host is not None and not load and not folded_kind and not folded_source:
-            remote = await self.mcp_host.discover(query=query, rank=False, aliases=self.public_aliases,
+            remote = await self.mcp_host.discover(query=query, aliases=self.public_aliases,
                                                   reach=self._reach)
             entries = {item.id: item for item in (*self.catalog(), *self._alias_mcp_catalog(remote))}
             return discovery.catalog_result(entries.values(), query, self._loaded_ids, offset)
         if self.mcp_host is not None and not load and (folded_kind == "mcp" or (not folded_kind and mcp_source)):
             entries = await self.mcp_host.discover(
-                query=query, rank=False, aliases=self.public_aliases,
+                query=query, aliases=self.public_aliases,
                 source="" if folded_source == "mcp" else source, reach=self._reach,
             )
             # The host has already applied source aliases and MCP query scoping.

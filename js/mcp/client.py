@@ -1,439 +1,362 @@
-"""Transport-independent MCP client features and recovery."""
+"""One MCP server's client: JSON-RPC over a transport, the session's
+handshake, and a new connection when the old one drops."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
+import contextlib
+import itertools
+import logging
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, Protocol
 
-from .protocol import JSONRPCPeer, PeerClosedError, TransportFactory
-from .redaction import redact_value
-from .types import (
-    LATEST_PROTOCOL_VERSION,
-    SUPPORTED_PROTOCOL_VERSIONS,
-    CallToolResult,
-    GetPromptResult,
-    InitializeResult,
-    ReadResourceResult,
-)
+LATEST_PROTOCOL_VERSION = "2025-06-18"
+SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2024-11-05", "2025-03-26", LATEST_PROTOCOL_VERSION})
 
-NotificationSink = Callable[[dict[str, Any]], Any | Awaitable[Any]]
-Redactor = Callable[[str], str]
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+_CANCEL_SEND_TIMEOUT_S = 0.1
+
+logger = logging.getLogger(__name__)
+
+# Called with each notification's method and params, in order.
+type NotificationSink = Callable[[str, dict[str, Any]], None]
 
 
 class MCPClientError(RuntimeError):
-    pass
-
-
-class NotInitializedError(MCPClientError):
-    pass
-
-
-class ProtocolVersionError(MCPClientError):
-    pass
+    """A request the server refused, answered wrongly or did not answer."""
 
 
 class CapabilityError(MCPClientError):
-    pass
+    """The server does not offer what the request needs."""
 
 
 class TransportError(MCPClientError):
-    """A redacted transport failure that remains eligible for reconnect."""
+    """The connection failed. A request that is safe to repeat is made again
+    on a new one."""
+
+
+class Transport(Protocol):
+    """One message-oriented MCP connection."""
+
+    protocol_version: str  # what the handshake agreed on
+
+    async def send(self, message: dict[str, Any]) -> None: ...
+
+    async def receive(self) -> dict[str, Any] | None:
+        """The next message; None when the connection was closed."""
+
+    async def close(self) -> None: ...
+
+    def output_tail(self) -> str:
+        """What the server last wrote outside the protocol, for errors."""
+
+
+class Connection:
+    """A JSON-RPC 2.0 peer on one transport: it matches replies to requests,
+    passes notifications on and answers the server's pings."""
+
+    def __init__(self, transport: Transport, on_notification: NotificationSink) -> None:
+        self.transport = transport
+        self.closed = False
+        self._on_notification = on_notification
+        self._ids = itertools.count(1)
+        self._pending: dict[int, asyncio.Future[Any]] = {}
+        self._restart_clock: dict[str, Callable[[], None]] = {}
+        self._replies: set[asyncio.Task[None]] = set()
+        self._reader = asyncio.create_task(self._read(), name="mcp-reader")
+
+    @property
+    def requests_in_flight(self) -> int:
+        """Requests sent and not yet answered, timed out or cancelled."""
+        return len(self._pending)
+
+    async def request(self, method: str, params: Mapping[str, Any], *, timeout: float | None = None,
+                      progress_token: str | None = None) -> Any:
+        """The server's result for ``method``. A server that reports progress
+        on ``progress_token`` is working: each report restarts the
+        ``timeout`` clock, so a long render is not cut off."""
+        if self.closed:
+            raise TransportError("JSON-RPC peer is closed")
+        loop = asyncio.get_running_loop()
+        request_id = next(self._ids)
+        reply = self._pending[request_id] = loop.create_future()
+        try:
+            async with asyncio.timeout(timeout) as deadline:
+                if progress_token is not None and timeout is not None:
+                    self._restart_clock[progress_token] = lambda: deadline.reschedule(loop.time() + timeout)
+                await self.transport.send(
+                    {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+                return await reply
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if request_id in self._pending and not self.closed:
+                with contextlib.suppress(Exception):
+                    async with asyncio.timeout(_CANCEL_SEND_TIMEOUT_S):
+                        await self.notify("notifications/cancelled",
+                                          {"requestId": request_id, "reason": "Request cancelled by client"})
+            if not isinstance(exc, TimeoutError):
+                raise
+            quiet = "without a response" + (" or progress report" if progress_token is not None else "")
+            detail = (f"{method} timed out: the server went {timeout:g} s {quiet} "
+                      "(MCP_TIMEOUT), so js cancelled the request")
+            raise MCPClientError("\n".join(filter(None, (detail, self.transport.output_tail())))) from None
+        finally:
+            self._pending.pop(request_id, None)
+            self._restart_clock.pop(progress_token, None)
+
+    async def notify(self, method: str, params: Mapping[str, Any] | None = None) -> None:
+        message = {"jsonrpc": "2.0", "method": method}
+        await self.transport.send(message if params is None else {**message, "params": params})
+
+    async def close(self) -> None:
+        if not self.closed:
+            self._end(TransportError("JSON-RPC peer closed"))
+            self._reader.cancel()
+            await self.transport.close()
+        # After the server ended the connection, its reader closes the transport.
+        await asyncio.wait([self._reader])
+
+    def _end(self, reason: TransportError) -> None:
+        self.closed = True
+        for task in self._replies:
+            task.cancel()
+        for reply in self._pending.values():
+            if not reply.done():
+                reply.set_exception(reason)
+                reply.exception()  # its request may have failed in send(), and never look
+
+    async def _read(self) -> None:
+        reason = TransportError("transport reached EOF")
+        try:
+            while (message := await self.transport.receive()) is not None:
+                self._dispatch(message)
+        except Exception as exc:  # noqa: BLE001 - whatever broke the connection fails its requests
+            reason = TransportError(f"transport failed: {exc}")
+        self._end(reason)
+        with contextlib.suppress(Exception):
+            await self.transport.close()
+
+    def _dispatch(self, message: dict[str, Any]) -> None:
+        method = message.get("method")
+        if method is None:
+            self._settle(message)
+        elif "id" in message:
+            task = asyncio.create_task(self._answer(message["id"], method), name="mcp-reply")
+            self._replies.add(task)
+            task.add_done_callback(self._replies.discard)
+        else:
+            params = message.get("params", {})
+            if not isinstance(params, dict):
+                return
+            if method == "notifications/progress":
+                restart = self._restart_clock.get(str(params.get("progressToken")))
+                if restart is not None:
+                    restart()
+            try:
+                self._on_notification(method, params)
+            except Exception:  # noqa: BLE001 - what js does with a notification cannot end the connection
+                logger.exception("MCP notification handler failed for %s", method)
+
+    def _settle(self, message: dict[str, Any]) -> None:
+        request_id = message.get("id")
+        # js's ids are ints; True and 1.0 would find one too.
+        reply = self._pending.pop(request_id, None) if type(request_id) is int else None
+        if reply is None or reply.done():
+            return
+        error = message.get("error")
+        if isinstance(error, dict):
+            text = error.get("message")
+            reply.set_exception(MCPClientError(text if isinstance(text, str) else "Invalid error response"))
+        elif "result" in message:
+            reply.set_result(message["result"])
+        else:
+            reply.set_exception(MCPClientError("Response has no result or error"))
+
+    async def _answer(self, request_id: Any, method: Any) -> None:
+        """Answer a request of the server's: js serves only `ping`."""
+        reply: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id}
+        if not isinstance(request_id, (int, str)) or isinstance(request_id, bool):
+            reply.update(id=None, error={"code": INVALID_REQUEST, "message": "Invalid request ID"})
+        elif method == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": METHOD_NOT_FOUND, "message": f"Method not found: {method}"}
+        try:
+            await self.transport.send(reply)
+        except Exception as exc:  # noqa: BLE001 - the text of a transport failure can carry credentials
+            logger.warning("MCP incoming request task failed: %s", type(exc).__name__)
 
 
 class MCPClient:
-    def __init__(
-        self,
-        transport_factory: TransportFactory,
-        *,
-        name: str = "js",
-        version: str = "0.1.0",
-        on_tools_changed: NotificationSink | None = None,
-        on_resources_changed: NotificationSink | None = None,
-        on_resource_updated: NotificationSink | None = None,
-        on_prompts_changed: NotificationSink | None = None,
-        on_channel: NotificationSink | None = None,
-        log_sink: NotificationSink | None = None,
-        progress_sink: NotificationSink | None = None,
-        redactor: Redactor | None = None,
-        reconnect_attempts: int = 3,
-        reconnect_backoff: float = 0.05,
-        reconnect_backoff_max: float = 1.0,
-    ) -> None:
-        self.transport_factory = transport_factory
-        self._client_info = {"name": name, "version": version}
-        self.peer: JSONRPCPeer | None = None
-        self.initialize_result: InitializeResult | None = None
-        self._negotiated_capabilities = None
+    """A server's session. Every request connects first when there is no
+    connection, and one that only reads is made again, up to
+    ``reconnect_attempts`` times, when the connection drops under it."""
+
+    def __init__(self, connect: Callable[[], Transport], *, on_notification: NotificationSink = lambda method, params: None,
+                 reconnect_attempts: int = 3, reconnect_backoff: float = 0.05) -> None:
+        self._connect = connect
+        self._on_notification = on_notification
+        self._reconnect_attempts = reconnect_attempts
+        self._reconnect_backoff = reconnect_backoff
         self._initialize_lock = asyncio.Lock()
-        self._lifecycle_lock = asyncio.Lock()
+        self._ready = False
         self._closed = False
-        self._redact_text: Redactor = redactor or (lambda text: text)
-        self._reconnect_attempts = max(0, reconnect_attempts)
-        self._reconnect_backoff = max(0.0, reconnect_backoff)
-        self._reconnect_backoff_max = max(0.0, reconnect_backoff_max)
-        self._notification_sinks = {
-            "notifications/tools/list_changed": on_tools_changed,
-            "notifications/resources/list_changed": on_resources_changed,
-            "notifications/resources/updated": on_resource_updated,
-            "notifications/prompts/list_changed": on_prompts_changed,
-            "notifications/claude/channel": on_channel,
-            "notifications/message": log_sink,
-            "notifications/progress": progress_sink,
-        }
+        self.connection: Connection | None = None
+        # What the server said as it was initialized.
+        self.capabilities: dict[str, Any] = {}
+        self.instructions = ""
 
     @property
     def initialized(self) -> bool:
-        return self.initialize_result is not None and self.peer is not None and not self.peer.closed
+        return self._ready and self.connection is not None and not self.connection.closed
 
-    @property
-    def server_capabilities(self):
-        result = self.initialize_result
-        if result is not None:
-            return result.capabilities
-        return self._negotiated_capabilities
-
-    async def initialize(self, *, timeout: float | None = None) -> InitializeResult:
+    async def initialize(self, *, timeout: float | None = None) -> None:
+        """Connect and do the handshake, unless that is done."""
         async with self._initialize_lock:
             if self.initialized:
-                return self.initialize_result  # type: ignore[return-value]
+                return
             if self._closed:
                 raise MCPClientError("MCP client is closed")
-            await self._discard_peer()
+            self._ready = False
+            connection = self.connection = Connection(self._connect(), self._on_notification)
             try:
-                peer = await JSONRPCPeer.connect(self.transport_factory)
-                self._configure_peer(peer)
-                async with self._lifecycle_lock:
-                    if self._closed:
-                        closed = True
-                    else:
-                        self.peer = peer
-                        closed = False
-                if closed:
-                    await peer.close()
-                    raise MCPClientError("MCP client is closed")
-                raw_result = await peer.request(
-                    "initialize",
-                    {
-                        "protocolVersion": LATEST_PROTOCOL_VERSION,
-                        "capabilities": {},
-                        "clientInfo": self._client_info,
-                    },
-                    timeout=timeout,
-                )
-                result = InitializeResult.from_wire(raw_result)
-                if result.protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
-                    raise ProtocolVersionError(
-                        f"server selected unsupported MCP protocol version "
-                        f"{result.protocol_version!r}"
-                    )
-                set_version = getattr(peer.transport, "set_protocol_version", None)
-                if set_version is not None:
-                    set_version(result.protocol_version)
-                await peer.notify("notifications/initialized")
-                async with self._lifecycle_lock:
-                    if self._closed or self.peer is not peer or peer.closed:
-                        closed = True
-                    else:
-                        self.initialize_result = result
-                        self._negotiated_capabilities = result.capabilities
-                        closed = False
-                if closed:
-                    await peer.close()
-                    raise MCPClientError("MCP client is closed")
-            except asyncio.CancelledError:
-                await self._discard_peer()
+                result = await connection.request("initialize", {
+                    "protocolVersion": LATEST_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "js", "version": "0.1.0"},
+                }, timeout=timeout)
+                self._agree(connection, result)
+                await connection.notify("notifications/initialized")
+                if connection.closed:
+                    raise TransportError("JSON-RPC peer closed")
+            except BaseException:
+                await connection.close()
                 raise
-            except Exception as exc:
-                await self._discard_peer()
-                if self._is_transport_failure(exc):
-                    raise TransportError(self._redact_exception_message(exc)) from None
-                self._raise_redacted(exc)
-            return result
+            self._ready = True
 
-    async def list_tools(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._paginate("tools/list", "tools", "tools", timeout)
-
-    async def call_tool(
-        self,
-        name: str,
-        arguments: Mapping[str, Any] | None = None,
-        *,
-        progress_token: str | None = None,
-        timeout: float | None = None,
-    ) -> CallToolResult:
-        params: dict[str, Any] = {"name": name}
-        if arguments is not None:
-            params["arguments"] = dict(arguments)
-        if progress_token is not None:
-            params["_meta"] = {"progressToken": progress_token}
-        raw = await self._non_replayable_request(
-            "tools/call", params, timeout, lambda: self._require_capability("tools")
-        )
-        try:
-            return CallToolResult.from_wire(raw)
-        except Exception as exc:
-            self._raise_redacted(exc)
-
-    async def list_resources(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._paginate("resources/list", "resources", "resources", timeout)
-
-    async def list_resource_templates(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._paginate("resources/templates/list", "resourceTemplates", "resources", timeout)
-
-    async def read_resource(self, uri: str, *, timeout: float | None = None) -> ReadResourceResult:
-        raw = await self._safe_request(
-            "resources/read", {"uri": uri}, timeout, lambda: self._require_capability("resources")
-        )
-        try:
-            return ReadResourceResult.from_wire(raw)
-        except Exception as exc:
-            self._raise_redacted(exc)
-
-    async def subscribe_resource(self, uri: str, *, timeout: float | None = None) -> None:
-        await self._non_replayable_request(
-            "resources/subscribe", {"uri": uri}, timeout, self._require_resource_subscription
-        )
-
-    async def unsubscribe_resource(self, uri: str, *, timeout: float | None = None) -> None:
-        await self._non_replayable_request(
-            "resources/unsubscribe", {"uri": uri}, timeout, self._require_resource_subscription
-        )
-
-    async def list_prompts(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._paginate("prompts/list", "prompts", "prompts", timeout)
-
-    async def get_prompt(
-        self,
-        name: str,
-        arguments: Mapping[str, str] | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> GetPromptResult:
-        params: dict[str, Any] = {"name": name}
-        if arguments is not None:
-            params["arguments"] = dict(arguments)
-        raw = await self._safe_request(
-            "prompts/get", params, timeout, lambda: self._require_capability("prompts")
-        )
-        try:
-            return GetPromptResult.from_wire(raw)
-        except Exception as exc:
-            self._raise_redacted(exc)
+    def _agree(self, connection: Connection, result: Any) -> None:
+        """Take the server's side of the handshake, or refuse it."""
+        if not isinstance(result, dict):
+            raise ValueError("initialize result must be an object")
+        version = result.get("protocolVersion")
+        if version not in SUPPORTED_PROTOCOL_VERSIONS:
+            raise MCPClientError(f"server selected unsupported MCP protocol version {version!r}")
+        capabilities = result.get("capabilities")
+        if not isinstance(capabilities, dict):
+            raise ValueError("server capabilities must be an object")
+        for name in ("tools", "resources", "prompts"):
+            if not isinstance(capabilities.get(name, {}), dict):
+                raise ValueError(f"server capability {name!r} must be an object")
+        connection.transport.protocol_version = version
+        self.capabilities = capabilities
+        instructions = result.get("instructions")
+        self.instructions = instructions if isinstance(instructions, str) else ""
 
     async def close(self) -> None:
-        async with self._lifecycle_lock:
-            if self._closed:
-                return
-            self._closed = True
-            peer, self.peer = self.peer, None
-            self.initialize_result = None
-            self._negotiated_capabilities = None
-        if peer is not None:
-            await self._close_peer(peer)
+        self._closed = True
+        if self.connection is not None:
+            await self.connection.close()
 
-    async def _paginate(
-        self, method: str, item_key: str, capability: str, timeout: float | None
-    ) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        cursor: str | None = None
-        seen: set[str] = set()
-        page_peer: JSONRPCPeer | None = None
-        restart_count = 0
+    async def list_tools(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        return await self._list("tools/list", "tools", "tools", timeout)
 
-        def prepare_page() -> None:
-            nonlocal page_peer, restart_count
-            current = self._require_peer()
-            if current is not page_peer:
-                if page_peer is not None:
-                    restart_count += 1
-                items.clear()
-                seen.clear()
-                params.pop("cursor", None)
-                page_peer = current
+    async def list_resources(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        return await self._list("resources/list", "resources", "resources", timeout)
 
-        while True:
-            if restart_count > self._reconnect_attempts:
-                self._raise_redacted(
-                    TransportError(
-                        f"{method} did not finish: the connection kept dropping "
-                        f"across {restart_count} restarts"
-                    )
-                )
-            params: dict[str, Any] = {}
-            if cursor is not None:
-                params["cursor"] = cursor
-            raw = await self._safe_request(
-                method, params, timeout, lambda: self._require_capability(capability),
-                before_request=prepare_page,
-            )
-            try:
-                if not isinstance(raw, dict):
-                    raise ValueError(f"{method} result must be an object")
-                page = raw.get(item_key)
-                if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
-                    raise ValueError(f"{method} {item_key} must be a list of objects")
-                items.extend(dict(item) for item in page)
-                next_cursor = raw.get("nextCursor")
-                if next_cursor is None:
+    async def list_resource_templates(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        return await self._list("resources/templates/list", "resourceTemplates", "resources", timeout)
+
+    async def list_prompts(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        return await self._list("prompts/list", "prompts", "prompts", timeout)
+
+    async def call_tool(self, name: str, arguments: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
+        """The server's result object, its `content` a list of objects."""
+        token = f"js-{uuid.uuid4().hex}"
+        result = await self._run(
+            lambda connection: connection.request(
+                "tools/call", {"name": name, "arguments": arguments, "_meta": {"progressToken": token}},
+                timeout=timeout, progress_token=token),
+            "tools", timeout, repeat=False)
+        _objects("tools/call", result, "content")
+        return result
+
+    async def read_resource(self, uri: str, *, timeout: float | None = None) -> dict[str, Any]:
+        """The server's result object, its `contents` a list of objects."""
+        return await self._get("resources/read", {"uri": uri}, "contents", "resources", timeout)
+
+    async def get_prompt(self, name: str, arguments: Mapping[str, str] | None = None, *,
+                         timeout: float | None = None) -> dict[str, Any]:
+        """The server's result object, its `messages` a list of objects."""
+        params = {"name": name} if arguments is None else {"name": name, "arguments": arguments}
+        return await self._get("prompts/get", params, "messages", "prompts", timeout)
+
+    async def subscribe_resource(self, uri: str, *, timeout: float | None = None) -> None:
+        await self._subscription("resources/subscribe", uri, timeout)
+
+    async def unsubscribe_resource(self, uri: str, *, timeout: float | None = None) -> None:
+        await self._subscription("resources/unsubscribe", uri, timeout)
+
+    async def _subscription(self, method: str, uri: str, timeout: float | None) -> None:
+        def ask(connection: Connection) -> Awaitable[Any]:
+            if not self.capabilities["resources"].get("subscribe", False):
+                raise CapabilityError("MCP server does not advertise resource subscriptions")
+            return connection.request(method, {"uri": uri}, timeout=timeout)
+
+        await self._run(ask, "resources", timeout, repeat=False)
+
+    async def _get(self, method: str, params: Mapping[str, Any], key: str, capability: str,
+                   timeout: float | None) -> dict[str, Any]:
+        result = await self._run(lambda connection: connection.request(method, params, timeout=timeout),
+                                 capability, timeout)
+        _objects(method, result, key)
+        return result
+
+    async def _list(self, method: str, key: str, capability: str, timeout: float | None) -> list[dict[str, Any]]:
+        async def every_page(connection: Connection) -> list[dict[str, Any]]:
+            # A cursor belongs to its connection: a new one starts over.
+            items: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            params: dict[str, str] = {}
+            while True:
+                result = await connection.request(method, params, timeout=timeout)
+                items += _objects(method, result, key)
+                cursor = result.get("nextCursor")
+                if cursor is None:
                     return items
-                if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen:
-                    raise ValueError(f"{method} returned an invalid nextCursor: {next_cursor!r}")
-                seen.add(next_cursor)
-                cursor = next_cursor
-            except Exception as exc:
-                self._raise_redacted(exc)
+                if not isinstance(cursor, str) or not cursor or cursor in seen:
+                    raise ValueError(f"{method} returned an invalid nextCursor: {cursor!r}")
+                seen.add(cursor)
+                params = {"cursor": cursor}
 
-    async def _non_replayable_request(
-        self,
-        method: str,
-        params: Mapping[str, Any] | None,
-        timeout: float | None,
-        require_capability: Callable[[], None],
-    ) -> Any:
-        peer: JSONRPCPeer | None = None
-        try:
-            await self._ensure_ready(require_capability, timeout)
-            peer = self._require_peer()
-            return await peer.request(method, params, timeout=timeout)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            if peer is not None and self._is_transport_failure(exc):
-                await self._discard_peer(peer)
-            self._raise_redacted(exc)
+        return await self._run(every_page, capability, timeout)
 
-    async def _safe_request(
-        self,
-        method: str,
-        params: Mapping[str, Any] | None,
-        timeout: float | None,
-        require_capability: Callable[[], None],
-        *,
-        before_request: Callable[[], None] | None = None,
-    ) -> Any:
-        self._require_previously_initialized()
-        for attempt in range(self._reconnect_attempts + 1):
-            peer: JSONRPCPeer | None = None
-            try:
-                if not self.initialized:
-                    await self.initialize(timeout=timeout)
-                require_capability()
-                if before_request is not None:
-                    before_request()
-                peer = self._require_peer()
-                return await peer.request(method, params, timeout=timeout)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                if not self._is_transport_failure(exc) or attempt >= self._reconnect_attempts:
-                    self._raise_redacted(exc)
-                if peer is not None:
-                    await self._discard_peer(peer)
-                await self._sleep_before_retry(attempt)
-        raise AssertionError("unreachable")
-
-    async def _ensure_ready(
-        self, require_capability: Callable[[], None], timeout: float | None
-    ) -> None:
-        self._require_previously_initialized()
-        if self.initialized:
-            require_capability()
-            return
-        for attempt in range(self._reconnect_attempts + 1):
+    async def _run[Result](self, ask: Callable[[Connection], Awaitable[Result]], capability: str,
+                           timeout: float | None, *, repeat: bool = True) -> Result:
+        """What ``ask`` gets from a server that offers ``capability``. A
+        connection that drops is made again; ``ask`` runs again on the new
+        one only when it is safe to ``repeat``."""
+        for attempt in itertools.count():
+            asked = False
             try:
                 await self.initialize(timeout=timeout)
-                require_capability()
-                return
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                if not self._is_transport_failure(exc) or attempt >= self._reconnect_attempts:
-                    self._raise_redacted(exc)
-                await self._sleep_before_retry(attempt)
+                if capability not in self.capabilities:
+                    raise CapabilityError(f"MCP server does not advertise {capability!r} capability")
+                asked = True
+                return await ask(self.connection)
+            except TransportError:
+                if asked:
+                    await self.connection.close()
+                if attempt >= self._reconnect_attempts or (asked and not repeat):
+                    raise
+            await asyncio.sleep(self._reconnect_backoff * 2 ** attempt)
 
-    def _configure_peer(self, peer: JSONRPCPeer) -> None:
-        for method, sink in self._notification_sinks.items():
-            if sink is not None:
-                peer.add_notification_handler(method, self._redacting_sink(sink))
 
-    def _redacting_sink(self, sink: NotificationSink) -> NotificationSink:
-        async def deliver(params: dict[str, Any]) -> None:
-            try:
-                result = sink(redact_value(params, self._redact_text))
-                if inspect.isawaitable(result):
-                    await result
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self._raise_redacted(exc)
-
-        return deliver
-
-    async def _discard_peer(self, expected_peer: JSONRPCPeer | None = None) -> None:
-        async with self._lifecycle_lock:
-            if expected_peer is not None and self.peer is not expected_peer:
-                return
-            peer, self.peer = self.peer, None
-            self.initialize_result = None
-        if peer is not None:
-            await self._close_peer(peer)
-
-    async def _close_peer(self, peer: JSONRPCPeer) -> None:
-        try:
-            await peer.close()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self._raise_redacted(exc)
-
-    def _require_peer(self) -> JSONRPCPeer:
-        if not self.initialized or self.peer is None:
-            raise NotInitializedError("MCP client has not completed initialization")
-        return self.peer
-
-    def _require_previously_initialized(self) -> None:
-        if self._negotiated_capabilities is None:
-            raise NotInitializedError("MCP client has not completed initialization")
-
-    def _require_capability(self, name: str) -> None:
-        capabilities = self.server_capabilities
-        if capabilities is None:
-            raise NotInitializedError("MCP client has not completed initialization")
-        if not capabilities.supports(name):
-            raise CapabilityError(f"MCP server does not advertise {name!r} capability")
-
-    def _require_resource_subscription(self) -> None:
-        self._require_capability("resources")
-        resources = self.server_capabilities.raw["resources"]
-        if not resources.get("subscribe", False):
-            raise CapabilityError("MCP server does not advertise resource subscriptions")
-
-    @staticmethod
-    def _is_transport_failure(exc: BaseException) -> bool:
-        return not isinstance(exc, TimeoutError) and isinstance(
-            exc, (TransportError, PeerClosedError, ConnectionError, OSError)
-        )
-
-    async def _sleep_before_retry(self, attempt: int) -> None:
-        delay = min(self._reconnect_backoff * (2**attempt), self._reconnect_backoff_max)
-        if delay:
-            await asyncio.sleep(delay)
-
-    def _redact_exception_message(self, exc: BaseException) -> str:
-        return self._redact_text(str(exc)) or type(exc).__name__
-
-    def _raise_redacted(self, exc: Exception) -> None:
-        message = self._redact_exception_message(exc)
-        if isinstance(exc, CapabilityError):
-            raise CapabilityError(message) from None
-        if isinstance(exc, NotInitializedError):
-            raise NotInitializedError(message) from None
-        if isinstance(exc, ProtocolVersionError):
-            raise ProtocolVersionError(message) from None
-        if isinstance(exc, TransportError):
-            raise TransportError(message) from None
-        if isinstance(exc, ValueError):
-            raise ValueError(message) from None
-        raise MCPClientError(message) from None
+def _objects(method: str, result: Any, key: str) -> list[dict[str, Any]]:
+    """The list of objects ``result`` holds as ``key``."""
+    if not isinstance(result, dict):
+        raise ValueError(f"{method} result must be an object")
+    items = result.get(key)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError(f"{method} {key} must be a list of objects")
+    return items

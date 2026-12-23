@@ -4,8 +4,13 @@ import asyncio
 
 import pytest
 
-from js.mcp.client import CapabilityError, MCPClient, MCPClientError, TransportError
-from js.mcp.types import LATEST_PROTOCOL_VERSION
+from js.mcp.client import (
+    LATEST_PROTOCOL_VERSION,
+    CapabilityError,
+    MCPClient,
+    MCPClientError,
+    TransportError,
+)
 
 
 class SpecServerTransport:
@@ -43,8 +48,9 @@ class SpecServerTransport:
 
     async def close(self):
         self.closed = True
-        if self.server.close_error is not None:
-            raise self.server.close_error
+
+    def output_tail(self):
+        return ""
 
     async def notify(self, method, params):
         await self.incoming.put({"jsonrpc": "2.0", "method": method, "params": params})
@@ -61,7 +67,6 @@ class SpecServer:
         self.connections = []
         self.messages = []
         self.die_on = None
-        self.close_error = None
         self.calls = 0
         self.subscriptions = set()
 
@@ -143,10 +148,6 @@ async def initialized_client(server, **kwargs):
     return client
 
 
-def scrub(secret):
-    return lambda text: text.replace(secret, "[REDACTED]")
-
-
 def requests(server, method):
     return [message for _, message in server.messages if message.get("method") == method]
 
@@ -171,21 +172,19 @@ def test_paginated_discovery_and_structured_tool_results():
         assert [item["name"] for item in await client.list_prompts()] == ["one", "two"]
         assert requests(server, "tools/list")[1]["params"]["cursor"] == "page-2"
 
-        result = await client.call_tool("everything", {"value": 4}, progress_token=23)
-        assert [block["type"] for block in result.content] == [
+        result = await client.call_tool("everything", {"value": 4})
+        assert [block["type"] for block in result["content"]] == [
             "text",
             "image",
             "audio",
             "resource",
             "resource_link",
         ]
-        assert result.structured_content == {"answer": [1, 2]}
+        assert result["structuredContent"] == {"answer": [1, 2]}
         call = requests(server, "tools/call")[0]
-        assert call["params"] == {
-            "name": "everything",
-            "arguments": {"value": 4},
-            "_meta": {"progressToken": 23},
-        }
+        token = call["params"].pop("_meta")["progressToken"]
+        assert token.startswith("js-")
+        assert call["params"] == {"name": "everything", "arguments": {"value": 4}}
         await client.close()
 
     asyncio.run(drive())
@@ -197,7 +196,7 @@ def test_resources_subscriptions_and_prompt_arguments_preserve_wire_values():
         client = await initialized_client(server)
 
         resource = await client.read_resource("file:///a")
-        assert resource.contents == [
+        assert resource["contents"] == [
             {"uri": "file:///a", "text": "text"},
             {"uri": "file:///blob", "blob": "YmxvYg==", "mimeType": "x/test"},
         ]
@@ -207,47 +206,8 @@ def test_resources_subscriptions_and_prompt_arguments_preserve_wire_values():
         assert not server.subscriptions
 
         prompt = await client.get_prompt("one", {"x": "kept"})
-        assert prompt.description == "rendered"
-        assert prompt.messages[0]["content"] == {"type": "text", "text": "kept"}
-        await client.close()
-
-    asyncio.run(drive())
-
-
-def test_notifications_callbacks_and_sinks_are_recursively_redacted():
-    async def drive():
-        secret = "header-secret-4477"
-        seen = {"tools": [], "resources": [], "updated": [], "prompts": [], "logs": [], "progress": []}
-        server = SpecServer()
-        client = await initialized_client(
-            server,
-            redactor=scrub(secret),
-            on_tools_changed=seen["tools"].append,
-            on_resources_changed=seen["resources"].append,
-            on_resource_updated=seen["updated"].append,
-            on_prompts_changed=seen["prompts"].append,
-            log_sink=seen["logs"].append,
-            progress_sink=seen["progress"].append,
-        )
-        transport = server.connections[0]
-        await transport.notify("notifications/tools/list_changed", {"why": secret})
-        await transport.notify("notifications/resources/list_changed", {"why": secret})
-        await transport.notify("notifications/resources/updated", {"uri": f"file:///{secret}"})
-        await transport.notify("notifications/prompts/list_changed", {"why": secret})
-        await transport.notify("notifications/message", {"data": {"token": secret}})
-        await transport.notify(
-            "notifications/progress", {"progressToken": "p", "message": secret}
-        )
-        async with asyncio.timeout(1):
-            while not seen["progress"]:
-                await asyncio.sleep(0)
-
-        assert seen["tools"] == [{"why": "[REDACTED]"}]
-        assert seen["resources"] == [{"why": "[REDACTED]"}]
-        assert seen["updated"] == [{"uri": "file:///[REDACTED]"}]
-        assert seen["prompts"] == [{"why": "[REDACTED]"}]
-        assert seen["logs"] == [{"data": {"token": "[REDACTED]"}}]
-        assert seen["progress"] == [{"progressToken": "p", "message": "[REDACTED]"}]
+        assert prompt["description"] == "rendered"
+        assert prompt["messages"][0]["content"] == {"type": "text", "text": "kept"}
         await client.close()
 
     asyncio.run(drive())
@@ -256,20 +216,23 @@ def test_notifications_callbacks_and_sinks_are_recursively_redacted():
 def test_list_changed_callback_can_refresh_tools():
     async def drive():
         refreshed = asyncio.Event()
-        listed = []
-        client = None
+        listed, tasks = [], []
 
-        async def refresh(_params):
+        async def refresh():
             listed.extend(await client.list_tools())
             refreshed.set()
 
+        def notified(method, _params):
+            assert method == "notifications/tools/list_changed"
+            tasks.append(asyncio.create_task(refresh()))
+
         server = SpecServer()
-        client = await initialized_client(server, on_tools_changed=refresh)
+        client = await initialized_client(server, on_notification=notified)
         await server.connections[0].notify("notifications/tools/list_changed", {})
 
         await asyncio.wait_for(refreshed.wait(), 1)
         assert [tool["name"] for tool in listed] == ["alpha", "beta"]
-        assert not client.peer.closed
+        assert not client.connection.closed
         await client.close()
 
     asyncio.run(drive())
@@ -302,7 +265,7 @@ def test_safe_operation_reconnects_reinitializes_and_retries():
         await asyncio.sleep(0)
 
         result = await client.read_resource("file:///a")
-        assert result.contents[0]["text"] == "text"
+        assert result["contents"][0]["text"] == "text"
         assert len(server.connections) == 2
         assert len(requests(server, "initialize")) == 2
         assert len(requests(server, "resources/read")) == 1
@@ -318,7 +281,7 @@ def test_safe_operation_retries_when_transport_dies_during_request():
         server.die_on = (0, "resources/read")
 
         result = await client.read_resource("file:///a")
-        assert result.contents[0]["text"] == "text"
+        assert result["contents"][0]["text"] == "text"
         assert len(requests(server, "resources/read")) == 2
         await client.close()
 
@@ -340,7 +303,7 @@ def test_pagination_gives_up_when_every_restart_drops_the_connection():
         server = FailingCursorServer()
         client = await initialized_client(server)
         try:
-            with pytest.raises(TransportError, match="restarts"):
+            with pytest.raises(TransportError, match="EOF"):
                 await asyncio.wait_for(client.list_tools(), 5)
             assert len(server.connections) <= 5
         finally:
@@ -356,7 +319,7 @@ def test_interrupted_tool_call_is_never_replayed_and_next_operation_recovers():
         server.die_on = (0, "tools/call")
 
         with pytest.raises(MCPClientError, match="EOF"):
-            await client.call_tool("uncertain")
+            await client.call_tool("uncertain", {})
         assert len(requests(server, "tools/call")) == 1
         assert server.calls == 0
 
@@ -390,98 +353,33 @@ def test_reconnect_retries_factory_failures_with_bounded_backoff():
         server = SpecServer()
         delays = []
         attempts = 0
+        factory = server.factory
         client = MCPClient(
-            server.factory, reconnect_attempts=2, reconnect_backoff=0.25, reconnect_backoff_max=0.4
+            lambda: factory(), reconnect_attempts=2, reconnect_backoff=0.25
         )
         await client.initialize()
         await server.connections[0].incoming.put(None)
         await asyncio.sleep(0)
-        original_factory = server.factory
 
         def flaky_factory():
             nonlocal attempts
             attempts += 1
             if attempts < 3:
-                raise OSError("temporary connect failure")
-            return original_factory()
+                raise TransportError("temporary connect failure")
+            return server.factory()
 
         async def record_sleep(delay):
             delays.append(delay)
 
-        client.transport_factory = flaky_factory
+        factory = flaky_factory
         original_sleep = asyncio.sleep
         asyncio.sleep = record_sleep
         try:
-            assert (await client.read_resource("file:///a")).contents[0]["text"] == "text"
+            assert (await client.read_resource("file:///a"))["contents"][0]["text"] == "text"
         finally:
             asyncio.sleep = original_sleep
         assert attempts == 3
-        assert delays == [0.25, 0.4]
-        await client.close()
-
-    asyncio.run(drive())
-
-
-def test_transport_cleanup_exceptions_are_redacted():
-    async def drive():
-        secret = "cleanup-secret-3311"
-        server = SpecServer()
-        client = await initialized_client(server, redactor=scrub(secret))
-        server.close_error = OSError(f"close failed with {secret}")
-
-        with pytest.raises(MCPClientError) as caught:
-            await client.close()
-
-        assert str(caught.value) == "close failed with [REDACTED]"
-        assert client.peer is None
-        assert not client.initialized
-
-    asyncio.run(drive())
-
-
-def test_secrets_are_redacted_from_all_client_exception_paths():
-    async def drive():
-        secret = "environment-secret-9988"
-        server = SpecServer()
-        client = await initialized_client(server, redactor=scrub(secret), reconnect_attempts=3)
-        server.die_on = (0, "resources/read")
-        original_factory = server.factory
-
-        attempts = 0
-
-        def failing_factory():
-            nonlocal attempts
-            attempts += 1
-            raise OSError(f"cannot connect with {secret}")
-
-        client.transport_factory = failing_factory
-        with pytest.raises(MCPClientError) as caught:
-            await client.read_resource("file:///secret")
-        assert attempts == 3
-        assert secret not in str(caught.value)
-        assert "[REDACTED]" in str(caught.value)
-
-        client.transport_factory = original_factory
-        await client.initialize()
-        server.handle = lambda method, params: (
-            {
-                "protocolVersion": LATEST_PROTOCOL_VERSION,
-                "capabilities": server.capabilities,
-                "serverInfo": {"name": "spec-server", "version": "1"},
-            }
-            if method == "initialize"
-            else {"tools": [], "nextCursor": secret}
-        )
-        with pytest.raises(ValueError) as malformed:
-            await client.list_tools()
-        assert secret not in str(malformed.value)
-        assert "[REDACTED]" in str(malformed.value)
-
-        server.handle = lambda method, params: (_ for _ in ()).throw(RuntimeError(secret))
-        with pytest.raises(MCPClientError) as remote:
-            await client.call_tool("alpha")
-        assert secret not in str(remote.value)
-        assert "[REDACTED]" in str(remote.value)
+        assert delays == [0.25, 0.5]
         await client.close()
 
     asyncio.run(drive())

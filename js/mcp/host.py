@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
-import inspect
+import itertools
 import os
 import re
 import shutil
-import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +19,8 @@ from .. import jail, paranoid, settings as _settings, snippets
 from ..mcp_config import CONTROL_TOOLS, MCPConfiguration, MCPServer
 from ..toolkit import descriptions
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
-from ..toolkit.discovery import ranked_entries, schema_search_text, search_tokens
-from .client import MCPClient, MCPClientError
+from ..toolkit.discovery import schema_search_text, search_tokens
+from .client import MCPClient, MCPClientError, Transport
 from .redaction import redactor
 from .transports import StdioTransport, StreamableHTTPTransport
 
@@ -63,13 +63,13 @@ def jail_key(context: Any) -> tuple:
     return () if active is None else (str(active.root), jail.shape(context))
 
 
-def transport_factory(server: MCPServer, *, timeout: float = 10.0, context: Callable[[], Any] | None = None):
-    """Build a fresh transport factory without leaking configured secrets.
+def transport_factory(server: MCPServer, *, timeout: float, context: Callable[[], Any]) -> Callable[[], Transport]:
+    """What makes ``server``'s transport, anew for each connection.
     ``context`` gives the ToolContext a stdio server starts for (`jailed_launch`)."""
     if server.transport == "stdio":
         return lambda: StdioTransport(
             server.command or "", server.args, env=server.env, name=server.name,
-            launch=jailed_launch(context() if context is not None else None),
+            launch=jailed_launch(context()),
         )
     return lambda: StreamableHTTPTransport(
         server.url or "", headers=server.headers, name=server.name, timeout=timeout
@@ -87,6 +87,10 @@ _LIST_CONTROLS = {
 _OFF = "off in this jailed run"
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:6]
+
+
 def _bounded_public_name(server: str, component: str) -> str:
     """server__tool, trimmed to the provider's function-name limit.
 
@@ -98,7 +102,7 @@ def _bounded_public_name(server: str, component: str) -> str:
     public = f"{server}__{component}"
     if len(public) <= MAX_PUBLIC_TOOL_NAME:
         return public
-    digest = hashlib.sha256(public.encode("utf-8")).hexdigest()[:6]
+    digest = _digest(public)
     prefix = server[: max(1, min(len(server), MAX_PUBLIC_TOOL_NAME // 3))]
     room = MAX_PUBLIC_TOOL_NAME - len(prefix) - len(digest) - 3  # two underscores plus one
     return f"{prefix}__{component[: max(1, room)]}_{digest}"
@@ -113,14 +117,7 @@ def _collision_public_name(
     scope: str = "",
 ) -> str:
     """Return a stable bounded alias for one normalization-colliding remote name."""
-    digest = hashlib.sha256(
-        f"{scope}\0{remote}\0{occurrence}".encode()
-    ).hexdigest()[:6]
-    return _bounded_public_name(server, f"{component}_{digest}")
-
-
-def _as_it_is(value: Any) -> Any:
-    return value
+    return _bounded_public_name(server, f"{component}_{_digest(f'{scope}\0{remote}\0{occurrence}')}")
 
 
 def _valid_media_data(data: Any) -> bool:
@@ -132,44 +129,37 @@ def _valid_media_data(data: Any) -> bool:
     return True
 
 
-def _safe_content_block(raw: Any, redact: Callable[[Any], Any]) -> dict[str, Any]:
-    """Redact text and replace undecodable media before it can reach model conversion."""
-    item = redact(dict(raw))
+def _safe_content_block(item: dict[str, Any]) -> dict[str, Any]:
+    """Replace undecodable media before it can reach model conversion."""
     kind = item.get("type")
     if kind in {"image", "audio"} and not _valid_media_data(item.get("data", "")):
         return {"type": "text", "text": f'[{kind} content suppressed]'}
-    if kind == "resource":
-        resource = item.get("resource")
-        if (
-            isinstance(resource, dict)
-            and "blob" in resource
-            and not _valid_media_data(resource["blob"])
-        ):
-            return {"type": "text", "text": '[embedded resource content suppressed]'}
+    resource = item.get("resource")
+    if kind == "resource" and isinstance(resource, dict) and not _valid_media_data(resource.get("blob", "")):
+        return {"type": "text", "text": '[embedded resource content suppressed]'}
     return item
 
 
-def mcp_tool_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> ToolResult:
-    blocks = [_safe_content_block(item, redact) for item in result.content]
-    if result.structured_content is not None:
-        blocks.append({"type": "structured", "value": redact(result.structured_content)})
-    return ToolResult(blocks=blocks, is_error=result.is_error)
+def mcp_tool_result(result: dict[str, Any]) -> ToolResult:
+    blocks = [_safe_content_block(item) for item in result["content"]]
+    if result.get("structuredContent") is not None:
+        blocks.append({"type": "structured", "value": result["structuredContent"]})
+    return ToolResult(blocks=blocks, is_error=bool(result.get("isError")))
 
 
-def resource_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> ToolResult:
+def resource_result(result: dict[str, Any]) -> ToolResult:
     blocks: list[dict[str, Any]] = []
-    for content in result.contents:
-        item = redact(dict(content))
+    for item in result["contents"]:
+        uri = item.get("uri", "")
         if "text" in item:
-            blocks.append({"type": "text", "text": '[{item_get_uri}]\n{item_text}'.format(item_get_uri=item.get('uri', ''), item_text=item['text'])})
+            blocks.append({"type": "text", "text": f'[{uri}]\n{item["text"]}'})
+        elif "blob" in item and not _valid_media_data(item["blob"]):
+            blocks.append({"type": "text", "text": '[resource content suppressed]'})
         elif "blob" in item:
-            if not _valid_media_data(item["blob"]):
-                blocks.append({"type": "text", "text": '[resource content suppressed]'})
-                continue
             blocks.append({
                 "type": "resource",
                 "resource": {
-                    "uri": item.get("uri", ""),
+                    "uri": uri,
                     "mimeType": item.get("mimeType", "application/octet-stream"),
                     "blob": item["blob"],
                 },
@@ -177,39 +167,65 @@ def resource_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> To
     return ToolResult(blocks=blocks)
 
 
-def prompt_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> ToolResult:
+def prompt_result(result: dict[str, Any]) -> ToolResult:
     """Preserve prompt media while rendering roles in a deterministic text form."""
     blocks: list[dict[str, Any]] = []
-    description = redact(result.description)
-    if description:
-        blocks.append({"type": "text", "text": f'[description]\n{description}'})
-    for raw_message in result.messages:
-        message = redact(raw_message)
-        role = str(message.get("role", "user"))
+    if result.get("description"):
+        blocks.append({"type": "text", "text": f'[description]\n{result["description"]}'})
+    for message in result["messages"]:
+        role = message.get("role", "user")
         content = message.get("content")
         if not isinstance(content, dict):
             blocks.append({"type": "text", "text": f'[{role}]\n{compact_json(content)}'})
             continue
-        item = _safe_content_block(content, redact)
+        item = _safe_content_block(content)
         if item.get("type") == "text":
-            blocks.append({"type": "text", "text": '[{role}]\n{item_get_text}'.format(role=role, item_get_text=item.get('text', ''))})
+            blocks.append({"type": "text", "text": f'[{role}]\n{item.get("text", "")}'})
         else:
             blocks.append({"type": "text", "text": f'[{role}]'})
             blocks.append(item)
     return ToolResult(blocks=blocks)
 
 
+# A tool of a server: the server's name, the tool's name there, and its
+# tools/list entry with the server's credentials masked.
+type RemoteTool = tuple[str, str, dict[str, Any]]
+
+
+class Server:
+    """One configured server and all the host knows of it."""
+
+    def __init__(self, config: MCPServer) -> None:
+        self.config = config
+        self.redact = redactor(config)
+        # Its session, from the first time something needs it.
+        self.client: MCPClient | None = None
+        # What the client's server was started under (`jail_key`).
+        self.started_under: tuple = ()
+        # Its last failure, redacted; "" once it works again.
+        self.error = ""
+        # Whether its tools, if it has any, are to be listed before the next
+        # model call: it was just connected, or it said they changed.
+        self.stale = False
+        # What it last listed, each tool's name first in the letters a
+        # public name has.
+        self.listed: list[tuple[str, RemoteTool]] = []
+
+    def called(self, name: str) -> bool:
+        """Whether the casefolded ``name`` is this server's, as configured or normalized."""
+        return name in (self.config.name.casefold(), self.config.normalized_name.casefold())
+
+
+# What js does with each notification that is an event.
+_NOTIFICATION_EVENTS = {
+    "notifications/message": "mcp_log",
+    "notifications/progress": "mcp_progress",
+    "notifications/resources/updated": "mcp_resource_updated",
+}
+
 
 class MCPHost:
     """Own clients and lazy remote metadata for one js session."""
-
-    def control_tools(self) -> tuple[tuple[str, str], ...]:
-        """Each MCP control's name and description, read once per host and
-        again only after the descriptions are reloaded (`/tools edit`)."""
-        current = descriptions.generation()
-        if self._controls is None or self._controls[0] != current:
-            self._controls = (current, tuple((name, descriptions.load_description(name)) for name in CONTROL_TOOLS))
-        return self._controls[1]
 
     def __init__(
         self,
@@ -218,15 +234,10 @@ class MCPHost:
         client_factory: Callable[..., MCPClient] = MCPClient,
         telemetry: Any = None,
         event_sink: Callable[..., Any] | None = None,
-        request_timeout: float | None = None,
     ) -> None:
-        if request_timeout is None:
-            request_timeout = getattr(config, "request_timeout_s", None)
-        if request_timeout is None:
-            request_timeout = _settings.default_value("MCP_TIMEOUT")
-        if request_timeout <= 0:
-            raise ValueError("MCP request timeout must be positive")
         self.config = config
+        self.servers = {server.name: Server(server) for server in config.servers}
+        self.request_timeout = float(config.request_timeout_s or _settings.default_value("MCP_TIMEOUT"))
         self._client_factory = client_factory
         self.telemetry = telemetry
         self.event_sink = event_sink
@@ -234,18 +245,10 @@ class MCPHost:
         # The ToolContext of the turn the host works for, whose jail settings
         # its stdio servers start under (`jailed_launch`); the turn sets it.
         self.tool_context: Any = None
-        self.request_timeout = float(request_timeout)
-        self.clients: dict[str, MCPClient] = {}
-        # What each connected server was started under (`jail_key`).
-        self._started_under: dict[str, tuple] = {}
-        self._normalized = {server.name: server.normalized_name for server in getattr(config, "servers", ())}
-        self.remote_tools: dict[str, tuple[str, str, dict[str, Any]]] = {}
-        self._server_tools: dict[str, dict[str, tuple[str, str, dict[str, Any]]]] = {}
-        # Each server's last error, redacted.
-        self._server_errors: dict[str, str] = {}
-        self._server_collisions: dict[str, tuple[CatalogEntry, ...]] = {}
-        self._cross_server_collisions: tuple[CatalogEntry, ...] = ()
-        self._dirty: dict[str, set[str]] = {}
+        # Every server's tools by the name the model calls them by.
+        self.remote_tools: dict[str, RemoteTool] = {}
+        # A catalog line for each name that more than one tool came to.
+        self._collisions: tuple[CatalogEntry, ...] = ()
         self._reserved_public_names: set[str] = set()
         self._reported_public_collisions: set[str] = set()
         # One `connect_eager` at a time: the REPL's at its start and a turn's.
@@ -256,36 +259,59 @@ class MCPHost:
         # `control_tools`: the descriptions' generation it was read at, and it.
         self._controls: tuple[int, tuple[tuple[str, str], ...]] | None = None
 
+    @property
+    def clients(self) -> dict[str, MCPClient]:
+        """The session of each server something has needed so far."""
+        return {name: server.client for name, server in self.servers.items() if server.client is not None}
+
+    def control_tools(self) -> tuple[tuple[str, str], ...]:
+        """Each MCP control's name and description, read once per host and
+        again only after the descriptions are reloaded (`/tools edit`)."""
+        current = descriptions.generation()
+        if self._controls is None or self._controls[0] != current:
+            self._controls = (current, tuple((name, descriptions.load_description(name)) for name in CONTROL_TOOLS))
+        return self._controls[1]
+
     def reserve_public_names(self, names: set[str]) -> None:
         """Withhold MCP names already claimed by the turn's native surface."""
-        self._reserved_public_names.update(str(name).casefold() for name in names)
-        for public in tuple(self.remote_tools):
-            if self._public_name_reserved(public):
-                self.remote_tools.pop(public, None)
+        reserved = {name.casefold() for name in names}
+        if not reserved <= self._reserved_public_names:
+            self._reserved_public_names |= reserved
+            self._name_tools()
 
     def _public_name_reserved(self, public: str) -> bool:
         if public.casefold() not in self._reserved_public_names:
             return False
-        if public not in self._reported_public_collisions:
-            self._reported_public_collisions.add(public)
-            self._event("mcp_catalog_collision", tool=public)
+        self._report_collision(public)
         return True
 
-    def _admitted(self, name: str, reach: Any) -> bool:
-        """Whether ``reach``, the agent's tool list as it stands for MCP
-        (`policy.McpReach`; None is no list), makes tool ``name`` loadable."""
-        if reach is None:
-            return True
+    def _report_collision(self, public: str, **payload: Any) -> None:
+        """Raise the event for a name more than one tool came to, once per host."""
+        if public not in self._reported_public_collisions:
+            self._reported_public_collisions.add(public)
+            self._event("mcp_catalog_collision", tool=public, **payload)
+
+    def _available(self, name: str, reach: Any) -> bool:
+        """Whether the host has tool ``name`` and ``reach``, the agent's tool
+        list as it stands for MCP (`policy.McpReach`; None is no list), makes
+        it loadable."""
+        if self._closed:
+            return False
         remote = self.remote_tools.get(name)
-        return reach.admits(name, self._normalized.get(remote[0], "") if remote is not None else "")
+        if remote is None and (name not in CONTROL_TOOLS or self._public_name_reserved(name)):
+            return False
+        server = "" if remote is None else self.servers[remote[0]].config.normalized_name
+        return reach is None or reach.admits(name, server)
 
-    def _reached(self, server: MCPServer, reach: Any) -> bool:
-        """Whether ``reach`` lets the agent have anything of ``server``."""
-        return reach is None or reach.reaches(server.normalized_name)
+    def _reached(self, reach: Any) -> list[Server]:
+        """The servers ``reach`` lets the agent have anything of."""
+        return [server for server in self.servers.values()
+                if reach is None or reach.reaches(server.config.normalized_name)]
 
-    def _eager_server(self, server: MCPServer, reach: Any) -> bool:
+    def _eager_server(self, server: Server, reach: Any) -> bool:
         """Whether ``reach`` can make a tool of ``server`` eager."""
-        return server.load == "eager" if reach is None else reach.eager_server(server.normalized_name, server.load)
+        config = server.config
+        return config.load == "eager" if reach is None else reach.eager_server(config.normalized_name, config.load)
 
     async def connect_eager(self, reach: Any = None, *, say: bool = True) -> tuple[tuple[str, str], ...]:
         """Connect the servers whose tools ``reach`` (`policy.McpReach`, the
@@ -299,22 +325,12 @@ class MCPHost:
         host; nothing, and none counted as said, when not ``say``."""
         self._require_open()
         async with self._eager_lock:
-            eager = [server for server in self.config.servers if self._eager_server(server, reach)]
-            for server in eager:
-                if server.name in self._server_errors:
-                    continue
-                try:
-                    await self._ensure_server(server)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    self._record_server_error(server, exc, starting=True)
-            if self._dirty:
-                await self.refresh()
+            eager = [server for server in self.servers.values() if self._eager_server(server, reach)]
+            await self._connect(server for server in eager if not server.error)
             if not say:
                 return ()
-            down = tuple((server.name, self._server_errors[server.name]) for server in eager
-                         if server.name in self._server_errors and server.name not in self._eager_reported)
+            down = tuple((server.config.name, server.error) for server in eager
+                         if server.error and server.config.name not in self._eager_reported)
             self._eager_reported.update(name for name, _error in down)
             return down
 
@@ -322,160 +338,101 @@ class MCPHost:
         """Each server ``reach`` lets the agent have: its name, `eager` when
         a tool of it can be eager for the agent, else `lazy`, and its last
         error ("" when none)."""
-        if self._closed:
-            return ()
-        eager = self.eager_names(reach)
-        known: dict[str, set[str]] = {}
-        for public, (server_name, _remote, _raw) in self.remote_tools.items():
-            known.setdefault(server_name, set()).add(public)
+        names = self.eager_names(reach)
+        eager = {self.remote_tools[name][0] for name in names}
+        known = {remote[0] for remote in self.remote_tools.values()}
 
-        def load(server: MCPServer) -> str:
+        def load(server: Server) -> str:
             # Once its tools are known, a server is eager when one of them is.
-            tools = known.get(server.name)
-            is_eager = bool(tools & eager) if tools else self._eager_server(server, reach)
-            return "eager" if is_eager else "lazy"
+            name = server.config.name
+            return "eager" if (name in eager if name in known else self._eager_server(server, reach)) else "lazy"
 
-        return tuple((server.name, load(server), self._server_errors.get(server.name, ""))
-                     for server in self.config.servers if self._reached(server, reach))
+        return tuple((server.config.name, load(server), server.error) for server in self._reached(reach))
 
     def eager_names(self, reach: Any = None) -> frozenset[str]:
         """The tools the host knows that ``reach`` makes eager: on the
         agent's surface without a load (`policy.McpReach.mode`)."""
-        if self._closed:
-            return frozenset()
-        servers = {server.name: server for server in self.config.servers}
         names = set()
         for public, (server_name, _remote, _raw) in self.remote_tools.items():
-            server = servers.get(server_name)
-            if server is None or self._public_name_reserved(public):
-                continue
-            mode = server.load if reach is None else reach.mode(public, server.normalized_name, server.load)
+            config = self.servers[server_name].config
+            mode = config.load if reach is None else reach.mode(public, config.normalized_name, config.load)
             if mode == "eager":
                 names.add(public)
         return frozenset(names)
 
     def initial_catalog(self, reach: Any = None) -> tuple[CatalogEntry, ...]:
         """Only generic controls are visible before an MCP-scoped discovery."""
-        if self._closed:
-            return ()
         return tuple(
             CatalogEntry(f"mcp:{name}", name, description, "mcp", "mcp")
-            for name, description in self.control_tools()
-            if not self._public_name_reserved(name) and self._admitted(name, reach)
+            for name, description in self.control_tools() if self._available(name, reach)
         )
 
     def is_server_source(self, source: str, reach: Any = None) -> bool:
         """Return whether source exactly names one configured MCP server."""
-        scope = str(source).strip().casefold()
-        return any(
-            scope in {server.name.casefold(), server.normalized_name.casefold()}
-            for server in self.config.servers if self._reached(server, reach)
-        )
+        scope = source.strip().casefold()
+        return any(server.called(scope) for server in self._reached(reach))
 
-    async def discover(self, query: str = "", source: str = "", *, rank: bool = True,
-                       aliases: Mapping[str, str] | None = None, reach: Any = None) -> tuple[CatalogEntry, ...]:
-        """Connect the servers the query is about and list what they offer.
-        With ``reach`` (`policy.McpReach`, the agent's tool list as it stands
-        for MCP) only the servers it reaches are connected and only what it
-        admits is listed."""
+    async def discover(self, query: str = "", source: str = "", *, aliases: Mapping[str, str] | None = None,
+                       reach: Any = None) -> tuple[CatalogEntry, ...]:
+        """Connect the servers the query is about and list what they offer,
+        unranked. With ``reach`` (`policy.McpReach`, the agent's tool list as
+        it stands for MCP) only the servers it reaches are connected and only
+        what it admits is listed."""
         self._require_open()
-        terms = search_tokens(query) - {"mcp"}
-        servers = [
-            server for server in self.config.servers if self._reached(server, reach)
-        ]
-        source_scope = str(source).strip().casefold()
-        if source_scope and source_scope != "mcp":
-            servers = [
-                server for server in servers
-                if source_scope in {server.name.casefold(), server.normalized_name.casefold()}
-            ]
-        elif terms:
-            metadata_matches = {
-                server.name for server in servers
-                if terms & search_tokens(f"{server.name} {server.normalized_name} {server.transport}")
-            }
-            if metadata_matches:
-                alias_targets = tuple(
-                    canonical for canonical, public in (aliases or {}).items()
-                    if terms & search_tokens(public)
-                )
-                servers = [
-                    server for server in servers
-                    if server.name in metadata_matches or any(target.startswith((
-                        f"{server.normalized_name}__",
-                        f"{server.normalized_name[:MAX_PUBLIC_TOOL_NAME // 3]}__",
-                    )) for target in alias_targets)
-                ]
-        for server in servers:
-            try:
-                await self._ensure_server(server)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self._record_server_error(server, exc, starting=True)
-        await self.refresh()
-        entries = list(self.initial_catalog(reach))
-        for server_name, message in self._server_errors.items():
-            server = next(
-                (item for item in self.config.servers if item.name == server_name),
-                None,
-            )
-            if server is None:
-                continue
-            entries.append(CatalogEntry(
-                f"mcp:server-error:{server.normalized_name}",
-                server.name,
-                (message if message.startswith(_OFF) else f'MCP server error: {message}')[:240],
-                "mcp",
-                server.name,
-                loadable=False,
-            ))
-        for collision_entries in self._server_collisions.values():
-            entries.extend(collision_entries)
-        entries.extend(entry for entry in self._cross_server_collisions
-                       if reach is None or reach.admits(entry.name))
-        for server_name, client in self.clients.items():
-            if not getattr(client, "initialized", False):
-                continue
-            capabilities = getattr(client, "server_capabilities", None)
-            advertised = (
-                sorted(name for name in ("tools", "resources", "prompts") if capabilities.supports(name))
-                if capabilities is not None
-                else []
-            )
-            detail = ", ".join(advertised) or "connected"
-            entries.append(CatalogEntry(
-                f"mcp:server:{normalize_tool_name(server_name)}",
-                server_name,
-                snippets.render("mcp-server-connected", DETAIL=detail),
-                "mcp",
-                server_name,
-                loadable=False,
-            ))
-        for public, (server_name, _remote, raw) in self.remote_tools.items():
-            if not self._admitted(public, reach):
-                continue
-            description = str(raw.get("description") or raw.get("title") or 'MCP tool')[:240]
-            entries.append(CatalogEntry(
-                f"mcp:{public}", public, description, "mcp", server_name,
-                search_text=f"{raw.get('description') or ''} {schema_search_text(raw.get('inputSchema'))}",
-            ))
-        result = []
-        unreached = {server.name for server in self.config.servers if not self._reached(server, reach)}
-        for entry in sorted(entries, key=lambda item: item.id):
-            if entry.source in unreached:
-                continue
-            if source_scope and entry.source.casefold() != source_scope:
-                server = next(
-                    (item for item in self.config.servers if item.name == entry.source),
-                    None,
-                )
-                if server is None or server.normalized_name.casefold() != source_scope:
-                    continue
-            result.append(entry)
-        return tuple(ranked_entries(result, " ".join(sorted(terms))) if rank else result)
+        scope = source.strip().casefold()
+        servers = self._reached(reach)
+        if scope and scope != "mcp":
+            servers = [server for server in servers if server.called(scope)]
+            await self._connect(servers, retry=True)
+        else:
+            await self._connect(self._asked_about(servers, search_tokens(query) - {"mcp"}, aliases or {}), retry=True)
+        entries = [entry for server in servers if scope != "mcp" for entry in self._server_entries(server, reach)]
+        if scope in ("", "mcp"):
+            entries += self.initial_catalog(reach)
+            entries += (entry for entry in self._collisions
+                        if entry.source == "mcp" and (reach is None or reach.admits(entry.name)))
+        return tuple(sorted(entries, key=lambda entry: entry.id))
 
-    def _record_server_error(self, server: MCPServer, exc: Exception, *, starting: bool = False) -> None:
+    @staticmethod
+    def _asked_about(servers: list[Server], terms: set[str], aliases: Mapping[str, str]) -> list[Server]:
+        """The ones of ``servers`` that ``terms`` name, by a server's own
+        words or by the alias of a tool of it; all when they name none."""
+        named = [server for server in servers if terms & search_tokens(
+            f"{server.config.name} {server.config.normalized_name} {server.config.transport}")]
+        if not named:
+            return servers
+        targets = [canonical for canonical, public in aliases.items() if terms & search_tokens(public)]
+        return [server for server in servers if server in named or any(target.startswith((
+            f"{server.config.normalized_name}__",
+            f"{server.config.normalized_name[:MAX_PUBLIC_TOOL_NAME // 3]}__",
+        )) for target in targets)]
+
+    def _server_entries(self, server: Server, reach: Any) -> list[CatalogEntry]:
+        """The catalog's lines for ``server``: its state, and its tools that
+        ``reach`` admits."""
+        config = server.config
+        entries = [entry for entry in self._collisions if entry.source == config.name]
+        if server.error:
+            said = server.error if server.error.startswith(_OFF) else f'MCP server error: {server.error}'
+            entries.append(CatalogEntry(f"mcp:server-error:{config.normalized_name}", config.name, said[:240],
+                                        "mcp", config.name, loadable=False))
+        if server.client is not None and server.client.initialized:
+            offers = [name for name in ("prompts", "resources", "tools") if name in server.client.capabilities]
+            entries.append(CatalogEntry(
+                f"mcp:server:{normalize_tool_name(config.name)}", config.name,
+                snippets.render("mcp-server-connected", DETAIL=", ".join(offers) or "connected"),
+                "mcp", config.name, loadable=False,
+            ))
+        for public, (name, _remote, raw) in self.remote_tools.items():
+            if name == config.name and self._available(public, reach):
+                entries.append(CatalogEntry(
+                    f"mcp:{public}", public, str(raw.get("description") or raw.get("title") or 'MCP tool')[:240],
+                    "mcp", name,
+                    search_text=f"{raw.get('description') or ''} {schema_search_text(raw.get('inputSchema'))}",
+                ))
+        return entries
+
+    def _record_error(self, server: Server, exc: Exception, *, starting: bool = False) -> None:
         """Keep ``exc`` as ``server``'s last error. A stdio server that did
         not start (``starting``) in a jailed run is off in that run, said in
         one line."""
@@ -483,102 +440,71 @@ class MCPHost:
             return
         raw = str(exc).strip() or type(exc).__name__
         active = jail.active()
-        if starting and active is not None and server.transport == "stdio":
+        if starting and active is not None and server.config.transport == "stdio":
             why = " ".join(next((line for line in reversed(raw.splitlines()) if line.strip()), raw).split())
             raw = (f"{_OFF} (js -C {active.root}): it does not start inside the jail, where JAIL_BIND "
                    f"adds the paths it needs. It said: {why}")
-        message = redactor(server)(raw)
-        self._server_errors[server.name] = message
-        self._event("mcp_server_error", server=server.name, error=message)
+        server.error = server.redact(raw)
+        self._event("mcp_server_error", server=server.config.name, error=server.error)
 
     def _require_open(self) -> None:
         """A closed host stays closed: nothing connects, refreshes or calls again."""
         if self._closed:
             raise MCPClientError("MCP host is closed")
 
-    async def _ensure_server(self, server: MCPServer) -> MCPClient:
+    async def _connect(self, servers: Iterable[Server], *, retry: bool = False) -> None:
+        """Bring ``servers`` up side by side, keeping the error of each that
+        fails, and list the tools of those whose list is stale. With
+        ``retry``, one that is up but whose last listing failed is asked again."""
+        async def connect(server: Server) -> None:
+            try:
+                await self._client(server)
+            except Exception as exc:  # noqa: BLE001 - one server down leaves the others
+                self._record_error(server, exc, starting=True)
+            else:
+                server.stale = server.stale or (retry and bool(server.error))
+
+        await asyncio.gather(*map(connect, servers))
+        await self.refresh()
+
+    async def _client(self, server: Server) -> MCPClient:
+        """``server``'s session, connected, under this turn's jail."""
         self._require_open()
         # A stdio server is a process js starts, inside the jail under
         # `js -C`. An HTTP server runs where its operator put it; the jail
         # shares the network, and reaches it as it reaches any listener.
-        under = jail_key(self.tool_context) if server.transport == "stdio" else ()
-        if self._started_under.get(server.name, under) != under:
+        under = jail_key(self.tool_context) if server.config.transport == "stdio" else ()
+        if server.client is not None and server.started_under != under:
             # Started outside this jail, or under other jail settings: it
             # serves nothing more, and starts again under these.
-            await self._drop_server(server.name)
-        client = self.clients.get(server.name)
-        if client is not None:
-            if not client.initialized:
-                await client.initialize(timeout=self.request_timeout)
-                await self._close_if_closed(client)
-                self._server_errors.pop(server.name, None)
-                self._mark_metadata_dirty(server, client)
-            return client
-
-        def changed(feature: str, name: str = server.name) -> None:
-            if not self._closed:
-                self._dirty.setdefault(name, set()).add(feature)
-
-        redact = redactor(server)
-
-        def resource_updated(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_resource_updated", **{**redact(params), "server": name})
-
-        def log(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_log", **{**redact(params), "server": name})
-
-        def progress(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_progress", **{**redact(params), "server": name})
-
-        async def channel(params: dict[str, Any]) -> None:
-            if self.channel_sink is not None:
-                result = self.channel_sink(server.name, redact(params))
-                if inspect.isawaitable(result):
-                    await result
-
-        client = self._client_factory(
-            transport_factory(server, timeout=self.request_timeout, context=lambda: self.tool_context),
-            on_tools_changed=lambda _params: changed("tools"),
-            on_resources_changed=lambda _params: changed("resources"),
-            on_prompts_changed=lambda _params: changed("prompts"),
-            on_resource_updated=resource_updated,
-            on_channel=channel,
-            log_sink=log,
-            progress_sink=progress,
-            redactor=redact,
-        )
-        self.clients[server.name] = client
-        self._started_under[server.name] = under
-        await client.initialize(timeout=self.request_timeout)
-        await self._close_if_closed(client)
-        self._server_errors.pop(server.name, None)
-        self._mark_metadata_dirty(server, client)
+            stopped, server.client = server.client, None
+            server.listed = []
+            self._name_tools()
+            await stopped.close()
+        if server.client is None:
+            server.client = self._client_factory(
+                transport_factory(server.config, timeout=self.request_timeout, context=lambda: self.tool_context),
+                on_notification=functools.partial(self._notified, server),
+            )
+            server.started_under = under
+        client = server.client
+        if not client.initialized:
+            await client.initialize(timeout=self.request_timeout)
+            if self._closed:
+                await client.close()
+                self._require_open()
+            server.error = ""
+            server.stale = True
         return client
 
-    async def _drop_server(self, name: str) -> None:
-        """Close ``name``'s client and forget its tools."""
-        client = self.clients.pop(name, None)
-        self._started_under.pop(name, None)
-        self._dirty.pop(name, None)
-        if self._server_tools.pop(name, None) is not None:
-            self._server_collisions.pop(name, None)
-            self._regroup_tools()
-        if client is not None:
-            await client.close()
-
-    async def _close_if_closed(self, client: MCPClient) -> None:
-        """Close ``client`` and raise when the host closed while it connected."""
-        if self._closed:
-            await client.close()
-            self._require_open()
-
-    def _mark_metadata_dirty(self, server: MCPServer, client: MCPClient) -> None:
-        capabilities = getattr(client, "server_capabilities", None)
-        features = {
-            name for name in ("tools", "resources", "prompts")
-            if capabilities is None or capabilities.supports(name)
-        }
-        self._dirty.setdefault(server.name, set()).update(features)
+    def _notified(self, server: Server, method: str, params: dict[str, Any]) -> None:
+        if method == "notifications/tools/list_changed":
+            server.stale = True
+        elif method == "notifications/claude/channel":
+            if self.channel_sink is not None:
+                self.channel_sink(server.config.name, server.redact(params))
+        elif method in _NOTIFICATION_EVENTS:
+            self._event(_NOTIFICATION_EVENTS[method], **{**server.redact(params), "server": server.config.name})
 
     def _event(self, kind: str, /, **payload: Any) -> None:
         # A server's notification fields arrive as keywords; the names the
@@ -597,325 +523,176 @@ class MCPHost:
         if self.telemetry is not None:
             self.telemetry.event(kind, **renamed(("kind", "self")))
         if self.event_sink is not None:
-            result = self.event_sink(kind, **renamed(("event", "self")))
-            if inspect.isawaitable(result):
-                asyncio.create_task(result)
+            self.event_sink(kind, **renamed(("event", "self")))
 
     async def refresh(self) -> None:
+        """List again the tools of each server whose list is stale. One whose
+        listing fails keeps the tools it had, and is asked again when it says
+        its tools changed or a discovery reaches it."""
         self._require_open()
-        dirty, self._dirty = self._dirty, {}
-        pending = sorted(dirty)
-        for index, server_name in enumerate(pending):
-            client = self.clients.get(server_name)
-            if client is None or "tools" not in dirty[server_name]:
-                continue
-            capabilities = getattr(client, "server_capabilities", None)
-            if capabilities is not None and not capabilities.supports("tools"):
-                continue
-            server = next(s for s in self.config.servers if s.name == server_name)
-            try:
-                tools = await client.list_tools(timeout=self.request_timeout)
-            except asyncio.CancelledError:
-                for name in pending[index:]:
-                    self._dirty.setdefault(name, set()).update(dirty[name])
-                raise
-            except Exception as exc:
-                self._require_open()
-                self._record_server_error(server, exc)
-                self._dirty.setdefault(server_name, set()).add("tools")
-                continue
+        stale = [server for server in self.servers.values()
+                 if server.stale and server.client is not None and "tools" in server.client.capabilities]
+        if stale:
+            await asyncio.gather(*map(self._list_tools, stale))
             self._require_open()
-            self._index_server_tools(server, tools)
-            self._server_errors.pop(server_name, None)
-        self._regroup_tools()
+            self._name_tools()
 
-    def _index_server_tools(self, server: MCPServer, tools: list[dict[str, Any]]) -> None:
-        """Index one server's listed tools, redacted."""
-        server_name = server.name
-        replacement: dict[str, tuple[str, str, dict[str, Any]]] = {}
-        grouped_tools: dict[
-            str, list[tuple[str, dict[str, Any], str]]
-        ] = {}
-        redact = redactor(server)
-        for raw in tools:
-            remote = raw.get("name")
-            if not isinstance(remote, str):
-                continue
-            safe_raw = redact(dict(raw))
-            component = normalize_tool_name(safe_raw["name"])
-            public = _bounded_public_name(server.normalized_name, component)
-            if not component:
-                continue
-            grouped_tools.setdefault(public, []).append((remote, safe_raw, component))
-        collision_entries: list[CatalogEntry] = []
-        for public, candidates in grouped_tools.items():
-            if len(candidates) == 1:
-                remote, safe_raw, _component = candidates[0]
-                if not self._public_name_reserved(public):
-                    replacement[public] = (server_name, remote, safe_raw)
-                continue
-            self._event(
-                "mcp_catalog_collision",
-                tool=public,
-                server=server_name,
-                remote_names=[safe["name"] for _remote, safe, _component in candidates],
-            )
-            exposed: list[tuple[str, str]] = []
-            occurrences: dict[str, int] = {}
-            for remote, safe_raw, component in candidates:
-                occurrence = occurrences.get(remote, 0)
-                occurrences[remote] = occurrence + 1
-                disambiguated = _collision_public_name(
-                    server.normalized_name, component, remote, occurrence
-                )
-                if self._public_name_reserved(disambiguated):
-                    continue
-                replacement[disambiguated] = (server_name, remote, safe_raw)
-                exposed.append((str(safe_raw["name"]), disambiguated))
-            if exposed:
-                digest = hashlib.sha256(
-                    f"{server.name}\0{public}".encode()
-                ).hexdigest()[:6]
-                names = ", ".join(name for name, _alias in exposed)
-                aliases = ", ".join(alias for _name, alias in exposed)
-                collision_entries.append(CatalogEntry(
-                    f"mcp:collision:{server.normalized_name}:{digest}",
-                    public,
-                    (
-                        f'MCP tool names {names} normalize to the same public name; exposed with disambiguated names: {aliases}'
-                    )[:240],
-                    "mcp",
-                    server.name,
-                    loadable=False,
-                ))
-        self._server_collisions[server_name] = tuple(collision_entries)
-        self._server_tools[server_name] = replacement
+    async def _list_tools(self, server: Server) -> None:
+        server.stale = False
+        try:
+            listed = await server.client.list_tools(timeout=self.request_timeout)
+        except asyncio.CancelledError:
+            server.stale = True
+            raise
+        except Exception as exc:  # noqa: BLE001 - one server down leaves the others
+            self._record_error(server, exc)
+            return
+        server.error = ""
+        server.listed = [
+            (component, (server.config.name, raw["name"], server.redact(raw))) for raw in listed
+            if isinstance(raw.get("name"), str) and (component := normalize_tool_name(server.redact(raw["name"])))
+        ]
 
-    def _regroup_tools(self) -> None:
-        """Build the public tool table from every server's index."""
-        grouped: dict[str, list[tuple[str, str, dict[str, Any]]]] = {}
-        for catalog in self._server_tools.values():
-            for public, value in catalog.items():
-                grouped.setdefault(public, []).append(value)
+    def _name_tools(self) -> None:
+        """Give each listed tool the name the model calls it by, server__tool.
+        Tools that come to the same one each get a name of their own instead,
+        and the catalog a line that says so."""
+        claims: dict[str, list[tuple[str, RemoteTool]]] = {}
+        for server in self.servers.values():
+            for component, tool in server.listed:
+                public = _bounded_public_name(server.config.normalized_name, component)
+                claims.setdefault(public, []).append((component, tool))
         self.remote_tools = {}
-        claimed_public_names = set(grouped)
-        cross_server_collisions: list[CatalogEntry] = []
-        for public, candidates in grouped.items():
+        collisions = []
+        for public, same in claims.items():
             if self._public_name_reserved(public):
                 continue
-            if len(candidates) == 1:
-                self.remote_tools[public] = candidates[0]
+            if len(same) == 1:
+                self.remote_tools[public] = same[0][1]
+                continue
+            servers = [tool[0] for _component, tool in same]
+            across = len(set(servers)) > 1
+            exposed: list[tuple[str, str]] = []
+            for component, tool in same:
+                name, remote, raw = tool
+                aliases = (_collision_public_name(self.servers[name].config.normalized_name, component, remote,
+                                                  occurrence, scope=name if across else "")
+                           for occurrence in itertools.count())
+                alias = next(alias for alias in aliases if alias not in claims and alias not in self.remote_tools)
+                if not self._public_name_reserved(alias):
+                    self.remote_tools[alias] = tool
+                    exposed.append((raw["name"], alias) if not across else (f'{name}/{raw["name"]}', alias))
+            if across:
+                self._report_collision(public, servers=servers)
+                said = (f'use disambiguated IDs {", ".join(f"{name} as mcp:{alias}" for name, alias in exposed)}.'
+                        if exposed else 'a native tool holds every disambiguated name, so none is loadable.')
+                digest = _digest("\0".join((public, *(f"{tool[0]}/{tool[1]}" for _component, tool in same))))
+                collisions.append(CatalogEntry(
+                    f"mcp:collision:cross:{digest}", public,
+                    f'MCP tools from multiple servers collide as {public}; {said}', "mcp", "mcp", loadable=False))
             else:
-                self._event(
-                    "mcp_catalog_collision",
-                    tool=public,
-                    servers=[server for server, _remote, _raw in candidates],
-                )
-                exposed: list[tuple[str, str, str]] = []
-                occurrences: dict[tuple[str, str], int] = {}
-                for server_name, remote, raw in candidates:
-                    server = next(
-                        item for item in self.config.servers
-                        if item.name == server_name
-                    )
-                    component = normalize_tool_name(str(raw.get("name") or remote))
-                    occurrence_key = (server_name, remote)
-                    occurrence = occurrences.get(occurrence_key, 0)
-                    occurrences[occurrence_key] = occurrence + 1
-                    while True:
-                        alias = _collision_public_name(
-                            server.normalized_name,
-                            component,
-                            remote,
-                            occurrence,
-                            scope=server.name,
-                        )
-                        if (
-                            alias not in claimed_public_names
-                            and alias not in self.remote_tools
-                        ):
-                            break
-                        occurrence += 1
-                    if self._public_name_reserved(alias):
-                        continue
-                    self.remote_tools[alias] = (server_name, remote, raw)
-                    exposed.append((server_name, str(raw["name"]), alias))
-                digest = hashlib.sha256(
-                    (public + "\0" + "\0".join(
-                        f'{server}/{remote}' for server, remote, _raw in candidates
-                    )).encode()
-                ).hexdigest()[:6]
-                mappings = ", ".join(
-                    f'{server}/{remote} as mcp:{alias}'
-                    for server, remote, alias in exposed
-                )
-                said = (f'use disambiguated IDs {mappings}.' if mappings
-                        else 'a native tool holds every disambiguated name, so none is loadable.')
-                cross_server_collisions.append(CatalogEntry(
-                    f"mcp:collision:cross:{digest}",
-                    public,
-                    f'MCP tools from multiple servers collide as {public}; {said}',
-                    "mcp",
-                    "mcp",
-                    loadable=False,
-                ))
-        self._cross_server_collisions = tuple(cross_server_collisions)
-
-    async def before_model_call(self) -> None:
-        self._require_open()
-        if self._dirty:
-            await self.refresh()
+                server = self.servers[servers[0]].config
+                self._report_collision(public, server=server.name,
+                                       remote_names=[tool[2]["name"] for _component, tool in same])
+                said = (f'MCP tool names {", ".join(name for name, _alias in exposed)} normalize to the same public '
+                        f'name; exposed with disambiguated names: {", ".join(alias for _name, alias in exposed)}')
+                collisions.append(CatalogEntry(
+                    f"mcp:collision:{server.normalized_name}:{_digest(f'{server.name}\0{public}')}", public,
+                    said[:240], "mcp", server.name, loadable=False))
+        self._collisions = tuple(collisions)
 
     def server_instructions(self, names: Iterable[str] = (), server: str = "") -> dict[str, str]:
         """Initialize-time instructions for `server` and the servers behind tool `names`."""
-        servers = {server} if server else set()
-        servers.update(self.remote_tools[name][0] for name in names if name in self.remote_tools)
-        found: dict[str, str] = {}
-        for server_name in sorted(servers):
-            client = self.clients.get(server_name)
-            result = getattr(client, "initialize_result", None) if client is not None else None
-            text = getattr(result, "instructions", None)
-            if isinstance(text, str) and text.strip():
-                found[server_name] = text
-        return found
+        servers = {self.remote_tools[name][0] for name in names if name in self.remote_tools} | {server}
+        clients = self.clients
+        return {name: clients[name].instructions for name in sorted(servers & clients.keys())
+                if clients[name].instructions.strip()}
 
     def load(self, item_id: str, reach: Any = None) -> list[str] | None:
         """Validate one catalog id; the caller owns the turn-scoped loaded set."""
-        if self._closed:
-            return None
         name = item_id.removeprefix("mcp:")
-        if self._public_name_reserved(name) or not self._admitted(name, reach):
-            return None
-        if name in CONTROL_TOOLS or name in self.remote_tools:
-            return [name]
-        return None
+        return [name] if self._available(name, reach) else None
 
-    def tools(self, loaded: set[str] | tuple[str, ...] = (), reach: Any = None) -> tuple[Tool, ...]:
+    def tools(self, loaded: Iterable[str] = (), reach: Any = None) -> tuple[Tool, ...]:
         """The ``loaded`` tools the host has, as ``reach`` admits them. A
         tool made here answers to ``reach`` at every call: a control works
         only on a server it reaches."""
-        if self._closed:
-            return ()
-        available = {
-            name for name in {*CONTROL_TOOLS, *self.remote_tools}
-            if not self._public_name_reserved(name) and self._admitted(name, reach)
-        }
-        return tuple(self._make_tool(name, reach) for name in sorted(set(loaded) & available))
+        return tuple(self._remote_tool(name, reach) if name in self.remote_tools else self._control_tool(name, reach)
+                     for name in sorted(set(loaded)) if self._available(name, reach))
 
-    def _make_tool(self, name: str, reach: Any = None) -> Tool:
-        remote = self.remote_tools.get(name)
-        if remote is not None:
-            server, remote_name, raw = remote
-            schema = raw.get("inputSchema") if isinstance(raw.get("inputSchema"), dict) else {}
-            properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
-            required = schema.get("required") if isinstance(schema.get("required"), list) else []
+    async def _ask[Result](self, server: Server, request: Callable[[MCPClient], Awaitable[Result]]) -> Result:
+        """What ``request`` gets from ``server``, or the error it raises,
+        without the server's credentials."""
+        try:
+            # The server as this turn's jail has it: one started under
+            # another is started again first.
+            return server.redact(await request(await self._client(server)))
+        except Exception as exc:
+            exc.args = (server.redact(str(exc).strip()) or type(exc).__name__,)
+            raise exc from None
 
-            async def call(**kwargs: Any) -> ToolResult:
-                current = self.remote_tools.get(name)
-                if self._closed or current is None or not self._admitted(name, reach):
-                    return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
-                server_config = next(item for item in self.config.servers if item.name == current[0])
-                try:
-                    # The server as this turn's jail has it: one started under
-                    # another is started again first.
-                    client = await self._ensure_server(server_config)
-                    result = await client.call_tool(
-                        current[1], kwargs, progress_token=f"js-{uuid.uuid4().hex}",
-                        timeout=self.request_timeout,
-                    )
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
-                    reason = redactor(server_config)(str(exc).strip() or type(exc).__name__)
-                    return ToolResult.text(
-                        f"ERROR: MCP server {current[0]!r} tool {current[1]!r} failed: {reason}",
-                        is_error=True,
-                    )
-                return mcp_tool_result(result, redactor(server_config))
+    def _remote_tool(self, name: str, reach: Any) -> Tool:
+        raw = self.remote_tools[name][2]
+        given = raw.get("inputSchema")
+        schema = given if isinstance(given, dict) else {}
+        properties = schema.get("properties")
+        required = schema.get("required")
 
-            valid_input_schema = (
-                isinstance(raw.get("inputSchema"), dict)
-                and schema.get("type") == "object"
-                and ("properties" not in schema or isinstance(schema["properties"], dict))
-            )
-            return Tool(
-                name,
-                str(raw.get("description") or 'MCP tool'),
-                call,
-                properties,
-                tuple(required),
-                input_schema=dict(schema) if valid_input_schema else None,
-            )
-        return self._control_tool(name, reach)
+        async def call(**kwargs: Any) -> ToolResult:
+            if not self._available(name, reach):
+                return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
+            server, remote, _raw = self.remote_tools[name]
+            try:
+                return mcp_tool_result(await self._ask(self.servers[server], lambda client: client.call_tool(
+                    remote, kwargs, timeout=self.request_timeout)))
+            except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
+                return ToolResult.text(f"ERROR: MCP server {server!r} tool {remote!r} failed: {exc}", is_error=True)
 
-    def _server(self, server: str, reach: Any = None) -> MCPClient:
-        """The connected client of ``server``, for a control tool. A server
-        ``reach`` does not reach, or one started under another jail, is as
-        one that was never connected."""
-        self._require_open()
-        config = next((item for item in self.config.servers if item.name == server), None)
-        under = jail_key(self.tool_context) if config is None or config.transport == "stdio" else ()
-        if (server not in self.clients or self._started_under.get(server, under) != under
-                or (config is not None and not self._reached(config, reach))):
-            raise ValueError(f'MCP server {server!r} is not initialized')
-        return self.clients[server]
+        whole = schema.get("type") == "object" and isinstance(schema.get("properties", {}), dict)
+        return Tool(
+            name,
+            str(raw.get("description") or 'MCP tool'),
+            call,
+            properties if isinstance(properties, dict) else {},
+            tuple(required) if isinstance(required, list) else (),
+            input_schema=dict(schema) if whole else None,
+        )
 
-    def _control_tool(self, name: str, reach: Any = None) -> Tool:
-        description = dict(self.control_tools())[name]
+    def _control_tool(self, name: str, reach: Any) -> Tool:
+        async def ask(server: str, method: str, *args: Any) -> Any:
+            found = self.servers.get(server)
+            self._require_open()
+            if found is None or found.client is None or found not in self._reached(reach):
+                raise ValueError(f'MCP server {server!r} is not initialized')
+            return await self._ask(found, lambda client: getattr(client, method)(*args, timeout=self.request_timeout))
 
-        def redact(server: str) -> Callable[[Any], Any]:
-            return redactor(next(item for item in self.config.servers if item.name == server))
-
+        text = {"type": "string"}
+        params: dict[str, Any] = {"server": text, "uri": text}
+        required = ("server", "uri")
         if name in _LIST_CONTROLS:
             async def handler(server: str):
-                value = await getattr(self._server(server, reach), _LIST_CONTROLS[name])(timeout=self.request_timeout)
-                return compact_json(redact(server)(value))
-            params = {"server": {"type": "string"}}
-            required = ("server",)
+                return compact_json(await ask(server, _LIST_CONTROLS[name]))
+            params, required = {"server": text}, ("server",)
         elif name == "mcp_resource_read":
             async def handler(server: str, uri: str):
-                return resource_result(
-                    await self._server(server, reach).read_resource(
-                        uri, timeout=self.request_timeout
-                    ),
-                    redact(server),
-                )
-            params = {"server": {"type": "string"}, "uri": {"type": "string"}}
-            required = ("server", "uri")
-        elif name in {"mcp_resource_subscribe", "mcp_resource_unsubscribe"}:
+                return resource_result(await ask(server, "read_resource", uri))
+        elif name == "mcp_prompt_get":
+            async def handler(server: str, name: str, arguments: dict | None = None):
+                return prompt_result(await ask(server, "get_prompt", name, arguments or None))
+            params = {"server": text, "name": text, "arguments": {"type": "object", "additionalProperties": text}}
+            required = ("server", "name")
+        else:
             subscribe = name == "mcp_resource_subscribe"
 
             async def handler(server: str, uri: str):
-                client = self._server(server, reach)
-                await (client.subscribe_resource if subscribe else client.unsubscribe_resource)(
-                    uri, timeout=self.request_timeout)
+                await ask(server, "subscribe_resource" if subscribe else "unsubscribe_resource", uri)
                 return compact_json({"server": server, "uri": uri, "subscribed": subscribe})
-            params = {"server": {"type": "string"}, "uri": {"type": "string"}}
-            required = ("server", "uri")
-        else:
-            async def handler(server: str, name: str, arguments: dict | None = None):
-                result = await self._server(server, reach).get_prompt(
-                    name, arguments or None, timeout=self.request_timeout
-                )
-                return prompt_result(result, redact(server))
-            params = {
-                "server": {"type": "string"}, "name": {"type": "string"},
-                "arguments": {"type": "object", "additionalProperties": {"type": "string"}},
-            }
-            required = ("server", "name")
-        return Tool(name, description, handler, params, required)
+        return Tool(name, dict(self.control_tools())[name], handler, params, required)
 
     async def close(self) -> None:
-        if self._closed:
-            return
         self._closed = True
-        clients, self.clients = list(self.clients.values()), {}
-        self._started_under.clear()
-        self.remote_tools.clear()
-        self._server_tools.clear()
-        self._server_errors.clear()
-        self._server_collisions.clear()
-        self._cross_server_collisions = ()
-        self._dirty.clear()
-        if clients:
-            await asyncio.gather(*(client.close() for client in clients), return_exceptions=True)
+        clients = self.clients
+        for server in self.servers.values():
+            server.client, server.error = None, ""
+        self.remote_tools = {}
+        await asyncio.gather(*(client.close() for client in clients.values()), return_exceptions=True)

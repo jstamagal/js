@@ -11,10 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from js.mcp.client import MCPClient
-from js.mcp.protocol import JSONRPCPeer
+from js.mcp.client import LATEST_PROTOCOL_VERSION, Connection, MCPClient, MCPClientError
 from js.mcp.transports import StreamableHTTPTransport, StreamableHTTPTransportError
-from js.mcp.types import LATEST_PROTOCOL_VERSION
 
 SECRET = "HTTP_AUTH_SENTINEL"
 HEADER_SECRET = "HTTP_HEADER_SENTINEL"
@@ -217,7 +215,7 @@ def test_sse_initialization_defers_get_until_protocol_version_is_negotiated():
     async def scenario(url):
         client = MCPClient(lambda: StreamableHTTPTransport(url, reconnect_attempts=0))
         try:
-            assert (await client.initialize(timeout=1)).protocol_version == negotiated
+            await client.initialize(timeout=1)
             assert await client.list_tools(timeout=1) == []
             assert await asyncio.to_thread(get_observed.wait, 1)
         finally:
@@ -442,13 +440,13 @@ def test_request_deadline_does_not_wait_for_http_dns_cleanup(monkeypatch):
 
     async def drive():
         transport = StreamableHTTPTransport("http://127.0.0.1:9/mcp", timeout=1)
-        peer = await JSONRPCPeer.connect(lambda: transport)
-        task = asyncio.create_task(peer.request("slow", timeout=0.01))
+        peer = Connection(transport, lambda method, params: None)
+        task = asyncio.create_task(peer.request("slow", {}, timeout=0.01))
         try:
             assert await asyncio.to_thread(entered.wait, 1)
             done, _pending = await asyncio.wait({task}, timeout=0.3)
             assert task in done
-            with pytest.raises(TimeoutError):
+            with pytest.raises(MCPClientError, match="timed out"):
                 await task
             assert transport.posts_in_flight
         finally:

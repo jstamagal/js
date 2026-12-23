@@ -133,7 +133,7 @@ after. It only labels the budget check.
 The attempt loop runs at most `retry.attempts + 1 + overflow_rounds_max + 3` times.
 Each attempt:
 
-1. `sink.clear()`, then `mcp_host.before_model_call()`.
+1. `sink.clear()`, then `mcp_host.refresh()`.
 2. `specs = alias(registry.openai_specs())`, re-read on every attempt, so a
    tool loaded last round is offered now.
 3. The first attempt only runs `await budget.fit(phase=, specs=)` (see below).

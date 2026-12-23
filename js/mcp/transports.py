@@ -16,7 +16,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from .types import LATEST_PROTOCOL_VERSION
+from .client import LATEST_PROTOCOL_VERSION, TransportError
 
 # Takes a server's command line and its configured environment values and
 # returns the command line to run, the whole environment it gets and its
@@ -24,7 +24,7 @@ from .types import LATEST_PROTOCOL_VERSION
 Launch = Callable[[list[str], dict[str, str]], tuple[list[str], dict[str, str], str | None]]
 
 
-class StreamableHTTPTransportError(ConnectionError):
+class StreamableHTTPTransportError(TransportError):
     """A safe-to-display streamable HTTP transport failure."""
 
 
@@ -97,7 +97,7 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-class StdioTransportError(ConnectionError):
+class StdioTransportError(TransportError):
     """A safe-to-display stdio transport failure."""
 
 
@@ -140,7 +140,7 @@ class StdioTransport:
         self._command = command
         self._args = tuple(str(arg) for arg in args)
         self._configured_env = {str(key): str(value) for key, value in (env or {}).items()}
-        self._name = name or "stdio server"
+        self.name = name or "stdio server"
         self._close_timeout = max(0.0, close_timeout)
         self._terminate_timeout = max(0.0, terminate_timeout)
         self._process: asyncio.subprocess.Process | None = None
@@ -343,7 +343,7 @@ class StdioTransport:
         return "\n".join(parts)
 
     def _diagnostic(self, detail: str) -> str:
-        message = f"MCP stdio server {self._name!r} (executable {self._command!r}) {detail}"
+        message = f"MCP stdio server {self.name!r} (executable {self._command!r}) {detail}"
         tail = self.output_tail()
         return f"{message}\n{tail}" if tail else message
 
@@ -375,8 +375,8 @@ class StreamableHTTPTransport:
             raise ValueError("MCP HTTP URL must be a non-empty string")
         self._url = url
         self._configured_headers = {str(key): str(value) for key, value in (headers or {}).items()}
-        self._protocol_version = LATEST_PROTOCOL_VERSION
-        self._name = str(name)
+        self.protocol_version = LATEST_PROTOCOL_VERSION
+        self.name = str(name)
         self._timeout = max(0.05, timeout)
         self._max_response_bytes = max(1024, max_response_bytes)
         self._reconnect_attempts = max(0, reconnect_attempts)
@@ -416,8 +416,8 @@ class StreamableHTTPTransport:
         with self._active_lock:
             return len(self._active)
 
-    def set_protocol_version(self, version: str) -> None:
-        self._protocol_version = version
+    def output_tail(self) -> str:
+        return ""
 
     async def start(self) -> StreamableHTTPTransport:
         if self._closed:
@@ -709,7 +709,7 @@ class StreamableHTTPTransport:
     def _headers(self, *, session_id: str | None = None) -> dict[str, str]:
         headers = dict(self._configured_headers)
         headers["Accept"] = self._ACCEPT
-        headers["MCP-Protocol-Version"] = self._protocol_version
+        headers["MCP-Protocol-Version"] = self.protocol_version
         current_session = self._session_id if session_id is None else session_id
         if current_session is not None:
             headers["Mcp-Session-Id"] = current_session
@@ -890,7 +890,7 @@ class StreamableHTTPTransport:
         return f"MCP streamable HTTP server {name!r} {detail}"
 
     def _safe_name(self) -> str:
-        value = self._name
+        value = self.name
         for configured in self._configured_headers.values():
             secrets = (configured, *configured.split())
             for secret in secrets:
