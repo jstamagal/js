@@ -1,12 +1,12 @@
 # One table for `js` commands and `/commands`
 
-**State:** agreed in principle. Not built, apart from `/agent` and `js expand`, `js demo` on today's branches.
+**State:** agreed in principle. Built: `js auth`, `js expand`, `js demo`, `js board`, `js say`, and the cut of the slash commands to 28. The one table is not.
 
 ## The rule
 
 Any `js <command>` should correspond to a `/command` in the REPL, same words, same arguments, same help, same code. And the other way: what exists as a slash command should be reachable from the shell. A command that only makes sense on one side still exists by name on both and says why when typed in the wrong place.
 
-Today there are two separate tables: `js/commands.py` (shell: generate, init, rotate, cleanup, schedule) and the REPL's 47 slash commands. They become one, where each command says where it can run.
+Today there are two separate tables: `js/commands.py` for the shell and the REPL's slash commands (`js/repl_commands.py`). They become one, where each command says where it can run.
 
 ## Flags that are really commands
 
@@ -21,13 +21,12 @@ If a flag replaces the chat with a different job, it is a command. If it adjusts
 | `--bench AGENT` | `js bench AGENT` |
 | `--commit` | `js commit` |
 | `--acp` | `js acp` |
-| `--migrate-config` | Open. Today the flag converts legacy TOML to jsrc. |
 
 Stay flags: `-p`, `--agent`, `--model`, `-r`, `-C`, `--session`, `--json`, `--json-stream`, sampling. Per the repo's rule, replaced flags are removed, not kept as aliases.
 
 ## Windows
 
-Window 1 is a window. `/agent NAME` means "set the agent of the window I am in"; `/window agent` is the same thing. On the old code `/agent` did not exist and the message pointing to it was false. On `integration`, `/agent NAME` exists and in window 1 starts a new chat with that agent. Not done: changing window 1's agent in the middle of a chat (a chat keeps the prompt it started with).
+Window 1 is a window. `/agent NAME` means "set the agent of the window I am in"; `/window agent` is the same thing. Built: in window 1 `/agent NAME` starts a new chat with that agent. Not done: changing window 1's agent in the middle of a chat (a chat keeps the prompt it started with).
 
 ## Names decided
 
