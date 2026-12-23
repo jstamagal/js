@@ -33,7 +33,6 @@ from typing import Any
 from . import (
     logins,
     messages as msgs,
-    providers,
     setting_layers,
     setting_values,
     settings as _settings,
@@ -267,9 +266,7 @@ def for_turn(cfg: Any) -> Any:
     changes: dict[str, Any] = {
         row.attr: projected[row.attr] for row in turn_settings.TURN_SETTINGS if row.key in KEYS
     }
-    provider = providers.get_provider(getattr(cfg, "provider_id", None))
-    changes["reasoning_effort"] = _norm_effort(values.get("EFFORT")) or (
-        provider.default_effort(settings) if provider is not None else None)
+    changes["reasoning_effort"] = _norm_effort(values.get("EFFORT"))
     return replace(
         cfg,
         **changes,

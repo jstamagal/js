@@ -347,7 +347,7 @@ def test_a_failed_download_leaves_the_catalog_in_use_and_a_forced_refresh_raises
     with pytest.raises(OSError):
         model_metadata.refresh_if_older(8 * 3600)
     with pytest.raises(OSError):
-        model_metadata.ensure_fresh_catalog(force=True)
+        model_metadata.refresh_catalog()
     assert not custom.exists()
     assert model_metadata.ensure_fresh_catalog() is not None
 
@@ -372,7 +372,7 @@ def test_catalog_refresh_retains_release_dates(monkeypatch, tmp_path):
     monkeypatch.setattr(model_metadata.modelsdotdev_sync, "_load_providers", lambda source: payload)
     monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: path)
     monkeypatch.setattr(model_metadata, "_status_file_path", lambda: tmp_path / "status.json")
-    model_metadata.refresh_catalog(force=True)
+    model_metadata.refresh_catalog()
     with sqlite3.connect(path) as connection:
         assert dict(connection.execute("SELECT full_id, release_date FROM model_release_dates")) == {
             "maker:model-v2": "2026-05-01"
@@ -469,28 +469,17 @@ def test_registered_setting_can_disable_catalog_refresh(monkeypatch):
     assert calls == []
 
 
-def test_capability_lookup_uses_the_callers_catalog_refresh(monkeypatch):
-    refreshes = []
-    def unexpected():
-        raise AssertionError("default refresh used")
-    monkeypatch.setattr(model_metadata, "ensure_fresh_catalog", unexpected)
-    monkeypatch.setattr(model_metadata, "lookup_limits", lambda *args: SimpleNamespace(context_window=1234))
-    assert model_metadata.context_window("model", refresh=lambda: refreshes.append(True)) == 1234
-    assert refreshes == [True]
-
-
 def test_the_catalog_check_is_reused_until_its_files_change(monkeypatch, tmp_path: Path):
     custom, status_path = tmp_path / "models.db", tmp_path / "status.json"
     monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: custom)
     monkeypatch.setattr(model_metadata, "_status_file_path", lambda: status_path)
     model_metadata.reset_caches()
     checks = []
-    monkeypatch.setattr(model_metadata, "_ensure_fresh_catalog", lambda *, force: checks.append(force))
+    monkeypatch.setattr(model_metadata, "current_catalog_status", lambda: checks.append(1))
 
     model_metadata.ensure_fresh_catalog()
     model_metadata.ensure_fresh_catalog()
-    assert checks == [False]
+    assert checks == [1]
     status_path.write_text("{}")
     model_metadata.ensure_fresh_catalog()
-    model_metadata.ensure_fresh_catalog(force=True)
-    assert checks == [False, False, True]
+    assert checks == [1, 1]

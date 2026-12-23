@@ -274,8 +274,6 @@ def resolve_model_route(
     if provider_def is not None:
         base_url = providers.provider_base_url(provider_def, base_url, source)
         api_key = providers.provider_api_key(provider_def, api_key, source)
-        if not headers and provider_def.headers:
-            headers = dict(provider_def.headers)
         if not explicit_model and parsed_provider_id is None:
             model = providers.provider_model(provider_def, None, source) or model
 

@@ -60,8 +60,10 @@ def _policy(key: str):
 _STATUS_VERSION = 1
 # A local server that has not answered in this many seconds is not up.
 _LOCAL_PROBE_MAX_S = 3.0
-_LOCAL_PROBE_TRANSPORTS = {"ollama", "llama.cpp", "openai_compatible", "custom_openai", "openai"}
 _OPENAI_PROBE_TRANSPORTS = {"openai_compatible", "custom_openai", "openai"}
+_LOCAL_PROBE_TRANSPORTS = {"ollama", "llama.cpp", *_OPENAI_PROBE_TRANSPORTS}
+
+
 @dataclass(frozen=True)
 class ModelLimits:
     provider_id: str | None
@@ -69,7 +71,6 @@ class ModelLimits:
     context_window: int | None
     max_output_tokens: int | None
     max_input_tokens: int | None
-    release_date: str | None = None
     match_method: str = "exact"
 
 
@@ -282,7 +283,7 @@ def _normalize_request(model_id: str, provider_id: str | None) -> tuple[str, str
     return model_id, provider_id
 
 
-def accepts_image_input(model_id: str, *, refresh=None) -> bool | None:
+def accepts_image_input(model_id: str) -> bool | None:
     """Whether models.dev records image as an input modality for ``model_id``.
 
     Keyed on the MODEL, not the provider: the same model reached through a proxy,
@@ -295,7 +296,7 @@ def accepts_image_input(model_id: str, *, refresh=None) -> bool | None:
     Returns None when the catalog has never heard of the model, so the caller
     can fall back.
     """
-    (ensure_fresh_catalog if refresh is None else refresh)()
+    ensure_fresh_catalog()
     return _accepts_image_input(model_id)
 
 
@@ -471,37 +472,14 @@ def _llamacpp_props(base_url: str, model_id: str) -> Any:
     return _served_json("GET", _join_url(_server_root_url(base_url), f"props?model={quote(model_id, safe='')}"))
 
 
-def _probe_ollama_context_window(base_url: str, model_id: str) -> int | None:
-    return _served_context_window(_ollama_show(base_url, model_id))
-
-
-def _probe_llamacpp_context_window(base_url: str, model_id: str) -> int | None:
-    return _served_context_window(_llamacpp_props(base_url, model_id))
-
-
 _PROBES = {
-    "ollama": lambda base_url, model_id: _probe_ollama_context_window(base_url, model_id),
-    "llama.cpp": lambda base_url, model_id: _probe_llamacpp_context_window(base_url, model_id),
-    "openai": lambda base_url, model_id: _probe_openai_context_window(base_url, model_id),
+    "ollama": lambda base_url, model_id: _served_context_window(_ollama_show(base_url, model_id)),
+    "llama.cpp": lambda base_url, model_id: _served_context_window(_llamacpp_props(base_url, model_id)),
+    "openai": _probe_openai_context_window,
 }
 # What each server answered, keyed by (probe kind, base URL, model). A probe
 # that failed is not kept: a server still loading is asked again next time.
 _probe_answers: dict[tuple[str, str, str], int | None] = {}
-
-
-def _probe_local_context_window_cached(probe_kind: str, base_url: str, model_id: str) -> int | None:
-    key = (probe_kind, base_url, model_id)
-    if key in _probe_answers:
-        return _probe_answers[key]
-    probe = _PROBES.get(probe_kind)
-    if probe is None:
-        return None
-    try:
-        window = probe(base_url, model_id)
-    except Exception:  # noqa: BLE001 - local metadata probes are strictly best-effort
-        return None
-    _probe_answers[key] = window
-    return window
 
 
 def probe_local_context_window(
@@ -522,7 +500,13 @@ def probe_local_context_window(
         return None
     provider, resolved_base_url, model_id = target
     probe_kind = "openai" if provider.transport in _OPENAI_PROBE_TRANSPORTS else provider.transport
-    return _probe_local_context_window_cached(probe_kind, resolved_base_url, model_id)
+    key = (probe_kind, resolved_base_url, model_id)
+    if key not in _probe_answers:
+        try:
+            _probe_answers[key] = _PROBES[probe_kind](resolved_base_url, model_id)
+        except Exception:  # noqa: BLE001 - local metadata probes are strictly best-effort
+            return None
+    return _probe_answers[key]
 
 
 def _probe_target(
@@ -533,14 +517,7 @@ def _probe_target(
 
     An explicit ``provider_id`` is the route's provider and wins over a
     provider-like prefix in the model name."""
-    parsed_provider, parsed_model = providers.parse_model_prefix(model_id)
-    if parsed_provider is not None and parsed_model is not None and (
-        provider_id is None
-        or providers.normalize_provider_id(provider_id) == parsed_provider
-    ):
-        model_id = parsed_model
-        if provider_id is None:
-            provider_id = parsed_provider
+    model_id, provider_id = _normalize_request(model_id, provider_id)
     provider = providers.get_provider(provider_id)
     if provider is None or provider.transport not in _LOCAL_PROBE_TRANSPORTS:
         return None
@@ -861,13 +838,8 @@ def catalog_is_stale(
         return True
 
 
-def refresh_catalog(*, force: bool = False) -> CatalogStatus:
-    current = current_catalog_status()
-    if not force and not catalog_is_stale(current):
-        assert current is not None
-        _activate_database(current.db_path)
-        return current
-
+def refresh_catalog() -> CatalogStatus:
+    """Download the catalog now and read lookups from it; raises when that fails."""
     output = _custom_db_path()
     output.parent.mkdir(parents=True, exist_ok=True)
     _generate_database(output=output)
@@ -903,13 +875,10 @@ CATALOG_CHECK_S = 60.0
 REFRESH_CLAIM_S = 300.0
 
 
-def ensure_fresh_catalog(*, force: bool = False) -> CatalogStatus | None:
+def ensure_fresh_catalog() -> CatalogStatus | None:
     """The catalog to look models up in, without waiting on models.dev: a
     stale one is used as it is while a process of its own refreshes it, and
-    the lookups read the new one once it lands. ``force`` refreshes here and
-    raises when that fails."""
-    if force:
-        return _ensure_fresh_catalog(force=True)
+    the lookups read the new one once it lands."""
     with _catalog_lock:
         path = _custom_db_path()
         db = (path, paths.file_stamp(path))
@@ -918,7 +887,11 @@ def ensure_fresh_catalog(*, force: bool = False) -> CatalogStatus | None:
         checked = _checked.get(key)
         if checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:
             return checked[1]
-        status = _ensure_fresh_catalog(force=False)
+        status = current_catalog_status()
+        if status is not None:
+            _activate_database(status.db_path)
+        if _policy("MODEL_CATALOG_AUTO_REFRESH") and catalog_is_stale(status):
+            refresh_in_background()
         if _seen_db != [db]:
             if _seen_db:
                 reset_caches()
@@ -926,17 +899,6 @@ def ensure_fresh_catalog(*, force: bool = False) -> CatalogStatus | None:
         _checked.clear()
         _checked[key] = (time.monotonic(), status)
         return status
-
-
-def _ensure_fresh_catalog(*, force: bool) -> CatalogStatus | None:
-    if force:
-        return refresh_catalog(force=True)
-    current = current_catalog_status()
-    if current is not None:
-        _activate_database(current.db_path)
-    if _policy("MODEL_CATALOG_AUTO_REFRESH") and catalog_is_stale(current):
-        refresh_in_background()
-    return current
 
 
 def _refresh_claim_path() -> Path:
@@ -988,7 +950,7 @@ def refresh_if_older(age_max: float) -> bool:
             current, age_max=age_max,
         ):
             return False
-        refresh_catalog(force=True)
+        refresh_catalog()
         return True
 
 
@@ -1011,12 +973,11 @@ def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
 
 def force_refresh_model_catalog() -> bool:
     try:
-        status = ensure_fresh_catalog(force=True)
+        status = refresh_catalog()
     except Exception as e:  # noqa: BLE001
         msgs.say(msgs.CATALOG_REFRESH_FAILED, error=f"{type(e).__name__}: {e}")
         return False
-    checked_at = status.refreshed_at or status.generated_at
-    stamp = checked_at.isoformat(timespec="seconds") if checked_at else "unknown"
+    stamp = status.checked_at.isoformat(timespec="seconds") if status.checked_at else "unknown"
     models = "?" if status.model_count is None else str(status.model_count)
     providers_count = "?" if status.provider_count is None else str(status.provider_count)
     msgs.say(msgs.CATALOG_REFRESHED, stamp=stamp, providers=providers_count, models=models, path=status.db_path)
@@ -1056,6 +1017,11 @@ def _is_wrapper_request(catalog_id: str, request: str) -> bool:
     return not tail or not (tail[0].isalnum() or tail[0] in "-.")
 
 
+def _limits_of(row: _ModelRow, method: str = "exact") -> ModelLimits:
+    return ModelLimits(row.provider_id, row.model_id, row.context_window, row.max_output_tokens,
+                       row.max_input_tokens, method)
+
+
 @_catalog_cache(maxsize=512)
 def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits | None:
     """Resolve exact IDs, routed names and newest dated family aliases.
@@ -1083,33 +1049,7 @@ def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits 
 
     matched, method = model_matching.match_routed(model_id, _all_models())
     if matched is not None:
-        return ModelLimits(
-            provider_id=matched.provider_id, model_id=matched.model_id,
-            context_window=matched.context_window, max_output_tokens=matched.max_output_tokens,
-            max_input_tokens=matched.max_input_tokens, release_date=matched.release_date,
-            match_method=method,
-        )
-
-    exact_matches = [row for row in _all_models() if row.model_id == model_id]
-    if exact_matches:
-        for candidate in candidates:
-            for row in exact_matches:
-                if row.provider_id == candidate:
-                    return ModelLimits(
-                        provider_id=row.provider_id,
-                        model_id=row.model_id,
-                        context_window=row.context_window,
-                        max_output_tokens=row.max_output_tokens,
-                        max_input_tokens=row.max_input_tokens,
-                    )
-        row = exact_matches[0]
-        return ModelLimits(
-            provider_id=row.provider_id,
-            model_id=row.model_id,
-            context_window=row.context_window,
-            max_output_tokens=row.max_output_tokens,
-            max_input_tokens=row.max_input_tokens,
-        )
+        return _limits_of(matched, method)
 
     request = model_id.lower()
     pattern_matches = [row for row in _all_models() if _is_wrapper_request(row.model_id.lower(), request)]
@@ -1121,14 +1061,7 @@ def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits 
         provider_hint = 1 if row.provider_id.lower() in request else 0
         return (preferred, provider_hint, len(row.model_id), row.provider_id)
 
-    row = sorted(pattern_matches, key=_rank, reverse=True)[0]
-    return ModelLimits(
-        provider_id=row.provider_id,
-        model_id=row.model_id,
-        context_window=row.context_window,
-        max_output_tokens=row.max_output_tokens,
-        max_input_tokens=row.max_input_tokens,
-    )
+    return _limits_of(max(pattern_matches, key=_rank))
 
 
 def _cached_server_metadata(model_id: str, provider_id: str | None):
@@ -1163,14 +1096,14 @@ def cached_server_context_ceiling(model_id: str, provider_id: str | None = None)
     return None if metadata is None else metadata.training_context_window
 
 
-def context_window(model_id: str, provider_id: str | None = None, *, refresh=None) -> int | None:
-    (ensure_fresh_catalog if refresh is None else refresh)()
+def context_window(model_id: str, provider_id: str | None = None) -> int | None:
+    ensure_fresh_catalog()
     limits = lookup_limits(model_id, provider_id)
     return None if limits is None else limits.context_window
 
 
-def max_output_tokens(model_id: str, provider_id: str | None = None, *, refresh=None) -> int | None:
-    (ensure_fresh_catalog if refresh is None else refresh)()
+def max_output_tokens(model_id: str, provider_id: str | None = None) -> int | None:
+    ensure_fresh_catalog()
     limits = lookup_limits(model_id, provider_id)
     return None if limits is None else limits.max_output_tokens
 

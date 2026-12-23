@@ -18,7 +18,6 @@ from . import (
     messages as msgs,
     model_metadata,
     paths as _paths,
-    providers as _providers,
     routing as _routing,
     session_store as _session_store,
     setting_layers,
@@ -641,7 +640,6 @@ def from_env(
     provider_base_url = route.base_url
     provider_api_key = route.api_key
     provider_headers = route.headers
-    provider_def = _providers.get_provider(provider_id)
 
     # The layers js.login_defaults resolves the login-default settings from.
 
@@ -650,8 +648,6 @@ def from_env(
     layer_flag = _login_defaults.flag_layer(sources.extras)
 
     reasoning_effort = _settings.get_dotted(js_root_settings, ("EFFORT",))
-    if reasoning_effort is None and provider_def is not None and provider_def.reasoning_effort:
-        reasoning_effort = provider_def.default_effort(js_root_settings)
 
     runtime_debug = bool(_settings.knob(js_root_settings, "DEBUG_LOG"))
 

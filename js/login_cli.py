@@ -148,7 +148,6 @@ def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lamb
     provider_id = login.shape_provider_id or login.provider_id
     if providers.get_provider(provider_id) is None:
         provider_id = login.sdk_provider_id or provider_id
-    provider = providers.provider_for_login(provider_id)
     chunks: list[str] = []
 
     def text(chunk: str) -> None:
@@ -164,7 +163,7 @@ def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lamb
         messages=[ai.user_message(TEST_PROMPT)],
         tools=None,
         max_output_tokens=None,
-        reasoning_effort=provider.default_effort(settings),
+        reasoning_effort=None,
         on_text=text,
         retry_budget=retry.Budget.from_settings(None),
         stream_limits=retry.StreamLimits.from_settings(None),

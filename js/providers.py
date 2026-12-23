@@ -1,8 +1,7 @@
 """Provider registry and runtime resolution for js.
 
 This is the one place that knows user-facing provider ids, aliases, default
-endpoints, environment variables, API shapes, append-only behavior, and model
-prefix parsing.
+endpoints, environment variables, API shapes, and model prefix parsing.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ import os
 import re
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import modelsdotdev
@@ -46,10 +45,7 @@ class ProviderDef:
     aliases: tuple[str, ...] = ()
     requires_api_key: bool = True
     established: bool = True
-    append_only: bool = False
-    reasoning_effort: str | None = None
     models_list_validates_auth: bool = True
-    headers: Mapping[str, str] = field(default_factory=dict)
     # A locally-run endpoint (llama.cpp, ollama, a local proxy) whose real
     # address varies per box. Any ``default_base_url`` on one of these is only
     # ever a seed for the login prompt, never a value to route on unasked —
@@ -71,10 +67,6 @@ class ProviderDef:
         that belongs to a provider keys on this, not on `id`."""
         return self.kind or self.id
 
-    def default_effort(self, settings: dict | None = None) -> str | None:
-        """The provider default when the run supplies no EFFORT."""
-        return self.reasoning_effort
-
 
 def _p(
     id: str,
@@ -91,7 +83,6 @@ def _p(
     aliases: tuple[str, ...] = (),
     requires_api_key: bool = True,
     established: bool = True,
-    append_only: bool = False,
     models_list_validates_auth: bool = True,
     local: bool = False,
     env_key_routes_prefix: bool = False,
@@ -110,7 +101,6 @@ def _p(
         aliases=aliases,
         requires_api_key=requires_api_key,
         established=established,
-        append_only=append_only,
         models_list_validates_auth=models_list_validates_auth,
         local=local,
         env_key_routes_prefix=env_key_routes_prefix,
@@ -129,7 +119,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         key_env=("DEEPSEEK_API_KEY",),
         base_env=("DEEPSEEK_BASE_URL",),
         model_env=("DEEPSEEK_MODEL",),
-        append_only=True,
     ),
     _p(
         "ollama",
@@ -344,7 +333,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         base_env=("XIAOMI_API_BASE_URL", "MIMO_API_BASE_URL"),
         model_env=("XIAOMI_API_MODEL", "MIMO_API_MODEL"),
         aliases=("xiaomi", "xiaomi-api"),
-        append_only=True,
     ),
     _p(
         "mimo-token-plan",
@@ -357,7 +345,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         base_env=("XIAOMI_TP_BASE_URL", "MIMO_TP_BASE_URL"),
         model_env=("XIAOMI_TP_MODEL", "MIMO_TP_MODEL"),
         aliases=("mimo-tp", "xiaomi-token-plan"),
-        append_only=True,
     ),
     _p(
         "minimax",
@@ -459,7 +446,6 @@ for _provider in _BUILTINS:
         _ALIAS[_alias.lower()] = _provider.id
 
 
-
 def _modelsdev_provider_supported(provider: modelsdotdev.Provider) -> bool:
     return provider.id in _PROVIDER_REGISTRY or provider.npm in _PROVIDER_REGISTRY
 
@@ -507,9 +493,8 @@ def _dynamic_login_providers() -> tuple[ProviderDef, ...]:
             if not _modelsdev_provider_supported(provider):
                 continue
             rows.append(_modelsdev_provider_def(provider))
-    except Exception:  # noqa: BLE001 - ensure_fresh_catalog re-raises any refresh failure
-        # No catalog and none to fetch (offline fresh install, broken catalog
-        # path): routing must still work for builtins and saved logins. Nothing
+    except Exception:  # noqa: BLE001 - routing works without a catalog
+        # No catalog to read (broken catalog path): routing must still work for builtins and saved logins. Nothing
         # is cached, so the next lookup tries the catalog again.
         return ()
     _dynamic = (_catalog_identity(), now, tuple(rows))
@@ -567,7 +552,7 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
 
     A login that is another key to a known provider (its stored shape names
     one, or its base URL is that provider's own endpoint) is that provider
-    under the login's name: same headers, effort default and request behavior,
+    under the login's name: same request behavior,
     with the login's own URL and key and none of the provider's environment
     variables, so two keys never borrow each other's.
     """

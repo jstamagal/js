@@ -163,8 +163,7 @@ def resolve_model(
     if wire.provider is not None:
         providers.assert_endpoint_configured(wire.provider, provider_base_url)
 
-    headers = with_extra_headers(wire.provider.headers if wire.provider is not None else None, provider_headers)
-    headers = _without_framing(headers)
+    headers = _without_framing(provider_headers)
     # ai>=0.2.1 flipped the openai SDK's default wire to the Responses API; every
     # chat-completions endpoint js targets through the openai SDK (opencode-go,
     # mimo, ollama, llama.cpp, custom OpenAI-compatible bases) 404s on /responses.
@@ -629,10 +628,6 @@ async def _stream_with_model(
         settings=settings,
         wire=wire,
     )
-
-    # DeepSeek, MiMo, and Anthropic-like providers are append-only in the sense
-    # that we never rewrite prior assistant/tool messages to satisfy a transport.
-    # History cleanup happens before send; the provider registry owns the policy.
 
     # The OpenAI chat-completions wire re-serializes replayed reasoning as a
     # non-standard ``message.reasoning`` field that some backends (glm) reject,

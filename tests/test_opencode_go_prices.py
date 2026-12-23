@@ -216,8 +216,8 @@ def test_with_auto_refresh_off_a_stale_list_is_kept(cached, auto_refresh_off):
 
 def test_a_forced_catalog_refresh_fetches_the_list_when_opencode_go_is_in_use(cached, monkeypatch):
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
-    monkeypatch.setattr(model_metadata, "ensure_fresh_catalog", lambda force=False: SimpleNamespace(
-        refreshed_at=None, generated_at=None, model_count=1, provider_count=1, db_path="db"))
+    monkeypatch.setattr(model_metadata, "refresh_catalog", lambda: SimpleNamespace(
+        checked_at=None, model_count=1, provider_count=1, db_path="db"))
     fetched = []
     monkeypatch.setattr(go, "refresh", lambda: fetched.append(True) or 3)
     said = []
