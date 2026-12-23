@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import shutil
@@ -14,15 +15,14 @@ import httpx
 from . import (
     config,
     generate_files,
+    generate_http,
     generate_request,
     generate_route,
     generate_space,
-    generate_writer,
     media_preview,
     messages as msgs,
     settings,
 )
-from .generate_http import execute
 
 KINDS = dict(t2i="image", i2i="image", t2v="video", i2v="video", r2v="video",
              v2v="video", tts="tts", stt="stt", music="music", sfx="sfx")
@@ -114,13 +114,13 @@ def read_args(argv, p=None):
     path to write an output at, raising when it may not be written: the
     generate tool's jail check), ``say`` (where a job's id is reported while
     it runs), ``job``, ``cost_ticks`` and ``network``
-    (`generate_files.Network`, whose `abort` stops the run). ``p`` is
+    (`generate_http.Network`, whose `abort` stops the run). ``p`` is
     `parser()`'s pair, for a caller that sets its parser's on_error."""
     p, allowed = p or parser()
     a = p.parse_args(argv)
     a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
     a.writable = lambda path: path
-    a.network = generate_files.Network()
+    a.network = generate_http.Network()
     if not a.op:
         if a.list_voices:
             a.op = "tts"
@@ -204,8 +204,9 @@ class Generated:
 
 def run(a, values=None):
     """Run ``a`` (`read_args`) on settings ``values`` (default the
-    invocation's). A run that fails leaves the cost the provider reported
-    in ``a.cost_ticks``."""
+    invocation's). ``a.fmt`` becomes the output's format and ``a.route`` the
+    media model's route (none for a Space). A run that fails leaves the cost
+    the provider reported in ``a.cost_ticks``."""
     if values is None:
         values = config.run_settings(sources=config.InvocationSources())
     model = a.model or values.get(a.kind.upper() + "_MODEL") or ""
@@ -223,14 +224,16 @@ def run(a, values=None):
         raise ValueError("music job retrieval requires --space")
     if (a.space or "").lower() == generate_space.MUSIC3_SPACE and a.kind == "music" and not a.format and (not a.output or str(a.output) == "-"):
         a.format = "wav"
-    fmt, outputs = generate_files.destinations(a)
+    a.fmt, outputs = generate_files.destinations(a)
     if a.space:
-        target = "hf.space/" + a.space
-        req = generate_space.prepare(a, fmt)
+        endpoint, target = generate_space, "hf.space/" + a.space
     else:
-        route = media_route(a, values)
-        target = route.model
-        req = generate_request.prepare(a, route, fmt)
+        a.route = media_route(a, values)
+        endpoint, target = generate_request, a.route.model
+    req = endpoint.prepare(a)
+    if a.enhance:
+        # The writer brings the chat side of js with it; a run without one never loads that.
+        from . import generate_writer
     if a.dry_run:
         preview = {"model": target, **req.preview(), "outputs": [str(p) for p in outputs]}
         if a.enhance:
@@ -238,21 +241,18 @@ def run(a, values=None):
         return Generated(preview=preview)
     if a.enhance:
         generate_writer.enhance(a, target, values)
-        req = generate_space.prepare(a, fmt) if a.space else generate_request.prepare(a, route, fmt)
-    with a.network.client(timeout=httpx.Timeout(600, connect=15),
-                          event_hooks={"response": [generate_files.record_peer]}) as client:
-        a.cost_ticks = None
-        results = (generate_space.execute(client, req, a) if a.space else
-                   execute(client, req, a, route))
-        if a.submit_only:
-            return Generated(job=a.job, cost_ticks=a.cost_ticks)
-        data = generate_files.save(outputs, results, fmt, a)
+        req = endpoint.prepare(a)
+    with contextlib.closing(a.network), a.network.client(timeout=httpx.Timeout(600, connect=15)) as client:
+        results = endpoint.execute(client, req, a)
+    if a.submit_only:
+        return Generated(job=a.job, cost_ticks=a.cost_ticks)
+    data = generate_files.save(outputs, results, a)
     return Generated(outputs=[] if data is not None else outputs, data=data, cost_ticks=a.cost_ticks)
 
 
 def cost_line(ticks):
     """How a run reports the cost the provider reported, "" for none."""
-    return "" if ticks is None else f"cost {generate_files.dollars(ticks)}"
+    return "" if ticks is None else f"cost {generate_http.dollars(ticks)}"
 
 
 def report_cost(a):
@@ -287,7 +287,7 @@ def main(argv):
     except KeyboardInterrupt:
         report_cost(a)
         return 130
-    except generate_files.Charged as exc:
+    except generate_http.Charged as exc:
         for line in str(exc).splitlines():
             print(f"js generate: {line}", file=sys.stderr)
         return 1
