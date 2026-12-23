@@ -383,7 +383,7 @@ def test_terminal_snapshot_draws_colour_and_the_cursor(tmp_path):
 def test_local_probe_server_returns_empty_favicon(tmp_path):
     target = tmp_path / "index.html"
     target.write_text("<p>clean</p>", encoding="utf-8")
-    server, url, _ = browser_module._start_local_server(target)
+    server, url = browser_module._start_local_server(target, ToolContext(cwd=tmp_path))
     try:
         favicon_url = url.rsplit("/", 1)[0] + "/favicon.ico"
         with urllib.request.urlopen(favicon_url) as response:
@@ -408,7 +408,7 @@ def test_local_probe_directory_listing_respects_jail_hide(tmp_path, monkeypatch)
     context = ToolContext(cwd=root)
     context.jail_hide = (str(hidden),)
 
-    server, url, _ = browser_module._start_local_server(root, context=context)
+    server, url = browser_module._start_local_server(root, context)
     try:
         with urllib.request.urlopen(url) as response:
             listing = response.read().decode()
@@ -436,7 +436,7 @@ def test_browser_probe_closes_local_server_when_output_setup_fails(
     monkeypatch.setattr(
         browser_module,
         "_start_local_server",
-        lambda path, *, context: (FakeServer(), "http://127.0.0.1:12345/index.html", path.parent),
+        lambda path, context: (FakeServer(), "http://127.0.0.1:12345/index.html"),
     )
     context = ToolContext(cwd=tmp_path)
 
@@ -578,6 +578,32 @@ def test_browser_probe_reports_why_pinned_canvas_dimensions_changed(tmp_path):
     assert report["pixel_change_unavailable"] == [
         {"label": "after click resize", "reason": "dimensions_changed"}
     ]
+
+
+@_needs_chromium
+@pytest.mark.parametrize(("clicked", "region"), [
+    ("document.querySelector('canvas').replaceWith(Object.assign(document.createElement('canvas'),"
+     "{id: 'second', width: 400, height: 300}))", "canvas"),
+    ("location.href = 'next.html'", "page"),
+])
+def test_browser_probe_goes_on_after_a_click_replaces_the_canvas_or_leaves_it(tmp_path, clicked, region):
+    (tmp_path / "next.html").write_text("<!doctype html><button>End</button>", encoding="utf-8")
+    target = tmp_path / "game.html"
+    target.write_text(
+        f"""<!doctype html><html><body><button id="start">Start</button><button>End</button>
+        <canvas id="first" width="400" height="300"></canvas>
+        <script>document.getElementById('start').onclick = () => {{ {clicked} }};</script></body></html>""",
+        encoding="utf-8",
+    )
+
+    report = _payload(browser_probe(target=str(target), click="start>end", settle_ms=100,
+                                    context=ToolContext(cwd=tmp_path)))
+
+    assert "error" not in report, report["error"]
+    assert [frame["region"] for frame in report["frames"]] == ["canvas", region, region]
+    assert [step["text"] for step in report["clicked"]] == ["Start", "End"]
+    changed = report["frames"][1].get("change_unavailable_reason") == "region_changed"
+    assert changed == (region == "page")
 
 
 @_needs_chromium

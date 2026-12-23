@@ -941,11 +941,11 @@ GENERATE_OPERATIONS = {
     "i2v": Message("Animate a first frame."),
     "r2v": Message("Generate a shot from reference images."),
     "v2v": Message("Edit a video."),
-    "extend-video": Message("Continue a video."),
-    "music": Message("Compose a music track."),
-    "sfx": Message("Generate a sound effect."),
     "tts": Message("Speak a script."),
     "stt": Message("Transcribe a recording."),
+    "music": Message("Compose a music track."),
+    "sfx": Message("Generate a sound effect."),
+    "extend-video": Message("Continue a video."),
 }
 
 # The commands of `js.commands`, as `js --help` lists them.

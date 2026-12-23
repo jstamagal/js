@@ -1,113 +1,208 @@
-"""Submit once, retrieve artifacts, and reconnect to Grok video jobs by ID."""
+"""Connections to media endpoints: what a response reports, artifact downloads, cancelling."""
 from __future__ import annotations
 
-import base64
+import contextlib
+import ipaddress
 import json
-from urllib.parse import quote
+import socket
+import threading
+from decimal import Decimal
+from urllib.request import getproxies
 
-from .generate_files import (
-    Asset,
-    Charged,
-    InlineImage,
-    checked,
-    cost_ticks,
-    download,
-    error_detail,
-    pretty,
-    refusal,
-)
+import httpcore
+import httpx
 
 
-def wire_value(value, client):
-    if isinstance(value, InlineImage):
-        _, blob, mime = value.upload(client)
-        return {"inlineData": {"mimeType": mime, "data": base64.b64encode(blob).decode("ascii")}}
-    if isinstance(value, Asset):
-        return value.url(client)
-    if isinstance(value, list):
-        return [wire_value(v, client) for v in value]
-    if isinstance(value, dict):
-        return {k: wire_value(v, client) for k, v in value.items()}
-    return value
+def cost_ticks(data):
+    """The cost a response reports in `usage.cost_in_usd_ticks` (xAI; 10**10 ticks to the dollar), else None."""
+    usage = data.get("usage") if isinstance(data, dict) else None
+    ticks = usage.get("cost_in_usd_ticks") if isinstance(usage, dict) else None
+    return ticks if type(ticks) is int and ticks >= 0 else None
 
 
-def execute(client, req, a, route):
-    headers = {}
-    if route.api_key:
-        headers[req.api_key_header] = (("Bearer " if req.api_key_header == "Authorization" else "") + route.api_key)
-    headers.update(route.headers)
-    if a.resume:
-        return [wait_video(client, req.url, headers, a)]
-    if req.method == "GET":
-        response = client.get(req.url, headers=headers)
-    elif req.files:
-        files = [(k, src.upload(client)) for k, src in req.files]
-        fields = {k: v if isinstance(v, str) else json.dumps(v) for k, v in req.fields.items()}
-        response = client.post(req.url, headers=headers, params=req.query, data=fields, files=files)
+def dollars(ticks):
+    whole, _, frac = format(Decimal(ticks).scaleb(-10).normalize(), "f").partition(".")
+    return f"${whole}.{frac.ljust(2, '0')}"
+
+
+class Charged(ValueError):
+    """A failed request whose response reports a charge."""
+
+    def __init__(self, ticks, where, detail):
+        self.ticks = ticks
+        if "moderat" in detail.lower():
+            first = f"the provider's content filter rejected the result after generating it ({where}: {detail})"
+        else:
+            first = f"endpoint returned {where}: {detail}"
+        super().__init__(f"{first}\nthe provider reported charging {dollars(ticks)} for it")
+
+
+def error_detail(data, context=None):
+    error = data.get("error")
+    if isinstance(error, dict):
+        code, message = error.get("code") or data.get("code"), error.get("message")
     else:
-        response = client.post(req.url, headers=headers, params=req.query, json=wire_value(req.fields, client))
-    checked(response)
-    if a.list_voices:
-        return [pretty(response.json())]
-    if a.op == "stt":
-        data = response.json()
-        if a.timestamps or a.diarize or (a.format or "").lower() == "json" or (a.output or "").lower().endswith(".json"):
-            return [pretty(data)]
-        return [(data["text"].rstrip("\n") + "\n").encode()]
-    if a.kind == "image":
-        results = []
-        data = response.json()
-        a.cost_ticks = cost_ticks(data)
-        if req.url.endswith(":generateContent"):
-            for candidate in data.get("candidates", []):
-                for part in candidate.get("content", {}).get("parts", []):
-                    if "inlineData" in part and not part.get("thought"):
-                        results.append(base64.b64decode(part["inlineData"]["data"], validate=True))
-            if not results:
-                raise ValueError(f"Gemini returned no image: {data.get('promptFeedback') or 'no image part'}")
-            return results
-        if req.url.endswith(":predict"):
-            return [base64.b64decode(item["bytesBase64Encoded"], validate=True) for item in data["predictions"]]
-        for item in data["data"]:
-            if item.get("b64_json"):
-                results.append(base64.b64decode(item["b64_json"], validate=True))
-            else:
-                results.append(download(client, item["url"], response, headers, a.network))
-        return results
-    if a.kind == "video":
-        job = response.json().get("request_id")
-        if not isinstance(job, str) or not job:
-            raise ValueError("video endpoint did not return a request_id")
-        a.job = job
-        if a.submit_only:
-            return []
-        a.say(f"request_id={job}")
-        return [wait_video(client, req.url.rsplit("/", 1)[0] + "/" + quote(job, safe=""), headers, a)]
-    if response.headers.get("content-type", "").split(";")[0] in {"application/json", "text/html"}:
-        raise ValueError(f"expected audio bytes, received {response.text[:500]}")
-    return [response.content]
+        code, message = data.get("code"), error or data.get("message")
+    parts = [str(part) for part in (code, message) if part]
+    detail = ": ".join(parts) if parts else json.dumps(data, ensure_ascii=False)[:2000]
+    return f"{context}: {detail}" if context else detail
 
 
-def wait_video(client, url, headers, a):
-    while True:
-        response = checked(client.get(url, headers=headers))
-        data = response.json()
-        status = data.get("status")
-        if status == "done":
-            # xAI reports the job's cost on the finished poll, not on the submission.
-            a.cost_ticks = cost_ticks(data)
-            video = data.get("video") if isinstance(data.get("video"), dict) else {}
-            if video.get("url"):
-                return download(client, video["url"], response, headers, a.network)
-            moderation = ("video withheld by content moderation (respect_moderation false)"
-                          if video.get("respect_moderation") is False else None)
-            detail = error_detail(data, moderation)
-            if a.cost_ticks is not None:
-                raise Charged(a.cost_ticks, "video job done", detail)
-            raise ValueError(f"video job done without a video URL: {detail}")
-        if status not in {"pending", "queued", "in_progress", "processing", "running"}:
-            charged = refusal(data, f"video job {status}")
-            if charged:
-                raise charged
-            raise ValueError(f"video job {status}: {data.get('error') or data.get('message') or status}")
-        a.network.aborted.wait(5)
+def refusal(data, where):
+    """Charged for a failure body that reports a cost, else None."""
+    ticks = cost_ticks(data)
+    return Charged(ticks, where, error_detail(data)) if ticks is not None else None
+
+
+def checked(response):
+    if response.is_error:
+        try:
+            charged = refusal(response.json(), f"HTTP {response.status_code}")
+        except ValueError:
+            charged = None
+        raise charged or ValueError(f"endpoint returned HTTP {response.status_code}: {response.text[:2000]}")
+    response.raise_for_status()
+    return response
+
+
+def resolved_addresses(url):
+    try:
+        answers = socket.getaddrinfo(url.raw_host.decode("ascii"), url.port, type=socket.SOCK_STREAM)
+        addresses = list(dict.fromkeys(ipaddress.ip_address(answer[4][0]) for answer in answers))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot resolve artifact host: {url}") from exc
+    if not addresses:
+        raise ValueError(f"cannot resolve artifact host: {url}")
+    return addresses
+
+
+def public_address(address):
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            address = address.ipv4_mapped
+        elif address.is_site_local or address in ipaddress.IPv6Network("64:ff9b::/96"):
+            return False
+    return address.is_global and not (address.is_multicast or address.is_reserved)
+
+
+def record_peer(response):
+    # Capture the peer while the response still holds its connection.
+    stream = response.extensions.get("network_stream")
+    if stream is not None:
+        try:
+            peer = stream.get_extra_info("server_addr")
+        except OSError:
+            return
+        if peer:
+            response.extensions["generate_peer"] = (ipaddress.ip_address(peer[0]), peer[1])
+
+
+def local_endpoint(response):
+    address, port = response.extensions.get("generate_peer", (None, None))
+    origin = response.url
+    if address is None or public_address(address) or port != endpoint_port(origin):
+        return False
+    # A proxy's TCP peer can also be on the local network.
+    proxies = getproxies()
+    try:
+        for key in (origin.scheme, "all"):
+            if proxy := proxies.get(key):
+                proxy_url = httpx.URL(proxy if "://" in proxy else "http://" + proxy)
+                if port == endpoint_port(proxy_url) and address in resolved_addresses(proxy_url):
+                    return False
+        return address in resolved_addresses(origin)
+    except ValueError:
+        return False
+
+
+def endpoint_port(url):
+    return url.port or {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}.get(url.scheme)
+
+
+class Network(httpcore.SyncBackend):
+    """The connections of one run, for stopping it from another thread.
+
+    `client` makes an httpx client whose connections this backend opens;
+    `abort` shuts their sockets down, so a request blocked on one fails at
+    once, and every connection asked for after it fails. Closing a client
+    does not do this: a socket closed while another thread reads it leaves that
+    read waiting for the server.
+    """
+
+    def __init__(self):
+        self.aborted = threading.Event()
+        # A duplicate of each connection's socket: TLS takes the descriptor
+        # of the socket it wraps, and a shutdown through a duplicate ends both.
+        self._sockets = []
+
+    def client(self, **kwargs):
+        client = httpx.Client(event_hooks={"response": [record_peer]}, **kwargs)
+        # httpx takes no network backend, so each pool's is set here, the
+        # proxies' mounted from the environment included.
+        for transport in (client._transport, *client._mounts.values()):
+            pool = getattr(transport, "_pool", None)
+            if isinstance(pool, httpcore.ConnectionPool):
+                pool._network_backend = self
+        return client
+
+    def connect_tcp(self, *args, **kwargs):
+        stream = super().connect_tcp(*args, **kwargs)
+        self._sockets.append(stream.get_extra_info("socket").dup())
+        if self.aborted.is_set():
+            stream.close()
+            raise httpcore.ConnectError("cancelled")
+        return stream
+
+    def abort(self):
+        self.aborted.set()
+        for sock in list(self._sockets):
+            with contextlib.suppress(OSError):  # the server hung up already
+                sock.shutdown(socket.SHUT_RDWR)
+
+    def close(self):
+        for sock in self._sockets:
+            sock.close()
+
+
+def public_get(client, url, headers, network):
+    addresses = resolved_addresses(url)
+    if not all(public_address(address) for address in addresses):
+        raise ValueError(f"artifact URL resolves to a non-public address: {url}")
+
+    # Use the checked IP for TCP and the URL hostname for HTTP and TLS.
+    request = client.build_request("GET", url, headers=headers,
+                                   extensions={"sni_hostname": url.raw_host.decode("ascii")})
+    request.headers["Host"] = url.netloc.decode("ascii")
+    # No proxy from the environment, but the certificates it names.
+    with network.client(timeout=client.timeout, trust_env=False, verify=httpx.create_ssl_context()) as direct:
+        for address in addresses:
+            request.url = url.copy_with(host=str(address))
+            try:
+                response = direct.send(request, follow_redirects=False)
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if address == addresses[-1]:
+                    raise
+        request.url = url
+        client.cookies.extract_cookies(response)
+        return response
+
+
+def download(client, url, source, headers, network):
+    origin = source.url
+    dest = origin.join(url)
+    local = local_endpoint(source)
+    # Compare each hop to the endpoint so its custom headers stay on its origin.
+    for _ in range(10):
+        if dest.scheme not in {"http", "https"} or not dest.host or dest.userinfo:
+            raise ValueError(f"invalid artifact URL: {dest}")
+        same_origin = (dest.scheme, dest.host, dest.port) == (origin.scheme, origin.host, origin.port)
+        request_headers = headers if same_origin else {}
+        if local:
+            response = client.get(dest, headers=request_headers, follow_redirects=False)
+        else:
+            response = public_get(client, dest, request_headers, network)
+        if not response.is_redirect:
+            return checked(response).content
+        dest = dest.join(response.headers["location"])
+    raise ValueError(f"too many artifact redirects: {dest}")
