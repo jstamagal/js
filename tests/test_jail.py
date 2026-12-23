@@ -232,7 +232,7 @@ def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch
     bin_dir.mkdir(parents=True)
     (bin_dir / "tool").write_text("#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}/usr/bin")
-    if not any(bin_dir.resolve().is_relative_to(h) for h in jail.hidden_roots()):
+    if not any(bin_dir.resolve().is_relative_to(h) for h in jail._Layout(jail.active()).hidden_roots):
         pytest.skip("the jail dir is not inside a hidden tree here")
 
     argv = active.argv(["true"], env_path=os.environ["PATH"])
@@ -244,7 +244,7 @@ def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch
 def test_a_path_directory_under_the_host_tmp_is_bound_back_read_only(jailed, tmp_path_factory, monkeypatch):
     # tmp_path is the test HOME, a hidden tree; the venv sits outside it.
     venv = tmp_path_factory.mktemp("venv").resolve()
-    if Path("/tmp") not in venv.parents or any(venv.is_relative_to(h) for h in jail.hidden_roots()):
+    if Path("/tmp") not in venv.parents or any(venv.is_relative_to(h) for h in jail._Layout(jail.active()).hidden_roots):
         pytest.skip("pytest's temporary tree is not plainly under /tmp")
     bin_dir = venv / "bin"
     bin_dir.mkdir()
