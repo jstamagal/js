@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from repl_driver import output_of, record_turns, run_async
-from turn_driver import one_turn, reply
+from turn_driver import config, one_turn, reply
 
 from js import context_window, persona, repl_state, runtime
 from js.config import Config
@@ -179,25 +179,7 @@ def test_a_tool_the_chain_does_not_name_is_not_in_the_discovery_catalog(tmp_path
 
 
 def _cfg(tmp_path: Path) -> Config:
-    return Config(
-        agent_id="policy-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "policy-agent",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "policy-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "policy-agent" / "s.jsonl",
-        prompts_dir=tmp_path / "prompts" / "policy-agent",
-    )
+    return config(tmp_path, agent_id="policy-agent")
 
 
 def _tool_results(messages: list[dict]) -> list[str]:

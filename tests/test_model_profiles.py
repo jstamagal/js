@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 from test_agent_model_selection import _make_cfg, _write_agent_dir
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import (
     model_metadata,
@@ -46,26 +46,7 @@ def _agent(tmp_path: Path, models: list | None = None) -> Path:
 
 def _cfg(tmp_path: Path, prompts: Path, *, model: str = "qwen3-coder", profiles: list | None = None) -> Config:
     store = {} if profiles is None else {"TOOL_PROFILES": profiles}
-    return Config(
-        agent_id="surface-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
-        model=model,
-        provider_id="ollama",
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "surface-agent" / "surface.jsonl",
-        prompts_dir=prompts,
-        settings=store,
-    )
+    return config(tmp_path, store, agent_id="surface-agent", model=model, provider_id="ollama", prompts_dir=prompts)
 
 
 def _selected(spec: persona.PromptSpec) -> set[str]:

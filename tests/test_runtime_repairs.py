@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import json
 
-from turn_driver import one_turn, recording, registry as turn_registry, reply, run
+from turn_driver import config, one_turn, recording, registry as turn_registry, reply, run
 
 from js import runtime, tool_args, tool_errors
-from js.config import Config
 from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
@@ -23,30 +22,6 @@ def _registry(*tools: Tool) -> ToolRegistry:
     return build_default_registry(suites=(("test", tools),), prompts_root=[])
 
 
-def _config(tmp_path, settings: dict | None = None, **fields) -> Config:
-    return Config(
-        agent_id="test-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "test-agent" / "runtime.jsonl",
-        prompts_dir=tmp_path / "prompts",
-        settings=settings or {},
-        **fields,
-    )
-
-
 def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None, settings=None, config_fields=None):
     replies = iter(replies)
 
@@ -58,7 +33,7 @@ def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None,
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     messages = [{"role": "user", "content": "go"}]
     one_turn(
-        _config(tmp_path, settings, **(config_fields or {})), "system", messages, telemetry or runtime.Telemetry(None),
+        config(tmp_path, settings, **(config_fields or {})), "system", messages, telemetry or runtime.Telemetry(None),
         trace_override=False, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         tool_registry=registry,
     )
