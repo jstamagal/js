@@ -15,7 +15,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from test_config_compaction_layers import _compact_test_cfg
+from turn_driver import config
 
 from js import compaction, compaction_summary, memory as M
 from js.toolkit import ToolContext
@@ -60,7 +60,7 @@ def test_closing_note_rewrites_the_last_user_message(monkeypatch, tmp_path):
     from repl_driver import run_async
 
     monkeypatch.chdir(tmp_path)
-    cfg = _compact_test_cfg(tmp_path, {})
+    cfg = config(tmp_path, {})
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
@@ -90,7 +90,7 @@ def test_compaction_writes_its_mark_and_the_live_history_replays(monkeypatch, tm
         read = tmp_path / "file.py"
         read.write_text("print('kept')\n", encoding="utf-8")
         context.reads.remember(read, "read")
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 10,
+    cfg = config(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 10,
                                        "COMPACTION_MIN_SAVINGS_TOKENS": 1})
     messages = [
         {"role": "user", "content": "old " * 5000},

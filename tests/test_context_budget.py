@@ -105,7 +105,7 @@ def test_concurrent_turns_keep_their_own_overflow_window(tmp_path, monkeypatch):
     import asyncio
 
     from ai.types.usage import Usage
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
     from js import model_client, runtime
     from js.toolkit import ToolContext
@@ -135,8 +135,8 @@ def test_concurrent_turns_keep_their_own_overflow_window(tmp_path, monkeypatch):
         monkeypatch.setattr(model_client, "stream_model_async", stream)
 
         async def turn(name, window):
-            cfg = _compact_test_cfg(tmp_path / name, {
-                "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": window},
+            cfg = config(tmp_path / name, {
+                "CONTEXT_SIZE_PER_MODEL": {"offline-test": window},
             })
             await runtime.run_turn_async(
                 cfg, "SYSTEM", [{"role": "user", "content": name}], runtime.Telemetry(None),

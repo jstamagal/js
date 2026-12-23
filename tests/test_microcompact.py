@@ -173,9 +173,9 @@ def test_recovery_records_failure_with_original_tool_bodies(monkeypatch, tmp_pat
     import json
 
     import pytest
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
+    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
     msgs = _history(22)
     original = list(msgs)
 
@@ -197,9 +197,9 @@ def test_recovery_records_failure_with_original_tool_bodies(monkeypatch, tmp_pat
 def test_recovery_records_no_eligible_results(tmp_path, capsys):
     import json
 
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
+    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
     msgs = _history(2)
     assert microcompact.recover_overflow(msgs, 1, cfg=cfg, system="SYSTEM",
                                       error=ai.ProviderAPIError("context length exceeded"), flight_data={},

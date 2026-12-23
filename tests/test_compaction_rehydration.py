@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from test_config_compaction_layers import _compact_test_cfg
+from turn_driver import config
 
 from js import compaction, compaction_summary
 from js.toolkit import ToolContext, file_bytes
@@ -25,7 +25,7 @@ def compaction_rehydration(monkeypatch, directory, context, **budgets) -> dict |
 
     monkeypatch.setattr(compaction_summary, "summarize", summarize)
     settings = {"COMPACTION_KEEP_RECENT_TOKENS": 1, **{_BUDGETS[name]: value for name, value in budgets.items()}}
-    cfg = _compact_test_cfg(directory / "compaction", settings)
+    cfg = config(directory / "compaction", settings)
     # The summarized prefix outweighs any re-attachment, so the savings check keeps it.
     messages = [{"role": "user", "content": "old " * 100_000}, {"role": "user", "content": "new"}]
     result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, context=context)

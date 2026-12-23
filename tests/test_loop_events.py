@@ -32,7 +32,7 @@ def test_retry_emits_its_wait_and_failure_without_rendering(capsys):
 
 def test_compaction_flight_failure_goes_to_the_callback(monkeypatch, tmp_path, capsys):
     import ai
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
     failure = OSError("read only")
     def unavailable(*args, **kwargs):
@@ -41,7 +41,7 @@ def test_compaction_flight_failure_goes_to_the_callback(monkeypatch, tmp_path, c
     monkeypatch.setattr(microcompact, "CompactionFlight", unavailable)
     events = []
     with pytest.raises(OSError):
-        microcompact.recover_overflow([], 1, cfg=_compact_test_cfg(tmp_path, {}), system="",
+        microcompact.recover_overflow([], 1, cfg=config(tmp_path, {}), system="",
                                       error=ai.ProviderAPIError("context length exceeded"), flight_data={},
                                       log_dir=None, emit=lambda name, **fields: events.append((name, fields)))
     assert events[0][0] == "compaction_output"
@@ -51,13 +51,13 @@ def test_compaction_flight_failure_goes_to_the_callback(monkeypatch, tmp_path, c
 
 
 def test_flight_autolog_failure_goes_to_its_event_callback(tmp_path, capsys):
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
     from js.compaction_flight import CompactionFlight
 
     blocked = tmp_path / "blocked"
     blocked.write_text("file")
-    cfg = _compact_test_cfg(tmp_path, {"REQUEST_LOG_DIR": str(blocked)})
+    cfg = config(tmp_path, {"REQUEST_LOG_DIR": str(blocked)})
     events = []
     flight = CompactionFlight(cfg, "system", [], trigger={}, forced=True, focus="", preserve_from=None,
                               details={}, directory=tmp_path / "flights",
