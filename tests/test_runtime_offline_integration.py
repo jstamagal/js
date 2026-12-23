@@ -18,6 +18,7 @@ from turn_driver import (
     one_turn,
     registry as scripted_registry,
     run as run_scripted_turn,
+    watched_telemetry,
 )
 
 from js import (
@@ -960,13 +961,13 @@ def test_duplicate_invalid_tool_batch_is_retained_once_without_handler_side_effe
         return model_text_result("recovered")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "patch"))
-    debug_log = tmp_path / "debug.jsonl"
+    telemetry, records = watched_telemetry()
     messages = [{"role": "user", "content": "apply patch"}]
     one_turn(
         offline_config(tmp_path),
         "system",
         messages,
-        runtime.Telemetry(debug_log),
+        telemetry,
         trace_override=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
@@ -982,7 +983,6 @@ def test_duplicate_invalid_tool_batch_is_retained_once_without_handler_side_effe
     assert "invalid arguments for patch" in tool_results[0]["content"]
     assert messages[-1] == {"role": "assistant", "content": "recovered"}
 
-    records = [json.loads(line) for line in debug_log.read_text(encoding="utf-8").splitlines()]
     normalized = next(record for record in records if record["kind"] == "tool_call_batch_normalized" and record["received"] == 200)
     assert {
         key: normalized[key]

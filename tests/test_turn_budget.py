@@ -137,7 +137,7 @@ class _Setup:
     """A TurnBudget over ``messages`` with a known window, and what it did."""
 
     def __init__(self, tmp_path, messages, *, window=8000, warm=False, compact=None):
-        settings = {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), **(compact or {})}
+        settings = {**(compact or {})}
         self.cfg = config(tmp_path, settings)
         self.messages = messages
         self.convo = TurnConvo("SYSTEM", messages, provider_id=None, model="offline-test")
@@ -282,7 +282,7 @@ def test_overflow_recovery_clears_and_rebuilds_the_convo(tmp_path, monkeypatch):
     calls = _summaries(monkeypatch)
     setup = _Setup(tmp_path, _tool_history(22), window=1_000_000)
     setup.convo.traced()
-    changed = asyncio.run(setup.budget.recover_overflow(_overflow(), overflow_round=1, tools=[], specs=[]))
+    changed = asyncio.run(setup.budget.recover_overflow(_overflow(), overflow_round=1, specs=[]))
     assert changed is True
     assert calls == []
     assert microcompact.MICROCOMPACT_CLEARED_MESSAGE in str(setup.convo.ai)
@@ -295,7 +295,7 @@ def test_overflow_recovery_with_nothing_to_clear_summarizes(tmp_path, monkeypatc
     calls = _summaries(monkeypatch)
     setup = _Setup(tmp_path, [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "x" * 4000},
                               {"role": "user", "content": "continue"}], window=1_000_000)
-    changed = asyncio.run(setup.budget.recover_overflow(_overflow(), overflow_round=1, tools=[], specs=[]))
+    changed = asyncio.run(setup.budget.recover_overflow(_overflow(), overflow_round=1, specs=[]))
     assert changed is True
     assert [call["preserve_from"] for call in calls] == [2]
 

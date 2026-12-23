@@ -418,7 +418,7 @@ state when the answer starts.
 
 One-shot mode streams reasoning on **stderr**, separately from
 answer stdout. It leaves it visible rather than trying to rewrite terminal
-scrollback. Reasoning is excluded from the human answer transcript, but its
+scrollback. `session.txt` leaves reasoning out, but its
 original text stays in the append-only session JSONL at every display level,
 including partial reasoning received before cancellation. Display controls do
 not change next-turn or resumed provider replay.

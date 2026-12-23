@@ -183,15 +183,6 @@ def test_json_needs_a_headless_run(capsys):
     assert _events(capsys.readouterr().out)[-1]["exit_code"] == 2
 
 
-def test_the_transcript_log_keeps_the_answer(monkeypatch, capsys, tmp_path):
-    code, _events_, _err = _run(monkeypatch, capsys, [_reply("JSON-ANSWER")], ["-p", "hi-json", "--json-stream"])
-
-    assert code == 0
-    logs = [p.read_text(encoding="utf-8") for p in (tmp_path / ".js").rglob("*.log")]
-    log = next(text for text in logs if "hi-json" in text)
-    assert "JSON-ANSWER" in log
-
-
 @pytest.mark.parametrize("extra", [
     ["--debug", "--debug-file", "trace.log"],
     ["-C", "/nonexistent/dir/for/json"],

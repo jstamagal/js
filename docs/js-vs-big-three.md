@@ -108,7 +108,7 @@ pi retries once. Codex does not recover inside a normal turn.
 - **A persistent IPython kernel whose every result includes a fresh `NAMESPACE` line.** It stays accurate after compaction. Codex and pi start a fresh isolate for every cell.
 - **`toolbox`: tools the model writes itself.** Each one has revisions, an author-model record and rollback, and a save is refused if the function uses names the file would not carry.
 - **Chars-per-token calibrated against the provider's real count,** invalidated by a fingerprint of the message prefix. The others use a fixed 4.
-- **A forensic record for every compaction attempt** (`compaction_flight.py`): inputs, request, response, commit, and the traceback if it failed.
+- **A record of every compaction attempt in the chat itself** (`compaction_attempt.py`): the trigger, what was kept, the summary reply, the outcome, and the error if it failed.
 - **Per-model tool aliases** that also rewrite the backticked names inside descriptions.
 - **Tool-call batches are cleaned before dispatch:** made canonical, deduplicated and validated.
 - **Read coverage is tracked by line range,** which is finer than Claude Code's per-file mtime.
