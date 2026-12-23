@@ -502,7 +502,7 @@ async def maybe_auto_compact_async(
     if tracker is not None:
         registry = context.tool_registry
         tools = model_client.tool_specs_to_ai_tools(registry.openai_specs()) if registry else None
-        prompt_tokens, _, _ = tracker.current_context_tokens(system=system, messages=messages, tools=tools)
+        prompt_tokens, _ = tracker.current_context_tokens(system=system, messages=messages, tools=tools)
     else:
         prompt_tokens = context.last_prompt_tokens + context.last_output_tokens
         if prompt_tokens <= 0:

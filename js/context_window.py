@@ -213,7 +213,7 @@ def attachment_room(cfg: Config, system: str = "", messages: list[dict] | None =
     try:
         tools = model_client.tool_specs_to_ai_tools(registry.openai_specs()) if registry is not None else None
         if tracker is not None:
-            used, _, _ = tracker.current_context_tokens(system=system, messages=messages or [], tools=tools)
+            used, _ = tracker.current_context_tokens(system=system, messages=messages or [], tools=tools)
         else:
             used = context_budget.estimate_request_tokens(
                 system=system, messages=messages or [], tools=tools, chars_per_token=chars_per_token).total_tokens

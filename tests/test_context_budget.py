@@ -34,7 +34,7 @@ def test_token_state_prefers_provider_usage_and_estimates_only_delta():
     )
 
     delta = {"role": "user", "content": "new " * 80}
-    current, estimate, used_provider = state.current_context_tokens(
+    current, used_provider = state.current_context_tokens(
         system="system",
         messages=[*messages, delta],
         tools=tools,
@@ -42,7 +42,6 @@ def test_token_state_prefers_provider_usage_and_estimates_only_delta():
 
     assert used_provider is True
     assert current == 120 + context_budget.estimate_message_tokens(delta)
-    assert estimate.total_tokens > context_budget.estimate_message_tokens(delta)
 
 
 def test_tokens_until_compaction_uses_output_and_buffer_reserve():

@@ -64,7 +64,6 @@ class BudgetStatus:
     effective_input_limit: int | None
     tokens_until_compaction: int | None
     should_compact: bool
-    estimate: TokenEstimate
     used_provider_usage: bool
 
 
@@ -427,25 +426,17 @@ class TokenState:
         system: str = "",
         messages: list[Any] | tuple[Any, ...],
         tools: Any = None,
-    ) -> tuple[int, TokenEstimate, bool]:
-        estimate = estimate_request_tokens(
-            system=system,
-            messages=messages,
-            tools=tools,
-            chars_per_token=self.chars_per_token,
-        )
-        if self._anchor is None or self._anchor.message_count > len(messages):
-            return estimate.total_tokens, estimate, False
-        if not self._anchor.measured(messages):
-            return estimate.total_tokens, estimate, False
-
-        delta_messages = messages[self._anchor.message_count :]
-        delta_tokens = estimate_messages_tokens(delta_messages, chars_per_token=self.chars_per_token)
-        current_system = estimate_system_tokens(system, chars_per_token=self.chars_per_token)
-        current_tools = estimate_tools_tokens(tools, chars_per_token=self.chars_per_token)
-        overhead_delta = (current_system - self._anchor.system_tokens) + (current_tools - self._anchor.tool_tokens)
-        current = max(0, self._anchor.usage.total_tokens + delta_tokens + overhead_delta)
-        return current, estimate, True
+    ) -> tuple[int, bool]:
+        """The tokens the next request holds, and whether that is counted on
+        from the provider's own figure for the last one; the whole history is
+        estimated only when it is not."""
+        anchor = self._anchor
+        if anchor is None or anchor.message_count > len(messages) or not anchor.measured(messages):
+            return estimate_request_tokens(system=system, messages=messages, tools=tools,
+                                           chars_per_token=self.chars_per_token).total_tokens, False
+        added = estimate_request_tokens(system=system, messages=messages[anchor.message_count:], tools=tools,
+                                        chars_per_token=self.chars_per_token).total_tokens
+        return max(0, anchor.usage.total_tokens + added - anchor.system_tokens - anchor.tool_tokens), True
 
     def budget_status(
         self,
@@ -457,43 +448,19 @@ class TokenState:
         output_reserve_tokens: int = 0,
         buffer_tokens: int = 0,
     ) -> BudgetStatus:
-        current, estimate, used_provider = self.current_context_tokens(
-            system=system,
-            messages=messages,
-            tools=tools,
-        )
-        return budget_status_from_tokens(
+        current, used_provider = self.current_context_tokens(system=system, messages=messages, tools=tools)
+        window = int(context_window) if context_window and context_window > 0 else None
+        output = max(0, int(output_reserve_tokens or 0))
+        buffer = max(0, int(buffer_tokens or 0))
+        effective = None if window is None else max(0, window - output - buffer)
+        remaining = None if effective is None else effective - current
+        return BudgetStatus(
             current_context_tokens=current,
-            estimate=estimate,
-            context_window=context_window,
-            output_reserve_tokens=output_reserve_tokens,
-            buffer_tokens=buffer_tokens,
+            context_window=window,
+            output_reserve_tokens=output,
+            buffer_tokens=buffer,
+            effective_input_limit=effective,
+            tokens_until_compaction=remaining,
+            should_compact=remaining is not None and remaining < 0,
             used_provider_usage=used_provider,
         )
-
-
-def budget_status_from_tokens(
-    *,
-    current_context_tokens: int,
-    estimate: TokenEstimate,
-    context_window: int | None,
-    output_reserve_tokens: int = 0,
-    buffer_tokens: int = 0,
-    used_provider_usage: bool = False,
-) -> BudgetStatus:
-    window = int(context_window) if context_window and context_window > 0 else None
-    output = max(0, int(output_reserve_tokens or 0))
-    buffer = max(0, int(buffer_tokens or 0))
-    effective = None if window is None else max(0, window - output - buffer)
-    remaining = None if effective is None else effective - max(0, int(current_context_tokens))
-    return BudgetStatus(
-        current_context_tokens=max(0, int(current_context_tokens)),
-        context_window=window,
-        output_reserve_tokens=output,
-        buffer_tokens=buffer,
-        effective_input_limit=effective,
-        tokens_until_compaction=remaining,
-        should_compact=remaining is not None and remaining < 0,
-        estimate=estimate,
-        used_provider_usage=used_provider_usage,
-    )

@@ -142,11 +142,11 @@ def test_a_usage_anchor_holds_for_the_same_history_and_not_for_a_changed_one():
     usage = type("Usage", (), {"input_tokens": 1000, "output_tokens": 10})()
     state.record_provider_usage(usage, message_count=2, messages=history)
     grown = [*history, {"role": "user", "content": "more"}]
-    assert state.current_context_tokens(messages=grown)[2] is True
+    assert state.current_context_tokens(messages=grown)[1] is True
     copied = [dict(message) for message in grown]
-    assert state.current_context_tokens(messages=copied)[2] is True
+    assert state.current_context_tokens(messages=copied)[1] is True
     rewritten = [{"role": "user", "content": "something else"}, *grown[1:]]
-    assert state.current_context_tokens(messages=rewritten)[2] is False
+    assert state.current_context_tokens(messages=rewritten)[1] is False
 
 
 def test_an_edited_skill_file_is_indexed_again(tmp_path):

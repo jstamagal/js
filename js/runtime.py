@@ -410,7 +410,7 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         system=system,
         tools=reply.ai_tools,
     )
-    current_tokens, _estimate, used_provider = token_state.current_context_tokens(
+    current_tokens, used_provider = token_state.current_context_tokens(
         system=system,
         messages=messages,
         tools=reply.ai_tools,

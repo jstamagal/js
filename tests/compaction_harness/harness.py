@@ -828,7 +828,7 @@ async def incomplete_usage():
     tracker.record_provider_usage(
         SimpleNamespace(input_tokens=None, output_tokens=20), message_count=2, messages=messages
     )
-    count, _, used = tracker.current_context_tokens(messages=messages)
+    count, used = tracker.current_context_tokens(messages=messages)
     observed(
         "incomplete_usage",
         {"output_only_usage_not_prompt_anchor": count >= 5000 and not used},
