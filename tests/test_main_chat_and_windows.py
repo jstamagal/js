@@ -89,9 +89,9 @@ def test_a_finished_subagent_goes_on_with_its_own_session_also_in_a_reopened_win
         await live.enter("/window new agent subagents/worker")
         window = await says("look around", 1)
         assert await says("and then", 2) is window
-        await live.enter("/window close")
+        await live.enter("/window kill")
         assert live.windows.view(2) is None
-        await live.enter("/window reopen")
+        await live.enter("/window reopen 1")
         assert await says("once more", 3) is window
 
     state = run_on_screen(monkeypatch, cfg, script)

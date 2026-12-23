@@ -176,6 +176,8 @@ class EventHooks:
     def emit(self, event: str, **payload) -> EventEmission:
         """Announce ``event`` and run its handlers; one emitted while a
         handler runs reaches the observers alone."""
+        if event not in self._hooks:
+            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         for observer in tuple(self._observers):
             try:
                 observer(event, payload)
@@ -193,6 +195,8 @@ class EventHooks:
                 result = EventHandlerResult(hook=hook, error=f"{type(e).__name__}: {e}")
             finally:
                 _CURRENT_CALL.reset(token)
+            if not isinstance(result, EventHandlerResult):
+                result = EventHandlerResult(hook=hook, error=f"invalid event handler result: {type(result).__name__}")
             if event in REFUSABLE_EVENTS:
                 result = replace(result, refusal=result.refusal or call.refusal,
                                  arguments=call.arguments if result.arguments is None else result.arguments)
