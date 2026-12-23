@@ -312,9 +312,7 @@ class Room:
     def _drop(self, name: str, msg: Msg) -> None:
         inbox = self.root / name / "inbox"
         inbox.mkdir(parents=True, exist_ok=True)
-        tmp = inbox / f".{msg.seq:08d}.tmp"
-        tmp.write_text(msg.dumps(), encoding="utf-8")
-        os.replace(tmp, inbox / f"{msg.seq:08d}.json")
+        _replace_text(inbox / f"{msg.seq:08d}.json", msg.dumps())
 
     # subscriptions: a message of a subscribed kind reaches the subscriber whoever it was sent to
 
@@ -332,9 +330,7 @@ class Room:
             (kinds.add if on else kinds.discard)(kind)
             path = self.root / name / "subs"
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(".subs.tmp")
-            tmp.write_text("".join(k + "\n" for k in sorted(kinds)), encoding="utf-8")
-            os.replace(tmp, path)
+            _replace_text(path, "".join(k + "\n" for k in sorted(kinds)))
         return kinds
 
     # claims: one holder per key, for a while
@@ -392,9 +388,7 @@ class Room:
                 if isinstance(v, dict) and (v.get("expires") is None or float(v["expires"]) > now)}
 
     def _write_claims(self, claims: dict[str, dict]) -> None:
-        tmp = self.root / ".claims.tmp"
-        tmp.write_text(json.dumps(claims, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.root / "claims.json")
+        _replace_text(self.root / "claims.json", json.dumps(claims, ensure_ascii=False))
 
     # the work board: cells posted, taken, finished
 
@@ -472,9 +466,7 @@ class Room:
         return [Cell.from_dict(d) for d in raw if isinstance(d, dict)]
 
     def _write_cells(self, cells: list[Cell]) -> None:
-        tmp = self.root / ".cells.tmp"
-        tmp.write_text(json.dumps([c.as_dict() for c in cells], ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.root / "cells.json")
+        _replace_text(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False))
 
 
 class Inbox:
