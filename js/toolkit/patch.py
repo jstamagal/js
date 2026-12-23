@@ -4,14 +4,18 @@ over quotes, dashes and whitespace, behind the read-before-edit guard."""
 from __future__ import annotations
 
 import difflib
+import re
+import unicodedata
 from pathlib import Path
 
 from .core import ToolContext, view as _view
 from .file_bytes import (
-    detect_line_ending,
+    edited_endings,
     hash_bytes,
-    normalize_line_endings,
+    lf,
+    line_endings,
     read_regular_bytes,
+    with_endings,
 )
 from .fs import changed_since_read, unified_diff
 from .path_hints import no_such_file
@@ -56,26 +60,8 @@ def _nearest_hint(text: str, old: str) -> str:
 
 
 def _line_span(text: str, start: int, end: int) -> tuple[int, int]:
-    start_line = normalize_line_endings(text[:start], "\n").count("\n") + 1
-    end_line = normalize_line_endings(text[:end], "\n").count("\n") + 1
-    if end > start and text[end - 1] in "\r\n":
-        end_line -= 1
-    total_lines = max(1, len(text.splitlines()))
-    return start_line, min(end_line, total_lines)
-
-
-def _count_overlapping(text: str, needle: str) -> int:
-    """Occurrences of *needle* in *text*, counting overlapping ones.
-
-    ``str.count`` advances past each match, so ``"ababa".count("aba")`` is 1 even
-    though ``aba`` starts at both offset 0 and offset 2. Uniqueness must be
-    judged on the real set of possible matches."""
-    count = 0
-    start = text.find(needle)
-    while start != -1:
-        count += 1
-        start = text.find(needle, start + 1)
-    return count
+    start_line = text.count("\n", 0, start) + 1
+    return start_line, start_line + text.count("\n", start, end - 1)
 
 
 def _transform_read_ranges(
@@ -83,6 +69,7 @@ def _transform_read_ranges(
     start: int,
     end: int,
     line_delta: int,
+    last: int,
 ) -> list[tuple[int, int]]:
     transformed: list[tuple[int, int]] = []
     for seen_start, seen_end in ranges:
@@ -90,8 +77,7 @@ def _transform_read_ranges(
             transformed.append((seen_start, min(seen_end, start - 1)))
         if seen_end > end:
             transformed.append((max(seen_start, end + 1) + line_delta, seen_end + line_delta))
-    # An edit that deletes its lines leaves none of its own to count as seen.
-    transformed.append((start, end + line_delta))
+    transformed.append((start, last))
     return merge_line_ranges([span for span in transformed if span[0] <= span[1]])
 
 
@@ -107,29 +93,44 @@ _FUZZY_CHARS = str.maketrans({
 })
 
 
-def _line_parts(line: str) -> tuple[str, str, str]:
-    """A line split into its text, its trailing whitespace and its line ending."""
-    content = line.rstrip("\r\n")
-    body = content.rstrip()
-    return body, content[len(body):], line[len(content):]
+def _characters(body: str) -> list[tuple[int, int]]:
+    """The span of each character of ``body`` with the marks that combine with
+    it, the parts NFKC normalises on their own."""
+    starts = [index for index, char in enumerate(body)
+              if not index or not (unicodedata.combining(char) or "\u1160" <= char <= "\u11ff")]
+    return list(zip(starts, [*starts[1:], len(body)], strict=True))
 
 
-def _fuzzy_view(text: str) -> tuple[str, list[int]]:
-    """*text* with each line's trailing whitespace dropped and _FUZZY_CHARS
-    replaced, and for each character of that view the index in *text* of the
-    character it stands for."""
+def _fuzzy_view(text: str, nfkc: bool) -> tuple[str, list[int], list[int]]:
+    """LF *text* with each line's trailing whitespace dropped and _FUZZY_CHARS
+    replaced, after NFKC normalisation with *nfkc*; and for each character of
+    that view, where the character it stands for starts and ends in *text*."""
     view: list[str] = []
-    origin: list[int] = []
+    starts: list[int] = []
+    ends: list[int] = []
     offset = 0
-    for line in text.splitlines(keepends=True):
-        body, trailing, ending = _line_parts(line)
-        view.append(body.translate(_FUZZY_CHARS))
-        origin.extend(range(offset, offset + len(body)))
-        offset += len(body) + len(trailing)
-        view.append(ending)
-        origin.extend(range(offset, offset + len(ending)))
-        offset += len(ending)
-    return "".join(view), origin
+    for line in text.split("\n"):
+        body = line.rstrip()
+        if nfkc and not unicodedata.is_normalized("NFKC", body):
+            for start, end in _characters(body):
+                piece = unicodedata.normalize("NFKC", body[start:end])
+                view.append(piece.translate(_FUZZY_CHARS))
+                starts.extend([offset + start] * len(piece))
+                ends.extend([offset + end] * len(piece))
+        else:
+            view.append(body.translate(_FUZZY_CHARS))
+            starts.extend(range(offset, offset + len(body)))
+            ends.extend(range(offset + 1, offset + len(body) + 1))
+        offset += len(line) + 1
+        view.append("\n")
+        starts.append(offset - 1)
+        ends.append(offset)
+    return "".join(view)[:-1], starts, ends
+
+
+def _folded(line: str) -> list[str]:
+    """Each character of ``line`` as the fuzzy match reads it on its own."""
+    return [unicodedata.normalize("NFKC", char).translate(_FUZZY_CHARS) for char in line]
 
 
 def _keep_untouched_chars(original: str, old: str, new: str) -> str:
@@ -138,11 +139,12 @@ def _keep_untouched_chars(original: str, old: str, new: str) -> str:
     writes in a non-ASCII form stays in its ASCII form where the edit inserts
     that same ASCII character right beside it, so lengthening an en dash to
     ``--`` gives ``--``."""
-    orig_body, orig_trailing, orig_ending = _line_parts(original)
-    old_body, old_trailing, old_ending = _line_parts(old)
-    new_body, new_trailing, new_ending = _line_parts(new)
-    if len(orig_body) != len(old_body):
-        return new
+    ending = "\n" if new.endswith("\n") else ""
+    original, old, new = original.removesuffix("\n"), old.removesuffix("\n"), new.removesuffix("\n")
+    orig_body, old_body, new_body = original.rstrip(), old.rstrip(), new.rstrip()
+    if _folded(orig_body) != _folded(old_body):
+        # One character of the file stands for several of *old*, or the reverse.
+        return new + ending
     opcodes = difflib.SequenceMatcher(None, old_body, new_body, autojunk=False).get_opcodes()
     body: list[str] = []
     for index, (tag, i1, i2, j1, j2) in enumerate(opcodes):
@@ -161,24 +163,21 @@ def _keep_untouched_chars(original: str, old: str, new: str) -> str:
             kept[position - i1] = old_body[position]
             position -= 1
         body.append("".join(kept))
-    trailing = orig_trailing if old_trailing == new_trailing else new_trailing
-    ending = orig_ending if old_ending == new_ending else new_ending
-    return "".join(body) + trailing + ending
+    old_trailing, new_trailing = old[len(old_body):], new[len(new_body):]
+    return "".join(body) + (original[len(orig_body):] if old_trailing == new_trailing else new_trailing) + ending
 
 
 def _keep_untouched(original: str, old: str, new: str) -> str:
     """The replacement for *original*, the file text that *old* matched after
     fuzzy normalisation: *new*, with every line and character the edit left as
-    it was in *old* taken from *original*, byte for byte."""
-    orig_lines = original.splitlines(keepends=True)
-    old_lines = old.splitlines(keepends=True)
-    new_lines = new.splitlines(keepends=True)
-    if len(orig_lines) == len(old_lines) - 1:
+    it was in *old* taken from *original*."""
+    orig_lines, old_lines, new_lines = (
+        [line for line in re.split(r"(?<=\n)", text) if line] for text in (original, old, new)
+    )
+    if len(orig_lines) < len(old_lines):
         # The whitespace-only last line of *old* matched no whitespace in the
         # file, so the match ends at the line ending before it.
         orig_lines.append("")
-    if len(orig_lines) != len(old_lines):
-        return new
     out: list[str] = []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
         None, old_lines, new_lines, autojunk=False
@@ -186,12 +185,7 @@ def _keep_untouched(original: str, old: str, new: str) -> str:
         if tag == "equal":
             out.extend(orig_lines[i1:i2])
         elif tag == "replace" and i2 - i1 == j2 - j1:
-            out.extend(
-                _keep_untouched_chars(orig, before, after)
-                for orig, before, after in zip(
-                    orig_lines[i1:i2], old_lines[i1:i2], new_lines[j1:j2], strict=True
-                )
-            )
+            out.extend(map(_keep_untouched_chars, orig_lines[i1:i2], old_lines[i1:i2], new_lines[j1:j2]))
         else:
             out.extend(new_lines[j1:j2])
     return "".join(out)
@@ -202,17 +196,15 @@ def _widen_over_whitespace(
 ) -> list[tuple[int, int]]:
     """Fuzzy match spans in *text* grown over the whitespace _fuzzy_view drops
     from *old*: the end over up to as many whitespace characters as *old*'s
-    last line ends with, when that line has no line ending, and the start back
-    over up to as many as *old*'s first line holds, when that line is only
-    whitespace. A span never grows into its neighbour."""
-    lines = old.splitlines(keepends=True)
-    first_body, first_trailing, first_ending = _line_parts(lines[0])
-    _, last_trailing, last_ending = _line_parts(lines[-1])
-    back = len(first_trailing) if first_ending and not first_body else 0
-    forward = 0 if last_ending else len(last_trailing)
+    last line ends with, and the start back over up to as many as *old*'s
+    first line holds, when that line is only whitespace. A span never grows
+    into its neighbour."""
+    lines = old.split("\n")
+    back = len(lines[0]) if len(lines) > 1 and not lines[0].strip() else 0
+    forward = len(lines[-1]) - len(lines[-1].rstrip())
 
     def blank(char: str) -> bool:
-        return char.isspace() and char not in "\r\n"
+        return char.isspace() and char != "\n"
 
     widened: list[tuple[int, int]] = []
     for index, (start, end) in enumerate(positions):
@@ -230,96 +222,125 @@ def _widen_over_whitespace(
     return widened
 
 
-def _apply_edit(
+def _occurrences(text: str, needle: str) -> tuple[int, list[int]]:
+    """How often *needle* is in *text*, counting overlapping occurrences, and
+    where the ones that do not overlap start.
+
+    ``str.count`` advances past each match, so ``"ababa".count("aba")`` is 1 even
+    though ``aba`` starts at both offset 0 and offset 2. Uniqueness must be
+    judged on the real set of possible matches."""
+    count = 0
+    starts: list[int] = []
+    start = text.find(needle)
+    while start != -1:
+        count += 1
+        if not starts or start >= starts[-1] + len(needle):
+            starts.append(start)
+        start = text.find(needle, start + 1)
+    return count, starts
+
+
+Change = tuple[int, int, str]
+
+
+def find_changes(text: str, old: str, new: str, *, fuzzy: bool, nfkc: bool = False) -> tuple[int, list[Change], bool]:
+    """Where LF *text* holds *old*: how many times, the span and the
+    replacement of each place that does not overlap the last, and whether the
+    match was fuzzy.
+
+    With *fuzzy*, an *old* that is not in the text exactly is matched in
+    _fuzzy_view of both, each match grows over the whitespace that view dropped
+    from *old* (_widen_over_whitespace), and the replacement keeps the file's
+    own characters wherever the edit left *old* as it was (_keep_untouched)."""
+    count, found = _occurrences(text, old)
+    if count or not fuzzy:
+        return count, [(start, start + len(old), new) for start in found], False
+    needle = _fuzzy_view(old, nfkc)[0]
+    if not needle:
+        return 0, [], True
+    view, starts, ends = _fuzzy_view(text, nfkc)
+    count, found = _occurrences(view, needle)
+    spans: list[tuple[int, int]] = []
+    rest: list[tuple[str, str]] = []
+    for start in found:
+        first, last = start, start + len(needle)
+        # A match that covers part of what one character of the file stands
+        # for takes that whole character.
+        while first and starts[first - 1] == starts[first]:
+            first -= 1
+        while last < len(view) and ends[last] == ends[last - 1]:
+            last += 1
+        spans.append((starts[first], ends[last - 1]))
+        rest.append((view[first:start], view[start + len(needle):last]))
+    spans = _widen_over_whitespace(text, old, spans)
+    return count, [
+        (start, end, _keep_untouched(text[start:end], before + old + after, before + new + after))
+        for (start, end), (before, after) in zip(spans, rest, strict=True)
+    ], True
+
+
+def apply_changes(text: str, endings: list[str], changes: list[Change]) -> tuple[str, list[str]]:
+    """LF *text* and its line endings with *changes*, in order, made to both."""
+    parts: list[str] = []
+    position = 0
+    for start, end, replacement in changes:
+        parts += text[position:start], replacement
+        position = end
+    if endings:
+        for start, end, replacement in reversed(changes):
+            first = text.count("\n", 0, start)
+            last = first + text.count("\n", start, end)
+            endings = [*endings[:first], *edited_endings(endings, first, text[start:end], replacement), *endings[last:]]
+    return "".join([*parts, text[position:]]), endings
+
+
+def _checked_changes(
     text: str,
     old: str,
-    new: str,
-    replace_all: bool,
+    edit: tuple[str, str, bool],
     label: str,
     *,
     target: Path,
     context: ToolContext,
     seen_ranges: list[tuple[int, int]],
-    content_hash: str | None = None,
-    stale: str | None = None,
-) -> tuple[str, int, list[tuple[int, int]], bool] | str:
-    """Apply one replacement to ``text`` in memory. Returns the updated text,
-    its match count, the read coverage moved to it, and whether the match was
-    fuzzy; or an ERROR string. Line endings are normalised per edit against the
-    text as it stands *now*, so a later edit sees an earlier one's result.
+    content_hash: str,
+    stale: str | None,
+) -> tuple[list[Change], bool] | str:
+    """The changes one edit makes to LF ``text``, and whether its match was
+    fuzzy; or an ERROR string.
 
     ``stale`` is the changed-since-read diff for the file, or None. It is the
     error for an edit that misses, and for one that is not self-evident; an
     exact match of EDIT_READ_BYPASS_CHARACTERS or more is applied without it and
-    without the read ledger.
-
-    When ``old`` is not in the text exactly, it is matched in _fuzzy_view of
-    both, each match grows over the whitespace that view dropped from ``old``
-    (_widen_over_whitespace), and the replacement keeps the file's own bytes
-    wherever the edit left ``old`` as it was (_keep_untouched)."""
-    line_ending = detect_line_ending(text)
-    if any(char in text or char in new for char in "\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
+    without the read ledger."""
+    old_lf, new_lf, replace_all = edit
+    if any(char in text or char in new_lf for char in "\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
         return f"ERROR: {label}unsupported line separator; patch requires LF, CRLF, or CR lines"
-    old_norm = normalize_line_endings(old, line_ending)
-    new_norm = normalize_line_endings(new, line_ending)
-    if not old_norm:
+    if not old_lf:
         return f"ERROR: {label}old_string cannot be empty"
-    # patch leaves out an edit whose old_string equals its new_string before
-    # it gets here, so every edit applied changes the text.
-    haystack, needle, origin = text, old_norm, None
-    occurrences = _count_overlapping(text, old_norm)
-    if occurrences == 0 and context.edit_fuzzy:
-        haystack, origin = _fuzzy_view(text)
-        needle = _fuzzy_view(old_norm)[0]
-        occurrences = _count_overlapping(haystack, needle) if needle else 0
-    if occurrences == 0:
-        return stale or f'ERROR: {label}Could not find match for search text: {old!r}.{_nearest_hint(text, old_norm)}'
-    if occurrences > 1 and not replace_all:
+    count, changes, fuzzy = find_changes(text, old_lf, new_lf, fuzzy=context.edit_fuzzy)
+    if not count:
+        return stale or f'ERROR: {label}Could not find match for search text: {old!r}.{_nearest_hint(text, old_lf)}'
+    if count > 1 and not replace_all:
         return f'ERROR: {label}Multiple matches found for search text: {old!r}. Either provide a more specific search pattern or use replace_all.'
-    positions: list[tuple[int, int]] = []
-    cursor = 0
-    while True:
-        start = haystack.find(needle, cursor)
-        if start < 0:
-            break
-        end = start + len(needle)
-        positions.append((start, end) if origin is None else (origin[start], origin[end - 1] + 1))
-        cursor = end
-        if not replace_all:
-            break
-    fuzzy = origin is not None
-    if fuzzy:
-        positions = _widen_over_whitespace(text, old_norm, positions)
-    replacements = [
-        _keep_untouched(text[start:end], old_norm, new_norm) if fuzzy else new_norm
-        for start, end in positions
-    ]
-    if fuzzy and all(text[start:end] == replacement
-                     for (start, end), replacement in zip(positions, replacements, strict=True)):
+    if fuzzy and all(text[start:end] == replacement for start, end, replacement in changes):
         return (
             f'ERROR: {label}old_string matched only after normalising quotes, dashes and whitespace, and new_string differs from it only there, so this edit would not change the file'
         )
     # An exact match of EDIT_READ_BYPASS_CHARACTERS or more is its own proof:
     # the model reproduced those bytes and they are in the file now, so it needs
     # no prior read. A shorter or fuzzy match needs the lines shown by a read.
-    if fuzzy or len(old_norm) < context.edit_read_bypass_characters:
+    if fuzzy or len(old_lf) < context.edit_read_bypass_characters:
         if stale:
             return stale
         guard = require_read(context, target, "edit it", content_hash=content_hash)
         if guard:
             return guard
-        line_ranges = [_line_span(text, start, end) for start, end in positions]
+        line_ranges = [_line_span(text, start, end) for start, end, _ in changes]
         guard = require_read(context, target, "edit it", line_ranges=line_ranges, seen_ranges=seen_ranges)
         if guard:
             return f"ERROR: {label}{guard.removeprefix('ERROR: ')}"
-    updated = text
-    transformed = seen_ranges
-    line_delta = new_norm.count(line_ending) - old_norm.count(line_ending)
-    for (start, end), replacement in reversed(list(zip(positions, replacements, strict=True))):
-        start_line, end_line = _line_span(updated, start, end)
-        updated = updated[:start] + replacement + updated[end:]
-        transformed = _transform_read_ranges(transformed, start_line, end_line, line_delta)
-    return updated, len(positions), transformed, fuzzy
+    return changes, fuzzy
 
 
 def patch(
@@ -406,7 +427,8 @@ def patch(
         context, target, "edit it", source_bytes, source_hash, edits_lines=True
     )
 
-    updated = source
+    endings = line_endings(source)
+    updated = lf(source)
     coverage = context.reads.coverage(target)
     seen_ranges = coverage.ranges
     was_whole = coverage.whole
@@ -417,15 +439,14 @@ def patch(
     fuzzy_edits = 0
     unchanged: list[int] = []
     for index, (old_text, new_text, edit_replace_all) in enumerate(pending, start=1):
-        line_ending = detect_line_ending(updated)
-        if normalize_line_endings(old_text, line_ending) == normalize_line_endings(new_text, line_ending):
+        old_lf, new_lf = lf(old_text), lf(new_text)
+        if old_lf == new_lf:
             unchanged.append(index)
             continue
-        applied = _apply_edit(
+        checked = _checked_changes(
             updated,
             old_text,
-            new_text,
-            edit_replace_all,
+            (old_lf, new_lf, edit_replace_all),
             f"edit {index}: " if batch else "",
             target=target,
             context=context,
@@ -433,21 +454,31 @@ def patch(
             content_hash=source_hash,
             stale=stale,
         )
-        if isinstance(applied, str):
-            return applied
-        updated, count, seen_ranges, fuzzy = applied
-        replacements += count if edit_replace_all else 1
+        if isinstance(checked, str):
+            return checked
+        changes, fuzzy = checked
+        for start, end, replacement in reversed(changes):
+            first, last = _line_span(updated, start, end)
+            line_delta = replacement.count("\n") - updated.count("\n", start, end)
+            # An edit that deletes whole lines leaves none of its own to count
+            # as seen; any other leaves at least the line it is in.
+            deletes = not replacement and updated[end - 1] == "\n" and updated[start - 1:start] in ("", "\n")
+            left = last + line_delta if deletes else max(first, last + line_delta)
+            seen_ranges = _transform_read_ranges(seen_ranges, first, last, line_delta, left)
+        updated, endings = apply_changes(updated, endings, changes)
+        replacements += len(changes)
         fuzzy_edits += fuzzy
 
     if len(unchanged) == len(pending):
         return f"{target} unchanged: every edit's old_string equals its new_string, so nothing was written (hash {source_hash})."
 
+    updated = with_endings(updated, endings)
     try:
         data = updated.encode("utf-8")
-    except UnicodeEncodeError as exc:
+        context.changed(target)
+        target.write_bytes(data)
+    except (OSError, UnicodeEncodeError) as exc:
         return f"ERROR: {exc}"
-    context.changed(target)
-    target.write_bytes(data)
     content_hash = hash_bytes(data)
     context.reads.replace(
         target,

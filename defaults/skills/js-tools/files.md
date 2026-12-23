@@ -97,7 +97,7 @@ Do not read again; the earlier result is current. Any write or patch of the file
 ## write
 
 Parameters: `file_path` (required), `content`, `overwrite`, `expected_hash`, `from_held` and `append`.
-- It creates missing parent directories and keeps the existing file's line-ending style.
+- It creates missing parent directories. An existing file keeps its line endings, line by line when they are mixed; an added line takes the ending of the line before it.
 - Results: `wrote N bytes to X (hash H)` or `appended N bytes to X (hash H)`.
 - After a write the whole file counts as read, so a `patch` can follow at once.
 
@@ -126,7 +126,7 @@ Parameters: `file_path`, `old_string`, `new_string` and `replace_all`, or `edits
 
 **Matching**
 - `old_string` must be unique unless `replace_all` is set. Overlapping occurrences count separately.
-- Line endings are normalized to the file's.
+- It matches on LF text, so mixed line endings never cause a miss. Every line then gets its own ending back.
 - With `EDIT_FUZZY` on and no exact hit, the match is retried ignoring trailing whitespace and with smart quotes, Unicode dashes and odd spaces read as ASCII. The file's own characters are kept wherever the edit did not change them, and the result says `old_string matched after normalising quotes, dashes and whitespace`.
 - `edits` apply in order, in memory. If any edit fails, nothing is written and the error is prefixed `edit N:`.
 - An edit whose old equals new is skipped. If every edit is like that, the result is a non-error `X unchanged: … nothing was written (hash H).`
@@ -187,4 +187,4 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 
 `pi_read(path, offset, limit)`, `pi_write(path, content)` and `pi_edit(path, edits[{oldText,newText}])` are ports of Pi's tools (`js/toolkit/pi_files.py`).
 - They have no read gate, no hash, no diff on change and no held content.
-- `pi_edit` matches every edit against the *original* file. Each edit must be unique and must not overlap another.
+- `pi_edit` matches every edit against the *original* file. Each edit must be unique and must not overlap another. The matching is `patch`'s (`patch.find_changes`): an exact match wins, and a loose one keeps the file's own characters where the edit left them alone. It also reads characters by their NFKC form (`ﬁ` as `fi`, `…` as `...`).

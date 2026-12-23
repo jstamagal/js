@@ -231,20 +231,6 @@ def format_numbered_lines(lines: list[str], start_line: int) -> str:
     return "\n".join([f"{number}|{line}" for number, line in enumerate(lines, start=start_line)])
 
 
-def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
-    """The bytes a write puts on disk. An existing file keeps its own line
-    endings; a new file gets exactly the content the model sent, so a .bat
-    or a fixture that needs CR or CRLF bytes is not quietly turned into LF."""
-    if not path.exists():
-        return content.encode("utf-8")
-    try:
-        existing = path.read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        return content.encode("utf-8")
-    line_ending = file_bytes.detect_line_ending(existing)
-    return file_bytes.normalize_line_endings(content, line_ending).encode("utf-8")
-
-
 def _utf8_char_start(buf: bytes, index: int) -> int:
     """Move *index* back to the first byte of the UTF-8 character it lands in."""
     back = 0
@@ -567,7 +553,7 @@ def fs_read(
     content_hash = file_bytes.hash_bytes(data)
 
     # File lines end at LF, CRLF or CR; Unicode separators remain content.
-    all_lines = file_bytes.normalize_line_endings(text, "\n").split("\n")
+    all_lines = file_bytes.lf(text).split("\n")
     if not all_lines[-1]:
         all_lines.pop()
     total = len(all_lines)
@@ -710,11 +696,25 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
             ) or require_read(context, target, "overwrite it", content_hash=current_hash)
             if guard:
                 return guard
-    try:
-        data = _encode_preserving_existing_newlines(target, content)
-    except (OSError, UnicodeEncodeError) as exc:
-        return f"ERROR: {exc}"
     appending = append and replacing
+    if replacing:
+        # The file keeps its own line endings. A new one gets exactly the
+        # content the model sent, so a .bat or a fixture that needs CR or CRLF
+        # bytes is not quietly turned into LF.
+        try:
+            before = current.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            endings = file_bytes.line_endings(before)
+            before, content = file_bytes.lf(before), file_bytes.lf(content)
+            if endings:
+                edited = ((len(endings), "") if append else (0, before))
+                content = file_bytes.with_endings(content, file_bytes.edited_endings(endings, *edited, content))
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        return f"ERROR: {exc}"
     written = current + data if appending else data
     try:
         context.changed(target)
