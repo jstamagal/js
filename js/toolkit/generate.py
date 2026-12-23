@@ -7,9 +7,9 @@ and run as the command runs it, prompt writers (the agents under
 from __future__ import annotations
 
 import json
-import threading
 from typing import Any
 
+from .. import messages as msgs
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -76,11 +76,9 @@ PARAMETERS: dict[str, tuple[str, str, str]] = {
 }
 
 
-# The network of each generate call running now (`generate_files.Network`),
-# keyed by id() of the ToolContext that made it; a cancelled turn aborts them
-# (see interrupt_inflight).
-_RUNNING: dict[int, list[Any]] = {}
-_RUNNING_LOCK = threading.Lock()
+# The network of each generate call running now (`generate_http.Network`) and
+# the ToolContext that made it; a cancelled turn aborts them (interrupt_inflight).
+_RUNNING: dict[Any, ToolContext] = {}
 
 
 def interrupt_inflight(context: Any) -> int:
@@ -91,8 +89,7 @@ def interrupt_inflight(context: Any) -> int:
     connections down makes its request fail now, so the turn ends at once
     instead of when the provider answers. Returns how many calls were aborted.
     """
-    with _RUNNING_LOCK:
-        networks = list(_RUNNING.get(id(context), ()))
+    networks = [network for network, caller in list(_RUNNING.items()) if caller is context]
     for network in networks:
         network.abort()
     return len(networks)
@@ -108,8 +105,6 @@ def argv(args: dict[str, Any], context: ToolContext) -> list[str]:
     """The `js generate` command line a call's ``args`` are: `--OPERATION`,
     then each option given, each value attached (`--prompt=TEXT`) so none
     reads as an option."""
-    from .. import generate_writer
-
     line = [f"--{args['operation']}"] if args.get("operation") else []
     for name, (flag, _type, how) in PARAMETERS.items():
         value = args.get(name)
@@ -134,6 +129,8 @@ def argv(args: dict[str, Any], context: ToolContext) -> list[str]:
         elif how == "json":
             line += [f"{flag}={key}={json.dumps(item)}" for key, item in value.items()]
         elif how == "writer":
+            from .. import generate_writer
+
             line.append(f"{flag}={generate_writer.media_writer(value)}")
         else:
             line.append(f"{flag}={value}")
@@ -162,38 +159,31 @@ def _report(done: Any) -> str:
 
 def generate(context: ToolContext | None = None, **args: Any) -> str:
     assert context is not None
-    from .. import config, generate_cli, generate_files
+    from .. import config, generate_cli, generate_http
 
-    a = None
-    key = id(context)
     try:
         p, allowed = generate_cli.parser()
         p.on_error = _refuse
         a = generate_cli.read_args(argv(args, context), (p, allowed))
+    except Exception as exc:  # noqa: BLE001 - a command line js generate refuses is the call's error
+        return f"ERROR: {exc}"
+    _RUNNING[a.network] = context
+    try:
         # Each output is checked as it is named (`a.writable`), not the
         # directory: under -C a directory holding a read-only `.js/` may not
         # be changed as a whole, and a file beside it may be written.
         a.base, a.say = context.resolve_path("."), lambda _line: None
         a.writable = lambda path: context.resolve_path(path, write=True)
         values = getattr(context.config, "settings", None) or config.run_settings(context.cwd)
-        with _RUNNING_LOCK:
-            _RUNNING.setdefault(key, []).append(a.network)
         return _report(generate_cli.run(a, values))
     except Exception as exc:  # noqa: BLE001 - any failure of the run is the call's error, as js generate reports it
-        if a is None:
-            return f"ERROR: {exc}"
         error = "cancelled" if a.network.aborted.is_set() else exc
         # A Charged error names the charge itself.
-        cost = "" if isinstance(exc, generate_files.Charged) else generate_cli.cost_line(a.cost_ticks)
+        cost = "" if isinstance(exc, generate_http.Charged) else generate_cli.cost_line(a.cost_ticks)
         known = [f"job {a.job} (resume={a.job} fetches it)"] if a.job and not a.submit_only else []
         return "\n".join([f"ERROR: {error}", *known, *([cost] if cost else [])])
     finally:
-        with _RUNNING_LOCK:
-            running = _RUNNING.get(key, [])
-            if a is not None and a.network in running:
-                running.remove(a.network)
-            if not running:
-                _RUNNING.pop(key, None)
+        del _RUNNING[a.network]
 
 
 def _schema(name: str, kind: str) -> dict[str, Any]:
@@ -204,9 +194,7 @@ def _schema(name: str, kind: str) -> dict[str, Any]:
 
 
 def tools() -> tuple[Tool, ...]:
-    from .. import generate_cli
-
-    params = {"operation": {"type": "string", "enum": list(generate_cli.KINDS),
+    params = {"operation": {"type": "string", "enum": list(msgs.GENERATE_OPERATIONS),
                             "description": load_parameter_description("generate", "operation")}}
     params.update({name: _schema(name, kind) for name, (_flag, kind, _how) in PARAMETERS.items()})
     return (Tool("generate", load_description("generate"), generate, params,
