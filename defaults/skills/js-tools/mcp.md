@@ -47,7 +47,7 @@ set MCP_TIMEOUT 20
 - On close: stdin is closed, then SIGTERM, then SIGKILL.
 
 **streamable HTTP**
-- Uses the standard library.
+- Uses `httpx2`, the HTTP client the `ai` SDK brings, with a new connection for each request.
 - POSTs accept JSON or SSE, and carry the `Mcp-Session-Id` and `MCP-Protocol-Version` headers. A background GET stream resumes with `Last-Event-ID`.
 - Redirects are followed only to the same origin. Responses are capped at 8 MiB. A DELETE ends the session on close.
 

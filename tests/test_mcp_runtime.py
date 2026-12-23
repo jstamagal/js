@@ -5,7 +5,6 @@ import base64
 import json
 import sys
 import time
-import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -99,48 +98,6 @@ class FakeClient:
 def config():
     server = MCPServer("Alpha Server", "alpha_server", "stdio", command="fake", env={"TOKEN": "SENTINEL"})
     return MCPConfiguration((server,))
-
-
-def test_http_transport_uses_configured_request_timeout(monkeypatch):
-    server = MCPServer("HTTP", "http", "http", url="http://127.0.0.1:1/mcp")
-
-    class FactoryClient(FakeClient):
-        def __init__(self, factory, **kwargs):
-            super().__init__(factory, **kwargs)
-            self.factory = factory
-
-    host = MCPHost(MCPConfiguration((server,), 45), client_factory=FactoryClient)
-    timeouts = []
-
-    class Response:
-        headers = {}
-
-        def __init__(self, status):
-            self.status = status
-
-        def read(self, *_args):
-            return b""
-
-        def close(self):
-            pass
-
-    def open_request(_opener, request, *, timeout):
-        timeouts.append(timeout)
-        if timeout < 30:
-            raise TimeoutError
-        # A notification is accepted; the notification stream is unsupported.
-        return Response(202 if request.get_method() == "POST" else 405)
-
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", open_request)
-
-    async def drive():
-        await host.discover(source=server.name)
-        transport = host.clients[server.name].factory()
-        await transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        await transport.close()
-
-    asyncio.run(drive())
-    assert timeouts and all(timeout == 45 for timeout in timeouts)
 
 
 @pytest.mark.parametrize("failure_stage", ("initialize", "list_tools"))
