@@ -117,13 +117,13 @@ to the same room, measured on the compacted history.
   cached request): resend the conversation's last request plus the new messages and
   one instruction message (`compaction-replay.md` / `compaction-replay-update.md`),
   same model, tools, effort and cache key, so the prefix is read from cache. A
-  reply missing any of the six headings falls through to the plain-text path.
+  reply that is cut short, empty or a tool call falls through to the plain-text path.
 - **Plain-text fallback**: the prefix serialized as `[User]`, `[Assistant]`,
   `[Assistant tool calls]`, `[Tool result name]` … paragraphs, long parts clipped
   to `COMPACTION_SUMMARY_RESULT_CHARS_MAX` (2000; 0 = whole), sent with no tools
   (`compaction-summary.md` + `compaction-start.md`/`compaction-update.md` +
   `compaction-clipping.md`).
-- Required headings: Goal; Decisions and rationale; Files and code; Commands and
+- Headings asked for: Goal; What the user asked for and said; Decisions and rationale; Files and code; Commands and
   outcomes; Errors and fixes; Pending and next step.
 - An overflowing summary request is split in halves recursively (depth ≤ 3).
 - Output cap: `min(COMPACTION_SUMMARY_TOKENS_MAX, COMPACTION_SUMMARY_REQUEST_TOKENS_MAX, model max output)`

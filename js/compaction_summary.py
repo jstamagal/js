@@ -13,11 +13,9 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
-from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import ai
-from markdown_it import MarkdownIt
 
 from . import (
     compaction_attempt,
@@ -48,17 +46,14 @@ def _pre_hook_command(cfg: Config) -> str:
     return raw.strip()
 
 
-_CHECKPOINT_MARKDOWN = MarkdownIt("commonmark")
-_COMPACTION_HEADINGS = (
-    'Goal',
-    'What the user asked for and said',
-    'Decisions and rationale',
-    'Files and code',
-    'Commands and outcomes',
-    'Errors and fixes',
-    'Pending and next step',
-)
-_HEADING_LINES = "\n".join(f'## {heading}' for heading in _COMPACTION_HEADINGS)
+_HEADING_LINES = """\
+## Goal
+## What the user asked for and said
+## Decisions and rationale
+## Files and code
+## Commands and outcomes
+## Errors and fixes
+## Pending and next step"""
 
 
 # Bound recursive partitions when the summary request itself overflows.
@@ -212,20 +207,9 @@ def _replay_prompt(history: Sequence[dict], extra: str) -> str:
     return snippets.render('compaction-replay', TASK=task, HEADINGS=_HEADING_LINES, EXTRA=extra)
 
 
-def _summary_text(result: model_client.ModelStreamResult, *, allow_incomplete_fallback: bool = False) -> str | None:
-    """The summary in ``result``, or None when the reply is empty or calls a
-    tool. A cut-short reply raises ValueError unless the caller can fall back."""
-    incomplete = (result.incomplete_reason
-                  or provider_errors.incomplete_reason_from_metadata(result.provider_metadata))
-    finish = result.finish_reason
-    if incomplete or finish.startswith("incomplete") or provider_errors.is_max_output_incomplete(finish):
-        if allow_incomplete_fallback:
-            return None
-        raise ValueError(msgs.SUMMARY_RESPONSE_INCOMPLETE.words(value=incomplete or finish))
-    text = result.text.strip()
-    if not text or result.tool_calls:
-        return None
-    return text
+def _summary_text(result: model_client.ModelStreamResult) -> str | None:
+    """The summary in ``result``, or None when the reply is empty or calls a tool."""
+    return None if result.tool_calls else result.text.strip() or None
 
 
 def _record_response(result: model_client.ModelStreamResult, *, model: str, provider_id: str | None, cfg: Config) -> None:
@@ -247,30 +231,11 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
     return min(cap, known) if known else cap
 
 
-def _is_checkpoint(text: str) -> bool:
-    """Find the checkpoint headings in Markdown and require a section body."""
-    headings = []
-    has_body = False
-    tokens = _CHECKPOINT_MARKDOWN.parse(text)
-    for opener, inline in pairwise(tokens):
-        if inline.type != "inline":
-            continue
-        if opener.type == "heading_open" and opener.tag == "h2" and opener.level == 0:
-            if inline.content in _COMPACTION_HEADINGS:
-                headings.append(inline.content)
-        elif opener.type == "paragraph_open" and headings:
-            has_body |= any(
-                part.type in {"text", "code_inline"} and any(char.isalnum() for char in part.content)
-                for part in inline.children or ()
-            )
-    return tuple(headings) == _COMPACTION_HEADINGS and has_body
-
-
 async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list, history: Sequence[dict],
                               extra: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
     went out but for its output cap; None when the provider refuses the
-    request or its reply is not a checkpoint under the checkpoint headings."""
+    request or its reply is cut short, empty or a tool call."""
     request = cached.request
     prompt = _replay_prompt(history, extra)
     compaction_attempt.note(replayed_messages=len(replayed))
@@ -289,12 +254,7 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
         compaction_attempt.note(replay_refused=str(exc))
         return None
     _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
-    text = _summary_text(result, allow_incomplete_fallback=True)
-    if text is None or not _is_checkpoint(text):
-        # The conversation's own system prompt is in force here, so a reply
-        # can be the agent carrying on; only a checkpoint replaces history.
-        return None
-    return text
+    return None if result.incomplete_reason else _summary_text(result)
 
 
 def _replayable(cfg: Config, request: ModelRequest, route: Any) -> bool:
@@ -383,6 +343,8 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
                 # beside it: it is summarized alone and the two are joined.
                 return older + "\n\n" + await summarize_chunk(head[middle:], depth + 1, "")
         _record_response(result, model=route.model, provider_id=route.provider_id, cfg=cfg)
+        if result.incomplete_reason:
+            raise ValueError(msgs.SUMMARY_RESPONSE_INCOMPLETE.words(value=result.incomplete_reason))
         text = _summary_text(result)
         if text is None:
             raise ValueError(msgs.SUMMARY_RESPONSE_NO_TEXT.words())

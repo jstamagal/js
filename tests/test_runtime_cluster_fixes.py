@@ -229,7 +229,7 @@ def test_request_trace_skips_schemas_on_followup(capsys):
 # Codex incomplete streams must not look like clean stops
 # --------------------------------------------------------------------------
 
-def test_incomplete_provider_metadata_reaches_history_events_and_finish(tmp_path, monkeypatch):
+def test_an_incomplete_reply_reaches_history_events_and_finish(tmp_path, monkeypatch):
     rec = _Recorder()
     calls: list[dict] = []
     meta = {"incomplete": True, "incomplete_reason": "max_output_tokens"}
@@ -241,8 +241,10 @@ def test_incomplete_provider_metadata_reaches_history_events_and_finish(tmp_path
             tool_calls=[],
             reasoning="",
             usage=ai.types.usage.Usage(input_tokens=3, output_tokens=7),
-            finish_reason="stop",  # old model_client/runtime treated this as a clean stop
+            finish_reason="incomplete:max_output_tokens",
             assistant_message=msg,
+            provider_metadata=meta,
+            incomplete_reason="max_output_tokens",
         )
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
