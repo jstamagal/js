@@ -1451,7 +1451,7 @@ class Repl:
         telemetry.display_factory = lambda markdown: screen.reply_display(
             loop, scrollback, app, markdown, getattr(sys.stdout, "write_unlogged", sys.stdout.write), sys.stdout.flush)
         telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
-        ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
+        ticker = loop.create_task(status_bar.tick(windows.refresh, lambda: _bar_turning(sup, child_windows)))
         pane_ticker = loop.create_task(agents_view.tick(agents))
         board_ticker = loop.create_task(board_wakes())
         panel_ticker = loop.create_task(board_panel.tick(panel))

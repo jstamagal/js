@@ -9,7 +9,6 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from prompt_toolkit.application import Application
 from prompt_toolkit.styles import Style
 
 from . import fset, messages as msgs, session_store, terminal_background, text_layout
@@ -494,8 +493,9 @@ def _cut(text: str, room: int) -> str:
     return text[:text_layout.cut_points(text, max(room, 0), words=False)[0]] if room > 0 else ""
 
 
-async def tick(app: Application, busy: Callable[[], bool]) -> None:
-    """Repaint the bar: every 0.1s while `busy()`, else once a second for the clock."""
+async def tick(refresh: Callable[[], None], busy: Callable[[], bool]) -> None:
+    """Call ``refresh``, which redraws a bar that would read otherwise now:
+    every 0.1s while `busy()`, else once a second for the clock."""
     while True:
-        app.invalidate()
+        refresh()
         await asyncio.sleep(TICK_BUSY_S if busy() else TICK_IDLE_S)

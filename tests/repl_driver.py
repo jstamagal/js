@@ -280,18 +280,14 @@ class LiveScreen:
             if self.scrollback.generation == generation:
                 return
 
-    @property
-    def info(self):
-        """What window 1 showed at the last paint (prompt_toolkit's render info)."""
-        return self.windows.view(1).window.render_info
-
     def shown(self) -> tuple[int, int]:
         """The first and last line of window 1 on screen at the last paint."""
         return self.windows.shown_lines(self.windows.view(1))
 
     def row_of_line(self, line: int) -> int | None:
         """The screen row line ``line`` was on at the last paint; None off screen."""
-        return self.info.input_line_to_visible_line.get(line)
+        lines = self.windows.view(1).window.lines
+        return lines.index(line) if line in lines else None
 
 
 @contextlib.asynccontextmanager

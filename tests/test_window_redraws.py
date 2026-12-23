@@ -11,10 +11,12 @@ from types import SimpleNamespace
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
-from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output.vt100 import Vt100_Output
+from repl_driver import live_screen
 
 from js import display, fset, repl, screen, screen_scrollback
 from js.control_sequences import SGR
@@ -130,18 +132,39 @@ def test_the_scrollback_keeps_its_line_cap_as_blocks_change_size():
         fset.bind_settings(None)
 
 
-def test_the_control_draws_each_row_as_it_reads_now():
-    scrollback = screen_scrollback.Scrollback()
-    control = screen_scrollback.ScrollbackControl(scrollback)
-    rows = ["\x1b[1mbold\x1b[0m plain", "\x1b[38;2;1;2;3mcolour\x1b[39m", "plain"]
-    span = scrollback.exchange_open(rows[1] + "\n")
-    scrollback.append(rows[2] + "\n")
-    assert control.create_content(80, 10).get_line(0) == to_formatted_text(ANSI(rows[1]))
-    scrollback.exchange_close(span, "\x1b[3mchanged\x1b[0m\n")
-    second = control.create_content(80, 10)
+def _painted(window: screen_scrollback.ScrollbackWindow, columns: int, rows: int) -> list[str]:
+    """The rows ``window`` paints, each run of one style as `<style>text`."""
+    painted = Screen()
+    window.write_to_screen(painted, MouseHandlers(), WritePosition(0, 0, columns, rows), "", False, None)
+    drawn = []
+    for y in range(rows):
+        row, last = "", ""
+        for x in range(columns):
+            cell = painted.data_buffer[y][x]
+            style = cell.style.replace("[transparent]", "").strip()
+            row += (f"<{style}>" if style != last else "") + cell.char
+            last = style
+        drawn.append(row.rstrip())
+    return drawn
 
-    assert second.get_line(0) == to_formatted_text(ANSI("\x1b[3mchanged\x1b[0m"))
-    assert second.get_line(1) == to_formatted_text(ANSI(rows[2]))
+
+def test_the_window_draws_each_row_as_it_reads_now():
+    scrollback = screen_scrollback.Scrollback()
+    window = screen_scrollback.ScrollbackWindow(scrollback)
+    span = scrollback.exchange_open("\x1b[38;2;1;2;3mcolour\x1b[39m\n")
+    scrollback.append("plain\n")
+    assert _painted(window, 20, 3) == ["<#010203>colour<>", "plain", ""]
+    scrollback.exchange_close(span, "\x1b[3mchanged\x1b[0m\n")
+    assert _painted(window, 20, 3) == ["<italic>changed<>", "plain", ""]
+
+
+def test_a_row_breaks_at_the_last_column_and_a_wide_character_is_never_split():
+    scrollback = screen_scrollback.Scrollback()
+    window = screen_scrollback.ScrollbackWindow(scrollback)
+    scrollback.append("abcdefgh\nabc漢字\ne\u0301nd e\u0301\n")
+    assert _painted(window, 4, 7) == ["abcd", "efgh", "abc", "漢字", "e\u0301nd", "e\u0301", ""]
+    # The tail stays on screen however the rows before it broke.
+    assert _painted(window, 4, 3) == ["e\u0301nd", "e\u0301", ""]
 
 
 class _Live:
@@ -215,3 +238,36 @@ def test_the_bar_turns_while_the_window_on_screen_runs_a_turn():
     assert repl._bar_turning(sup, SimpleNamespace(on_screen=lambda: None)) is False
     assert repl._bar_turning(SimpleNamespace(turn_active=lambda: True), SimpleNamespace(on_screen=lambda: None))
     assert repl._bar_turning(sup, SimpleNamespace(on_screen=lambda: window))
+
+
+def test_a_tick_redraws_only_when_a_line_on_screen_reads_otherwise():
+    clock = {"now": "12:00"}
+
+    async def main() -> None:
+        async with live_screen(status=lambda width: f"clock {clock['now']}") as live:
+            live.paint()
+            asked: list[int] = []
+            live.windows.invalidate = lambda: asked.append(1)
+            for _ in range(5):
+                live.windows.refresh()
+            assert not asked
+            clock["now"] = "12:01"
+            live.windows.refresh()
+            assert asked
+
+    asyncio.run(main())
+
+
+def test_a_line_added_under_the_view_leaves_the_rows_above_it_unwritten():
+    async def main() -> None:
+        async with live_screen() as live:
+            live.scrollback.append("".join(f"row {n}\n" for n in range(10)))
+            live.paint()
+            written: list[str] = []
+            live.app.output.write = written.append
+            live.scrollback.append("another\n")
+            live.paint()
+            assert "another" in "".join(written)
+            assert "row" not in "".join(written)
+
+    asyncio.run(main())
