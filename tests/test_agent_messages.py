@@ -13,6 +13,7 @@ from js import (
     cli,
     loop_controller,
     memory,
+    paths,
     persona,
     runtime,
     screen,
@@ -480,16 +481,16 @@ def test_project_agent_does_not_read_lower_benchmark_files(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("repl", [False, True])
-def test_transcript_keeps_startup_exchanges_in_conversation_order(tmp_path, monkeypatch, repl):
+def test_session_keeps_startup_exchanges_in_conversation_order(tmp_path, monkeypatch, repl):
     _agent(tmp_path, monkeypatch, {"01-user.md": "opening prompt"})
-    monkeypatch.setenv("JS_TRANSCRIPT_LOG_DIR", str(tmp_path / "transcript"))
     _model(monkeypatch, ["opening reply", "typed reply"])
     if repl:
         run_async(monkeypatch, from_env(session="seeded"), ["typed prompt"])
     else:
         assert js(monkeypatch, "--session", "seeded", "-p", "typed prompt") == 0
-    logs = (tmp_path / "transcript" / "seeded.log").read_text(encoding="utf-8")
-    assert logs.index("opening prompt") < logs.index("opening reply") < logs.index("typed prompt") < logs.index("typed reply")
+    kept, = paths.sessions_root().rglob("session.txt")
+    text = kept.read_text(encoding="utf-8")
+    assert text.index("opening prompt") < text.index("opening reply") < text.index("typed prompt") < text.index("typed reply")
 
 
 def test_repl_shows_the_generated_startup_reply(tmp_path, monkeypatch, capsys):

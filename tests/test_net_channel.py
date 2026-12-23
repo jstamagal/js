@@ -259,7 +259,7 @@ def _naming(lines: list[str], host: str) -> list[str]:
 def _turn(tmp_path, context: ToolContext, *, cfg=None) -> None:
     asyncio.run(runtime.run_turn_async(
         cfg or _cfg(tmp_path), "sys", [{"role": "user", "content": "go"}],
-        runtime.Telemetry(debug_log=None), tool_context=context, suppress_output=True,
+        runtime.Telemetry(), tool_context=context, suppress_output=True,
     ))
 
 

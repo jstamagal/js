@@ -137,7 +137,6 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     monkeypatch.setenv("JS_BASE_URL", "http://proxy.test/v1")
     monkeypatch.setenv("JS_API_KEY", "sk-proxy")
     monkeypatch.setenv("JS_DEFAULT_AGENT", "agent_one")
-    monkeypatch.setenv("JS_DEBUG_LOG", "1")
     monkeypatch.setenv("JS_TRACE", "0")
     monkeypatch.setenv("JS_REASONING", "max")
     monkeypatch.setenv("JS_MAX_OUTPUT_TOKENS", "1234")
@@ -179,8 +178,6 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     # save_session=False means no session file, no latest.json.
     assert not (expected_state_dir / "latest.json").exists()
     assert not (tmp_path / ".js" / "var" / "sessions").exists()
-    # JS_DEBUG_LOG of a run that saves no chat writes under var/log/, outside the sessions.
-    assert actual.debug_log == tmp_path / ".js" / "var" / "log" / "agent_one" / "events.jsonl"
 
 
 def test_resolve_session_file_creates_and_resumes_a_named_session(tmp_path):

@@ -464,12 +464,6 @@ def test_a_fold_row_is_marked_no_only_when_every_call_answered_no():
     assert _header(tool_display.render_fold("shell", calls, answered=[True, False])).startswith(mark_of["EXCHANGE_MARK_OK"])
 
 
-def test_the_transcript_marks_an_answer_like_every_other_exchange():
-    result = _no()
-    rendered = tool_display.render_exchange("shell", {"command": "rg x"}, result, level=3, plain=True)
-    assert tool_display.for_transcript(rendered).startswith(f"{tool_display.TOOL_MARKER} ")
-
-
 # --- what is counted ---------------------------------------------------------
 
 

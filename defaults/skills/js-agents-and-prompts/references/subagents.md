@@ -192,7 +192,7 @@ A saved parent's workers are chats inside the parent's chat directory:
 
 ```text
 var/sessions/<project>/<chat>/
-  session.jsonl  session.txt  screen.log  debug.log  tool-results/ ...
+  session.jsonl  session.txt  tool-results/ ...
   agents/
     subagents__route__table-01/      session.jsonl  session.txt  reads.json  workspace
     subagents__relay__critic-01/

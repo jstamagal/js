@@ -214,7 +214,6 @@ fset DEMO_ITEM %C14$0-%C
 
 # Failures: the glyph in red, palette slot 04.
 fset FAILED %C04%G%C $0-
-fset CLEARING_FLIGHT_FAILED %C04%G%C Tool-result clearing not run: its flight log could not be opened: $0-
 fset MODELS_NOT_LISTED %C04%G%C Models not listed: $0-
 fset CATALOG_REFRESH_FAILED %C04%G%C Model catalog not refreshed: $0-
 fset SAVE_FAILED %C04%G%C Not saved: $0-
@@ -251,7 +250,6 @@ fset NET_FAILURE_TYPE %C04$0-%C
 fset NET_DNS_FAILURE %C04DNS failure%C
 fset NET_TIMEOUT %C04Timeout%C
 fset NET_CONNECT_FAILED %C04Connection failed%C
-fset FLIGHT_LOG_FAILED %C04%G%C Compaction flight log not written; the compaction goes on without it: $0-
 fset COMPACTION_FAILED %C04%G%C Compaction failed: $0-
 fset LOGIN_TEST_FAILED %C04%G%C Test call to $0 failed: $1-
 fset LOGIN_FAILED %C04%G%C Login failed: $0-
@@ -262,7 +260,6 @@ fset EX_UNKNOWN %C04%G%C Not an editor command, js command or program: $0-
 fset EX_FAILED %C04%G%C :$0: $1-
 fset TOOLSTATS_NO_SESSION %C04%G%C toolstats: no session found.
 fset TOOLDIAG_NO_TOOLS %C04%G%C tooldiag: the surface matched no tools.
-fset FLIGHT_AUTOLOG_FAILED %C04%G%C Compaction not noted in the chat's debug.log: $0. Its flight log: $1-
 fset DEFAULTS_MISSING %C04%G%C Stock settings file $0- is missing or unreadable, so js cannot start; restore it in the js checkout.
 fset DEFAULTS_BAD_LINE %C04%G%C $0: $1-
 fset DEFAULTS_BROKEN %C04%G%C $0-. That is the stock settings file, so js cannot start; restore it in the js checkout.

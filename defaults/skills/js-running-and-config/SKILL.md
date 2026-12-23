@@ -187,7 +187,7 @@ agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
 `var/{sessions,log,cache,lib,archive}`, `tmp/`,
 `home/<agent>/<chat>/` (= `$JS_WORK`), links `agents → etc/agents`,
 `skills → lib/skills`. A chat is `var/sessions/<project>/<chat>/`
-(`session.jsonl`, `session.txt`, `screen.log`, `debug.log`, `tool-results/`,
+(`session.jsonl`, `session.txt`, `tool-results/`,
 subagents in `agents/<name>-NN/`). Project overrides live in `<repo>/.js/`
 (outside a repository, in any `.js/` from the start dir up to `$HOME`),
 and the nearest layer wins. An untracked `.isolate` cuts off everything

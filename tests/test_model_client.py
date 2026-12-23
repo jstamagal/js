@@ -671,7 +671,7 @@ def test_extra_headers_go_on_the_turn_request_over_the_login_headers(tmp_path, m
     cfg = Config(
         agent_id="a", agent_dir=tmp_path, model="m", provider_id=None,
         provider_base_url="http://x", provider_api_key=None, reasoning_effort=None,
-        debug_log=None, history_file=tmp_path / "h", sessions_dir=tmp_path,
+        history_file=tmp_path / "h", sessions_dir=tmp_path,
         session_file=tmp_path / "s.jsonl", prompts_dir=tmp_path,
         provider_headers={"x-pool": "login", "X-Keep": "1"},
         **turn_settings.project({"EXTRA_HEADERS": "X-Pool: fofa; X-JS-Scrub: on"}),
@@ -693,7 +693,7 @@ def test_every_model_request_sends_the_scrub_header(tmp_path, monkeypatch):
     cfg = Config(
         agent_id="a", agent_dir=tmp_path, model="m", provider_id=None,
         provider_base_url="http://x", provider_api_key=None, reasoning_effort=None,
-        debug_log=None, history_file=tmp_path / "h", sessions_dir=tmp_path,
+        history_file=tmp_path / "h", sessions_dir=tmp_path,
         session_file=tmp_path / "s.jsonl", prompts_dir=tmp_path,
         **turn_settings.project({"PARANOID_MODE": "off"}),
     )

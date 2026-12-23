@@ -81,7 +81,6 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     # Stamp what the turn runs with, as runtime._turn_request has it.
     stamp = memory.stamp_for(cfg.model, cfg.provider_id,
                              turn_kwargs.get("reasoning_effort_override", cfg.reasoning_effort))
-    sink = telemetry.transcript_log
     took_prompt = False
     prompt_in_history = False
     for exchange in spec.exchanges:
@@ -99,16 +98,12 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
             messages.append(message)
             if save:
                 memory.append_message(cfg.session_file, message)
-            if sink is not None:
-                sink.write_user(user_text)
         if exchange.agent is not None:
             text = expand_agent(exchange, cfg)
             message = {"role": "assistant", "content": text}
             messages.append(message)
             if save:
                 memory.append_message(cfg.session_file, message, stamp=stamp)
-            if sink is not None:
-                sink.write_assistant(text)
         elif user_text is not None:
             took_prompt = prompt_in_history
             if echo_user is not None:

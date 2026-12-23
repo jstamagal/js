@@ -376,7 +376,7 @@ def test_the_idle_compaction_summarizes_the_main_history(tmp_path, monkeypatch, 
         return msgs.COMPACTED.said(keep_from=2, total=4, model="m")
 
     monkeypatch.setattr(compaction, "compact_now", compact_now)
-    cfg = SimpleNamespace(agent_id="a", settings={"COMPACTION_LOG_DIR": str(tmp_path)})
+    cfg = SimpleNamespace(agent_id="a", settings={})
     history = [{"role": "user", "content": "hi"}]
     state = SimpleNamespace(config_for_turn=lambda _cfg: cfg, system="SYSTEM", messages=history, events=None)
     context = runtime.T.STOCK_CONTEXT
