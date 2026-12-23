@@ -44,6 +44,16 @@ class Laid:
     kept: list[str] = field(default_factory=list)
 
 
+def make_file(path: Path, text: str) -> bool:
+    """Create ``path`` holding ``text``; False when something is already there."""
+    try:
+        with open(path, "x", encoding="utf-8") as handle:
+            handle.write(text)
+    except FileExistsError:
+        return False
+    return True
+
+
 def lay(home: Path) -> Laid:
     """Make the layout's directories, its two links, a `settings.json` and an
     empty `jsrc` in ``home`` where nothing is there yet."""
@@ -61,13 +71,7 @@ def lay(home: Path) -> Laid:
     laid.made_links = paths.make_layer_links(home)
     laid.kept += [name for name, _target in paths.LAYER_LINKS if name not in laid.made_links]
     for name, text in ((settings_file.FILE_NAME, settings_file.new_file_text()), ("jsrc", "")):
-        try:
-            with open(home / name, "x", encoding="utf-8") as handle:
-                handle.write(text)
-        except FileExistsError:
-            laid.kept.append(name)
-        else:
-            laid.made_files.append(name)
+        (laid.made_files if make_file(home / name, text) else laid.kept).append(name)
     return laid
 
 
@@ -130,6 +134,7 @@ def _delete_agreed(moved: Path) -> bool:
         print(file=sys.stderr)
         return False
     return answer.strip().lower() in ("y", "yes")
+
 
 def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int:
     """`js init`, `js init -b`, or with ``archive`` naming the directory the

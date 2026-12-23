@@ -100,7 +100,7 @@ def run_restore(args: argparse.Namespace) -> int:
         except ValueError as exc:
             msgs.warn(msgs.FAILED, error=exc)
             return 2
-        files = rotate.session_archived_files(session)
+        files = rotate.archived_files(session_store.chat_of(session))
     else:
         files = rotate.archived_files()
     if args.dry_run:
