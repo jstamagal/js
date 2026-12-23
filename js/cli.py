@@ -598,7 +598,8 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
     if flags & {"--json", "--json-stream"}:
         for command in ("--help", "-h", "--help-full"):
             if command in flags:
-                parser.error(msgs.JSON_UNSUPPORTED.words(mode="--json/--json-stream", command=command))
+                error = msgs.JSON_UNSUPPORTED.words(mode="--json/--json-stream", command=command)
+                parser.error(error)
 
 
 # The modes that print one JSON object or a listing under --json, and refuse
