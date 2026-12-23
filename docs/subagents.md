@@ -352,8 +352,8 @@ happens at whichever comes first:
   `background=true` and `SUBAGENT_WAKE` is off;
 - the next user message (`repl._take_pending_notes`);
 - with `SUBAGENT_WAKE` on (default), a turn of its own: in the REPL, when the
-  main agent is idle and nothing is queued (`task_jobs.listener`, the
-  consumer's `_WAKE`); in `-p`, the run waits for every outstanding job after
+  main agent is idle and nothing is queued (`task_jobs.listener`,
+  `repl.Turns.advance`); in `-p`, the run waits for every outstanding job after
   the prompt's turn and runs one turn per batch of results
   (`prompt_run._background_turns`), so the run's answer is the last of them.
   With wake off, a `-p` run ends after its prompt's turn. Poll or wait during

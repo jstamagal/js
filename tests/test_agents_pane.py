@@ -49,7 +49,7 @@ def _drive(keys: list[str], view: agents_view.AgentsView, frames: list[list[str]
     lines: list[str] = []
     shown: list[bool] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def main() -> None:
@@ -216,8 +216,8 @@ def test_bare_agents_gives_the_pane_the_focus_and_it_keeps_it_after_the_command(
             ready, handled = asyncio.Event(), asyncio.Event()
 
             def build_screen(*, on_line, **kwargs):
-                async def line_then_mark(line):
-                    await on_line(line)
+                def line_then_mark(line):
+                    on_line(line)
                     handled.set()
 
                 app, scrollback = screen.build_app(on_line=line_then_mark, **kwargs)

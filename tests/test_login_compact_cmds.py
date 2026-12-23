@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import ai
 import pytest
-from repl_driver import record_turns, run_async
+from repl_driver import record_turns, run_async, turn_stub
 
 from js import cli, logins, messages as msgs, repl_state, settings
 from js.config import Config
@@ -54,7 +55,7 @@ def _compaction_auto(turn) -> bool:
 def test_compact_auto_toggles_setting_and_does_not_compact(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)
     compacted: list[int] = []
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: compacted.append(1) or "nope")
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(lambda *a, **k: compacted.append(1) or "nope"))
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, ["/compact auto off", "one", "/compact auto on", "two"], wait=True,
@@ -68,8 +69,9 @@ def test_compact_auto_does_not_swallow_plain_compact(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)
     seen_focus: list[str] = []
     monkeypatch.setattr(
-        cli.compaction, "compact_now_sync",
-        lambda cfg, system, messages, *, model=None, focus="", forced=False, **_: seen_focus.append(focus) or "ok",
+        cli.compaction, "compact_now",
+        turn_stub(lambda cfg, system, messages, *, model=None, focus="", forced=False, **_:
+                  seen_focus.append(focus) or "ok"),
     )
     turns = record_turns(monkeypatch)
 
@@ -89,7 +91,7 @@ def test_compact_command_model_flag_picks_the_summarizer(tmp_path, monkeypatch):
         seen.append((model, focus, forced))
         return "ok"
 
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact_stub)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact_stub))
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, [
@@ -112,7 +114,7 @@ def test_compact_command_model_flag_picks_the_summarizer(tmp_path, monkeypatch):
 def test_compact_command_model_flag_without_value_prints_usage(tmp_path, monkeypatch, capsys):
     cfg = repl_cfg(tmp_path, monkeypatch)
     compacted: list[int] = []
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: compacted.append(1) or "ok")
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(lambda *a, **k: compacted.append(1) or "ok"))
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, ["/compact -m"], live_settings=settings.seed_defaults())
@@ -130,7 +132,7 @@ def test_compact_command_uses_live_compact_settings(tmp_path, monkeypatch):
         seen_models.append(settings.get_dotted(compact_cfg.settings, ("COMPACTION_EXTERNAL_MODEL",)))
         return "ok"
 
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact_stub)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact_stub))
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, ["/set COMPACTION_EXTERNAL_MODEL compact-live-model", "/compact"],
@@ -179,7 +181,7 @@ def test_compact_command_applies_live_provider_extra_to_summary_model(tmp_path, 
 def test_compact_auto_bad_arg_usage(tmp_path, monkeypatch, capsys, line):
     cfg = repl_cfg(tmp_path, monkeypatch)
     compacted: list[int] = []
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: compacted.append(1) or "ok")
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(lambda *a, **k: compacted.append(1) or "ok"))
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, [line, "hello"], wait=True,
@@ -202,8 +204,8 @@ def test_model_list_count_below_one_or_not_a_number_is_refused(tmp_path, monkeyp
     monkeypatch.setattr(logins, "models_for_provider", lambda *args: ["a", "b", "c"])
     state = repl_state.ReplState(provider_id="openai")
     for count in ("0", "-1", "x"):
-        error = repl_model_commands.COMMANDS["model"].run(f"list {count}", state, None)
+        error = asyncio.run(repl_model_commands.COMMANDS["model"].run(f"list {count}", state, None))
         assert error == msgs.MODELS_LIMIT_NOT_A_NUMBER.text(value=count)
         assert capsys.readouterr().out == ""
-    assert repl_model_commands.COMMANDS["model"].run("list 2", state, None) is None
+    assert asyncio.run(repl_model_commands.COMMANDS["model"].run("list 2", state, None)) is None
     assert capsys.readouterr().out.split()[:2] == ["a", "b"]

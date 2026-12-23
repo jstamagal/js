@@ -1092,20 +1092,19 @@ def demos(state: Any) -> list[DemoWindow]:
             if view is not None and isinstance(view.owner, DemoWindow)]
 
 
-def open_window(state: Any, groups: list[str], on_loop: Callable[[Callable[[], Any]], Any]) -> msgs.Said | None:
+async def open_window(state: Any, groups: list[str]) -> msgs.Said | None:
     """Show the demo of ``groups`` in its window, opening one when none
-    is open, and make it current; why not, or None. ``on_loop`` runs a call
-    on the REPL's loop."""
+    is open, and make it current; why not, or None."""
     windows = state.windows
     shown = next(iter(demos(state)), None)
     if shown is None:
-        view = on_loop(windows.windows.open)
+        view = windows.windows.open()
         if view is None:
             return msgs.WINDOW_FULL.said(max=windows.windows.limit())
         shown = view.owner = DemoWindow(windows, view, state, groups)
     shown.groups = groups
-    on_loop(lambda: windows.windows.switch(shown.number))
-    shown.draw()
+    windows.windows.switch(shown.number)
+    await asyncio.to_thread(shown.draw)
     return None
 
 

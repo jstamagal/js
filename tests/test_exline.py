@@ -26,7 +26,7 @@ class FakeEditor:
     def insert(self, text: str) -> None:
         self.text += text
 
-    async def submit(self) -> None:
+    def submit(self) -> None:
         self.sent.append(self.text)
         self.text = ""
 
@@ -46,7 +46,7 @@ def test_ex_table_accepts_an_assembly_command():
 
 
 def _run(line: str, editor: FakeEditor, dispatched: list[str] | None = None, commands=("set", "quit")):
-    async def dispatch(command_line: str) -> None:
+    def dispatch(command_line: str) -> None:
         (dispatched if dispatched is not None else []).append(command_line)
 
     asyncio.run(exline.run_ex(line, editor, is_command=lambda verb: verb in commands, dispatch=dispatch))
@@ -331,7 +331,7 @@ def test_ex_program_policy_can_refuse_a_program(monkeypatch):
     editor = FakeEditor("buffer")
     calls = []
     monkeypatch.setattr(exline.shutil, "which", lambda name: "/bin/" + name)
-    async def dispatch(line):
+    def dispatch(line):
         raise AssertionError(line)
     def allowed(name):
         calls.append(name)

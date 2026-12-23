@@ -106,7 +106,7 @@ def test_script_load_refuses_a_cycle(tmp_path):
     assert handled is True
     assert f"{loop}:2" in error
     assert settings.get_dotted(state.settings, ("COMPACTION_AUTO",)) is False
-    assert state.load_stack == []
+    assert state.load_stack == ()
 
 
 def test_script_load_reports_read_errors_without_raising(tmp_path):

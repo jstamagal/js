@@ -1,17 +1,27 @@
-"""Lines sent from the input line are handled one at a time, in the order
-typed; a prompt during a turn and a line that quits do not wait."""
+"""What is sent from the input line is echoed as Enter is read and kept, in
+the order typed, in one list: ^C, exit, steering and the wakes all go by it."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
-import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from repl_driver import repl_state, run_on_screen, thread_event, until, within
 
-from js import repl, repl_commands, repl_session_commands, runtime, subagent_windows
+from js import (
+    attach,
+    conversation,
+    messages as msgs,
+    repl,
+    repl_commands,
+    runtime,
+    subagent_windows,
+    turn_dispatch,
+)
 from js.config import from_env
 
 
@@ -37,16 +47,15 @@ def prompts(monkeypatch):
 @pytest.fixture
 def slow(monkeypatch):
     """`/stats` takes until ``release`` is set; ``started`` says it runs."""
-    started, release = threading.Event(), threading.Event()
+    started, release = asyncio.Event(), asyncio.Event()
     stock = repl_commands.COMMANDS["stats"]
 
-    def run(arg, state, cfg):
+    async def run(arg, state, cfg):
         started.set()
-        assert release.wait(10)
+        await release.wait()
 
     monkeypatch.setitem(repl_commands.COMMANDS, "stats", replace(stock, run=run))
-    yield started, release
-    release.set()
+    return started, release
 
 
 def test_a_prompt_sent_with_a_window_command_lands_in_that_window(monkeypatch, cfg, prompts):
@@ -78,18 +87,100 @@ def test_a_prompt_waits_for_the_command_sent_before_it(monkeypatch, cfg, prompts
 
     async def script(live):
         live._pipe.send_text("/stats\r")
-        await thread_event(started, "the command to start")
+        await within(started.wait(), "the command to start")
         live._pipe.send_text("after\r")
-        await asyncio.sleep(0.2)
+        await until(lambda: "after" in live.scrollback.text, "the prompt to be echoed")
+        await asyncio.sleep(0.05)
         assert prompts == []
-        assert "after" not in live.scrollback.text
         release.set()
         await until(lambda: prompts, "the prompt to run")
-        assert "after" in live.scrollback.text
 
     run_on_screen(monkeypatch, cfg, script)
 
     assert prompts == ["after"]
+
+
+def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_ctrl_c_drops_it(monkeypatch, cfg, prompts, tmp_path):
+    async def script(live):
+        live._pipe.send_text(f"/exec cd {tmp_path}; touch started; until [ -e release ]; do sleep 0.01; done\r")
+        await until((tmp_path / "started").exists, "the command to start")
+        live._pipe.send_text("never mind\r")
+        await until(lambda: "never mind" in live.scrollback.text, "the prompt to be echoed")
+        live.press("interrupt")
+        await until(lambda: "queued prompt" in live.scrollback.text, "^C to drop it")
+        (tmp_path / "release").touch()
+        await live.idle()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert prompts == []
+
+
+def test_a_command_goes_on_while_a_slow_one_runs(monkeypatch, cfg, slow):
+    started, release = slow
+
+    async def script(live):
+        live._pipe.send_text("/stats\r")
+        await within(started.wait(), "the command to start")
+        live._pipe.send_text("/set STEER_MODE batch\r")
+        await until(lambda: live.session.state.settings.get("STEER_MODE") == "batch", "the setting to change")
+        assert not release.is_set()
+        release.set()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+
+@pytest.fixture
+def reading(monkeypatch):
+    """Reading what a message attaches takes until ``release`` is set."""
+    started, release = threading.Event(), threading.Event()
+    build = attach.build_user_message
+
+    def slow_build(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(attach, "build_user_message", slow_build)
+    yield started, release
+    release.set()
+
+
+def test_typing_goes_on_while_a_message_is_built(monkeypatch, cfg, prompts, reading):
+    started, release = reading
+
+    async def script(live):
+        live._pipe.send_text("look at this\r")
+        await thread_event(started, "the message to be built")
+        live._pipe.send_text("and more")
+        await until(lambda: live.app.current_buffer.text == "and more", "the keys to be read")
+        assert not release.is_set() and prompts == []
+        live.app.current_buffer.reset()
+        release.set()
+        await live.idle()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert prompts == ["look at this"]
+
+
+def test_ctrl_c_stops_a_message_that_is_being_built(monkeypatch, cfg, prompts, reading):
+    started, release = reading
+
+    async def script(live):
+        await live.enter("/exec echo a note for the next message")
+        live._pipe.send_text("look at this\r")
+        await thread_event(started, "the message to be built")
+        live.press("interrupt")
+        await live.idle()
+        assert msgs.TURN_ABORTED.words() in live.scrollback.text
+        release.set()
+
+    state = run_on_screen(monkeypatch, cfg, script)
+
+    assert prompts == [] and state.messages == []
+    # The reminder it would have carried waits for the next message.
+    assert len(state.pending_notes) == 1
 
 
 def test_lines_sent_in_one_write_are_not_joined(monkeypatch, cfg, prompts):
@@ -104,21 +195,15 @@ def test_lines_sent_in_one_write_are_not_joined(monkeypatch, cfg, prompts):
 
 @pytest.mark.parametrize("quit_line", ["/quit", "/quit see you"])
 def test_quitting_skips_the_line_that_waits(monkeypatch, cfg, prompts, slow, quit_line):
-    started, release = slow
-    # A note is saved before /quit ends the session, and the command that ran
-    # has returned meanwhile.
-    monkeypatch.setattr(repl_session_commands, "_append_closing_note", lambda *args: time.sleep(0.3))
+    started, _release = slow
 
     async def script(live):
         scrollback = live.scrollback
         live._pipe.send_text("/stats\rnever runs\r")
-        await thread_event(started, "the command to start")
-        live._pipe.send_text(f"{quit_line}\r")
-        # A slash command waits for the running one's hold on the live state.
-        await asyncio.sleep(0.1)
-        release.set()
+        await within(started.wait(), "the command to start")
+        live._pipe.send_text(f"{quit_line}\rnor this\r")
         await until(lambda: not live.app.is_running, "the screen to close")
-        assert "never runs" not in scrollback.text
+        assert "nor this" not in scrollback.text
 
     run_on_screen(monkeypatch, cfg, script)
 
@@ -130,11 +215,10 @@ def test_exit_does_not_wait_for_a_running_command(monkeypatch, cfg, prompts, slo
 
     async def script(live):
         live._pipe.send_text("/stats\rnever runs\r")
-        await thread_event(started, "the command to start")
+        await within(started.wait(), "the command to start")
         live._pipe.send_text("exit\r")
         await until(lambda: not live.app.is_running, "the screen to close")
         assert not release.is_set()
-        release.set()
 
     run_on_screen(monkeypatch, cfg, script)
 
@@ -152,35 +236,158 @@ def test_which_lines_quit(cfg, line, ends):
     assert repl._quits(line, state) is ends
 
 
-@pytest.mark.parametrize("steer_mode", ["now", "one"])
-def test_a_prompt_typed_during_a_turn_is_taken_at_once(monkeypatch, cfg, steer_mode):
-    started, release = asyncio.Event(), asyncio.Event()
-    ran: list[str] = []
-    steered: list[str] = []
+@pytest.fixture
+def held(monkeypatch):
+    """The first turn runs until ``release`` is set and takes what steers it
+    meanwhile; ``ran`` and ``steered`` are the prompts of each turn and the
+    messages the first one took."""
+    turns = SimpleNamespace(started=asyncio.Event(), release=asyncio.Event(), ran=[], steered=[])
 
     async def turn(cfg, system, messages, *args, steer=None, **kwargs):
-        ran.append(messages[-1]["content"])
-        if len(ran) > 1:
+        turns.ran.append(messages[-1]["content"])
+        if len(turns.ran) > 1:
             return
-        started.set()
-        while not release.is_set():
-            if steer_mode == "now" and (message := await steer()):
-                steered.append(message["content"])
+        turns.started.set()
+        while not turns.release.is_set():
+            if message := await steer():
+                turns.steered.append(message["content"])
             await asyncio.sleep(0.01)
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
+    return turns
 
+
+@pytest.mark.parametrize(("steer_mode", "steered", "ran"), [
+    ("now", ["second\nthird"], ["first"]),
+    ("batch", [], ["first", "second\nthird"]),
+    ("one", [], ["first", "second", "third"]),
+])
+def test_prompts_typed_during_a_turn_go_where_steer_mode_says(monkeypatch, cfg, held, steer_mode, steered, ran):
     async def script(live):
         live.session.state.settings["STEER_MODE"] = steer_mode
         live._pipe.send_text("first\r")
-        await within(started.wait(), "the turn to start")
-        live._pipe.send_text("second\r")
+        await within(held.started.wait(), "the turn to start")
+        live._pipe.send_text("second\rthird\r")
         # Taken while the first turn still runs: nothing has released it.
-        await until(lambda: steered or live.session.turns.queue.qsize(), "the line to be taken")
-        assert ran == ["first"]
-        release.set()
+        await until(lambda: "third" in live.scrollback.text and held.steered == steered, "the lines to be taken")
+        assert held.ran == ["first"]
+        held.release.set()
         await live.idle()
 
     run_on_screen(monkeypatch, cfg, script)
 
-    assert (steered, ran) == ((["second"], ["first"]) if steer_mode == "now" else ([], ["first", "second"]))
+    assert (held.steered, held.ran) == (steered, ran)
+
+
+@pytest.mark.parametrize("comes", ["wake", "idle compaction"])
+def test_what_js_starts_itself_never_overtakes_a_typed_line(monkeypatch, cfg, held, comes):
+    due = []
+    monkeypatch.setattr(repl, "_wake_due", lambda state: bool(due))
+
+    async def compact(cfg, state):
+        held.ran.append("idle compaction")
+
+    async def wake(turns):
+        due.clear()
+        held.ran.append("wake")
+
+    monkeypatch.setattr(conversation, "idle_compact_async", compact)
+    monkeypatch.setattr(repl.Turns, "_wake", wake)
+
+    async def script(live):
+        live.session.state.settings["STEER_MODE"] = "one"
+        live._pipe.send_text("first\rsecond\r")
+        await within(held.started.wait(), "the turn to start")
+        if comes == "wake":
+            due.append(True)
+            live.session.turns.advance()
+        else:
+            live.session.turns.compact_when_idle()
+        await until(lambda: "second" in live.scrollback.text, "the second prompt to be sent")
+        held.release.set()
+        await live.idle()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert held.ran == ["first", "second", comes]
+
+
+def test_what_the_stopped_turn_prints_lands_before_the_screen_closes(monkeypatch, cfg):
+    started, closed = asyncio.Event(), []
+
+    async def turn(cfg, system, messages, *args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.05)
+            print("the last words")
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+
+    async def script(live):
+        scrollback, exit_app = live.scrollback, live.app.exit
+
+        def exit(*args, **kwargs):
+            closed.append(scrollback.text)
+            exit_app(*args, **kwargs)
+
+        monkeypatch.setattr(live.app, "exit", exit)
+        live._pipe.send_text("go\r")
+        await within(started.wait(), "the turn to start")
+        live._pipe.send_text("exit\r")
+        await until(lambda: not live.app.is_running, "the screen to close")
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    [text] = closed
+    assert "the last words" in text
+
+
+def test_a_second_exit_gets_past_a_tool_call_nothing_interrupts(monkeypatch, cfg):
+    started, stuck, abandoned = asyncio.Event(), asyncio.Event(), []
+
+    async def turn(cfg, system, messages, *args, **kwargs):
+        started.set()
+        while not stuck.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await stuck.wait()
+
+    def abandon():
+        abandoned.append(True)
+        stuck.set()
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    monkeypatch.setattr(turn_dispatch, "abandon_stuck_calls", abandon)
+
+    async def script(live):
+        live._pipe.send_text("go\r")
+        await within(started.wait(), "the turn to start")
+        live._pipe.send_text("exit\r")
+        await asyncio.sleep(0.1)
+        assert live.app.is_running and not abandoned
+        live._pipe.send_text("exit\r")
+        await until(lambda: not live.app.is_running, "the screen to close")
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert abandoned == [True]
+
+
+def test_a_handlers_quit_closes_the_session_at_the_end_of_the_turn(monkeypatch, cfg):
+    prompts = []
+
+    async def turn(cfg, system, messages, *args, event_hooks=None, **kwargs):
+        prompts.append(messages[-1]["content"])
+        event_hooks.emit("turn_end")
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+
+    async def script(live):
+        await live.enter("/on turn_end quit")
+        live._pipe.send_text("last one\r")
+        await until(lambda: not live.app.is_running, "the screen to close")
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert prompts == ["last one"]

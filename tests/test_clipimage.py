@@ -45,7 +45,7 @@ def _drive(chunks: list[str], live_settings: dict) -> tuple[list[str], str]:
     the submitted lines and the input buffer left at the end."""
     lines: list[str] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def main() -> str:

@@ -4,19 +4,19 @@ its stdout queued for the next user message."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 from . import (
     events,
     hookexec,
     messages as msgs,
-    repl_state,
     runtime,
     setcmd,
     settings,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 
 
 def _cmd_on(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -28,7 +28,7 @@ def _cmd_on(arg: str, state: ReplState, cfg: Config) -> str | None:
     return result.error
 
 
-def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     """Run ``arg`` in the shell and queue its stdout for the next user message;
     with no ``state`` there is no next message and the stdout goes nowhere.
     Run by an `on` handler, the command reads the event as JSON on stdin with
@@ -45,17 +45,35 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> str | None:
     if call is not None:
         env["JS_EVENT"] = call.emission.event
         stdin_text = hookexec.event_json(call)
-    try:
-        outcome = hookexec.run(
-            command,
-            cwd=str(runtime.T.STOCK_CONTEXT.cwd),
-            timeout=timeout,
-            cap=int(settings.knob(live, "EXEC_OUTPUT_MAX") or 0),
-            stdin_text=stdin_text,
-            env=env,
-        )
-    except OSError as e:
-        failure = msgs.EXEC_FAILED.said(command=command, error=e)
+
+    def run() -> hookexec.ExecOutcome | OSError:
+        """How the command ended, or what kept it from starting."""
+        try:
+            return hookexec.run(
+                command,
+                cwd=str(runtime.T.STOCK_CONTEXT.cwd),
+                timeout=timeout,
+                cap=int(settings.knob(live, "EXEC_OUTPUT_MAX") or 0),
+                stdin_text=stdin_text,
+                env=env,
+            )
+        except OSError as error:
+            return error
+
+    if call is not None:
+        # What a handler's command says can decide the event, so it is waited for here.
+        return _exec_ended(command, timeout, call, state, run())
+
+    async def typed() -> str | None:
+        return _exec_ended(command, timeout, None, state, await asyncio.to_thread(run))
+
+    return typed()
+
+
+def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, state: ReplState | None,
+                outcome: hookexec.ExecOutcome | OSError) -> str | None:
+    if isinstance(outcome, OSError):
+        failure = msgs.EXEC_FAILED.said(command=command, error=outcome)
     else:
         if outcome.returncode is None:
             failure = msgs.EXEC_TIMED_OUT.said(command=command, seconds=timeout)
@@ -69,7 +87,7 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> str | None:
         else:
             note = hookexec.reminder(outcome.stdout)
             if note is not None and state is not None:
-                repl_state.queue_note(state, note)
+                state.pending_notes.append(note)
             if call is None:
                 # Typed at the prompt: show what the model will read.
                 if note is None:

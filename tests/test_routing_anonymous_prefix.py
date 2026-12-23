@@ -1,5 +1,6 @@
 """A routed saved-login prefix owns its endpoint and credential tuple."""
 
+import asyncio
 from dataclasses import replace
 
 import pytest
@@ -275,7 +276,7 @@ def test_model_picker_preserves_credential_scope(monkeypatch, tmp_path, switch_p
                 "provider_api_key": LOGIN.provider_api_key if switch_provider else state.provider_api_key,
                 "model": "pick"}
     monkeypatch.setattr(repl_model_commands.picker, "pick_model", lambda **kwargs: selected)
-    repl_model_commands.COMMANDS["model"].run("", state, cfg)
+    asyncio.run(repl_model_commands.COMMANDS["model"].run("", state, cfg))
     repl_model_commands.COMMANDS["model"].run("next", state, cfg)
     assert state.config_for_turn(cfg).provider_api_key == selected["provider_api_key"]
     assert state.has_unscoped_api_key is (not switch_provider)

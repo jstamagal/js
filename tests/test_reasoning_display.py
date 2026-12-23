@@ -142,7 +142,7 @@ def test_the_fold_toggle_key_keeps_input_intact_and_restores_reasoning():
     from prompt_toolkit.output import DummyOutput
 
     async def drive():
-        async def on_line(_line):
+        def on_line(_line):
             pass
 
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):

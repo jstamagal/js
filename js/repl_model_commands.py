@@ -3,7 +3,9 @@ the provider's models and `refresh` of the model catalog."""
 
 from __future__ import annotations
 
+import asyncio
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from . import (
@@ -18,7 +20,7 @@ from . import (
     settings,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 from .session_catalog import record_model_switch
 
 
@@ -61,8 +63,9 @@ def _set_model_via_route(state: ReplState, model_value: str) -> None:
     state.provider_headers = dict(route.headers)
 
 
-def _pick_model_into_state(state: ReplState) -> bool:
-    selected = picker.pick_model(
+async def _pick_model_into_state(state: ReplState) -> bool:
+    selected = await asyncio.to_thread(
+        picker.pick_model,
         provider_id=state.provider_id,
         provider_base_url=state.provider_base_url,
         provider_api_key=state.provider_api_key,
@@ -84,15 +87,22 @@ def _pick_model_into_state(state: ReplState) -> bool:
     return True
 
 
-def select_model(arg: str, state: ReplState) -> bool:
-    """Select a model on this chat's route, or open its picker for an empty argument."""
-    if not arg:
-        return _pick_model_into_state(state)
-    _set_model_via_route(state, arg)
-    return True
+def select_model(arg: str, state: ReplState, chosen: Callable[[], None]) -> Outcome:
+    """Select model ``arg`` on this chat's route, then call ``chosen``. An
+    empty ``arg`` opens the picker, and nothing follows a picker closed on no model."""
+    if arg:
+        _set_model_via_route(state, arg)
+        chosen()
+        return None
+
+    async def pick() -> None:
+        if await _pick_model_into_state(state):
+            chosen()
+
+    return pick()
 
 
-def _list_models(arg: str, state: ReplState) -> str | None:
+async def _list_models(arg: str, state: ReplState) -> str | None:
     """`/model list [N]`: the provider's models, the first 50 or N."""
     max_models = 50
     if arg:
@@ -106,7 +116,8 @@ def _list_models(arg: str, state: ReplState) -> str | None:
     if not provider_id:
         return msgs.NO_PROVIDER.said()
     try:
-        model_ids = logins.models_for_provider(provider_id, provider_base_url, provider_api_key)
+        model_ids = await asyncio.to_thread(logins.models_for_provider, provider_id, provider_base_url,
+                                            provider_api_key)
     except Exception as e:  # noqa: BLE001
         return msgs.MODELS_NOT_LISTED.said(error=f"{type(e).__name__}: {e}")
     for mid in model_ids[:max_models]:
@@ -116,11 +127,11 @@ def _list_models(arg: str, state: ReplState) -> str | None:
     return None
 
 
-def _refresh_model_catalog(arg: str) -> str | None:
+async def _refresh_model_catalog(arg: str) -> str | None:
     """`/model refresh`: the models.dev catalog, downloaded now."""
     if arg:
         return msgs.USAGE.said(usage="/model refresh")
-    model_metadata.force_refresh_model_catalog()
+    await asyncio.to_thread(model_metadata.force_refresh_model_catalog)
     return None
 
 
@@ -130,7 +141,7 @@ def names_no_model(arg: str) -> bool:
     return jsrc_line.first_word(arg)[0] in ("list", "refresh")
 
 
-def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_model(arg: str, state: ReplState, cfg: Config) -> Outcome:
     from .repl_window_commands import window_model
 
     if names_no_model(arg):
@@ -142,20 +153,24 @@ def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
-               pick: bool = True) -> None:
+               pick: bool = True) -> Outcome:
     previous = live_stamp(cfg, state)
-    changing = bool(arg) or pick
-    if changing and not select_model(arg, state):
-        return
-    stamp = live_stamp(cfg, state) if changing else previous
-    if stamp != previous and cfg.session_file != Path(os.devnull):
-        # A resume comes back on the switched-to model before any turn ran on it.
-        record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
-    model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
-    if number is None:
-        msgs.say(msgs.MODEL_SET, model=model)
-    else:
-        say_window_model(number, model)
+
+    def say_model() -> None:
+        stamp = live_stamp(cfg, state)
+        if stamp != previous and cfg.session_file != Path(os.devnull):
+            # A resume comes back on the switched-to model before any turn ran on it.
+            record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
+        model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
+        if number is None:
+            msgs.say(msgs.MODEL_SET, model=model)
+        else:
+            say_window_model(number, model)
+
+    if arg or pick:
+        return select_model(arg, state, say_model)
+    say_model()
+    return None
 
 
 def say_window_model(number: int, model: str) -> None:

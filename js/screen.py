@@ -827,7 +827,7 @@ def drawing_into(telemetry, loop, scrollback: screen_scrollback.Scrollback, app)
 class InputEditor:
     """The input line as a buffer the `:` ex line acts on."""
 
-    def __init__(self, buffer: Buffer, submit: Callable[[], Coroutine]) -> None:
+    def __init__(self, buffer: Buffer, submit: Callable[[], None]) -> None:
         self._buffer = buffer
         self.submit = submit
 
@@ -876,7 +876,7 @@ def build_app(
     prompt: str | Callable[[], str],
     history,
     completer,
-    on_line: Callable[[str], Coroutine],
+    on_line: Callable[[str], None],
     on_interrupt: Callable[[], bool | None],
     on_eof: Callable[[], Awaitable | None],
     turn_active: Callable[[], bool] = lambda: False,
@@ -887,8 +887,6 @@ def build_app(
     key_bindings: KeyBindingsBase | None = None,
     keymap: keys.Keymap | None = None,
     echo: Callable[[str], bool] = lambda line: True,
-    quits: Callable[[str], bool] = lambda line: False,
-    running: Callable[[], bool] = lambda: True,
     application_factory: Callable | None = None,
     handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
@@ -913,11 +911,8 @@ def build_app(
     same window. While an exit is armed a row under the input says so. A
     sent line's paste markers (`js.pastes`) are expanded before ``on_line`` gets it; the
     scrollback echoes the line as typed when ``echo`` of the expanded line is true.
-    Sent lines are handled one at a time, in the order typed: a line waits,
-    not yet echoed, until ``on_line`` has returned for the one before it, so
-    what follows `/window 2` goes to window 2. A line ``quits`` is true of
-    does not wait, and a line whose turn comes while that one is handled, or
-    once ``running()`` is false, is dropped.
+    A sent line is echoed and handed to ``on_line`` as its Enter is read,
+    before the keys after it: what follows `/window 2` goes to window 2.
     ``windows`` holds the scrollback region's windows (`Windows`); the
     returned scrollback is the original conversation's. The window_N keys show window N, and
     the scroll keys, the fold keys and echo act on the window on screen;
@@ -928,8 +923,7 @@ def build_app(
     history. ``agents`` (`js.agents_view.AgentsView`) is the agents pane
     above the status bar, shown while ``agents.shown``; the agents key brings
     it up and moves the focus between it and the input line. While a pane
-    (`KeysPane`) has the focus the status bar shows its keys instead, and a
-    pane a sent line's handler gave the focus keeps it once the line is done.
+    (`KeysPane`) has the focus the status bar shows its keys instead.
     ``board`` (`js.board_panel.BoardPanel`) is the board panel pinned at the
     top of the screen, shown while it has a message to show."""
     scrollback = screen_scrollback.Scrollback()
@@ -949,54 +943,17 @@ def build_app(
     # The focusable panes that put their keys on the status bar.
     panes: list[KeysPane] = []
 
-    # Held while a sent line is handled; the lines after it wait here in order.
-    handling = asyncio.Lock()
-    # The quitting lines being handled: `/quit` takes a while to end the
-    # session when it saves a note or a command still runs.
-    quitting: list[str] = []
-
-    def take_line() -> str:
+    def send() -> None:
         line = input_buffer.text
         input_buffer.append_to_history()
         input_buffer.reset()
-        return line
-
-    async def send(line: str) -> None:
         sent = pastes.expand(line).strip()
-        if not sent:
-            await handle(line, sent)
-        elif quits(sent):
-            quitting.append(sent)
-            try:
-                await handle(line, sent)
-            finally:
-                quitting.remove(sent)
-        else:
-            async with handling:
-                if running() and not quitting:
-                    await handle(line, sent)
-
-    async def handle(line: str, sent: str) -> None:
         windows.scrollback().line_sent()
         if sent and echo(sent):
             windows.scrollback().append(display.user_line(line))
-        for pane in panes:
-            pane.asked = False
-        await on_line(sent)
-        # A pane the line gave the focus (`/agents`) keeps it, whatever ran
-        # after the command asked for it.
-        for pane in panes:
-            if pane.asked and pane.shown():
-                pane.asked = False
-                get_app().layout.focus(pane.window)
-                get_app().invalidate()
+        on_line(sent)
 
-    editor = InputEditor(input_buffer, lambda: send(take_line()))
-
-    def _enter(event) -> Coroutine:
-        # The line is taken as the key is read: the keys after it may already
-        # be in, and the coroutine runs only once they have been.
-        return send(take_line())
+    editor = InputEditor(input_buffer, send)
 
     def _ex_open(event) -> None:
         event.app.layout.focus(ex_buffer)
@@ -1093,8 +1050,8 @@ def build_app(
         return handler
 
     def _window_command(line: str):
-        async def handler(event) -> None:
-            await on_line(line)
+        def handler(event) -> None:
+            on_line(line)
             event.app.invalidate()
         return handler
 
@@ -1122,7 +1079,7 @@ def build_app(
 
     keymap = keymap if keymap is not None else keys.default_keymap()
     handlers = {
-        "submit": Handler(_enter, has_focus(input_buffer) & ~vi_mode),
+        "submit": Handler(lambda event: send(), has_focus(input_buffer) & ~vi_mode),
         "history_search": Handler(keys.history_search, has_focus(input_buffer) | is_searching),
         "ex_open": Handler(_ex_open, has_focus(input_buffer) & vi_navigation_mode),
         "ex_run": Handler(_ex_run, has_focus(ex_buffer)),
@@ -1317,14 +1274,11 @@ class KeysPane:
     its own keys on the status bar in place of the bar (`build_app`).
     ``window`` is what takes the focus, ``keys`` the line the bar shows on
     a terminal so many columns wide (`msgs.PANE_KEYS`), ``shown`` whether
-    the pane is on screen. ``asked``
-    is set when a sent line's handler gives the pane the focus, so the
-    screen gives it again once the line is done."""
+    the pane is on screen."""
 
     window: Window
     keys: Callable[[int], str]
     shown: Callable[[], bool]
-    asked: bool = False
 
 
 # How a pane's keys line names a key.
@@ -1429,12 +1383,10 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
     def focus_pane() -> None:
         agents.shown = True
-        keys_pane.asked = True
         get_app().layout.focus(pane)
         get_app().invalidate()
 
     def focus_input() -> None:
-        keys_pane.asked = False
         get_app().layout.focus(input_buffer)
         get_app().invalidate()
 
@@ -1472,8 +1424,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         for keys_of, act in bindings:
             for sequence in keys_of:
                 kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: _press(act))
-    keys_pane = KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown)
-    panes.append(keys_pane)
+    panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown))
 
     def _toggle(event) -> None:
         if not agents.shown or not get_app().layout.has_focus(pane):

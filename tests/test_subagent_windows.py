@@ -160,7 +160,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
 def _drive(keys: list[str], windows: screen.Windows) -> list[str]:
     lines: list[str] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def main() -> None:

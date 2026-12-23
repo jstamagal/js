@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shlex
 import subprocess
@@ -35,8 +36,7 @@ from . import (
     usage_display,
 )
 from .config import Config
-from .repl_job_commands import _on_loop
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
@@ -71,11 +71,11 @@ def _cmd_name(arg: str, state: ReplState | None, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
+async def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Open the session picker. A chosen session other than this one ends the
     REPL, and js starts again in that session's directory, agent and model."""
     try:
-        choice = session_picker.pick_session(Path.cwd(), query=arg)
+        choice = await asyncio.to_thread(session_picker.pick_session, Path.cwd(), query=arg)
     except Exception as exc:  # noqa: BLE001
         return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
     if choice is None:
@@ -160,7 +160,7 @@ def _answer(arg: str, state: ReplState, usage: msgs.Message, missing: msgs.Messa
     return n, answers[-n].strip("\n") + "\n"
 
 
-def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """Copy the answer as the model wrote it: no wrapping, marks or padding."""
     answer = _answer(arg, state, msgs.COPY_USAGE, msgs.COPY_NOTHING)
     if answer is None:
@@ -170,15 +170,18 @@ def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> str | None:
     if command is None:
         msgs.say(msgs.COPY_NO_CLIPBOARD)
         return None
+    return _copy(command, n, text)
+
+
+async def _copy(command: list[str], n: int, text: str) -> None:
     try:
         # wl-copy stays behind to serve the clipboard: no pipes it could hold open.
-        subprocess.run(command, input=text.encode(), stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=5, check=True)
+        await asyncio.to_thread(subprocess.run, command, input=text.encode(), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=5, check=True)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         msgs.say(msgs.FAILED, error=e)
-        return None
+        return
     msgs.say(msgs.COPY_DONE, n=n, chars=f"{len(text):,}")
-    return None
 
 
 async def _view_answer(argv: list[str], text: str) -> None:
@@ -193,19 +196,19 @@ async def _view_answer(argv: list[str], text: str) -> None:
         msgs.say(msgs.FAILED, error=e)
 
 
-def _cmd_view(arg: str, state: ReplState | None, cfg: Config) -> str | None:
-    if state is None or (schedule := state.schedule_on_screen) is None:
+def _cmd_view(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
+    if state is None or state.windows is None:
         msgs.say(msgs.VIEW_NEEDS_SCREEN)
         return None
     answer = _answer(arg, state, msgs.VIEW_USAGE, msgs.VIEW_NOTHING)
-    if answer is not None:
-        try:
-            argv = exline.editor_argv()
-        except (OSError, ValueError) as e:
-            msgs.say(msgs.FAILED, error=e)
-        else:
-            schedule(_view_answer(argv, answer[1]))
-    return None
+    if answer is None:
+        return None
+    try:
+        argv = exline.editor_argv()
+    except (OSError, ValueError) as e:
+        msgs.say(msgs.FAILED, error=e)
+        return None
+    return _view_answer(argv, answer[1])
 
 
 def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -274,23 +277,26 @@ def compact_window(arg: str, state: ReplState, window) -> str | None:
     if not isinstance(window, SubagentWindow):
         return msgs.WINDOW_COMPACT_NO_CHAT.said()
     busy = msgs.TURN_RUNNING.said(command="/compact")
-    return _on_loop(lambda: window.start_compact(*options, busy=busy))
+    return window.start_compact(*options, busy=busy)
 
 
-def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> Outcome:
     if sets_auto(arg):
         return _compact_auto(jsrc_line.first_word(arg)[1], state, cfg)
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
-    model, focus, forced = options
+    return _compact(state, cfg, *options)
+
+
+async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str, forced: bool) -> str | None:
     try:
         compact_cfg = state.config_for_turn(cfg)
         hooks = compaction.compact_hooks(state, compact_cfg)
         hooks["emit"], skipped = compaction.track_compact_skips(hooks["emit"])
         with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
-            result = compaction.compact_now_sync(compact_cfg, state.system, state.messages, model=model,
-                                                 focus=focus, forced=forced, **hooks)
+            result = await compaction.compact_now(compact_cfg, state.system, state.messages, model=model,
+                                                  focus=focus, forced=forced, **hooks)
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001

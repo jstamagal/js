@@ -507,7 +507,7 @@ def _drive(keys_typed: list[str], windows: screen.Windows):
     lines: list[str] = []
     buffers: list[str] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def main() -> None:

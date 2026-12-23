@@ -33,6 +33,7 @@ from js import (
     cli,
     fset,
     keys,
+    messages as msgs,
     owning_loop,
     persona as P,
     repl,
@@ -83,14 +84,21 @@ def repl_state(cfg, **state_kwargs):
     return repl.live_state(cfg, prompt_spec, **state_kwargs), prompt_spec
 
 
-def _screen(lines, wait, screen_parts, idle):
+def _screen(lines, wait, screen_parts, session):
     """A `build_screen` for `repl.Repl.run` that types `lines` (see
-    `stub_screen`); `idle()` returns once the turns the lines started have
-    ended."""
+    `stub_screen`) into the `repl.Repl` that `session()` returns."""
+
+    async def enter(line):
+        """Send `line`, and return once the command in it is over."""
+        chat = session()
+        chat._on_line(line)
+        await settled()
+        while any(isinstance(item, repl._Command) for item in chat.turns.waiting):
+            await asyncio.sleep(0)
 
     class AppStub:
-        def __init__(self, on_line, on_eof, on_ex):
-            self._on_line, self._on_eof, self._on_ex = on_line, on_eof, on_ex
+        def __init__(self, on_eof, on_ex):
+            self._on_eof, self._on_ex = on_eof, on_ex
             self._exited = False
             # What the real app draws on: its size is all the REPL reads of it.
             self.output = DummyOutput()
@@ -100,16 +108,16 @@ def _screen(lines, wait, screen_parts, idle):
             # which time the loop has run the startup output queued on it.
             await asyncio.sleep(0)
             if callable(lines):
-                handlers = (self._on_line, self._on_ex)
+                handlers = (enter, self._on_ex)
                 await lines(*handlers[:len(inspect.signature(lines).parameters)])
             else:
                 for line in lines:
                     if self._exited:
                         break
-                    await self._on_line(line.strip())
+                    await enter(line.strip())
                     if wait:
-                        await idle()
-            await idle()
+                        await session().idle()
+            await session().idle()
             if not self._exited:
                 self._on_eof()
 
@@ -138,8 +146,8 @@ def _screen(lines, wait, screen_parts, idle):
 
     def build_screen(*, on_line, on_eof, on_ex, **kwargs):
         if screen_parts is not None:
-            screen_parts.update(kwargs, on_line=on_line, on_eof=on_eof, on_ex=on_ex)
-        return AppStub(on_line, on_eof, on_ex), VisibleScrollback(sys.stdout)
+            screen_parts.update(kwargs, on_line=enter, on_eof=on_eof, on_ex=on_ex)
+        return AppStub(on_eof, on_ex), VisibleScrollback(sys.stdout)
 
     return build_screen
 
@@ -167,12 +175,8 @@ def stub_screen(monkeypatch, lines, *, wait: bool = False, screen_parts: dict | 
         sessions.append(session)
         return await _run(session, build_screen)
 
-    async def idle():
-        for session in sessions:
-            await session.idle()
-
     monkeypatch.setattr(repl.Repl, "run", run)
-    monkeypatch.setattr(screen, "build_app", _screen(lines, wait, screen_parts, idle))
+    monkeypatch.setattr(screen, "build_app", _screen(lines, wait, screen_parts, lambda: sessions[-1]))
 
 
 def run_async(monkeypatch, cfg, lines, *, wait: bool = False, screen_parts: dict | None = None,
@@ -181,27 +185,27 @@ def run_async(monkeypatch, cfg, lines, *, wait: bool = False, screen_parts: dict
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     state.debug_file = trace_to
     session = repl.Repl(cfg, state, prompt_spec)
-    return owning_loop.run_owning_loop(session.run(_screen(lines, wait, screen_parts, session.idle)))
+    return owning_loop.run_owning_loop(session.run(_screen(lines, wait, screen_parts, lambda: session)))
 
 
 def handled_while_a_turn_runs(monkeypatch, cfg, lines, **state_kwargs) -> list[str]:
     """Type a prompt, then each of `lines` while the turn it started still
-    runs; the lines the REPL handed to its command handler meanwhile, in
-    order. A line it refuses never reaches the handler."""
+    runs; the ones that were not refused because it does, in order."""
     started, release = asyncio.Event(), asyncio.Event()
-    handled: list[str] = []
+    refused: list[str] = []
 
     async def turn(*args, **kwargs):
         if not started.is_set():
             started.set()
             await release.wait()
 
-    handle_command = repl_commands.handle_command
+    run_command = repl_commands.run_command
 
-    def recording(line, state, cfg, **kwargs):
-        if started.is_set() and not release.is_set():
-            handled.append(line)
-        return handle_command(line, state, cfg, **kwargs)
+    def recording(line, state, cfg, depth=0, **kwargs):
+        ran, outcome = run_command(line, state, cfg, depth, **kwargs)
+        if isinstance(outcome, msgs.Said) and outcome.message is msgs.TURN_RUNNING:
+            refused.append(line)
+        return ran, outcome
 
     async def typing(enter):
         await enter("go")
@@ -211,9 +215,9 @@ def handled_while_a_turn_runs(monkeypatch, cfg, lines, **state_kwargs) -> list[s
         release.set()
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    monkeypatch.setattr(repl_commands, "handle_command", recording)
+    monkeypatch.setattr(repl_commands, "run_command", recording)
     run_async(monkeypatch, cfg, typing, **state_kwargs)
-    return handled
+    return [line for line in lines if line not in refused]
 
 
 WAIT_TIMEOUT = 10
@@ -238,12 +242,7 @@ async def thread_event(event: threading.Event, what: str, timeout: float = WAIT_
 
 
 async def settled() -> None:
-    """Run what a command queued on the loop before its Enter handler
-    returned. The command runs on an executor thread and queues its screen
-    writes, and any call it hops onto the loop, from there. When it finishes
-    before the loop thread has chained its future (a fast command, a busy
-    machine), asyncio completes that future at once, the handler's await does
-    not yield, and those writes are still queued when the handler returns."""
+    """Let the screen writes a command queued on the loop land."""
     await asyncio.sleep(0)
 
 
@@ -303,7 +302,7 @@ async def live_screen(**build_kwargs):
     keymap = build_kwargs.pop("keymap", None) or keys.default_keymap()
     windows = screen.Windows()
 
-    async def on_line(_line):
+    def on_line(_line):
         pass
 
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
