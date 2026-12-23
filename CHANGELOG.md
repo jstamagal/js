@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A paste or an image in the input line is one thing, not text that looks like one.** One Backspace deletes `[paste #1 +40 lines]` or `[image #1]` whole. Text you type or paste that reads like such a label is sent as it stands: it no longer turns into an earlier paste, or attaches an earlier image. `:e` shows a paste's text and keeps the line's images where their labels stand.
+
 - **`undo`, the wiki tools, `tavily_search` and `exa_search` are gone**, with the `wiki` command, `UNDO_SNAPSHOT_BYTES_MAX`, `TAVILY_API_KEY` and `EXA_API_KEY`. js no longer copies a file before it changes or removes it, so what `remove` deletes is gone. An agent that still lists one of these tools runs without it and says so in one line.
 
 - **`read` shows a PDF when `TOOL_RESULT_MAX` is 0 (no cap).** It said the PDF had no text.

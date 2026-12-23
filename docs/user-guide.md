@@ -768,7 +768,7 @@ the `*** Resumed` and `*** Model` notices.
 A paste of more than `PASTE_COLLAPSE_LINES` lines (10) or
 `PASTE_COLLAPSE_CHARS` characters (1000) shows in the input line as one
 marker, `[paste #N +X lines]` or `[paste #N X chars]`; the line sends the full
-text. The scrollback echoes the line with the marker; the
+text, and one Backspace deletes the marker whole. The scrollback echoes the line with the marker; the
 history file keeps the full text. A limit of 0 is no limit on that count.
 The terminal must send bracketed paste, which every common terminal does.
 

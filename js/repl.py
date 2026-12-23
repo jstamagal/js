@@ -1256,6 +1256,8 @@ class Repl:
         async def _on_line(line: str) -> None:
             if not line:
                 return
+            # A command and a subagent get the line as text; a turn attaches its images.
+            text = pastes.shown(line)
             shown = child_windows.on_screen()
             if shown is not None:
                 # Reserve the focused chat before yielding to another input.
@@ -1274,21 +1276,21 @@ class Repl:
                     return
                 command = contextvars.copy_context()
                 command.run(screen.writing_to.set, shown.scrollback)
-                handle = functools.partial(repl_commands.handle_command, line, state, cfg, window=shown)
+                handle = functools.partial(repl_commands.handle_command, text, state, cfg, window=shown)
                 handled = await loop.run_in_executor(None, command.run, handle)
                 if handled:
                     _sync_telemetry_from_live_settings(cfg, state, telemetry)
                     if not state.running:
                         await close()
                     return
-                shown.send(line)
+                shown.send(text)
                 return
             if _is_turn_state_command(line) and sup.turn_active():
                 msgs.say(msgs.TURN_RUNNING, command=line.split()[0])
                 return
             # In this task's context, so a command that takes the terminal (/view) finds the screen.
             handled = await loop.run_in_executor(None, contextvars.copy_context().run,
-                                                 repl_commands.handle_command, line, state, cfg)
+                                                 repl_commands.handle_command, text, state, cfg)
             if handled:
                 _sync_telemetry_from_live_settings(cfg, state, telemetry)
                 if not state.running:

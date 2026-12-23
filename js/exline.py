@@ -59,22 +59,31 @@ def append_note(text: str) -> Path:
 
 async def edit_buffer(editor: Editor, argv: list[str], path: Path | None = None) -> None:
     """Run ``argv`` on ``path`` (default: a temp file holding the buffer); the
-    buffer takes the file's text afterwards. Nothing is sent."""
+    buffer takes the file's text afterwards, the images it held where their
+    labels still stand. Nothing is sent."""
     temp = path is None
     if path is None:
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8", dir=paths.tmp_dir()) as fh:
-            fh.write(pastes.expand(editor.text))
+            fh.write(_text(editor))
         path = Path(fh.name)
     try:
         status = await editor.run([*argv, str(path)])
         # A nonzero exit (vim's :cq) means abort: keep the buffer as it was.
         if status in (None, 0) and path.is_file():
-            text = path.read_text(encoding="utf-8").removesuffix("\n")
-            # File contents are literal; protect embedded markers from expansion on submit.
-            editor.text = pastes.keep(text, 0) if pastes.expand(text) != text else text
+            text = pastes.literal(path.read_text(encoding="utf-8").removesuffix("\n"))
+            if temp:
+                for image in pastes.parts(pastes.expand(editor.text)):
+                    if isinstance(image, pastes.Image):
+                        text = text.replace(image, image.char)
+            editor.text = text
     finally:
         if temp:
             path.unlink(missing_ok=True)
+
+
+def _text(editor: Editor) -> str:
+    """The buffer as a file holds it: its pastes in full, its images' labels."""
+    return pastes.shown(pastes.expand(editor.text))
 
 
 Dispatch = Callable[[str], Awaitable[None]]
@@ -84,7 +93,7 @@ ExCommand = Callable[[str, Editor, Dispatch], Awaitable[None]]
 def _write_file(arg: str, editor: Editor) -> Path:
     path = Path(arg).expanduser() if arg else paths.notes_dir() / BUFFER_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(pastes.expand(editor.text) + "\n", encoding="utf-8")
+    path.write_text(_text(editor) + "\n", encoding="utf-8")
     return path
 
 
@@ -111,12 +120,12 @@ async def _edit(arg: str, editor: Editor, dispatch: Dispatch) -> None:
 
 
 async def _read(arg: str, editor: Editor, dispatch: Dispatch) -> None:
-    editor.insert(Path(arg).expanduser().read_text(encoding="utf-8"))
+    editor.insert(pastes.literal(Path(arg).expanduser().read_text(encoding="utf-8")))
 
 
 async def _note(arg: str, editor: Editor, dispatch: Dispatch) -> None:
     if arg:
-        append_note(arg)
+        append_note(pastes.shown(arg))
     else:
         argv = editor_argv()
         notes = paths.notes_dir() / NOTES_FILE

@@ -1,11 +1,16 @@
-"""Large bracketed pastes collapse to one marker in the input line.
+"""What stands in the input line besides typed text: large pastes and clipboard
+images.
 
-A paste of more than `PASTE_COLLAPSE_LINES` lines, or more than
-`PASTE_COLLAPSE_CHARS` characters, is kept here and the input line shows
-`[paste #N +X lines]` (or `[paste #N X chars]` when only the character limit
-is passed) in its place (pi's editor). When the line is sent, `expand`
-puts every kept paste back, so the model reads the full text. Pastes are kept
-for the life of the process, so a marker recalled from history still expands.
+Each of them is a `Part`, kept here for the life of the process and held in
+the line as one character of its own from a private plane of Unicode. The
+screen draws the part's label in its place (`PartLabels`): `[paste #N +X lines]`,
+`[paste #N X chars]` when only the character limit is passed, or `[image #N]`.
+So Backspace takes a part whole, a line recalled from history still holds it,
+and text that reads like a label is only text. `parts` is the one reader of
+such a line; `expand` puts the pastes back and `shown` puts labels in.
+
+A bracketed paste of more than `PASTE_COLLAPSE_LINES` lines, or more than
+`PASTE_COLLAPSE_CHARS` characters, becomes a part (pi's editor).
 """
 
 from __future__ import annotations
@@ -14,58 +19,96 @@ import re
 from collections.abc import Callable, Mapping
 
 from prompt_toolkit.enums import DEFAULT_BUFFER
+from prompt_toolkit.formatted_text.utils import fragment_list_to_text
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout.processors import Processor, Transformation, TransformationInput
+from prompt_toolkit.layout.utils import explode_text_fragments
 
 from . import messages as msgs, settings as _settings
 
-_MARKER = re.compile(r"\[paste #(\d+)(?: \+\d+ lines| \d+ chars)\]")
-_pastes: dict[int, str] = {}
+# The characters parts take, in the order they are kept: plane 16's private
+# use up to U+10EEEE, which kitty draws pictures with.
+_FIRST = 0x100000
+_PART = re.compile("([\U00100000-\U0010eeed])")
 
 
-def normalize(data: str) -> str:
-    """Pasted text with its line endings made `\\n`, as prompt_toolkit does."""
-    return data.replace("\r\n", "\n").replace("\r", "\n")
+class Part(str):
+    """One part of the input line that is not typed text: its label as text,
+    the `char` that stands for it in the line, and what it holds."""
+
+    char: str
+    content: str | bytes
 
 
-def marker(n: int, text: str, line_limit: int) -> str:
-    lines = text.count("\n") + 1
-    if line_limit > 0 and lines > line_limit:
-        return msgs.PASTE_MARKER_LINES.format(n=n, lines=lines)
-    return msgs.PASTE_MARKER_CHARACTERS.format(n=n, value=len(text))
+class Paste(Part):
+    content: str
 
 
-def collapses(text: str, line_limit: int, char_limit: int) -> bool:
-    """Whether a paste of ``text`` shows as a marker. A limit of 0 is no limit."""
-    lines = text.count("\n") + 1
-    return (line_limit > 0 and lines > line_limit) or (char_limit > 0 and len(text) > char_limit)
+class Image(Part):
+    content: bytes
+
+
+_kept: list[Part] = []
+
+
+def _keep(kind: type[Part], label: Callable[[int], str], content: str | bytes) -> str:
+    part = kind(label(1 + sum(isinstance(kept, kind) for kept in _kept)))
+    part.char, part.content = chr(_FIRST + len(_kept)), content
+    _kept.append(part)
+    return part.char
 
 
 def keep(text: str, line_limit: int) -> str:
-    """Keep ``text`` and return the marker that stands for it."""
-    store = _pastes
-    n = len(store) + 1
-    store[n] = text
-    return marker(n, text, line_limit)
+    """Keep the paste ``text``; the character that stands for it."""
+    lines = text.count("\n") + 1
+
+    def label(n: int) -> str:
+        if 0 < line_limit < lines:
+            return msgs.PASTE_MARKER_LINES.format(n=n, lines=lines)
+        return msgs.PASTE_MARKER_CHARACTERS.format(n=n, value=len(text))
+    return _keep(Paste, label, text)
+
+
+def keep_image(data: bytes) -> str:
+    """Keep the image ``data``; the character that stands for it."""
+    return _keep(Image, lambda n: msgs.IMAGE_PLACEHOLDER.format(n=n), data)
+
+
+def parts(line: str) -> list[str]:
+    """``line`` cut into its runs of text and its `Part`s, in order."""
+    return [_kept[at] if _PART.match(piece) and (at := ord(piece[0]) - _FIRST) < len(_kept) else piece
+            for piece in _PART.split(line) if piece]
 
 
 def expand(line: str) -> str:
-    """``line`` with each kept paste's marker replaced by the paste, in one
-    pass: a marker inside a paste stays as it is."""
-    if "[paste #" not in line:
-        return line
+    """``line`` with its pastes put back, as it is sent; an image stays the
+    character `attach.split_repl_attachments` attaches it by."""
+    return "".join(part.content if isinstance(part, Paste) else part.char if isinstance(part, Image) else part
+                   for part in parts(line))
 
-    def fill(match: re.Match) -> str:
-        return _pastes.get(int(match.group(1)), match.group(0))
 
-    return _MARKER.sub(fill, line)
+def shown(line: str) -> str:
+    """``line`` with each part's label in its place."""
+    return "".join(parts(line))
+
+
+def literal(text: str) -> str:
+    """``text`` from outside js as the line takes it: its line endings made
+    `\\n`, as prompt_toolkit does, and no character a part could have."""
+    return _PART.sub("\ufffd", text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def collapses(text: str, line_limit: int, char_limit: int) -> bool:
+    """Whether a paste of ``text`` becomes a part. A limit of 0 is no limit."""
+    return 0 < line_limit < text.count("\n") + 1 or 0 < char_limit < len(text)
 
 
 def insert(buffer, data: str, settings: Mapping | None) -> None:
-    """Insert pasted ``data`` at the cursor: the marker for a large paste into
+    """Insert pasted ``data`` at the cursor: a part for a large paste into
     the input line (the buffer named DEFAULT_BUFFER), the text itself
-    otherwise. The ex line and the history search never expand markers."""
-    text = normalize(data)
+    otherwise, as in the ex line and the history search."""
+    text = literal(data)
     line_limit = int(_settings.knob(settings, "PASTE_COLLAPSE_LINES") or 0)
     char_limit = int(_settings.knob(settings, "PASTE_COLLAPSE_CHARS") or 0)
     if buffer.name == DEFAULT_BUFFER and collapses(text, line_limit, char_limit):
@@ -82,3 +125,29 @@ def key_bindings(get_settings: Callable[[], Mapping | None]) -> KeyBindings:
         insert(event.current_buffer, event.data, get_settings())
 
     return kb
+
+
+class PartLabels(Processor):
+    """Draws each part of an input buffer's line as its label. The cursor
+    steps over a label as the one character it is."""
+
+    def apply_transformation(self, transformation_input: TransformationInput) -> Transformation:
+        fragments = transformation_input.fragments
+        if _PART.search(fragment_list_to_text(fragments)) is None:
+            return Transformation(fragments)
+        drawn, starts, at = [], [], 0
+        for style, char, *_ in explode_text_fragments(fragments):
+            text = shown(char)
+            drawn.append((style, text))
+            starts.append(at)
+            at += len(text)
+
+        def source_to_display(position: int) -> int:
+            return starts[position] if position < len(starts) else at + position - len(starts)
+
+        def display_to_source(position: int) -> int:
+            if position >= at:
+                return len(starts) + position - at
+            return next(n for n in reversed(range(len(starts))) if starts[n] <= position)
+
+        return Transformation(drawn, source_to_display, display_to_source)
