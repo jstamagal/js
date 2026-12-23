@@ -12,8 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_lazy_tool_discovery import _cfg
-from turn_driver import config as turn_config, reply, run as run_turn
+from turn_driver import config, reply, run as run_turn
 
 from js import paths, result_caps, runtime
 from js.toolkit import core as tool_core, fs, patch as patch_tool
@@ -60,7 +59,7 @@ def _dispatch(calls, registry, context) -> list[tuple[str, str]]:
     """The (call id, result) of each of ``calls``, made as one batch by the
     model in a turn on PARALLEL_TOOLS_MAX ``context.max_parallel_tools``, in
     the order the turn records them."""
-    cfg = turn_config(context.cwd, max_parallel_tools=context.max_parallel_tools)
+    cfg = config(context.cwd, max_parallel_tools=context.max_parallel_tools)
     with pytest.MonkeyPatch.context() as monkeypatch:
         turn = run_turn(context.cwd, monkeypatch, registry, [calls], cfg=cfg, context=context)
     return [(message["tool_call_id"], message["content"]) for message in turn.messages
@@ -201,7 +200,7 @@ def test_a_clip_of_one_parallel_read_keeps_the_other_reads_coverage(tmp_path, mo
         reply(text="done"),
     ])
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: next(results))
-    cfg = replace(_cfg(tmp_path), max_tool_result_bytes=0, max_tool_results_per_turn_bytes=8000,
+    cfg = replace(config(tmp_path), max_tool_result_bytes=0, max_tool_results_per_turn_bytes=8000,
                   max_tool_result_inline_bytes=0, max_read_lines=5000, max_read_bytes=0,
                   max_parallel_tools=8)
 
@@ -242,7 +241,7 @@ def test_cancel_mid_batch_keeps_finished_results_and_starts_nothing_new(tmp_path
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: reply(
         ("c1", "look", '{"n":1}'), ("c2", "look", '{"n":2}'), ("c3", "look", '{"n":3}'),
         ("c4", "change", '{"n":4}')))
-    cfg = replace(_cfg(tmp_path), max_parallel_tools=2)
+    cfg = replace(config(tmp_path), max_parallel_tools=2)
 
     async def run():
         job = asyncio.create_task(runtime.run_turn_async(

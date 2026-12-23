@@ -4,8 +4,7 @@ import threading
 from dataclasses import replace
 
 import pytest
-from test_lazy_tool_discovery import _cfg
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import memory, result_caps, runtime, supervisor
 from js.toolkit.core import Tool, ToolContext
@@ -48,7 +47,7 @@ def test_cancel_keeps_completed_results_and_stops_forward_work(tmp_path, monkeyp
 
     async def run():
         job = asyncio.create_task(runtime.run_turn_async(
-            _cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+            config(tmp_path), "system", messages, runtime.Telemetry(None),
             tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True))
         while not entered.is_set():
             if job.done():
@@ -105,7 +104,7 @@ def test_cancel_retains_completed_fan_out_and_sync_results_with_batch_cap(tmp_pa
                              Tool("leaf", "test", leaf, {})), {})
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: reply(
         ("f1", "fan", '{"n":1}'), ("f2", "fan", '{"n":2}'), ("l1", "leaf", '{}')))
-    cfg = replace(_cfg(tmp_path), max_tool_results_per_turn_bytes=300)
+    cfg = replace(config(tmp_path), max_tool_results_per_turn_bytes=300)
     context = ToolContext(cwd=tmp_path)
 
     async def run():
@@ -176,7 +175,7 @@ def test_cancel_interrupts_a_kernel_cell_left_in_flight(tmp_path, monkeypatch):
 
     async def run():
         job = asyncio.create_task(runtime.run_turn_async(
-            _cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+            config(tmp_path), "system", messages, runtime.Telemetry(None),
             tool_registry=registry, tool_context=context, suppress_output=True))
         while not entered.is_set():
             if job.done():
@@ -231,7 +230,7 @@ def test_cancel_revokes_a_kernel_tools_pending_approval(tmp_path, monkeypatch):
                 return None
 
             job = asyncio.create_task(runtime.run_turn_async(
-                _cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+                config(tmp_path), "system", messages, runtime.Telemetry(None),
                 tool_registry=registry, tool_context=context, suppress_output=True, approve=approve))
             try:
                 await asyncio.wait_for(entered.wait(), 2)

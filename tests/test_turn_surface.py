@@ -9,8 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_lazy_tool_discovery import _cfg
-from turn_driver import one_turn, reply
+from turn_driver import config, one_turn, reply
 
 from js import memory, runtime
 from js.toolkit import ToolContext
@@ -19,7 +18,7 @@ from js.turn_surface import SurfaceJournal
 
 
 def test_a_surface_saved_by_another_agent_is_not_restored(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     scope = {"version": 1, "agent_id": "elsewhere"}
     memory.append_tool_surface(cfg.session_file, {**scope, "ids": ["native:shell"], "mcp_sources": []})
     seen = []
@@ -39,7 +38,7 @@ def test_a_surface_saved_by_another_agent_is_not_restored(tmp_path, monkeypatch)
 def test_a_surface_saved_under_this_scope_is_restored(tmp_path, monkeypatch, cwd):
     """A surface saved before the directory left the scope carries its
     directory; it is restored in any other."""
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     memory.append_tool_surface(cfg.session_file, {
         "version": 1, "agent_id": cfg.agent_id, **({"cwd": cwd} if cwd else {}),
         "ids": ["native:shell"], "mcp_sources": []})

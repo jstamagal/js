@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 
 from tool_loading import callable_names
-from turn_driver import one_turn, reply, run
+from turn_driver import config, one_turn, reply, run
 
 from js import context_budget, runtime, skills as skills_mod
-from js.config import Config
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import ToolContext, discovery
@@ -31,29 +29,6 @@ def _names(surface) -> list[str]:
 
 def _spec_names(specs: list[dict]) -> list[str]:
     return [spec["function"]["name"] for spec in specs]
-
-
-def _cfg(tmp_path: Path, settings: dict | None = None) -> Config:
-    return Config(
-        agent_id="lazy-test",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "lazy-test",
-        model="offline-test",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "lazy-test",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "lazy-test" / "session.jsonl",
-        prompts_dir=tmp_path / "prompts",
-        settings=settings or {},
-    )
 
 
 def test_catalog_search_is_stable_and_respects_selected_policy(tmp_path, monkeypatch):
@@ -170,7 +145,7 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     messages = [{"role": "user", "content": "Inspect the assembly"}]
     one_turn(
-        _cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+        config(tmp_path), "system", messages, runtime.Telemetry(None),
         tool_registry=registry, tool_context=context, skill_catalog=catalog,
         suppress_output=True,
     )
@@ -319,7 +294,7 @@ def test_discovery_cannot_authorize_another_call_from_same_response(monkeypatch,
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     messages = [{"role": "user", "content": "inspect"}]
     one_turn(
-        _cfg(tmp_path),
+        config(tmp_path),
         "system",
         messages,
         runtime.Telemetry(None),
@@ -350,10 +325,7 @@ def test_runtime_ignores_configured_alias_that_uses_discovery_name(monkeypatch, 
         return next(results)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
-    cfg = _cfg(
-        tmp_path,
-        {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"read": "tool_discovery"}}]},
-    )
+    cfg = config(tmp_path, {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"read": "tool_discovery"}}]})
     messages = [{"role": "user", "content": "find tools"}]
     one_turn(
         cfg,
@@ -388,10 +360,7 @@ def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     registry = build_default_registry().select(["browser_probe:lazy", "read:lazy"])
-    cfg = _cfg(
-        tmp_path,
-        {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"browser_probe": "Probe"}}]},
-    )
+    cfg = config(tmp_path, {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"browser_probe": "Probe"}}]})
     messages = [{"role": "user", "content": "inspect"}]
     context = ToolContext(cwd=tmp_path)
 
@@ -435,7 +404,7 @@ def test_context_budget_tool_tokens_track_the_emitted_schema_set(monkeypatch, tm
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     context = ToolContext(cwd=tmp_path)
     one_turn(
-        _cfg(tmp_path),
+        config(tmp_path),
         "system",
         [{"role": "user", "content": "inspect"}],
         runtime.Telemetry(None),
@@ -492,7 +461,7 @@ def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     messages = [{"role": "user", "content": "work"}]
-    one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+    one_turn(config(tmp_path), "system", messages, runtime.Telemetry(None),
              tool_registry=build_default_registry().select(["skill:eager", "shell:lazy", "read:lazy"]),
              tool_context=ToolContext(cwd=tmp_path), skill_catalog=catalog, suppress_output=True)
 
@@ -521,7 +490,7 @@ def test_a_call_through_discovery_is_held_to_the_tools_own_schema(monkeypatch, t
     ])
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: next(results))
     messages = [{"role": "user", "content": "work"}]
-    one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+    one_turn(config(tmp_path), "system", messages, runtime.Telemetry(None),
              tool_registry=build_default_registry().select(["shell:lazy", "read:lazy"]),
              tool_context=ToolContext(cwd=tmp_path), suppress_output=True)
     results_by_id = {m["tool_call_id"]: m["content"] for m in messages if m.get("role") == "tool"}

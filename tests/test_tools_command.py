@@ -13,9 +13,8 @@ import json
 import stat
 
 import pytest
-from test_lazy_tool_discovery import _cfg
 from tool_loading import defined_tools
-from turn_driver import one_turn, reply
+from turn_driver import config, one_turn, reply
 
 from js import (
     memory,
@@ -41,7 +40,7 @@ def chat(tmp_path, monkeypatch):
     """A REPL state on an agent with shell, read and fs_search, fetch lazy;
     `chat.run(line)` runs a command and returns what it said, by entry."""
     monkeypatch.setattr(runtime.T.STOCK_CONTEXT, "cwd", tmp_path)
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     said: list[tuple[msgs.Message, dict]] = []
     real_say = msgs.say

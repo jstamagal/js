@@ -6,8 +6,7 @@ from pathlib import Path
 
 import ai
 import pytest
-from test_lazy_tool_discovery import _cfg
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import (
     compaction_summary,
@@ -32,7 +31,7 @@ def offline_metadata(monkeypatch):
 
 
 def _config(tmp_path):
-    return replace(_cfg(tmp_path), provider_id="openai", provider_api_key="offline",
+    return replace(config(tmp_path), provider_id="openai", provider_api_key="offline",
                    provider_base_url="http://127.0.0.1:1/v1")
 
 

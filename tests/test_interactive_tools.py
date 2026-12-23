@@ -9,8 +9,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from test_lazy_tool_discovery import _cfg
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import paths, runtime
 from js.toolkit import browser as browser_module
@@ -638,7 +637,7 @@ def test_browser_probe_runs_when_the_runtime_dispatches_it_on_a_live_loop(
     messages = [{"role": "user", "content": "probe the page"}]
 
     asyncio.run(runtime.run_turn_async(
-        _cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+        config(tmp_path), "system", messages, runtime.Telemetry(None),
         tool_registry=build_default_registry(),
         tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
     ))

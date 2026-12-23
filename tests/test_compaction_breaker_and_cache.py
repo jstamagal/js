@@ -10,8 +10,7 @@ from unittest.mock import AsyncMock
 import ai
 import pytest
 from ai.types.usage import Usage
-from test_lazy_tool_discovery import _cfg
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import (
     compaction,
@@ -46,7 +45,7 @@ def net_lines():
 
 
 def _config(tmp_path, compact: dict | None = None):
-    return replace(_cfg(tmp_path), provider_id="openai", provider_api_key="offline",
+    return replace(config(tmp_path), provider_id="openai", provider_api_key="offline",
                    provider_base_url="http://127.0.0.1:1/v1", max_output_tokens=500,
                    settings=dict(compact or {}))
 

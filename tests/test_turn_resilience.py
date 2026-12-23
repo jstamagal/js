@@ -13,8 +13,7 @@ from email.utils import format_datetime
 import ai
 import httpx
 import pytest
-from test_lazy_tool_discovery import _cfg
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import (
     compaction_summary,
@@ -46,7 +45,7 @@ def _config(tmp_path, runtime_settings: dict | None = None, *, window: int = 1_0
     settings = {"CONTEXT_SIZE": window}
     if runtime_settings:
         settings.update(runtime_settings)
-    return replace(_cfg(tmp_path, settings), **fields)
+    return replace(config(tmp_path, settings), **fields)
 
 
 def _run(cfg, messages, telemetry=None):

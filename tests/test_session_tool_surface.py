@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 
-from test_lazy_tool_discovery import _cfg
 from turn_driver import config, one_turn, reply, run
 
 from js import debug_trace, memory, runtime
@@ -23,7 +22,7 @@ def test_loaded_tools_survive_next_turn_and_fresh_context(tmp_path, monkeypatch)
         emitted.append([t.name for t in kwargs['tools']])
         return next(results)
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     registry = build_default_registry().select(['shell:lazy'])
     for prompt in ('load it', 'use it'):
         messages = [{'role': 'user', 'content': prompt}]
@@ -44,7 +43,7 @@ def test_unloaded_calls_explain_recovery_without_spending_retry_budget(monkeypat
     ])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(results))
     messages = [{'role': 'user', 'content': 'run'}]
-    one_turn(_cfg(tmp_path), 'system', messages, runtime.Telemetry(None),
+    one_turn(config(tmp_path), 'system', messages, runtime.Telemetry(None),
                      tool_registry=build_default_registry().select(['shell:lazy']),
                      tool_context=ToolContext(cwd=tmp_path))
     errors = [m['content'] for m in messages if m.get('role') == 'tool']
@@ -61,7 +60,7 @@ def test_tool_surface_reset_and_policy_reduction(tmp_path, monkeypatch):
         emitted.append([t.name for t in kwargs['tools']])
         return next(responses)
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     for selectors in (['shell:lazy'], ['read:lazy']):
         one_turn(cfg, 'system', [{'role': 'user', 'content': 'hi'}], runtime.Telemetry(None),
                          tool_registry=build_default_registry().select(selectors),
@@ -80,7 +79,7 @@ def test_sessionless_loading_does_not_fsync_devnull(tmp_path, monkeypatch):
     results = iter([reply(('load', 'tool_discovery', '{"load":"native:shell"}')), reply(text='done')])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(results))
     messages = [{'role': 'user', 'content': 'load'}]
-    one_turn(replace(_cfg(tmp_path), session_file=Path('/dev/null')), 'system', messages,
+    one_turn(replace(config(tmp_path), session_file=Path('/dev/null')), 'system', messages,
                      runtime.Telemetry(None), tool_registry=build_default_registry().select(['shell:lazy']),
                      tool_context=ToolContext(cwd=tmp_path))
     result = next(m['content'] for m in messages if m.get('role') == 'tool')
@@ -134,7 +133,7 @@ def test_load_does_not_authorize_sibling_and_next_call_can_recover(tmp_path, mon
     ])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(responses))
     messages = [{'role': 'user', 'content': 'run'}]
-    one_turn(_cfg(tmp_path), 'system', messages, runtime.Telemetry(None),
+    one_turn(config(tmp_path), 'system', messages, runtime.Telemetry(None),
                      tool_registry=build_default_registry().select(['shell:lazy']), tool_context=ToolContext(cwd=tmp_path))
     results = {m['tool_call_id']: m['content'] for m in messages if m.get('role') == 'tool'}
     assert 'same response' in results['early']
@@ -143,7 +142,7 @@ def test_load_does_not_authorize_sibling_and_next_call_can_recover(tmp_path, mon
 
 
 def test_restored_native_tools_obey_new_alias_profile(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, {"TOOL_ALIASES": [{'match': ['offline'], 'aliases': {'shell': 'Run'}}]})
+    cfg = config(tmp_path, {"TOOL_ALIASES": [{'match': ['offline'], 'aliases': {'shell': 'Run'}}]})
     memory.append_tool_surface(cfg.session_file, {'version': 1, 'agent_id': cfg.agent_id,
         'cwd': str(tmp_path.resolve()), 'ids': ['native:shell'], 'mcp_sources': []})
     seen = []
@@ -163,7 +162,7 @@ def test_cancelled_mcp_restore_closes_owned_host(tmp_path, monkeypatch):
     from js.mcp import host as host_module
     from js.mcp_config import MCPConfiguration, MCPServer
     server = MCPServer('example', 'example', 'stdio', command='unused')
-    cfg = replace(_cfg(tmp_path), mcp=MCPConfiguration((server,)))
+    cfg = replace(config(tmp_path), mcp=MCPConfiguration((server,)))
     memory.append_tool_surface(cfg.session_file, {'version': 1, 'agent_id': cfg.agent_id,
         'cwd': str(tmp_path.resolve()), 'ids': ['mcp:example__tool'], 'mcp_sources': ['example']})
     host = host_module.MCPHost(cfg.mcp)
