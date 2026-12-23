@@ -390,7 +390,7 @@ def test_text_or_binary_is_decided_by_content(tmp_path):
     wide.write_text("tok/s 41.2\n", encoding="utf-16")
     binary.write_bytes(b"abc\0def")
 
-    assert cleanup.is_text(text) and cleanup.is_text(wide) and not cleanup.is_text(binary)
+    assert [cleanup.is_text(cleanup.head(path)) for path in (text, wide, binary)] == [True, True, False]
 
 
 def test_an_in_tree_build_keeps_its_source(spaces):

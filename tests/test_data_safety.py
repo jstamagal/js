@@ -304,7 +304,7 @@ def test_gzip_keeps_a_file_and_its_compressed_twin(tmp_path):
 def test_two_cleanup_runs_on_one_archive_area_do_not_overlap(tmp_path):
     run, _piece = _area_piece(tmp_path)
     second = cleanup.Cleanup(run.workspace, run.ages, archive=run.area, log=tmp_path / "log")
-    with run.alone(), pytest.raises(cleanup.Busy), second.alone():
+    with run.alone(), pytest.raises(oslock.Busy), second.alone():
         pass
 
 

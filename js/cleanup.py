@@ -40,14 +40,16 @@ import gzip
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import atomic, messages as msgs, oslock, paths as _paths
+from . import atomic, oslock, paths as _paths
 from .session_store import slug
 
 INDEX = "INDEX.md"
@@ -75,8 +77,6 @@ _BUILD_TOP_KEPT = frozenset({"CMakeCache.txt", "compile_commands.json", "config.
 # and the text with those suffixes a build writes itself.
 _AGENT_TEXT_SUFFIXES = frozenset({".log", ".csv", ".tsv", ".md", ".txt", ".out", ".json", ".jsonl"})
 _BUILD_GENERATED_TEXT = frozenset({"install_manifest.txt", "CMakeCache.txt", "compile_commands.json"})
-# The file the workspace's index section lives in.
-_OWN_FILES = frozenset({INDEX})
 # Binary measurements whose handling is not settled: left and listed.
 _UNSETTLED_PREFIXES = ("perf.data",)
 _MAGIC = (
@@ -88,10 +88,6 @@ _MAGIC = (
     (b"\xff\xfb", "MP3 audio"), (b"OggS", "Ogg audio/video"), (b"fLaC", "FLAC audio"), (b"%PDF", "PDF"),
 )
 _ELF_TYPES = {1: "ELF object", 2: "ELF executable", 3: "ELF shared object or PIE executable", 4: "core file"}
-
-
-class Busy(Exception):
-    """Another cleanup run holds the archive area."""
 
 
 @dataclass(frozen=True)
@@ -139,24 +135,20 @@ def archive_area(workspace: Path) -> Path:
     return root / slug(workspace)
 
 
-def agent_workspaces() -> list[Path]:
-    """Each agent's work directory, `home/<agent>/`: every directory in the
-    home's `home/`."""
-    work = _paths.work_dir().resolve(strict=False)
-    try:
-        return sorted(child for child in work.iterdir()
-                      if child.is_dir() and not child.name.startswith("."))
-    except OSError:
-        return []
+def _subdirectories(directory: Path) -> list[Path]:
+    return sorted(child for child in directory.iterdir() if child.is_dir() and not child.name.startswith("."))
 
 
 def workspaces(entries: list[str]) -> list[Path]:
     """The directories `CLEANUP_DIRS` names, absolute; an entry ending `/*`
     names each directory inside it, the notes directory left out. No entries
-    names each agent's work directory (`agent_workspaces`). Raises ValueError
+    names each agent's work directory, `home/<agent>/`. Raises ValueError
     for an entry that is not absolute or ~."""
     if not entries:
-        return agent_workspaces()
+        try:
+            return _subdirectories(_paths.work_dir().resolve(strict=False))
+        except OSError:
+            return []
     notes = _paths.notes_dir().resolve(strict=False)
     out: list[Path] = []
     for entry in entries:
@@ -167,8 +159,7 @@ def workspaces(entries: list[str]) -> list[Path]:
             raise ValueError(f"CLEANUP_DIRS: {entry!r} is not an absolute or ~ path")
         path = path.resolve(strict=False)
         if each:
-            out.extend(sorted(child for child in path.iterdir()
-                              if child.is_dir() and not child.name.startswith(".") and child != notes))
+            out.extend(child for child in _subdirectories(path) if child != notes)
         else:
             out.append(path)
     return list(dict.fromkeys(out))
@@ -178,32 +169,31 @@ def workspaces(entries: list[str]) -> list[Path]:
 _WIDE_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 
 
-def is_text(path: Path) -> bool:
-    """Text by git's rule: no NUL byte in the first 8 KiB, or a UTF-16 or
-    UTF-32 byte order mark. An empty file is text."""
+def head(path: Path) -> bytes:
+    """The start of a file: as much as `is_text`, `kind` and `finished_binary` look at."""
     with path.open("rb") as stream:
-        head = stream.read(8192)
-    return b"\0" not in head or head.startswith(_WIDE_BOMS)
+        return stream.read(8192)
 
 
-def kind(path: Path) -> str:
-    """What a binary file is, from its first bytes."""
-    try:
-        with path.open("rb") as stream:
-            head = stream.read(32)
-    except OSError:
-        return "binary"
-    if head.startswith(b"\x7fELF") and len(head) >= 18:
-        order = "little" if head[5] == 1 else "big"
-        return _ELF_TYPES.get(int.from_bytes(head[16:18], order), "ELF")
-    if head.startswith(b"\x89PNG") and len(head) >= 24:
-        return f"PNG image {int.from_bytes(head[16:20], 'big')}x{int.from_bytes(head[20:24], 'big')}"
-    if head[4:8] == b"ftyp":
+def is_text(start: bytes) -> bool:
+    """Whether a file with this `head` is text, by git's rule: no NUL byte in
+    the first 8 KiB, or a UTF-16 or UTF-32 byte order mark. An empty file is text."""
+    return b"\0" not in start or start.startswith(_WIDE_BOMS)
+
+
+def _elf_number(start: bytes, at: int) -> int:
+    return int.from_bytes(start[at:at + 2], "little" if start[5] == 1 else "big")
+
+
+def kind(start: bytes) -> str:
+    """What the binary file with this `head` is."""
+    if start.startswith(b"\x7fELF") and len(start) >= 18:
+        return _ELF_TYPES.get(_elf_number(start, 16), "ELF")
+    if start.startswith(b"\x89PNG") and len(start) >= 24:
+        return f"PNG image {int.from_bytes(start[16:20], 'big')}x{int.from_bytes(start[20:24], 'big')}"
+    if start[4:8] == b"ftyp":
         return "MP4/QuickTime video"
-    for magic, name in _MAGIC:
-        if head.startswith(magic):
-            return name
-    return "binary"
+    return next((name for magic, name in _MAGIC if start.startswith(magic)), "binary")
 
 
 # ELF machines of GPU device code: a build's intermediate code objects
@@ -211,60 +201,45 @@ def kind(path: Path) -> str:
 _DEVICE_MACHINES = frozenset({190, 224})  # EM_CUDA, EM_AMDGPU
 
 
-def _finished_binary(path: Path) -> bool:
+def _finished_binary(start: bytes) -> bool:
     """A program or shared library a build produced: an ELF executable or
     shared object for a host machine."""
-    if kind(path) not in ("ELF executable", "ELF shared object or PIE executable"):
-        return False
-    with path.open("rb") as stream:
-        head = stream.read(20)
-    return int.from_bytes(head[18:20], "little" if head[5] == 1 else "big") not in _DEVICE_MACHINES
+    return (kind(start) in ("ELF executable", "ELF shared object or PIE executable")
+            and _elf_number(start, 18) not in _DEVICE_MACHINES)
 
 
-def _stamp(stat: os.stat_result, arrived: bool) -> float:
-    return max(stat.st_mtime, stat.st_ctime) if arrived else stat.st_mtime
+def _measure(path: Path, arrived: bool = False) -> tuple[float, int]:
+    """The newest modification time and the bytes of the files under
+    ``path``, or of ``path`` itself when it is a file or a link. Links are not
+    followed. Directory times are not counted, since removing junk changes
+    them, but a directory without files has its own. With ``arrived``, a
+    file's change time counts too, so a tree copied in with its old times
+    kept is as new as the copy."""
+    def stamp(info: os.stat_result) -> float:
+        return max(info.st_mtime, info.st_ctime) if arrived else info.st_mtime
+
+    try:
+        own = path.lstat()
+    except OSError:
+        return time.time(), 0
+    found = [] if stat.S_ISDIR(own.st_mode) else [own]
+    for root, _dirs, files in os.walk(path) if not found else ():
+        for name in files:
+            with contextlib.suppress(OSError):
+                found.append(os.lstat(os.path.join(root, name)))
+    return max(map(stamp, found), default=stamp(own)), sum(info.st_size for info in found)
 
 
 def newest(path: Path, *, arrived: bool = False) -> float:
-    """The newest modification time of the files under ``path`` (symlinks
-    not followed, directory times not counted: removing junk changes them),
-    or of ``path`` itself when it holds no file. With ``arrived``, a file's
-    change time counts too, so a tree copied in with its old times kept is
-    as new as the copy."""
-    try:
-        if path.is_symlink() or path.is_file():
-            return _stamp(path.lstat(), arrived)
-        best = None
-        for root, _dirs, files in os.walk(path):
-            for name in files:
-                with _quiet():
-                    mtime = _stamp(os.lstat(os.path.join(root, name)), arrived)
-                    best = mtime if best is None else max(best, mtime)
-        return best if best is not None else _stamp(path.lstat(), arrived)
-    except OSError:
-        return time.time()
+    return _measure(path, arrived)[0]
 
 
 def size(path: Path) -> int:
-    try:
-        if path.is_symlink() or path.is_file():
-            return path.lstat().st_size
-        total = 0
-        for root, _dirs, files in os.walk(path):
-            for name in files:
-                with _quiet():
-                    total += os.lstat(os.path.join(root, name)).st_size
-        return total
-    except OSError:
-        return 0
+    return _measure(path)[1]
 
 
-class _quiet:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, kind_, exc, tb):
-        return isinstance(exc, OSError)
+def _delete(path: Path) -> None:
+    shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
 
 
 def _is_tar(path: Path) -> bool:
@@ -281,11 +256,13 @@ def _date(stamp: float) -> str:
 
 
 def _human(count: float) -> str:
-    for unit in ("B", "KiB", "MiB", "GiB"):
-        if count < 1024 or unit == "GiB":
-            return f"{count:.0f} {unit}" if unit == "B" else f"{count:.1f} {unit}"
+    if count < 1024:
+        return f"{count:.0f} B"
+    for unit in ("KiB", "MiB", "GiB"):
         count /= 1024
-    return f"{count:.1f} GiB"
+        if count < 1024:
+            break
+    return f"{count:.1f} {unit}"
 
 
 class Cleanup:
@@ -301,7 +278,7 @@ class Cleanup:
         self.dry = dry
         self.now = _now() if now is None else now
         self.report = Report(self.workspace, self.area)
-        self.tracked = self._tracked(self.workspace)
+        self.tracked = self._tracked()
 
     # --- guards and bookkeeping ---------------------------------------
 
@@ -320,17 +297,18 @@ class Cleanup:
         went = f"  ->  {destination}" if destination is not None else ""
         self.report.lines.append(f"{_date(self.now)}  {action}  {path}{went}  {rule}")
 
-    def _remove(self, path: Path, reason: str) -> None:
+    def _remove(self, path: Path, reason: str, record: dict | None = None) -> None:
+        """Delete ``path``, on ``record`` when it was part of a piece."""
         path = self._inside(path)
         amount = size(path)
         if not self.dry:
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
+            _delete(path)
         self.report.freed += amount
         self.report.removed += 1
         self._log("deleted", path, f"{reason}, {_human(amount)}")
+        if record is not None:
+            record["removed"].append({"path": str(path.relative_to(self.workspace)), "bytes": amount,
+                                      "kind": reason.removeprefix("binary: ")})
 
     def _move(self, source: Path, target: Path, rule: str) -> None:
         source, target = self._inside(source), self._inside(target)
@@ -347,7 +325,7 @@ class Cleanup:
                 else:
                     shutil.copy2(source, staged, follow_symlinks=False)
                 os.rename(staged, target)
-                shutil.rmtree(source) if source.is_dir() else source.unlink()
+                _delete(source)
         self.report.moved += 1
         self._log("moved", source, rule, target)
 
@@ -364,39 +342,33 @@ class Cleanup:
         atomic.write(path, (json.dumps(record, indent=1, sort_keys=True) + "\n").encode("utf-8"))
 
     @staticmethod
-    def _tracked(directory: Path) -> set[Path]:
-        """The files a git repository holding ``directory`` tracks under it."""
+    def _git(directory: Path, *args: str) -> subprocess.CompletedProcess:
+        # No optional locks: `git status` would otherwise refresh the index,
+        # which for a linked worktree is inside the owner's repository.
+        return subprocess.run(["git", "--no-optional-locks", "-C", str(directory), *args],
+                              capture_output=True, timeout=300, check=False)
+
+    def _tracked(self) -> set[Path]:
+        """The files a git repository holding the workspace tracks under it."""
         try:
-            out = subprocess.run(["git", "--no-optional-locks", "-C", str(directory), "ls-files", "-z", "--full-name"],
-                                 capture_output=True, timeout=60, check=False)
-            top = subprocess.run(["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
-                                 capture_output=True, text=True, timeout=60, check=False)
+            listing = self._git(self.workspace, "ls-files", "-z")
         except (OSError, subprocess.SubprocessError):
             return set()
-        if out.returncode or top.returncode:
-            return set()
-        root = Path(top.stdout.strip())
-        return {(root / name.decode("utf-8", "surrogateescape")).resolve(strict=False)
-                for name in out.stdout.split(b"\0") if name}
+        names = [] if listing.returncode else listing.stdout.split(b"\0")
+        return {(self.workspace / os.fsdecode(name)).resolve(strict=False) for name in names if name}
 
     # --- the run ----------------------------------------------------------
 
     @contextlib.contextmanager
     def alone(self):
         """Hold the archive area alone for a run, an OS lock on its
-        directory; `Busy` when another run holds it."""
+        directory; `oslock.Busy` when another run holds it."""
         if self.dry:
             yield
             return
         self.area.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = oslock.take(self.area, oslock.EXCLUSIVE, wait=False)
-        except oslock.Busy as exc:
-            raise Busy(msgs.CLEANUP_RUNNING.said(area=self.area)) from exc
-        try:
+        with oslock.held(self.area, oslock.EXCLUSIVE, wait=False):
             yield
-        finally:
-            os.close(fd)
 
     def run(self) -> Report:
         """Finish any interrupted stage change, move each piece of work to
@@ -406,13 +378,23 @@ class Cleanup:
             self._recover()
         for entry in sorted(self.workspace.iterdir()):
             self._attempt(entry, self._live_entry)
-        if self.area.is_dir():
-            for entry in sorted(self.area.iterdir()):
+        for _name, entry in self._pieces():
+            if entry.is_dir() and not entry.is_symlink():
                 self._attempt(entry, self._archived_entry)
         if not self.dry:
             self._write_log()
             self.write_indexes()
         return self.report
+
+    def _pieces(self) -> Iterator[tuple[str, Path]]:
+        """Each archived piece, a directory or a `.tar`: its name and its path."""
+        for path in sorted(self.area.iterdir()) if self.area.is_dir() else ():
+            if path.name.startswith(".") or path.name in (INDEX, RECORDS, DESCRIPTIONS):
+                continue
+            if _is_tar(path):
+                yield path.name[:-4], path
+            elif path.is_dir():
+                yield path.name, path
 
     def _attempt(self, entry: Path, step) -> None:
         try:
@@ -425,7 +407,7 @@ class Cleanup:
 
     def _live_entry(self, entry: Path) -> None:
         name = entry.name
-        if name.startswith(".") or name in _OWN_FILES or entry.is_symlink():
+        if name.startswith(".") or name == INDEX or entry.is_symlink():
             return
         resolved = entry.resolve(strict=False)
         if resolved in self.tracked or self.area.is_relative_to(resolved):
@@ -439,8 +421,9 @@ class Cleanup:
             self._archive_piece(entry)
 
     def _loose_file(self, path: Path) -> None:
-        if not is_text(path):
-            self._remove(path, f"binary: {kind(path)}")
+        start = head(path)
+        if not is_text(start):
+            self._remove(path, f"binary: {kind(start)}")
             return
         group = f"loose-{_date(path.lstat().st_mtime)}"
         target = self.area / group / path.name
@@ -459,7 +442,8 @@ class Cleanup:
         if target.exists() or (self.area / f"{piece.name}.tar").exists():
             self.report.left.append((piece, f"{target} already exists in the archive"))
             return
-        if any(path.is_relative_to(piece.resolve(strict=False)) for path in self.tracked):
+        resolved = piece.resolve(strict=False)
+        if any(path.is_relative_to(resolved) for path in self.tracked):
             self.report.left.append((piece, "holds files the workspace's git repository tracks"))
             return
         record = {"removed": [], "kept_from_builds": [], "patches": [], "retired": [], **self._record(piece.name)}
@@ -482,33 +466,34 @@ class Cleanup:
     def _clean_tree(self, piece: Path, directory: Path, record: dict) -> bool:
         """Remove the junk under ``directory``; False when a source checkout
         under it could not be settled, so the piece must stay live."""
-        settled = True
-        if self._is_checkout(directory) and directory != piece:
-            return self._checkout(piece, directory, record)
-        if directory == piece and self._is_checkout(directory):
-            return False
+        if self._is_checkout(directory):
+            return directory != piece and self._checkout(piece, directory, record)
         try:
             entries = sorted(directory.iterdir())
         except OSError as exc:
             self.report.failed.append((directory, str(exc)))
             return False
+        settled = True
         for entry in entries:
-            if entry.is_symlink():
+            if entry.is_symlink() or entry.name == ".git":
                 continue
-            if entry.is_dir():
-                if entry.name == ".git":
-                    continue
-                if self._is_checkout(entry):
-                    settled = self._clean_tree(piece, entry, record) and settled
-                elif self._junk_tree(entry):
-                    self._remove_tree(entry, record, f"regenerable tree: {entry.name}")
-                elif self._is_build(entry):
-                    self._build_directory(piece, entry, record)
-                else:
-                    settled = self._clean_tree(piece, entry, record) and settled
-            elif entry.is_file():
+            if entry.is_file():
                 self._file(entry, record)
+            elif entry.is_dir() and not self._generated(piece, entry, record):
+                settled = self._clean_tree(piece, entry, record) and settled
         return settled
+
+    def _generated(self, piece: Path, directory: Path, record: dict) -> bool:
+        """Clear ``directory`` when a tool or a build made it; False when none did."""
+        if self._is_checkout(directory):
+            return False
+        if self._junk_tree(directory):
+            self._remove(directory, f"regenerable tree: {directory.name}", record)
+        elif self._is_build(directory):
+            self._build_directory(piece, directory, record)
+        else:
+            return False
+        return True
 
     def _junk_tree(self, path: Path) -> bool:
         if path.name in _JUNK_TREES or (path / "pyvenv.cfg").is_file():
@@ -533,18 +518,12 @@ class Cleanup:
             self.report.left.append((path, "binary measurement, not settled"))
             return
         try:
-            text = is_text(path)
+            start = head(path)
         except OSError as exc:
             self.report.failed.append((path, str(exc)))
             return
-        if not text:
-            what = kind(path)
-            record["removed"].append({"path": str(path.relative_to(self.workspace)), "bytes": size(path), "kind": what})
-            self._remove(path, f"binary: {what}")
-
-    def _remove_tree(self, path: Path, record: dict, reason: str) -> None:
-        record["removed"].append({"path": str(path.relative_to(self.workspace)), "bytes": size(path), "kind": reason})
-        self._remove(path, reason)
+        if not is_text(start):
+            self._remove(path, f"binary: {kind(start)}", record)
 
     def _build_kept(self, build: Path) -> list[Path]:
         """What a build directory gives up before it goes: the files at its
@@ -552,13 +531,12 @@ class Cleanup:
         CMake wrote, generated build information, ctest's log, the text an
         agent left by running from it, and its finished programs and shared
         libraries."""
-        kept: list[Path] = []
-        for name in _BUILD_TOP_KEPT:
-            if (build / name).is_file():
-                kept.append(build / name)
-        kept.extend(sorted((build / "CMakeFiles").glob("*/CMake*Compiler.cmake")))
-        kept.extend(sorted((build / "Testing" / "Temporary").glob("LastTest.log*")))
-        kept.extend(sorted(path for path in (build / "meson-info").glob("*") if path.is_file()))
+        # In the order found, each once.
+        kept = dict.fromkeys([
+            *(build / name for name in sorted(_BUILD_TOP_KEPT) if (build / name).is_file()),
+            *sorted((build / "CMakeFiles").glob("*/CMake*Compiler.cmake")),
+            *sorted((build / "Testing" / "Temporary").glob("LastTest.log*")),
+            *sorted(path for path in (build / "meson-info").glob("*") if path.is_file())])
         for root, dirs, files in os.walk(build):
             here = Path(root)
             # Generated trees, and the builds nested inside this one.
@@ -568,25 +546,22 @@ class Cleanup:
                 path = here / name
                 if path.is_symlink() or path in kept:
                     continue
-                if "build-info" in name or "build_info" in name:
-                    kept.append(path)
-                    continue
-                try:
-                    if is_text(path):
+                with contextlib.suppress(OSError):
+                    if "build-info" in name or "build_info" in name:
+                        kept[path] = None
+                    elif is_text(start := head(path)):
                         if path.suffix in _AGENT_TEXT_SUFFIXES and name not in _BUILD_GENERATED_TEXT:
-                            kept.append(path)
-                    elif _finished_binary(path):
-                        kept.append(path)
-                except OSError:
-                    continue
+                            kept[path] = None
+                    elif _finished_binary(start):
+                        kept[path] = None
         # Symlinks to kept libraries (libfoo.so -> libfoo.so.1) come too.
+        real = {path.resolve(strict=False) for path in kept}
         for root, _dirs, files in os.walk(build):
             for name in files:
                 path = Path(root) / name
-                if path.is_symlink() and (path.parent / os.readlink(path)).resolve(strict=False) in {
-                        item.resolve(strict=False) for item in kept}:
-                    kept.append(path)
-        return list(dict.fromkeys(kept))
+                if path.is_symlink() and path.resolve(strict=False) in real:
+                    kept[path] = None
+        return list(kept)
 
     def _build_directory(self, piece: Path, build: Path, record: dict) -> None:
         kept = self._build_kept(build)
@@ -595,28 +570,16 @@ class Cleanup:
             target = self._inside(destination / path.relative_to(build))
             if not self.dry:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                if path.is_symlink():
-                    target.unlink(missing_ok=True)
-                    target.symlink_to(os.readlink(path))
-                    # The link's own time, so the clock goes on from the piece's.
-                    link = path.lstat()
-                    os.utime(target, (link.st_atime, link.st_mtime), follow_symlinks=False)
-                else:
-                    shutil.copy2(path, target)
+                target.unlink(missing_ok=True)
+                # Times kept, a link's own too, so the clock goes on from the piece's.
+                shutil.copy2(path, target, follow_symlinks=False)
             record["kept_from_builds"].append(str(target.relative_to(piece)))
         # What was copied out is not freed.
         copied = sum(size(path) for path in kept if not path.is_symlink())
-        self._remove_tree(build, record, "build directory")
+        self._remove(build, "build directory", record)
         self.report.freed -= copied
 
     # --- source checkouts -------------------------------------------------
-
-    @staticmethod
-    def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess:
-        # No optional locks: `git status` would otherwise refresh the index,
-        # which for a linked worktree is inside the owner's repository.
-        return subprocess.run(["git", "--no-optional-locks", "-C", str(checkout), *args],
-                              capture_output=True, timeout=300, check=False)
 
     def _checkout(self, piece: Path, checkout: Path, record: dict) -> bool:
         """Settle a linked worktree whose repository is outside the
@@ -627,10 +590,7 @@ class Cleanup:
         # what is left is what counts.
         for entry in sorted(checkout.iterdir()):
             if entry.is_dir() and not entry.is_symlink() and entry.name != ".git":
-                if self._junk_tree(entry):
-                    self._remove_tree(entry, record, f"regenerable tree: {entry.name}")
-                elif self._is_build(entry):
-                    self._build_directory(piece, entry, record)
+                self._generated(piece, entry, record)
         if not (checkout / ".git").is_file():
             return False
         listing = self._git(checkout, "worktree", "list", "--porcelain")
@@ -657,7 +617,7 @@ class Cleanup:
             code, name = item[:2], item[3:]
             path = checkout / name
             if code in ("??", "!!"):
-                if path.is_file() and not path.is_symlink() and is_text(path):
+                if path.is_file() and not path.is_symlink() and is_text(head(path)):
                     untracked.append(name)
             else:
                 changed = True
@@ -702,10 +662,6 @@ class Cleanup:
     # --- days 60 and 90 ---------------------------------------------------
 
     def _archived_entry(self, entry: Path) -> None:
-        if entry.name.startswith(".") or entry.name in _OWN_FILES or entry.name in (RECORDS, DESCRIPTIONS):
-            return
-        if not entry.is_dir() or entry.is_symlink():
-            return
         age = self.now - newest(entry)
         record = self._record(entry.name)
         if age >= self.ages.gzip and not record.get("gzipped"):
@@ -740,20 +696,15 @@ class Cleanup:
                 target = mirror / f"{name}.gz"
                 if source.is_symlink():
                     link = os.readlink(source)
-                    pointed = here / link
-                    if not os.path.isabs(link) and pointed.is_file():
+                    if not os.path.isabs(link) and (here / link).is_file():
                         link += ".gz"
                     target.symlink_to(link)
-                    stat = source.lstat()
-                    os.utime(target, (stat.st_atime, stat.st_mtime), follow_symlinks=False)
-                    continue
-                stat = source.lstat()
-                # "x": the staging tree never has a file written over.
-                with source.open("rb") as raw, open(target, "xb") as out, \
-                        gzip.GzipFile(fileobj=out, mode="wb", mtime=int(stat.st_mtime), filename="") as packed:
-                    shutil.copyfileobj(raw, packed, 1 << 20)
-                shutil.copymode(source, target)
-                os.utime(target, (stat.st_atime, stat.st_mtime))
+                else:
+                    # "x": the staging tree never has a file written over.
+                    with source.open("rb") as raw, open(target, "xb") as out, \
+                            gzip.GzipFile(fileobj=out, mode="wb", mtime=int(source.stat().st_mtime), filename="") as packed:
+                        shutil.copyfileobj(raw, packed, 1 << 20)
+                shutil.copystat(source, target, follow_symlinks=False)
         os.rename(piece, old)
         os.rename(new, piece)
         shutil.rmtree(old)
@@ -775,45 +726,34 @@ class Cleanup:
 
     def _recover(self) -> None:
         """Finish or undo a stage change an interrupted run left half done."""
-        if not self.area.is_dir():
-            return
-        for entry in list(self.area.iterdir()):
-            if not entry.exists() and not entry.is_symlink():
-                continue  # handled with its pair
-            name = entry.name
-            if name.startswith(".") and name.endswith(".cleanup-new"):
-                piece = self.area / name[1:-len(".cleanup-new")]
-                old = self.area / f".{piece.name}.cleanup-old"
-                if old.exists() and not piece.exists():
-                    os.rename(entry, piece)
-                    shutil.rmtree(old)
-                elif not old.exists():
-                    shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
-            elif name.startswith(".") and name.endswith(".cleanup-old"):
-                piece = self.area / name[1:-len(".cleanup-old")]
-                if piece.exists():
-                    shutil.rmtree(entry)
-                elif not (self.area / f".{piece.name}.cleanup-new").exists():
-                    os.rename(entry, piece)
-            elif name.startswith(".") and name.endswith(".tar.tmp"):
-                entry.unlink()
-            elif _is_tar(entry) and (self.area / name[:-4]).is_dir():
-                shutil.rmtree(self.area / name[:-4])
+        for old in sorted(self.area.glob(".*.cleanup-old")):
+            piece = self.area / old.name[1:-len(".cleanup-old")]
+            new = piece.with_name(f".{piece.name}.cleanup-new")
+            if not piece.exists() and not new.exists():
+                os.rename(old, piece)
+                continue
+            if not piece.exists():
+                os.rename(new, piece)
+            shutil.rmtree(old)
+        for staged in [*self.area.glob(".*.cleanup-new"), *self.area.glob(".*.tar.tmp")]:
+            _delete(staged)
+        for tar in sorted(self.area.glob("*.tar")):
+            if _is_tar(tar) and tar.with_suffix("").is_dir():
+                shutil.rmtree(tar.with_suffix(""))
 
     # --- the log and the indexes -----------------------------------------
 
     def _write_log(self) -> None:
         if not self.report.lines:
             return
-        log = self.log
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a", encoding="utf-8") as stream:
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        with self.log.open("a", encoding="utf-8") as stream:
             stream.write("".join(f"{line}\n" for line in self.report.lines))
 
-    def _stage(self, path: Path) -> str:
+    def stage(self, path: Path, record: dict | None = None) -> str:
         if _is_tar(path):
             return "tarred"
-        return "gzipped" if self._record(path.name).get("gzipped") else "archived"
+        return "gzipped" if (record or self._record(path.name)).get("gzipped") else "archived"
 
     def _files(self, path: Path) -> list[tuple[str, int]]:
         if _is_tar(path):
@@ -823,7 +763,7 @@ class Cleanup:
         for root, _dirs, files in os.walk(path):
             for name in sorted(files):
                 full = Path(root) / name
-                with _quiet():
+                with contextlib.suppress(OSError):
                     out.append((str(full.relative_to(path.parent)), full.lstat().st_size))
         return sorted(out)
 
@@ -841,16 +781,11 @@ class Cleanup:
             f"identification and finished binaries are under `{BUILD_KEPT}/`.",
             "",
         ]
-        for path in sorted(self.area.iterdir()):
-            if path.name.startswith(".") or path.name in _OWN_FILES or path.name in (RECORDS, DESCRIPTIONS):
-                continue
-            if not (path.is_dir() or _is_tar(path)):
-                continue
-            name = path.name[:-4] if _is_tar(path) else path.name
+        for name, path in self._pieces():
             record = self._record(name)
             files = self._files(path)
             lines += [f"## {name}", "",
-                      f"- stage: {self._stage(path)}",
+                      f"- stage: {self.stage(path, record)}",
                       f"- path: {path}",
                       f"- came from: {record.get('from', 'unknown')}",
                       f"- last modified: {record.get('last_modified', 'unknown')}; archived {record.get('archived', 'unknown')}"
@@ -887,10 +822,10 @@ class Cleanup:
                  f"Work unmodified for {days} days moves to {self.area}; its index is "
                  f"{self.area / INDEX}.", ""]
         for entry in sorted(self.workspace.iterdir()):
-            if entry.name.startswith(".") or entry.name in _OWN_FILES or not entry.is_dir() or entry.is_symlink():
+            if entry.name.startswith(".") or entry.name == INDEX or not entry.is_dir() or entry.is_symlink():
                 continue
-            stamp = newest(entry)
-            lines.append(f"- `{entry.name}/` last modified {_date(stamp)}, {_human(size(entry))}")
+            stamp, amount = _measure(entry)
+            lines.append(f"- `{entry.name}/` last modified {_date(stamp)}, {_human(amount)}")
         lines.append(SECTION_END)
         return "\n".join(lines) + "\n"
 
@@ -912,7 +847,7 @@ class Cleanup:
     def _replace(self, path: Path, text: str) -> None:
         """Write ``text`` to ``path`` whole, and only when it changes it."""
         path = self._inside(path)
-        with _quiet():
+        with contextlib.suppress(OSError):
             if path.read_text(encoding="utf-8") == text:
                 return
         atomic.write(path, text.encode("utf-8"))
@@ -926,13 +861,4 @@ class Cleanup:
 
     def undescribed(self) -> list[Path]:
         """Archived pieces with no description yet."""
-        if not self.area.is_dir():
-            return []
-        out = []
-        for path in sorted(self.area.iterdir()):
-            if path.name.startswith(".") or path.name in _OWN_FILES or path.name in (RECORDS, DESCRIPTIONS):
-                continue
-            name = path.name[:-4] if _is_tar(path) else path.name
-            if (path.is_dir() or _is_tar(path)) and not (self.area / DESCRIPTIONS / f"{name}.md").is_file():
-                out.append(path)
-        return out
+        return [path for name, path in self._pieces() if not (self.area / DESCRIPTIONS / f"{name}.md").is_file()]
