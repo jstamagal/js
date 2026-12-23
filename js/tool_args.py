@@ -244,7 +244,10 @@ def canonical_tool_args(raw: str) -> str:
     """Return tool-call args as a JSON object string when repair is possible.
 
     Valid object JSON is preserved byte-for-byte. Repairable malformed args are
-    normalized to compact JSON. Unrepairable args are returned unchanged so the
+    normalized to compact JSON, and so is valid JSON of the wrong shape (a
+    double-encoded string wrapping the object): the history resent each turn
+    then holds what ran, where the SDK's integrity pass (`ai.types.integrity`)
+    would blank it to ``"{}"``. Unrepairable args are returned unchanged so the
     caller can choose whether to keep, drop, or replace them.
     """
     if not raw:

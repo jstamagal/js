@@ -42,6 +42,7 @@ from . import (
     skills,
     snippets,
     stream_transport,
+    tool_args,
     tool_calls,
     tool_errors,
     tool_result_messages,
@@ -64,6 +65,7 @@ from .turn_call import (
     ModelReply,
     ModelRequest,
     cut_off_by_cap,
+    dangling_arguments,
 )
 from .turn_stream import StreamSink, TurnEvents
 from .turn_surface import SurfaceJournal
@@ -347,7 +349,7 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
     ]
     provider_metadata, incomplete_reason = reply.provider_metadata, reply.incomplete_reason
     assistant_message_override: ai.messages.Message | None = None
-    if incomplete_reason and pending_calls and tool_calls.incomplete_has_dangling_tool_args(pending_calls):
+    if incomplete_reason and pending_calls and dangling_arguments(pc.arguments() for pc in pending_calls):
         notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls) + "".join(
             held.hold_failed_call(context, pc.arguments(), None) for pc in pending_calls
             if tool_calls.canonical_tool_call_name(pc.name, registry) == "write")
@@ -461,7 +463,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         telemetry.event("tool_scheduled", tool=pc.called_name or pc.name, call_id=pc.id)
     for index, pc in enumerate(pending_calls):
         call = {"id": pc.id, "name": tool_calls.canonical_tool_call_name(pc.name, registry),
-                "arguments": tool_calls.canonical_tool_args(pc.arguments())}
+                "arguments": tool_args.canonical_tool_args(pc.arguments())}
         emission = events.emit("tool_call", **call)
         refusal = event_mod.refusal_of(emission)
         rewrite = event_mod.arguments_of(emission)
@@ -529,14 +531,14 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         context.reads.settle()
         records: list[dict] = []
         for pc, _args, result_value in dispatch_records:
-            canonical_pc = tool_calls.pending_with_name(pc, tool_calls.canonical_tool_call_name(pc.name, registry))
+            name = tool_calls.canonical_tool_call_name(pc.name, registry)
             events.emit(
                 "tool_result",
                 id=pc.id,
-                name=canonical_pc.name,
+                name=name,
                 result=result_value,
             )
-            record = tool_result_messages.tool_result_record(pc.id, called_as.get(pc.id, canonical_pc.name),
+            record = tool_result_messages.tool_result_record(pc.id, called_as.get(pc.id, name),
                                                              result_value)
             records.append(message_times.note_time(record, progress.finished.get(pc.id)))
         # One append for the batch: its media follow all of its tool messages.

@@ -11,7 +11,6 @@ import ai
 from . import held, snippets, tool_args
 from .toolkit.core import Output, ToolContext, ToolResult, compact_json
 from .toolkit.registry import ToolRegistry
-from .turn_call import dangling_arguments
 
 
 def _usable_tool_aliases(alias_map: dict[str, str], tool_names: set[str]) -> dict[str, str]:
@@ -114,19 +113,6 @@ def canonical_tool_call_name(name: str, registry: ToolRegistry) -> str:
     return registry.aliases.get(str(name).strip().lower(), name)
 
 
-def pending_with_name(pc: PendingToolCall, name: str) -> PendingToolCall:
-    return PendingToolCall(
-        id=pc.id,
-        name=name,
-        arg_chunks=list(pc.arg_chunks),
-        validation_error=pc.validation_error,
-        unavailable=pc.unavailable,
-        refused=pc.refused,
-        called_name=pc.called_name,
-        source_index=pc.source_index,
-    )
-
-
 @dataclass
 class PendingToolCall:
     id: str
@@ -174,7 +160,7 @@ def normalize_tool_call_batch(
     for call in calls:
         if canonical_tool_call_name(call.name, registry) == "tool_discovery":
             try:
-                args = repair_jsonish(call.arguments())
+                args = tool_args.repair_jsonish(call.arguments())
             except ValueError:
                 continue
             if isinstance(args, dict) and isinstance(args.get("load"), str):
@@ -192,7 +178,7 @@ def normalize_tool_call_batch(
         validation_error: str | None = None
         raw_args = call.arguments()
         try:
-            parsed = repair_jsonish(raw_args)
+            parsed = tool_args.repair_jsonish(raw_args)
         except ValueError as exc:
             parsed = arguments = {}
             validation_error = f'could not parse arguments: {exc}'
@@ -339,7 +325,7 @@ class RepeatedCalls:
         """Count the call to ``name`` with ``arguments``; the reminder its
         result carries, or None."""
         try:
-            identity = json.dumps(repair_jsonish(arguments), ensure_ascii=False, separators=(",", ":"),
+            identity = json.dumps(tool_args.repair_jsonish(arguments), ensure_ascii=False, separators=(",", ":"),
                                   sort_keys=True)
         except ValueError:
             identity = arguments
@@ -361,43 +347,11 @@ def with_reminder(result: Any, reminder: str) -> Any:
     return Output(text) if isinstance(result, Output) else text
 
 
-def incomplete_has_dangling_tool_args(pending_calls: list[PendingToolCall]) -> bool:
-    return dangling_arguments(pc.arguments() for pc in pending_calls)
-
-
 def truncated_tool_call_notice(reason: str, pending_calls: list[PendingToolCall]) -> str:
     names = sorted({pc.name or 'unknown' for pc in pending_calls})
     joined = ", ".join(names)
     suffix = f' for {joined}' if joined else ""
-    return (
-        snippets.render('incomplete-tool-call', REASON=reason, TOOLS=suffix)
-    )
-
-
-def repair_jsonish(raw: str) -> dict:
-    return tool_args.repair_jsonish(raw)
-
-
-def canonical_tool_args(raw: str) -> str:
-    """Return tool-call args as a string the `ai` SDK will accept verbatim.
-
-    The model occasionally emits args that are not strictly valid JSON (a
-    trailing comma, an unclosed brace, a double-encoded string) — typically on
-    large `write`/`patch` content payloads. `_dispatch` repairs these for
-    execution via `repair_jsonish`, but the *history* we resend each turn
-    carries the raw string. The SDK's integrity pass (`ai.types.integrity`)
-    re-validates every prior tool call with `json.loads` and **blanks**
-    unparseable args to ``"{}"`` (logging "invalid-tool-args"), so the model
-    sees its own prior call as empty and flails.
-
-    To keep history and execution consistent we return the raw bytes untouched
-    only when they are already a JSON *object*. Otherwise — unparseable args, or
-    args that are valid JSON of the wrong shape (a double-encoded string wrapping
-    the real object) — we substitute the repaired, canonical object so history
-    matches what executed. If even the repair fails, the raw string is returned
-    unchanged (the SDK will blank it — nothing we can recover there).
-    """
-    return tool_args.canonical_tool_args(raw)
+    return snippets.render('incomplete-tool-call', REASON=reason, TOOLS=suffix)
 
 
 def sanitize_assistant_message(msg: ai.messages.Message) -> ai.messages.Message:
@@ -409,7 +363,7 @@ def sanitize_assistant_message(msg: ai.messages.Message) -> ai.messages.Message:
     changed = False
     for part in msg.parts:
         if isinstance(part, ai.types.messages.ToolCallPart):
-            fixed = canonical_tool_args(part.tool_args)
+            fixed = tool_args.canonical_tool_args(part.tool_args)
             if fixed != part.tool_args:
                 part = part.model_copy(update={"tool_args": fixed})
                 changed = True

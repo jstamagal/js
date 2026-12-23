@@ -91,7 +91,7 @@ persists each completed turn.
 | `js/debug_trace.py` | the request-trace autolog (`DebugTraceSink`), its path, the request trace (`emit_request_trace`) and the stdout tee `-d` writes through |
 | `js/runtime.py` | the turn loop (`run_turn_async`), recording replies and tool results |
 | `js/turn_dispatch.py` | a turn's tool batch run: reads beside reads, writes alone, fan-out on the loop, cancellation (`dispatch_batch`) |
-| `js/tool_calls.py` | the tool calls a model made, made fit to run and to record: aliases, argument repair (`repair_jsonish`), the assistant message |
+| `js/tool_calls.py` | the tool calls a model made, made fit to run and to record: aliases, argument repair (`tool_args.repair_jsonish`), the assistant message |
 | `js/tool_errors.py` | the same error from the same tool counted across a turn (`ToolErrorTracker`) |
 | `js/result_caps.py` | a tool result held to its byte caps (`cap_result`, `cap_batch_results`) |
 | `js/tool_result_messages.py` | a tool result as the model gets it: provider text, history record, SDK messages with media |
@@ -503,7 +503,7 @@ tool_result event carries them as `view`.
 1. Builds `ai` message and tool parts via `js/model_client`.
 2. Calls `model_client.stream_model_async(...)` through `turn_call.ModelCaller`.
 3. Streams events; `model_client` aggregates text, reasoning content, and fragmented tool calls.
-4. Parses each completed tool-call argument string with `tool_calls.repair_jsonish`.
+4. Parses each completed tool-call argument string with `tool_args.repair_jsonish`.
 5. Dispatches through `call_tool` (`js/turn_dispatch.py`) and appends tool-result messages.
 6. Repeats until the model returns a stop: no count of calls or errors ends a turn.
 7. A tool call made the same, with the same arguments, 3, 5 and 8 times in a row
