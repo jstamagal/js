@@ -102,7 +102,7 @@ def test_a_rotation_skips_a_chat_another_process_is_in(tmp_path):
         time.sleep(1.5)
     """)
     tally = rotate.Tally()
-    assert not rotate._rotate_session(chat, "xz", tally, set())
+    rotate._rotate_session(chat, "xz", tally)
     assert chat.is_file() and not archive.is_archived(chat)
     child.wait()
 
@@ -125,13 +125,16 @@ def test_a_chat_opened_during_a_rotation_waits_for_it(tmp_path):
 
 def test_a_log_a_writer_holds_is_not_rotated(tmp_path):
     log = paths.logs_root() / "agent" / "agent-1.log"
-    with archive.open_log(log) as stream:
+    log.parent.mkdir(parents=True)
+    with open(log, "a") as stream:
         stream.write("line\n")
         stream.flush()
-        tally = rotate.Tally()
-        rotate._rotate_log(log, "xz", tally)
-        assert log.is_file() and not archive.archives_of(log)
-        assert tally.skipped
+        with pytest.raises(archive.LeftAlone):
+            archive.archive_file(log, "xz")
+        assert log.is_file() and rotate.rotate(rotate.parse_age("0h"), "xz").files == 0
+        stream.write("more\n")
+    assert log.read_text() == "line\nmore\n"
+    assert rotate.rotate(rotate.parse_age("0h"), "xz").files == 1
 
 
 # --- images and spilled results ---------------------------------------------------
