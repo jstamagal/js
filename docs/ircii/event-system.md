@@ -4,9 +4,9 @@ Captured from John's design riff. The bet: agent harnesses are all
 taking shots in the dark reinventing "the loop." IRC solved
 extensibility 30 years ago with a tiny event set + `ON` hooks + a
 scripting language (`.irc`). Point that at agents and you get
-something ~10x cleaner. `ircii_dsl.py` already proves the language
-works (vars, loops, aliases, recursion, event handlers); this doc is
-the agent-loop application of it.
+something ~10x cleaner. A small Python prototype proved the language
+(vars, loops, aliases, recursion, event handlers); this doc is the
+agent-loop application of it.
 
 ## Why ircII (not Lua/Python)
 Not about IRC the protocol. It's that the `.irc` scripting *feel* is
@@ -145,9 +145,3 @@ the seam between the `.irc` language and the harness:
   loading scripts
 - retry caps + escalation policy to avoid infinite loops
 - trust gate on `exec` (same concern as default-on inline-code execution / `--im-a-pussy`)
-
-## Relationship to ircii_dsl.py
-The DSL already gives the engine: variables, loops, aliases, recursion,
-AND event handlers (currently for IRC JOIN/KICK/MSG). The event system
-is just: wire those same `ON` handlers to the AGENT loop's events
-instead of IRC protocol events. DSL = engine. This doc = the event bus.

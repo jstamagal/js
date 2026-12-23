@@ -19,7 +19,7 @@ Still to do:
 
 A subagent runs inside the js process that started it, so a restart kills it. On 2026-11-29 finished fixes could not be installed for hours because coders were still running. Goal: each subagent is its own process, survives its parent quitting or crashing, and a restarted chat finds its subagents, shows their true state, delivers results once, and can still poll, steer and stop them.
 
-## C. Built today, on branches (see `09-go-live.md`)
+## C. Built
 
 - every subagent at any depth is a tracked job with a handle; the task tool shows the live tree; kill cascades and reports; pause and resume;
 - the `/agents` pane for the human (Ctrl-W a);

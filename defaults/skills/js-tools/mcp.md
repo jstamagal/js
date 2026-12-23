@@ -51,7 +51,7 @@ set MCP_TIMEOUT 20
 - POSTs accept JSON or SSE, and carry the `Mcp-Session-Id` and `MCP-Protocol-Version` headers. A background GET stream resumes with `Last-Event-ID`.
 - Redirects are followed only to the same origin. Responses are capped at 8 MiB. A DELETE ends the session on close.
 
-**Not supported:** the legacy HTTP+SSE transport, OAuth, sampling, roots and elicitation. Authentication is static `headers`, or `env` for stdio.
+**Not supported:** the legacy HTTP+SSE transport, OAuth, sampling, roots and elicitation. js is an MCP client only, never a server. Authentication is static `headers`, or `env` for stdio.
 
 **Protocol versions:** js offers 2025-06-18 and accepts 2024-11-05 and 2025-03-26.
 

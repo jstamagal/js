@@ -183,7 +183,6 @@ These `docs/` pages describe older behaviour in places:
 - The same pages put the undo store at `<state>/<agent>/undo/` and call it bounded. It is in `<chat>/undo/`, and nothing is pruned.
 - `docs/tools-reference.md` puts the toolbox at `<config dir>/toolbox/`. It is `<home>/bin/`.
 - The same page says a patch fails when `old_string == new_string`. That is a no-op, not an error.
-- `docs/mcp-plan.md` (past its banner) is superseded.
 - `docs/skills-implementation.md` lists project skill roots only at the cwd. In code they run from the repository root down.
 
 The tool descriptions in `defaults/tool_descriptions/` are kept closest to the code. Read them before docs/.
