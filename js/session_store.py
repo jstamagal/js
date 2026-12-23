@@ -151,11 +151,6 @@ def is_subagent(session_file: Path) -> bool:
     return chat.parent.name == paths.AGENTS_DIR and bool(_SUBAGENT.fullmatch(chat.name))
 
 
-def is_task(name: str) -> bool:
-    """Whether a chat name is a subagent run's with no parent chat (kind `task`)."""
-    return is_generated(name) and name.startswith("task-")
-
-
 def chat_kind(name: str) -> str | None:
     """The kind a generated chat name starts with, None for any other name."""
     return name.split("-", 1)[0] if is_generated(name) else None
@@ -349,27 +344,14 @@ def chats(root: Path | None = None) -> list[Path]:
             for chat in chats_in(folder) for record in with_runs(chat_of(chat))]
 
 
-def _named(folder: Path, relative: Path) -> Path | None:
-    candidate = folder / relative / SESSION_FILE
-    return candidate if archive.exists(candidate) else None
-
-
-def _runs(folder: Path) -> list[Path]:
-    """The run directories in a project's directory."""
-    try:
-        return sorted(entry for kind in RUN_KINDS for entry in folder.glob(f"{kind}-*")
-                      if entry.is_dir() and _is_run(entry))
-    except OSError:
-        return []
-
-
 def _in(folder: Path, relative: Path) -> list[Path]:
     """The chats `relative` names in `folder`: the one at that path, else
     the run members of that name."""
-    found = _named(folder, relative)
-    if found is not None:
+    found = folder / relative / SESSION_FILE
+    if archive.exists(found):
         return [found]
-    return [path for run in _runs(folder) if (path := _named(run, relative)) is not None]
+    runs = sorted(entry for kind in RUN_KINDS for entry in folder.glob(f"{kind}-*") if entry.is_dir() and _is_run(entry))
+    return [found for run in runs if archive.exists(found := run / relative / SESSION_FILE)]
 
 
 def _one(session: str, found: list[Path]) -> Path | None:
