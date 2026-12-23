@@ -22,10 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 import httpx2
-from httpx._client import BoundAsyncStream as HttpxBoundAsyncStream
-from httpx._transports.default import AsyncResponseStream as HttpxAsyncResponseStream
 from httpx2._client import BoundAsyncStream
 from httpx2._transports.default import AsyncResponseStream
 
@@ -140,8 +137,6 @@ def _host(url: str) -> str:
     return urlsplit(url).hostname or url
 
 
-
-
 class NetCall:
     """One model request on the network channel. Every hook is safe to call at
     any level; each decides for itself whether it prints."""
@@ -187,19 +182,13 @@ class NetCall:
         else:
             say(3, msgs.NET_CONNECTED.said(host=host, ms=ms))
 
-    def received(self, n: int) -> None:
-        self.connected()
-
-    def first_token(self) -> None:
-        self.connected()
-
     def failed(self, exc: BaseException) -> None:
         if self._role.hold is not None:
             self._role.hold.pending = exc
             return
         say(1, _labelled(self._role, Failure(exc)))
 
-    async def trace(self, event: str, info: dict[str, Any]) -> None:
+    async def trace(self, event: str, _info: dict[str, Any]) -> None:
         """httpcore2's `trace` request extension: the handshake is the connect."""
         if event in ("connection.start_tls.complete", "connection.connect_tcp.complete"):
             if event.endswith("connect_tcp.complete") and self._url.startswith("https:"):
@@ -245,22 +234,6 @@ class FirstByteWait:
             output.emit(output.event("first_byte_done"))
 
 
-_call: contextvars.ContextVar[NetCall | None] = contextvars.ContextVar("js_net_call", default=None)
-
-
-def set_call(call: NetCall | None) -> contextvars.Token:
-    return _call.set(call)
-
-
-def reset_call(token: contextvars.Token) -> None:
-    _call.reset(token)
-
-
-def current_call() -> NetCall | None:
-    """The request this task is making, for the transport hooks to feed."""
-    return _call.get()
-
-
 def begin_call(url: str, model: str) -> NetCall | None:
     """Open the network channel for one model request, or None with no sink."""
     if network_display.installed_sink is None:
@@ -285,7 +258,7 @@ class _OwnedCoreStream:
         if self._on_bytes is not None:
             self._on_bytes()
         if self._call is not None:
-            self._call.received(len(chunk))
+            self._call.connected()
         return chunk
 
     async def aclose(self) -> None:
@@ -318,7 +291,7 @@ async def _dispatch_response(response: Any) -> None:
         await hook(response)
 
 
-def _dispatch(client: httpx2.AsyncClient | httpx.AsyncClient) -> None:
+def _dispatch(client: httpx2.AsyncClient) -> None:
     """Give ``client`` the dispatchers, once."""
     hooks = client.event_hooks
     if _dispatch_request not in hooks["request"]:
@@ -328,7 +301,7 @@ def _dispatch(client: httpx2.AsyncClient | httpx.AsyncClient) -> None:
 
 
 @asynccontextmanager
-async def own_responses(client: httpx2.AsyncClient | httpx.AsyncClient, call: NetCall | None = None,
+async def own_responses(client: httpx2.AsyncClient, call: NetCall | None = None,
                         on_request: Callable[[], None] | None = None,
                         on_bytes: Callable[[], None] | None = None,
                         timeout: dict[str, float | None] | None = None,
@@ -344,9 +317,9 @@ async def own_responses(client: httpx2.AsyncClient | httpx.AsyncClient, call: Ne
 
         async def own(response: httpx2.Response) -> None:
             stream: AsyncIterable[bytes] = response.stream
-            if isinstance(stream, (BoundAsyncStream, HttpxBoundAsyncStream)):
+            if isinstance(stream, BoundAsyncStream):
                 stream = stream._stream
-            if isinstance(stream, (AsyncResponseStream, HttpxAsyncResponseStream)):
+            if isinstance(stream, AsyncResponseStream):
                 wrapper = _OwnedCoreStream(stream._httpcore_stream, call, on_bytes)
                 stream._httpcore_stream = wrapper
                 cleanup.push_async_callback(wrapper.aclose)
