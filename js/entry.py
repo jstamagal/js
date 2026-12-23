@@ -12,6 +12,6 @@ def main(argv: list[str] | None = None) -> int:
         from . import command_line
 
         command_line.parser().parse_args(given)
-    from .cli import main as run
+    from .loading import load
 
-    return run(argv)
+    return load("js.cli").main(argv)

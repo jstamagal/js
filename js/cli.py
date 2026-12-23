@@ -57,6 +57,7 @@ from .config import (
     validate_agent_id,
 )
 from .home_cli import configure_home
+from .loading import load
 from .tool_binaries import resolve_binary
 
 
@@ -864,9 +865,7 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.json or args.json_stream:
         msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or --bench")
         return 2
-    from . import repl
-
-    return repl.start_repl(args, setup.sources, setup.agent)
+    return load("js.repl").start_repl(args, setup.sources, setup.agent)
 
 
 def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: bool) -> int:

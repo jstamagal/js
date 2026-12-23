@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **js starts faster and spends less on each tool round.** A short `js -p` reply takes 0.65 s of js's own time instead of 1.11 s, the REPL is at its prompt in 0.70 s instead of 0.94 s, and a turn of 40 tool rounds takes 2.4 s instead of 4.3 s (`docs/performance.md`). A crash of the machine can now lose the usage records written since the last message; messages are synced as before.
+
 - **Everything that migrated an old setup is gone.** `js --migrate-config`, `just migrate-agents`, the table of setting names from before UPPER_SNAKE, and the startup notes about `set` lines in a jsrc and session files of the old layout are removed. A `set` or `fset` line in a jsrc still works. `/save` writes only `settings.json` and leaves the jsrc's settings lines alone: a setting one of them sets back at the next start is named, as before for a `load`ed file. An agent with a `00-tools.yaml` still fails to load with a line naming `agent.yaml`.
 
 - **A line sent right after a command no longer overtakes it.** A prompt sent a moment after `/window 2` could go to the window before the switch, and lines that arrived together (a script, `tmux send-keys`) could be joined into one. Each line is now taken as its Enter is read, and lines are handled one at a time, in order: a prompt sent during `/compact` waits for it. `exit` and `/quit` do not wait behind other lines, and the lines still waiting are dropped.

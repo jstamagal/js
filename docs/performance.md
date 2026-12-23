@@ -296,17 +296,12 @@ bodies across `js/`. What had two or more copies now has one:
 
 ## Measured and left alone
 
-- `import js.cli` is 0.77 s and stays there. `import ai` alone is 0.37 s
-  (pydantic building the SDK's message and event models), and twenty js
-  modules use it at import, the session history among them, so every mode
-  that runs a model or reads a session pays it. The other 0.4 s is 190 js
-  modules, none over 12 ms, with prompt_toolkit, rich and markdown-it at
-  about 70 ms between them. See "Imports" above for what did move.
-- The first model call imports the provider SDK (openai: 0.3 s). The REPL now
-  starts that import on a thread while it sits at its prompt; `-p` still pays
-  it, since there is no idle moment to hide it in.
-- The openai SDK re-validates the whole message list on each request, about
-  8 ms a request at 80 messages. That is inside the SDK.
+- `import ai` alone is 0.20 s (pydantic building the SDK's message and event
+  models), and twenty js modules use it at import, the session history among
+  them, so every mode that runs a model or reads a session pays it.
+- The first model call imports the provider SDK. The REPL starts that import
+  on a thread while it sits at its prompt; `-p` still pays it, since there is
+  no idle moment to hide it in.
 - `paths.isolation` and the project chain re-walk the directories above the
   start directory on each call, about four times a tool round. A stat-stamped
   cache would be faster but can go stale within one timestamp tick, so it
@@ -314,3 +309,41 @@ bodies across `js/`. What had two or more copies now has one:
 - The tool registry is built twice at startup, once for the run's agent
   roots and once for the screen's stock declarations, 4 ms the second time.
 - Idle: a REPL at its prompt costs under 4 ms of CPU a second.
+
+## Starting and the rounds of a turn, 2026-12-23
+
+`js -p` against `bench/swarm/fake_llm.py`, the best of 6 to 8 runs on a
+Ryzen 9 9950X that had other work to do; "before" is 0d9fbf24.
+
+| what | before | after |
+|---|---|---|
+| `js -p`, one short reply, CPU | 0.89 s | 0.58 s |
+| the same, wall | 1.11 s | 0.65 s |
+| `js -p`, 40 tool rounds, CPU | 1.96 s | 1.41 s |
+| the same, wall | 4.33 s | 2.37 s |
+| REPL to its prompt, wall | 0.94 s | 0.70 s |
+| one request with a 122-message history, client side | 6.4 ms | 0.4 ms |
+
+- **Garbage collection ran 137 times while the modules loaded** and freed
+  under 900 objects. The two large imports (js itself, the provider's SDK) go
+  through `loading.load`, which holds collection off and then freezes what
+  was loaded, so no later collection walks it either.
+- **The openai client walked every message of the history on each request**,
+  checking it against its typed arguments. The messages go in `extra_body`,
+  which it sends as it is; the bytes on the wire are the same.
+- **Every session record had an fsync of its own**: eight for one short
+  reply. The ones that only keep books (usage, prompt seen, turn mode, tool
+  list) and all but the last message of a save leave it to the message after
+  them.
+- **Every save replayed the session file.** The history of the last save was
+  kept only while the file had not grown, and a usage record follows each
+  reply. What was appended is now read, and only a message or a mark that
+  rewrites the history calls for a replay.
+- **Every message, colour and tool text looked for a `.isolate`** by resolving
+  each directory above the working one: 90 us, some 260 times a start. The
+  paths are found once; whether one exists is still asked each time (11 us).
+- **The token count estimated the whole history** before finding that the
+  provider's own figure covers all but the last messages.
+
+What is left of a short reply is importing: `ai` 0.20 s, `openai` and its
+HTTP client 0.21 s, before the garbage collector was held off.

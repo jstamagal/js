@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import importlib
 import threading
 import time
 import uuid
@@ -47,6 +46,7 @@ from . import (
 from .history_record import (
     with_reasoning_blocks,
 )
+from .loading import load
 from .sampling import Sampling
 
 
@@ -227,11 +227,7 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
     clients = _shared_clients.setdefault(loop, {})
     client = clients.get(key)
     if client is None or client.is_closed:
-        if sdk == "openai":
-            from openai import DefaultAsyncHttpxClient
-        else:
-            from anthropic import DefaultAsyncHttpxClient
-        client = clients[key] = DefaultAsyncHttpxClient()
+        client = clients[key] = load(sdk).DefaultAsyncHttpxClient()
     return client
 
 
@@ -244,7 +240,7 @@ def load_sdk_in_background(provider_id: str | None, provider_base_url: str | Non
     except Exception:  # noqa: BLE001 - the call itself reports a route that does not resolve
         return
     if sdk in ("openai", "anthropic"):
-        threading.Thread(target=importlib.import_module, args=(sdk,), daemon=True, name="sdk-import").start()
+        threading.Thread(target=load, args=(sdk,), daemon=True, name="sdk-import").start()
 
 
 async def close_shared_http_clients() -> None:
