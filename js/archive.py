@@ -161,6 +161,19 @@ def _fsync_dir(directory: Path) -> None:
         os.close(fd)
 
 
+def _make_dirs(directory: Path) -> None:
+    """`directory` and its missing ancestors, each new one fsynced into its
+    parent: what is moved there is removed where it was, so the way to it has
+    to be on the disk first."""
+    missing: list[Path] = []
+    while not directory.is_dir():
+        missing.append(directory)
+        directory = directory.parent
+    for each in reversed(missing):
+        each.mkdir(exist_ok=True)
+        _fsync_dir(each.parent)
+
+
 def _bytes_held(archived: Path, live: Path) -> int | None:
     """How many bytes `archived` holds, when they are a prefix of `live`'s;
     None when they are not, or cannot be read."""
@@ -234,13 +247,13 @@ def archive_file(live: Path, fmt: str, *, source: IO[bytes] | None = None) -> tu
     if target is None:
         raise ValueError(f"not under the home: {live}")
     root = paths.archive_root()
-    root.mkdir(parents=True, exist_ok=True)
+    _make_dirs(root)
     with (oslock.held(root, oslock.EXCLUSIVE, wait=False),
           open(live, "rb") if source is None else contextlib.nullcontext(source) as stream):
         for other in archives_of(live):
             if _bytes_held(other, live) is None:
                 raise LeftAlone(msgs.ROTATE_SKIP_CONFLICT.text(archive=other))
-        target.parent.mkdir(parents=True, exist_ok=True)
+        _make_dirs(target.parent)
         info = os.fstat(stream.fileno())
         staging = target.with_name(f".{secrets.token_hex(4)}.{target.name}")
         size = 0
@@ -290,7 +303,7 @@ def restore(live: Path) -> bool:
         if not found or live.exists():
             return False
         archived = found[0]
-        live.parent.mkdir(parents=True, exist_ok=True)
+        _make_dirs(live.parent)
         staging = live.with_name(f".{live.name}.{secrets.token_hex(4)}.tmp")
         try:
             with _OPEN[archived.suffix](archived, "rb") as packed, open(staging, "wb") as out:

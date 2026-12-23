@@ -9,6 +9,7 @@ import hashlib
 import json
 import lzma
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -297,6 +298,36 @@ def test_a_dry_run_restore_changes_nothing(project, capsys):
     assert _tree(paths.home()) == before
     assert not session.exists()
     assert session.parent.name in capsys.readouterr().out
+
+
+def test_a_file_goes_only_once_the_way_to_its_copy_is_on_the_disk(project, monkeypatch):
+    """A new directory's entry reaches the disk with its parent's fsync: until
+    then a power cut can take the copy with it."""
+    live = _session(project, "chat", "words")
+    archived = archive.archive_path(live, "xz")
+    synced: set[Path] = set()
+    fsync, unlink = os.fsync, Path.unlink
+
+    def note(descriptor):
+        synced.add(Path(os.readlink(f"/proc/self/fd/{descriptor}")))
+        fsync(descriptor)
+
+    def removed(path, missing_ok=False):
+        gone_for = {live: archived, archived: live}.get(path)
+        if gone_for is not None:
+            assert gone_for.is_file()
+            assert {parent for parent in gone_for.parents if parent.is_relative_to(paths.var_dir())} <= synced
+            seen.append(path)
+        unlink(path, missing_ok=missing_ok)
+
+    seen: list[Path] = []
+    monkeypatch.setattr(os, "fsync", note)
+    monkeypatch.setattr(Path, "unlink", removed)
+    archive.archive_file(live, "xz")
+    synced.clear()
+    shutil.rmtree(paths.sessions_root())
+    assert archive.restore(live)
+    assert seen == [live, archived]
 
 
 def test_restore_puts_one_chat_back_with_its_logs(project):
