@@ -312,16 +312,16 @@ bodies across `js/`. What had two or more copies now has one:
 
 ## Starting and the rounds of a turn, 2026-12-23
 
-`js -p` against `bench/swarm/fake_llm.py`, the best of 6 to 8 runs on a
-Ryzen 9 9950X that had other work to do; "before" is 0d9fbf24.
+`js -p` against `bench/swarm/fake_llm.py`, the best of 6 to 16 runs on a
+Ryzen 9 9950X; "before" is 0d9fbf24.
 
 | what | before | after |
 |---|---|---|
-| `js -p`, one short reply, CPU | 0.89 s | 0.58 s |
-| the same, wall | 1.11 s | 0.65 s |
-| `js -p`, 40 tool rounds, CPU | 1.96 s | 1.41 s |
-| the same, wall | 4.33 s | 2.37 s |
-| REPL to its prompt, wall | 0.94 s | 0.70 s |
+| `js -p`, one short reply, CPU | 0.84 s | 0.57 s |
+| the same, wall | 0.96 s | 0.61 s |
+| `js -p`, 40 tool rounds, CPU | 1.86 s | 1.35 s |
+| the same, wall | 3.13 s | 1.72 s |
+| REPL to its prompt, wall | 0.82 s | 0.67 s |
 | one request with a 122-message history, client side | 6.4 ms | 0.4 ms |
 
 - **Garbage collection ran 137 times while the modules loaded** and freed

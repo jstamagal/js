@@ -304,7 +304,7 @@ async def compact_now(
     context: Any = None,
     emit: Callable[..., Any] | None = None,
     log_dir: Path | None = None,
-) -> str:
+) -> msgs.Said:
     """Summarize ``messages`` before the kept tail, in place. ``emit(event,
     **payload)`` hears pre_compact when the summary is about to be written,
     post_compact once it replaced the history, and each flight notice as a
@@ -393,7 +393,7 @@ async def compact_now(
         return result
 
 
-def compact_now_sync(cfg: Config, system: str, messages: list[dict], **options: Any) -> str:
+def compact_now_sync(cfg: Config, system: str, messages: list[dict], **options: Any) -> msgs.Said:
     """:func:`compact_now`, with its ``options``, for callers off the event loop."""
     return owning_loop.run_owning_loop(compact_now(cfg, system, messages, **options))
 

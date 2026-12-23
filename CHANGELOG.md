@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **js starts faster and spends less on each tool round.** A short `js -p` reply takes 0.65 s of js's own time instead of 1.11 s, the REPL is at its prompt in 0.70 s instead of 0.94 s, and a turn of 40 tool rounds takes 2.4 s instead of 4.3 s (`docs/performance.md`). A crash of the machine can now lose the usage records written since the last message; messages are synced as before.
+- **js starts faster and spends less on each tool round.** A short `js -p` reply takes 0.61 s of js's own time instead of 0.96 s, the REPL is at its prompt in 0.67 s instead of 0.82 s, and a turn of 40 tool rounds takes 1.7 s instead of 3.1 s (`docs/performance.md`). A crash of the machine can now lose the usage records written since the last message; messages are synced as before.
+
+- **A cancel stops a file search that was about to start.** It used to run to its end first.
+
+- **The Continue line of a `-p` run that failed early names the model you asked for**, not the configured one.
+
+- **`--extra MAP.key=value` is checked like the map's other values**, a quoted value is stored without its quotes, and the expand hint follows `EXCHANGE_RAIL`. The login screen's model list shows $0.075 as $0.075, not $0.07, and a login check sends one `/models` request instead of two.
+
+- **A compaction's flight log records the summary's usage as an object** instead of a Python repr.
 
 - **Everything that migrated an old setup is gone.** `js --migrate-config`, `just migrate-agents`, the table of setting names from before UPPER_SNAKE, and the startup notes about `set` lines in a jsrc and session files of the old layout are removed. A `set` or `fset` line in a jsrc still works. `/save` writes only `settings.json` and leaves the jsrc's settings lines alone: a setting one of them sets back at the next start is named, as before for a `load`ed file. An agent with a `00-tools.yaml` still fails to load with a line naming `agent.yaml`.
 
