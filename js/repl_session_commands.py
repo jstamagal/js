@@ -100,9 +100,9 @@ def _cost_text(tally: usage_mod.Tally) -> str:
     return dollars
 
 
-def _print_cost(cfg: Config) -> None:
+def _print_cost(session_file: Path) -> None:
     """The whole chat's calls, tokens and cost, in total and by model."""
-    live = usage_mod.totals(cfg.session_file)
+    live = usage_mod.totals(session_file)
     if live.calls == 0:
         msgs.say(msgs.COST_NONE)
         return
@@ -115,19 +115,33 @@ def _print_cost(cfg: Config) -> None:
                  tokens=f"{tally.input_tokens + tally.output_tokens:,}", cost=_cost_text(tally))
 
 
-def _cmd_stats(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+def _holds_chat(window) -> bool:
+    """Whether ``window`` is one with a conversation other than the main
+    one: the demo and a benchmark's have none."""
+    return isinstance(window, SubagentWindow) and not window.benchmark
+
+
+def _cmd_stats(arg: str, state: ReplState | None, cfg: Config, window=None) -> str | None:
     """The box the REPL prints when it ends, for this run so far, then the
     whole chat's cost and the messages in context. Outside the REPL, the cost
     alone: the box and the messages are the REPL's."""
     if state is None:
-        _print_cost(cfg)
+        _print_cost(cfg.session_file)
         return None
-    from . import repl  # repl loads this module's table
+    messages = state.messages
+    if _holds_chat(window):
+        messages = window.messages
+        if window.config is None:
+            msgs.say(msgs.COST_NONE)
+        else:
+            session_summary.print_box(window.config.session_file, state.started)
+            _print_cost(window.config.session_file)
+    else:
+        from . import repl  # repl loads this module's table
 
-    session_summary.print_box(cfg.session_file, state.started,
-                              resume=repl.resume_command(cfg, state))
-    _print_cost(cfg)
-    msgs.say(msgs.TURNS_COUNT, messages=msgs.plural(len(state.messages), "message"))
+        session_summary.print_box(cfg.session_file, state.started, resume=repl.resume_command(cfg, state))
+        _print_cost(cfg.session_file)
+    msgs.say(msgs.TURNS_COUNT, messages=msgs.plural(len(messages), "message"))
     return None
 
 
@@ -143,7 +157,9 @@ def _copy_command() -> list[str] | None:
     return None
 
 
-def _answer(arg: str, state: ReplState, usage: msgs.Message, missing: msgs.Message) -> tuple[int, str] | None:
+def _answer(arg: str, state: ReplState, window, usage: msgs.Message,
+            missing: msgs.Message) -> tuple[int, str] | None:
+    messages = window.messages if _holds_chat(window) else state.messages
     arg = arg.strip() or "1"
     try:
         n = int(arg) if arg.isdecimal() else 0
@@ -152,7 +168,7 @@ def _answer(arg: str, state: ReplState, usage: msgs.Message, missing: msgs.Messa
     if n < 1:
         msgs.say(usage)
         return None
-    answers = [text for m in state.messages if m.get("role") == "assistant"
+    answers = [text for m in messages if m.get("role") == "assistant"
                if (text := resume_view.content_text(m.get("content"))).strip()]
     if len(answers) < n:
         msgs.say(missing, n=n)
@@ -160,9 +176,9 @@ def _answer(arg: str, state: ReplState, usage: msgs.Message, missing: msgs.Messa
     return n, answers[-n].strip("\n") + "\n"
 
 
-def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> Outcome:
+def _cmd_copy(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
     """Copy the answer as the model wrote it: no wrapping, marks or padding."""
-    answer = _answer(arg, state, msgs.COPY_USAGE, msgs.COPY_NOTHING)
+    answer = _answer(arg, state, window, msgs.COPY_USAGE, msgs.COPY_NOTHING)
     if answer is None:
         return None
     n, text = answer
@@ -196,11 +212,11 @@ async def _view_answer(argv: list[str], text: str) -> None:
         msgs.say(msgs.FAILED, error=e)
 
 
-def _cmd_view(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
+def _cmd_view(arg: str, state: ReplState | None, cfg: Config, window=None) -> Outcome:
     if state is None or state.windows is None:
         msgs.say(msgs.VIEW_NEEDS_SCREEN)
         return None
-    answer = _answer(arg, state, msgs.VIEW_USAGE, msgs.VIEW_NOTHING)
+    answer = _answer(arg, state, window, msgs.VIEW_USAGE, msgs.VIEW_NOTHING)
     if answer is None:
         return None
     try:
@@ -270,22 +286,17 @@ def _compact_auto(value: str, state: ReplState, cfg: Config) -> str | None:
         setcmd.apply_set(state.settings, "COMPACTION_AUTO", value), state, cfg)
 
 
-def compact_window(arg: str, state: ReplState, window) -> str | None:
-    options = _compact_options(arg, state)
-    if options is None:
-        return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
-    if not isinstance(window, SubagentWindow):
-        return msgs.WINDOW_COMPACT_NO_CHAT.said()
-    return window.compact(*options)
-
-
-def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> Outcome:
+def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
     if sets_auto(arg):
         return _compact_auto(jsrc_line.first_word(arg)[1], state, cfg)
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
-    return _compact(state, cfg, *options)
+    if window is None:
+        return _compact(state, cfg, *options)
+    if not isinstance(window, SubagentWindow):
+        return msgs.WINDOW_COMPACT_NO_CHAT.said()
+    return window.compact(*options)
 
 
 async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str, forced: bool) -> str | None:
@@ -344,12 +355,12 @@ def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 COMMANDS: dict[str, Command] = {
     "new": Command(_cmd_new, "new", msgs.CMD_NEW, turn_state=True),
-    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS, stands_alone=True),
-    "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY),
-    "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW),
+    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS, stands_alone=True, in_window=True),
+    "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY, in_window=True),
+    "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW, in_window=True),
     "session": Command(_cmd_session, "session [query]", msgs.CMD_SESSION, turn_state=True),
     "name": Command(_cmd_name, "name [title]", msgs.CMD_NAME, stands_alone=True),
     "compact": Command(_cmd_compact, "compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT,
-                       turn_state=True),
+                       turn_state=True, in_window=True),
     "quit": Command(_cmd_quit, "quit [note]", msgs.CMD_QUIT),
 }

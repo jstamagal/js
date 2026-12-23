@@ -307,11 +307,8 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
         handled, outcome = run_command(expanded, state, cfg, depth + 1, window=window)
         return True, outcome if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
-    if window is not None:
-        if command is repl_session_commands.COMMANDS["compact"] and not repl_session_commands.sets_auto(arg):
-            return True, repl_session_commands.compact_window(arg, state, window)
-        if command is repl_model_commands.COMMANDS["model"] and not repl_model_commands.names_no_model(arg):
-            return True, repl_window_commands.window_model(arg, state, cfg, window.view, pick=not arg)
+    if window is not None and command.in_window:
+        return True, command.run(arg, state, cfg, window)
     if not waits_for_turn(command, arg):
         return True, command.run(arg, state, cfg)
     if _turn_running(state):

@@ -135,20 +135,17 @@ async def _refresh_model_catalog(arg: str) -> str | None:
     return None
 
 
-def names_no_model(arg: str) -> bool:
-    """Whether ``arg`` is `list` or `refresh` and what follows it, not a
-    model: the same command in every window."""
-    return jsrc_line.first_word(arg)[0] in ("list", "refresh")
-
-
-def _cmd_model(arg: str, state: ReplState, cfg: Config) -> Outcome:
+def _cmd_model(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
     from .repl_window_commands import window_model
 
-    if names_no_model(arg):
-        verb, rest = jsrc_line.first_word(arg)
-        return _list_models(rest, state) if verb == "list" else _refresh_model_catalog(rest)
+    verb, rest = jsrc_line.first_word(arg)
+    if verb == "list":
+        return _list_models(rest, state)
+    if verb == "refresh":
+        return _refresh_model_catalog(rest)
     if state.windows is not None:
-        return window_model(arg, state, cfg, state.windows.windows.main, pick=not arg)
+        view = window.view if window is not None else state.windows.windows.main
+        return window_model(arg, state, cfg, view, pick=not arg)
     return main_model(arg, state, cfg)
 
 
@@ -178,5 +175,5 @@ def say_window_model(number: int, model: str) -> None:
 
 
 COMMANDS: dict[str, Command] = {
-    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL),
+    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, in_window=True),
 }

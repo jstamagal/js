@@ -194,6 +194,9 @@ class Command:
     # Reads and changes no REPL state: runs with a ``state`` of None, as an
     # `on` handler of a run outside the REPL.
     stands_alone: bool = False
+    # Acts on the chat of the window it is typed in: there it is called as
+    # ``run(arg, state, cfg, window)``.
+    in_window: bool = False
 
 
 def disabled_skills(state: ReplState) -> tuple[str, ...]:
