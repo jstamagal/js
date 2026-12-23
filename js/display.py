@@ -455,6 +455,10 @@ class TtyLive:
         self._flush()
 
 
+# Redraw intervals between two looks for finished blocks in an answer nobody sees.
+HIDDEN_INTERVALS = 10
+
+
 class Display:
     """One stream of answer text.
 
@@ -463,8 +467,9 @@ class Display:
     once; the last block stays live until the next block starts or `finish()`.
     Redraws are at most one per `refresh_s`; text that arrives between two is
     drawn when the interval ends, whether or not more text follows. While the
-    surface is not shown the open block is not rendered; it is drawn at the
-    first interval's end that finds it shown.
+    surface is not shown the open block is not rendered, and the text is looked
+    through for finished blocks only every `HIDDEN_INTERVALS` of them; it is
+    drawn at the first interval's end that finds it shown.
     Without one it writes the text as it arrives, no cursor movement. Either
     way the text comes in through one `StreamCleaner`. `end()` finishes it
     when its stream is over and tells ``on_end``.
@@ -620,13 +625,14 @@ class Display:
                 self._flush()
             return
         self._source += cleaned
-        wait = self._refreshed + self.refresh_s - time.monotonic()
+        every = self.refresh_s * (1 if self.live.shown() else HIDDEN_INTERVALS)
+        wait = self._refreshed + every - time.monotonic()
         if wait <= 0:
             self._cancel_trailing()
             self._refresh()
             self._refreshed = time.monotonic()
         elif self._trailing is None:
-            self._hold(wait)
+            self._hold(min(wait, self.refresh_s))
 
     def _hold(self, wait: float) -> None:
         """Draw the open block in ``wait`` seconds (`_draw_held_back`)."""
