@@ -25,6 +25,7 @@ import re
 import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
+from operator import itemgetter
 
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples, to_formatted_text
@@ -90,7 +91,9 @@ class ScrollbackControl(UIControl):
         if fragments is None:
             if len(self._lexed) >= _LEXED_ROWS_MAX:
                 self._lexed.clear()
-            fragments = self._lexed[line] = to_formatted_text(ANSI(line))
+            # `ANSI` gives a tuple for every character; a run of one style is one here.
+            fragments = self._lexed[line] = [(style, "".join(text for _, text in run)) for style, run
+                                             in itertools.groupby(to_formatted_text(ANSI(line)), itemgetter(0))]
         return fragments
 
     def create_content(self, width: int, height: int) -> UIContent:
