@@ -8,8 +8,8 @@ wrote, and each tool row's label and call, one row per line. Tool output is
 not in it. js writes this file; the `js-sessions` binary (`rust/sessions`)
 reads it to list, search and pick, and its README is the layout's contract.
 
-`js.session_text.refresh` stores a session here after every write, from the
-parse it already holds. `catch_up()` asks the binary which session files
+`js.session_text.refresh` stores a session here when a turn is saved, a chat
+is named or `/model` switches, from the parse it already holds. `catch_up()` asks the binary which session files
 changed since they were stored (or are not stored, or are gone) and parses
 only those, so a file written by an older js, or while the index was
 missing, is caught up before the next listing. The file is derived; a
@@ -18,13 +18,15 @@ missing or unreadable one is built again from the sessions.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
-from . import archive, messages as msgs, oslock, paths, session_binary, session_text
+from . import archive, messages as msgs, oslock, paths, session_binary, session_store, session_text
 
 # 3: prefix indexes for one- to three-letter searches, message rows, and the
 # preview and `--list-sessions` fields in the summary.
@@ -59,20 +61,27 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return info.st_dev, info.st_ino
 
 
-def _rollback(connection: sqlite3.Connection) -> None:
-    # SQLite rolls a transaction back by itself on some errors (a corrupt
-    # page met at COMMIT among them); a ROLLBACK then would raise over the
-    # error that ended it.
-    if connection.in_transaction:
-        connection.execute("ROLLBACK")
+@contextlib.contextmanager
+def _writing(connection: sqlite3.Connection) -> Iterator[None]:
+    """The write lock, committed at the end of the block, or rolled back."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        # SQLite rolls a transaction back by itself on some errors (a corrupt
+        # page met at COMMIT among them); a ROLLBACK then would raise over the
+        # error that ended it.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
 
 
 def _create(connection: sqlite3.Connection) -> None:
     # Processes that open a missing index together all read user_version 0.
     # The first to take the write lock builds the tables; the others read the
     # version again under the lock and leave them alone.
-    connection.execute("BEGIN IMMEDIATE")
-    try:
+    with _writing(connection):
         if connection.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA:
             connection.execute("DROP TABLE IF EXISTS sessions")
             connection.execute("DROP TABLE IF EXISTS docs")
@@ -84,10 +93,6 @@ def _create(connection: sqlite3.Connection) -> None:
                 f"CREATE VIRTUAL TABLE docs USING fts5(text, lines UNINDEXED, tokenize='{_TOKENIZER}', "
                 "prefix='1 2 3')")
             connection.execute(f"PRAGMA user_version = {_SCHEMA}")
-        connection.execute("COMMIT")
-    except BaseException:
-        _rollback(connection)
-        raise
 
 
 def _open(path: Path) -> sqlite3.Connection:
@@ -158,14 +163,10 @@ def _connection() -> sqlite3.Connection:
     return connection
 
 
-def _file_key(session_file: Path) -> str:
-    return str(Path(session_file).resolve(strict=False))
-
-
 def store(session_file: Path, transcript: session_text._Transcript, *, size: int, mtime_ns: int) -> None:
     """Keep the summary, the message rows and the search lines of one
     session's ``transcript``, as of `size` bytes."""
-    key = _file_key(session_file)
+    key = session_store.file_key(str(session_file))
     lines = transcript.search_lines()
     text = "\n".join(" ".join(line[3].split()) for line in lines)
     meta = json.dumps([line[:3] for line in lines], separators=(",", ":"))
@@ -173,8 +174,7 @@ def store(session_file: Path, transcript: session_text._Transcript, *, size: int
     rows_text = json.dumps(transcript.message_rows(), separators=(",", ":"), default=str)
     with _lock:
         connection = _connection()
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with _writing(connection):
             row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
             if row is None:
                 session_id = connection.execute(
@@ -186,28 +186,19 @@ def store(session_file: Path, transcript: session_text._Transcript, *, size: int
                                    (size, mtime_ns, info, rows_text, session_id))
                 connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
             connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
-            connection.execute("COMMIT")
-        except BaseException:
-            _rollback(connection)
-            raise
 
 
 def forget(session_file: Path) -> None:
     """Drop one session from the index."""
-    key = _file_key(session_file)
+    key = session_store.file_key(str(session_file))
     with _lock:
         connection = _connection()
         row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
         if row is None:
             return
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with _writing(connection):
             connection.execute("DELETE FROM docs WHERE rowid = ?", (row[0],))
             connection.execute("DELETE FROM sessions WHERE id = ?", (row[0],))
-            connection.execute("COMMIT")
-        except BaseException:
-            _rollback(connection)
-            raise
 
 
 def _index_file(session_file: Path, info: os.stat_result) -> None:
