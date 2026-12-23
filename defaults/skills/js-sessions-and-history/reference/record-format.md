@@ -227,6 +227,8 @@ branched-from: <parent display name> #NNNN | -
   compaction summary.
 - **Not** filtered: `<js-reminder>` user messages (shown as `you` rows), steered
   messages, inlined attachments and expanded pastes. Compaction removes nothing.
+- `turns:` counts the messages that opened a turn: not steered ones, resume
+  nudges or js's own reminders.
 
 ## Real lines (shortened)
 

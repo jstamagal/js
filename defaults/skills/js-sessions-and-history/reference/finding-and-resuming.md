@@ -137,7 +137,8 @@ js --list-sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mt
   - `name`: the display name to pass to `--session`.
   - `agent cwd caller_key job_id model mode`: from the **last** start record.
     `model` is that launch's model, not the resume model.
-  - `user_turns`: user message records in the file, marks not applied.
+  - `user_turns`: user messages in the file that opened a turn (not steered, not
+    a resume nudge, not js's own reminder), marks not applied.
   - `in_flight`: a process holds the chat now.
   - `title`: newest `/name`, else null.
 

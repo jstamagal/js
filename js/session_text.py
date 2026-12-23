@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import IO, Any
 
-from . import archive, atomic, memory, session_index, session_store, settings
+from . import archive, atomic, history_record, memory, session_index, session_store, settings
 from .text_bytes import elide, well_formed
 from .toolkit import outcome as _outcomes
 
@@ -211,6 +211,8 @@ class Row:
     id: str | None = None
     # A tool row's call's assistant message: its number and its lines.
     said: tuple[int, list[str]] | None = None
+    # A message of the user's that opened a turn.
+    turn: bool = False
 
     def first(self) -> str:
         """The row's first line in the `.txt`."""
@@ -274,7 +276,7 @@ class _Transcript:
     first_start: dict | None = None
     marks: list[str] = field(default_factory=list)
     # What the last start record says, as `--list-sessions` reports it, and
-    # how many user message records the file holds, rolled back or not.
+    # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
     # The numbers of the messages the conversation no longer holds.
@@ -326,12 +328,6 @@ class _Transcript:
             self.feed(record)
 
     def feed(self, record: dict[str, Any]) -> None:
-        if record.get("kind") == "message":
-            message = record.get("message")
-            if isinstance(message, dict) and message.get("role") == "user":
-                self.user_records += 1
-        elif record.get("role") == "user":
-            self.user_records += 1
         if record.get("kind") == "tags":
             # Older sessions hold `tags` records written after the session
             # ended; their time is not the session's.
@@ -433,8 +429,11 @@ class _Transcript:
                 light["tool_call_id"] = message.get("tool_call_id")
             self.replay.append(light)
         if role == "user":
-            lines = _lines(_content_text(message.get("content"))) or [""]
-            self.entries[number] = Row(number, role, ts, USER, lines, id=record_id)
+            lines = _lines(_content_text(message.get("content")))
+            # js's own reminder alone is not a turn; a prompt with no text (an image) is.
+            turn = history_record.opens_turn(message) and (not lines or bool(_operator_lines(lines)))
+            self.user_records += turn
+            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, turn=turn)
         elif role == "assistant":
             lines = _lines(_content_text(message.get("content")))
             if not calls:
@@ -479,7 +478,7 @@ class _Transcript:
         return [self.entries[number] for number in sorted(self.entries)]
 
     def turns(self) -> int:
-        return sum(1 for row in self.entries.values() if row.role == "user")
+        return sum(row.turn for row in self.entries.values())
 
     def header(self) -> list[str]:
         if self.models:

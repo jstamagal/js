@@ -458,6 +458,12 @@ def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:
     return changed
 
 
+def opens_turn(message: dict) -> bool:
+    """Whether a user message opened a turn. A ``steered`` one or a
+    ``resume_nudge`` joined a turn already running."""
+    return message.get("role") == "user" and not message.get("steered") and not message.get("resume_nudge")
+
+
 def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> int:
     """Recast an unrestorable assistant turn as user context with completed results.
 
@@ -469,9 +475,6 @@ def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> 
                    if messages[i].get("role") == "assistant"), None)
     if latest is None or (require_tool_calls and not messages[latest].get("tool_calls")):
         return 0
-
-    def opens_turn(msg: dict) -> bool:
-        return msg.get("role") == "user" and not msg.get("steered") and not msg.get("resume_nudge")
 
     start = 0
     for index in range(latest - 1, -1, -1):
