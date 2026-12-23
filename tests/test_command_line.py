@@ -195,6 +195,11 @@ def test_resume_command_names_the_agent_and_the_model(resume_command, route, log
     assert resume_command(route, login=login, **asked) == line
 
 
+def test_resume_command_of_a_chat_inside_another_names_both(resume_command):
+    session_file = paths.sessions_root() / "-s-dir" / "sub" / "name" / "session.jsonl"
+    assert resume_command({"session_file": session_file}) == "js --model prov/mod --home '/h o' --session sub/name"
+
+
 def test_resume_command_in_the_standard_home(monkeypatch, resume_command):
     monkeypatch.setattr(paths, "custom_home", lambda: False)
     assert resume_command() == "js --model prov/mod --session hint"

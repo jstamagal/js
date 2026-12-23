@@ -75,6 +75,21 @@ def test_continue_qualifies_saved_login_provider_and_agent(tmp_path, monkeypatch
     assert requests[0] == requests[1]
 
 
+@pytest.mark.parametrize("given, flags", [
+    ([], ["-r", "off"]),
+    (["-r", "off"], ["-r", "off"]),
+    (["-r", "low", "--temperature", "0.65", "--top-k", "37", "--dry-sequence-breakers", '["\\n", ":"]'],
+     ["-r", "low", "--temperature", "0.65", "--top-k", "37", "--dry-sequence-breakers", '["\\n", ":"]']),
+], ids=["no effort", "effort off", "effort and sampling"])
+def test_continue_spells_out_the_effort_and_the_sampling(tmp_path, monkeypatch, capsys, given, flags):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".js").mkdir(exist_ok=True)
+    (tmp_path / ".js" / "settings.json").write_text('{"EFFORT": null}', encoding="utf-8")
+    _requests(monkeypatch)
+    assert cli.main(["--session", "kept", "-m", "plain-model", *given, "-p", "first"]) == 0
+    assert _command(capsys.readouterr().err) == ["js", "--model", "plain-model", *flags, "--session", "kept"]
+
+
 @pytest.mark.parametrize("custom", [False, True])
 def test_continue_keeps_an_explicit_home(custom, tmp_path, monkeypatch):
     from js import paths
