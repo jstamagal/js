@@ -61,7 +61,7 @@ import sys
 import threading
 import time
 import weakref
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -152,14 +152,7 @@ class Cell:
         return f"task:{self.id}"
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "title": self.title, "body": self.body, "by": self.by, "ts": self.ts,
-                "status": self.status, "holder": self.holder, "result": self.result}
-
-    @classmethod
-    def from_dict(cls, d: dict) -> Cell:
-        return cls(int(d["id"]), str(d.get("title") or ""), str(d.get("body") or ""), str(d.get("by") or ""),
-                   float(d.get("ts") or 0), str(d.get("status") or "open"), str(d.get("holder") or ""),
-                   str(d.get("result") or ""))
+        return asdict(self)
 
 
 class Room:
@@ -482,7 +475,7 @@ class Room:
             raw = json.loads((self.root / "cells.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raw = []
-        return [Cell.from_dict(d) for d in raw if isinstance(d, dict)]
+        return [Cell(**d) for d in raw]
 
     def _write_cells(self, cells: list[Cell]) -> None:
         _replace_text(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False))
