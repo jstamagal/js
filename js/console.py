@@ -33,7 +33,7 @@ from .reasoning_display import ReasoningDisplay, StderrReasoning
 from .screen import Windows
 from .toolkit import shell, task_jobs
 from .toolkit.core import ToolContext
-from .toolkit.tool_screen import call_kind, declared, tool_output
+from .toolkit.tool_screen import ScreenResult, call_kind, declared, tool_output
 
 if TYPE_CHECKING:
     from .runtime import Telemetry
@@ -224,7 +224,11 @@ class ToolTrace:
                     live=lines, elapsed=_elapsed_text(seconds)))
 
     def result(self, tool_context: ToolContext | None, name: str, result: Any, *,
-               args: dict | None, malformed: bool, opened: _OpenCall | None) -> None:
+               args: dict | None, malformed: bool, opened: _OpenCall | None,
+               screen: ScreenResult | None = None) -> None:
+        """Show a finished call: ``screen`` is ``result`` parsed for display
+        (`tool_output`). What stays on the screen to be unfolded keeps
+        ``result``, whose text the history holds too, never the parsed lines."""
         # The display settings are read now: a /set since the call started
         # draws its result. What the call put on the screen is finished.
         settings = _tool_settings(tool_context)
@@ -238,21 +242,23 @@ class ToolTrace:
             # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
             level = 1
         can_unfold = self._factory() is not None
+        if screen is None:
+            screen = tool_output(name, result, args)
         # Pictures of the media a call wrote are drawn only on the screen:
         # plain stdout is `js -p`'s output.
         finished = tool_display.render_exchange(
-            name, args, result, level=level, preview=tool_display.preview_lines(settings),
+            name, args, screen, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings, can_unfold=can_unfold, pictures=can_unfold)
         # A folded row's or a preview's whole form, for the fold keys to unfold.
         # Plain stdout has no such key, so it is drawn only for a screen; a
         # long one only once it is unfolded.
         whole = None
         if level < 3 and can_unfold:
-            draw = functools.partial(tool_display.render_exchange, name, args, result, level=3, malformed=malformed,
+            draw = functools.partial(tool_display.render_exchange, name, args, level=3, malformed=malformed,
                                      settings=settings, pictures=True)
-            if tool_display.whole_rows(name, args, result) > max(_LONG_ROWS, 2 * finished.count("\n")):
-                whole = screen_scrollback.Whole(draw)
-            elif (drawn_whole := draw()) != finished:
+            if tool_display.whole_rows(name, args, screen) > max(_LONG_ROWS, 2 * finished.count("\n")):
+                whole = screen_scrollback.Whole(functools.partial(draw, result))
+            elif (drawn_whole := draw(screen)) != finished:
                 whole = drawn_whole
         with output.lock_of(self._telemetry):
             if opened is not None:
@@ -263,7 +269,6 @@ class ToolTrace:
             quiet = (fold is not None if opened is not None
                      else level == 1 and not malformed and self._factory() is not None
                      and call_kind(name, args, settings) == "quiet")
-            screen = tool_output(name, result, args)
             failed = screen.failed
             if fold is None and quiet and not failed:
                 fold = self._folds.get(name)
@@ -293,7 +298,7 @@ class ToolTrace:
             if fold is not None or (quiet and failed):
                 # A failed quiet call stands on its own row, inside the run.
                 tight = tool_display.render_exchange(
-                    name, args, result, level=level, preview=tool_display.preview_lines(settings),
+                    name, args, screen, level=level, preview=tool_display.preview_lines(settings),
                     malformed=malformed, settings=settings)
                 factory = self._factory()
                 if factory is None:
@@ -427,7 +432,7 @@ class ConsoleSink:
         if not traced:
             return
         opened = self._open.pop(call, None) if call is not None else None
-        self._trace.result(context, name, result if screen is None else screen, args=args, malformed=malformed, opened=opened)
+        self._trace.result(context, name, result, args=args, malformed=malformed, opened=opened, screen=screen)
 
     def _on_tools_settle(self) -> None:
         with output.lock_of(self._telemetry):
