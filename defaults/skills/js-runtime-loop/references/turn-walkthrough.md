@@ -137,7 +137,7 @@ Each attempt:
 1. `sink.clear()`, then `mcp_host.before_model_call()`.
 2. `specs = alias(registry.openai_specs())`, re-read on every attempt, so a
    tool loaded last round is offered now.
-3. The first attempt only runs `await budget.fit(phase=, specs=)` (see below). Steps 1 to 3 are `_prepare`.
+3. The first attempt only runs `await budget.fit(phase=, specs=)` (see below); when it changed the history, tool definitions it dropped are appended again. Steps 1 to 3 are `_prepare`.
 4. `_stream(...)` emits the `prompt` event, records the request for the cache
    keepalive, and calls `model_client.stream_model_async(... on_text=sink.text,
    on_reasoning=sink.reasoning, trace_request=..., trace_sink=...)`. The function
@@ -212,8 +212,8 @@ compaction is not done here. That is `Conversation.maybe_compact` /
    `history_record.history_to_ai_messages` builds from the record, in this turn
    as in a resumed session.
 7. `sink.clear()`. The reply is now recorded, so a later ^C does not append it again.
-8. Token accounting (`record_provider_usage`, `current_context_tokens`) and
-   `context.context_tokens`.
+8. `record_provider_usage` takes the provider's count and returns what
+   `context.context_tokens` holds.
 9. A `response` event is emitted only when there is text: `{text, finish_reason[, incomplete_reason]}`.
 
 ## Output-cap handling and its notices
