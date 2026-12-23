@@ -222,6 +222,18 @@ def append_turn(cfg: Config, message: dict) -> None:
     memory.append_message(cfg.session_file, message)
 
 
+async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emit: Callable[..., Any],
+                          **options: Any) -> None:
+    """A `/compact` of any window's chat: compact ``messages`` in place and
+    say what came of it, once: ``emit`` has said why a skip was one.
+    ``options`` go to `compaction.compact_now`."""
+    emit, skipped = compaction.track_compact_skips(emit)
+    with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
+        result = await compaction.compact_now(cfg, system, messages, emit=emit, **options)
+    if result not in skipped:
+        msgs.say(msgs.COMPACTION_DONE, result=result)
+
+
 async def idle_compact_async(cfg: Config, state: ReplState) -> None:
     """The compaction the idle cache keepalive asks for as it stops
     (CACHE_KEEPALIVE_COMPACTION): the history summarized while nobody

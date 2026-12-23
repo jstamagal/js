@@ -14,6 +14,7 @@ from . import (
     chat_title,
     command_line,
     compaction,
+    conversation,
     exline,
     jail,
     jsrc_line,
@@ -30,7 +31,6 @@ from . import (
     setcmd,
     settings,
     snippets,
-    stream_transport,
     turn_surface,
     usage as usage_mod,
     usage_display,
@@ -305,17 +305,12 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
 async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str, forced: bool) -> str | None:
     try:
         compact_cfg = state.config_for_turn(cfg)
-        hooks = compaction.compact_hooks(state, compact_cfg)
-        hooks["emit"], skipped = compaction.track_compact_skips(hooks["emit"])
-        with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
-            result = await compaction.compact_now(compact_cfg, state.system, state.messages, model=model,
-                                                  focus=focus, forced=forced, **hooks)
+        await conversation.compact_and_say(compact_cfg, state.system, state.messages, model=model, focus=focus,
+                                           forced=forced, **compaction.compact_hooks(state, compact_cfg))
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
         return msgs.COMPACTION_FAILED.said(error=f"{type(e).__name__}: {e}")
-    if result not in skipped:
-        msgs.say(msgs.COMPACTION_DONE, result=result)
     return None
 
 
