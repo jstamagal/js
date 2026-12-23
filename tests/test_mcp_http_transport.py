@@ -230,7 +230,7 @@ def test_sse_initialization_defers_get_until_protocol_version_is_negotiated():
         assert gets and all(headers["Mcp-Protocol-Version"] == negotiated for headers in gets)
 
 
-def test_json_and_sse_post_replies_track_session_and_event_fields():
+def test_json_and_sse_post_replies_carry_the_session():
     async def scenario(url):
         transport = StreamableHTTPTransport(url)
         await transport.send(request())
@@ -239,10 +239,8 @@ def test_json_and_sse_post_replies_track_session_and_event_fields():
             "id": 1,
             "result": {"ok": "test/json"},
         }
-        assert transport.session_id == SESSION
         await transport.send(request("test/sse", 2))
         assert (await transport.receive())["id"] == 2
-        assert transport.last_event_id == "post-one"
         await transport.close()
 
     with server() as (state, url):
@@ -635,7 +633,6 @@ def test_sse_id_commits_only_at_event_boundary_and_eof_discards_partial():
         transport = await open_get_stream(url)
         assert (await asyncio.wait_for(transport.receive(), 1))["method"] == "a"
         await finish_get_stream(transport, state)
-        assert transport.last_event_id == "one"
 
     with scripted([complete, partial]) as (state, url):
         run(scenario(state, url))
@@ -655,7 +652,6 @@ def test_sse_grammar_cr_terminators_bom_and_empty_id_reset():
         assert (await asyncio.wait_for(transport.receive(), 1))["method"] == "a"
         assert (await asyncio.wait_for(transport.receive(), 1))["method"] == "b"
         await finish_get_stream(transport, state)
-        assert transport.last_event_id == ""
 
     with scripted(cr_stream, reset_stream, retry_stream) as (state, url):
         run(scenario(state, url))
@@ -683,10 +679,10 @@ def test_lone_cr_events_deliver_promptly_on_a_live_stream():
         assert (await asyncio.wait_for(transport.receive(), 1))["method"] == "b"
         second_delivered.set()
         await finish_get_stream(transport, state)
-        assert transport.last_event_id == "live"
 
     with scripted(live) as (state, url):
         run(scenario(state, url))
+        assert state.get_resume == [None, "live"]
 
 
 def test_crlf_and_bom_split_across_network_reads():

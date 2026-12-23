@@ -946,7 +946,7 @@ def test_short_authorization_credentials_are_redacted_from_results_events_and_er
         raise RuntimeError("server rejected abc123")
 
     with pytest.raises(MCPClientError) as caught:
-        asyncio.run(MCPClient(rejected, secrets=secrets).initialize())
+        asyncio.run(MCPClient(rejected, redactor=lambda text: _redact_value(text, secrets)).initialize())
     exposed = repr((response, event, caught.value))
     assert "abc123" not in exposed
     assert "Bearer" in exposed

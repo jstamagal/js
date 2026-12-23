@@ -18,7 +18,6 @@ from typing import Any
 
 from .types import LATEST_PROTOCOL_VERSION
 
-Redactor = Callable[[str], str]
 # Takes a server's command line and its configured environment values and
 # returns the command line to run, the whole environment it gets and its
 # working directory (None is the caller's).
@@ -118,8 +117,8 @@ class StdioTransport:
     The child inherits the current environment, with configured values overlaid;
     ``launch`` (`Launch`) decides instead what runs and with which environment,
     which is how the host puts a server in the `js -C` jail. Its stderr is
-    drained; the last few KiB are kept, redacted, and put in the
-    error the agent sees when the server fails, so a crash says why. Lines on
+    drained; the last few KiB are kept and put in the error the agent sees
+    when the server fails (the client redacts it), so a crash says why. Lines on
     stdout that are not JSON-RPC (banners, log lines) are skipped and kept the
     same way instead of killing the connection.
     """
@@ -131,7 +130,6 @@ class StdioTransport:
         *,
         env: Mapping[str, str] | None = None,
         name: str | None = None,
-        redactor: Redactor | None = None,
         close_timeout: float = 1.0,
         terminate_timeout: float = 1.0,
         launch: Launch | None = None,
@@ -143,7 +141,6 @@ class StdioTransport:
         self._args = tuple(str(arg) for arg in args)
         self._configured_env = {str(key): str(value) for key, value in (env or {}).items()}
         self._name = name or "stdio server"
-        self._redactor = redactor
         self._close_timeout = max(0.0, close_timeout)
         self._terminate_timeout = max(0.0, terminate_timeout)
         self._process: asyncio.subprocess.Process | None = None
@@ -231,14 +228,14 @@ class StdioTransport:
                 raise
             except (ConnectionError, OSError):
                 error = StdioTransportError(self._diagnostic("stdout failed"))
-                await self._abort()
+                await self._shut_down(0)
                 raise error from None
             if not line:
                 if self._closed:
                     return None
                 await self._refresh_returncode(process)
                 error = await self._death(process)
-                await self._abort()
+                await self._shut_down(0)
                 raise error
             try:
                 message = json.loads(line)
@@ -251,45 +248,29 @@ class StdioTransport:
                 _keep_tail(self._stdout_noise, line)
 
     async def close(self) -> None:
-        # Wait for an in-flight spawn before deciding that there is no child to reap.
-        async with self._start_lock:
-            async with self._close_lock:
-                self._closed = True
-                process = self._process
-                if process is None:
-                    return
-                if process.stdin is not None:
-                    # Do not await wait_closed() before reaping the process. It waits for
-                    # buffered writes to drain and can hang forever when the child does
-                    # not read stdin. Process exit closes the pipe for us.
-                    process.stdin.close()
-                if process.returncode is None and not await self._wait(process, self._close_timeout):
-                    with contextlib.suppress(ProcessLookupError):
-                        process.terminate()
-                    if not await self._wait(process, self._terminate_timeout):
-                        with contextlib.suppress(ProcessLookupError):
-                            process.kill()
-                await self._finish_process(process)
+        await self._shut_down(self._close_timeout)
 
-    async def _abort(self) -> None:
-        """Reap a broken child without waiting for stdin-driven graceful exit."""
-        async with self._start_lock:
-            async with self._close_lock:
-                if self._closed:
-                    return
-                self._closed = True
-                process = self._process
-                if process is None:
-                    return
-                if process.stdin is not None:
-                    process.stdin.close()
-                if process.returncode is None:
+    async def _shut_down(self, grace: float) -> None:
+        """Reap the child, giving it ``grace`` seconds to exit by itself once
+        its stdin closes."""
+        # Wait for an in-flight spawn before deciding that there is no child to reap.
+        async with self._start_lock, self._close_lock:
+            self._closed = True
+            process = self._process
+            if process is None:
+                return
+            if process.stdin is not None:
+                # Do not await wait_closed() before reaping the process. It waits for
+                # buffered writes to drain and can hang forever when the child does
+                # not read stdin. Process exit closes the pipe for us.
+                process.stdin.close()
+            if process.returncode is None and not await self._wait(process, grace):
+                with contextlib.suppress(ProcessLookupError):
+                    process.terminate()
+                if not await self._wait(process, self._terminate_timeout):
                     with contextlib.suppress(ProcessLookupError):
-                        process.terminate()
-                    if not await self._wait(process, self._terminate_timeout):
-                        with contextlib.suppress(ProcessLookupError):
-                            process.kill()
-                await self._finish_process(process)
+                        process.kill()
+            await self._finish_process(process)
 
     async def _finish_process(self, process: asyncio.subprocess.Process) -> None:
         # Helpers can retain the pipes after the immediate child exits.
@@ -300,12 +281,6 @@ class StdioTransport:
             stderr_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await stderr_task
-
-    async def __aenter__(self) -> StdioTransport:
-        return await self.start()
-
-    async def __aexit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        await self.close()
 
     async def _readline(self, stream: asyncio.StreamReader) -> bytes:
         """Read one line without StreamReader's default 64 KiB readline limit."""
@@ -359,28 +334,18 @@ class StdioTransport:
 
     def output_tail(self) -> str:
         """What the server last wrote to stderr and, outside the protocol, to
-        stdout: redacted, a few KiB at most, empty when it wrote nothing."""
+        stdout: a few KiB at most, empty when it wrote nothing."""
         parts = []
         for label, tail in (("stderr", self._stderr_tail), ("stdout (not JSON-RPC)", self._stdout_noise)):
             text = bytes(tail).decode("utf-8", errors="replace").strip()
             if text:
-                parts.append(f"--- server {label}, last lines ---\n{self._redact(text)}")
+                parts.append(f"--- server {label}, last lines ---\n{text}")
         return "\n".join(parts)
 
     def _diagnostic(self, detail: str) -> str:
-        server = self._redact(self._name)
-        executable = self._redact(self._command)
-        message = f"MCP stdio server {server!r} (executable {executable!r}) {detail}"
+        message = f"MCP stdio server {self._name!r} (executable {self._command!r}) {detail}"
         tail = self.output_tail()
         return f"{message}\n{tail}" if tail else message
-
-    def _redact(self, value: str) -> str:
-        if self._redactor is None:
-            return value
-        try:
-            return self._redactor(value)
-        except Exception:  # noqa: BLE001 - a broken redactor must not expose raw values
-            return "[REDACTED]"
 
 
 class _HTTPPost:
@@ -400,9 +365,7 @@ class StreamableHTTPTransport:
         url: str,
         *,
         headers: Mapping[str, str] | None = None,
-        protocol_version: str = LATEST_PROTOCOL_VERSION,
         name: str = "HTTP server",
-        redactor: Redactor | None = None,
         timeout: float = 10.0,
         max_response_bytes: int = 8 * 1024 * 1024,
         reconnect_attempts: int = 3,
@@ -412,16 +375,14 @@ class StreamableHTTPTransport:
             raise ValueError("MCP HTTP URL must be a non-empty string")
         self._url = url
         self._configured_headers = {str(key): str(value) for key, value in (headers or {}).items()}
-        self._protocol_version = str(protocol_version)
+        self._protocol_version = LATEST_PROTOCOL_VERSION
         self._name = str(name)
-        self._redactor = redactor
         self._timeout = max(0.05, timeout)
         self._max_response_bytes = max(1024, max_response_bytes)
         self._reconnect_attempts = max(0, reconnect_attempts)
         self._reconnect_backoff = max(0.0, reconnect_backoff)
         self._session_id: str | None = None
         self._last_event_id: str | None = None
-        self._get_last_event_id: str | None = None
         self._retry_seconds = self._reconnect_backoff
         self._queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._close_lock = asyncio.Lock()
@@ -442,14 +403,6 @@ class StreamableHTTPTransport:
             _SocketTrackingHTTPHandler(self._track_socket),
             _SocketTrackingHTTPSHandler(self._track_socket),
         )
-
-    @property
-    def session_id(self) -> str | None:
-        return self._session_id
-
-    @property
-    def last_event_id(self) -> str | None:
-        return self._last_event_id
 
     @property
     def posts_in_flight(self) -> int:
@@ -559,12 +512,6 @@ class StreamableHTTPTransport:
                     await asyncio.to_thread(self._delete, session_id)
             self._queue.put_nowait(None)
 
-    async def __aenter__(self) -> StreamableHTTPTransport:
-        return await self.start()
-
-    async def __aexit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        await self.close()
-
     def _run_post(
         self, payload: bytes, is_request: bool, post: _HTTPPost
     ) -> tuple[list[dict[str, Any]], Any | None]:
@@ -636,8 +583,8 @@ class StreamableHTTPTransport:
         headers = self._headers()
         # An empty committed id resets resume state: the header must be
         # omitted, not sent empty.
-        if self._get_last_event_id:
-            headers["Last-Event-ID"] = self._get_last_event_id
+        if self._last_event_id:
+            headers["Last-Event-ID"] = self._last_event_id
         request = urllib.request.Request(self._url, headers=headers, method="GET")
         try:
             response = self._open(request, allowed_errors={405})
@@ -798,10 +745,8 @@ class StreamableHTTPTransport:
                 # Event boundary: only now does the id buffer commit to the
                 # resume position. Committing on the id line would let a
                 # reconnect skip an event whose data never arrived.
-                if pending_event_id is not None:
+                if pending_event_id is not None and resume_get:
                     self._last_event_id = pending_event_id
-                    if resume_get:
-                        self._get_last_event_id = pending_event_id
                 payload = b"\n".join(data_lines)
                 if payload:
                     emit(self._decode_message(payload))
@@ -951,9 +896,4 @@ class StreamableHTTPTransport:
             for secret in secrets:
                 if secret:
                     value = value.replace(secret, "[REDACTED]")
-        if self._redactor is None:
-            return value
-        try:
-            return self._redactor(value)
-        except Exception:  # noqa: BLE001 - a broken redactor must not expose raw values
-            return "[REDACTED]"
+        return value

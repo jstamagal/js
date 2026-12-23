@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from js.mcp.client import MCPClient, MCPClientError
+from js.mcp.client import MCPClient
 from js.mcp.transports import StdioTransport, StdioTransportError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fake_mcp_stdio_server.py"
@@ -82,8 +82,8 @@ def test_cancellation_reaches_subprocess_and_connection_remains_usable():
             log_sink=lambda params: cancelled.set() if params.get("data") == "cancelled" else None,
         )
         await client.initialize()
-        with pytest.raises(MCPClientError, match="timed out"):
-            await client.request("test/slow", timeout=0.05)
+        with pytest.raises(TimeoutError, match="timed out"):
+            await client.peer.request("test/slow", timeout=0.05)
         await asyncio.wait_for(cancelled.wait(), 1)
         assert [tool["name"] for tool in await client.list_tools()] == ["alpha", "beta"]
         await client.close()
@@ -96,7 +96,7 @@ def test_cancellation_reaches_subprocess_and_connection_remains_usable():
 def test_stderr_is_drained_without_leaking_credentials(caplog):
     async def scenario():
         create, transports = factory("--mode", "stderr", env={"MCP_SENTINEL": SECRET})
-        client = MCPClient(create, secrets=(SECRET,))
+        client = MCPClient(create, redactor=lambda text: text.replace(SECRET, "[REDACTED]"))
         await asyncio.wait_for(client.initialize(), 2)
         assert [tool["name"] for tool in await client.list_tools()] == ["alpha", "beta"]
         await client.close()

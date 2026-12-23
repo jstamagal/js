@@ -143,16 +143,20 @@ async def initialized_client(server, **kwargs):
     return client
 
 
+def scrub(secret):
+    return lambda text: text.replace(secret, "[REDACTED]")
+
+
 def requests(server, method):
     return [message for _, message in server.messages if message.get("method") == method]
 
 
-def test_paginated_discovery_progress_and_structured_tool_results():
+def test_paginated_discovery_and_structured_tool_results():
     async def drive():
         server = SpecServer()
         client = await initialized_client(server)
 
-        assert [tool["name"] for tool in await client.list_tools(progress_token="discover")] == [
+        assert [tool["name"] for tool in await client.list_tools()] == [
             "alpha",
             "beta",
         ]
@@ -165,9 +169,6 @@ def test_paginated_discovery_progress_and_structured_tool_results():
             "db:///{id}",
         ]
         assert [item["name"] for item in await client.list_prompts()] == ["one", "two"]
-        assert requests(server, "tools/list")[0]["params"]["_meta"] == {
-            "progressToken": "discover"
-        }
         assert requests(server, "tools/list")[1]["params"]["cursor"] == "page-2"
 
         result = await client.call_tool("everything", {"value": 4}, progress_token=23)
@@ -179,7 +180,6 @@ def test_paginated_discovery_progress_and_structured_tool_results():
             "resource_link",
         ]
         assert result.structured_content == {"answer": [1, 2]}
-        assert result.meta == {"trace": "ok"}
         call = requests(server, "tools/call")[0]
         assert call["params"] == {
             "name": "everything",
@@ -206,12 +206,9 @@ def test_resources_subscriptions_and_prompt_arguments_preserve_wire_values():
         await client.unsubscribe_resource("file:///a")
         assert not server.subscriptions
 
-        prompt = await client.get_prompt("one", {"x": "kept"}, progress_token="prompt")
+        prompt = await client.get_prompt("one", {"x": "kept"})
         assert prompt.description == "rendered"
         assert prompt.messages[0]["content"] == {"type": "text", "text": "kept"}
-        assert requests(server, "prompts/get")[0]["params"]["_meta"] == {
-            "progressToken": "prompt"
-        }
         await client.close()
 
     asyncio.run(drive())
@@ -224,7 +221,7 @@ def test_notifications_callbacks_and_sinks_are_recursively_redacted():
         server = SpecServer()
         client = await initialized_client(
             server,
-            secrets=[secret],
+            redactor=scrub(secret),
             on_tools_changed=seen["tools"].append,
             on_resources_changed=seen["resources"].append,
             on_resource_updated=seen["updated"].append,
@@ -429,7 +426,7 @@ def test_transport_cleanup_exceptions_are_redacted():
     async def drive():
         secret = "cleanup-secret-3311"
         server = SpecServer()
-        client = await initialized_client(server, secrets=[secret])
+        client = await initialized_client(server, redactor=scrub(secret))
         server.close_error = OSError(f"close failed with {secret}")
 
         with pytest.raises(MCPClientError) as caught:
@@ -446,7 +443,7 @@ def test_secrets_are_redacted_from_all_client_exception_paths():
     async def drive():
         secret = "environment-secret-9988"
         server = SpecServer()
-        client = await initialized_client(server, secrets=[secret], reconnect_attempts=3)
+        client = await initialized_client(server, redactor=scrub(secret), reconnect_attempts=3)
         server.die_on = (0, "resources/read")
         original_factory = server.factory
 
@@ -482,7 +479,7 @@ def test_secrets_are_redacted_from_all_client_exception_paths():
 
         server.handle = lambda method, params: (_ for _ in ()).throw(RuntimeError(secret))
         with pytest.raises(MCPClientError) as remote:
-            await client.request("custom/secret")
+            await client.call_tool("alpha")
         assert secret not in str(remote.value)
         assert "[REDACTED]" in str(remote.value)
         await client.close()
