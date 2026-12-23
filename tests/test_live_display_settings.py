@@ -42,7 +42,6 @@ def _repl(tmp_path):
     turn_settings.install(main, main.config)
     context = main
     for agent in ("worker", "helper"):
-        context.subagent_assembly = None
         child = subagents._child_context(context, None, agent)
         child.config = replace(context.config, settings=copy.deepcopy(context.config.settings))
         turn_settings.install(child, child.config)

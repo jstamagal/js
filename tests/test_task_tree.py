@@ -424,7 +424,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
             return prompt
 
         job = task_jobs.start([(1, "stop"), (2, "keep")], run, str, agent_id="coder",
-                              depth=0, owner="early-worker-kill", results_dir=tmp_path, on_loop=True)
+                              depth=0, owner="early-worker-kill", results_dir=tmp_path)
         stopped, sibling = job.workers
         kill = task_jobs.kill_tree(stopped)
         await task_jobs.wait_async(job, 2)
@@ -451,7 +451,7 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
             return prompt
 
         job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="coder",
-                              depth=0, owner="early-job-kill", results_dir=tmp_path, on_loop=True)
+                              depth=0, owner="early-job-kill", results_dir=tmp_path)
         if cancel_at == "supervisor":
             assert sup.cancel_kind("subagent") == 1
         elif cancel_at == "before_workers":

@@ -23,7 +23,7 @@ The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with onl
 ## 1. How it works today (what the change touches)
 
 **The `task` tool and one worker's run**: `js/toolkit/subagents.py`
-- `SubagentAssembly` (56–65): its `worker` field (61) is the seam that runs one subagent. The default is `_run_one_task_async`; tests swap in their own via `SubagentAssembly(worker=...)` (`tests/test_fan_out.py:31`, `test_subagent_defaults.py:346`, …).
+- `ToolContext.subagent_worker` is the seam that runs one subagent. The default is `_run_one_task_async`; tests set their own.
 - `window_opener` ContextVar (92); process-wide `_running` count (98–118), read by `/set` in `repl_settings_commands.py:342` (`_say_reach`).
 - `_child_context` (292): per-turn settings come from `turn_settings.inherit`, plus depth, tool ceiling and assembly.
 - `worker_session` (334): the exclusive `oslock.hold_chat` on the worker's chat.
@@ -35,7 +35,7 @@ The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with onl
   - **Steers** joined (596): window lines, worker inbox and pause, and `board_steer`, which gets completion notes and tool pickups.
   - **Turns**: first turn (607); the after-answer loop (614–626) uses `hold`, `finished()` (`task_jobs.completion_notes(owner)`), `_waited_on(owner)`, `subagent_gate.lend_slot`, `take_inbox(last=...)`.
   - **End**: `subagent_end` (639); `window.finished(resume)` with an in-process resume closure (650–659); `observer.observe` (663); result share and cap (680–702).
-- `_fan_out` (756, `sup.spawn_from_thread` 773) and `_fan_out_async` (799, `sup.spawn` 814): every worker is a "subagent" job on the REPL's loop.
+- `_fan_out`: every worker is a "subagent" job on the REPL's loop.
 - `_prepare_fan_out` (854): picks the worker seam (921), builds the full registry (934); `_gated` (940) takes the gate (945).
 - `_handle_action` (1230), `task_async` (1386), `_until_done_or_told` (1480, cut-short via `board.until_message`), `dispatch_fan_out_async` (1522).
 
@@ -87,7 +87,7 @@ The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with onl
 - **One OS process per running worker**, at every depth, started by the hub with `sys.executable -I -m js.worker_main`, `start_new_session=True`. The worker's cwd is its context cwd and its stdout/stderr go to `<worker chat>/worker.log`.
 - **Queued workers have no process.** The hub takes the gate in `_gated` before it spawns, so SUBAGENT_WORKERS_MAX still counts processes.
 - **The hub spawns nested workers too.** A worker's `task` tool is an RPC to the hub, which runs today's `task_async` for it. Tree caps, depth caps and the gate stay in one place, and a kill walks one tree.
-- **The seam** is `SubagentAssembly.worker`. The REPL installs `worker_hub.run_worker` when `SUBAGENT_PROCESS` is on. Its signature matches `_run_one_task_async`: it spawns, relays and returns the worker's result string or `WorkerFailure`. `Worker.run`, `_gated`, `start` and `_fan_out_async` stay as they are.
+- **The seam** is `ToolContext.subagent_worker`. The REPL installs `worker_hub.run_worker` when `SUBAGENT_PROCESS` is on. Its signature matches `_run_one_task_async`: it spawns, relays and returns the worker's result string or `WorkerFailure`. `Worker.run`, `_gated`, `start` and `_fan_out` stay as they are.
 - **Rejected alternatives:**
   - *Swarm runners with many agents per process*: they reproduce the GIL fight inside each runner, a kill is not a process kill, and one crash takes several workers.
   - *A separate hub daemon owning the tree*: reload would be free, but the 10 Hz reads by the status bar, agents pane and windows would all become IPC, and the daemon itself would need reloading.
@@ -241,7 +241,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
   - **Stale socket**: a hub killed with SIGKILL leaves its socket file; the next hub on that path unlinks it before it binds.
 
 **S4. Process-backed depth-1 workers, no windows yet.** Needs S1 and S3.
-- Files: `worker_main.RemoteParent`; hub handlers (`started`, `status`, `record`, `usage` with the single-writer charge rule, `boundary`, `last_read`, `waited_on`/`unread`/`notes`, `lend`/`take_back`, `hook`, `ended`, `observing`/`observed`; `result` is S3's); `task_jobs.Worker`: a `paused` setter that notifies, `RemoteContext`; `js/repl.py`: install `SubagentAssembly(worker=hub.run_worker)` on `STOCK_CONTEXT` when the new `SUBAGENT_PROCESS` is on (register it in `js/settings.py` and `defaults/settings.json`, default off); `observer.py`: hub-side count API. Until S6, a process worker's registry drops fan-out (`_without_fan_out`).
+- Files: `worker_main.RemoteParent`; hub handlers (`started`, `status`, `record`, `usage` with the single-writer charge rule, `boundary`, `last_read`, `waited_on`/`unread`/`notes`, `lend`/`take_back`, `hook`, `ended`, `observing`/`observed`; `result` is S3's); `task_jobs.Worker`: a `paused` setter that notifies, `RemoteContext`; `js/repl.py`: set `subagent_worker` to `hub.run_worker` on `STOCK_CONTEXT` when the new `SUBAGENT_PROCESS` is on (register it in `js/settings.py` and `defaults/settings.json`, default off); `observer.py`: hub-side count API. Until S6, a process worker's registry drops fan-out (`_without_fan_out`).
 - Tests: new `tests/test_worker_process.py`, REPL driver plus fake entry:
   - a background run delivers its result note and, with SUBAGENT_WAKE, a wake turn;
   - list and poll texts equal the in-process run of the same script;

@@ -14,7 +14,7 @@ def _context(worker) -> ToolContext:
 
     context = ToolContext()
     context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    context.subagent_assembly = subagents.SubagentAssembly(worker=subagent)
+    context.subagent_worker = subagent
     return context
 
 

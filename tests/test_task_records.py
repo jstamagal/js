@@ -106,7 +106,7 @@ def test_resume_restarts_it_in_its_chat_and_kill_drops_it(tmp_path, monkeypatch)
 
     seen = {}
 
-    def restart(answer, model, reasoning, context, *, on_loop):
+    def restart(answer, model, reasoning, context):
         seen["workers"] = answer.workers
         return "restarted"
 

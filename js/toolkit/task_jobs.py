@@ -745,8 +745,7 @@ def _save(job: TaskJob, text: str) -> None:
         job.saved = False
 
 
-def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
-            on_done: Callable[[], None] | None) -> None:
+def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future) -> None:
     """Copy a finished run's outcome onto ``job.future``, saving a result."""
     if job.future.done():
         return
@@ -767,9 +766,6 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
     if owner_context is not None:
         with contextlib.suppress(Exception):
             owner_context.invalidate_search_cache()
-    if on_done is not None:
-        with contextlib.suppress(Exception):
-            on_done()
     job.invalidate_owner_search_cache()
     if listener is not None:
         with contextlib.suppress(Exception):
@@ -847,7 +843,7 @@ def settle(job: TaskJob, outcome: asyncio.Future, assemble: Callable[[list[str |
         assembled.set_exception(outcome.exception())
     else:
         assembled.set_result(assemble(outcome.result()))
-    _settle(job, assembled, None)
+    _settle(job, assembled)
 
 
 def finish(job: TaskJob, text: str | None) -> None:
@@ -872,10 +868,6 @@ def start(
     depth: int,
     owner: str | ToolContext,
     results_dir: Path | None = None,
-    on_done: Callable[[], None] | None = None,
-    on_loop: bool = False,
-    schedule: Callable | None = None,
-    label: str = "",
     parent: Worker | None = None,
     labels: list[str] | tuple[str, ...] = (),
     admit: Callable[[], str | None] | None = None,
@@ -883,9 +875,8 @@ def start(
 ) -> TaskJob:
     """Start the fan-out in the background and return its job at once.
 
-    ``on_loop`` means the caller is a coroutine on the supervisor's loop;
-    otherwise the caller is a thread off any loop. ``label`` names its
-    supervisor job; "task tN (background)" by default.
+    Under a REPL the caller is on the supervisor's loop, and the job runs
+    there; elsewhere it runs on a loop and thread of its own.
     Passing an owner context lets pruning reclaim its settled trees once
     that context is gone.
     """
@@ -899,26 +890,17 @@ def start(
             raise asyncio.CancelledError
         return assemble(list(results))
 
-    label = label.replace("{id}", job.id) if label else f"task {job.id} (background)"
-    if schedule is not None:
-        cancel = schedule(run_all(), label, lambda done: _settle(job, done, on_done))
-        job.set_cancel(cancel)
-        return job
     sup = supervisor.get_current()
-    if sup is not None and on_loop:
-        tracked = sup.spawn(run_all(), kind="subagent", label=label)
-        tracked.task.add_done_callback(lambda done: _settle(job, done, on_done))
+    if sup is not None:
+        tracked = sup.spawn(run_all(), kind="subagent", label=f"task {job.id} (background)")
+        tracked.task.add_done_callback(lambda done: _settle(job, done))
         job.set_cancel(lambda: sup.loop.call_soon_threadsafe(tracked.task.cancel))
-    elif sup is not None:
-        outer = sup.spawn_from_thread(run_all(), kind="subagent", label=label)
-        outer.add_done_callback(lambda done: _settle(job, done, on_done))
-        job.set_cancel(outer.cancel)
     else:
         def runner() -> None:
             loop = asyncio.new_event_loop()
             try:
                 task = loop.create_task(run_all())
-                task.add_done_callback(lambda done: _settle(job, done, on_done))
+                task.add_done_callback(lambda done: _settle(job, done))
                 def cancel() -> None:
                     try:
                         loop.call_soon_threadsafe(task.cancel)
@@ -1053,9 +1035,9 @@ def list_text(owner: str, *, detail: bool = False) -> str:
     return task_tree.listing(mine, detail=detail)
 
 
-def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool = False) -> str:
-    """The answer to poll or wait once any waiting is over. ``was_running``
-    is kept for a kill's report, which `task_tree.kill_text` writes."""
+def report(job: TaskJob, action: str, *, detail: bool = False) -> str:
+    """The answer to poll or wait once any waiting is over, or to a kill of a
+    task that had already ended."""
     from . import task_tree
 
     if job.running():
@@ -1072,7 +1054,7 @@ def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool
         return "\n".join([f'task {job.id} was cancelled after {job.elapsed():.0f}s; it has no result',
                           task_tree.summary_line(job)])
     where = f'; the result is also at {job.result_path}' if job.saved else ""
-    prefix = f'task {job.id} had already finished' if action == 'kill' and not was_running else f'task {job.id} finished'
+    prefix = f'task {job.id} had already finished' if action == 'kill' else f'task {job.id} finished'
     return BookkeepingText(
         f'{prefix} after {job.elapsed():.0f}s{where}\n{task_tree.summary_line(job)}\n{job.result()}',
         show_details=True,

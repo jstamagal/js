@@ -7,7 +7,7 @@ import pytest
 from js.toolkit import ToolContext, subagents, task_jobs
 
 
-@pytest.mark.parametrize(("value", "expected"), [(None, None), (0, 0.0), (-2, 0.0), (2, 2.0)])
+@pytest.mark.parametrize(("value", "expected"), [(None, [None]), (0, []), (-2, []), (2, [2.0])])
 def test_wait_limit_only_omitted_is_indefinite(monkeypatch, value, expected):
     monkeypatch.setattr(task_jobs, "_JOBS", {})
     context = ToolContext()
@@ -16,14 +16,18 @@ def test_wait_limit_only_omitted_is_indefinite(monkeypatch, value, expected):
         return "done"
 
     job = task_jobs.start([(1, "work")], worker, lambda results: results[0],
-                          agent_id="worker", depth=0, owner=context.task_owner, on_loop=False)
+                          agent_id="worker", depth=0, owner=context.task_owner)
     task_jobs.wait(job, 2)
     limits = []
-    monkeypatch.setattr(task_jobs, "wait", lambda _job, limit: limits.append(limit))
+
+    async def waited(_job, limit):
+        limits.append(limit)
+
+    monkeypatch.setattr(task_jobs, "wait_async", waited)
 
     subagents.task(action="wait", handle=job.id, timeout=value, context=context)
 
-    assert limits == [expected]
+    assert limits == expected
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -40,8 +44,7 @@ def test_zero_wait_returns_live_background_handle(monkeypatch, asynchronous, tim
         return "completed worker"
 
     job = task_jobs.start([(1, "work")], worker, lambda results: results[0],
-                          agent_id="worker", depth=0, owner=context.task_owner,
-                          on_loop=False)
+                          agent_id="worker", depth=0, owner=context.task_owner)
     assert started.wait(2)
 
     def wait_once():

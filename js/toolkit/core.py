@@ -346,7 +346,8 @@ class ToolContext(_turn_settings.ContextSettings):
     vision_enabled: bool = False
     model: str = ""                       # model id, for toolbox revision provenance
     kernel_session: Any = None            # the live IPython kernel, one per process
-    subagent_assembly: Any = field(default=None, repr=False)
+    # Runs one subagent in place of `subagents._run_one_task_async`, here and below; None is that.
+    subagent_worker: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)
     # This agent's seat on the bus (js.swarm.Agent, js.board): the main
     # agent's, a subagent's, a swarm agent's. None until one is given.

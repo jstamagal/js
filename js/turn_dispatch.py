@@ -246,47 +246,12 @@ def _dispatch(name: str, raw_args: str, telemetry: Telemetry,
         registry=registry or stock_registry(), context=tool_context or T.STOCK_CONTEXT))
 
 
-async def _dispatch_fan_out_async(
-    pc: PendingToolCall,
-    telemetry: Telemetry,
-    cap_bytes: int,
-    trace: bool,
-    error_tracker: tool_errors.ToolErrorTracker,
-    registry: ToolRegistry,
-    tool_context: ToolContext,
-    trace_together: bool = False,
-) -> tuple[PendingToolCall, dict, str]:
-    """Execute ONE fan-out (task) tool call by awaiting its child
-    turns on the current loop (never a dispatch thread)."""
-    args, result = await _run_call(
-        _FAN_OUT, pc.name, pc.arguments(), call_id=pc.id, called_name=pc.called_name,
-        telemetry=telemetry, cap_bytes=cap_bytes, trace=trace, trace_together=trace_together,
-        error_tracker=error_tracker, registry=registry, context=tool_context)
-    return pc, args, result
-
-
-async def _dispatch_async_tool(
-    pc: PendingToolCall, telemetry: Telemetry, cap_bytes: int, trace: bool,
-    error_tracker: tool_errors.ToolErrorTracker, registry: ToolRegistry, tool_context: ToolContext,
-) -> tuple[PendingToolCall, dict, Any]:
-    """Execute one call of an async handler on the current loop."""
-    args, result = await _run_call(
-        _ON_LOOP, pc.name, pc.arguments(), call_id=pc.id, called_name=pc.called_name,
-        telemetry=telemetry, cap_bytes=cap_bytes, trace=trace, trace_together=False,
-        error_tracker=error_tracker, registry=registry, context=tool_context)
-    return pc, args, result
-
-
 def _operator_sees(output: ToolOutput, model: Any) -> Any:
     """What the operator sees of a call: everything it produced
     (`ToolOutput.whole`), or, when the tool cut nothing itself, the result
     before TOOL_RESULT_MAX and the spill cut it for the model. ``model`` is
     that result, with the retry note the model gets."""
     return model if output.whole is None else output.whole
-
-
-def _is_task_call(pc: PendingToolCall) -> bool:
-    return pc.name.lower() == "task"
 
 
 def _is_read_only_call(pc: PendingToolCall, registry: ToolRegistry) -> bool:
@@ -353,8 +318,7 @@ def _dispatch_tool_calls(
 ) -> list[tuple[PendingToolCall, dict, str]]:
     """Dispatch one assistant batch.
 
-    All `task` calls from the same assistant turn run concurrently first. The
-    other calls then run in model order under a readers-writer rule (see
+    The calls run in model order under a readers-writer rule (see
     _read_write_groups): read-only calls run together, up to
     tool_context.max_parallel_tools at once, and a call that writes runs
     alone. Results come back in the original order. `trace_together` is set
@@ -378,41 +342,6 @@ def _dispatch_tool_calls(
         records[idx] = (args, recorded)
         if progress is not None:
             progress.record(pc, args, recorded)
-    task_indices = [
-        idx for idx, pc in enumerate(tool_calls)
-        if records[idx] is None and _is_task_call(pc)
-    ]
-
-    if task_indices:
-        with ThreadPoolExecutor(max_workers=len(task_indices), thread_name_prefix="js-runtime-task") as executor:
-            futures = {
-                idx: executor.submit(
-                    contextvars.copy_context().run,
-                    _dispatch,
-                    tool_calls[idx].name,
-                    tool_calls[idx].arguments(),
-                    telemetry,
-                    cap_bytes,
-                    trace,
-                    None,
-                    registry,
-                    tool_context,
-                    trace_together or len(task_indices) > 1,
-                    tool_calls[idx].id, tool_calls[idx].called_name,
-                )
-                for idx in task_indices
-            }
-            for idx in task_indices:
-                try:
-                    args, result = futures[idx].result()
-                except snippets.SnippetError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    args = {}
-                    result = f'ERROR running task: {type(exc).__name__}: {exc}'
-                records[idx] = (args, error_tracker.record("task", result))
-                if progress is not None:
-                    progress.record(tool_calls[idx], *records[idx])
 
     def stopped() -> bool:
         return progress is not None and progress.stopped.is_set()
@@ -584,18 +513,17 @@ async def dispatch_batch(
     async def async_call(i: int) -> None:
         if progress.stopped.is_set():
             return
+        pc = tool_calls[i]
         try:
-            if i in fan_out:
-                record = await _dispatch_fan_out_async(tool_calls[i], telemetry, cap_bytes, trace,
-                                                       error_tracker, registry, tool_context, concurrent)
-            else:
-                record = await _dispatch_async_tool(tool_calls[i], telemetry, cap_bytes, trace,
-                                                    error_tracker, registry, tool_context)
+            args, result = await _run_call(
+                _FAN_OUT if i in fan_out else _ON_LOOP, pc.name, pc.arguments(), call_id=pc.id,
+                called_name=pc.called_name, telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
+                trace_together=concurrent, error_tracker=error_tracker, registry=registry, context=tool_context)
         except CancelledWithResult as stopped:
             if stopped.record is not None:
-                progress.record(tool_calls[i], *stopped.record)
+                progress.record(pc, *stopped.record)
             raise
-        progress.record(*record)
+        progress.record(pc, args, result)
 
     # Pure fan-out batches run every call at once; their exchanges print whole.
     concurrent = bool(fan_out) and not async_leaves and len(tool_calls) > 1

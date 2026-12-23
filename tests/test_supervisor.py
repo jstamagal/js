@@ -1,11 +1,9 @@
-"""Supervisor registry semantics: spawn tracks, done deregisters, cancel stops,
-spawn_from_thread schedules across the thread boundary. Pure — stub coroutines,
+"""Supervisor registry semantics: spawn tracks, done deregisters, cancel stops. Pure — stub coroutines,
 no runtime."""
 
 from __future__ import annotations
 
 import asyncio
-import threading
 
 import pytest
 
@@ -72,36 +70,6 @@ def test_cancel_kind_cancels_all_of_a_kind_only():
         assert [j.kind for j in sup.jobs()] == ["turn"]
         sup.cancel(turn.id)
         await asyncio.gather(turn.task, return_exceptions=True)
-
-    asyncio.run(drive())
-
-
-def test_spawn_from_thread_schedules_onto_the_loop():
-    async def drive():
-        loop = asyncio.get_running_loop()
-        sup = Supervisor(loop)
-        seen: list[str] = []
-
-        async def work():
-            seen.append(f"ran on {threading.current_thread().name}")
-            return 42
-
-        # Call spawn_from_thread from a genuinely different thread while the loop
-        # runs, exactly as a tool-dispatch executor thread would.
-        fut_box: list = []
-
-        def off_loop():
-            fut_box.append(sup.spawn_from_thread(work(), kind="subagent", label="s1"))
-
-        t = threading.Thread(target=off_loop, name="js-dispatch")
-        t.start()
-        # Drive the loop until the worker thread has handed us its concurrent future.
-        while not fut_box:
-            await asyncio.sleep(0.001)
-        result = await asyncio.wrap_future(fut_box[0])
-        t.join()
-        assert result == 42
-        assert seen and seen[0].startswith("ran on ")
 
     asyncio.run(drive())
 

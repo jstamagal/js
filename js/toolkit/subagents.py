@@ -52,18 +52,6 @@ if TYPE_CHECKING:
     from ..routing import ModelRoute
 
 
-@dataclass(frozen=True)
-class SubagentAssembly:
-    """Services and output policy shared by a parent's delegated turns."""
-
-    config_factory: Any = None
-    registry_factory: Any = None
-    worker: Any = None
-    turn: Any = None
-    write_latest: Any = None
-    suppress_output: bool = True
-
-
 @dataclass
 class _FanOut:
     """What the subagents of one task call share: whether one of them has
@@ -293,7 +281,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     # A subagent gets its own kernel (kernel_session stays None) but the
     # parent's per-turn settings, which it keeps while it runs.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
-    child.subagent_assembly = parent.subagent_assembly
+    child.subagent_worker = parent.subagent_worker
     child.tool_registry = registry
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
@@ -304,7 +292,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     return child
 
 
-def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str, *, write_latest=None) -> Path:
+def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str) -> Path:
     """The session file of the subagent chat ``session_id`` names in
     ``sessions_dir`` (a parent chat's `agents/`): a chat name as the task
     result gave it, used as given, or an absolute path to a chat inside it.
@@ -320,13 +308,13 @@ def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str, *
     path = session_store.session_file_of(chat)
     session_store.restore_rotated(path)
     path = session_store.named(chat.parent, chat.name)
-    (session_store.write_latest if write_latest is None else write_latest)(agent_dir, path)
+    session_store.write_latest(agent_dir, path)
     return path
 
 
-def _reserve_worker_session(agent_dir: Path, parent_chat: Path, agent: str, *, write_latest=None) -> Path:
+def _reserve_worker_session(agent_dir: Path, parent_chat: Path, agent: str) -> Path:
     session_file = session_store.claim_subagent(parent_chat, agent)
-    (session_store.write_latest if write_latest is None else write_latest)(agent_dir, session_file)
+    session_store.write_latest(agent_dir, session_file)
     return session_file
 
 
@@ -351,7 +339,7 @@ def worker_session(session_file: Path):
         hold.__exit__(None, None, None)
 
 
-def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_latest=None) -> Any:
+def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None) -> Any:
     from .. import persona as P
     from ..cli_options import current
 
@@ -370,8 +358,8 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
     else:
         parent_chat = session_store.chat_of(parent_file)
         sessions_dir = parent_chat / paths.AGENTS_DIR
-        session_file = (_session_file_for_id(agent_dir, sessions_dir, session_id, write_latest=write_latest) if session_id
-                        else _reserve_worker_session(agent_dir, parent_chat, agent, write_latest=write_latest))
+        session_file = (_session_file_for_id(agent_dir, sessions_dir, session_id) if session_id
+                        else _reserve_worker_session(agent_dir, parent_chat, agent))
     debug_enabled = _settings.live_bool_setting(
         parent_cfg.settings, ("DEBUG_LOG",), parent_cfg.debug_log is not None)
     return replace(
@@ -436,7 +424,6 @@ def plan_child(
     and leaves no chat behind."""
     from .. import run_assembly
 
-    assembly = parent_context.subagent_assembly or SubagentAssembly()
     prompt = _task_text(item)
     if not prompt:
         return task_jobs.WorkerFailure("ERROR task is empty")
@@ -471,7 +458,7 @@ def plan_child(
     except run_assembly.RunNotSettled as exc:
         return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
 
-    cfg = _agent_cfg(routed, agent, task_session_id, write_latest=assembly.write_latest)
+    cfg = _agent_cfg(routed, agent, task_session_id)
     # Effort, the first of: the main agent's task call `reasoning` (the turn
     # is told it below); the child's agent.yaml `reasoning:`; EFFORT from
     # env, a flag or /set; the effort the parent's turn runs with. The
@@ -736,7 +723,6 @@ async def run_child(
     from ..conversation import Conversation
     from ..runtime import Telemetry
 
-    assembly = parent_context.subagent_assembly or SubagentAssembly()
     idx, total, prompt, agent, reasoning = plan.idx, plan.total, plan.prompt, plan.agent_id, plan.reasoning
     with worker_session(Path(cfg.session_file)):
         prompt_spec = run_assembly.expand(prompt_spec, cfg)
@@ -779,8 +765,7 @@ async def run_child(
                                            "effort": _sent_effort(cfg, reasoning)})
             system = kept_system_prompt(Path(cfg.session_file), system, prompt_spec.source)
         telemetry = Telemetry(debug_log=cfg.debug_log)
-        chat = Conversation(cfg, system, registry=registry, context=child_context, telemetry=telemetry,
-                            run_turn=assembly.turn)
+        chat = Conversation(cfg, system, registry=registry, context=child_context, telemetry=telemetry)
         parent_hooks = parent_context.tool_call_hooks
         parent_approval = parent_context.tool_approval
         launch = _launch_fields(idx, total, agent, cfg, registry, prompt, why, reasoning)
@@ -812,7 +797,7 @@ async def run_child(
         answered: list[str] = []
         outcome = "error"
         error: str | None = None
-        shown = window.shown or not assembly.suppress_output
+        shown = window.shown
         if not shown:
             # Shown nowhere: its kernel cells are not drawn, as its answers
             # and tool calls are not.
@@ -998,88 +983,25 @@ def _worker_runs(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]], c
             for worker, (idx, item) in zip(job.workers, indexed_items)]
 
 
-def _fan_out(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | None]:
-    """Run each of ``job``'s subagent turns concurrently, results returned in
-    task order. Two ramps, chosen by whether a REPL supervisor is live:
+async def _fan_out(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]],
+                   coro_factory) -> list[str | None]:
+    """Run ``job``'s subagent turns together on this loop; their results in
+    task order. Under a REPL each is a job of the supervisor's, so it can be
+    seen and cancelled.
 
-    - Supervisor present: schedule each turn as a cancelable "subagent" job on
-      the REPL's shared loop via `run_coroutine_threadsafe` (we're on a
-      tool-dispatch executor thread here), then block on each result — the
-      parent turn can't proceed without them anyway. This is what makes the
-      subagents visible/cancelable instead of detached on a private loop.
-    - No supervisor (`js -p`, bench, tests): spin one throwaway loop and gather
-      the turns here.
-    """
-    results: list[str | None] = [None] * len(indexed_items)
+    The caller holds no dispatch thread while its children run. That keeps a
+    deeply nested fan-out from deadlocking the bounded js-dispatch executor,
+    whose threads the descendants need for their own tool calls."""
     runs = _worker_runs(job, indexed_items, coro_factory)
     sup = supervisor.get_current()
-    if sup is not None:
-        futures = {
-            sup.spawn_from_thread(coro, kind="subagent", label=label): idx
-            for idx, label, coro in runs
-        }
-        for future, idx in futures.items():
-            try:
-                results[idx - 1] = future.result()
-            except snippets.SnippetError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                results[idx - 1] = f"ERROR {type(exc).__name__}: {exc}"
-        return results
-
-    async def _gather():
-        return await asyncio.gather(*(coro for _idx, _label, coro in runs), return_exceptions=True)
-
-    for (idx, _item), res in zip(indexed_items, owning_loop.run_owning_loop(_gather())):
-        if isinstance(res, snippets.SnippetError):
-            raise res
-        results[idx - 1] = (
-            f"ERROR {type(res).__name__}: {res}"
-            if isinstance(res, (Exception, asyncio.CancelledError))
-            else res
-        )
-    return results
-
-
-async def _fan_out_async(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]],
-                         coro_factory) -> list[str | None]:
-    """On-loop sibling of `_fan_out` for the REPL. The CALLER is
-    already a coroutine on the shared loop (the parent turn), so each child turn
-    is scheduled as a cancelable "subagent" job on THAT loop and awaited with
-    `asyncio.gather` — holding NO dispatch-pool thread while the children run.
-
-    This is the invariant that keeps a deeply nested fan-out from deadlocking the
-    bounded js-dispatch executor: a blocked parent no longer parks a worker
-    thread that its own descendants need for their leaf tool dispatch. Falls back
-    to a plain on-loop gather when no supervisor is live (kept for symmetry)."""
-    results: list[str | None] = [None] * len(indexed_items)
-    runs = _worker_runs(job, indexed_items, coro_factory)
-    sup = supervisor.get_current()
-    if sup is not None:
-        spawned = [(idx, sup.spawn(coro, kind="subagent", label=label)) for idx, label, coro in runs]
-        gathered = await asyncio.gather(
-            *(tracked.task for _idx, tracked in spawned), return_exceptions=True
-        )
-        for (idx, _tracked), res in zip(spawned, gathered):
-            if isinstance(res, snippets.SnippetError):
-                raise res
-            results[idx - 1] = (
-                f"ERROR {type(res).__name__}: {res}"
-                if isinstance(res, BaseException)
-                else res
-            )
-        return results
-
-    gathered = await asyncio.gather(*(coro for _idx, _label, coro in runs), return_exceptions=True)
-    for (idx, _item), res in zip(indexed_items, gathered):
-        if isinstance(res, snippets.SnippetError):
-            raise res
-        results[idx - 1] = (
-            f"ERROR {type(res).__name__}: {res}"
-            if isinstance(res, BaseException)
-            else res
-        )
-    return results
+    turns = ([coro for _idx, _label, coro in runs] if sup is None
+             else [sup.spawn(coro, kind="subagent", label=label).task for _idx, label, coro in runs])
+    results = await asyncio.gather(*turns, return_exceptions=True)
+    for result in results:
+        if isinstance(result, snippets.SnippetError):
+            raise result
+    return [f"ERROR {type(result).__name__}: {result}" if isinstance(result, BaseException) else result
+            for result in results]
 
 
 def _subagent_worker_cap(context: ToolContext) -> int:
@@ -1160,12 +1082,9 @@ def _prepare_fan_out(
         except ValueError as exc:
             return f"ERROR: {exc}", None
 
-    assembly = context.subagent_assembly or SubagentAssembly()
-    config_factory = config.from_env if assembly.config_factory is None else assembly.config_factory
-    registry_factory = build_default_registry if assembly.registry_factory is None else assembly.registry_factory
-    worker = _run_one_task_async if assembly.worker is None else assembly.worker
+    worker = context.subagent_worker or _run_one_task_async
     # With no chat to file it under, the run is a chat of its own, kind `task`.
-    parent_cfg = context.config or config_factory(save_session=True, chat_kind="task")
+    parent_cfg = context.config or config.from_env(save_session=True, chat_kind="task")
     # The roots the child loads from (`plan_child`); a config that
     # names none searches the home's.
     roots = (P.config_roots(parent_cfg) if getattr(parent_cfg, "prompt_roots", None)
@@ -1176,7 +1095,7 @@ def _prepare_fan_out(
             return refused, None
     # The registry the new subagents select from. Their task tool offers no
     # model or reasoning: only the main agent's do (`offers_model`).
-    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=())
+    full_registry = build_default_registry(getattr(parent_cfg, "prompt_roots", None), flags=())
     total = len(normalized_items)
     limit = _subagent_worker_cap(context)
     fan_out = _FanOut()
@@ -1300,7 +1219,7 @@ def _pollable(context: ToolContext) -> bool:
 
 
 def _start_background(indexed_items, coro_factory, agent_id: str, session_id: str | None,
-                      context: ToolContext, *, on_loop: bool, labels: list[str] = (), resuming: str = "") -> str:
+                      context: ToolContext, *, labels: list[str] = (), resuming: str = "") -> str:
     try:
         job = task_jobs.start(
             indexed_items, coro_factory,
@@ -1309,7 +1228,6 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
             depth=context.task_depth,
             owner=context,
             results_dir=context.tool_results_dir,
-            on_loop=on_loop,
             parent=context.task_worker,
             labels=labels,
             **_budget(context, len(indexed_items)),
@@ -1395,7 +1313,7 @@ def _drop(workers: list[task_jobs.Worker]) -> str:
     return "\n".join(f"killed {w.handle}: it was interrupted and will not be restarted" for w in workers)
 
 
-def _restart(restart: _Restart, model: str, reasoning: str, context: ToolContext, *, on_loop: bool) -> str:
+def _restart(restart: _Restart, model: str, reasoning: str, context: ToolContext) -> str:
     """Run each interrupted subagent again: one that had started its turn
     continues its own chat, told its turn was cut off; one that never
     started, or whose chat kept none of its turn, is given its task again."""
@@ -1412,7 +1330,7 @@ def _restart(restart: _Restart, model: str, reasoning: str, context: ToolContext
             blocks.append(f"ERROR {worker.handle} was not restarted: {error}")
             continue
         indexed_items, coro_factory, agent_id = prepared
-        started = _start_background(indexed_items, coro_factory, agent_id, session, context, on_loop=on_loop,
+        started = _start_background(indexed_items, coro_factory, agent_id, session, context,
                                     labels=[worker.label])
         job_id = re.match(r"task (t\d+) started", started)
         if job_id is None:
@@ -1540,7 +1458,7 @@ def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: lis
                               **_budget(context, len(indexed_items)))
 
 
-def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool, handle: Any) -> str:
+def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, handle: Any) -> str:
     """Run a finished subagent again on its session: on the model and effort
     it ran on, unless the call names others."""
     kept = not (model or reasoning)
@@ -1551,7 +1469,7 @@ def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, 
         return error  # type: ignore[return-value]
     indexed_items, coro_factory, agent_id = prepared
     resuming = str(text_or_default(handle) or "").strip()
-    started = _start_background(indexed_items, coro_factory, agent_id, None, context, on_loop=on_loop,
+    started = _start_background(indexed_items, coro_factory, agent_id, None, context,
                                 resuming=resuming)
     if not kept or not isinstance(started, BookkeepingText):
         return started
@@ -1563,66 +1481,13 @@ def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, 
     return started.with_text(f"{lead}\n{said}\n{last}")
 
 
-def task(
-    tasks: list[Any] | None = None,
-    agent_id: str = "",
-    session_id: str | None = None,
-    model: str = "",
-    background: bool | None = None,
-    action: str = "run",
-    handle: str | None = None,
-    timeout: int | None = None,
-    context: ToolContext | None = None,
-    reasoning: str = "",
-    message: str = "",
-    detail: bool | None = None,
-    labels: list[Any] | None = None,
-    sender: str = "",
-) -> str:
-    """The task tool, off the loop. ``sender`` names who a message is from
-    on the board when it is not the caller (the owner's `/agents send`)."""
-    assert context is not None
-    action = _job_action(action)
-    model = str(model or "").strip()
-    reasoning = str(reasoning or "").strip().lower()
-    if action != "run":
-        answer = _handle_action(action, handle, message, context, detail=_flag(detail), sender=sender)
-        if isinstance(answer, str):
-            return answer
-        if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=False, handle=handle)
-        if isinstance(answer, _Restart):
-            return _restart(answer, model, reasoning, context, on_loop=False)
-        if isinstance(answer, _Killing):
-            task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
-            return _kill_reply(answer)
-        task_jobs.wait(answer.target, _wait_limit(timeout))
-        return _wait_reply(answer, detail=_flag(detail))
-    in_background = _in_background(background, context)
-    kind = "background" if in_background else "task"
-    error, prepared = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
-                                       kind, labels)
-    if prepared is None:
-        return error  # type: ignore[return-value]
-    indexed_items, coro_factory, agent_id = prepared
-    named = _given_labels(tasks, labels)
-    if in_background:
-        return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=False,
-                                 labels=named)
-    try:
-        job = _open_waited(indexed_items, agent_id, context, named)
-    except task_jobs.Refused as refused:
-        return str(refused)
-    text = None
-    try:
-        results = _fan_out(job, indexed_items, coro_factory)
-        # A subagent runs with its own ToolContext and can write anything under any
-        # root, so the parent's memoized fs_search results are no longer trustworthy.
-        context.invalidate_search_cache()
-        text = _assemble_task_results(results, agent_id, session_id, job)
-        return text
-    finally:
-        task_jobs.finish(job, text)
+def task(*args: Any, **call: Any) -> str:
+    """`task_async` for a caller off any loop (`/agents` on its worker
+    thread): run on the REPL's loop when there is one, else on its own."""
+    sup = supervisor.get_current()
+    if sup is not None:
+        return asyncio.run_coroutine_threadsafe(task_async(*args, **call), sup.loop).result()
+    return owning_loop.run_owning_loop(task_async(*args, **call))
 
 
 task._js_fan_out = True  # type: ignore[attr-defined]
@@ -1644,25 +1509,26 @@ async def task_async(
     labels: list[Any] | None = None,
     any_agent: bool = False,
     *,
+    sender: str = "",
     model_route: ModelRoute | None = None,
 ) -> str:
-    """Async twin of :func:`task`: awaits child turns
-    on the caller's loop via :func:`_fan_out_async` instead of blocking a
-    dispatch thread. The runtime routes fan-out calls here
-    (see ``turn_dispatch.dispatch_batch``). ``any_agent`` is
+    """The task tool. Child turns are awaited on the caller's loop, which
+    holds no dispatch thread (see ``turn_dispatch.dispatch_batch``).
+    ``sender`` names who a message is from on the board when it is not the
+    caller (the owner's `/agents send`). ``any_agent`` is
     `_prepare_fan_out`'s, for the operator's own launches."""
     assert context is not None
     action = _job_action(action)
     model = str(model or "").strip()
     reasoning = str(reasoning or "").strip().lower()
     if action != "run":
-        answer = _handle_action(action, handle, message, context, detail=_flag(detail))
+        answer = _handle_action(action, handle, message, context, detail=_flag(detail), sender=sender)
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=True, handle=handle)
+            return _resumed(answer, model, reasoning, context, handle=handle)
         if isinstance(answer, _Restart):
-            return _restart(answer, model, reasoning, context, on_loop=True)
+            return _restart(answer, model, reasoning, context)
         if isinstance(answer, _Killing):
             try:
                 await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
@@ -1692,7 +1558,7 @@ async def task_async(
     indexed_items, coro_factory, agent_id = prepared
     named = _given_labels(tasks, labels)
     if in_background:
-        return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=True,
+        return _start_background(indexed_items, coro_factory, agent_id, session_id, context,
                                  labels=named)
     try:
         job = _open_waited(indexed_items, agent_id, context, named)
@@ -1701,7 +1567,7 @@ async def task_async(
     text = None
     try:
         async with subagent_gate.lend_slot():
-            fan = asyncio.ensure_future(_fan_out_async(job, indexed_items, coro_factory))
+            fan = asyncio.ensure_future(_fan_out(job, indexed_items, coro_factory))
             if not await _until_done_or_told(fan, context):
                 # A question from below, or word from above, cuts the wait
                 # short: the job runs on in the background, its result coming

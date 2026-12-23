@@ -28,7 +28,7 @@ def _task(tasks: list[str], worker) -> list[str]:
 
     context = ToolContext()
     context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    context.subagent_assembly = subagents.SubagentAssembly(worker=subagent)
+    context.subagent_worker = subagent
     return subagents.task(tasks=tasks, agent_id="coder", context=context).split("\n\n")[1:]
 
 

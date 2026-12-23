@@ -475,8 +475,7 @@ def _task_agent(root: Path, **args) -> str:
     registry = registry_for_roots((root,))
     ctx = ToolContext()
     ctx.config = _cfg((root,))
-    ctx.subagent_assembly = subagents.SubagentAssembly(
-        registry_factory=lambda *a, **kw: registry, worker=worker)
+    ctx.subagent_worker = worker
     return asyncio.run(subagents.dispatch_fan_out_async(registry.resolve("task"), {"tasks": ["test"], **args}, ctx))
 
 

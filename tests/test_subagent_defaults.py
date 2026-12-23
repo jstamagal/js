@@ -332,7 +332,7 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
 
     async def worker(idx, total, item, context, *args, **kwargs):
         child = _context(context.task_depth + 1, worker=task_jobs.claim_worker())
-        child.subagent_assembly = context.subagent_assembly
+        child.subagent_worker = context.subagent_worker
         child.config = context.config
         if child.task_depth == 1:
             roots.append(child.task_worker.job.root())
@@ -343,7 +343,7 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
 
     main = _context(0)
     main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
-    main.subagent_assembly = subagents.SubagentAssembly(worker=worker)
+    main.subagent_worker = worker
     asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="coder", context=main))
 
     assert len(helpers) == 5
@@ -384,7 +384,7 @@ def test_the_parent_hears_what_its_workers_started(tmp_path):
 def test_a_background_jobs_report_carries_what_its_workers_started():
     async def worker(idx, total, item, context, *args, **kwargs):
         child = _context(context.task_depth + 1, worker=task_jobs.claim_worker())
-        child.subagent_assembly = context.subagent_assembly
+        child.subagent_worker = context.subagent_worker
         child.config = context.config
         if child.task_depth == 1:
             await subagents.task_async(tasks=["help", "help"], agent_id="coder", context=child)
@@ -392,7 +392,7 @@ def test_a_background_jobs_report_carries_what_its_workers_started():
 
     main = _context(0)
     main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
-    main.subagent_assembly = subagents.SubagentAssembly(worker=worker)
+    main.subagent_worker = worker
     started = subagents.task(tasks=["job"], agent_id="coder", background=True, context=main)
     job = task_jobs.find(started.rsplit("HANDLE ", 1)[1].split()[0], main.task_owner)
     task_jobs.wait(job, 10)

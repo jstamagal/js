@@ -31,7 +31,7 @@ def _ctx(worker=_echo) -> ToolContext:
     a subagent turn."""
     ctx = ToolContext()
     ctx.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    ctx.subagent_assembly = subagents.SubagentAssembly(worker=worker)
+    ctx.subagent_worker = worker
     return ctx
 
 
@@ -111,7 +111,7 @@ def _nested_probe(cap: int, depth_max: int, width: int, seen: list[int]):
     async def probe(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model=""):
         child = ToolContext()
         child.config = context.config
-        child.subagent_assembly = context.subagent_assembly
+        child.subagent_worker = context.subagent_worker
         child.subagent_max_workers = cap
         child.task_max_depth = depth_max
         child.subagent_tree_max = 0
@@ -235,7 +235,7 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
             return "child done"
         child = ToolContext()
         child.config = context.config
-        child.subagent_assembly = context.subagent_assembly
+        child.subagent_worker = context.subagent_worker
         child.subagent_max_workers = 1
         child.task_max_depth = 3
         child.task_depth = 1
@@ -332,20 +332,3 @@ def test_registry_accepts_assembly_suites_without_stock_agents():
     registry = build_default_registry(prompts_root=(), suites=(("assembly", (tool,)),))
     assert tuple(registry.by_name) == ("custom",)
     assert registry.resolve("custom").source == "assembly"
-
-
-def test_fan_out_accepts_assembly_services():
-    context = ToolContext()
-    cfg = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=())
-    registry = object()
-    seen = []
-    async def worker(idx, total, item, parent, parent_cfg, full_registry, *args):
-        seen.append((parent, parent_cfg, full_registry))
-        return item.upper()
-    context.subagent_assembly = subagents.SubagentAssembly(
-        config_factory=lambda **kwargs: cfg,
-        registry_factory=lambda *args, **kwargs: registry,
-        worker=worker,
-    )
-    assert _task(context, ["work"]) == "WORK"
-    assert seen == [(context, cfg, registry)]

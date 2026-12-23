@@ -657,26 +657,6 @@ def test_a_waiter_cancelled_as_its_job_ends_cancelled_is_cancelled(workers, ctx,
     assert _on_loop(loop, waiter_and_kill())
 
 
-def test_background_task_accepts_its_scheduler(monkeypatch):
-    from concurrent.futures import Future
-
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
-    scheduled = []
-    def schedule(coro, label, settle):
-        scheduled.append(label)
-        outcome = Future()
-        outcome.set_result(asyncio.run(coro))
-        settle(outcome)
-        return outcome.cancel
-    async def worker(idx, item):
-        return item.upper()
-    job = task_jobs.start([(1, "work")], worker, lambda results: results[0],
-                          agent_id="coder", depth=1, owner="caller", schedule=schedule)
-    assert len(scheduled) == 1
-    assert job.result() == "WORK"
-    assert job.result_path.read_text() == "WORK"
-
-
 def _on_loop(loop, coro, timeout: float = 10):
     return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=timeout)
 
@@ -688,7 +668,7 @@ def test_an_idle_repl_wakes_the_agent_with_a_finished_result(workers, ctx, monke
     turns = record_turns(monkeypatch)
 
     async def lines(_on_line) -> None:
-        subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
+        await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
         workers.release.set()
         deadline = time.monotonic() + 10
         while not turns and time.monotonic() < deadline:
@@ -708,7 +688,7 @@ def test_an_idle_repl_with_subagent_wake_off_waits_for_the_next_line(workers, ct
 
     async def lines(on_line) -> None:
         await on_line("/set SUBAGENT_WAKE off")
-        started = subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
+        started = await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
         workers.release.set()
         await asyncio.wait_for(asyncio.wrap_future(_job(_handle(started), ctx).future), 5)
         await asyncio.sleep(0.2)
@@ -1140,7 +1120,7 @@ def test_a_result_due_with_a_typed_line_that_cannot_be_sent_still_reaches_the_mo
     async def lines(on_line) -> None:
         await on_line("first")
         await asyncio.wait_for(entered.wait(), 10)
-        job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx)), ctx)
+        job = _job(_handle(await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)), ctx)
         workers.release.set()
         while job.running():
             await asyncio.sleep(0.01)
@@ -1190,7 +1170,7 @@ def test_a_steer_cancelled_while_its_line_is_built_leaves_a_due_result_untaken(w
     async def lines(on_line) -> None:
         await on_line("first")
         await asyncio.wait_for(entered.wait(), 10)
-        job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx)), ctx)
+        job = _job(_handle(await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)), ctx)
         jobs.append(job)
         workers.release.set()
         while job.running():
@@ -1214,7 +1194,7 @@ def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_st
     turns = record_turns(monkeypatch)
 
     async def exchanges(*_args, **_kwargs):
-        subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
+        await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
         threading.Timer(0.2, workers.release.set).start()
         return agent_messages.Initialization()
 

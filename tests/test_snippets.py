@@ -249,7 +249,7 @@ def test_worker_snippet_failures_are_not_tool_results(mode):
 
     context = ToolContext()
     context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    context.subagent_assembly = subagents.SubagentAssembly(worker=worker)
+    context.subagent_worker = worker
 
     async def drive():
         previous = supervisor.get_current()
@@ -282,18 +282,16 @@ def test_json_stream_preserves_snippet_exit_status(capsys):
 
 
 def test_background_worker_preserves_snippet_error(tmp_path):
-    import threading
 
     from js.toolkit import task_jobs
 
     async def worker(_index, _item):
         raise snippets.SnippetError("missing background instruction")
 
-    settled = threading.Event()
     owner = f"owner-{tmp_path.name}"
     job = task_jobs.start([(1, "item")], worker, lambda results: "", agent_id="coder", depth=0,
-                          owner=owner, on_done=settled.set)
-    assert settled.wait(5)
+                          owner=owner)
+    assert job.future.exception(timeout=5) is not None
     with pytest.raises(snippets.SnippetError, match="background instruction"):
         job.result()
     with pytest.raises(snippets.SnippetError, match="background instruction"):

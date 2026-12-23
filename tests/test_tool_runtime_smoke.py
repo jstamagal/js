@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
@@ -23,7 +24,17 @@ from js import (
     toolkit as runtime_tools,
 )
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import Tool, ToolContext, file_search, fs, fs_tools, outcome, patch, shell
+from js.toolkit import (
+    Tool,
+    ToolContext,
+    file_search,
+    fs,
+    fs_tools,
+    outcome,
+    patch,
+    shell,
+    subagents,
+)
 from js.toolkit.core import ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
@@ -1029,15 +1040,17 @@ def test_task_tool_calls_from_one_assistant_batch_run_in_parallel_and_restore_or
     events: list[str] = []
     spans: dict[str, tuple[float, float]] = {}
 
-    def sleeper(label: str, context: ToolContext | None = None) -> str:
+    async def sleeper(tool, args: dict, context: ToolContext) -> str:
+        label = args["label"]
         started = time.perf_counter()
-        time.sleep(0.15 if label == "slow" else 0.01)
+        await asyncio.sleep(0.15 if label == "slow" else 0.01)
         events.append(label)
         spans[label] = (started, time.perf_counter())
         return label.upper()
 
+    monkeypatch.setattr(subagents, "dispatch_fan_out_async", sleeper)
     registry = ToolRegistry(
-        tools=(Tool("task", "test task", sleeper, {"label": {"type": "string"}}, required=("label",)),),
+        tools=(Tool("task", "test task", subagents.task, {"label": {"type": "string"}}, required=("label",)),),
         aliases={"task": "task"},
     )
 
