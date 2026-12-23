@@ -161,6 +161,16 @@ def test_any_text_the_replay_answers_with_is_the_summary(monkeypatch, tmp_path):
     assert "The user wants a.py fixed; it has been read." in messages[0]["content"]
 
 
+def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):
+    reply = "## Goal\n\n## Next steps\n`<!-- marker -->`"
+    provider = _Provider(replay_reply=reply)
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    assert compaction.compacted(_compact(cfg, messages, context))
+    (replay,) = provider.summaries
+    assert len(replay["messages"]) > 1
+    assert any(reply in str(m.get("content", "")) for m in messages)
+
+
 @pytest.mark.parametrize("answer", [
     reply(("c9", "read", '{"path": "a.py"}'), text="Let me look again."),
     reply(text="  \n"),

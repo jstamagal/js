@@ -5,6 +5,7 @@ marker). The stats aggregation rulings live in test_stats_aggregation.py."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 from types import SimpleNamespace
 
@@ -21,7 +22,6 @@ from js import (
     runtime,
     turn_call,
 )
-from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
@@ -237,25 +237,29 @@ def test_request_trace_skips_schemas_on_followup(capsys):
 # Codex incomplete streams must not look like clean stops
 # --------------------------------------------------------------------------
 
-def test_an_incomplete_reply_reaches_history_events_and_finish(tmp_path, monkeypatch):
+@pytest.mark.parametrize("meta", [
+    {"incomplete": True, "incomplete_reason": "max_output_tokens"},
+    {"openai": {"incomplete_details": {"reason": "max_output_tokens"}}},
+])
+def test_incomplete_provider_metadata_reaches_history_events_and_finish(tmp_path, monkeypatch, meta):
+    """The stream ends as a clean stop: only its metadata says it was cut off."""
     rec = _Recorder()
     calls: list[dict] = []
-    meta = {"incomplete": True, "incomplete_reason": "max_output_tokens"}
-    msg = ai.assistant_message("partial").model_copy(update={"provider_metadata": meta})
 
-    def stub(**kwargs):
-        return ModelStreamResult(
-            text="partial",
-            tool_calls=[],
-            reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=3, output_tokens=7),
-            finish_reason="incomplete:max_output_tokens",
-            assistant_message=msg,
-            provider_metadata=meta,
-            incomplete_reason="max_output_tokens",
-        )
+    async def events():
+        yield ai.events.StreamStart()
+        yield ai.events.TextStart(block_id="t")
+        yield ai.events.TextDelta(block_id="t", chunk="partial")
+        yield ai.events.TextEnd(block_id="t")
+        yield ai.events.StreamEnd(usage=ai.types.usage.Usage(input_tokens=3, output_tokens=7),
+                                  finish_reason="stop", provider_metadata=meta)
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
+    @contextlib.asynccontextmanager
+    async def open_stream(**_kwargs):
+        yield ai.models.Stream(events())
+
+    monkeypatch.setattr(MC, "_open_stream", open_stream)
+    monkeypatch.setattr(MC, "resolve_model", lambda *a, **k: SimpleNamespace(provider=SimpleNamespace(name="offline")))
     cfg = _cfg(tmp_path)
     messages = [{"role": "user", "content": "hi"}]
     telemetry, telemetry_events = watched_telemetry()
