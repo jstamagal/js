@@ -296,8 +296,8 @@ def test_the_main_agent_sees_and_steers_the_whole_tree(main, loop_sup):
     nodes = _by_title(job)
     lead, spawner = nodes["lead the dig"], nodes["spawn an orphan"]
     dig_a, dig_b, orphan = nodes["dig at a"], nodes["dig at b"], nodes["orphan"]
-    _until(lambda: task_tree.activity(dig_a)[0] == "tool" and task_tree.activity(lead)[0] == "waiting",
-           "the digs are in their shell calls")
+    _until(lambda: all(task_tree.activity(w)[0] == "tool" for w in (dig_a, dig_b, orphan))
+           and task_tree.activity(lead)[0] == "waiting", "the digs and the orphan are in their shell calls")
 
     # Parentage: what a subagent starts hangs under it, waited on or not.
     assert dig_a.parent is lead and dig_b.parent is lead and orphan.parent is spawner
