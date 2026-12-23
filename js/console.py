@@ -74,7 +74,7 @@ class _Fold:
     # with equal arguments stay apart.
     calls: list[tuple[object, dict | None]] = field(default_factory=list)
     # id(key) -> the whole form of a call that returned.
-    wholes: dict[int, str | screen_scrollback.Whole] = field(default_factory=dict)
+    wholes: dict[int, screen_scrollback.Whole] = field(default_factory=dict)
     # id(key) of each call that worked and answered no.
     answered: set[int] = field(default_factory=set)
     running: int = 0
@@ -103,15 +103,14 @@ class ToolTrace:
     """What one turn shows of its tool calls.
 
     At TOOLS_DISPLAY 1 the quiet calls between two things that are not quiet are
-    a run: each tool's calls in it share one row. On a screen that can redraw
-    (`Telemetry.exchange_factory`) a row is drawn when its first call starts
-    and redrawn as calls join it; on plain stdout the run is written when it
-    ends."""
+    a run: each tool's calls in it share one row, drawn when the first of them
+    starts and redrawn as calls join it. Only a screen that can redraw
+    (`Telemetry.exchange_factory`) has runs; on plain stdout every call has a
+    row of its own."""
 
     def __init__(self, telemetry: Any) -> None:
         self._telemetry = telemetry
         self._folds: dict[str, _Fold] = {}
-        self._held: list[str] = []  # failed quiet calls of a run not yet written
 
     def _factory(self) -> Callable[[], Any] | None:
         return getattr(self._telemetry, "exchange_factory", None)
@@ -123,41 +122,54 @@ class ToolTrace:
                                         answered=[id(key) in fold.answered for key, _args in fold.calls])
 
     def _draw(self, fold: _Fold) -> None:
-        factory = self._factory()
-        if factory is None:
-            return
-        text = self._fold_text(fold)
-        if fold.exchange is None:
-            fold.exchange = factory()
+        text, whole = self._fold_text(fold), self._fold_whole(fold)
+        opening = fold.exchange is None
+        if opening:
+            fold.exchange = self._factory()()
             fold.exchange.open(text)
-            if (whole := self._fold_whole(fold)) is not None:
-                # A call that reaches the trace with its result unfolds at once too.
-                fold.exchange.update(text, whole)
-        else:
+        if whole is not None or not opening:
             # The calls that have returned unfold at once, before the run ends.
-            fold.exchange.update(text, self._fold_whole(fold))
+            fold.exchange.update(text, whole)
 
-    def _fold_whole(self, fold: _Fold) -> str | screen_scrollback.Whole | None:
+    def _fold_whole(self, fold: _Fold) -> screen_scrollback.Whole | None:
         """Every call of a fold row whole, as TOOLS_DISPLAY 3 draws it; None
         for a row left with no call that returned."""
-        if not any(id(key) in fold.wholes for key, _args in fold.calls):
-            return None
         wholes = [fold.wholes[id(key)] for key, _args in fold.calls if id(key) in fold.wholes]
-        if all(isinstance(whole, str) for whole in wholes):
-            return "".join(wholes)
-        return screen_scrollback.Whole(lambda: "".join(map(str, wholes)))
+        return screen_scrollback.Whole(lambda: "".join(map(str, wholes))) if wholes else None
+
+    def _close(self, fold: _Fold) -> None:
+        fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
 
     def settle(self) -> None:
         """End the run: the next quiet call starts a new row. Caller holds its `output.lock_of`."""
-        folds, held = self._folds, self._held
-        self._folds, self._held = {}, []
-        if self._factory() is not None:
-            for fold in folds.values():
-                if fold.exchange is not None and not fold.running:
-                    fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
-            return
-        _print_trace(self._telemetry, "".join(
-            [self._fold_text(fold) for fold in folds.values()] + held))
+        folds, self._folds = self._folds, {}
+        for fold in folds.values():
+            if not fold.running:
+                self._close(fold)
+
+    def _join(self, name: str, args: dict | None, call: object) -> _Fold:
+        """``call``, which is running, in its tool's row of the current run.
+        Caller holds its `output.lock_of`."""
+        fold = self._folds.setdefault(name, _Fold(name))
+        fold.calls.append((call, args))
+        fold.running += 1
+        return fold
+
+    def _returned(self, fold: _Fold, call: object, whole: screen_scrollback.Whole | None, answered: bool) -> None:
+        """``call``, one of the calls ``fold`` counts as running, returned;
+        without ``whole`` it failed and leaves the row. Caller holds its
+        `output.lock_of`."""
+        fold.running -= 1
+        if whole is None:
+            fold.drop(call)
+        else:
+            fold.wholes[id(call)] = whole
+            if answered:
+                fold.answered.add(id(call))
+        self._draw(fold)
+        if self._folds.get(fold.name) is not fold and not fold.running:
+            # Its run ended while this call ran: the row closes now.
+            self._close(fold)
 
     def call(self, tool_context: ToolContext | None, name: str, args: dict | None,
              malformed: bool) -> _OpenCall | None:
@@ -170,13 +182,8 @@ class ToolTrace:
             # Quiet calls fold only on the screen, where the fold keys unfold them.
             if (level == 1 and not malformed and self._factory() is not None
                     and call_kind(name, args, settings) == "quiet"):
-                fold = self._folds.get(name)
-                if fold is None:
-                    fold = self._folds[name] = _Fold(name)
-                fold.calls.append((opened, args))
-                fold.running += 1
-                opened.fold = fold
-                self._draw(fold)
+                opened.fold = self._join(name, args, opened)
+                self._draw(opened.fold)
                 return opened
             self.settle()
             factory = self._factory()
@@ -234,76 +241,49 @@ class ToolTrace:
             # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
             level = 1
         can_unfold = self._factory() is not None
+        screen = tool_output(name, result, args)
+        draw_whole = functools.partial(tool_display.render_exchange, name, args, result, level=3, malformed=malformed,
+                                       settings=settings, pictures=True)
+        fold = opened.fold if opened is not None else None
+        # A call shown as it started stays where it was shown: in its
+        # fold row, or in a row of its own.
+        quiet = fold is not None or (opened is None and level == 1 and not malformed and can_unfold
+                                     and call_kind(name, args, settings) == "quiet")
+        if quiet and not screen.failed:
+            with output.lock_of(self._telemetry):
+                call = opened if opened is not None else object()
+                self._returned(fold or self._join(name, args, call), call,
+                               screen_scrollback.Whole(draw_whole), bool(screen.answer))
+            return
         # Pictures of the media a call wrote are drawn only on the screen:
         # plain stdout is `js -p`'s output.
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings, can_unfold=can_unfold, pictures=can_unfold)
-        # A folded row's or a preview's whole form, for the fold keys to unfold.
-        # Plain stdout has no such key, so it is drawn only for a screen; a
-        # long one only once it is unfolded.
+        # A preview's whole form, for the fold keys to unfold. Plain stdout has
+        # no such key, so it is drawn only for a screen; a long one only once
+        # it is unfolded.
         whole = None
         if level < 3 and can_unfold:
-            draw = functools.partial(tool_display.render_exchange, name, args, result, level=3, malformed=malformed,
-                                     settings=settings, pictures=True)
             if tool_display.whole_rows(name, args, result) > max(_LONG_ROWS, 2 * finished.count("\n")):
-                whole = screen_scrollback.Whole(draw)
-            elif (drawn_whole := draw()) != finished:
+                whole = screen_scrollback.Whole(draw_whole)
+            elif (drawn_whole := draw_whole()) != finished:
                 whole = drawn_whole
         with output.lock_of(self._telemetry):
             if opened is not None:
                 opened.done.set()
-            fold = opened.fold if opened is not None else None
-            # A call shown as it started stays where it was shown: in its
-            # fold row, or in a row of its own.
-            quiet = (fold is not None if opened is not None
-                     else level == 1 and not malformed and self._factory() is not None
-                     and call_kind(name, args, settings) == "quiet")
-            screen = tool_output(name, result, args)
-            failed = screen.failed
-            if fold is None and quiet and not failed:
-                fold = self._folds.get(name)
-                if fold is None:
-                    fold = self._folds[name] = _Fold(name)
-                key = opened if opened is not None else object()
-                fold.calls.append((key, args))
-                fold.wholes[id(key)] = whole if whole is not None else finished
-                if screen.answer:
-                    fold.answered.add(id(key))
-                self._draw(fold)
-                return
             if fold is not None:
-                fold.running -= 1
-                if failed:
-                    fold.drop(opened)
-                else:
-                    fold.wholes[id(opened)] = whole if whole is not None else finished
-                    if screen.answer:
-                        fold.answered.add(id(opened))
-                self._draw(fold)
-                if self._folds.get(fold.name) is not fold and not fold.running and fold.exchange is not None:
-                    # Its run ended while this call ran: the row closes now.
-                    fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
-                if not failed:
-                    return
-            if fold is not None or (quiet and failed):
+                self._returned(fold, opened, None, False)
+            if quiet:
                 # A failed quiet call stands on its own row, inside the run.
-                tight = tool_display.render_exchange(
-                    name, args, result, level=level, preview=tool_display.preview_lines(settings),
-                    malformed=malformed, settings=settings)
-                factory = self._factory()
-                if factory is None:
-                    self._held.append(tight)
-                else:
-                    row = factory()
-                    row.open(tight)
-                    row.close(tight, whole)
-                return
-            if opened is not None and opened.exchange is not None:
+                row = self._factory()()
+                row.open(finished)
+                row.close(finished, whole)
+            elif opened is not None and opened.exchange is not None:
                 opened.exchange.close(finished, whole)
-                return
-            self.settle()
-            _print_trace(self._telemetry, finished)
+            else:
+                self.settle()
+                _print_trace(self._telemetry, finished)
 
 
 _SUBAGENT_OUTCOMES = {"ok": msgs.SUBAGENT_OUTCOME_OK, "error": msgs.SUBAGENT_OUTCOME_ERROR,

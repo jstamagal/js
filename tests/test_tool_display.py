@@ -297,7 +297,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
         console.trace_result(telemetry, context, name, "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
     console.settle_tool_trace(telemetry)
     assert closed and all(expanded for _, expanded in closed)
-    assert "one" in SGR.sub("", closed[0][1]) and "alpha_line" in SGR.sub("", closed[-1][1])
+    assert "one" in SGR.sub("", closed[0][1]) and "alpha_line" in SGR.sub("", str(closed[-1][1]))
 
 
 def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form():
@@ -311,7 +311,7 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
             pass
 
         def close(self, rendered, expanded=None):
-            closed.append((SGR.sub("", rendered), expanded and SGR.sub("", expanded)))
+            closed.append((SGR.sub("", rendered), expanded and SGR.sub("", str(expanded))))
 
     telemetry = runtime.Telemetry(None)
     telemetry.exchange_factory = Exchange
@@ -339,7 +339,7 @@ def test_a_failed_repeat_of_a_quiet_call_leaves_the_earlier_result_in_the_whole_
             pass
 
         def close(self, rendered, expanded=None):
-            closed.append(expanded and SGR.sub("", expanded))
+            closed.append(expanded and SGR.sub("", str(expanded)))
 
     telemetry = runtime.Telemetry(None)
     telemetry.exchange_factory = Exchange

@@ -97,7 +97,7 @@
 - **When it folds:** only at level 1, only on the screen, and only for quiet calls with well-formed arguments.
 - **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row; a quiet answer of no stays in it, its label in `COLOR_WARN`.
 - **When a fold ends:** `settle()` closes it before an answer, before reasoning, and before any call that is not quiet.
-- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as text when it is short, else as a `screen_scrollback.Whole`, drawn the first time it is unfolded. The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it; `FOLD_HINT_CHOOSE` (`{keys} to choose`) shows on one other row only, the first that showed it.
+- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as a `screen_scrollback.Whole`, drawn the first time it is unfolded, when the call is quiet or long, else as text. The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it; `FOLD_HINT_CHOOSE` (`{keys} to choose`) shows on one other row only, the first that showed it.
 - **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
 
 ### Per-tool declaration (`js/toolkit/presentation.py`)
