@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from .generate_files import Asset, checked, download
+from .generate_files import Asset, fill
+from .generate_http import checked, download
 from .generate_request import Request, add, merge
 
 TURBO_SPACE = "minimaxai/minimax-h3-turbo-lora"
@@ -19,6 +20,10 @@ def function_name(a):
     if a.space.lower() == MUSIC3_SPACE and a.kind == "music":
         default = "studio_generate"
     return (a.api_name or default).lstrip("/")
+
+
+def event_path(a, job):
+    return "/gradio_api/call/" + function_name(a) + "/" + quote(job, safe="")
 
 
 def turbo_inputs(fields, extra):
@@ -41,7 +46,7 @@ class SpaceRequest(Request):
         return info
 
 
-def prepare(a, fmt):
+def prepare(a):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.space) or any(s in {".", ".."} for s in a.space.split("/")):
         raise ValueError("--space expects owner/name")
     music3 = a.space.lower() == MUSIC3_SPACE and a.kind == "music"
@@ -50,12 +55,11 @@ def prepare(a, fmt):
     name = function_name(a)
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("invalid Space --api-name")
-    if music3 and fmt != "wav" and not a.submit_only:
+    if music3 and a.fmt != "wav" and not a.submit_only:
         raise ValueError("MiniMax-Music3 returns WAV; use -o TRACK.wav")
-    root = "/gradio_api"
     if a.resume:
-        return SpaceRequest(root + "/call/" + name + "/" + quote(a.resume, safe=""), method="GET")
-    req = SpaceRequest(root + "/call/v2/" + name)
+        return SpaceRequest(event_path(a, a.resume), method="GET")
+    req = SpaceRequest("/gradio_api/call/v2/" + name)
     if music3:
         state = {"mode": "studio", "description": a.prompt, "global_meta": a.prompt,
                  "vocals": "Instrumental, no vocals." if a.instrumental else "", "arrangement": "",
@@ -100,21 +104,6 @@ def token_headers():
     return {"Authorization": "Bearer " + token} if token else {}
 
 
-def upload(value, root, headers, client):
-    if isinstance(value, Asset):
-        if value.remote:
-            path = value.source
-        else:
-            r = client.post(root + "/upload", headers=headers, files={"files": value.upload(client)})
-            path = checked(r).json()[0]
-        return {"path": path, "meta": {"_type": "gradio.FileData"}}
-    if isinstance(value, list):
-        return [upload(v, root, headers, client) for v in value]
-    if isinstance(value, dict):
-        return {k: upload(v, root, headers, client) for k, v in value.items()}
-    return value
-
-
 def artifacts(items):
     if isinstance(items, list):
         for item in items:
@@ -129,26 +118,32 @@ def artifacts(items):
 
 
 def execute(client, req, a):
+    """Submit ``req`` and return its event's artifacts: none for --submit-only."""
     headers = token_headers()
     meta = checked(client.get("https://huggingface.co/api/spaces/" + a.space, headers=headers)).json()
-    host = meta.get("host") or ""
+    host = (meta.get("host") or "").rstrip("/")
     parsed = urlsplit(host)
     if parsed.scheme != "https" or not (parsed.hostname or "").endswith(".hf.space"):
         raise ValueError(f"HF returned no running Space host for {a.space}")
-    root = host.rstrip("/") + "/gradio_api"
-    name = function_name(a)
+
+    def upload(asset):
+        path = asset.source
+        if not asset.remote:
+            path = checked(client.post(host + "/gradio_api/upload", headers=headers,
+                                       files={"files": asset.upload(client)})).json()[0]
+        return {"path": path, "meta": {"_type": "gradio.FileData"}}
+
     job = a.resume
+    url = host + req.url
     if not job:
-        payload = upload(req.fields, root, headers, client)
-        res = checked(client.post(root + "/call/v2/" + name, json=payload, headers=headers))
-        job = res.json().get("event_id")
+        job = checked(client.post(url, json=fill(req.fields, upload), headers=headers)).json().get("event_id")
         if not isinstance(job, str) or not job:
             raise ValueError("Space did not return an event_id")
         a.job = job
         if a.submit_only:
             return []
         a.say(f"event_id={job}")
-    url = root + "/call/" + name + "/" + quote(job, safe="")
+        url = host + event_path(a, job)
     with client.stream("GET", url, headers=headers) as response:
         if not response.is_success:
             response.read()
@@ -165,7 +160,7 @@ def execute(client, req, a):
                     items = json.loads(data)
                     # Music3 publishes the same recording in its preview player
                     # and in the third (downloadable WAV) component.
-                    if a.space.lower() == MUSIC3_SPACE and name in {"simple_generate", "studio_generate"}:
+                    if a.space.lower() == MUSIC3_SPACE and function_name(a) in {"simple_generate", "studio_generate"}:
                         items = items[2]
                     urls = list(artifacts(items))
                     if not urls:

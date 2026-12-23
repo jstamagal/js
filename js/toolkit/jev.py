@@ -17,12 +17,6 @@ API_KEY_ENV = "TYPESAFE_API_KEY"
 KINDS = ("noul", "choice", "score")
 
 
-def _client(model: str, api_key: str | None = None) -> Any:
-    from typesafe_sdk import TypeSafeClient
-
-    return TypeSafeClient(model=model, api_key=api_key)
-
-
 def _state(raw: str) -> Any:
     """A JSON object or array is sent as JSON; anything else as text."""
     text = raw.strip()
@@ -112,9 +106,10 @@ def jev(
     configured_key = context.typesafe_api_key.strip()
     if not configured_key:
         return f"ERROR: {API_KEY_ENV} is not set"
-    model = context.jev_model or "jev-latest"
     try:
-        with _client(model, api_key=configured_key) as client:
+        from typesafe_sdk import TypeSafeClient
+
+        with TypeSafeClient(model=context.jev_model or "jev-latest", api_key=configured_key) as client:
             response = client.system_one(_state(state), asked)
     except ImportError:
         return 'ERROR: typesafe-sdk is not installed; run `just sync`'

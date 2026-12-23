@@ -13,7 +13,7 @@ model: a resumable hidden partial, published atomically on success.
 
 from __future__ import annotations
 
-import fcntl
+import contextlib
 import hashlib
 import json
 import math
@@ -26,7 +26,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import atomic, messages as msgs, output, settings as _settings
+from . import atomic, messages as msgs, oslock, output, settings as _settings
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools" / "bin"
 ARIA2_EXECUTABLE = "aria2c"
@@ -63,7 +63,6 @@ def aria2_argv(
     partial: Path,
     *,
     timeout_s: float,
-    headers: dict[str, str] | None = None,
     input_file: Path | None = None,
 ) -> list[str]:
     """Build the single-file aria2c invocation for a runtime download.
@@ -71,11 +70,11 @@ def aria2_argv(
     `--no-conf=true`: a ~/.aria2/aria2.conf must not change what a download
     does (check-certificate=false, all-proxy, on-download-complete hooks).
     Headers never go on the command line, where `ps` and /proc/<pid>/cmdline
-    show them to every user: with headers, pass `input_file` (see
-    `write_aria2_input`) and the URL and headers are read from it."""
+    show them to every user: a download with headers passes `input_file` (see
+    `write_aria2_input`), and the URL and headers are read from it."""
     socket_timeout = max(1, min(30, math.ceil(timeout_s)))
     connect_timeout = max(1, min(10, math.ceil(timeout_s)))
-    argv = [
+    return [
         binary,
         "--no-conf=true",
         "--continue=true",
@@ -97,14 +96,8 @@ def aria2_argv(
         "--download-result=hide",
         f"--dir={partial.parent}",
         f"--out={partial.name}",
+        url if input_file is None else f"--input-file={input_file}",
     ]
-    if headers:
-        if input_file is None:
-            raise ValueError("aria2c headers go through input_file, never argv")
-        argv.append(f"--input-file={input_file}")
-    else:
-        argv.append(url)
-    return argv
 
 
 def write_aria2_input(path: Path, url: str, headers: dict[str, str], partial: Path) -> None:
@@ -128,8 +121,10 @@ def write_aria2_input(path: Path, url: str, headers: dict[str, str], partial: Pa
         stream.write("\n".join(lines) + "\n")
 
 
-def _partial_download_path(destination: Path) -> Path:
-    return destination.with_name(f".{destination.name}.aria2-part")
+def _discard(partial: Path) -> None:
+    """Remove a partial download, aria2c's control file and its identity."""
+    for suffix in ("", ".aria2", ".js-meta"):
+        Path(f"{partial}{suffix}").unlink(missing_ok=True)
 
 
 def _captured_tail(stream) -> str:
@@ -149,33 +144,25 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
         process.wait()
 
 
-def _wait_for_aria2(
-    process: subprocess.Popen[bytes],
-    partial: Path,
-    control: Path,
-    metadata: Path,
-    *,
-    url: str,
-    timeout_s: float,
-    max_bytes: int | None,
-    started: float,
-) -> None:
+def _wait_for_aria2(process: subprocess.Popen[bytes], partial: Path, *, url: str, deadline: float,
+                    timeout_s: float, max_bytes: int | None) -> None:
     """Wait for aria2c to exit, stopping it on the size limit or the deadline."""
-    while process.poll() is None:
+    while True:
+        done = process.poll() is not None
         if max_bytes is not None and partial.exists() and partial.stat().st_size > max_bytes:
-            _stop_process(process)
-            partial.unlink(missing_ok=True)
-            control.unlink(missing_ok=True)
-            metadata.unlink(missing_ok=True)
+            if not done:
+                _stop_process(process)
+            _discard(partial)
             raise DownloadError(f"response exceeds {max_bytes} byte download limit")
-        remaining = timeout_s - (time.monotonic() - started)
+        if done:
+            return
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             _stop_process(process)
             raise DownloadError(f"aria2c timed out after {timeout_s:g}s downloading {url}")
-        try:
-            process.wait(timeout=min(0.05, remaining))
-        except subprocess.TimeoutExpired:
-            pass
+        # Only a size limit needs a look at the file while it grows.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=remaining if max_bytes is None else min(0.05, remaining))
 
 
 def preserve_download_mode(partial_fd: int, destination: Path) -> None:
@@ -200,103 +187,73 @@ def download_with_aria2(
     before_publish: Callable[[], None] | None = None,
 ) -> None:
     """Download to a resumable hidden partial and atomically publish on success."""
-    started = time.monotonic()
+    deadline = time.monotonic() + timeout_s
     destination.parent.mkdir(parents=True, exist_ok=True)
     # The lock is on the directory the download is published into: it covers
     # partials, identity metadata and publication, and is never replaced.
-    lock = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+    while True:
+        try:
+            lock = oslock.take(destination.parent, oslock.EXCLUSIVE, wait=False)
+            break
+        except oslock.Busy:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise DownloadError(f"aria2c timed out after {timeout_s:g}s waiting to download {url}") from None
+            time.sleep(min(0.05, remaining))
     try:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                remaining = timeout_s - (time.monotonic() - started)
-                if remaining <= 0:
-                    raise DownloadError(
-                        f"aria2c timed out after {timeout_s:g}s waiting to download {url}"
-                    ) from None
-                time.sleep(min(0.05, remaining))
-        _download_with_aria2(binary, url, destination, timeout_s=timeout_s, headers=headers,
-                             max_bytes=max_bytes, before_publish=before_publish, started=started)
+        partial = destination.with_name(f".{destination.name}.aria2-part")
+        _fetch_partial(binary, url, partial, deadline=deadline, timeout_s=timeout_s, headers=headers or {},
+                       max_bytes=max_bytes)
+        try:
+            with partial.open("rb") as file:
+                preserve_download_mode(file.fileno(), destination)
+        except OSError:
+            _discard(partial)
+            raise
+        if before_publish is not None:
+            before_publish()
+        os.replace(partial, destination)
+        _discard(partial)
     finally:
         os.close(lock)
 
 
-def _download_with_aria2(
-    binary: str,
-    url: str,
-    destination: Path,
-    *,
-    timeout_s: float,
-    headers: dict[str, str] | None,
-    max_bytes: int | None,
-    before_publish: Callable[[], None] | None,
-    started: float,
-) -> None:
-    partial = _partial_download_path(destination)
-    control = Path(f"{partial}.aria2")
+def _fetch_partial(binary: str, url: str, partial: Path, *, deadline: float, timeout_s: float,
+                   headers: dict[str, str], max_bytes: int | None) -> None:
+    """Run aria2c until ``partial`` holds the whole response, going on from
+    what an interrupted download of the same URL and headers left there."""
     metadata = Path(f"{partial}.js-meta")
-    identity_payload = json.dumps(
-        [url, sorted((headers or {}).items())], ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
-    identity = hashlib.sha256(identity_payload).hexdigest()
+    identity = hashlib.sha256(json.dumps(
+        [url, sorted(headers.items())], ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
     try:
-        existing_identity = metadata.read_text(encoding="ascii").strip()
+        resumes = metadata.read_text(encoding="ascii").strip() == identity
     except OSError:
-        existing_identity = ""
-    if existing_identity != identity:
-        partial.unlink(missing_ok=True)
-        control.unlink(missing_ok=True)
-    atomic.write(metadata, identity.encode("ascii"), mode=0o600)
+        resumes = False
+    if not resumes:
+        _discard(partial)
+        atomic.write(metadata, identity.encode("ascii"), mode=0o600)
     with tempfile.TemporaryDirectory(prefix="js-aria2-") as private, \
             tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         input_file = None
         if headers:
             input_file = Path(private) / "input"
             write_aria2_input(input_file, url, headers, partial)
-        argv = aria2_argv(binary, url, partial, timeout_s=timeout_s, headers=headers, input_file=input_file)
+        argv = aria2_argv(binary, url, partial, timeout_s=timeout_s, input_file=input_file)
         try:
             process = subprocess.Popen(argv, stdout=stdout, stderr=stderr)
         except OSError as exc:
             raise DownloadError(f"could not start aria2c for {url}: {exc}") from exc
         try:
-            _wait_for_aria2(process, partial, control, metadata, url=url, timeout_s=timeout_s,
-                            max_bytes=max_bytes, started=started)
+            _wait_for_aria2(process, partial, url=url, deadline=deadline, timeout_s=timeout_s, max_bytes=max_bytes)
         except BaseException:
             # Ctrl-C, a cancelled task, an OSError from stat racing aria2's
             # rename: the caller gave up, so aria2c must not keep writing.
             if process.poll() is None:
                 _stop_process(process)
             raise
-
         if process.returncode != 0:
-            captured = _captured_tail(stderr) or _captured_tail(stdout)
-            detail = " ".join(captured.split()) if captured else "no diagnostic output"
-            raise DownloadError(
-                f"aria2c exited {process.returncode} downloading {url}: {detail}"
-            )
+            detail = " ".join((_captured_tail(stderr) or _captured_tail(stdout)).split()) or "no diagnostic output"
+            raise DownloadError(f"aria2c exited {process.returncode} downloading {url}: {detail}")
     if not partial.is_file():
         raise DownloadError(f"aria2c exited 0 but wrote no file downloading {url}")
-    size = partial.stat().st_size
-    if max_bytes is not None and size > max_bytes:
-        partial.unlink(missing_ok=True)
-        control.unlink(missing_ok=True)
-        metadata.unlink(missing_ok=True)
-        raise DownloadError(f"response exceeds {max_bytes} byte download limit")
-    try:
-        fd = os.open(partial, os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            preserve_download_mode(fd, destination)
-        finally:
-            os.close(fd)
-    except OSError:
-        partial.unlink(missing_ok=True)
-        control.unlink(missing_ok=True)
-        metadata.unlink(missing_ok=True)
-        raise
-    if before_publish is not None:
-        before_publish()
-    os.replace(partial, destination)
-    control.unlink(missing_ok=True)
-    metadata.unlink(missing_ok=True)
