@@ -151,17 +151,17 @@ def test_openrouter_cli_routes_with_only_its_env_key(monkeypatch, tmp_path, mode
     calls = []
 
     def turn(cfg, system, messages, *_args, **kwargs):
-        calls.append(kwargs)
+        calls.append(cfg)
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
     assert js(monkeypatch, "-m", f"openrouter/{model}", "-p", "hi") == 0
 
     [call] = calls
-    assert call["provider_id_override"] == "openrouter"
-    assert call["model_override"] == model
-    assert call["provider_base_url_override"] == "https://openrouter.ai/api/v1"
-    assert call["provider_api_key_override"] == "openrouter-env-key"
+    assert call.provider_id == "openrouter"
+    assert call.model == model
+    assert call.provider_base_url == "https://openrouter.ai/api/v1"
+    assert call.provider_api_key == "openrouter-env-key"
 
 
 @pytest.mark.parametrize("headless", [True, False])
@@ -174,10 +174,10 @@ def test_openrouter_env_only_session_resumes_on_its_stamped_route(monkeypatch, t
     calls = []
 
     def turn(cfg, system, messages, *_args, **kwargs):
-        calls.append((kwargs.get("provider_id_override", cfg.provider_id),
-                      kwargs.get("model_override", cfg.model),
-                      kwargs.get("provider_base_url_override", cfg.provider_base_url),
-                      kwargs.get("provider_api_key_override", cfg.provider_api_key)))
+        calls.append((cfg.provider_id,
+                      cfg.model,
+                      cfg.provider_base_url,
+                      cfg.provider_api_key))
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
@@ -212,10 +212,10 @@ def test_endpoint_beats_the_stamp_and_round_trips_through_the_resume_command(mon
     calls = []
 
     def turn(cfg, system, messages, *_args, **kwargs):
-        calls.append((kwargs.get("provider_id_override", cfg.provider_id),
-                      kwargs.get("model_override", cfg.model),
-                      kwargs.get("provider_base_url_override", cfg.provider_base_url),
-                      kwargs.get("provider_api_key_override", cfg.provider_api_key)))
+        calls.append((cfg.provider_id,
+                      cfg.model,
+                      cfg.provider_base_url,
+                      cfg.provider_api_key))
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
@@ -276,7 +276,7 @@ def test_continue_keeps_the_explicit_url_even_when_it_matches_a_login(monkeypatc
     calls = []
 
     def turn(cfg, system, messages, *_args, **kwargs):
-        calls.append(kwargs["provider_base_url_override"])
+        calls.append(cfg.provider_base_url)
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
@@ -603,7 +603,6 @@ def test_save_server_writes_the_session_model_settings_into_the_login(monkeypatc
 
 
 def test_a_model_chosen_after_startup_takes_its_own_login_defaults(monkeypatch, tmp_path):
-    from js import runtime
 
     _isolate_config(monkeypatch, tmp_path)
     logins.save_login(Login(
@@ -616,7 +615,7 @@ def test_a_model_chosen_after_startup_takes_its_own_login_defaults(monkeypatch, 
     cfg = from_env(cwd=tmp_path, save_session=False)
     assert cfg.settings["TEMPERATURE"] == 0.2
 
-    turn = runtime.with_login_defaults(cfg, "b", None, None)
+    turn = login_defaults.for_turn(replace(cfg, model="b"))
 
     assert turn.model_context_window == 131072
     assert turn.settings["TEMPERATURE"] == 0.9
@@ -654,7 +653,7 @@ def test_save_server_after_a_switch_writes_the_switched_models_values(monkeypatc
 
 
 def test_a_model_without_defaults_falls_back_to_the_jsrc_values(monkeypatch, tmp_path):
-    from js import runtime, turn_settings
+    from js import turn_settings
 
     _isolate_config(monkeypatch, tmp_path)
     _two_model_login(a={"CONTEXT_SIZE": 4096, "OUTPUT_TOKENS_MAX": 1000, "THINKING_BUDGET": 500})
@@ -662,7 +661,7 @@ def test_a_model_without_defaults_falls_back_to_the_jsrc_values(monkeypatch, tmp
     cfg = from_env(cwd=tmp_path, save_session=False)
     assert cfg.model_context_window == 4096
 
-    turn = runtime.with_login_defaults(cfg, "b", None, None)
+    turn = login_defaults.for_turn(replace(cfg, model="b"))
 
     defaults = turn_settings.project({})
     assert turn.model_context_window == defaults["model_context_window"]
@@ -671,7 +670,6 @@ def test_a_model_without_defaults_falls_back_to_the_jsrc_values(monkeypatch, tmp
 
 
 def test_an_env_value_equal_to_a_default_still_beats_the_next_models_default(monkeypatch, tmp_path):
-    from js import runtime
 
     _isolate_config(monkeypatch, tmp_path)
     _two_model_login(a={"CONTEXT_SIZE": 4096}, b={"CONTEXT_SIZE": 32768})
@@ -679,7 +677,7 @@ def test_an_env_value_equal_to_a_default_still_beats_the_next_models_default(mon
     monkeypatch.setenv("JS_CONTEXT_SIZE", "4096")
     cfg = from_env(cwd=tmp_path, save_session=False)
 
-    assert runtime.with_login_defaults(cfg, "b", None, None).model_context_window == 4096
+    assert login_defaults.for_turn(replace(cfg, model="b")).model_context_window == 4096
 
 
 @pytest.mark.parametrize("attr, key", cli.SETTING_FLAGS)
@@ -803,8 +801,8 @@ def test_a_turn_on_another_model_sends_that_models_resolved_sampling(monkeypatch
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", fake_stream)
     with pytest.raises(Exception):
-        one_turn(cfg, "sys", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),
-                         model_override="b", suppress_output=True)
+        one_turn(replace(cfg, model="b"), "sys", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),
+                 suppress_output=True)
     assert sent["sampling"].temperature == 0.9
 
 
@@ -856,7 +854,7 @@ def test_a_swarm_agent_keeps_its_configured_effort_and_agent_cap(monkeypatch, tm
     assert swarm_run.run(spec, out=io.StringIO()) == 0
 
     [cfg] = started
-    turn = runtime.with_login_defaults(cfg, cfg.model, cfg.provider_id, cfg.provider_base_url)
+    turn = login_defaults.for_turn(cfg)
 
     assert turn.reasoning_effort == "high"
     assert turn.max_output_tokens == 1777
@@ -881,7 +879,7 @@ def test_a_resumed_session_keeps_its_saved_effort_on_its_model(monkeypatch, tmp_
     seen = {}
 
     def fake_run_turn(cfg, system, messages, telemetry, **kwargs):
-        seen["model"] = kwargs.get("model_override")
+        seen["model"] = cfg.model
         seen["effort"] = kwargs.get("reasoning_effort_override", cfg.reasoning_effort)
         messages.append({"role": "assistant", "content": "ok"})
 
@@ -1083,7 +1081,7 @@ def test_a_child_takes_the_effort_its_parents_turn_ran_with(monkeypatch, tmp_pat
     seen = {}
 
     async def child_turn(child_cfg, system, messages, telemetry, **kwargs):
-        seen["turn"] = runtime.with_login_defaults(child_cfg, None, None, None).reasoning_effort
+        seen["turn"] = login_defaults.for_turn(child_cfg).reasoning_effort
         messages.append({"role": "assistant", "content": "done"})
 
     async def no_init(*args, **kwargs):
@@ -1118,7 +1116,7 @@ def test_a_parents_resumed_effort_sits_below_the_childs_agent_yaml(monkeypatch, 
     seen = {}
 
     async def child_turn(child_cfg, system, messages, telemetry, **kwargs):
-        seen["turn"] = runtime.with_login_defaults(child_cfg, None, None, None).reasoning_effort
+        seen["turn"] = login_defaults.for_turn(child_cfg).reasoning_effort
         messages.append({"role": "assistant", "content": "done"})
 
     async def no_init(*args, **kwargs):
@@ -1152,7 +1150,7 @@ def test_a_task_calls_reasoning_is_the_effort_the_childs_requests_send(monkeypat
     seen = {}
 
     async def child_turn(child_cfg, system, messages, telemetry, **kwargs):
-        resolved = runtime.with_login_defaults(child_cfg, None, None, None).reasoning_effort
+        resolved = login_defaults.for_turn(child_cfg).reasoning_effort
         seen["sent"] = kwargs.get("reasoning_effort_override") or resolved
         messages.append({"role": "assistant", "content": "done"})
 

@@ -26,8 +26,7 @@ def _requests(monkeypatch):
     original = runtime.run_turn_async
     async def run(cfg, system, messages, telemetry, **kw):
         requests.append({
-            "model": kw["model_override"], "provider": kw["provider_id_override"],
-            "url": kw["provider_base_url_override"],
+            "model": cfg.model, "provider": cfg.provider_id, "url": cfg.provider_base_url,
             "effort": kw.get("reasoning_effort_override", cfg.reasoning_effort),
             "sampling": kw["sampling"].as_dict_nonnull(),
             "tools": kw["tool_registry"].openai_specs(), "system": system,

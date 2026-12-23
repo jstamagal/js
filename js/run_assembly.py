@@ -82,14 +82,9 @@ class SettledRun:
 
     def turn_kwargs(self, **more: Any) -> dict[str, Any]:
         """The `runtime.run_turn_async` arguments for this run, with ``more`` on top."""
-        cfg = self.config
         kwargs: dict[str, Any] = {
-            "model_override": cfg.model,
-            "provider_id_override": cfg.provider_id,
-            "provider_base_url_override": cfg.provider_base_url,
-            "provider_api_key_override": cfg.provider_api_key,
             "tool_registry": self.registry,
-            "sampling": login_defaults.sampling(cfg),
+            "sampling": login_defaults.sampling(self.config),
         }
         if self.effort is not None:
             kwargs["reasoning_effort_override"] = self.effort

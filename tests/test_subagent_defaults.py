@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from js import agent_messages, cli, logins, memory, output, paths, persona, runtime
+from js import agent_messages, cli, login_defaults, logins, memory, output, paths, persona, runtime
 from js.config import from_env
 from js.logins import Login
 from js.toolkit import ToolContext, subagent_budget, subagents, task_jobs, task_tree
@@ -240,7 +240,7 @@ def test_agent_yaml_effort_beats_the_operators_and_the_task_call_beats_both(pare
     (start,) = events.named("subagent_start")
     assert (start["effort"], start["effort_from"]) == ("high", "agent.yaml")
     # Every turn resolves its effort again from the layers; it stays agent.yaml's.
-    assert runtime.with_login_defaults(child_turns[0]["cfg"], None, None, None).reasoning_effort == "high"
+    assert login_defaults.for_turn(child_turns[0]["cfg"]).reasoning_effort == "high"
 
     _result, events = _run(cfg, tmp_path, reasoning="max")
     (start,) = events.named("subagent_start")

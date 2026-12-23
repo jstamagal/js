@@ -509,7 +509,7 @@ def test_signed_thinking_is_not_sent_to_another_model(claude):
     messages = [{"role": "user", "content": "first"}]
     _turn(cfg, messages, context)
     messages.append({"role": "user", "content": "next"})
-    _turn(cfg, messages, context, model_override="claude-haiku-5-5")
+    _turn(replace(cfg, model="claude-haiku-5-5"), messages, context)
 
     assert _assistant_blocks(wire.bodies[1]) == [[{"type": "text", "text": "ok"}]]
 

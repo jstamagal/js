@@ -163,47 +163,22 @@ def _tool_results_in(messages: list[dict]) -> dict[str, str]:
 # Turn loop
 # --------------------------------------------------------------------------
 
-def _turn_request(cfg: Config, *, model_override: str | None, provider_id_override: str | None,
-                  provider_base_url_override: str | None, provider_api_key_override: str | None,
-                  reasoning_effort_override: Any, max_output_override: Any,
+def _turn_request(cfg: Config, *, reasoning_effort_override: Any, max_output_override: Any,
                   sampling: Sampling | None) -> ModelRequest:
     """What this turn's model calls send: ``cfg`` with the overrides that are set."""
-    model = model_override or cfg.model
-    provider_id = provider_id_override if provider_id_override is not None else cfg.provider_id
-    max_out = cfg.max_output_tokens if max_output_override is _UNSET else max_output_override
     return ModelRequest(
-        model=model,
-        provider_id=provider_id,
-        base_url=provider_base_url_override if provider_base_url_override is not None else cfg.provider_base_url,
-        api_key=provider_api_key_override if provider_api_key_override is not None else cfg.provider_api_key,
+        model=cfg.model,
+        provider_id=cfg.provider_id,
+        base_url=cfg.provider_base_url,
+        api_key=cfg.provider_api_key,
         effort=cfg.reasoning_effort if reasoning_effort_override is _UNSET else reasoning_effort_override,
-        max_out=max_out,
+        max_out=cfg.max_output_tokens if max_output_override is _UNSET else max_output_override,
         thinking_budget=getattr(cfg, "thinking_budget", None),
         headers=model_client.turn_headers(getattr(cfg, "provider_headers", None), cfg),
         extra=routing.provider_extra_params(cfg),
         sampling=sampling,
         cache_key=_cache_key(cfg),
         settings=getattr(cfg, "settings", None),
-    )
-
-
-def with_login_defaults(cfg: Config, model_override: str | None, provider_id_override: str | None,
-                         provider_base_url_override: str | None) -> Config:
-    """``cfg`` with the saved login defaults of the model this turn runs."""
-    turn = _overridden(cfg, model_override, provider_id_override, provider_base_url_override)
-    return replace(login_defaults.for_turn(turn), model=cfg.model, provider_id=cfg.provider_id,
-                   provider_base_url=cfg.provider_base_url)
-
-
-def _overridden(cfg: Config, model_override: str | None, provider_id_override: str | None,
-                provider_base_url_override: str | None) -> Config:
-    """``cfg`` routed to the model, provider and base URL this turn runs."""
-    return replace(
-        cfg,
-        model=model_override or cfg.model,
-        provider_id=provider_id_override if provider_id_override is not None else cfg.provider_id,
-        provider_base_url=(provider_base_url_override if provider_base_url_override is not None
-                           else cfg.provider_base_url),
     )
 
 
@@ -249,7 +224,6 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.model = request.model
     context.last_incomplete_reason = None
     context.last_output_tokens = 0
-    context.last_max_output_tokens = request.max_out
     context.compacted_during_turn = False
     context.context_tokens = 0
     context.tokens_until_compaction = None
@@ -412,13 +386,12 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         system=system,
         tools=reply.ai_tools,
     )
-    current_tokens, used_provider = token_state.current_context_tokens(
+    current_tokens, _used_provider = token_state.current_context_tokens(
         system=system,
         messages=messages,
         tools=reply.ai_tools,
     )
     context.context_tokens = current_tokens
-    context.context_tokens_used_provider_usage = used_provider
     if text:
         payload = {"text": text, "finish_reason": reply.finish}
         if incomplete_reason:
@@ -575,16 +548,13 @@ async def _take_steer(steer: Callable[[], dict | None | Awaitable[dict | None]],
 
 
 async def run_turn_async(cfg: Config, system: str, messages: list[dict],
-             telemetry: Telemetry, model_override: str | None = None,
+             telemetry: Telemetry,
              trace_override: bool | None = None,
              reasoning_effort_override: str | None | object = _UNSET,
              max_output_override: int | None | object = _UNSET,
              tool_registry: ToolRegistry | None = None,
              tool_context: ToolContext | None = None,
              suppress_output: bool = False,
-             provider_id_override: str | None = None,
-             provider_base_url_override: str | None = None,
-             provider_api_key_override: str | None = None,
              sampling: Sampling | None = None,
              call_stats: list[dict] | None = None,
              event_hooks: event_mod.EventHooks | event_mod.RefusableOnly | None = None,
@@ -622,20 +592,17 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     recorded: `messages` then holds every assistant message with all its
     results, so the caller can save it and a killed process keeps the turn.
 
-    Provider overrides let the REPL /prompt mode switch endpoint without
-    reloading config; unset values fall back to the Config values.
+    ``reasoning_effort_override`` and ``max_output_override`` win over what
+    ``cfg`` and the model's saved login defaults give; the model and its route
+    are ``cfg``'s.
     """
     if sampling is None:
         # The sampling of the model this turn runs, resolved like every other.
-        sampling = login_defaults.sampling(_overridden(
-            cfg, model_override, provider_id_override, provider_base_url_override))
-    cfg = with_login_defaults(cfg, model_override, provider_id_override, provider_base_url_override)
+        sampling = login_defaults.sampling(cfg)
+    cfg = login_defaults.for_turn(cfg)
     model_metadata.bind_settings(getattr(cfg, "settings", None))
     request = _turn_request(
-        cfg, model_override=model_override, provider_id_override=provider_id_override,
-        provider_base_url_override=provider_base_url_override,
-        provider_api_key_override=provider_api_key_override,
-        reasoning_effort_override=reasoning_effort_override, max_output_override=max_output_override,
+        cfg, reasoning_effort_override=reasoning_effort_override, max_output_override=max_output_override,
         sampling=sampling,
     )
     model, provider_id = request.model, request.provider_id

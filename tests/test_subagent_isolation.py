@@ -373,10 +373,10 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "task"))
     asyncio.run(real_run(
-        cfg, "PARENT", [{"role": "user", "content": "delegate"}], runtime.Telemetry(debug_log=None),
+        replace(cfg, model="effective-model", provider_id="openai",
+                provider_base_url="https://offline.invalid/v1", provider_api_key="test-key"),
+        "PARENT", [{"role": "user", "content": "delegate"}], runtime.Telemetry(debug_log=None),
         tool_context=context, tool_registry=build_default_registry().select(["task:lazy"]),
-        model_override="effective-model", provider_id_override="openai",
-        provider_base_url_override="https://offline.invalid/v1", provider_api_key_override="test-key",
         reasoning_effort_override="low", max_output_override=321, suppress_output=True,
     ))
 

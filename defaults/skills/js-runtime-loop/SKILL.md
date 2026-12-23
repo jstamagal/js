@@ -27,7 +27,7 @@ Paths below are relative to the js checkout. Line numbers drift, but names don't
 |---|------|-------|
 | 1 | Settle the run once: Config + agent + model → `SettledRun` (system prompt, registry, `turn_kwargs()`) | `run_assembly.settle` |
 | 2 | Append the user message, run the turn, save in `finally` | `Conversation.turn` (`-p`, swarm, subagents); `repl._do_turn` (REPL) |
-| 3 | Apply login defaults and overrides, build the frozen `ModelRequest` | `runtime.with_login_defaults`, `runtime._turn_request` |
+| 3 | Apply login defaults and overrides, build the frozen `ModelRequest` | `login_defaults.for_turn`, `runtime._turn_request` |
 | 4 | Narrow the registry (`tool_ceiling`, alias profile), build `TurnConvo`, start an MCP host if the turn owns one, then `runnable` and `lazy_surface` | `run_turn_async` |
 | 5 | Copy this turn's settings onto the ToolContext | `runtime._prepare_turn_context` → `turn_settings.install` |
 | 6 | `turn_start` event; run line when TRACE is on; inside the `try`, restore the saved lazy tool surface | `TurnEvents.start`, `runtime._trace_banner`, `turn_surface.SurfaceJournal.restore` |

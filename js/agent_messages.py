@@ -75,14 +75,9 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     """
     if messages:
         return Initialization()
-    # Stamp what the turn runs with: the same override-or-cfg rule as
-    # runtime._turn_request.
-    model = turn_kwargs.get("model_override") or cfg.model
-    provider_id = turn_kwargs.get("provider_id_override")
-    if provider_id is None:
-        provider_id = cfg.provider_id
-    reasoning = turn_kwargs.get("reasoning_effort_override", cfg.reasoning_effort)
-    stamp = memory.stamp_for(model, provider_id, reasoning)
+    # Stamp what the turn runs with, as runtime._turn_request has it.
+    stamp = memory.stamp_for(cfg.model, cfg.provider_id,
+                             turn_kwargs.get("reasoning_effort_override", cfg.reasoning_effort))
     sink = telemetry.transcript_log
     took_prompt = False
     prompt_in_history = False

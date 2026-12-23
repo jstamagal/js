@@ -206,8 +206,6 @@ def test_prompt_model_flag_with_provider_prefix_routes_provider_override(monkeyp
     def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
         seen["cfg_model"] = cfg.model
         seen["cfg_provider_id"] = cfg.provider_id
-        seen["model_override"] = kwargs.get("model_override")
-        seen["provider_id_override"] = kwargs.get("provider_id_override")
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(fake_run_turn))
@@ -220,8 +218,6 @@ def test_prompt_model_flag_with_provider_prefix_routes_provider_override(monkeyp
     assert actual == 0
     assert seen["cfg_model"] == "gpt-5.5"
     assert seen["cfg_provider_id"] == "openai"
-    assert seen["model_override"] == "gpt-5.5"
-    assert seen["provider_id_override"] == "openai"
 
 
 def test_interactive_model_flag_with_provider_prefix_routes_provider_override(monkeypatch, tmp_path):
@@ -243,8 +239,6 @@ def test_interactive_model_flag_with_provider_prefix_routes_provider_override(mo
     def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
         seen["cfg_model"] = cfg.model
         seen["cfg_provider_id"] = cfg.provider_id
-        seen["model_override"] = kwargs.get("model_override")
-        seen["provider_id_override"] = kwargs.get("provider_id_override")
         messages.append({"role": "assistant", "content": "ok"})
 
     async def no_compaction(*_args, **_kwargs):
@@ -260,8 +254,6 @@ def test_interactive_model_flag_with_provider_prefix_routes_provider_override(mo
     assert actual == 0
     assert seen["cfg_model"] == "gpt-5.5"
     assert seen["cfg_provider_id"] == "openai"
-    assert seen["model_override"] is None
-    assert seen["provider_id_override"] is None
 
 
 def test_cli_rejects_debug_and_debug_file_combination(monkeypatch):
@@ -937,7 +929,7 @@ def test_resumed_prompt_model_override_is_used_and_preserved_in_continue_hint(mo
     seen: list[str | None] = []
 
     def run_turn_stub(cfg, system, messages, telemetry, **kwargs):
-        seen.append(kwargs.get("model_override"))
+        seen.append(cfg.model)
         messages.append({"role": "assistant", "content": "RESUME_MODEL_OK"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))

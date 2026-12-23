@@ -368,10 +368,8 @@ class ToolContext(_turn_settings.ContextSettings):
     tool_ceiling: frozenset[str] | None = None
     agent_id: str = ""
     task_depth: int = 0                   # subagent nesting: 0 on the main turn, parent's + 1 on a child
-    # The context size the turn last measured, in tokens, and whether that
-    # number came from the provider's usage rather than an estimate.
+    # The context size the turn last measured, in tokens.
     context_tokens: int = 0
-    context_tokens_used_provider_usage: bool = False
     tokens_until_compaction: int | None = None
     compacted_during_turn: bool = False
     # Token accounting kept across the turns of this context; the runtime
@@ -386,7 +384,6 @@ class ToolContext(_turn_settings.ContextSettings):
     last_prompt_tokens: int = 0
     last_cached_tokens: int = 0
     last_output_tokens: int = 0
-    last_max_output_tokens: int | None = None
     last_incomplete_reason: str | None = None
     # Wall-clock time the last main-conversation response finished; None
     # until one has. Compaction reads it as the age of the prompt cache.

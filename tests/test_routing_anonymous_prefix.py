@@ -164,7 +164,7 @@ def test_cli_model_flag_preserves_the_generic_key_at_the_turn_boundary(monkeypat
     sent = []
 
     def capture_turn(cfg, system, messages, telemetry, **kwargs):
-        sent.append((kwargs["provider_id_override"], kwargs["provider_api_key_override"]))
+        sent.append((cfg.provider_id, cfg.provider_api_key))
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(capture_turn))

@@ -34,19 +34,18 @@ exact. Line numbers are left out on purpose because they drift.
 
 `run_assembly.settle(cfg, ...)` produces the `SettledRun` that `-p`, the REPL,
 `--bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
-`run_turn_async` keyword arguments: `model_override`,
-`provider_id_override`, `provider_base_url_override`,
-`provider_api_key_override`, `tool_registry`, `sampling`, and
-`reasoning_effort_override` when an effort is named.
+`run_turn_async` keyword arguments: `tool_registry`, `sampling`, and
+`reasoning_effort_override` when an effort is named. The model and its route
+are the ones in `cfg`; to run a turn on another model, route the config first
+(`run_assembly.route`).
 
 ## The signature
 
 ```python
 async def run_turn_async(cfg, system, messages, telemetry,
-    model_override=None, trace_override=None,
+    trace_override=None,
     reasoning_effort_override=_UNSET, max_output_override=_UNSET,
     tool_registry=None, tool_context=None, suppress_output=False,
-    provider_id_override=None, provider_base_url_override=None, provider_api_key_override=None,
     sampling=None, call_stats=None, event_hooks=None, mcp_host=None,
     steer=None, event_sink=None, approve=None,
     *, skill_catalog=None, checkpoint=None) -> None
@@ -75,9 +74,9 @@ async def run_turn_async(cfg, system, messages, telemetry,
 
 ## Setup, before the first model call
 
-1. `sampling` defaults to `login_defaults.sampling(_overridden(cfg, ...))`.
-2. `cfg = with_login_defaults(cfg, ...)` applies the saved login defaults of
-   the model this turn really runs, while keeping cfg's own model/provider/base URL.
+1. `sampling` defaults to `login_defaults.sampling(cfg)`.
+2. `cfg = login_defaults.for_turn(cfg)` applies the saved login defaults of
+   cfg's model.
 3. `model_metadata.bind_settings(cfg.settings)`.
 4. `request = _turn_request(cfg, ...)` builds a frozen `turn_call.ModelRequest`
    (model, provider_id, base_url, api_key, effort, max_out, thinking_budget,

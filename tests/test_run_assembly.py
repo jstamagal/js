@@ -55,7 +55,6 @@ def test_a_named_model_and_effort_beat_the_agents(tmp_path):
 
     assert (settled.config.provider_id, settled.config.model) == ("testes", "b")
     kwargs = settled.turn_kwargs(call_stats=[])
-    assert kwargs["model_override"] == "b" and kwargs["provider_id_override"] == "testes"
     assert kwargs["reasoning_effort_override"] == "low"
     assert kwargs["tool_registry"] is settled.registry and kwargs["call_stats"] == []
 

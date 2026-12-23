@@ -38,6 +38,7 @@ from .. import (
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
 from ..session_catalog import record_session_start
+from ..setting_values import parse_bool
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
@@ -125,9 +126,7 @@ def _tool_count(registry: Any) -> int:
 def _sent_effort(cfg: Any, reasoning: str = "") -> str | None:
     """The effort a child's requests send: the task call's ``reasoning``,
     which each turn is told, else what its layers resolve to."""
-    from ..runtime import with_login_defaults
-
-    return reasoning or with_login_defaults(cfg, None, None, None).reasoning_effort
+    return reasoning or login_defaults.for_turn(cfg).reasoning_effort
 
 
 def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any, prompt: str,
@@ -1192,7 +1191,7 @@ def _assemble_task_results(results: list[str | None], agent_id: str, session_id:
 
 def _flag(raw: Any) -> bool:
     if isinstance(raw, str):
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
+        return parse_bool(raw) is True
     return bool(raw)
 
 

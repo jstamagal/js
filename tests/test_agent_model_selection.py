@@ -458,7 +458,7 @@ def _one_shot_home(monkeypatch, tmp_path, manifest: str = "model: agent-model\nr
 
     def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
         override = kwargs.get("reasoning_effort_override", cfg.reasoning_effort)
-        seen["model"] = kwargs.get("model_override") or cfg.model
+        seen["model"] = cfg.model
         seen["effort"] = override
         messages.append({"role": "assistant", "content": "ok"})
 
