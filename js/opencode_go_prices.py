@@ -28,8 +28,8 @@ no positive `factor`, does not apply. Every rule that applies multiplies.
 
 from __future__ import annotations
 
-import fcntl
 import json
+import operator
 import os
 import subprocess
 import sys
@@ -37,31 +37,26 @@ import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import RLock
-from typing import Any
 
 import httpx
 
-from . import atomic, model_matching, oslock, paths, providers, request_params
+from . import atomic, model_matching, paths, providers, request_params
 
 _CACHE_VERSION = 1
 FETCH_TIMEOUT_S = 30.0
-# Seconds a freshness answer is reused, and a background refresh has to itself.
-CHECK_S = 60.0
+# Seconds a background refresh has to itself.
 REFRESH_CLAIM_S = 300.0
 # The route segments that name opencode-go in a proxy's model id
 # (`cpa/opencode-go/deepseek-v4.1-flash`, `cpa/go/deepseek-v4.1-flash`).
 ROUTE_SEGMENTS = frozenset({*request_params.OPENCODE_GO_PROVIDERS, "go"})
-_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-_DAY_NAMES = {**{day: day for day in _DAYS},
-              **{name: name[:3] for name in ("monday", "tuesday", "wednesday", "thursday", "friday",
-                                             "saturday", "sunday")}}
+# Each name of a UTC day, whole or three letters -> its `weekday`.
+_DAYS = {name: number for number, day in enumerate(
+    ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")) for name in (day, day[:3])}
+_COMPARE = {"gte": operator.ge, "gt": operator.gt, "lt": operator.lt, "lte": operator.le}
 # The download; offline tests replace it.
 _http_get = httpx.get
 
-_lock = RLock()
-_checked: list = []   # [(key, monotonic time)] of the last freshness check
-_loaded: list = []    # [(file stamp, rows)] of the last read of the cache
+_read: tuple = (None, {})   # (file stamp, content) of the last read of the cache
 
 
 def models_url() -> str:
@@ -76,10 +71,6 @@ def cache_dir() -> Path:
 
 def cache_path() -> Path:
     return cache_dir() / "models.json"
-
-
-def _claim_path() -> Path:
-    return cache_dir() / "refresh.claim"
 
 
 # --- does opencode-go concern this call ---------------------------------------------
@@ -106,46 +97,32 @@ def routed_through_opencode_go(model_id: str, provider_id: str | None) -> bool:
     return False
 
 
-def _has_login() -> bool:
-    try:
-        from . import logins
-        return any(_is_opencode_go(name) for name in logins.load_logins())
-    except Exception:  # noqa: BLE001 - a broken login store means no login
-        return False
+def in_use() -> bool:
+    """Whether opencode-go concerns this js: one of its logins is one."""
+    from . import logins
+
+    return any(map(_is_opencode_go, logins.load_logins()))
 
 
 # --- the cache ------------------------------------------------------------------------
 
-def _rows() -> tuple[dict, ...]:
-    """The cached models, or none: never a download."""
+def _cached() -> dict:
+    """The list as `write_cache` left it, or {}: never a download."""
+    global _read
     path = cache_path()
     stamp = (str(path), paths.file_stamp(path))
-    with _lock:
-        if _loaded and _loaded[0][0] == stamp:
-            return _loaded[0][1]
-        rows: tuple[dict, ...] = ()
-        if stamp[1] is not None:
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
-            if isinstance(data, dict) and data.get("version") == _CACHE_VERSION and isinstance(data.get("models"), list):
-                rows = tuple(row for row in data["models"] if isinstance(row, dict))
-        _loaded[:] = [(stamp, rows)]
-        return rows
+    read = _read
+    if read[0] != stamp:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        _read = read = (stamp, data if isinstance(data, dict) and data.get("version") == _CACHE_VERSION else {})
+    return read[1]
 
 
-def _fetched_at() -> float | None:
-    try:
-        data = json.loads(cache_path().read_text(encoding="utf-8"))
-        return float(data["fetched_at"])
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
-
-
-def is_stale(age_max: float, *, now: float | None = None) -> bool:
-    fetched = _fetched_at()
-    return fetched is None or (time.time() if now is None else now) - fetched >= age_max
+def is_stale(age_max: float) -> bool:
+    return time.time() - _cached().get("fetched_at", 0.0) >= age_max
 
 
 def refresh() -> int:
@@ -174,41 +151,26 @@ def write_cache(models: list[dict], *, fetched_at: float | None = None) -> None:
 def ensure_fresh() -> None:
     """Start a background refresh when there is no list, or when it is older
     than MODEL_CATALOG_AGE_MAX and auto-refresh is on; never waits on the
-    network. The answer is reused for CHECK_S."""
+    network."""
     from . import model_metadata
 
-    auto, age_max = model_metadata._policy("MODEL_CATALOG_AUTO_REFRESH"), model_metadata._policy("MODEL_CATALOG_AGE_MAX")
-    key = (str(cache_path()), paths.file_stamp(cache_path()), auto, age_max)
-    with _lock:
-        if _checked and _checked[0][0] == key and time.monotonic() - _checked[0][1] < CHECK_S:
-            return
-        _checked[:] = [(key, time.monotonic())]
-    if _fetched_at() is None or (auto and is_stale(float(age_max))):
-        refresh_in_background(float(age_max))
+    age_max = float(model_metadata._policy("MODEL_CATALOG_AGE_MAX"))
+    if not _cached() or (model_metadata._policy("MODEL_CATALOG_AUTO_REFRESH") and is_stale(age_max)):
+        refresh_in_background(age_max)
 
 
-def in_use() -> bool:
-    """Whether opencode-go concerns this js: one of its logins is one."""
-    return _has_login()
-
-
-def refresh_in_background(age_max: float) -> bool:
+def refresh_in_background(age_max: float) -> None:
     """Start `python -m js.opencode_go_prices AGE_MAX` detached, unless one
-    started in the last REFRESH_CLAIM_S. True when it started one."""
-    claim = _claim_path()
+    started in the last REFRESH_CLAIM_S."""
+    claim = cache_dir() / "refresh.claim"
     try:
+        if claim.exists() and time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
+            return
         claim.parent.mkdir(parents=True, exist_ok=True)
-        with oslock.held(claim.parent, oslock.EXCLUSIVE, wait=False):
-            try:
-                if time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
-                    return False
-            except FileNotFoundError:
-                pass
-            claim.touch()
-            _start_refresher(age_max)
+        claim.touch()
+        _start_refresher(age_max)
     except OSError:
-        return False
-    return True
+        pass
 
 
 def _start_refresher(age_max: float) -> None:
@@ -219,101 +181,44 @@ def _start_refresher(age_max: float) -> None:
         start_new_session=True)
 
 
-def refresh_if_older(age_max: float) -> bool:
-    """Refresh unless the cache is younger than ``age_max`` or another process
-    is refreshing it now. True when it refreshed."""
-    claim = _claim_path()
-    claim.parent.mkdir(parents=True, exist_ok=True)
-    with open(claim, "a") as held:
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return False
-        if not is_stale(age_max):
-            return False
-        refresh()
-        return True
-
-
 # --- the model's rules ------------------------------------------------------------------
 
-def _row_for(model_id: str, rows: Iterable[dict]) -> dict | None:
+def _row_for(model_id: str) -> dict | None:
     """opencode-go's row of the model ``model_id`` names: by its `id`, the
     name as asked first and then its other spellings, else by its
     `canonical_id` (`deepseek/deepseek-v4.1-flash-1214`)."""
-    rows = list(rows)
     key = model_matching.name_key(model_id)
-    names = [*dict.fromkeys((*model_matching.same_model(model_id), model_matching.without_effort(key)))]
-
-    def keyed(field: str) -> dict[str, dict]:
-        found: dict[str, dict] = {}
-        for row in rows:
-            value = row.get(field)
-            if isinstance(value, str) and value:
-                found.setdefault(model_matching.name_key(value), row)
-        return found
-
-    for index in (keyed("id"), keyed("canonical_id")):
+    names = (*model_matching.same_model(model_id), model_matching.without_effort(key))
+    for field in ("id", "canonical_id"):
+        # The first row of a name wins.
+        rows = {model_matching.name_key(row[field]): row for row in reversed(_cached().get("models", ()))
+                if row.get(field)}
         for name in names:
-            if name in index:
-                return index[name]
+            if name in rows:
+                return rows[name]
     return None
 
 
-def multipliers(model_id: str, provider_id: str | None = None) -> list[dict]:
-    """The multiplier rules opencode-go applies to ``model_id``, from the
-    cache; none for a call that did not go through opencode-go."""
-    if not routed_through_opencode_go(model_id, provider_id):
-        return []
-    row = _row_for(model_id, _rows())
-    cost = row.get("cost") if row is not None else None
-    rules = cost.get("multipliers") if isinstance(cost, dict) else None
-    return [rule for rule in rules if isinstance(rule, dict)] if isinstance(rules, list) else []
-
-
-class _Unknown(Exception):
-    """A rule names something outside the grammar; it does not apply."""
-
-
-def _minutes(value: Any) -> float:
-    if not isinstance(value, str):
-        raise _Unknown
-    hours, sep, minutes = value.partition(":")
-    if not sep or not hours.isdigit() or not minutes.isdigit():
-        raise _Unknown
+def _minutes(value: str) -> int:
+    hours, minutes = value.split(":")
     return int(hours) * 60 + int(minutes)
 
 
-_COMPARE = {"gte": float.__ge__, "gt": float.__gt__, "lt": float.__lt__, "lte": float.__le__}
-
-
-def _holds(when: Any, at: datetime) -> bool:
+def _holds(when: dict, at: datetime) -> bool:
     """Whether condition ``when`` holds at UTC time ``at``. Every branch is
-    evaluated, so an unknown key anywhere raises `_Unknown`."""
-    if not isinstance(when, dict):
-        raise _Unknown
+    evaluated, so a key, an operator or a value outside the grammar raises
+    wherever it is."""
     results: list[bool] = []
     for key, value in when.items():
-        if key == "utc_days":
-            if not isinstance(value, dict) or set(value) != {"in"} or not isinstance(value["in"], list):
-                raise _Unknown
-            names = [str(day).lower() for day in value["in"]]
-            if not all(name in _DAY_NAMES for name in names):
-                raise _Unknown
-            days = {_DAY_NAMES[name] for name in names}
-            results.append(_DAYS[at.weekday()] in days)
-        elif key == "utc_hours":
-            if not isinstance(value, dict) or not value or not set(value) <= set(_COMPARE):
-                raise _Unknown
-            now = float(at.hour * 60 + at.minute + at.second / 60)
-            results.append(all(_COMPARE[op](now, float(_minutes(limit))) for op, limit in value.items()))
+        if key == "utc_days" and set(value) == {"in"}:
+            results.append(at.weekday() in [_DAYS[name.lower()] for name in value["in"]])
+        elif key == "utc_hours" and value:
+            now = at.hour * 60 + at.minute + at.second / 60
+            results.append(all([_COMPARE[op](now, _minutes(limit)) for op, limit in value.items()]))
         elif key in ("all", "any"):
-            if not isinstance(value, list):
-                raise _Unknown
-            parts = [_holds(part, at) for part in value]
-            results.append(all(parts) if key == "all" else any(parts))
+            results.append((all if key == "all" else any)([_holds(part, at) for part in value]))
         else:
-            raise _Unknown
+            raise KeyError(key)
     return all(results)
 
 
@@ -324,7 +229,7 @@ def rule_factor(rule: dict, at: datetime) -> float:
         return 1.0
     try:
         return float(factor) if _holds(rule.get("when", {}), at) else 1.0
-    except _Unknown:
+    except (KeyError, TypeError, ValueError, AttributeError):
         return 1.0
 
 
@@ -342,20 +247,18 @@ def call_factor(model_id: str, provider_id: str | None, ts: float) -> float:
     unless the call went through it and its row of the model has a rule in
     force then. Keeps the cache fresh when opencode-go concerns this js."""
     routed = routed_through_opencode_go(model_id, provider_id)
-    if routed or _has_login():
-        try:
-            ensure_fresh()
-        except Exception:  # noqa: BLE001 - a refresh failure leaves the cache as it is
-            pass
-    if not routed:
-        return 1.0
-    return factor_at(multipliers(model_id, provider_id), ts)
+    if routed or in_use():
+        ensure_fresh()
+    row = _row_for(model_id) if routed else None
+    cost = row.get("cost") if row is not None else None
+    return factor_at(cost.get("multipliers") or (), ts) if isinstance(cost, dict) else 1.0
 
 
 def main(argv: list[str]) -> int:
     paths.configure_home()
     try:
-        refresh_if_older(float(argv[0]))
+        if is_stale(float(argv[0])):
+            refresh()
     except Exception:  # noqa: BLE001 - nobody is listening; the next stale check starts another
         return 1
     return 0

@@ -6,8 +6,9 @@ record may carry ``reasoning_content``; signed reasoning as
 ``reasoning_parts`` with its ``reasoning_layout``, and ``text_before`` on its
 tool calls; Claude's ``reasoning_blocks``; ``reasoning_from``, the provider
 and model its signed reasoning came from; the reply's ``provider_metadata``;
-and an ``incomplete_reason``. A user record may be ``steered`` or a
-``resume_nudge``, and a user or tool record may list media (`media.MEDIA_KEY`).
+and an ``incomplete_reason``. A user record the user did not write names its
+``author`` (`js_message`); one may be ``steered`` or a ``resume_nudge``, and a
+user or tool record may list media (`media.MEDIA_KEY`).
 
 `assistant_record` writes the record of a model reply, `history_to_ai_messages`
 turns records into the SDK messages a request sends, and
@@ -458,6 +459,25 @@ def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:
     return changed
 
 
+def js_message(content: str, *, author: str = "js", **flags: bool) -> dict:
+    """A user message the user did not write: ``author`` is `js`, or the name
+    of the agent it is from. ``flags`` are the record's own (``steered``). A
+    message with no author is the user's; no provider is sent the field."""
+    return {"role": "user", "content": content, "author": author, **flags}
+
+
+def author(message: dict) -> str | None:
+    """Who wrote a user message, None for the user. A ``resume_nudge`` from
+    before the field is js's."""
+    return message.get("author") or ("js" if message.get("resume_nudge") else None)
+
+
+def opens_turn(message: dict) -> bool:
+    """Whether a user message opened a turn. A ``steered`` one or a
+    ``resume_nudge`` joined a turn already running."""
+    return message.get("role") == "user" and not message.get("steered") and not message.get("resume_nudge")
+
+
 def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> int:
     """Recast an unrestorable assistant turn as user context with completed results.
 
@@ -469,9 +489,6 @@ def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> 
                    if messages[i].get("role") == "assistant"), None)
     if latest is None or (require_tool_calls and not messages[latest].get("tool_calls")):
         return 0
-
-    def opens_turn(msg: dict) -> bool:
-        return msg.get("role") == "user" and not msg.get("steered") and not msg.get("resume_nudge")
 
     start = 0
     for index in range(latest - 1, -1, -1):
@@ -486,10 +503,8 @@ def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> 
 
     def flush_context() -> None:
         if context:
-            rewritten.append(message_times.note_time({"role": "user", "content": (
-                snippets.render('flush-context')
-                + json.dumps(context, ensure_ascii=False)
-            )}))
+            rewritten.append(message_times.note_time(js_message(
+                snippets.render('flush-context') + json.dumps(context, ensure_ascii=False))))
             context.clear()
 
     for msg in tail:

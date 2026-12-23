@@ -310,7 +310,7 @@ bodies across `js/`. What had two or more copies now has one:
   context window with their own key list and integer check:
   `js/served_limits.py`.
 - The MCP client and the MCP host each walked a JSON value redacting its
-  strings: `js/mcp/redaction.py`.
+  strings: only the host does now, with `js/mcp/redaction.py`.
 - Four places built the same stamp from a config before a save
   (`memory.config_stamp`); two resolved a path against the jail the same way
   (`jail.real_path`); two split a comma list outside brackets

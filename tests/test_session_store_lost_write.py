@@ -8,6 +8,7 @@ reopens when they differ.
 """
 
 import builtins
+import errno
 import json
 import os
 import threading
@@ -25,9 +26,9 @@ builtins_open = builtins.open
 def _replace_whole(path: Path) -> None:
     """The file at ``path`` replaced by a new one of the same content, under
     the writers' lock."""
-    with ss._open_locked(path, "r+", encoding="utf-8") as stream:
+    with ss.journal(path):
         staging = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
-        staging.write_text(stream.read(), encoding="utf-8")
+        staging.write_bytes(path.read_bytes())
         ss.os.replace(staging, path)
 
 
@@ -80,7 +81,6 @@ def test_two_replaces_do_not_lose_a_record(tmp_path):
     errors = []
 
     real_flock = ss.fcntl.flock
-    real_replace = ss.os.replace
 
     def flock(fd, op):
         name = threading.current_thread().name
@@ -92,18 +92,15 @@ def test_two_replaces_do_not_lose_a_record(tmp_path):
             assert late_waiting.wait(5), "late linker did not reach lock"
         return result
 
-    def replace(source, target):
-        real_replace(source, target)
-        if threading.current_thread().name == "first-link":
-            ss.append(Path(target), {"role": "user", "content": "NEW"})
-
     def link(path):
         try:
             _replace_whole(path)
+            if threading.current_thread().name == "first-link":
+                ss.append(path, {"role": "user", "content": "NEW"})
         except BaseException as exc:  # noqa: BLE001
             errors.append(repr(exc))
 
-    with patch_object_flock(flock), patch_object_replace(replace):
+    with patch_object_flock(flock):
         first = threading.Thread(target=link, name="first-link", args=(path,))
         second = threading.Thread(target=link, name="late-link", args=(path,))
         first.start()
@@ -123,39 +120,19 @@ def patch_object_flock(side_effect):
     return patch.object(ss.fcntl, "flock", side_effect=side_effect)
 
 
-def patch_object_replace(side_effect):
-
-    return patch.object(ss.os, "replace", side_effect=side_effect)
-
-
-def test_open_locked_closes_the_stream_when_stat_fails(tmp_path, monkeypatch):
+def test_open_locked_closes_the_stream_when_the_check_fails(tmp_path, monkeypatch):
     """A failed attempt owns nothing: stream closed AND flock released."""
-    import errno as _errno
-
     path = tmp_path / "s.jsonl"
     path.write_text("x\n")
 
-    real_stat = ss.os.stat
-    calls = {"n": 0}
+    def no_stat(_fd):
+        raise PermissionError(errno.EACCES, "no stat")
 
-    def flaky_stat(p, *a, **k):
-        calls["n"] += 1
-        raise PermissionError(_errno.EACCES, "no stat")
-
-    import gc
-
-    monkeypatch.setattr(ss.os, "stat", flaky_stat)
-    def call():
-        try:
-            ss._open_locked(path, "a+b")
-        except PermissionError as exc:
-            # returning the exception keeps its traceback (and the failed
-            # frame's stream local) alive across the check below
-            return exc
-        return None
-    _retained = [call()]
-    monkeypatch.setattr(ss.os, "stat", real_stat)
-    gc.collect()
+    with monkeypatch.context() as patched:
+        patched.setattr(ss.os, "fstat", no_stat)
+        with pytest.raises(PermissionError) as failed:
+            ss.append(path, {"role": "user"})
+    assert failed.value.errno == errno.EACCES
 
     # the failed attempt closed its stream: no descriptor left on the file
     file_ino = os.stat(path).st_ino
@@ -164,9 +141,8 @@ def test_open_locked_closes_the_stream_when_stat_fails(tmp_path, monkeypatch):
     assert left == [], left
 
     # and the lock is free: an immediate open+lock succeeds
-    with ss._open_locked(path, "a+b") as stream:
+    with ss.journal(path) as stream:
         assert os.fstat(stream.fileno()).st_size > 0
-    assert calls["n"] >= 1
 
 
 def test_open_locked_never_resurrects_a_gone_file(tmp_path, monkeypatch):
@@ -175,14 +151,17 @@ def test_open_locked_never_resurrects_a_gone_file(tmp_path, monkeypatch):
     path = tmp_path / "gone.jsonl"
     path.write_text("x\n")
 
-    def stealing_open(file, mode="r", *a, **k):
-        if str(file) == str(path) and "a" in mode:
-            path.unlink()  # the path vanishes after attempt 0 opened it
-        return builtins.open(file, mode, *a, **k)
+    real_open = os.open
 
-    monkeypatch.setattr(builtins, "open", stealing_open)
+    def stealing_open(file, *args, **kwargs):
+        fd = real_open(file, *args, **kwargs)
+        if str(file) == str(path):
+            path.unlink()  # the path vanishes after attempt 0 opened it
+        return fd
+
+    monkeypatch.setattr(ss.os, "open", stealing_open)
     with pytest.raises(FileNotFoundError):
-        ss._open_locked(path, "a+b")
+        ss.append(path, {"role": "user"})
     assert not path.exists()
 
 
@@ -242,9 +221,9 @@ def test_chain_reads_in_chunks_with_long_lines(tmp_path):
     path.write_text(json.dumps({"id": "a" * 8, "parent": None, "role": "user", "content": "x" * (2 << 20)}) + "\n"
                     + json.dumps({"id": "b" * 8, "parent": "a" * 8, "role": "user", "content": "tail"}) + "\n")
 
-    with ss._open_locked(path, "a+b") as stream:
-        chain, torn = ss._chain(str(path), stream.fileno())
-    assert not torn
+    with ss.journal(path) as stream:
+        chain, size = ss._chain(str(path), stream)
+    assert size == chain.offset
     assert chain.leaf == "b" * 8
     assert chain.offset == path.stat().st_size
     assert chain.taken == {"a" * 8, "b" * 8}
@@ -258,7 +237,7 @@ def test_chain_lf_split_only(tmp_path):
     # raw \x0c/\x0b bytes in the file: what a writer with ensure_ascii=False emits
     body = json.dumps(record, separators=(",", ":"))
     path.write_bytes(body[:-1].encode("utf-8") + b"\x0c\x0b\x0c}\n")
-    with ss._open_locked(path, "a+b") as stream:
-        chain, torn = ss._chain(str(path), stream.fileno())
-    assert not torn
+    with ss.journal(path) as stream:
+        chain, size = ss._chain(str(path), stream)
+    assert size == chain.offset
     assert chain.taken == {"c" * 8}

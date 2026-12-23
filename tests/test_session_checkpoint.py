@@ -10,7 +10,7 @@ from repl_driver import turn_stub
 from turn_driver import config, js, one_turn, reply
 
 from js import runtime, session_store
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.toolkit import ToolContext
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
@@ -57,7 +57,7 @@ def test_prompt_mode_turn_is_on_disk_before_the_run_ends(monkeypatch, tmp_path):
         messages.extend(EXCHANGE)
         checkpoint()
         # What a SIGKILL here would leave behind.
-        on_disk.append(load_messages(cfg.session_file))
+        on_disk.append(load_replay_messages(cfg.session_file))
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
@@ -77,7 +77,7 @@ def test_prompt_mode_sigterm_keeps_the_turn(monkeypatch, tmp_path):
     before = signal.getsignal(signal.SIGTERM)
     assert js(monkeypatch, "--session", "termed", "-p", "look") == 130
     session = session_store.folder_for(Path.cwd()) / "termed" / "session.jsonl"
-    assert load_messages(session)[:3] == [{"role": "user", "content": "look"}, *EXCHANGE]
+    assert load_replay_messages(session)[:3] == [{"role": "user", "content": "look"}, *EXCHANGE]
     assert signal.getsignal(signal.SIGTERM) is before
 
 
@@ -94,7 +94,7 @@ def test_conversation_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
     async def turn(cfg, system, messages, telemetry, checkpoint=None, **kwargs):
         messages.extend(EXCHANGE)
         checkpoint()
-        on_disk.append([m["role"] for m in load_messages(cfg.session_file)])
+        on_disk.append([m["role"] for m in load_replay_messages(cfg.session_file)])
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)

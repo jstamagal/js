@@ -90,8 +90,8 @@ def test_a_record_that_cannot_be_written_does_not_stop_the_compaction(monkeypatc
 
     append = memory._append
     monkeypatch.setattr(compaction_summary, "summarize", summarize)
-    monkeypatch.setattr(memory, "_append", lambda file, rec, **kw: (
-        full() if (rec.marker or "").startswith("event:") else append(file, rec, **kw)))
+    monkeypatch.setattr(memory, "_append", lambda file, records, **kw: (
+        full() if records[0].get("marker", "").startswith("event:") else append(file, records, **kw)))
     asyncio.run(compaction.compact_now(cfg, "system", messages, forced=True))
     assert "summary" in str(messages[0]["content"])
 

@@ -102,6 +102,9 @@ def test_mcp_host_token_matching_preserves_partial_results(tmp_path):
     from js.mcp.host import MCPHost
 
     class Client:
+        capabilities = {'tools': {}}
+        instructions = ''
+
         def __init__(self, factory, **kwargs):
             self.initialized = False
 

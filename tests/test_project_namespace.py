@@ -14,7 +14,7 @@ from turn_driver import reply
 
 from js import cli, context_window, memory as M, paths, persona, runtime, session_store
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.session_catalog import first_metadata, record_session_start
 
 
@@ -72,7 +72,7 @@ def test_a_named_session_is_one_session_across_the_project(monkeypatch, mono):
     assert cli.main(["--session", "notes", "-p", "two"]) == 0
 
     [session] = _sessions()
-    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
 
 
 def _named(folder: Path, name: str, cwd: Path) -> Path:
@@ -93,7 +93,7 @@ def test_a_session_filed_under_its_start_directory_stays_findable(monkeypatch, t
     monkeypatch.chdir(package)
     assert cli.main(["--session", "notes", "-p", "again"]) == 0
 
-    assert load_messages(old)[-2]["content"] == "again"
+    assert load_replay_messages(old)[-2]["content"] == "again"
 
 
 def test_prompts_see_the_project_name_and_root(monkeypatch, mono):

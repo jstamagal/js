@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A chat has one log, its `session.jsonl`.** js no longer writes `screen.log`, `debug.log`, `events.jsonl` or `compactions/` in a chat, or their counterparts under `var/log/` for a run that saves none; files already there are left alone. `session.jsonl` now also notes failed and retried calls and each compaction attempt, as `event:` marks that a resume skips, with credentials in URLs masked; `session.txt` is still its readable form. For the full request trace, run with `--debug-file FILE`; `-d` shows the concise trace and the answer on the terminal and writes no file. The settings `TRANSCRIPT_*`, `REQUEST_LOG`, `REQUEST_LOG_DIR`, `DEBUG_LOG` and `COMPACTION_LOG_DIR` are gone, and with them the `logs` tab of `settings.json`.
 
+- **A chat's turn count is the turns you took.** The `turns:` line of `session.txt`, the picker and `user_turns` of `js --list-sessions --json` no longer count a line typed into a running turn, the nudge after a reply hit its output cap, or a reminder js wrote on its own. An old chat's count is corrected when it is next written to.
+
 - **`undo`, the wiki tools, `tavily_search` and `exa_search` are gone**, with the `wiki` command, `UNDO_SNAPSHOT_BYTES_MAX`, `TAVILY_API_KEY` and `EXA_API_KEY`. js no longer copies a file before it changes or removes it, so what `remove` deletes is gone. An agent that still lists one of these tools runs without it and says so in one line.
 
 - **`read` shows a PDF when `TOOL_RESULT_MAX` is 0 (no cap).** It said the PDF had no text.

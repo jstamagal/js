@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import cleanup, home, jail, messages as msgs, paths as _paths, settings, snippets
+from . import cleanup, home, jail, messages as msgs, oslock, paths as _paths, settings, snippets
 from .config import run_settings
 
 AGENT = "util/cleanup"
@@ -43,18 +43,6 @@ def _ages(live: dict) -> cleanup.Ages:
 # --- the jail of the agent's run ------------------------------------------
 
 
-def _gitdir(dot_git: Path) -> Path | None:
-    """The administrative directory a `.git` file names, absolute."""
-    try:
-        first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
-    except OSError:
-        return None
-    if not first or not first[0].startswith("gitdir:"):
-        return None
-    named = Path(first[0].removeprefix("gitdir:").strip())
-    return jail.real_path(named if named.is_absolute() else dot_git.parent / named)
-
-
 def worktree_binds(directories: list[Path], workspace: Path) -> list[str]:
     """`JAIL_BIND` entries that let git work in the linked worktrees under
     ``directories`` whose repository is outside ``workspace``: the
@@ -68,7 +56,7 @@ def worktree_binds(directories: list[Path], workspace: Path) -> list[str]:
             dirs[:] = [name for name in dirs if name != ".git"]
             if ".git" not in files:
                 continue
-            gitdir = _gitdir(Path(current) / ".git")
+            gitdir = _paths.gitdir_of(Path(current) / ".git")
             if gitdir is None or not gitdir.is_dir() or gitdir.is_relative_to(root):
                 continue
             try:
@@ -111,7 +99,7 @@ def jail_extras(workspace: Path, area: Path, hide: object, bind: object, *, chec
 
 def task(run: cleanup.Cleanup, undescribed: list[Path]) -> str:
     """The agent's prompt: the pieces to describe and the checkouts to settle."""
-    pieces = "\n".join(f"- {path} ({run._stage(path)})" for path in undescribed) or "- none"
+    pieces = "\n".join(f"- {path} ({run.stage(path)})" for path in undescribed) or "- none"
     checkouts = "\n".join(f"- {path}" for path in run.report.checkouts) or "- none"
     return snippets.render("cleanup-task", WORKSPACE=run.workspace, ARCHIVE=run.area,
                            DESCRIPTIONS=run.area / cleanup.DESCRIPTIONS, LOG=run.log,
@@ -203,8 +191,8 @@ def main(argv: list[str]) -> int:
                 report = run.run()
                 if not args.dry_run and not args.no_model:
                     _describe(run, live, args)
-        except cleanup.Busy as exc:
-            msgs.warn(msgs.FAILED, error=exc)
+        except oslock.Busy:
+            msgs.warn(msgs.FAILED, error=msgs.CLEANUP_RUNNING.said(area=run.area))
             code = 1
             continue
         except OSError as exc:

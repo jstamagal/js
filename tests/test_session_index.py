@@ -6,7 +6,6 @@ Every test runs in the tmp HOME the conftest installs."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import index_entries
@@ -78,11 +77,9 @@ def test_picker_rebuilds_model_state_cached_before_switches_were_parsed(tmp_path
     switched = M.stamp_for("other-model", "other-provider", "low")
     record_model_switch(path, stamp=switched, previous=STAMP)
     transcript = session_text.parse(path)
-    old_summary = transcript.summary()
-    old_summary["last_stamp"] = STAMP
+    transcript.last_stamp = STAMP
     info = path.stat()
-    session_index.store(path, old_summary, transcript.search_lines(), transcript.message_rows(),
-                        size=info.st_size, mtime_ns=info.st_mtime_ns)
+    session_index.store(path, transcript, size=info.st_size, mtime_ns=info.st_mtime_ns)
     with sqlite3.connect(session_index.db_path()) as connection:
         connection.execute("PRAGMA user_version = 1")
     session_index.close()
@@ -106,6 +103,7 @@ def test_a_missing_index_is_rebuilt_from_the_sessions(tmp_path):
     _say(first, "hello niri", "hi")
     second = _session(tmp_path / "b")
     _say(second, "other", "reply")
+    _by_path()
     session_index.db_path().unlink()
     assert set(_by_path()) == {_key(first), _key(second)}
     assert set(_search("niri")) == {_key(first)}
@@ -114,6 +112,7 @@ def test_a_missing_index_is_rebuilt_from_the_sessions(tmp_path):
 def test_an_unreadable_index_is_rebuilt(tmp_path):
     path = _session(tmp_path / "a")
     _say(path, "hello", "hi")
+    _by_path()
     session_index.db_path().write_bytes(b"not a database at all" * 100)
     assert set(_by_path()) == {_key(path)}
 
@@ -122,7 +121,8 @@ def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp
     path = _session(tmp_path / "proj")
     _say(path, "question", "needle\udcff")
     source = path.read_bytes()
-    session_index.reset()
+    session_index.close()
+    session_index.db_path().unlink(missing_ok=True)
 
     assert set(_by_path()) == {_key(path)}
     assert set(_search("needle")) == {_key(path)}
@@ -190,7 +190,7 @@ def test_message_rows_preview_and_list_fields_are_stored(tmp_path):
     assert [(number, who, heading) for number, _ts, who, heading, _id in rows] == [
         (1, session_text.USER, "<js-reminder>"), (2, session_text.ASSISTANT, "first line"),
         (4, "tool:shell", "look at it")]
-    assert [row[4] for row in rows] == [row.id for row in session_text.rows(path)]
+    assert [row[4] for row in rows] == [row.id for row in session_text.parse(path).rows()]
     entry = _by_path()[_key(path)]
     assert entry["preview"] == ["what broke?", "📌 status: fixed"]
     assert entry["start"]["agent"] == "defaultagent" and entry["user_records"] == 1
@@ -199,6 +199,7 @@ def test_message_rows_preview_and_list_fields_are_stored(tmp_path):
 def test_an_index_of_the_layout_before_is_built_again_with_prefix_search(tmp_path):
     path = _session(tmp_path / "a")
     _say(path, "niri", "ok")
+    _by_path()
     with sqlite3.connect(session_index.db_path()) as connection:
         connection.execute("PRAGMA user_version = 2")
     session_index.close()
@@ -218,34 +219,21 @@ def test_rolled_back_rows_leave_the_search_text(tmp_path):
     assert _search("zebra") == {}
 
 
-# --- recovery must always re-probe --------
+# --- a damaged index is built again --------
 
-import fcntl  # noqa: E402
 import sqlite3  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 
-def test_recover_keeps_a_healthy_file_even_when_its_identity_matches_the_failed_one(tmp_path):
-    # A freed inode number is reused, so (dev, ino) equality does not prove
-    # this is the file that failed. Under the lock the file is probed again.
-    path = tmp_path / "index.sqlite"
-    session_index._open(path).close()
-    with sqlite3.connect(path) as conn:
-        conn.execute("INSERT INTO sessions(path,size,mtime_ns,info) VALUES ('SURVIVOR',0,0,'{}')")
-    recovered = session_index._recover(path)
-    assert recovered.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
-    recovered.close()
-
-
-def test_recover_still_rebuilds_a_file_that_is_corrupt_under_the_lock(tmp_path):
+def test_a_file_that_is_no_database_is_rebuilt(tmp_path):
     path = tmp_path / "index.sqlite"
     path.write_bytes(b"not a database" * 64)
-    recovered = session_index._recover(path)
+    recovered = session_index._rebuild(path)
     assert recovered.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
     recovered.close()
 
 
-def test_recover_rebuilds_a_file_whose_table_pages_are_damaged(tmp_path):
+def test_rebuild_replaces_a_file_whose_table_pages_are_damaged(tmp_path):
     # `_open` counts rows through the small UNIQUE(path) index, so a damaged
     # page of the sessions table passes it while every catalog walk fails.
     path = tmp_path / "index.sqlite"
@@ -264,14 +252,14 @@ def test_recover_rebuilds_a_file_whose_table_pages_are_damaged(tmp_path):
     data[(page - 1) * page_size:page * page_size] = b"\xff" * page_size
     path.write_bytes(bytes(data))
     session_index._open(path).close()
-    recovered = session_index._recover(path)
+    recovered = session_index._rebuild(path)
     try:
         assert recovered.execute("SELECT path FROM sessions").fetchall() == []
     finally:
         recovered.close()
 
 
-def test_recover_rebuilds_a_file_whose_search_index_is_damaged(tmp_path):
+def test_rebuild_replaces_a_file_whose_search_index_is_damaged(tmp_path):
     # Damage inside the FTS5 shadow tables is reported by quick_check as a
     # row, not raised, and `_open`'s probe never reads those tables.
     path = tmp_path / "index.sqlite"
@@ -283,7 +271,7 @@ def test_recover_rebuilds_a_file_whose_search_index_is_damaged(tmp_path):
     connection.execute("UPDATE docs_data SET block = zeroblob(length(block)) WHERE id > 10")
     connection.commit()
     connection.close()
-    recovered = session_index._recover(path)
+    recovered = session_index._rebuild(path)
     try:
         assert recovered.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
     finally:
@@ -302,23 +290,12 @@ def test_a_catch_up_that_hits_a_damaged_search_index_rebuilds_it(tmp_path):
     connection.close()
     session_index.close()
     second = _session(tmp_path / "b")
-    _say(second, "gamma", "delta")
-    for number in range(40):
-        _say(second, f"line{number} words", f"reply{number} words")
+    live = []
+    for user, reply in [("gamma", "delta"), *((f"line{n} words", f"reply{n} words") for n in range(40))]:
+        live += [{"role": "user", "content": user}, {"role": "assistant", "content": reply}]
+        M.persist_messages(second, live, STAMP)
     assert set(_by_path()) == {_key(first), _key(second)}
     assert set(_search("gamma")) == {_key(second)}
-
-
-def test_a_failed_rebuild_lock_closes_its_descriptor_and_makes_no_file(tmp_path):
-    lock = session_index._RebuildLock(tmp_path / "index.sqlite")
-    before = set(os.listdir("/proc/self/fd"))
-    entries = set(tmp_path.iterdir())
-
-    with patch.object(fcntl, "flock", side_effect=PermissionError("no")):
-        with pytest.raises(PermissionError):
-            lock.__enter__()
-    assert set(os.listdir("/proc/self/fd")) <= before
-    assert set(tmp_path.iterdir()) == entries
 
 
 class _Corrupt(sqlite3.DatabaseError):
@@ -346,21 +323,7 @@ def test_corrupt_mid_walk_after_a_cached_connection_recovers_once(tmp_path):
     assert len(calls) == 2
 
 
-def test_a_busy_catch_up_is_retried_and_deletes_nothing(tmp_path):
-    calls = []
-
-    def busy_twice():
-        calls.append(1)
-        if len(calls) < 3:
-            raise _Busy("database is locked")
-
-    with patch.object(session_index, "_catch_up", side_effect=busy_twice), \
-            patch.object(session_index, "_remove", side_effect=AssertionError("deleted")):
-        session_index.catch_up()
-    assert len(calls) == 3
-
-
-def test_a_catch_up_busy_three_times_raises_and_deletes_nothing(tmp_path):
+def test_a_busy_catch_up_raises_and_deletes_nothing(tmp_path):
     with patch.object(session_index, "_catch_up", side_effect=_Busy("database is locked")), \
             patch.object(session_index, "_remove", side_effect=AssertionError("deleted")):
         with pytest.raises(sqlite3.OperationalError):
