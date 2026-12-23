@@ -635,7 +635,7 @@ def test_a_waiter_cancelled_as_its_job_ends_cancelled_is_cancelled(workers, ctx,
     async def waiter_and_kill() -> bool:
         waiter = asyncio.ensure_future(task_jobs.wait_async(job, None))
         await asyncio.sleep(0.05)
-        job.future.add_done_callback(lambda _done: waiter.cancel())
+        job.task.add_done_callback(lambda _done: waiter.cancel())
         job.kill()
         with contextlib.suppress(asyncio.CancelledError):
             await waiter

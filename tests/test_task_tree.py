@@ -9,14 +9,14 @@ from __future__ import annotations
 import asyncio
 import gc
 import re
-import threading
 import time
 import types
 import weakref
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
-from task_loop import result_of, until as _until
+from task_loop import finish, result_of, until as _until
 from task_results import without_digest
 
 from js import runtime, supervisor, usage
@@ -148,7 +148,7 @@ def _open(owner, *, parent=None, depth=0, background=False):
 
 def _complete(owner, **kwargs):
     job = _open(owner, **kwargs)
-    task_jobs.finish(job, "synthetic result")
+    finish(job, "synthetic result")
     return job
 
 
@@ -159,19 +159,19 @@ def test_retention_ranks_whole_trees_by_last_completion(main, late_descendant):
     tree = _open(main)
     descendant = _open(child, parent=tree.workers[0], depth=1)
     if late_descendant:
-        task_jobs.finish(tree, "parent finished early")
+        finish(tree, "parent finished early")
     old = _open(main)
     old_descendant = _complete(child, parent=old.workers[0], depth=1)
-    task_jobs.finish(old, "old tree")
+    finish(old, "old tree")
     other = _complete(child)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS - 1):
         _complete(main)
 
     assert task_jobs.find(tree.id, owner) is tree
     assert task_jobs.find(descendant.id, owner) is descendant
-    task_jobs.finish(descendant, "descendant finished")
+    finish(descendant, "descendant finished")
     if not late_descendant:
-        task_jobs.finish(tree, "parent finished last")
+        finish(tree, "parent finished last")
 
     assert task_jobs.find(tree.id, owner) is tree
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
@@ -193,7 +193,7 @@ def test_retention_protects_pending_delivery_even_when_the_last_job_is_old(main)
     tree = _open(main, background=True)
     child = ToolContext(cwd=main.cwd)
     descendant = _complete(child, parent=tree.workers[0], depth=1)
-    task_jobs.finish(tree, "unread root result")
+    finish(tree, "unread root result")
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
     assert task_jobs.find(descendant.id, main.task_owner) is descendant
@@ -210,7 +210,7 @@ def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
     unread = _complete(owner, background=True)
     tree = _open(owner, background=True)
     descendant = _open(owner, parent=tree.workers[0], depth=1)
-    task_jobs.finish(tree, "parent result")
+    finish(tree, "parent result")
     del owner
     gc.collect()
     assert owner_ref() is None
@@ -218,7 +218,7 @@ def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
     assert task_jobs.find(unread.id, owner_id) is None
     assert task_jobs.find(tree.id, owner_id) is tree
     assert task_jobs.find(descendant.id, owner_id) is descendant
-    task_jobs.finish(descendant, "last result")
+    finish(descendant, "last result")
     assert task_jobs.jobs(owner_id) == []
 
 
@@ -235,7 +235,7 @@ def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
     assert task_jobs.find(descendant.id, owner) is descendant
-    task_jobs.finish(descendant, "late result")
+    finish(descendant, "late result")
     assert task_jobs.find(root.id, owner) is None
     assert task_jobs.find(descendant.id, owner) is descendant
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
@@ -404,7 +404,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
 
         assert executed == ["keep"]
         assert kill.remaining() == []
-        assert stopped.state == "stopped" and stopped.future.done()
+        assert stopped.state == "stopped" and stopped.task.done()
         assert stopped.started is None
         assert sibling.state == "done"
         assert job.workers_done == 2
@@ -412,7 +412,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor", "delayed_hook"])
+@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor"])
 def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monkeypatch, cancel_at):
     async def scenario():
         sup = supervisor.Supervisor(asyncio.get_running_loop())
@@ -430,11 +430,6 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
         elif cancel_at == "before_workers":
             asyncio.get_running_loop().call_soon(task_jobs.kill_tree, job)
         else:
-            if cancel_at == "delayed_hook":
-                # Simulate the killing thread being delayed after it records
-                # the request, before it stops workers and queues cancellation.
-                monkeypatch.setattr(job, "stop_unstarted_workers", lambda: None)
-                job.cancel = lambda: None
             task_jobs.kill_tree(job)
         await task_jobs.wait_async(job, 2)
 
@@ -443,7 +438,7 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
         assert job.workers_done == 2
         for worker in job.workers:
             assert worker.state == "stopped"
-            assert worker.future.done()
+            assert worker.task.done()
             assert worker.started is None
 
     asyncio.run(scenario())
@@ -498,7 +493,7 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
         assert job.workers_done == 2
         for worker in job.workers:
             assert worker.state == "stopped"
-            assert worker.future.done()
+            assert worker.task.done()
             assert worker.started is None
 
     asyncio.run(scenario())
@@ -586,7 +581,7 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, repl_loop, monkey
                     wait.cancel()
                     with pytest.raises(asyncio.CancelledError):
                         await wait
-                    assert child.running() and not child.future.cancelled() and slot.lent == 0
+                    assert child.running() and not child.task.cancelled() and slot.lent == 0
                 elif outcome == "timeout":
                     await asyncio.wait_for(target_wait_ended.wait(), 2)
                     assert child.running() and not wait.done() and not slot.held
@@ -609,35 +604,26 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, repl_loop, monkey
 
 
 def test_usage_poll_during_finalization(main, monkeypatch, tmp_path):
+    # /agents list reads it on a command's thread while the loop ends the run.
     job = task_jobs.TaskJob("t1", "worker", 1, 0, tmp_path / "result")
     worker = task_jobs.Worker(job, 1, "one")
     worker._usage_live = task_jobs.Usage(calls=1, input_tokens=10)
-    poll = threading.current_thread()
-    observed = threading.Event()
-    finished = threading.Event()
+    worker.task = Future()
+    worker.task.set_result("done")
     original = task_jobs.Worker.__getattribute__
+    ended = []
 
     def access(self, name):
         value = original(self, name)
-        if self is worker and name == "_usage_live" and threading.current_thread() is poll and not observed.is_set():
-            observed.set()
-            assert finished.wait(2)
+        if self is worker and name == "_usage_live" and not ended:
+            ended.append(True)
+            worker._finish(worker.task)
         return value
 
-    def finish():
-        if observed.wait(2):
-            worker.stop()
-        finished.set()
-
     monkeypatch.setattr(task_jobs.Worker, "__getattribute__", access)
-    thread = threading.Thread(target=finish)
-    thread.start()
-    try:
-        assert worker.own_usage().input_tokens == 10
-        assert worker.future.done()
-        assert worker.usage().input_tokens == 10
-    finally:
-        thread.join(timeout=3)
+    assert worker.own_usage().input_tokens == 10
+    assert ended and worker._usage_live is None
+    assert worker.usage().input_tokens == 10
 
 
 def test_usage_breakdown_reads_each_live_worker_once(monkeypatch, tmp_path):

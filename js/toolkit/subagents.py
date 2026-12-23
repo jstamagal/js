@@ -725,27 +725,6 @@ def close_child_tools(child_context: ToolContext) -> None:
         child_context.kernel_session = None
 
 
-async def _fan_out(job: task_jobs.TaskJob, run: _Run) -> list[str]:
-    """Run ``job``'s subagent turns together on this loop; their results in
-    task order. Under a REPL each is a job of the supervisor's, so it can be
-    seen and cancelled.
-
-    The caller holds no dispatch thread while its children run. That keeps a
-    deeply nested fan-out from deadlocking the bounded js-dispatch executor,
-    whose threads the descendants need for their own tool calls."""
-    turns = [worker.run(run.start, idx, item) for worker, (idx, item) in zip(job.workers, run.items)]
-    sup = supervisor.get_current()
-    if sup is not None:
-        turns = [sup.spawn(turn, kind="subagent", label=f"{worker.handle} {job.agent_id}").task
-                 for worker, turn in zip(job.workers, turns)]
-    results = await asyncio.gather(*turns, return_exceptions=True)
-    for result in results:
-        if isinstance(result, snippets.SnippetError):
-            raise result
-    return [f"ERROR {type(result).__name__}: {result}" if isinstance(result, BaseException) else result
-            for result in results]
-
-
 def _subagent_worker_cap(context: ToolContext) -> int:
     """SUBAGENT_WORKERS_MAX as ``context`` has it: the most subagents running at
     once in the whole process."""
@@ -933,11 +912,17 @@ def _pollable(context: ToolContext) -> bool:
     return registry is None or registry.resolve("task") is not None
 
 
+def _start(run: _Run, context: ToolContext, *, background: bool = True) -> task_jobs.TaskJob:
+    def assemble(results: list[str]) -> str:
+        return _assemble_task_results(results, run.agent_id, None if background else job)
+
+    job = task_jobs.start(context, run.items, run.start, assemble, agent_id=run.agent_id, background=background,
+                          labels=run.labels)
+    return job
+
+
 def _start_background(run: _Run, context: ToolContext, *, resuming: str = "") -> str:
-    job = task_jobs.start(context, run.items, run.start,
-                          lambda results: _assemble_task_results(results, run.agent_id),
-                          agent_id=run.agent_id, labels=run.labels)
-    return task_jobs.started_text(job, pollable=_pollable(context),
+    return task_jobs.started_text(_start(run, context), pollable=_pollable(context),
                                   comes_back=_when_idle(context) if _results_come_back(context) else None,
                                   left=subagent_budget.left(context), resuming=resuming)
 
@@ -977,7 +962,7 @@ INTERRUPTED = "interrupted"
 def _drop(workers: list[task_jobs.Worker]) -> str:
     """Interrupted subagents the caller gives up on: never restarted."""
     for worker in workers:
-        worker.state = "stopped"
+        worker.fate = "stopped"
     task_jobs._prune()
     return "\n".join(f"killed {w.handle}: it was interrupted and will not be restarted" for w in workers)
 
@@ -999,7 +984,7 @@ def _restart(workers: list[task_jobs.Worker], model: str, reasoning: str, contex
         except task_jobs.Refused as refused:
             blocks.append(f"ERROR {worker.handle} was not restarted: {refused}")
             continue
-        worker.state = "restarted"
+        worker.fate = "restarted"
         # The first line is how a later resume of this chat follows the restart (`task_records`).
         blocks.append(f"restarted {worker.handle} as {started.split(maxsplit=2)[1]}\n{started}")
     task_jobs._prune()
@@ -1036,7 +1021,7 @@ async def _wait(target: task_jobs.TaskJob | task_jobs.Worker, timeout: Any, cont
     if limit != 0:
         # The deadline bounds the wait on the target. The caller then
         # takes its turn at the gate before resuming.
-        async with nullcontext() if target.future.done() else subagent_gate.lend_slot():
+        async with subagent_gate.lend_slot() if target.running() else nullcontext():
             waited = asyncio.ensure_future(task_jobs.wait_async(target, limit))
             told = not await _until_done_or_told(waited, context)
             if told:
@@ -1189,29 +1174,22 @@ async def task_async(
                                model_route=model_route)
         if in_background:
             return _start_background(run, context)
-        job = task_jobs.open_job(context, run.items, agent_id=run.agent_id, background=False, labels=run.labels)
+        job = _start(run, context, background=False)
     except task_jobs.Refused as refused:
         return str(refused)
-
-    def assemble(results: list[str]) -> str:
-        return _assemble_task_results(results, run.agent_id, job)
-
-    text = None
     try:
         async with subagent_gate.lend_slot():
-            fan = asyncio.ensure_future(_fan_out(job, run))
-            if not await _until_done_or_told(fan, context):
+            if not await _until_done_or_told(job.task, context):
                 # A question from below, or word from above, cuts the wait
                 # short: the job runs on in the background, its result coming
                 # back as a background task's does.
-                return _left_running(job, fan, assemble)
-            results = fan.result()
-        context.invalidate_search_cache()
-        text = assemble(results)
-        return text
-    finally:
-        if not job.background:
-            task_jobs.finish(job, text)
+                return _left_running(job)
+    except asyncio.CancelledError:
+        # The subagents a cancelled call waits on end before it does.
+        if left := job.cancel_workers():
+            await asyncio.wait(left)
+        raise
+    return job.result()
 
 
 _TOLD = ("A message came for you while you waited; it follows this result. "
@@ -1238,13 +1216,12 @@ async def _until_done_or_told(work: asyncio.Future, context: ToolContext) -> boo
     return work.done()
 
 
-def _left_running(job: task_jobs.TaskJob, fan: asyncio.Future, assemble) -> str:
+def _left_running(job: task_jobs.TaskJob) -> str:
     """Hand a job its caller stopped waiting on to the background: its result
     is noted to the caller when it finishes, as a background task's is."""
     job.background = True
     job.delivered = False
     job.cut_short = True
-    fan.add_done_callback(lambda done: task_jobs.settle(job, done, assemble))
     return "\n".join([
         f"task {job.id} is still running, now in the background: a message came for you while you "
         "waited, and it follows this result. Answer it; the task's result comes to you when it finishes, "

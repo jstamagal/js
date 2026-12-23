@@ -824,7 +824,7 @@ def _agents() -> Any:
                                  parent=parent)
         for index, (prompt, state) in enumerate(prompts, 1):
             worker = task_jobs.Worker(made, index, prompt)
-            worker.model, worker.state = "claude-haiku-4-5", "running" if state in ("tool", "paused") else state
+            worker.model, worker.fate = "claude-haiku-4-5", "running" if state in ("tool", "paused") else state
             worker.created = worker.started = now - 60 * index
             worker.session_file = Path(f"~/.js/var/sessions/js/me-01/{agent}-{index:02d}/session.jsonl")
             worker.messages = [{"role": "assistant", "content": f"{prompt}: three of them so far."}]
@@ -835,7 +835,8 @@ def _agents() -> Any:
             if state == "tool":
                 worker.context = SimpleNamespace(turn_status=TurnStatus(tool="fs_search", tool_started=now - 9))
             if state == "paused":
-                worker.paused = worker.held = True
+                worker.pause(True)
+                worker.held = True
             made.workers.append(worker)
         return made
 
