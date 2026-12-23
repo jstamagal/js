@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
-import ai
-import ai.types.usage
 from repl_driver import run_async, within
 from test_agent_messages import _agent
+from turn_driver import reply
 
 from js import runtime
 from js.config import from_env
-from js.model_client import ModelStreamResult
 
 
 def test_a_line_typed_during_startup_exchanges_is_sent_when_they_end(monkeypatch, tmp_path):
@@ -26,11 +24,7 @@ def test_a_line_typed_during_startup_exchanges_is_sent_when_they_end(monkeypatch
         if len(asked) == 1:
             started.set()
             await release.wait()
-        return ModelStreamResult(
-            text="reply", tool_calls=[], reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=0, output_tokens=1),
-            finish_reason="stop", assistant_message=ai.assistant_message("reply"),
-        )
+        return reply(text="reply")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
 
