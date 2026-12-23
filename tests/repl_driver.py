@@ -196,10 +196,10 @@ def handled_while_a_turn_runs(monkeypatch, cfg, lines, **state_kwargs) -> list[s
 
     handle_command = repl_commands.handle_command
 
-    def recording(line, state, cfg):
+    def recording(line, state, cfg, **kwargs):
         if started.is_set() and not release.is_set():
             handled.append(line)
-        return handle_command(line, state, cfg)
+        return handle_command(line, state, cfg, **kwargs)
 
     async def typing(enter):
         await enter("go")

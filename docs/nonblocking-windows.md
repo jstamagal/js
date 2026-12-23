@@ -97,7 +97,7 @@ Today it is a near-complete REPL. Turn it into an embeddable lib:
 0. **Event schema + OutputSink** — DONE. `js/output.py`: `OutputEvent`, `Sink`.
 1. **Async runtime + supervisor** — DONE. `stream_model_async` /
    `run_turn_async` primitives; `js/supervisor.py` job registry; the async
-   REPL (`Repl.run`/`_turn_consumer`/`_do_turn` in `js/repl.py`) on the
+   REPL (`Repl.run`/`Turns.consume`/`Turns.run_turn` in `js/repl.py`) on the
    `js/screen.py` Application; subagent fan-out on the shared loop as
    cancelable jobs.
    (Supersedes the old worker-thread plan.)

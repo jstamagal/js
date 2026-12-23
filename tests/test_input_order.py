@@ -176,7 +176,7 @@ def test_a_prompt_typed_during_a_turn_is_taken_at_once(monkeypatch, cfg, steer_m
         await within(started.wait(), "the turn to start")
         live._pipe.send_text("second\r")
         # Taken while the first turn still runs: nothing has released it.
-        await until(lambda: steered or live.session._queue.qsize(), "the line to be taken")
+        await until(lambda: steered or live.session.turns.queue.qsize(), "the line to be taken")
         assert ran == ["first"]
         release.set()
         await live.idle()

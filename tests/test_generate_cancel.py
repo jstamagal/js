@@ -107,7 +107,7 @@ def _presses_to_exit(*, stuck_turn: bool, presses: int = 6) -> int | None:
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
             app, _ = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=None, on_line=lambda line: None,
-                on_interrupt=lambda: repl._interrupt_turn_and_queue(sup, lambda: 0),
+                on_interrupt=repl.Turns(None, None, None, sup).interrupt,
                 on_eof=lambda: exits.append(count["presses"]), turn_active=sup.turn_active,
             )
             task = asyncio.create_task(app.run_async())
