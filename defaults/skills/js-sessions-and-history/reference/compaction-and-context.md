@@ -3,7 +3,7 @@
 Code: `js/compaction.py` (between-turn trigger, `compact_now`, tail choice,
 re-attach), `js/compaction_summary.py` (the summary request),
 `js/compaction_settings.py` (setting readers, summary model),
-`js/compaction_flight.py` (flight logs), `js/microcompact.py` (tool-result
+`js/compaction_attempt.py` (an attempt's notices and record), `js/microcompact.py` (tool-result
 clearing), `js/turn_budget.py` (in-turn budget), `js/context_budget.py`
 (token tracking), `js/context_window.py` (window sizes), `js/cache_keepalive.py`,
 `js/runtime.py` (prompt cache key). Prompts: `defaults/snippets/compaction-*.md`.
@@ -154,17 +154,28 @@ media. Eligible: string content ≥ 400 chars or carrying media, not already cle
 not a loaded skill. The newest `COMPACTION_KEEP_TOOL_RESULTS` (20, halving each
 round) are left. Runs only in-turn and in overflow recovery, never between turns.
 
-## Flight logs
+## The attempt's record
 
-One JSONL per attempt that runs, in `COMPACTION_LOG_DIR` if set, else
-`<chat>/compactions/`, else `var/log/<agent>/compactions/` for an unsaved run
-(automatic attempts that skip silently write none): `start` (model, trigger, masked settings, caller
-stack), `before`/`after` snapshots of system + messages, `decision`,
-`summary_input`, `summary_replay`, `summary_chunk`, `summary_response`,
-`cleared_results`, then `success`/`failure`/`cancelled`/`skipped`. Lifecycle events
-also go to `debug.log` as `FLIGHT {…}` lines. The mark's `trigger.attempt_id` and
-`trigger.flight_path` point at it. **To debug a bad compaction, read its flight log:
-it holds the exact before and after.**
+Each attempt that runs in a saved chat appends one mark when it ends
+(`compaction_attempt.CompactionAttempt.finish`; automatic attempts that skip
+silently write none): `event:{"kind":"compaction","stage","detail","elapsed_s","id","operation","model","trigger",…}`.
+
+- `stage`: `success`, `skipped`, `failure`, `cancelled`; `detail` is the result
+  line or the error.
+- `operation`: `summary` or `tool-result-clearing`.
+- A summary adds `forced`, `focus`, `messages` (how many there were),
+  `keep_from`, `tail_tokens`, `min_savings`, `original_estimate`,
+  `tail_estimate`, then, as far as it got, `guidance`, `replayed_messages`,
+  `replay_refused`, `split_depth`, `split_error`, `reply`, `finish_reason`,
+  `incomplete_reason`.
+
+**To debug a bad compaction**, read its mark, then the `compaction:` mark whose
+`trigger.attempt_id` is its `id`; the messages it summarized are still in the
+file:
+
+```bash
+jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | fromjson | select(.kind=="compaction")' session.jsonl
+```
 
 ## Cache accounting
 
@@ -205,7 +216,6 @@ it holds the exact before and after.**
 | `COMPACTION_FAILURES_MAX` / `COMPACTION_CONSECUTIVE_MAX` / `COMPACTION_OVERFLOW_ROUNDS_MAX` | 3 / 2 / 3 |
 | `COMPACTION_CACHE_TTL` | 300 |
 | `COMPACTION_HINT_COMMAND` / `COMPACTION_HINT_SHELL_PROGRAM` / `COMPACTION_HINT_TIMEOUT` | unset / "" / 30 |
-| `COMPACTION_LOG_DIR` | unset |
 | `CONTEXT_SIZE` / `CONTEXT_SIZE_PER_MODEL` / `CONTEXT_SIZE_UNKNOWN` | unset / {} / 1000000 |
 | `ATTACHMENT_INLINE_MAX` | 65536 (REPL, steered lines, ACP) |
 | `CACHE_KEEPALIVE` / `CACHE_KEEPALIVE_IDLE_MAX` / `CACHE_KEEPALIVE_COMPACTION` / `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN` | on / 3600 / on / 50000 |

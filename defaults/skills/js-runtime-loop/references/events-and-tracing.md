@@ -5,16 +5,16 @@ js has three separate streams. Keep them apart.
 | Stream | What | Consumers |
 |---|---|---|
 | **Turn events** | `events.CANONICAL_EVENT_NAMES`, raised by `turn_stream.TurnEvents.emit` | `on` hooks (`EventHooks`), the `event_sink` callback (`--json-stream`, swarm, bench) |
-| **Output events** | `output.event(name, ...)` to `output.sink_of(telemetry)`: answer chunks, reasoning, notices, the run line, tool exchanges, `call_stats` | the console / screen, transcript, `--json-stream` (reasoning, retry) |
-| **Telemetry (flight) records** | `Telemetry.event(kind, **fields)`, JSON with `ts` and `kind` | `<chat>/debug.log` as `FLIGHT {json}` lines; `<chat>/events.jsonl` when `DEBUG_LOG on`; `Telemetry.event_observer` |
+| **Output events** | `output.event(name, ...)` to `output.sink_of(telemetry)`: answer chunks, reasoning, notices, the run line, tool exchanges, `call_stats` | the console / screen, `--json-stream` (reasoning, retry) |
+| **Telemetry records** | `Telemetry.event(kind, **fields)` | `--debug-file` as `FLIGHT {json}` lines; the failures among them in `<chat>/session.jsonl` as `event:` marks; `Telemetry.event_observer` |
 
 ## Contents
 
 - [Turn events](#turn-events)
 - [on hooks](#on-hooks)
 - [event_sink and --json-stream](#event_sink-and---json-stream)
-- [Telemetry flight records](#telemetry-flight-records)
-- [Where the logs are](#where-the-logs-are)
+- [Telemetry records](#telemetry-records)
+- [Where to look](#where-to-look)
 - [Flags and settings](#flags-and-settings)
 - [How to trace a turn](#how-to-trace-a-turn)
 
@@ -70,7 +70,7 @@ first and only then raises.
   (`standalone_hooks.table`), only `stands_alone` commands are admitted, `/exec` among them.
 - `emit` runs the handlers in order, each under `events.current_call()`
   (`HandlerCall`). A handler exception becomes `EventHandlerResult.error`
-  (flight `event_handler_error`) and never aborts the turn. A nested emit
+  (telemetry `event_handler_error`) and never aborts the turn. A nested emit
   during dispatch is skipped (`dispatch_skipped=True`), so a hook cannot loop.
 - Only `tool_call` (`REFUSABLE_EVENTS`) carries a refusal or a rewrite back
   (see tool-dispatch.md §3).
@@ -99,12 +99,23 @@ writes one JSON object per line, `{..., "type": kind}`:
 `stop_reason`: `incomplete` from a cap → `max_tokens`; content filter / refusal → `refusal`. A run that ends on
 `%%LOOP%%` and its repeats report as one run.
 
-## Telemetry flight records
+## Telemetry records
 
-`Telemetry.event(kind, **fields)` calls `event_observer` if one is set. When a
-`trace_sink` or `debug_log` exists, it builds `{"ts", "kind", ...}` and, under
-`output.LOCK`, writes `FLIGHT <json>` to `trace_sink` and the bare JSON line to
-`debug_log`. Write errors are swallowed, because telemetry never breaks the loop.
+`Telemetry.event(kind, **fields)` calls `event_observer` if one is set. With a
+`trace_sink` (`--debug-file`) it writes `FLIGHT {"ts", "kind", ...}` there under
+`output.LOCK`. With a `session_file` it also passes a kind in
+`runtime._RECORDED_EVENTS` to `memory.append_event`, which appends the mark
+`event:{"kind", ...}` to the chat. A write that fails ends the trace or is let
+go: telemetry never breaks the loop.
+
+Recorded in the chat: `context_clear_failed`, `context_compaction_failed`,
+`context_overflow_silent`, `event_handler_error`, `event_sink_error`,
+`fatal_error`, `images_refused`, `max_output_escalation_rejected`,
+`prompt_cache_break`, `provider_retry`, `provider_retry_stopped`,
+`retriable_error`, `retry_after_too_long`, `signed_reasoning_dropped`,
+`thinking_turn_restarted`, `tool_exception`. What a turn did otherwise is in its
+messages. A compaction attempt writes its own `compaction` mark
+(`js/compaction_attempt.py`).
 
 Kinds the loop files write:
 
@@ -115,7 +126,7 @@ Kinds the loop files write:
 - loop: `tool_error_steered`, `tool_call_repeated` (tool, call_id, repeats), `steered`
 - events: `event_handler_error`, `event_sink_error`
 
-Real records from an offline run:
+`FLIGHT` lines of an offline run, without the `FLIGHT ` prefix:
 
 ```json
 {"ts": 1795971089.158, "kind": "context_budget", "phase": "preflight", "context_tokens": 31672, "context_window": 1000000, "effective_input_limit": 995904, ...}
@@ -125,22 +136,18 @@ Real records from an offline run:
 {"ts": 1795971089.175, "kind": "tool_ok", "tool": "read", "call_id": "c1", "latency_ms": 0}
 ```
 
-## Where the logs are
+## Where to look
 
 A chat is `~/.js/var/sessions/<project>/<chat>/` (see `js/paths.py`).
 
 | File | Written when | Holds |
 |---|---|---|
-| `debug.log` | `REQUEST_LOG on` (default) | request dumps (`emit_request_trace`): `━━ REQUEST (model_client) ━━` header JSON (model_id, provider_id, base_url, message_count, tool_count, tool_names, params), then on the first request of a turn `── SYSTEM PROMPT (unclipped) ──` and `── TOOL SCHEMAS (N) ──`, then `── MESSAGES (+N) ──` with only the messages new since the last dump; every flight record as `FLIGHT {json}`; under `-p`, the captured stdout (answer, trace lines) |
-| `events.jsonl` | `DEBUG_LOG on` (default off; read at config load, `config.events_log`, and re-read live by the REPL) | the flight records as bare JSON lines |
-| `session.jsonl` | always for a saved chat | the history, checkpointed after each batch |
-| `screen.log`, `session.txt` | REPL / transcript | what was shown |
-| `agents/<name>-NN/` | each subagent | the child's session files. A subagent turn gets `Telemetry(debug_log=cfg.debug_log)` and **no trace sink**, so it writes no request dumps or `FLIGHT` lines. Its records exist only in its `events.jsonl`, and only with `DEBUG_LOG on` |
+| `session.jsonl` | always for a saved chat | the history, checkpointed after each batch; `event:` marks for failures and compaction attempts |
+| `session.txt` | after each write of the record | its readable form: messages and tool calls, no tool output, no marks |
+| `agents/<name>-NN/` | each subagent | the child's own `session.jsonl` and `session.txt`, its failures included. Its telemetry has no trace sink, so `--debug-file` holds the main agent's calls only |
+| the `--debug-file` | only with the flag | request dumps (`emit_request_trace`): `━━ REQUEST (model_client) ━━` header JSON (model_id, provider_id, base_url, message_count, tool_count, tool_names, params), then on the first request of a turn `── SYSTEM PROMPT (unclipped) ──` and `── TOOL SCHEMAS (N) ──`, then `── MESSAGES (+N) ──` with only the messages new since the last dump; every telemetry record as `FLIGHT {json}`; under `-p`, the concise trace and the answer |
 
-A run that saves no chat (session `os.devnull`) logs to
-`~/.js/var/log/<agent>/<agent>-<pid>.log` (`transcript.chat_log_path`), and
-events go to `~/.js/var/log/<agent>/events.jsonl`. `REQUEST_LOG_DIR DIR` puts
-`<chat>.log` files in DIR instead.
+A run that saves no chat keeps no record; `--debug-file` works there too.
 
 The request dump shows what js hands the SDK. The provider's own reshaping
 to its wire format happens later and is not in it. The cursor that dumps
@@ -153,10 +160,8 @@ everything.
 | Flag / setting | Effect |
 |---|---|
 | `TRACE` (default on) | run line + tool exchanges on the console; `trace_override=` per turn |
-| `-d`, `--debug` | `-p` shows each user line, the trace and the streamed answer on the terminal, teed into the trace sink (`debug_trace.StdoutTee`); the answer is not printed again at the end |
-| `--debug-file PATH` | an extra trace file next to the autolog; can't be combined with `-d` |
-| `REQUEST_LOG` (on) / `REQUEST_LOG_DIR` | the `debug.log` autolog and where it goes; the REPL re-syncs it live (`transcript.sync_log_sink`) |
-| `DEBUG_LOG` (off) | `events.jsonl` |
+| `-d`, `--debug` | `-p` shows each user line, the concise trace and the streamed answer on stdout; the answer is not printed again at the end. Writes no file |
+| `--debug-file PATH` | the request trace, appended to PATH (`debug_trace.open_trace`), in `-p` and the REPL; can't be combined with `-d` |
 | `REASONING_DISPLAY` 0-3 (1) | how much reasoning the console shows |
 | `--json`, `--json-stream` | one final object / JSON Lines on stdout |
 | `--stats-json`, `--stats-csv` | per-call stats from `call_stats` |
@@ -169,19 +174,23 @@ goes to stderr (`prompt_run._turns_captured`).
 1. Find the chat directory. The newest chat is
    `ls -td ~/.js/var/sessions/*/*/ | head -1`. The `JS_HOME` an agent's shell
    receives is the home in use; the run's `--home` or `JS_HOME` can move it.
-2. List what happened:
+2. Read `session.txt`, then list the failures the chat recorded:
    ```bash
-   rg '^FLIGHT ' debug.log | cut -c8- | jq -c '{kind, tool, call_id, reason, finish_reason, phase}'
+   jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | fromjson' session.jsonl
    ```
-3. See exactly what a model call received: open debug.log at the matching
-   `━━ REQUEST` block. The schemas and system prompt are in the first block of
-   that turn.
+3. For more, run the turn again with `--debug-file trace.log`. List what
+   happened:
+   ```bash
+   rg '^FLIGHT ' trace.log | cut -c8- | jq -c '{kind, tool, call_id, reason, finish_reason, phase}'
+   ```
+   What a model call received is in the matching `━━ REQUEST` block; the
+   schemas and system prompt are in the first block of that turn.
 4. Why tools did not run together: compare `tool_scheduled` timestamps with
    each `tool_ok` and its `latency_ms`. Serial calls finish one after another.
 5. Why a turn stopped: look for the `turn_end` reason (`--json-stream`, or
-   `event_sink`). In flight records, look for the last `turn_complete`
+   `event_sink`). In `FLIGHT` lines, look for the last `turn_complete`
    `finish_reason`/`incomplete_reason`, `tool_error_steered`, or a
    `retriable_error` run ending in `retry_after_too_long`.
 6. Reproduce offline: copy `scripts/offline_turn.py`, script the replies the
-   provider gave, and add `runtime.Telemetry(debug_log=Path("events.jsonl"))`
-   to capture flight records.
+   provider gave, and pass a `runtime.Telemetry` whose `event_observer` is a
+   `(kind, fields)` function to capture the telemetry records.

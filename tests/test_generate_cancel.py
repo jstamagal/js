@@ -66,7 +66,7 @@ def test_cancelling_the_turn_aborts_the_generate_request_and_keeps_the_job_id(vi
     async def drive():
         task = asyncio.create_task(turn_dispatch.dispatch_batch(
             [tool_calls.PendingToolCall("1", "generate", [json.dumps(args)])],
-            runtime.Telemetry(debug_log=None), 0, False, tool_errors.ToolErrorTracker(),
+            runtime.Telemetry(), 0, False, tool_errors.ToolErrorTracker(),
             registry, context, asyncio.get_running_loop(), progress,
         ))
         assert await asyncio.to_thread(polled.wait, 10), "the call never polled its job"
@@ -167,7 +167,7 @@ def test_quitting_stops_a_cancelled_turn_waiting_on_a_call_nothing_interrupts(tm
     async def drive():
         task = asyncio.create_task(turn_dispatch.dispatch_batch(
             [tool_calls.PendingToolCall("1", "stuck", ["{}"])],
-            runtime.Telemetry(debug_log=None), 0, False, tool_errors.ToolErrorTracker(),
+            runtime.Telemetry(), 0, False, tool_errors.ToolErrorTracker(),
             registry, ToolContext(cwd=tmp_path), asyncio.get_running_loop(),
         ))
         assert await asyncio.to_thread(started.wait, 10)

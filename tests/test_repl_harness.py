@@ -9,6 +9,7 @@ from pathlib import Path
 import ai
 import pytest
 from repl_driver import record_turns, repl_state, run_async, turn_stub, within
+from turn_driver import recorded_events
 
 from js import (
     cache_keepalive,
@@ -31,10 +32,6 @@ from js.repl_state import ReplState
 from js.toolkit import ToolContext
 
 
-def _debug_records(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-
 def make_cfg(tmp_path: Path) -> Config:
     return Config(
         agent_id="repl-agent",
@@ -48,7 +45,6 @@ def make_cfg(tmp_path: Path) -> Config:
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        debug_log=None,
         trace=False,
         history_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / ".history",
         sessions_dir=tmp_path / ".js" / "var" / "sessions" / "repl-agent",
@@ -192,7 +188,7 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
     async def cancel_then_idle():
         loop = asyncio.get_running_loop()
         turns = repl.Turns(cfg, state, runtime.Telemetry(None), supervisor.Supervisor(loop))
-        turn = loop.create_task(turns.run_turn(user, cfg, [], lambda: append_message(cfg.session_file, user)))
+        turn = loop.create_task(turns.run_turn(user, cfg, []))
         await within(started.wait(), "the provider request to start")
         cached = context.cached_request
         assert cached is not None
@@ -214,9 +210,9 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
-def test_repl_input_hook_error_records_debug_telemetry(monkeypatch, tmp_path):
-    debug_log = tmp_path / "debug.log"
-    cfg = replace(make_cfg(tmp_path), debug_log=debug_log)
+def test_repl_input_hook_error_is_recorded_in_the_session(monkeypatch, tmp_path):
+    cfg = make_cfg(tmp_path)
+    append_message(cfg.session_file, {"role": "user", "content": "earlier"})
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
 
@@ -227,7 +223,7 @@ def test_repl_input_hook_error_records_debug_telemetry(monkeypatch, tmp_path):
 
     run_async(monkeypatch, cfg, ["/on input echo nope", "hello", "exit"], wait=True)
 
-    records = _debug_records(debug_log)
+    records = recorded_events(cfg.session_file)
     assert {
         "kind": "event_handler_error",
         "event": "input",
@@ -236,31 +232,8 @@ def test_repl_input_hook_error_records_debug_telemetry(monkeypatch, tmp_path):
     }.items() <= records[0].items()
 
 
-def test_repl_set_runtime_debug_enables_later_event_telemetry(monkeypatch, tmp_path):
+def test_repl_cancel_hook_error_is_recorded_in_the_session(monkeypatch, tmp_path):
     cfg = make_cfg(tmp_path)
-    debug_log = cfg.session_file.parent / paths.EVENTS_LOG
-    cfg.prompts_dir.mkdir(parents=True)
-    (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-
-    def run_turn_stub(*args, **kwargs):
-        return None
-
-    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
-
-    run_async(monkeypatch, cfg, ["/set DEBUG_LOG on", "/on input echo nope", "hello", "exit"], wait=True)
-
-    records = _debug_records(debug_log)
-    assert {
-        "kind": "event_handler_error",
-        "event": "input",
-        "handler": "echo nope",
-        "error": "unsupported event handler command: echo",
-    }.items() <= records[0].items()
-
-
-def test_repl_cancel_hook_error_records_debug_telemetry(monkeypatch, tmp_path):
-    debug_log = tmp_path / "debug.log"
-    cfg = replace(make_cfg(tmp_path), debug_log=debug_log)
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
 
@@ -271,7 +244,7 @@ def test_repl_cancel_hook_error_records_debug_telemetry(monkeypatch, tmp_path):
 
     run_async(monkeypatch, cfg, ["/on cancel echo nope", "interrupt me", "exit"], wait=True)
 
-    records = _debug_records(debug_log)
+    records = recorded_events(cfg.session_file)
     assert {
         "kind": "event_handler_error",
         "event": "cancel",

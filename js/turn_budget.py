@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from ai.types.messages import ToolCallPart, ToolResultPart
@@ -46,7 +46,7 @@ def last_user_message_index(messages: list[dict]) -> int | None:
 
 class TurnConvo:
     """``ai`` is the SDK form of ``messages`` for one turn. A rewrite of the
-    history replaces ``ai`` with a new list, so a flight record holding the
+    history replaces ``ai`` with a new list, so a request trace holding the
     old list keeps what was sent before the rewrite."""
 
     def __init__(self, system: str, messages: list[dict], *, provider_id: str | None, model: str,
@@ -129,7 +129,6 @@ class _Check:
     force: bool
     status: Any
     trigger: dict
-    flight_data: dict
     chars_per_token: float
     reclaimed: int = 0
     changed: bool = False
@@ -226,9 +225,6 @@ class TurnBudget:
                      "context_window": window,
                      "effective_input_limit": status.effective_input_limit,
                      "forced_recovery": force},
-            flight_data={"budget": asdict(status), "tools": specs,
-                         "usage_anchor": self._tokens.anchor,
-                         "ai_messages": self._convo.ai},
             chars_per_token=self._tokens.calibrated_chars_per_token(
                 system=system, messages=messages, tools=ai_tools,
             ),
@@ -280,12 +276,10 @@ class TurnBudget:
             self._telemetry.event("context_compaction_skipped", phase=phase, reason="tail_fills_budget")
         return check.changed
 
-    async def recover_overflow(self, error: BaseException, *, overflow_round: int,
-                               tools: list[dict], specs: list[dict]) -> bool:
+    async def recover_overflow(self, error: BaseException, *, overflow_round: int, specs: list[dict]) -> bool:
         """Shed history after the provider said, or showed, that the request
-        overflowed: clear old tool results, else summarize. ``tools`` are the
-        registry's specs for the flight record, ``specs`` the specs the
-        request sends. True when the history changed and the request is worth
+        overflowed: clear old tool results, else summarize. ``specs`` are the
+        specs the request sends. True when the history changed and the request is worth
         sending again. A clearing the session file cannot take leaves the
         history as it was and returns False, so the turn fails with the
         provider's error."""
@@ -293,12 +287,7 @@ class TurnBudget:
             action, _cleared, _reclaimed = microcompact.recover_overflow(
                 self._convo.messages, overflow_round, cfg=self._cfg,
                 system=self._convo.system, error=error,
-                flight_data={"context_window": self.context_window(),
-                             "max_output_tokens": self._max_out,
-                             "usage_anchor": self._tokens.anchor,
-                             "tools": tools,
-                             "ai_messages": self._convo.ai},
-                log_dir=compaction.flight_log_dir(self._cfg), emit=compaction.printing(warn=self._warn),
+                emit=compaction.printing(warn=self._warn),
             )
         except OSError as exc:
             self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
@@ -328,8 +317,7 @@ class TurnBudget:
         try:
             cleared, chars = microcompact.clear_for_budget(
                 messages, cfg=self._cfg, system=self._convo.system, trigger=check.trigger,
-                flight_data=check.flight_data, over_budget=check.over_budget,
-                log_dir=compaction.flight_log_dir(self._cfg), emit=compaction.printing(warn=self._warn),
+                over_budget=check.over_budget, emit=compaction.printing(warn=self._warn),
             )
         except snippets.SnippetError:
             raise
@@ -360,9 +348,8 @@ class TurnBudget:
             with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
                 result = await compaction.compact_now(
                     cfg, self._convo.system, messages, focus=focus, forced=True,
-                    preserve_from=preserve_from, trigger=check.trigger, flight_data=check.flight_data,
+                    preserve_from=preserve_from, trigger=check.trigger,
                     tail_tokens=tail_tokens, context=context, emit=compaction.printing(self._emit, warn=self._warn),
-                    log_dir=compaction.flight_log_dir(cfg),
                 )
         except snippets.SnippetError:
             raise

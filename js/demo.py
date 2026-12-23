@@ -53,7 +53,6 @@ from . import (
     status_bar,
     text_layout,
     tool_display,
-    transcript,
 )
 from .toolkit import policy, task_jobs
 from .toolkit.core import ToolResult, TurnStatus
@@ -96,7 +95,7 @@ class Stage:
     drawn: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def __post_init__(self) -> None:
-        self.telemetry = screen.drawing_into(SimpleNamespace(transcript_log=None), self.loop, self.scrollback,
+        self.telemetry = screen.drawing_into(SimpleNamespace(), self.loop, self.scrollback,
                                              self.app)
         self.sink = _Recorder(console.ConsoleSink(self.telemetry), self.drawn["events"])
 
@@ -1079,7 +1078,7 @@ class DemoWindow:
 
             stage = Stage(self.scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
             loop.call_soon_threadsafe(start)
-            with screen.writing(self.scrollback), transcript.unlogged_stdio():
+            with screen.writing(self.scrollback):
                 draw(stage, self.groups, interactive=True)
             loop.call_soon_threadsafe(finish)
 

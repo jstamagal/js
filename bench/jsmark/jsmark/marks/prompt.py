@@ -359,7 +359,7 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
 
         settled = px.settle(agent)
         done = asyncio.run(px.M.initialize(settled.config, settled.prompt_spec, [],
-                                           SimpleNamespace(transcript_log=None), save=False, prompt=prompt,
+                                           SimpleNamespace(), save=False, prompt=prompt,
                                            run_turn=no_turn))
         return done.took_prompt
 

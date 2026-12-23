@@ -26,7 +26,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from prompt_toolkit.application import Application
-from prompt_toolkit.application.current import get_app_session
 from prompt_toolkit.key_binding import merge_key_bindings
 
 from . import (
@@ -57,7 +56,6 @@ from . import (
     model_client,
     motd,
     network_display,
-    output,
     owning_loop,
     pastes,
     paths as _paths,
@@ -94,13 +92,12 @@ from . import (
     swarm,
     terminal_background,
     tool_display,
-    transcript as transcript_mod,
     turn_dispatch,
     turn_settings,
     usage as usage_mod,
     usage_display,
 )
-from .config import Config, InvocationSources, config_files, events_log
+from .config import Config, InvocationSources, config_files
 from .repl_state import ReplState
 from .toolkit import subagents, task_jobs, task_records
 
@@ -161,26 +158,6 @@ def print_exit_summary(cfg: Config, state: ReplState) -> None:
             resume=resume_command(cfg, state)):
         return
     print_resume_hint(cfg, state)
-
-
-def _debug_log_from_live_settings(cfg: Config, live_settings: dict) -> Path | None:
-    enabled = settings.live_bool_setting(live_settings, ("DEBUG_LOG",), cfg.debug_log is not None)
-    if not enabled:
-        return None
-    return cfg.debug_log or events_log(cfg.session_file, cfg.agent_id)
-
-
-def _sync_telemetry_from_live_settings(cfg: Config, state: ReplState, telemetry: runtime.Telemetry) -> None:
-    debug_log = _debug_log_from_live_settings(cfg, state.settings)
-    if debug_log is not None:
-        try:
-            debug_log.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass
-    telemetry.debug_log = debug_log
-    transcript_mod.sync_log_sink(telemetry, "trace_sink", debug_trace.DebugTraceSink,
-                                 debug_trace.trace_paths(cfg, state.settings, state.debug_file))
-    transcript_mod.sync_transcript_sink(cfg, state.settings, telemetry)
 
 
 # The session `/session` chose, run once the REPL has closed: {"target"}.
@@ -543,7 +520,6 @@ class Turns:
         """A line typed for the model: it steers the running turn or queues
         behind it, per STEER_MODE, or starts one."""
         if self.sup.turn_active() and _steer_mode(self.state) == "now":
-            # The turn writes it to the transcript where the model receives it.
             self.steer_inbox.append(line)
             # The rest of the turn answers it: the owner asked for it.
             self.asked.turn = True
@@ -706,7 +682,6 @@ class Turns:
         typed = isinstance(message, str)
         text, attachments = attach.split_repl_attachments(message) if typed else (message["content"], [])
         repl_state.emit_repl_event(state, telemetry, "input", text=text, attachments=attachments)
-        _sync_telemetry_from_live_settings(cfg, state, telemetry)
         try:
             if typed:
                 text = _expand_skill_line(text, state)
@@ -731,15 +706,7 @@ class Turns:
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = _with_notes(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
-
-        def started() -> None:
-            conversation.append_turn(cfg, user_message)
-            # Logged as the turn starts, not as the line was typed: a line queued
-            # behind a running turn joins the transcript where the model sees it.
-            if (sink := transcript_mod.transcript_sink(telemetry)) is not None:
-                sink.emit(output.event("transcript_user", text=message if typed else text))
-
-        await self._run_job(self.run_turn(user_message, turn_cfg, notes, started), text[:40])
+        await self._run_job(self.run_turn(user_message, turn_cfg, notes), text[:40])
 
     def _build(self, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
         """The user message of ``text`` and its attachments, after ``before``."""
@@ -768,21 +735,17 @@ class Turns:
             msgs.say(msgs.FAILED, error=e)
             # A result that is due still goes to the model.
             return board.handover(_finished_task_notes(turn_cfg, state))
-        if (sink := transcript_mod.transcript_sink(telemetry)) is not None:
-            sink.emit(output.event("transcript_user", text=text))
         # Results are taken once the line is built: a turn cancelled while it
         # was being built has taken none.
         return _with_notes({**built, "steered": True}, _finished_task_notes(turn_cfg, state, built))
 
-    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str],
-                       started: Callable[[], None]) -> None:
+    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str]) -> None:
         """One main turn on ``user_message``, then auto-compaction. The turn is
         `Conversation.turn`, which saves what it added however it ends; what the
         REPL adds is what it says of a turn that did not finish, and that one
         that added nothing leaves the history as it was (`_discard_unstarted`).
 
-        ``notes`` are the queued reminders ``user_message`` carries;
-        ``started`` is called once it is in the history."""
+        ``notes`` are the queued reminders ``user_message`` carries."""
         cfg, state, telemetry = self.cfg, self.state, self.telemetry
         context = runtime.T.STOCK_CONTEXT
         prior_request = context.cached_request
@@ -791,7 +754,7 @@ class Turns:
         try:
             await chat.turn(
                 user_message,
-                started=started,
+                started=lambda: conversation.append_turn(cfg, user_message),
                 trace_override=bool(
                     settings.get_dotted(state.settings, ("TRACE",), cfg.trace)
                 ),
@@ -802,12 +765,10 @@ class Turns:
                 mcp_host=state.mcp_host,
                 steer=lambda: self._take_steer(turn_cfg),
             )
-            _sync_telemetry_from_live_settings(cfg, state, telemetry)
             chat_title.after_turn(turn_cfg, state.messages)
             await conversation.maybe_auto_compact_async(turn_cfg, state)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
-            _sync_telemetry_from_live_settings(cfg, state, telemetry)
             discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
             print()
             msgs.say(msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
@@ -958,9 +919,8 @@ class Repl:
     _failure: snippets.SnippetError | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        self.telemetry = runtime.Telemetry(debug_log=self.cfg.debug_log)
-        # Attach the debug autolog sink before the first turn.
-        _sync_telemetry_from_live_settings(self.cfg, self.state, self.telemetry)
+        self.telemetry = runtime.Telemetry(session_file=self.cfg.session_file,
+                                           trace_sink=debug_trace.open_trace(self.state.debug_file))
         self.completer = replcomplete.JsCompleter(
             commands=lambda: _command_completions(self.state),
             setting_keys=[spec.key for spec in settings.REGISTRY],
@@ -1048,7 +1008,7 @@ class Repl:
             app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
         telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
         telemetry.display_factory = lambda markdown: screen.reply_display(
-            loop, scrollback, app, markdown, getattr(sys.stdout, "write_unlogged", sys.stdout.write), sys.stdout.flush)
+            loop, scrollback, app, markdown, sys.stdout.write, sys.stdout.flush)
         telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
         background = [self._consume_turns(), status_bar.tick(app, lambda: _bar_turning(turns.sup, windows)),
                       agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel), self._settings_changes()]
@@ -1064,9 +1024,7 @@ class Repl:
             # runs inherits its window opener.
             with self._registered(agents):
                 async with _background(*background):
-                    # The original chat's screen.log follows its own scrollback.
-                    with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(
-                            telemetry, logged=lambda: screen.writing_to.get() is None):
+                    with screen.capture_stdio(loop, scrollback):
                         await self._run_screen(screen.ScreenLive(loop, scrollback, app).width())
         finally:
             board.close(self._seat)
@@ -1217,7 +1175,6 @@ class Repl:
         handled = await self.turns.sup.loop.run_in_executor(None, context.run, functools.partial(
             repl_commands.handle_command, line, self.state, self.cfg, window=shown))
         if handled:
-            _sync_telemetry_from_live_settings(self.cfg, self.state, self.telemetry)
             if not self.state.running:
                 await self._close()
         return handled
@@ -1545,16 +1502,11 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
                    benchmark_overrides=repl_benchmark.Overrides(args.model, args.reasoning, args.max_out),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
-    transcript_stack = contextlib.ExitStack()
-    # prompt_toolkit creates its output from sys.stdout on first use. The
-    # screen and the pickers draw on the terminal, so that first use is here,
-    # before stdout becomes the transcript tee.
-    get_app_session().output
-    transcript_mod.enter_transcript_stdio(transcript_stack, session.telemetry)
     try:
         owning_loop.run_owning_loop(session.run())
     finally:
-        transcript_stack.close()
+        if session.telemetry.trace_sink is not None:
+            session.telemetry.trace_sink.close()
     code = 0
     if (cap := run_cap.active()) is not None and cap.ran_out is not None:
         message, fields = cap.ran_out_line()

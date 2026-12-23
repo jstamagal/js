@@ -128,7 +128,7 @@ Why a socket and not the alternatives:
 | Window list, labels, `/window closed` | Hub objects, unchanged. |
 | Agents pane | `task_jobs` in the hub, `board.Recent` (board log file), `window_of`, all unchanged. |
 | Board panel | The board log file, unchanged. |
-| Main window | The main agent's turn still runs in the REPL. Subagent start and end lines are emitted by the hub from `started`/`ended`. For a nested worker, its parent worker gets a `notice` and draws it in its own stream, keeping order and its `screen.log`. |
+| Main window | The main agent's turn still runs in the REPL. Subagent start and end lines are emitted by the hub from `started`/`ended`. For a nested worker, its parent worker gets a `notice` and draws it in its own stream, keeping order. |
 | Line typed in a running worker's window | Stays in `SubagentWindow.inbox` in the hub and is handed over in the `boundary` reply. |
 | Line typed in a finished worker's window | Starts a `mode=turn` process on its session, on the window's route, with no tree node (today's semantics). |
 | `/compact` in a window | `mode=compact` process. |
@@ -224,7 +224,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
   - pause shows `paused` in poll and lends the slot (a queued sibling starts with `SUBAGENT_WORKERS_MAX=1`);
   - `usage.totals(main session)` equals the in-process run;
   - a worker that dies mid-turn returns `ERROR … worker process exited …; see <worker.log>`.
-  - **Parity test**: with `REQUEST_LOG` on, the worker's first request dump in `debug.log` (system, tools, messages) is byte-identical across modes, for a fresh chat and for a `session_id` resume.
+  - **Parity test**: the worker's first model request (system, tools, messages), captured at the model boundary, is byte-identical across modes, for a fresh chat and for a `session_id` resume.
 
 **S5. Windows over the wire.** Needs S4; parallel with S6.
 - Files: new `js/screen_ops.py` (worker adapters that serialize, a merging 50 ms flusher, the hub applier, the `screen-ops.jsonl` writer for committed ops); `js/subagent_windows.py` remote mode (`RemoteWindow` link, `finished` without an in-process chat, `set_model_config` via `set_route`, `start_compact` via a compact process, `send` via a turn process); `js/repl.py` sends `size` on resize and `shown` on window switch; the status bar reads `RemoteContext`.
