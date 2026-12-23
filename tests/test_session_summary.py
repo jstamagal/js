@@ -10,8 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_cli_prompt_mode import _fake_stream_result
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import (
     commit_cli,
@@ -242,7 +241,7 @@ def _prompt(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: _fake_stream_result("DONE_OK"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: reply(text="DONE_OK"))
     monkeypatch.setattr(session_summary.time, "time", __import__("time").time)
 
 

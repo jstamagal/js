@@ -3,31 +3,13 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-import ai
-import ai.types.messages
-import ai.types.usage
-from turn_driver import one_turn
+from turn_driver import one_turn, reply
 
 from js import runtime, settings
 from js.config import Config, InvocationSources, from_env
-from js.model_client import ModelStreamResult
 from js.repl_state import ReplState
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
-
-
-def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=1, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.types.messages.Message(
-            role="assistant",
-            parts=[ai.types.messages.TextPart(text=text)],
-        ),
-    )
 
 
 def _config(
@@ -107,7 +89,7 @@ def test_shell_env_allow_is_live_and_installed_on_the_tool_context(monkeypatch, 
     monkeypatch.setattr(
         runtime.model_client,
         "stream_model_async",
-        lambda **_kwargs: _fake_stream_result("ok"),
+        lambda **_kwargs: reply(text="ok"),
     )
     cfg = replace(_config(tmp_path), shell_env_allow=("PATH",))
     live_settings = settings.seed_defaults()
@@ -139,7 +121,7 @@ def test_shell_env_allow_is_live_and_installed_on_the_tool_context(monkeypatch, 
 
 
 def test_run_turn_copies_subagent_worker_limit_to_tool_context(monkeypatch, tmp_path):
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: _fake_stream_result("ok"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply(text="ok"))
     cfg = replace(_config(tmp_path), subagent_max_workers=3)
     context = ToolContext(cwd=tmp_path)
 

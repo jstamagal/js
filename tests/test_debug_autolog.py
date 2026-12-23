@@ -13,26 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import conversation, debug_trace, run_assembly, runtime
 from js.config import Config
-from js.model_client import ModelStreamResult
 
 REQUEST_MARKER = "━━ REQUEST (model_client) ━━"
-
-
-def _fake_stream_result(text: str = "ok"):
-    import ai.types.usage
-
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
 
 
 def _make_cfg(tmp_path: Path, log_dir: Path, *, trace: bool = False) -> Config:
@@ -135,7 +121,7 @@ def test_plain_prompt_run_keeps_trace_off_stdout(monkeypatch, tmp_path, capsys):
         seen.append(kwargs)
         # Stream a token so the redirected stdout (the autolog sink) captures it.
         kwargs["on_text"]("streamed-token ")
-        return _fake_stream_result("final answer")
+        return reply(text="final answer")
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
@@ -167,7 +153,7 @@ def test_debug_flag_prints_concise_form(monkeypatch, tmp_path, capsys):
     cfg = _make_cfg(tmp_path, log_dir)
 
     def stub(**kwargs):
-        return _fake_stream_result("hello")
+        return reply(text="hello")
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)

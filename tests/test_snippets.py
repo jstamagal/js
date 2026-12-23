@@ -150,8 +150,8 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
 def test_missing_runtime_snippet_exits_two(monkeypatch, tmp_path, capsys, mode):
     from dataclasses import replace
 
-    from test_cli_prompt_mode import _fake_stream_result, _prompt_cfg
-    from turn_driver import js
+    from test_cli_prompt_mode import _prompt_cfg
+    from turn_driver import js, reply
 
     from js import cli, runtime
     from js.toolkit import ToolContext
@@ -173,7 +173,7 @@ def test_missing_runtime_snippet_exits_two(monkeypatch, tmp_path, capsys, mode):
 
     def model(**kwargs):
         calls.append(kwargs)
-        return replace(_fake_stream_result("partial"), finish_reason="incomplete:max_output_tokens",
+        return replace(reply(text="partial"), finish_reason="incomplete:max_output_tokens",
                        incomplete_reason="max_output_tokens")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)

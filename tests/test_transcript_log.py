@@ -3,29 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import ai
 from prompt_toolkit.application import Application, create_app_session
 from repl_driver import stub_screen, turn_stub
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import cli, console, conversation, run_assembly, runtime, screen, transcript
 from js.config import Config
-from js.model_client import ModelStreamResult
 
 
 async def _no_compaction(*_args, **_kwargs):
     return None
-
-
-def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=None,
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
 
 
 def _cfg(tmp_path: Path, log_dir: Path, *, session_name: str = "sess.jsonl") -> Config:
@@ -63,7 +50,7 @@ def test_transcript_log_knob_defaults_on(monkeypatch, tmp_path):
     from js import settings
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: _fake_stream_result("OK"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply(text="OK"))
     monkeypatch.setattr(conversation, "maybe_auto_compact_async", AsyncMock())
 
     assert js(monkeypatch, "-p", "hello") == 0
@@ -78,7 +65,7 @@ def test_prompt_mode_transcript_logs_final_answer_with_ape(monkeypatch, tmp_path
     cfg = _cfg(tmp_path, log_dir)
 
     def completion_stub(**_kwargs):
-        return _fake_stream_result("FINAL_OK")
+        return reply(text="FINAL_OK")
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
@@ -100,7 +87,7 @@ def test_repl_transcript_logs_user_then_streamed_assistant(monkeypatch, tmp_path
 
     def completion_stub(**kwargs):
         kwargs["on_text"]("\x1b[32mREPL_OK\x1b[0m")
-        return _fake_stream_result("REPL_OK")
+        return reply(text="REPL_OK")
 
     monkeypatch.setattr(cli, "_warn_missing_binaries", lambda: None)
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
@@ -358,7 +345,7 @@ def test_repl_transcript_records_the_lines_the_screen_shows(monkeypatch, tmp_pat
     def completion_stub(**kwargs):
         stream_transport.say(2, "NETLINE_SEEN")
         kwargs["on_text"]("ANSWER_SEEN")
-        return _fake_stream_result("ANSWER_SEEN")
+        return reply(text="ANSWER_SEEN")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
     monkeypatch.setattr(conversation, "maybe_auto_compact_async", _no_compaction)

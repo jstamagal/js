@@ -2,29 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import ai
-import ai.types.usage
 import pytest
-from turn_driver import one_turn, run
+from turn_driver import one_turn, reply, run
 
 from js import persona, runtime
 from js.config import Config
-from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry, select
-
-
-def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
-
 
 
 def cfg(tmp_path: Path, prompts: Path) -> Config:
@@ -233,7 +217,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
 
     def stream_stub(**kwargs):
         calls.append(kwargs)
-        return _fake_stream_result("NO_TOOLS_OK")
+        return reply(text="NO_TOOLS_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     messages = [{"role": "user", "content": "hi"}]

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_agent_model_selection import _fake_stream_result, _make_cfg, _write_agent_dir
+from test_agent_model_selection import _make_cfg, _write_agent_dir
+from turn_driver import reply
 
 from js import (
     model_metadata,
@@ -227,7 +228,7 @@ def test_a_subagent_resolves_its_profile_from_its_own_model(monkeypatch, tmp_pat
 
     def stream_stub(**kwargs):
         seen.update(kwargs)
-        return _fake_stream_result("CHILD_OK")
+        return reply(text="CHILD_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     monkeypatch.setattr(model_metadata, "resolve_max_output", lambda _model, _provider_id: None)
