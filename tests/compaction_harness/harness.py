@@ -60,7 +60,6 @@ def cfg_for(name, **compact):
         max_bash_output_bytes=100000,
         max_tool_result_bytes=100000,
         fetch_timeout_s=1,
-        debug_log=None,
         trace=False,
         history_file=d / "history.jsonl",
         sessions_dir=d,
@@ -74,7 +73,6 @@ def cfg_for(name, **compact):
             "COMPACTION_REPLY_RESERVE_TOKENS": 100,
             "COMPACTION_KEEP_RECENT_TOKENS": 100,
             "COMPACTION_MIN_SAVINGS_TOKENS": 20,
-            "COMPACTION_LOG_DIR": str(d / "flights"),
             **compact,
         },
     )
@@ -410,7 +408,7 @@ async def run_loop(mode):
                 cfg,
                 "",
                 messages,
-                R.Telemetry(cfg.agent_dir / "events.jsonl"),
+                R.Telemetry(cfg.session_file),
                 tool_context=context,
                 tool_registry=registry,
                 suppress_output=True,
@@ -459,7 +457,7 @@ async def cancelled_summary():
     before = copy.deepcopy(messages)
     for m in messages:
         M.append_message(cfg.session_file, m)
-    original_bytes = cfg.session_file.read_bytes()
+    saved = M.load_replay_messages(cfg.session_file)
 
     async def provider(**kw):
         raise asyncio.CancelledError()
@@ -475,7 +473,7 @@ async def cancelled_summary():
         {
             "cancellation_propagated": cancelled,
             "memory_unchanged": messages == before,
-            "disk_unchanged": cfg.session_file.read_bytes() == original_bytes,
+            "disk_unchanged": M.load_replay_messages(cfg.session_file) == saved,
         },
     )
 
@@ -607,7 +605,7 @@ async def clearing_restart():
     for m in messages:
         M.append_message(cfg.session_file, m)
     action, cleared, _ = microcompact.recover_overflow(
-        messages, 1, cfg=cfg, system="", error=overflow(), flight_data={}
+        messages, 1, cfg=cfg, system="", error=overflow()
     )
     observed(
         "clearing_restart",

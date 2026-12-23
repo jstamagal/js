@@ -237,8 +237,6 @@ async def _until(check, timeout: float = 20.0) -> None:
 
 def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    log_dir = tmp_path / "transcripts"
-    monkeypatch.setenv("JS_TRANSCRIPT_LOG_DIR", str(log_dir))
     seen: dict = {}
 
     async def script(on_line):
@@ -274,15 +272,8 @@ def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tm
         await on_line("q")
         await _until(lambda: view() is None)
         seen["closed"] = number not in windows.windows.numbers()
-        print("operator transcript marker", flush=True)
 
     run_async(monkeypatch, from_env(), script)
 
     assert seen["current"] and seen["top"] and seen["closed"] and seen["runs no agent"] and seen["listed"]
     assert seen["before"] != seen["after"]
-
-    log, = log_dir.glob("*.log")
-    transcript = log.read_text(encoding="utf-8")
-    assert "operator transcript marker" in transcript
-    assert "a group name shows one group" not in transcript
-    assert "███ COLOR_ERROR" not in transcript

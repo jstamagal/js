@@ -70,6 +70,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `turn_interrupted` | ^C after the turn made progress (work kept) | none |
 | `turn_aborted` | ^C before progress (user message rolled back) | none |
 | `error: <text>` | REPL turn raised | none |
+| `event:{"kind":…}` | a call failed or had to be changed to go through (`runtime._RECORDED_EVENTS`: `retriable_error`, `fatal_error`, `tool_exception`…); a compaction attempt ended (`kind` `compaction`, see `compaction-and-context.md`) | none |
 
 Only `session_reset`, `rollback_to:` and `compaction:` change the history.
 
@@ -78,7 +79,7 @@ starts, counted in the healed live history; a non-int makes the mark inert),
 `forced` (bool), `rehydrated` (optional: the whole `<post-compaction-files>` user
 message dict), `trigger` (optional: `phase` ∈ `manual`, `between-turn`,
 `preflight`, `midturn`, `idle`…, `context_tokens`, `context_window`,
-`effective_input_limit`, `forced_recovery`, `attempt_id`, `flight_path`).
+`effective_input_limit`, `forced_recovery`, `attempt_id`: the `id` of the attempt's `event:` mark).
 
 **Index trap**: `rollback_to:N` and `keep_from` count positions in the *current
 live list*, which after a compaction starts with the summary message. They are

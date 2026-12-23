@@ -130,31 +130,27 @@ def test_a_forced_summary_also_needs_the_minimum_savings(tmp_path):
 
 
 @pytest.mark.parametrize("phase", ["between-turn", "preflight", "midturn"])
-def test_automatic_skip_has_no_flight_but_manual_and_recovery_report(tmp_path, phase):
+def test_automatic_skip_is_silent_but_manual_and_recovery_report(tmp_path, phase):
     cfg = cfg_for(tmp_path)
     messages = [{"role": "user", "content": "short"}]
     emitted = []
     result = asyncio.run(compaction.compact_now(cfg, "", messages, forced=True, trigger={"phase": phase},
-                                                log_dir=tmp_path / "auto",
                                                 emit=lambda *a, **kw: emitted.append((a, kw))))
     assert not compaction.compacted(result)
     assert emitted == []
-    assert not (tmp_path / "auto").exists()
     for reported in ({"phase": "manual"}, {"phase": "overflow_recovery"}, {"phase": phase, "forced_recovery": True}):
-        directory = tmp_path / f"{reported['phase']}-{len(reported)}"
+        emitted.clear()
         result = asyncio.run(compaction.compact_now(cfg, "", messages, forced=True, trigger=reported,
-                                                    log_dir=directory,
                                                     emit=lambda *a, **kw: emitted.append((a, kw))))
         assert not compaction.compacted(result)
-        assert directory.exists()
-    assert emitted
+        assert emitted
 
 
-def test_in_turn_short_history_publishes_no_flight(tmp_path):
+def test_in_turn_short_history_is_not_an_attempt(tmp_path):
     setup = _Setup(tmp_path, [{"role": "user", "content": "short"}], window=20000)
     setup.tokens.record_provider_usage(SimpleNamespace(input_tokens=16000, output_tokens=0), message_count=1)
     assert not setup.fit(phase="preflight")
-    assert not list((tmp_path / "flights").glob("*.jsonl"))
+    assert "compaction_notice" not in setup.kinds()
     assert setup.context.summary_failures == 0
 
 
@@ -175,12 +171,11 @@ def test_budget_clearing_publishes_only_when_something_can_clear(tmp_path, keep_
         messages[0][media.MEDIA_KEY] = [{"mime": "image/png", "size": 10}]
     emitted = []
     cleared, _ = microcompact.clear_for_budget(
-        messages, cfg=cfg, system="", trigger={"phase": "preflight"}, flight_data={},
-        over_budget=lambda _: True, log_dir=tmp_path / "flights",
+        messages, cfg=cfg, system="", trigger={"phase": "preflight"},
+        over_budget=lambda _: True,
         emit=lambda *a, **kw: emitted.append((a, kw)))
     assert bool(cleared) is expect_clear
     assert bool(emitted) is expect_clear
-    assert (tmp_path / "flights").exists() is expect_clear
 
 
 @pytest.mark.parametrize(("window", "share", "expected"), [
