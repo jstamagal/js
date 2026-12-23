@@ -1154,17 +1154,6 @@ def test_a_task_calls_reasoning_is_the_effort_the_childs_requests_send(monkeypat
     assert seen["sent"] == "low"
 
 
-def test_route_prefix_policy_and_login_lookup_are_injectable():
-    looked_up = []
-    def lookup(provider):
-        looked_up.append(provider)
-        return None
-    route = resolve_model_route("openai/model", env={"OPENAI_API_KEY": "key"},
-                                login_lookup=lookup, prefix_allowed=lambda *args: True)
-    assert route.provider_id == "openai" and route.model == "model" and route.api_key == "key"
-    assert looked_up and set(looked_up) == {"openai"}
-
-
 def test_apply_route_puts_every_route_field_and_vision_on_the_config(monkeypatch, tmp_path):
     from js.config import apply_route
     from js.routing import ModelRoute

@@ -174,8 +174,6 @@ def resolve_model_route(
     explicit_model: bool = False,
     prefix_overrides_provider: bool = False,
     use_saved_login: bool = True,
-    login_lookup=None,
-    prefix_allowed=None,
     parse_prefix: bool = True,
 ) -> ModelRoute:
     """Resolve ``requested_model`` into a full route.
@@ -208,14 +206,13 @@ def resolve_model_route(
     - ``explicit_model``: when False and no prefix routed, the provider's default
       model may fill in.
     """
-    lookup_login = _saved_login if login_lookup is None else login_lookup
     source = os.environ if env is None else env
     configured_provider_id = providers.normalize_provider_id(configured_provider_id)
 
     parsed_provider_id, parsed_model = (
         providers.parse_model_prefix(str(requested_model)) if parse_prefix else (None, requested_model)
     )
-    prefix_login = lookup_login(parsed_provider_id) if parsed_provider_id is not None else None
+    prefix_login = _saved_login(parsed_provider_id) if parsed_provider_id is not None else None
     prefix_provider = providers.get_provider(parsed_provider_id)
     bind_unscoped_key = explicit_model and bool(unscoped_api_key)
     routes_by_prefix = parsed_provider_id is not None and (
@@ -227,8 +224,6 @@ def resolve_model_route(
             and has_prefix_env_key(prefix_provider, source)
         )
     )
-    if prefix_allowed is not None:
-        routes_by_prefix = prefix_allowed(parsed_provider_id, configured_provider_id, prefix_login)
     if routes_by_prefix:
         model = parsed_model or str(requested_model)
         provider_id = parsed_provider_id
@@ -264,7 +259,7 @@ def resolve_model_route(
     saved = None
     if provider_id is not None:
         if use_saved_login:
-            saved = lookup_login(provider_id)
+            saved = _saved_login(provider_id)
         elif prefix_login is not None and provider_id == parsed_provider_id:
             # Pinned, switched or unpinned alike: the login is why this routed.
             saved = prefix_login

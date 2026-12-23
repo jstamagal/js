@@ -311,8 +311,9 @@ class ArgumentParser(argparse.ArgumentParser):
     """argparse with its headings and its refusal in entries. A bad command
     line prints the usage, then ARGUMENTS_REFUSED on stderr, and exits 2."""
 
-    def __init__(self, *args: Any, add_help: bool = True, on_error=None, **kwargs: Any) -> None:
-        self.on_error = on_error
+    def __init__(self, *args: Any, add_help: bool = True, **kwargs: Any) -> None:
+        # Called with (parser, message) in place of the usage and exit.
+        self.on_error: Callable[..., Any] | None = None
         kwargs.setdefault("formatter_class", _HelpFormatter)
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, add_help=False, **kwargs)

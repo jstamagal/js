@@ -423,12 +423,10 @@ def pick_model(
     model: str | None = None,
     input=None,
     output=None,
-    picker_factory=None,
 ) -> dict[str, Any] | None:
     """Run the interactive picker and return the selection, or None on cancel.
     See `run_modal` for how it shares the terminal with the REPL."""
-    factory = ModelPicker if picker_factory is None else picker_factory
-    state = factory(
+    state = ModelPicker(
         provider_id=provider_id,
         provider_base_url=provider_base_url,
         provider_api_key=provider_api_key,
