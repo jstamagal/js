@@ -463,7 +463,7 @@ def key_lines(keymap: keys_mod.Keymap) -> list[Line]:
                                                              last=msgs.describe_keys(one[-1][0])),
                                  msgs.WINDOW_KEY_DIGITS.words()))
             continue
-        key_rows.append((_keys_of(keymap, name), keys_mod.ACTION_BY_NAME[name].doc))
+        key_rows.append((_keys_of(keymap, name), keys_mod.ACTION_BY_NAME[name].doc()))
     op_rows = _op_rows()
     width = max(text_layout.cells(usage) for usage, _doc in key_rows + op_rows)
     lines: list[Line] = [(msgs.WINDOW_KEYS_HEADING, {})]

@@ -481,7 +481,7 @@ def test_window_keys_lists_every_window_key_as_bound_and_every_op():
             continue
         for sequence in keymap[name]:
             assert msgs.describe_keys(sequence) in text, name
-        assert keys.ACTION_BY_NAME[name].doc in words
+        assert keys.ACTION_BY_NAME[name].doc() in words
     # Ctrl-W then each digit is one row, from the first digit's key to the last's.
     assert msgs.describe_keys(keymap["window_1"][0]) in text
     assert msgs.describe_keys(keymap[f"window_{screen.Windows.KEYED}"][0]) in text
