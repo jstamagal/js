@@ -414,21 +414,10 @@ class LiveSurface(Protocol):
 
 class TtyLive:
     """Live region on a plain terminal: the tail of the open block, redrawn in
-    place with cursor-up and erase-below. Committed text is written once.
+    place with cursor-up and erase-below. Committed text is written once."""
 
-    Redraws and erases go through `write`; committed text goes through
-    `commit_write` (default `write`), so a stream that logs what it writes can
-    keep the final answer and skip the redraws."""
-
-    def __init__(
-        self,
-        write: Callable[[str], None],
-        flush: Callable[[], None] | None = None,
-        *,
-        commit_write: Callable[[str], None] | None = None,
-    ) -> None:
+    def __init__(self, write: Callable[[str], None], flush: Callable[[], None] | None = None) -> None:
         self._write = write
-        self._commit_write = commit_write or write
         self._flush = flush or (lambda: None)
         self._rows = 0
 
@@ -455,7 +444,7 @@ class TtyLive:
 
     def commit(self, rendered: str) -> None:
         self._erase()
-        self._commit_write(rendered)
+        self._write(rendered)
         self._rows = 0
         self._flush()
 
@@ -551,7 +540,7 @@ HIDDEN_TEXT_MAX = 16_000
 class Display:
     """One stream of answer text.
 
-    `chunk(field, text)` feeds it and `finish()` ends it. With a live surface it
+    `chunk(text)` feeds it and `finish()` ends it. With a live surface it
     renders Markdown: each finished top-level block is rendered and committed
     once; the last block stays live until the next block starts or `finish()`.
     Redraws are at most one per `refresh_s`; text that arrives between two is
@@ -580,7 +569,6 @@ class Display:
         self._flush = flush or (lambda: None)
         self.live = live
         self.refresh_s = refresh_s
-        self.field: str | None = None
         self._source = ""
         self._last_char = "\n"
         self._wrote = False
@@ -595,18 +583,13 @@ class Display:
 
     @classmethod
     def for_stream(cls, stream: Any, *, markdown: bool = True) -> Display:
-        redraw = stream.write
         flush = getattr(stream, "flush", None)
         try:
             tty = bool(stream.isatty())
         except Exception:  # noqa: BLE001 - a closed or foreign stream is not a terminal
             tty = False
-        live = TtyLive(redraw, flush, commit_write=stream.write) if (markdown and tty) else None
+        live = TtyLive(stream.write, flush) if (markdown and tty) else None
         return cls(stream.write, live=live, flush=flush, colour=tty and fset.colour_on())
-
-    @property
-    def pretty(self) -> bool:
-        return self.live is not None
 
     def speaker(self, mark: str, indent: int) -> None:
         """Hang the stream off `mark`: its first row starts with it and every
@@ -628,12 +611,9 @@ class Display:
             self._spoke = True
         return hung
 
-    def chunk(self, field: str, text: str) -> None:
+    def chunk(self, text: str) -> None:
         if not text:
             return
-        if field != self.field:
-            self.finish()
-            self.field = field
         cleaned = self._cleaner.feed(text)
         if self.live is None:
             if cleaned:
@@ -746,7 +726,6 @@ class Display:
             self._flush()
         self._wrote = False
         self._last_char = "\n"
-        self.field = None
 
     def end(self) -> None:
         """Finish the stream for good: `finish`, then tell ``on_end`` once."""
@@ -773,7 +752,7 @@ def print_answer(text: str, stream: Any, *, markdown: bool = True) -> None:
     """Write one finished answer: rendered Markdown on a terminal, else the
     cleaned text and a newline."""
     display = Display.for_stream(stream, markdown=markdown)
-    display.chunk("text", text)
+    display.chunk(text)
     display.finish()
 
 

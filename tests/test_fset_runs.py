@@ -114,7 +114,7 @@ def test_every_fallback_printer_writes_plain_text_to_a_stream_that_is_not_a_term
     msgs.warn(msgs.SAVE_FAILED, error="disk full")
     answer = display.Display.for_stream(out)
     answer.speaker(*display.agent_speaker())
-    answer.chunk("text", "an answer\n")
+    answer.chunk("an answer\n")
     answer.finish()
     display.echo_user("a question")
     display.print_answer("**bold** answer", out)

@@ -177,7 +177,7 @@ def _stream_to(live: _Live, *steps: tuple[bool, str], finish: bool = False) -> N
         sink = display.Display(lambda _text: None, live=live, refresh_s=0.005)
         for live.on_screen, text in steps:
             for word in text.split(" "):
-                sink.chunk("text", word + " ")
+                sink.chunk(word + " ")
                 await asyncio.sleep(0.006)
             await asyncio.sleep(0.02)
         if finish:

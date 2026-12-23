@@ -34,7 +34,7 @@ def test_replacing_telemetry_builds_sinks_for_the_replacement():
 
     def factory(chunks):
         return lambda markdown: SimpleNamespace(
-            speaker=lambda *args: None, chunk=lambda kind, text: chunks.append(text))
+            speaker=lambda *args: None, chunk=chunks.append)
 
     original = runtime.Telemetry(None, display_factory=factory(old))
     output.sink_of(original)

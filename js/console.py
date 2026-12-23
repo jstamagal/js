@@ -546,14 +546,14 @@ class ConsoleSink:
                 else display.Display.for_stream(sys.stdout, markdown=markdown)
             )
             shown.answer.speaker(*display.agent_speaker())
-        shown.answer.chunk("text", text)
+        shown.answer.chunk(text)
 
     def _on_answer_end(self, *, stream: output.Key, suppressed: bool) -> None:
         shown = self._streams.get(stream)
         if shown is None:
             return
         if not suppressed and shown.answer is not None:
-            getattr(shown.answer, "end", shown.answer.finish)()
+            shown.answer.end()
         shown.answer = None
 
     def _on_reasoning(self, *, stream: output.Key, text: str, level: int, suppressed: bool) -> None:
