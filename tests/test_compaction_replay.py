@@ -119,10 +119,16 @@ def test_reuse_off_sends_the_transcript(monkeypatch, tmp_path):
     assert len(summary["messages"]) == 1
 
 
+def _sent_elsewhere(context, **change):
+    """The last request, as if it had gone out with ``change``."""
+    cached = context.cached_request
+    context.cached_request = replace(cached, request=replace(cached.request, **change))
+
+
 def test_another_summary_model_sends_the_transcript(monkeypatch, tmp_path):
     provider = _Provider()
     cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
-    context.cached_request = replace(context.cached_request, model="some-other-model")
+    _sent_elsewhere(context, model="some-other-model")
     assert compaction.compacted(_compact(cfg, messages, context))
     (summary,) = provider.summaries
     assert len(summary["messages"]) == 1
@@ -212,7 +218,7 @@ def test_a_changed_endpoint_key_or_header_sends_the_transcript(monkeypatch, tmp_
         provider = _Provider()
         cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
         # The last request went to another endpoint, or under another key or header, than one sent now would.
-        context.cached_request = replace(context.cached_request, **change)
+        _sent_elsewhere(context, **change)
         assert compaction.compacted(_compact(cfg, messages, context))
         (summary,) = provider.summaries
         assert len(summary["messages"]) == 1
@@ -240,7 +246,7 @@ def test_extra_headers_are_replayed_until_they_change(monkeypatch, tmp_path):
         monkeypatch.setattr(model_client, "_stream_async", provider)
         messages = _history()
         _turn(cfg, messages, context)
-        assert context.cached_request.headers["X-Tenant"] == "mine"
+        assert context.cached_request.request.headers["X-Tenant"] == "mine"
         return cfg, context, messages
 
     provider = _Provider()

@@ -194,8 +194,9 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
         loop = asyncio.get_running_loop()
         turn = loop.create_task(repl._do_turn(cfg, state, runtime.Telemetry(None), prompt_spec, user, cfg, loop))
         await within(started.wait(), "the provider request to start")
-        request = context.cached_request
-        assert request is not None
+        cached = context.cached_request
+        assert cached is not None
+        request = cached.request
         turn.cancel()
         with pytest.raises(asyncio.CancelledError):
             await turn
@@ -205,7 +206,7 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
             context=context, live=lambda: state.settings, busy=lambda: False,
             route=lambda: (request.model, request.provider_id, request.base_url, request.api_key, request.headers or {}),
             compact=lambda: pytest.fail("compaction before the idle deadline"),
-            clock=lambda: request.sent_at + 270,
+            clock=lambda: cached.sent_at + 270,
         )
         await keepalive.step()
 

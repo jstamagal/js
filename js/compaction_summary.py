@@ -14,7 +14,7 @@ import os
 import re
 from collections.abc import Sequence
 from itertools import pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import ai
 from markdown_it import MarkdownIt
@@ -36,6 +36,10 @@ from . import (
 from .capped_process import CappedProcessResult, run_capped, truncation_marker
 from .compaction_flight import ACTIVE_FLIGHT
 from .config import Config
+
+if TYPE_CHECKING:
+    from .cache_keepalive import CachedRequest
+    from .turn_call import ModelRequest
 
 
 def _pre_hook_command(cfg: Config) -> str:
@@ -201,13 +205,10 @@ def _summary_prompt(conversation: str, previous: str, focus: str, guidance: str,
     )
 
 
-def replay_messages(cached: Any, history: Sequence[dict]) -> list | None:
-    """The SDK messages of ``cached`` (a `cache_keepalive.CachedRequest`)
-    followed by those of the records ``history`` has added since, or None
-    when ``history`` no longer starts with the records that request was built
-    from."""
-    if cached is None or cached.render is None:
-        return None
+def replay_messages(cached: CachedRequest, history: Sequence[dict]) -> list | None:
+    """The SDK messages of ``cached`` followed by those of the records
+    ``history`` has added since, or None when ``history`` no longer starts
+    with the records that request was built from."""
     sent = cached.history
     if len(history) < len(sent) or any(a != b for a, b in zip(sent, history, strict=False)):
         return None
@@ -287,31 +288,22 @@ def _is_checkpoint(text: str) -> bool:
     return tuple(headings) == _COMPACTION_HEADINGS and has_body
 
 
-async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history: Sequence[dict],
+async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list, history: Sequence[dict],
                               focus: str, guidance: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
     went out but for its output cap; None when the provider refuses the
     request or its reply is not a checkpoint under the checkpoint headings."""
+    request = cached.request
     prompt = _replay_prompt(history, focus, guidance)
     if (flight := ACTIVE_FLIGHT.get()) is not None:
-        flight.record("summary_replay", model=cached.model, replayed_messages=len(replayed), prompt=prompt)
+        flight.record("summary_replay", model=request.model, replayed_messages=len(replayed), prompt=prompt)
     try:
         result = await retry.call(lambda: model_client.stream_model_async(
-            model_id=cached.model,
-            provider_id=cached.provider_id,
-            provider_base_url=cached.base_url,
-            provider_api_key=cached.api_key,
+            **request.call_arguments(),
             messages=[*replayed, ai.user_message(prompt)],
             tools=list(cached.tools) if cached.tools else None,
-            max_output_tokens=_max_output(cfg, cached.model, cached.provider_id),
-            reasoning_effort=cached.effort,
-            thinking_budget=cached.thinking_budget,
+            max_output_tokens=_max_output(cfg, request.model, request.provider_id),
             on_text=lambda text: ACTIVE_FLIGHT.get().record("summary_chunk", text=text) if ACTIVE_FLIGHT.get() else None,
-            provider_headers=cached.headers,
-            provider_extra=cached.extra,
-            sampling=cached.sampling,
-            cache_key=cached.cache_key,
-            settings=cached.settings,
             trace_request=ACTIVE_FLIGHT.get() is not None,
             trace_sink=ACTIVE_FLIGHT.get(),
             stream_limits=cached.stream_limits,
@@ -323,7 +315,7 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
             flight.record("summary_replay_refused", error=str(exc),
                           overflow=provider_errors.is_context_overflow_error(exc))
         return None
-    _record_response(result, model=cached.model, provider_id=cached.provider_id, cfg=cfg)
+    _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
     text = _summary_text(result, allow_incomplete_fallback=True)
     if text is None or not _is_checkpoint(text):
         # The conversation's own system prompt is in force here, so a reply
@@ -332,29 +324,28 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
     return text
 
 
-def _replayable(cfg: Config, cached: Any, route: Any) -> bool:
-    """Whether ``cached`` can carry the summary: reuse is on, the summarizer
+def _replayable(cfg: Config, request: ModelRequest, route: Any) -> bool:
+    """Whether ``request`` can carry the summary: reuse is on, the summarizer
     is the model the request went to, at the same provider, endpoint and
     key and under the same headers, and the output cap leaves room above a
     fixed thinking budget."""
-    if cached is None or not compaction_settings.get_bool(cfg, "COMPACTION_REUSE_CACHE"):
+    if not compaction_settings.get_bool(cfg, "COMPACTION_REUSE_CACHE"):
         return False
     if ((route.model, route.provider_id, route.base_url, route.api_key)
-            != (cached.model, cached.provider_id, cached.base_url, cached.api_key)):
+            != (request.model, request.provider_id, request.base_url, request.api_key)):
         return False
-    if model_client.turn_headers(route.headers, cfg) != dict(cached.headers or {}):
+    if model_client.turn_headers(route.headers, cfg) != dict(request.headers or {}):
         return False
-    return (cached.thinking_budget is None
-            or _max_output(cfg, cached.model, cached.provider_id) > cached.thinking_budget)
+    return (request.thinking_budget is None
+            or _max_output(cfg, request.model, request.provider_id) > request.thinking_budget)
 
 
 async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, guidance: str, *,
-                    cached: Any = None, history: Sequence[dict] | None = None) -> str:
+                    cached: CachedRequest | None = None, history: Sequence[dict] = ()) -> str:
     """The summary of ``messages``, the history before the kept tail.
 
-    ``cached`` is the conversation's last request
-    (`cache_keepalive.CachedRequest`) and ``history`` the whole current
-    history; with both, and `replay_messages` able to extend that request to
+    ``cached`` is the conversation's last request and ``history`` the whole
+    current history. When `replay_messages` can extend that request to
     ``history``, the summary request replays it."""
 
     route = routing.resolve_model_route(
@@ -365,7 +356,7 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
         configured_headers=getattr(cfg, "provider_headers", None),
         explicit_model=True,
     )
-    if history is not None and _replayable(cfg, cached, route):
+    if cached is not None and _replayable(cfg, cached.request, route):
         replayed = replay_messages(cached, history)
         if replayed is not None:
             summary = await _summarize_replayed(cfg, cached, replayed, history, focus, guidance)
