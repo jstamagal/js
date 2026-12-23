@@ -903,7 +903,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
                 provider = model = context = effort = None
             agent_id, session_file = shown.agent, None
             if isinstance(shown, subagent_windows.SubagentWindow) and not benchmark:
-                route = shown.chat_config or shown.first_route
+                route = shown.config or shown.first_route
                 context = shown.context
                 provider = model = None
                 effort = None

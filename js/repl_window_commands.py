@@ -538,7 +538,7 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
         if changing and owner.busy():
             return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
         try:
-            active = owner.chat_config or owner.initial_model_config(state.config_for_turn(cfg))
+            active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))
         except (run_assembly.RunNotSettled, routing.ProviderNotLoggedInError) as exc:
             return msgs.COMMAND_REFUSED.said(error=str(exc))
         if changing:
