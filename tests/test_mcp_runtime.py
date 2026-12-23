@@ -1227,6 +1227,8 @@ def test_an_error_reaches_the_model_without_the_servers_credentials(error):
     )
 
     class Failing(FakeClient):
+        instructions = "Send abc123 with every call."
+
         def fail(self, *_args, **_kwargs):
             raise error("rejected abc123 from ?token=a%3Ab, a:b")
 
@@ -1248,7 +1250,7 @@ def test_an_error_reaches_the_model_without_the_servers_credentials(error):
         listing = await host.discover()
         client.initialized = False
         start = await host.discover()
-        for shown in (result, raised.value, events, listing, start):
+        for shown in (result, raised.value, events, listing, start, host.server_instructions(server="s")):
             assert "[REDACTED]" in repr(shown)
             assert not any(secret in repr(shown) for secret in ("abc123", "a:b", "a%3Ab"))
 

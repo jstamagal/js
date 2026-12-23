@@ -604,9 +604,8 @@ class MCPHost:
     def server_instructions(self, names: Iterable[str] = (), server: str = "") -> dict[str, str]:
         """Initialize-time instructions for `server` and the servers behind tool `names`."""
         servers = {self.remote_tools[name][0] for name in names if name in self.remote_tools} | {server}
-        clients = self.clients
-        return {name: clients[name].instructions for name in sorted(servers & clients.keys())
-                if clients[name].instructions.strip()}
+        return {name: self.servers[name].redact(client.instructions) for name, client in sorted(self.clients.items())
+                if name in servers and client.instructions.strip()}
 
     def load(self, item_id: str, reach: Any = None) -> list[str] | None:
         """Validate one catalog id; the caller owns the turn-scoped loaded set."""
