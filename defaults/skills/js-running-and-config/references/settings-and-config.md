@@ -211,7 +211,7 @@ js --preset deep -p "…"
 - `JS_<KEY>` for every setting, then the older name where one exists:
   `JS_REASONING` → EFFORT, `JS_CONTEXT_WINDOW` → CONTEXT_SIZE,
   `JS_MAX_OUTPUT_TOKENS` → OUTPUT_TOKENS_MAX; vendor keys also read
-  `TYPESAFE_API_KEY`, `EXA_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`,
+  `TYPESAFE_API_KEY`, `SERPER_API_KEY`,
   `CONTEXT7_API_KEY`. `JS_<KEY>` wins.
 - `JS_BASE_URL` written in the `-u` form (`openai+http://model@host/v1`)
   sets MODEL, PROVIDER, BASE_URL and API_KEY together.

@@ -173,12 +173,3 @@ Each has its own parser and `--help`. Modules are imported only when run.
 
 Not commands (common mistakes): `js acp` (it is `js --acp`), `js --init`
 (it is `js init`), `js --rotate`.
-
-## Wiki
-
-There is no wiki mode in `js`. `just install` links `tools/wiki` to
-`~/.local/bin/wiki`, a router that runs
-`js -C <vault> --agent wiki-<x> … --prompt <built prompt>` for
-`create|ingest|plan|flow|query|lint|agent`. The `wiki-*` agents are not in
-`defaults/agents`; they must exist in `<home>/etc/agents/`. Native tools:
-`wiki_convert`, `wiki_write`, `wiki_finish_ingest` (`js/toolkit/wiki/`).

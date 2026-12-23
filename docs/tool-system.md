@@ -28,7 +28,6 @@ guards, task parallelism, and provider-specific name handling at the boundary.
 - vision flag
 - read-before-write paths
 - file hashes
-- undo snapshots
 - search result cache
 
 `call_tool()` filters unknown args, coerces values based on schema type, injects
@@ -43,9 +42,8 @@ guards, task parallelism, and provider-specific name handling at the boundary.
 3. web search, docs search and browse (`web_search.py`)
 4. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
 5. skill and task (`skill.py`, `subagents.py`)
-6. wiki tools (`wiki/`)
-7. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
-8. swarm bus tools (`bus_tools.py`)
+6. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
+7. swarm bus tools (`bus_tools.py`)
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.
 
@@ -77,9 +75,7 @@ aliases:
 
 `js --pi` publishes `pi_read`, `pi_bash`, `pi_edit` and `pi_write` as
 `read`, `bash`, `edit` and `write`. It replaces the native read, shell, patch
-and write tools. Pi edits and writes take js undo snapshots, so an agent that
-selects undo can reverse them. The agent keeps its other selected tools,
-including lazy tools.
+and write tools. The agent keeps its other selected tools, including lazy tools.
 `js --pi-strict` publishes just the four Pi tools. Without either flag an agent
 can select the `pi_*` names and choose its own aliases.
 
@@ -172,7 +168,7 @@ Semantics).
 Resolution: the first entry that names a tool (its exact name or an intrinsic
 tag it carries) decides it. Only when nothing names the tool does the first
 matching glob decide. So `"*:ban"` is deny-by-default and a name allows past
-it, while two names resolve by position: in `[tavily_search:ban,
+it, while two names resolve by position: in `[serper_search:ban,
 tag:read_only]` the ban fires. A tool no entry matches is not on the surface.
 js has no built-in policy; the chain is what the files say. `/tools rules` in
 the REPL prints every tool with its state and the entry that decided it.
@@ -243,7 +239,7 @@ models:
     reasoning: low
   - match: deepseek
     mode: prepend
-    tools: [remove:ban, undo:ban]
+    tools: [remove:ban, patch:ban]
 ```
 
 `match` values name model families (`opus`, `sonnet`, `haiku`, `fable`,
@@ -302,7 +298,6 @@ write
 fs_search
 remove
 patch
-undo
 shell
 fetch
 plan
@@ -359,8 +354,7 @@ Dispatch rules:
   in its result; neither ends the turn
 
 A call is read-only when its tool sets `read_only` (`read`, `fs_search`,
-`skill`, `jev`, `docs_search`, `exa_search`, `serper_search`,
-`tavily_search`, and the swarm `who` and `tasks`), or
+`skill`, `jev`, `docs_search`, `serper_search`, and the swarm `who` and `tasks`), or
 when its tool's `read_only_when` accepts its arguments: `fetch` as a GET or HEAD without `save`, `browse` without
 `screenshot`. A call that cannot be resolved or parsed is not read-only.
 
@@ -454,16 +448,6 @@ view that drops trailing whitespace and reads smart quotes, Unicode dashes and
 no-break spaces as ASCII; a match found that way is replaced over the original
 text, keeping the file's bytes wherever the edit kept `old_string`.
 
-Edit operations snapshot prior state for `undo`:
-
-- existing file bytes
-- nonexistence before creating a file
-- directory trees before removing a directory
-
-Snapshots are kept in memory and, for a saved session, as copies in the
-chat's `undo/` (`js/toolkit/undo.py`), so js restarted on the session can
-still `undo`. Nothing there is pruned.
-
 ## Search
 
 `fs_search` is regex search over ripgrep (`js/toolkit/file_search.py`). It
@@ -526,14 +510,6 @@ and a `[still running after Ns: handle N, pid P. …]` line. Each poll or wait
 reports the output since the last report, cut the same way, with byte offsets
 that count from the start of the output.
 
-## Wiki Tools
-
-Wiki tools live in the default registry even when the active prompt does not
-select them.
-
-Defaultagent does not select `wiki_*` by default. To let a normal prompt or
-subagent use those tools, add entries to that agent's `agent.yaml`.
-
 ## Porting Rules
 
 For another Python project, the behavior to preserve is:
@@ -544,7 +520,6 @@ For another Python project, the behavior to preserve is:
 - `Tool` plus `ToolContext` separation
 - read-before-write state in context
 - patch/multi-patch behavior: exact match first, then the normalised fallback
-- undo snapshots
 - `SHELL_PROGRAM` shell execution
 - task parallelism and child context isolation
 - model-facing aliases from the agent, tool mode and model profile

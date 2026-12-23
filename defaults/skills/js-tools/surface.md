@@ -168,7 +168,7 @@ ban:
 | `Glob(pattern, path)` | `fs_search {"pattern", "path", "output_mode":"files"}` |
 | `Grep(pattern, path, glob, output_mode, -A/-B/-C, -i, type, head_limit, multiline)` | `fs_search`: same names (`before_context`/`after_context`/`context_lines`, `case_insensitive`, `file_type`, `head_limit`, `offset`, `multiline`) |
 | `WebFetch(url, prompt)` | `fetch {"url"}` (no prompt; you read the text), or `browse {"url","dump":"markdown"}` |
-| `WebSearch(query)` | `exa_search`/`tavily_search`/`serper_search {"query"}` |
+| `WebSearch(query)` | `serper_search {"query"}` |
 | `Task(subagent_type, prompt)` | `task {"agent_id", "tasks":[...]}`, or the agent's own tool `{"tasks":[...]}` |
 | `NotebookEdit` | none; `patch` the raw JSON after a ranged `read` |
 | `Skill(name)` | `skill {"name"}`, or `tool_discovery {"load":"skill:NAME"}` |

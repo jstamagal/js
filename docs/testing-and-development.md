@@ -1,7 +1,7 @@
 # Testing And Development
 
 The test suite is designed to exercise public harness behavior: CLI dispatch,
-runtime tool loops, registry surfaces, subagent isolation, memory, wiki tools, and live proxy paths.
+runtime tool loops, registry surfaces, subagent isolation, memory, and live proxy paths.
 
 ## Install Test Dependencies
 
@@ -96,12 +96,6 @@ Memory/config:
 pytest -q tests/test_memory_config_harness.py
 ```
 
-Wiki:
-
-```bash
-pytest -q tests/test_wiki_native_tools.py
-```
-
 ## Live Tests
 
 Tests marked `ai_provider` require configured `ai-python` provider credentials
@@ -144,13 +138,12 @@ The offline suite covers:
 - Runtime context cap hydration.
 - Claude provider-facing names with canonical persisted history.
 - Repeated tool errors and repeated calls: reminders, never a turn's end.
-- Filesystem read/write/patch/remove/undo behavior, including multi-edit atomicity.
+- Filesystem read/write/patch/remove behavior, including multi-edit atomicity.
 - Image result dehydration.
 - Registry generation and tool selector behavior.
 - Tool description file coverage.
 - Subagent context/session/tool-surface isolation.
 - Parallel subagent sibling failure preservation.
-- Wiki conversion, guarded page writes, and ordered closeout.
 
 ## Development Style
 

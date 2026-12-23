@@ -18,7 +18,7 @@ Deeper references sit beside this file:
 | File | Read it for |
 |---|---|
 | [surface.md](surface.md) | agent.yaml `tools:`, tools.yaml, eager/lazy/ban, `tool_discovery`, aliases, `--tools`/`--pi`, Claude Code → js names |
-| [files.md](files.md) | read/write/patch/remove/undo/fs_search, the read gate and hashes, held content, result caps and spill files |
+| [files.md](files.md) | read/write/patch/remove/fs_search, the read gate and hashes, held content, result caps and spill files |
 | [shell-and-net.md](shell-and-net.md) | shell process model, terminal_session, pi_bash, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
 | [kernel-toolbox.md](kernel-toolbox.md) | the stateful IPython kernel, `tools.*` bridge, toolbox save/load/history/restore and where files live |
 | [skills.md](skills.md) | skill roots across layers, frontmatter keys, how a skill loads, `/skill` |
@@ -38,9 +38,9 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 
 | Suite (`Tool.source`) | Tools | Module | Purpose |
 |---|---|---|---|
-| fs | `read` `write` `patch` `remove` `undo` `fs_search` | `toolkit/fs_tools.py`, `fs.py`, `patch.py`, `file_search.py`, `undo.py` | Files: read text/PDF/image/notebook, gated writes, exact-string edits, delete, per-chat undo, ripgrep search |
+| fs | `read` `write` `patch` `remove` `fs_search` | `toolkit/fs_tools.py`, `fs.py`, `patch.py`, `file_search.py` | Files: read text/PDF/image/notebook, gated writes, exact-string edits, delete, ripgrep search |
 | shell | `shell` `fetch` | `toolkit/shell.py`, `toolkit/fetch.py` | Commands with wait-then-handle; HTTP and `file://` with HTML-to-text and streamed `save` |
-| search | `exa_search` `tavily_search` `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
+| search | `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |
 | terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
 | kernel | `kernel` | `toolkit/python_kernel*.py` | Stateful IPython; cells can call other tools as `tools.<name>()` |
@@ -48,13 +48,12 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | jev | `jev` | `toolkit/jev.py` | TypeSafe's judgment model: calibrated yes/no, choice and score answers |
 | meta | `skill` `task` | `toolkit/skill.py`, `subagents.py` | Load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
 | pi | `pi_read` `pi_write` `pi_edit` `pi_bash` | `toolkit/pi_files.py`, `pi_bash.py` | Ports of Pi's four tools, with no read gate. `--pi` publishes them as read/write/edit/bash |
-| wiki | `wiki_convert` `wiki_write` `wiki_finish_ingest` | `toolkit/wiki/` | Wiki-agent ingest |
 | swarm | `send` `who` `claim` `release` `subscribe` `wake_me` `retire` `recruit` `post_task` `take_task` `finish_task` `tasks` | `toolkit/bus_tools.py` | Message bus. Swarm members get these automatically |
 | media | `generate` | `toolkit/generate.py` | Images, video, speech, transcripts, music, sfx through `js generate`'s pipeline; its prompt writers are the agents under `media-agents/` |
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
-- `exa_search`, `tavily_search` and `serper_search` are dropped from the surface without `EXA_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`; `grok_search` without a `cpa` login. `docs_search` works without `CONTEXT7_API_KEY`.
+- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` without a `cpa` login. `docs_search` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without `jupyter_client` and `ipykernel`.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura and `browser_probe` needs Playwright and Chromium. Both only check when called.
@@ -122,7 +121,7 @@ A matching call is refused before it runs: `ERROR: shell call refused before run
 | Grep | `fs_search` (ripgrep) |
 | LS | `shell` (`ls`, `fd`) |
 | WebFetch | `fetch`; `browse` for pages built by JavaScript |
-| WebSearch | `exa_search` / `tavily_search` / `serper_search` / `grok_search` |
+| WebSearch | `serper_search` / `grok_search` |
 | Task | `task` |
 | NotebookEdit | none; `patch` the raw JSON after a ranged `read` |
 | Skill | `skill` |
@@ -135,7 +134,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 
 | File | Holds |
 |---|---|
-| `js/toolkit/core.py` | `Tool` dataclass, `ToolContext` (cwd, jail, read ledger, undo store, spill dir, kernel session), `call_tool` |
+| `js/toolkit/core.py` | `Tool` dataclass, `ToolContext` (cwd, jail, read ledger, spill dir, kernel session), `call_tool` |
 | `js/toolkit/registry.py` | `build_default_registry` (suite order), `ToolRegistry` (select, runnable, dispatch, aliases, cloaked-name repair), `TurnToolSurface` (lazy catalog, load, snapshot/restore) |
 | `js/toolkit/policy.py` | the one tool-entry grammar (`parse_entry`, `parse_text`), tags, intrinsic `tag:read_only`, tools.yaml loading, argument bans, `warn_unmatched`, `/tools` table |
 | `js/toolkit/discovery.py` | `tool_discovery` schema, BM25 search, catalog rows |
@@ -145,7 +144,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `js/model_profiles.py` | per-model `models:`/`TOOL_PROFILES` surfaces |
 | `js/tool_calls.py`, `js/tool_args.py`, `js/turn_dispatch.py` | alias rewriting, argument repair/coercion, dispatch, hooks and caps applied |
 | `js/result_caps.py`, `js/toolkit/results.py` | inline cap, spill, `PARALLEL_RESULTS_MAX` water-fill |
-| `js/toolkit/fs.py`, `fs_tools.py`, `reads.py`, `patch.py`, `undo.py`, `file_search.py`, `file_bytes.py`, `path_hints.py`, `notebook.py` | file tools, read ledger, hashes, undo store, missing-path hints |
+| `js/toolkit/fs.py`, `fs_tools.py`, `reads.py`, `patch.py`, `file_search.py`, `file_bytes.py`, `path_hints.py`, `notebook.py` | file tools, read ledger, hashes, missing-path hints |
 | `js/held.py` | held content for failed writes (`from_held`) |
 | `js/toolkit/shell.py`, `js/capped_process.py` | shell jobs and handles; capped head/tail capture, spill logs, process-session kill, `kill.log` |
 | `js/toolkit/terminal.py`, `pi_bash.py`, `pi_files.py` | PTY sessions; Pi tools |

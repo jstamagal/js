@@ -2,8 +2,7 @@
 
 `js` is a personal terminal LLM harness written in Python. It runs interactive
 chat, one-shot prompts, pipe workflows, local tools, parallel
-subagents, wiki agents, and commit-agent
-workflows through the Vercel AI Python SDK (`ai-python`).
+subagents, and commit-agent workflows through the Vercel AI Python SDK (`ai-python`).
 This repo is for a power user, not a product team. The design bias is low
 friction with lots of settings: direct shell access, explicit sessions, prompt
 directories as agents, rich model-facing tool descriptions, and no compatibility
@@ -33,14 +32,6 @@ js --commit
 js --commit /path/to/repo -p "mostly housekeeping"
 ```
 
-Available built-in modes:
-
-```bash
-wiki ingest ~/wiki --unit ~/wiki/inbox/source.md
-wiki flow ~/wiki "ingest inbox"
-wiki flow ~/wiki "ingest all inbox units"
-```
-
 `jswarm` points many agents at one task, all jailed in one directory and
 working together over the swarm bus ([docs/swarm.md](docs/swarm.md)). It takes
 js's flags plus `-n`:
@@ -66,7 +57,7 @@ release of every tool in [defaults/tools](defaults/tools/README.md) into
 `shellcheck`, `shfmt`, `ruff`, `hyperfine`, `sd`, `xh`, `watchexec`, `difft`,
 `dust`, `btop`, `lazygit`, `duckdb`, `cmake`, `ninja`, `bun`, `pnpm`, `direnv`,
 `hf` and `sculta` (with its MCP server and skill). rustup brings cargo. Then js
-itself: `js`, `wiki` and `jswarm` on PATH, the kernel, vision and browser
+itself: `js` and `jswarm` on PATH, the kernel, vision and browser
 packages, the Chromium build `browser_probe` drives. One line at the top of
 `~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`. Tab
 completes `js` commands, options and their values in bash, zsh and fish.
@@ -110,14 +101,13 @@ js/turn_dispatch.py               a turn's tool calls run and capped
 js/toolkit/core.py                Tool, ToolContext, call_tool
 js/toolkit/registry.py            registry assembly and selector filtering
 js/toolkit/fs_tools.py            the file tools' table
-js/toolkit/fs.py                  read/write/remove/undo
+js/toolkit/fs.py                  read/write/remove
 js/toolkit/patch.py               patch
 js/toolkit/file_search.py         fs_search
 js/toolkit/shell.py               shell
 js/toolkit/fetch.py               fetch
 js/toolkit/skill.py               skill
 js/toolkit/subagents.py           task and subagents
-js/toolkit/wiki/                  deterministic tools for installed wiki agents
 defaults/tool_descriptions/     model-facing tool contracts
 defaults/                         stock settings.json, fset, agents, themes, help, skills and snippets
                                   each file can be shadowed in the selected home;
@@ -175,7 +165,7 @@ configuration (`agents/`, `commands/`, `auth/` for logins, `themes/`,
 `custom/`); `lib/skills/`; `var/` for what js writes, with one directory per
 chat at `var/sessions/<project>/<chat>/`, filed by the project root (else the
 directory js started in), holding the record `session.jsonl`, its readable
-`session.txt`, its logs, undo copies, images and subagent runs, and beside it
+`session.txt`, its logs, images and subagent runs, and beside it
 `var/log/`, `var/cache/`, `var/lib/` and `var/archive/`; `tmp/` for scratch;
 and `home/<agent>/<chat>/`, each chat's workspace. The links
 `agents -> etc/agents` and `skills -> lib/skills` keep the old names working. Session memory is
@@ -280,7 +270,7 @@ in a file or `file:PATH` for the whole file. js saves the link instead of the
 key and reads the file each time it loads logins. It never writes to that file.
 
 Keys lists the keys js asks for at install (`TYPESAFE_API_KEY`,
-`TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`) and
+`SERPER_API_KEY`, `CONTEXT7_API_KEY`) and
 every other name in `~/.js/etc/auth/.env`: whether js gets each from that
 file, from the environment it started in (which wins), or nowhere, with its
 value masked as PARANOID_MODE masks keys. Enter edits a key in place (the file

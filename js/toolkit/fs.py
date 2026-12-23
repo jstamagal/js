@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import contextlib
 import difflib
-import errno
 import json
 import os
 import re
-import secrets
 import shutil
-import stat
+import subprocess
+import sys
 from pathlib import Path
 
-from .. import held, imagefit, jail, settings as _settings, tool_args as _tool_args
+from .. import held, imagefit, jail, paranoid, tool_args as _tool_args
+from ..capped_process import run_capped
 from ..media import IMAGE_RESULT_PREFIX
 from . import file_bytes, notebook
 from .core import Output, ToolContext, view as _view
@@ -21,7 +20,10 @@ from .path_hints import no_such_file
 from .reads import require_read
 from .results import truncate
 from .sanitize import int_or_default
-from .wiki.helpers import run
+
+# What pdftotext sees of the environment under PARANOID_MODE on.
+_PDF_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "PWD", "SHELL")
+_PDF_TIMEOUT = 300
 
 _TEXT_EXTS = {
     ".txt", ".md", ".rst", ".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".toml",
@@ -47,32 +49,6 @@ _IMAGE_MIME_BY_EXT = {
 def _resolve_path_no_follow(context: ToolContext, raw: str | os.PathLike[str], *,
                             write: bool = False) -> Path:
     return context.resolve_path(raw, write=write, follow=False)
-
-
-def _path_size_no_follow(path: Path, *, cap: int) -> int:
-    try:
-        if path.is_symlink() or path.is_file():
-            return path.lstat().st_size
-        total = path.lstat().st_size
-        if path.is_dir():
-            for root, dirs, files in os.walk(path, followlinks=False):
-                for name in (*dirs, *files):
-                    try:
-                        total += (Path(root) / name).lstat().st_size
-                    except OSError:
-                        continue
-                    if total > cap:
-                        return total
-        return total
-    except OSError:
-        return cap
-
-
-def _snapshot_remove_target(context: ToolContext, target: Path) -> None:
-    if target.is_symlink():
-        context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
-        return
-    context.snapshot(target)
 
 
 def _result_page_bytes(context: ToolContext) -> int:
@@ -167,7 +143,7 @@ def changed_since_read(
     spans = _render_line_spans(changed) or 'none (lines were only removed)'
     if not edits_lines:
         return (
-            f'{head} The diff is too large to show; the changed lines are now {spans}. A retry will {action} and discard them (undo restores them); read them first if you need what changed.'
+            f'{head} The diff is too large to show; the changed lines are now {spans}. A retry will {action} and discard them; read them first if you need what changed.'
         )
     return (
         f'{head} The diff is too large to show; the changed lines are now {spans}. Read those, then retry to {action}.'
@@ -220,10 +196,23 @@ def image_marker(path: Path, mime: str, size: int, data: bytes) -> str:
 
 def _read_pdf_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
     data = file_bytes.read_regular_bytes(path)
-    rc, out, err = run(["pdftotext", str(path), "-"], context)
-    if rc == 0 and out.strip():
-        return truncate(out, context), data
-    detail = err.strip() or "no extractable text"
+    env = paranoid.tool_environment(context, _PDF_ENV)
+    # A TOOL_RESULT_MAX of 0 is no cap; run_capped keeps nothing at 0.
+    cap = context.max_tool_result_bytes or sys.maxsize
+    try:
+        done = run_capped(jail.wrap(["pdftotext", str(path), "-"], context, cwd=context.cwd, env=env),
+                          timeout=_PDF_TIMEOUT, cwd=None, env=env, cap=cap)
+    except FileNotFoundError:
+        detail = "command not found: pdftotext"
+    except subprocess.TimeoutExpired:
+        detail = f"timed out after {_PDF_TIMEOUT}s"
+    except OSError as exc:
+        detail = str(exc)
+    else:
+        text = done.stdout.decode("utf-8", "replace")
+        if done.returncode == 0 and text.strip():
+            return truncate(text, context, cut=done.stdout_truncated), data
+        detail = done.stderr.decode("utf-8", "replace").strip() or "no extractable text"
     return f"ERROR: pdftotext failed for {path}: {detail}", data
 
 
@@ -731,7 +720,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     appending = append and replacing
     written = current + data if appending else data
     try:
-        context.snapshot(target)
+        context.changed(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if append:
             with target.open("ab") as stream:
@@ -766,186 +755,16 @@ def remove(path: str, context: ToolContext | None = None) -> str:
     target = _resolve_path_no_follow(context, path, write=True)
     if not target.exists() and not target.is_symlink():
         return f"ERROR: no such path: {target}"
+    context.changed(target)
     try:
-        maximum = int(_settings.knob_attr(context, "undo_snapshot_bytes_max", "UNDO_SNAPSHOT_BYTES_MAX"))
-        oversized = _path_size_no_follow(target, cap=maximum + 1) > maximum
-        if oversized:
-            # A snapshot this size would hold the whole tree in memory for the
-            # session; undo says why there is nothing to restore.
-            context.undo.record(target, {"kind": "unavailable",
-                                         "reason": f"{target} was over UNDO_SNAPSHOT_BYTES_MAX when removed"})
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
         else:
-            _snapshot_remove_target(context, target)
-        _remove_entry(target)
+            target.unlink()
     except OSError as exc:
         return f"ERROR: {exc}"
     _view(path=str(target))
-    if oversized:
-        return f"removed {target} (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)"
     return f"removed {target}"
-
-
-def undo(path: str, context: ToolContext | None = None) -> str:
-    assert context is not None
-    # A restore rewrites bytes outside the write/patch path, so drop memoized
-    # searches rather than let a directory-root result outlive the restore.
-    context.invalidate_search_cache()
-    # write/patch key snapshots under resolve_path (follows symlinks); remove keys
-    # under the no-follow abspath. Try both so undo finds the snapshot either laid it.
-    target = context.resolve_path(path, write=True)
-    if not context.undo.count(target):
-        no_follow = _resolve_path_no_follow(context, path, write=True)
-        if context.undo.count(no_follow):
-            target = no_follow
-    try:
-        with context.undo.restoring(target) as (found, previous):
-            if not found:
-                return f"ERROR: no snapshot available for {target}"
-            if isinstance(previous, dict) and previous.get("kind") in {"corrupt", "unavailable"}:
-                reason = str(previous.get("reason", "snapshot data is unavailable"))
-                return f"ERROR: discarded unusable snapshot for {target}: {reason}; retry undo for an older entry"
-            if isinstance(previous, dict) and previous.get("kind") == "symlink":
-                _put_in_place(target, lambda aside: aside.symlink_to(previous["target"]))
-                return f"restored symlink {target}"
-            if isinstance(previous, dict) and previous.get("kind") == "directory":
-                _put_in_place(target, lambda aside: _build_tree(aside, previous))
-                return f"restored directory {target}"
-            if previous is None:
-                _put_in_place(target, None)
-                return f"restored deletion state for {target}"
-            mode = None
-            coverage = None
-            if isinstance(previous, dict):
-                mode = previous["mode"]
-                coverage = previous.get("read_coverage")
-                previous = previous["data"]
-            elif target.is_file() and not target.is_symlink():
-                mode = stat.S_IMODE(target.stat().st_mode)
-            data = previous
-            _put_in_place(target, lambda aside: _build_file(aside, data, mode))
-            content_hash = file_bytes.hash_bytes(previous)
-            # Legacy snapshots have no evidence of what was displayed. Never
-            # carry transformed coverage from the edited version across undo.
-            valid = isinstance(coverage, dict) and coverage.get("hash") == content_hash
-            context.reads.replace(
-                target, content_hash,
-                [tuple(span) for span in coverage["ranges"]] if valid else [],
-                len(previous.decode("utf-8", errors="replace").splitlines()),
-                whole_file=bool(valid and coverage["whole"]),
-            )
-            context.reads.remember_content(target, content_hash, previous)
-            return f"restored {target} (hash {content_hash})"
-    except OSError as exc:
-        return f"ERROR: {exc}"
-
-
-_AT_FDCWD = -100
-_RENAME_EXCHANGE = 2
-
-
-def _exchange(first: Path, second: Path) -> bool:
-    """Swap two entries in one step (renameat2 RENAME_EXCHANGE); False where
-    the kernel or file system has no such rename."""
-    import ctypes
-
-    try:
-        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
-    except AttributeError:
-        return False
-    if renameat2(_AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), _RENAME_EXCHANGE) == 0:
-        return True
-    code = ctypes.get_errno()
-    if code in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
-        return False
-    raise OSError(code, os.strerror(code), str(second))
-
-
-def _fsync_path(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY | (os.O_DIRECTORY if path.is_dir() and not path.is_symlink() else 0))
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _remove_entry(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
-    elif path.exists() or path.is_symlink():
-        path.unlink()
-
-
-def _put_in_place(target: Path, build) -> None:
-    """``target`` becomes what ``build(aside)`` makes at a name beside it
-    (nothing, with no ``build``), swapped in by a rename once it is built
-    and fsynced, so a stop at any point leaves the current entry or the
-    restored one whole. The parent's entries are fsynced before this
-    returns."""
-    parent = target.parent
-    parent.mkdir(parents=True, exist_ok=True)
-    present = target.exists() or target.is_symlink()
-    if build is None:
-        if present:
-            _remove_entry(target)
-        _fsync_path(parent)
-        return
-    aside = parent / f".{target.name}.undo-{secrets.token_hex(4)}"
-    try:
-        build(aside)
-        if not aside.is_symlink():
-            _fsync_path(aside)
-        if present and _exchange(aside, target):
-            _fsync_path(parent)
-            _remove_entry(aside)
-        elif present:
-            # No exchange here: the current entry is set aside first, so the
-            # restored one is renamed onto a free name; both stay whole.
-            old = parent / f".{target.name}.undo-old-{secrets.token_hex(4)}"
-            os.rename(target, old)
-            os.rename(aside, target)
-            _fsync_path(parent)
-            _remove_entry(old)
-        else:
-            os.rename(aside, target)
-        _fsync_path(parent)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            _remove_entry(aside)
-        raise
-
-
-def _build_file(path: Path, data: bytes, mode: int | None) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view):]
-        if mode is not None:
-            os.fchmod(fd, mode)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _build_tree(root: Path, snapshot: dict) -> None:
-    root.mkdir()
-    modes = snapshot.get("modes", {})
-    for rel, data in snapshot.get("entries", {}).items():
-        child = root / rel.rstrip("/")
-        if isinstance(data, dict):
-            child.parent.mkdir(parents=True, exist_ok=True)
-            child.symlink_to(data["target"])
-        elif rel.endswith("/"):
-            child.mkdir(parents=True, exist_ok=True)
-        else:
-            child.parent.mkdir(parents=True, exist_ok=True)
-            _build_file(child, data or b"", modes.get(rel))
-    for rel in sorted(modes, key=lambda rel: len(Path(rel).parts), reverse=True):
-        if rel == "." or rel.endswith("/"):
-            (root / rel).chmod(modes[rel])
-    for directory in sorted((path for path in root.rglob("*") if path.is_dir() and not path.is_symlink()),
-                            key=lambda path: len(path.parts), reverse=True):
-        _fsync_path(directory)
 
 
 def unified_diff(source: str, updated: str, fromfile: str, tofile: str) -> str:

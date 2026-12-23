@@ -41,7 +41,7 @@ from js.toolkit.registry import ToolRegistry, build_default_registry
 NUMBERED_RE = re.compile(r"^1\|alpha$", re.MULTILINE)
 
 
-def test_numbered_read_patch_and_undo_are_grounded_in_temp_cwd(tmp_path):
+def test_numbered_read_and_patch_are_grounded_in_temp_cwd(tmp_path):
     target = tmp_path / "sample.txt"
     target.write_text("alpha\nbeta\n", encoding="utf-8")
     context = ToolContext(cwd=tmp_path, file_require_read=True)
@@ -56,10 +56,6 @@ def test_numbered_read_patch_and_undo_are_grounded_in_temp_cwd(tmp_path):
     patch_result = patch.patch(path="sample.txt", old_string="alpha", new_string="ALPHA", context=context)
     assert patch_result.startswith(f"patched {target}")
     assert target.read_text(encoding="utf-8") == "ALPHA\nbeta\n"
-
-    undo_result = fs.undo("sample.txt", context=context)
-    assert undo_result.startswith(f"restored {target}")
-    assert target.read_text(encoding="utf-8") == "alpha\nbeta\n"
 
 
 def test_read_prefix_is_the_line_number_alone(tmp_path):
@@ -148,7 +144,6 @@ def test_patch_edits_list_is_atomic_when_a_later_edit_cannot_match(tmp_path):
     assert result.startswith("ERROR: edit 2: Could not find match for search text: 'gamma'")
     # The first edit resolved cleanly; nothing may reach disk regardless.
     assert target.read_bytes() == before
-    assert not context.undo.count(target)
 
 
 def test_patch_identical_edit_is_skipped_in_both_scalar_and_list_form(tmp_path):
@@ -297,11 +292,11 @@ def test_implicit_read_page_does_not_unlock_unrendered_remainder(tmp_path):
     assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nfour\n"
 
 
-def test_undo_reverts_a_whole_multi_edit_patch_in_one_step(tmp_path):
-    target, context = _read_file(tmp_path, "undoable.txt", "one\ntwo\nthree\n")
+def test_a_multi_edit_patch_lands_whole(tmp_path):
+    target, context = _read_file(tmp_path, "multi.txt", "one\ntwo\nthree\n")
 
     patched = patch.patch(
-        file_path="undoable.txt",
+        file_path="multi.txt",
         edits=[
             {"old_string": "one", "new_string": "ONE"},
             {"old_string": "two", "new_string": "TWO"},
@@ -312,10 +307,6 @@ def test_undo_reverts_a_whole_multi_edit_patch_in_one_step(tmp_path):
     assert patched.startswith(f"patched {target} (3 edits, hash ")
     assert target.read_text(encoding="utf-8") == "ONE\nTWO\nTHREE\n"
 
-    undone = fs.undo("undoable.txt", context=context)
-
-    assert undone.startswith(f"restored {target}")
-    assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\n"
 
 
 def test_patch_empty_or_malformed_edits_list_is_rejected(tmp_path):
@@ -418,66 +409,7 @@ def test_write_overwrite_is_authorized_by_a_partial_read(tmp_path):
     assert target.read_text(encoding="utf-8") == "replacement\n"
 
 
-def test_undo_restores_created_file_to_nonexistent_state(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    target = tmp_path / "created.txt"
-
-    write_result = fs.write("created.txt", "new file\n", context=context)
-    undo_result = fs.undo("created.txt", context=context)
-
-    assert write_result.startswith(f"wrote 9 bytes to {target}")
-    assert undo_result.startswith(f"restored deletion state for {target}")
-    assert not target.exists()
-
-
-def test_remove_directory_snapshot_can_be_restored_by_undo(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    root = tmp_path / "tree"
-    nested = root / "nested"
-    nested.mkdir(parents=True)
-    (root / "top.txt").write_text("top\n", encoding="utf-8")
-    (nested / "child.txt").write_text("child\n", encoding="utf-8")
-
-    remove_result = fs.remove("tree", context=context)
-    undo_result = fs.undo("tree", context=context)
-
-    assert remove_result == f"removed {root}"
-    assert undo_result == f"restored directory {root}"
-    assert (root / "top.txt").read_text(encoding="utf-8") == "top\n"
-    assert (nested / "child.txt").read_text(encoding="utf-8") == "child\n"
-
-
-def test_remove_small_file_deletes_it_and_keeps_a_snapshot(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    target = tmp_path / "small.txt"
-    target.write_text("small\n", encoding="utf-8")
-
-    result = fs.remove("small.txt", context=context)
-
-    assert result == f"removed {target}"
-    assert not target.exists()
-    assert context.undo.count(target) == 1
-    assert fs.undo("small.txt", context=context).startswith("restored")
-    assert target.read_text(encoding="utf-8") == "small\n"
-
-
-def test_remove_chonker_deletes_without_a_snapshot(tmp_path, monkeypatch):
-    context = ToolContext(cwd=tmp_path)
-    target = tmp_path / "big.log"
-    target.write_text("not actually big\n", encoding="utf-8")
-
-    maximum = settings.default_value("UNDO_SNAPSHOT_BYTES_MAX")
-    monkeypatch.setattr(fs, "_path_size_no_follow", lambda path, *, cap: maximum + 1)
-
-    result = fs.remove("big.log", context=context)
-
-    assert result == f"removed {target} (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)"
-    assert not target.exists()
-    assert fs.undo("big.log", context=context).startswith("ERROR: discarded unusable snapshot")
-    assert not target.exists()
-
-
-def test_remove_symlink_does_not_follow_target_and_undo_restores_link(tmp_path):
+def test_remove_symlink_does_not_follow_target(tmp_path):
     context = ToolContext(cwd=tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -487,13 +419,10 @@ def test_remove_symlink_does_not_follow_target_and_undo_restores_link(tmp_path):
     link.symlink_to(outside, target_is_directory=True)
 
     remove_result = fs.remove("link", context=context)
-    undo_result = fs.undo("link", context=context)
 
     assert remove_result == f"removed {link}"
     assert kept.read_text(encoding="utf-8") == "keep\n"
-    assert undo_result == f"restored symlink {link}"
-    assert link.is_symlink()
-    assert link.readlink() == outside
+    assert not link.is_symlink()
 
 def test_fs_search_negative_offset_and_context_are_ignored(tmp_path):
     (tmp_path / "one.txt").write_text("needle\n", encoding="utf-8")
@@ -859,6 +788,13 @@ def test_fs_read_pdf_honors_the_file_cap(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext is not installed")
+def test_fs_read_pdf_with_no_result_cap_reads(tmp_path):
+    (tmp_path / "sample.pdf").write_bytes(_simple_pdf_bytes("Hello PDF Text"))
+
+    assert "Hello PDF Text" in fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=0))
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext is not installed")
 def test_fs_read_pdf_over_the_read_cap_still_reads(tmp_path):
     """max_read_bytes bounds delivered text, and PDFs have no ranged alternative."""
     pdf = tmp_path / "sample.pdf"
@@ -877,7 +813,7 @@ def test_fs_read_pdf_text_is_cut_by_bytes_to_the_result_cap(tmp_path, monkeypatc
     pdf = tmp_path / "sample.pdf"
     pdf.write_bytes(_simple_pdf_bytes("Hello PDF Text"))
     text = "\u00e9\u4e2d" * 400
-    monkeypatch.setattr(fs, "run", lambda argv, context: (0, text, ""))
+    monkeypatch.setattr(fs, "run_capped", lambda argv, **kwargs: shell.CappedProcessResult(0, text.encode(), b""))
 
     capped = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=300))
     whole = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=0))
@@ -1173,24 +1109,6 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
     assert [m.role for m in followup[assistant_idx + 1:]] == ["tool", "tool", "user", "user"]
 
 
-def test_undo_restores_removed_file_through_symlinked_parent(tmp_path):
-    """remove keys its snapshot under the no-follow path; undo must find it even when
-    a parent component is a symlink (resolve_path would key under the resolved path)."""
-    real = tmp_path / "real"
-    real.mkdir()
-    (real / "f.txt").write_text("payload", encoding="utf-8")
-    (tmp_path / "lnk").symlink_to(real)
-    context = ToolContext(cwd=tmp_path)
-
-    remove_result = fs.remove("lnk/f.txt", context=context)
-    assert remove_result.startswith("removed")
-    assert not (real / "f.txt").exists()
-
-    undo_result = fs.undo("lnk/f.txt", context=context)
-    assert undo_result.startswith("restored")
-    assert (real / "f.txt").read_text(encoding="utf-8") == "payload"
-
-
 def test_shell_returns_output_when_grandchild_holds_pipe(tmp_path, monkeypatch):
     # A backgrounded grandchild inherits the pipe and never closes it; the
     # child's own output must still come back instead of being lost to a
@@ -1357,26 +1275,3 @@ def test_tool_error_tracker_uses_registered_limit():
     tracker = tool_errors.ToolErrorTracker.from_settings({"TOOL_ERRORS_MAX": 1})
     tracker.record("read", "ERROR: missing")
     assert tracker.steer_due() == [("read", 1)]
-
-
-def test_remove_uses_the_configured_undo_snapshot_cap(tmp_path):
-    from js import turn_settings
-    from js.config import InvocationSources, from_env
-
-    cfg = from_env(sources=InvocationSources(extras=("UNDO_SNAPSHOT_BYTES_MAX=4",)))
-    context = ToolContext(cwd=tmp_path)
-    turn_settings.install(context, cfg)
-    small = tmp_path / "small.txt"
-    small.write_bytes(b"1234")
-    large = tmp_path / "large.txt"
-    large.write_bytes(b"too large")
-
-    assert fs.remove("small.txt", context=context) == f"removed {small}"
-    assert fs.remove("large.txt", context=context) == (
-        f"removed {large} (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)")
-    assert not small.exists() and not large.exists()
-
-    assert fs.undo("small.txt", context=context).startswith("restored")
-    assert small.read_bytes() == b"1234"
-    assert fs.undo("large.txt", context=context).startswith("ERROR")
-    assert not large.exists()

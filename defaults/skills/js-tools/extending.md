@@ -12,13 +12,13 @@
    - `presentation`: how the screen shows the call (`js/toolkit/presentation.py`)
    - `source`, the suite label, which the registry sets
    
-   A handler that takes a `context` parameter receives the `ToolContext`, which carries cwd, `resolve_path`, the jail, the read ledger, `snapshot()` for undo, the spill directory, settings and the chat directory.
+   A handler that takes a `context` parameter receives the `ToolContext`, which carries cwd, `resolve_path`, the jail, the read ledger, the spill directory, settings and the chat directory.
    
    Return a string. Start it with `ERROR:` for a failure the model should act on. Return `ToolResult`/`ToolOutput` when the model text and the operator text differ, or when the result carries media.
 2. **A description file**, `defaults/tool_descriptions/<name>.md`. It holds the contract prose, a line `<!--parameters-->`, and then a `### <param>` heading per parameter. Nested parameters use dotted paths, such as `### questions.items.options`. `load_description(name)` returns the text above the marker, and `load_parameter_description(name, param)` returns one section.
    - A missing file raises `FileNotFoundError: missing tool description: …` when the registry is built.
    - A missing heading raises `ValueError: missing parameter description 'x' in …`.
-3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, wiki, kernel, toolbox, swarm. No agent is a tool.
+3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, kernel, toolbox, swarm. No agent is a tool.
 4. **Selection.** Nothing selects a new tool automatically. Add `<name>:eager` or `:lazy` to the agents that should have it, for example `defaults/agents/defaultagent/agent.yaml` and `defaults/scaffold/agent.yaml`.
 5. **Tests.**
    - `tests/test_tool_descriptions.py` requires the set of `.md` stems to equal the registered tool names. The exceptions are `tool_discovery` and the MCP controls.
@@ -80,7 +80,7 @@ In `registry.py`, add `line_count` to the imports and put `line_count.tools()` i
 
 **Path handling.** Call `context.resolve_path` on every path argument. It applies the `-C` jail and its error messages.
 
-**Writing files.** A handler that writes files should call `context.snapshot(path)` before the change, so `undo` works.
+**Writing files.** A handler that writes files should call `context.changed(path)` before the change, so a repeated `fs_search` is run again and a subagent's change outside its folder reaches its board.
 
 ## Changing a description
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from .core import Tool
 from .descriptions import load_description, load_parameter_description
 from .file_search import fs_search
-from .fs import fs_read, prepare_read_arguments, remove, undo, write
+from .fs import fs_read, prepare_read_arguments, remove, write
 from .patch import patch
 from .presentation import Presentation
 
@@ -131,5 +131,4 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
             presentation=Presentation(unlisted=("old_string", "new_string", "edits"), note="edits",
                                       kind="diff", result="diff"),
         ),
-        Tool("undo", load_description("undo"), undo, {"path": {"type": "string", "description": load_parameter_description('undo', 'path')}}, required=("path",)),
     )

@@ -440,10 +440,10 @@ def test_browser_probe_closes_local_server_when_output_setup_fails(
     )
     context = ToolContext(cwd=tmp_path)
 
-    def fail_snapshot(_path):
+    def fail_output(_path):
         raise PermissionError("read-only output directory")
 
-    monkeypatch.setattr(context, "snapshot", fail_snapshot)
+    monkeypatch.setattr(context, "changed", fail_output)
 
     report = _error_payload(browser_probe(target=str(target), context=context))
 

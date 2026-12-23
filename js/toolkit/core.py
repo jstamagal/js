@@ -3,8 +3,8 @@
 The runtime depends on this module, not on individual tool implementations.
 Tools are small Python objects with an OpenAI-compatible schema and a handler
 that receives a shared ToolContext. The context carries per-session state: the
-read ledger behind read-before-write checks (`reads`), undo snapshots, and
-search deduplication.
+read ledger behind read-before-write checks (`reads`) and search
+deduplication.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from ..media import IMAGE_RESULT_PREFIX
 from . import reads as _reads
 from .presentation import BookkeepingText, Presentation
 from .reads import ReadLedger
-from .undo import UndoStore, session_directory
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -377,8 +376,9 @@ class ToolContext(_turn_settings.ContextSettings):
     context_budget_state: TokenState | None = field(default=None, repr=False)
     # What the model has seen of each file; a subagent's context has its own.
     reads: ReadLedger = field(default_factory=ReadLedger, repr=False)
-    # The state of each path before a tool changed it, for undo.
-    undo: UndoStore = field(default_factory=UndoStore, repr=False)
+    # The directory of the chat this context works for; None for a run that
+    # saves no chat.
+    chat_dir: Path | None = None
     search_cache: dict[str, str] = field(default_factory=dict)
     terminal_sessions: dict[str, Any] = field(default_factory=dict)
     last_prompt_tokens: int = 0
@@ -436,27 +436,21 @@ class ToolContext(_turn_settings.ContextSettings):
             return Path(os.path.abspath(path))
         return path.resolve()
 
-    def configure_snapshot_store(self, session_file: Path) -> None:
-        """Attach this context to one chat: its bounded persistent undo store,
-        its read ledger and its spilled tool results are kept in the chat's
-        directory."""
-        store = session_directory(session_file)
-        previous = self.undo.directory
-        if store == previous:
+    def attach_chat(self, session_file: Path) -> None:
+        """Work for the chat of ``session_file``: its read ledger and its
+        spilled tool results are kept in the chat's directory. A session that
+        is not saved (`/dev/null`) has none."""
+        session = Path(session_file).expanduser().resolve(strict=False)
+        chat = None if session == Path(os.devnull).resolve(strict=False) else session.parent
+        previous, self.chat_dir = self.chat_dir, chat
+        if chat == previous:
             return
         # Reads made before the context had a session carry into its first one.
         if previous is not None:
             self.reads.clear()
-        self.undo.attach(store)
-        self.reads.persist_to(None if store is None else store / _paths.READS_FILE)
-        if store is not None:
-            _jail.share_results(_paths.tool_results_dir(store))
-
-    @property
-    def chat_dir(self) -> Path | None:
-        """The directory of the chat this context works for; None for a run
-        that saves no chat."""
-        return self.undo.directory
+        self.reads.persist_to(None if chat is None else chat / _paths.READS_FILE)
+        if chat is not None:
+            _jail.share_results(_paths.tool_results_dir(chat))
 
     @property
     def tool_results_dir(self) -> Path:
@@ -476,16 +470,14 @@ class ToolContext(_turn_settings.ContextSettings):
         when a nested file changes. Without invalidation a model that edits a file and
         re-runs the same search gets the PRE-EDIT hit list back, labelled
         `[deduplicated repeated search]` — it looks like a confirmation that
-        nothing changed. Every mutating fs tool funnels through `snapshot()`;
+        nothing changed. Every mutating fs tool funnels through `changed()`;
         `shell` clears it directly because a command can touch anything, and
         `task` clears it when a subagent returns for the same reason."""
         self.search_cache.clear()
 
-    def snapshot(self, path: Path) -> None:
-        """Keep ``path``'s current state for undo, with what the model had
-        seen of it; memoized searches go stale."""
+    def changed(self, path: Path) -> None:
+        """A tool is about to change ``path``: memoized searches go stale."""
         self.invalidate_search_cache()
-        self.undo.capture(path, self.reads.coverage(path))
         # A subagent's change outside its folder goes on its board.
         board_watch.noted(self, path)
 
@@ -549,19 +541,7 @@ def call_tool(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
         result = tool.handler(**filtered)
     except _jail.JailError as exc:
         return _jail.Refusal(f"ERROR: {exc}")
-    notices = context.undo.consume_notices()
-    if notices:
-        rendered = "\n".join(f'WARNING: {notice}' for notice in notices)
-        result = each_part(result, lambda text: _with_notices(text, rendered))
     return each_part(result, _as_jail_shows)
-
-
-def _with_notices(result: Any, notices: str) -> Any:
-    """A text result with the snapshot notices after it; an `Output` stays one."""
-    if not isinstance(result, str):
-        return result
-    text = f"{result}\n{notices}"
-    return _replace_result_text(result, text)
 
 
 def _as_jail_shows(result: Any) -> Any:

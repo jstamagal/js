@@ -1,5 +1,5 @@
 """What keeps the owner's data from being lost or orphaned: the kernel locks
-that guard a chat, the undo copies, the images and results a chat names,
+that guard a chat, the images and results a chat names,
 `/new`, workspaces, names, old-layout homes, ACP resumes and `js cleanup`."""
 
 from __future__ import annotations
@@ -39,7 +39,6 @@ from js import (
     session_picker,
     session_store,
 )
-from js.toolkit import ToolContext, fs, undo
 
 
 def _chat(name: str = "-p", kind: str = "repl") -> Path:
@@ -133,58 +132,6 @@ def test_a_log_a_writer_holds_is_not_rotated(tmp_path):
         rotate._rotate_log(log, "xz", tally)
         assert log.is_file() and not archive.archives_of(log)
         assert tally.skipped
-
-
-def test_two_stores_on_one_chat_never_share_an_id_or_a_copy(tmp_path):
-    chat = _chat()
-    target = paths.user_home() / "f.py"
-    first, second = undo.UndoStore(), undo.UndoStore()
-    first.attach(chat.parent)
-    second.attach(chat.parent)
-    first.record(target, b"one")
-    second.record(target, b"two")
-    lines = [json.loads(line) for line in (chat.parent / paths.UNDO_INDEX).read_text().splitlines()]
-    assert len({line["id"] for line in lines}) == 2
-    assert sorted((chat.parent / line["copy"]).read_bytes() for line in lines) == [b"one", b"two"]
-
-
-# --- undo -----------------------------------------------------------------------
-
-
-def test_undo_keeps_every_snapshot(tmp_path):
-    chat = _chat()
-    target = paths.user_home() / "many.txt"
-    store = undo.UndoStore()
-    store.attach(chat.parent)
-    for number in range(150):
-        store.record(target, f"v{number}".encode())
-    again = undo.UndoStore()
-    again.attach(chat.parent)
-    assert again.count(target) == 150
-
-
-def test_a_directory_restore_that_fails_leaves_the_current_tree_whole(tmp_path, monkeypatch):
-    chat = _chat()
-    tree = paths.user_home() / "tree"
-    tree.mkdir()
-    (tree / "a.txt").write_text("old a")
-    context = ToolContext(cwd=paths.user_home())
-    context.configure_snapshot_store(chat)
-    context.snapshot(tree)
-    (tree / "a.txt").write_text("new a")
-    (tree / "b.txt").write_text("new b")
-
-    def fail(*args, **kwargs):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(fs, "_build_file", fail)
-    assert fs.undo(str(tree), context=context).startswith("ERROR")
-    assert {p.name: p.read_text() for p in tree.iterdir()} == {"a.txt": "new a", "b.txt": "new b"}
-    assert context.undo.count(tree) == 1
-    monkeypatch.undo()
-    assert fs.undo(str(tree), context=context).startswith("restored directory")
-    assert {p.name: p.read_text() for p in tree.iterdir()} == {"a.txt": "old a"}
-    assert not [p for p in tree.parent.iterdir() if ".undo" in p.name]
 
 
 # --- images and spilled results ---------------------------------------------------

@@ -318,9 +318,9 @@ def test_metachar_selector_is_treated_as_glob(capsys):
 
 
 def test_good_exact_and_glob_selectors_still_resolve(capsys):
-    names = [tool.name for tool in select(["read:lazy", "wiki_*:lazy"]).tools]
+    names = [tool.name for tool in select(["read:lazy", "terminal_*:lazy"]).tools]
     assert "read" in names
-    assert "wiki_write" in names and "wiki_convert" in names
+    assert "terminal_session" in names and "terminal_snapshot" in names
     assert capsys.readouterr().err == ""
 
 

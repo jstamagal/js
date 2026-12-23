@@ -89,14 +89,7 @@ release:
     root="$(realpath -m "${JS_RELEASE_ROOT:-$HOME/.local/share/js}")"
     launcher="${JS_LAUNCHER:-$HOME/.local/bin/js}"
     bin="$(dirname "$launcher")"
-    wiki="$bin/wiki"
     marker="# js launcher written by just install"
-    if [ -e "$wiki" ] || [ -L "$wiki" ]; then
-        case "$(readlink "$wiki" || true)" in
-            "$repo/tools/wiki"|"$root/current/tools/wiki") ;;
-            *) echo "!! $wiki is not this checkout's wiki symlink — remove it and rerun" >&2; exit 1 ;;
-        esac
-    fi
     if [ ! -f "$repo/tools/env.sh" ]; then
         echo "!! no tools yet: run 'just install', which runs this" >&2
         exit 1
@@ -166,7 +159,6 @@ release:
     chmod 755 "$tmp"
     switch
     mv -f "$tmp" "$launcher"
-    ln -sf "$root/current/tools/wiki" "$wiki"
     ln -sf "$root/current/tools/jswarm" "$bin/jswarm"
     if [ -n "${JS_LAUNCHER:-}" ]; then
         "$launcher" --help >/dev/null
@@ -236,12 +228,10 @@ uninstall:
     if [ -z "${JS_LAUNCHER:-}" ] && uv tool list 2>/dev/null | grep -q '^js '; then
         uv tool uninstall js
     fi
-    for tool in wiki jswarm; do
-        link="$(dirname "$launcher")/$tool"
-        case "$(readlink "$link" || true)" in
-            "$(pwd -P)/tools/$tool"|"$root/current/tools/$tool") rm -f "$link" ;;
-        esac
-    done
+    link="$(dirname "$launcher")/jswarm"
+    case "$(readlink "$link" || true)" in
+        "$(pwd -P)/tools/jswarm"|"$root/current/tools/jswarm") rm -f "$link" ;;
+    esac
     for script in "$HOME/.local/share/bash-completion/completions/js" \
         "$HOME/.local/share/zsh/site-functions/_js" "$HOME/.config/fish/completions/js.fish"; do
         if grep -qF 'written by `js completions' "$script" 2>/dev/null; then rm -f "$script"; fi
@@ -332,9 +322,6 @@ test-cli:
 # memory + config harness
 test-memory:
     uv run --extra test pytest -q tests/test_memory_config_harness.py
-# wiki agents' deterministic native tools
-test-wiki:
-    uv run --extra test pytest -q tests/test_wiki_native_tools.py
 
 # ── quality ─────────────────────────────────────────────────────────────────
 # ruff lives in the dev dependency-group, so `uv sync` installs it and it's on

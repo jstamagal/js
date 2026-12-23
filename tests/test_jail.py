@@ -575,7 +575,6 @@ def test_file_tool_results_name_the_jail_tmp_not_the_host_dir(jailed):
         tool("write", jailed, path=js_tmp_file, content="delta\n"),
         tool("read", jailed, path=js_tmp_file),
         tool("remove", jailed, path=tmp_file),
-        tool("undo", jailed, path=tmp_file),
         tool("remove", jailed, path=js_tmp_file),
         tool("remove", jailed, path=js_tmp_file),
     ]
@@ -585,7 +584,7 @@ def test_file_tool_results_name_the_jail_tmp_not_the_host_dir(jailed):
     assert f"/tmp/{name}/a.txt" in results[0]
     assert "gamma" in results[5] + results[6] and f"/tmp/{name}/a.txt" in results[6]
     assert str(Path.home() / ".js" / "tmp" / f"{name}.txt") in results[7]
-    for error in (results[1], results[4], results[12]):
+    for error in (results[1], results[4], results[11]):
         assert error.startswith("ERROR")
 
 
@@ -644,7 +643,7 @@ def test_jail_bind_shows_paths_read_only_unless_rw(jailed, tmp_path):
 @pytest.mark.parametrize("saved", [False, True])
 def test_spilled_tool_results_stay_readable(jailed, tmp_path, saved):
     if saved:
-        jailed.configure_snapshot_store(tmp_path / ".js" / "var" / "sessions" / "-proj" / "chat" / "session.jsonl")
+        jailed.attach_chat(tmp_path / ".js" / "var" / "sessions" / "-proj" / "chat" / "session.jsonl")
     spill_dir = jailed.tool_results_dir
     spill_dir.mkdir(parents=True, exist_ok=True)
     spill = spill_dir / "result-1.txt"

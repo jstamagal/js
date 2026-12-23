@@ -16,7 +16,7 @@ from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, discovery, file_search, fs, patch, task_jobs
+from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry, select
 from js.toolkit.subagents import task
@@ -416,34 +416,6 @@ def test_subagent_boolean_task_max_depth_falls_back_to_default(monkeypatch, tmp_
     actual = task(["work"], agent_id="worker", context=parent)
 
     assert "BOOL_DEPTH_DONE" in actual
-
-def test_subagent_cannot_undo_parent_snapshot(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - undo:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
-    target = tmp_path / "owned.txt"
-    target.write_text("old\n", encoding="utf-8")
-    parent = ToolContext(cwd=tmp_path)
-    fs.fs_read("owned.txt", context=parent)
-    patch.patch("owned.txt", old_string="old", new_string="new", context=parent)
-    tool_results: list[str] = []
-    calls = 0
-
-    def completion_stub(**kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return _fake_tool_result("undo", '{"path":"owned.txt"}')
-        tool_results.append(kwargs["messages"][-1].parts[0].get_model_input())
-        return _fake_stream_result("UNDO_TEST_DONE")
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "undo"))
-
-    actual = task(["try undo"], agent_id="worker", context=parent)
-
-    assert "UNDO_TEST_DONE" in actual
-    assert "no snapshot available" in tool_results[0]
-    assert target.read_text(encoding="utf-8") == "new\n"
-
 
 def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - write:lazy\n")

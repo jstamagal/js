@@ -112,19 +112,3 @@ def test_pi_edit_preserves_bytes_on_invalid_utf8(tmp_path):
     result = pi_edit("sample", [{"oldText": "TARGET", "newText": "changed"}], context=context)
     assert result.startswith("ERROR")
     assert path.read_bytes() == original
-    assert context.undo.count(path) == 0
-
-
-def test_undo_restores_each_pi_mutation_individually(tmp_path):
-    from js.toolkit.fs import undo
-
-    context = ToolContext(cwd=tmp_path)
-    path = tmp_path / "sample"
-    pi_write("sample", "first", context=context)
-    pi_edit("sample", [{"oldText": "first", "newText": "second"}], context=context)
-    pi_write("sample", "third", context=context)
-    for expected in ("second", "first"):
-        undo("sample", context=context)
-        assert path.read_text() == expected
-    undo("sample", context=context)
-    assert not path.exists()

@@ -202,22 +202,22 @@ def test_a_new_role_and_the_default_model_each_get_an_effort(monkeypatch):
 
 
 def test_the_keys_tab_edits_adds_and_clears_keys_in_the_env_file(monkeypatch):
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
     env = paths.global_env_file()
     env.parent.mkdir(parents=True, exist_ok=True)
-    env.write_text("# mine\nTAVILY_API_KEY=old\nKEEP=1\n")
-    # The first row is TYPESAFE_API_KEY, the second TAVILY_API_KEY, its
+    env.write_text("# mine\nSERPER_API_KEY=old\nKEEP=1\n")
+    # The first row is TYPESAFE_API_KEY, the second SERPER_API_KEY, its
     # field holding the old value; an added key gets the cursor, and d then
     # y clears it again.
     drive(monkeypatch,
-          "2" + DOWN + ENTER + DRAW + CLEAR_LINE + "tvly-new" + ENTER
+          "2" + DOWN + ENTER + DRAW + CLEAR_LINE + "sp-new" + ENTER
           + DRAW + END + ENTER + DRAW + "HF_TOKEN" + ENTER + DRAW + "hf secret" + ENTER
           + DRAW + "d" + DRAW + "y" + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     text = env.read_text()
-    assert text.splitlines()[:2] == ["# mine", "TAVILY_API_KEY=tvly-new"]
-    assert dotenv.parse(text) == {"TAVILY_API_KEY": "tvly-new", "KEEP": "1"}
+    assert text.splitlines()[:2] == ["# mine", "SERPER_API_KEY=sp-new"]
+    assert dotenv.parse(text) == {"SERPER_API_KEY": "sp-new", "KEEP": "1"}
     assert oct(env.stat().st_mode & 0o777) == "0o600"
 
 

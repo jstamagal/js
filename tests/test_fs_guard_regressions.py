@@ -11,25 +11,6 @@ from js.toolkit import fs, patch
 from js.toolkit.core import ToolContext
 
 
-@pytest.mark.parametrize("restart", [False, True])
-def test_undo_restores_original_coverage(tmp_path, restart):
-    target = tmp_path / "file.txt"
-    original = "HEAD\n" + "".join(f"L{i:02d}\n" for i in range(2, 21))
-    target.write_text(original)
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-    context.configure_snapshot_store(tmp_path / "session.jsonl")
-    fs.fs_read(str(target), range={"start_line": 1, "end_line": 1}, context=context)
-    assert patch.patch(str(target), old_string="HEAD", new_string="HEAD\n" + "owned\n" * 12, context=context).startswith("patched ")
-    if restart:
-        context = ToolContext(cwd=tmp_path, file_require_read=True)
-        context.configure_snapshot_store(tmp_path / "session.jsonl")
-    assert fs.undo(str(target), context=context).startswith("restored ")
-    assert context.reads.coverage(target).ranges == [(1, 1)]
-    assert patch.patch(str(target), old_string="L11", new_string="ELEVEN", context=context).startswith("ERROR:")
-    assert target.read_text() == original
-    assert patch.patch(str(target), old_string="HEAD", new_string="head", context=context).startswith("patched ")
-
-
 @pytest.mark.parametrize("separator", list("\v\f\x1c\x1d\x1e\x85\u2028\u2029"))
 def test_patch_refuses_unsupported_line_coordinates(tmp_path, separator):
     target = tmp_path / "file.txt"
@@ -41,7 +22,6 @@ def test_patch_refuses_unsupported_line_coordinates(tmp_path, separator):
     result = patch.patch(str(target), old_string="three", new_string="THREE", context=context)
     assert result.startswith("ERROR: unsupported line separator")
     assert target.read_text() == original
-    assert not context.undo.count(target)
 
 
 def test_patch_refuses_a_fifo_without_blocking(tmp_path):

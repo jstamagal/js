@@ -11,9 +11,6 @@ read: a match overwrites, a mismatch names both hashes and writes nothing.
 {{#unless read}}
 Use this surface to create files or append to them.
 {{/unless}}
-{{#if undo}}
-The replaced content is snapshotted, so `undo` brings it back.
-{{/if}}
 When js runs with `-C DIR`, a path outside DIR and the writable paths the
 operator bound is refused with an ERROR.
 A failed write keeps its content: the ERROR names a held id (`h3`) and the

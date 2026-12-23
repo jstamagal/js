@@ -3,7 +3,7 @@
 The jail keeps the agent's tools, and the model driving them, inside DIR.
 Under `-C`:
 
-- every command a tool starts (shell, kernel, terminal, wiki converters) runs
+- every command a tool starts (shell, kernel, terminal) runs
   under bubblewrap. The system is read-only: the host's whole / in the `full`
   root view, only the `JAIL_SYSTEM_DIRS` entries of / (with a fresh /proc) in
   the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`

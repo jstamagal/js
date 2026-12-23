@@ -22,11 +22,11 @@ jail).
 ### What is jailed
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
-  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the wiki
-  converters, MCP stdio servers (one that cannot start in the jail is off
+  Python kernel (and the toolbox on it), `terminal`, `pi_bash`,
+  MCP stdio servers (one that cannot start in the jail is off
   for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
-  jail` line): `read`, `write`, `patch`, `remove`, `undo`, `fs_search`,
+  jail` line): `read`, `write`, `patch`, `remove`, `fs_search`,
   `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
@@ -214,11 +214,11 @@ when it holds files, and js starts.
 the start directory: `-home-ronald-rump-js`. Files: `session.jsonl`
 (append-only; first line `session_metadata` with cwd, home, agent, model,
 mode, command), `session.txt`, `screen.log`, `debug.log`, `workspace`,
-`tool-results/`; when used: `undo/`, `undo.jsonl`, `reads.json`, `images/`
+`tool-results/`; when used: `reads.json`, `images/`
 (hard links of `var/cache/images`), `events.jsonl`, `compactions/`,
 `kernel/`, `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
 swarm runs: a `swarm-…/` chat holding one directory per member. Locks are
-`flock` on the chat dir / `session.jsonl` / `undo.jsonl`; there are no lock
+`flock` on the chat dir / `session.jsonl`; there are no lock
 files.
 
 ## The project chain

@@ -116,11 +116,11 @@ class ReadOnly:
 # Each read-only copy this process made (`open_read_only`), by its session file.
 _read_only: dict[Path, ReadOnly] = {}
 # The files of a chat that change in place: a read-only copy gets copies.
-_COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.UNDO_INDEX, paths.OWN_FOLDERS_FILE)
+_COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.OWN_FOLDERS_FILE)
 # The directories of files a run writes once: a read-only copy gets clones of
 # them (`_clone_or_copy`), never hard links, so nothing the copy's run does to
 # them reaches the held chat.
-_CLONED = (paths.IMAGES_DIR, paths.TOOL_RESULTS_DIR, paths.UNDO_DIR)
+_CLONED = (paths.IMAGES_DIR, paths.TOOL_RESULTS_DIR)
 # linux/fs.h FICLONE: the target shares the source's blocks copy-on-write.
 _FICLONE = 0x40049409
 
@@ -142,9 +142,8 @@ def open_read_only(session_file: Path, pid: int) -> Path:
     process *pid* holds, for a run that resumes it without writing to it.
     The copy is in a directory of its own under the scratch directory, named
     like the chat, and holds what a resume reads: the session file, copied
-    under the journal's shared lock; the workspace record, the undo index and
-    the read ledger, copied; the images, spilled results and undo copies,
-    cloned (`_clone_or_copy`); and any other file inside the chat that a
+    under the journal's shared lock; the workspace record and the read
+    ledger, copied; the images and spilled results, cloned (`_clone_or_copy`); and any other file inside the chat that a
     record names (`_IN_CHAT`), copied. Every file is the copy's own: nothing
     the run does in it changes the held chat. Logs, kernels and subagent chats
     are left out."""

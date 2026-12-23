@@ -25,7 +25,7 @@ from js import (
     session_text,
 )
 from js.swarm_run import AgentSpec, _member_session, swarm_chat
-from js.toolkit import ToolContext, fs
+from js.toolkit import ToolContext
 from js.toolkit.subagents import worker_session
 
 STARTED = datetime(2026, 11, 28, 15, 35, 49)
@@ -65,9 +65,6 @@ def test_the_mapping_names_paths_and_touches_nothing(tmp_path):
     assert paths.chat_dir(project, "prompt", STARTED, 3).name == "prompt-2026-11-28-15-35-3"
     chat = paths.chat_dir(project, "repl", STARTED)
     assert paths.subagent_dir(chat, "meta/creator", 2) == chat / "agents" / "meta__creator-02"
-    login = paths.user_home() / "js" / "js" / "login.py"
-    assert paths.undo_copy_path(chat, login, STARTED) == chat / "undo" / "js" / "js" / "login.py" / "15.35.49.py"
-    assert paths.undo_copy_path(chat, Path("/etc/hosts"), STARTED, 2) == chat / "undo" / "@" / "etc" / "hosts" / "15.35.49-2"
     digest = "a" * 64
     assert paths.image_path(chat, digest) == chat / "images" / digest
     assert paths.shared_image_path(digest).parent == home / "var" / "cache" / "images"
@@ -161,28 +158,6 @@ def test_a_swarm_member_lands_inside_its_swarm(tmp_path, monkeypatch):
     assert config.resolve_session_file(session_store.project_folder(Path.cwd()), "troop-1-kivu") == member
 
 
-def test_undo_round_trips_through_the_chat(tmp_path, monkeypatch):
-    chat_file = session_store.claim(paths.sessions_root() / "-p", "repl")
-    target = paths.user_home() / "code" / "login.py"
-    target.parent.mkdir(parents=True)
-    target.write_text("before\n", encoding="utf-8")
-    first = ToolContext(cwd=target.parent)
-    first.configure_snapshot_store(chat_file)
-    first.snapshot(target)
-    target.write_text("after\n", encoding="utf-8")
-
-    copies = list((chat_file.parent / "undo" / "code" / "login.py").iterdir())
-    assert len(copies) == 1 and copies[0].suffix == ".py"
-    assert copies[0].read_text(encoding="utf-8") == "before\n"
-    assert (chat_file.parent / "undo.jsonl").is_file()
-
-    restarted = ToolContext(cwd=target.parent)
-    restarted.configure_snapshot_store(chat_file)
-    assert fs.undo(str(target), context=restarted).startswith("restored")
-    assert target.read_text(encoding="utf-8") == "before\n"
-    assert not copies[0].exists()
-
-
 def test_an_image_two_chats_send_is_one_file_on_disk(tmp_path):
     data = b"\x89PNG\r\n\x1a\n" + os.urandom(64)
     part = media.store(data, "image/png")
@@ -246,7 +221,7 @@ def test_a_chat_keeps_its_whole_footprint_in_its_directory(tmp_path, monkeypatch
     (chat,) = [path.parent for path in paths.sessions_root().rglob("session.jsonl")]
     assert chat.parent == session_store.project_folder(project)
     assert chat.name.startswith("prompt-") and session_store.is_generated(chat.name)
-    assert {"session.jsonl", "session.txt", "undo", "undo.jsonl"} <= {entry.name for entry in chat.iterdir()}
+    assert {"session.jsonl", "session.txt"} <= {entry.name for entry in chat.iterdir()}
     agent = json.loads((chat / "session.jsonl").read_text(encoding="utf-8").splitlines()[0])["agent"]
     work = paths.chat_work_dir(agent, chat.name)
     elsewhere = [path for path in set(_files(home)) - before

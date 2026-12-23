@@ -13,8 +13,7 @@ commands), `js/run_assembly.py` (what a resume restores), `js/prompt_run.py`
 
 There is **no** `--continue`/`-c`, `--resume`, `--new` or `--fork`. There is no
 lookup by hash or record id. There are no REPL commands `/sessions`, `/resume`,
-`/new`, `/title`, `/rename`, `/lastlog`, `/clear`, `/undo` or `/fork` (`undo` is a
-model tool for file edits). There are no model-written titles.
+`/new`, `/title`, `/rename`, `/lastlog`, `/clear`, `/undo` or `/fork`. There are no model-written titles.
 
 ## The session flags
 

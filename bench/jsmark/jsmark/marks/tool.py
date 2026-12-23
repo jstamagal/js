@@ -61,11 +61,11 @@ class Env:
         self.js.turn_settings.install(ctx, self.cfg)     # as a turn starts
         ctx.tool_registry = self.surface
         # Attached to a chat of its own, as a turn's context is: the chat
-        # keeps its undo store, its read ledger and its spilled results.
+        # keeps its read ledger and its spilled results.
         self.chats += 1
         chat = self.work / "chats" / str(self.chats)
         chat.mkdir(parents=True, exist_ok=True)
-        ctx.configure_snapshot_store(chat / "session.jsonl")
+        ctx.attach_chat(chat / "session.jsonl")
         for name, value in fields.items():
             setattr(ctx, name, value)
         return ctx
@@ -373,15 +373,6 @@ def file_cases(env: Env) -> list[ToolCase]:
                  prepare=lambda e, ctx: [_write(e.ws / "scratch" / "doomed-dir" / f"f{n}.txt", "x\n")
                                          for n in range(50)]),
         ToolCase("remove", "missing", lambda e: [("remove", {"path": _p(e, "scratch/never-there.txt")})], expect="error"),
-        # undo
-        ToolCase("undo", "after-patch", lambda e: [("undo", {"path": str(edit(e))})], fresh=True,
-                 prepare=lambda e, ctx: (edit_file(e, ctx), e.js.call_tool(
-                     e.registry.resolve("patch"), {"file_path": str(edit(e)), "old_string": data.code_line(50),
-                                                   "new_string": "# undo me\n"}, ctx))),
-        ToolCase("undo", "after-remove", lambda e: [("undo", {"path": _p(e, "scratch/undone.txt")})],
-                 prepare=lambda e, ctx: (_write(e.ws / "scratch" / "undone.txt", "back\n"), e.js.call_tool(
-                     e.registry.resolve("remove"), {"path": _p(e, "scratch/undone.txt")}, ctx))),
-        ToolCase("undo", "nothing-to-undo", lambda e: [("undo", {"path": _p(e, "text-1k.txt")})], expect="error"),
     ]
     return out
 
@@ -551,9 +542,6 @@ def web_cases(env: Env) -> list[ToolCase]:
         ToolCase("serper_search", "query", lambda e: [("serper_search", {"query": "jsmark"})], contains="jsmark hit 0"),
         ToolCase("serper_search", "num", lambda e: [("serper_search", {"query": "jsmark", "num": 50})],
                  contains="jsmark hit 49"),
-        ToolCase("tavily_search", "query", lambda e: [("tavily_search", {"query": "jsmark"})], contains="jsmark hit 0"),
-        ToolCase("tavily_search", "max-results", lambda e: [("tavily_search", {"query": "jsmark", "max_results": 20})],
-                 contains="jsmark hit 19"),
         ToolCase("grok_search", "question", lambda e: [("grok_search", {"question": "jsmark"})],
                  contains="jsmark grok answer"),
         ToolCase("grok_search", "domains-no-x", lambda e: [("grok_search", {
@@ -562,10 +550,6 @@ def web_cases(env: Env) -> list[ToolCase]:
         ToolCase("grok_search", "excluded-domains", lambda e: [("grok_search", {
             "question": "jsmark", "excluded_domains": ["example.org"]})],
                  contains=('"excluded_domains": ["example.org"]', "x_search")),
-        ToolCase("exa_search", "query", lambda e: [("exa_search", {"query": "jsmark"})], contains="jsmark hit 0"),
-        ToolCase("exa_search", "num-text-chars", lambda e: [("exa_search", {"query": "jsmark", "num": 30,
-                                                                            "text_chars": 300})],
-                 contains="jsmark hit 29"),
         ToolCase("docs_search", "library", lambda e: [("docs_search", {"library": "prompt-toolkit"})],
                  contains="jsmark docs line"),
         ToolCase("docs_search", "topic-tokens", lambda e: [("docs_search", {"library": "prompt-toolkit",
@@ -752,56 +736,6 @@ def terminal_cases(env: Env) -> list[ToolCase]:
         ToolCase(SN, "missing-session", lambda e: [(SN, {"session": "zz-none"})], expect="error"),
     ]
     return [replace(case, shared="terminal") for case in cases]
-
-
-def wiki_cases(env: Env) -> list[ToolCase]:
-    vault = lambda e: _p(e, "scratch/vault")  # noqa: E731
-    counter = [0]
-
-    def fresh_vault(e, ctx):
-        root = e.ws / "scratch" / "vault"
-        if root.exists():
-            shutil.rmtree(root)
-        e.js.make_vault(root)
-
-    def slugged() -> str:
-        counter[0] += 1
-        return f"jsmark-page-{counter[0]}"
-
-    W = "wiki_write"
-    out = [
-        ToolCase("wiki_convert", "markdown", lambda e: [("wiki_convert", {"path": _p(e, "pages.md")})]),
-        ToolCase("wiki_convert", "html", lambda e: [("wiki_convert", {"path": _p(e, "page.html")})]),
-        ToolCase("wiki_convert", "pdf-into-vault", lambda e: [("wiki_convert", {"path": _p(e, "doc.pdf"),
-                                                                                "vault": vault(e)})],
-                 prepare=fresh_vault),
-        ToolCase("wiki_convert", "missing", lambda e: [("wiki_convert", {"path": _p(e, "no.md")})], expect="error"),
-    ]
-    for kind in env.js.schema_enum(env.registry, W, "kind"):
-        args = {"kind": kind, "body": "jsmark page body\n\n" + "Text of the page. " * 200, "title": f"JS Mark {kind}",
-                "tags": "jsmark,bench"}
-        if kind == "source":
-            args.update(source="inbox/unit/source.md")
-        if kind == "concept":
-            args.update(confidence="medium", source_count=2)
-        out.append(ToolCase(W, kind, lambda e, a=args: [(W, {**a, "vault": vault(e), "slug": slugged()})],
-                            prepare=fresh_vault))
-    out += [
-        ToolCase(W, "overwrite", lambda e: [(W, {"vault": vault(e), "kind": "entity", "slug": "fixed", "body": "b",
-                                                 "title": "Fixed", "overwrite": True})], prepare=fresh_vault),
-        ToolCase(W, "override-dedup", lambda e: [(W, {"vault": vault(e), "kind": "entity", "slug": "fixed-2",
-                                                      "body": "b", "title": "Fixed", "override_dedup": True})],
-                 prepare=fresh_vault),
-        ToolCase(W, "no-vault", lambda e: [(W, {"vault": _p(e, "scratch/not-a-vault"), "kind": "entity",
-                                                "body": "b"})], expect="error"),
-        ToolCase("wiki_finish_ingest", "unit", lambda e: [("wiki_finish_ingest", {
-            "vault": vault(e), "unit": "unit", "title": "JS Mark source", "note": "pages written"})],
-                 prepare=lambda e, ctx: (fresh_vault(e, ctx), e.js.inbox_unit(e.ws / "scratch" / "vault")),
-                 samples_min=3, samples_max=5),
-        ToolCase("wiki_finish_ingest", "missing-unit", lambda e: [("wiki_finish_ingest", {
-            "vault": vault(e), "unit": "zz", "title": "t"})], prepare=fresh_vault, expect="error"),
-    ]
-    return out
 
 
 def swarm_cases(env: Env) -> list[ToolCase]:
@@ -1041,7 +975,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
 
 
 BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
-            terminal_cases, wiki_cases, swarm_cases, board_cases, batch_cases, result_cases, generate_cases)
+            terminal_cases, swarm_cases, board_cases, batch_cases, result_cases, generate_cases)
 
 
 def tool_cases(env: Env) -> list[ToolCase]:

@@ -21,7 +21,6 @@ CORE_TOOL_NAMES = {
     "fs_search",
     "remove",
     "patch",
-    "undo",
     "shell",
     "fetch",
     "skill",
@@ -96,7 +95,6 @@ def test_file_tool_rename_and_alias_resolution():
     assert registry.resolve("fs_search").name == "fs_search"
     assert registry.resolve("remove").name == "remove"
     assert registry.resolve("patch").name == "patch"
-    assert registry.resolve("undo").name == "undo"
     assert registry.resolve("fs_read") is None
     assert registry.resolve("cat") is None
     assert registry.resolve("grep") is None
@@ -150,16 +148,6 @@ def test_no_agent_directory_is_a_tool():
 
     assert agents
     assert not [name for name in agents if registry.resolve(name.replace("/", "__")) or registry.resolve(name)]
-
-
-def test_wiki_tool_params_have_descriptions():
-    registry = build_default_registry()
-
-    for tool in registry.tools:
-        if not tool.name.startswith("wiki_"):
-            continue
-        for name, schema in tool.params.items():
-            assert schema.get("description", "").strip(), f"{tool.name}.{name}"
 
 
 # --- co-present-tool-name conditional blocks -------------------------------- #

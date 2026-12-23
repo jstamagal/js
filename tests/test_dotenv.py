@@ -136,15 +136,15 @@ def test_search_tool_reads_a_key_supplied_only_by_dotenv(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The end the feature exists for: a .env-only key reaches the setting
-    tavily_search reads."""
+    serper_search reads."""
 
     _isolate(tmp_path, monkeypatch)
-    (tmp_path / ".env").write_text("TAVILY_API_KEY=from-dotenv\n")
+    (tmp_path / ".env").write_text("SERPER_API_KEY=from-dotenv\n")
     # delenv records the pre-state, so the value load() writes into the real
     # os.environ is removed again at teardown.
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
     dotenv.load(cwd=tmp_path)
-    assert setting_layers.apply_env_overrides({})["TAVILY_API_KEY"] == "from-dotenv"
+    assert setting_layers.apply_env_overrides({})["SERPER_API_KEY"] == "from-dotenv"
 
 
 def test_registered_setting_can_stop_dotenv_parent_walk(tmp_path):

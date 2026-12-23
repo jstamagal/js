@@ -236,7 +236,7 @@ references/jail-and-home.md.
 ## References
 
 - references/command-line.md: every option by group, the parsing rules,
-  the `js <command>` table, wiki.
+  the `js <command>` table.
 - references/headless-and-acp.md: mode selection, prompt assembly,
   sessions, stdout/stderr, exit codes, `--json`/`--json-stream` shapes,
   listings, `--loop`/`--lock`, ACP, mode detection.

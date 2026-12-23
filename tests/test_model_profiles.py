@@ -24,7 +24,7 @@ from js.toolkit import ToolContext
 from js.toolkit.registry import TurnToolSurface, build_default_registry
 from js.toolkit.subagents import task
 
-FOURTEEN = ("read", "write", "fs_search", "remove", "patch", "undo", "shell", "fetch",
+THIRTEEN = ("read", "write", "fs_search", "remove", "patch", "shell", "fetch",
             "skill", "task", "browse", "terminal_session", "terminal_snapshot", "jev")
 
 
@@ -36,7 +36,7 @@ def fresh_warnings():
 def _agent(tmp_path: Path, models: list | None = None) -> Path:
     prompts = tmp_path / "prompts" / "surface-agent"
     prompts.mkdir(parents=True)
-    manifest: dict = {"tools": [f"{name}:eager" for name in FOURTEEN]}
+    manifest: dict = {"tools": [f"{name}:eager" for name in THIRTEEN]}
     if models is not None:
         manifest["models"] = models
     (prompts / "agent.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
@@ -64,7 +64,7 @@ def test_the_agent_without_a_matching_profile_keeps_its_fourteen_tools(tmp_path)
 
     spec = persona.load_configured_prompt_spec(_cfg(tmp_path, prompts), expand=False)
 
-    assert _selected(spec) == set(FOURTEEN)
+    assert _selected(spec) == set(THIRTEEN)
     assert spec.model_profile is None
 
 
@@ -95,11 +95,11 @@ def test_replace_keeps_the_tools_yaml_core_tag_when_it_is_defined(tmp_path):
 
 
 def test_prepend_bans_ahead_of_the_agent_chain(tmp_path):
-    prompts = _agent(tmp_path, [{"match": "qwen", "mode": "prepend", "tools": ["remove:ban", "undo:ban"]}])
+    prompts = _agent(tmp_path, [{"match": "qwen", "mode": "prepend", "tools": ["remove:ban", "patch:ban"]}])
 
     spec = persona.load_configured_prompt_spec(_cfg(tmp_path, prompts), expand=False)
 
-    assert _selected(spec) == set(FOURTEEN) - {"remove", "undo"}
+    assert _selected(spec) == set(THIRTEEN) - {"remove", "patch"}
 
 
 def test_match_is_tested_against_the_provider_id_too(tmp_path):
@@ -146,7 +146,7 @@ def test_a_profile_that_leaves_no_tools_is_ignored_with_one_warning(tmp_path, ca
     first = persona.load_configured_prompt_spec(cfg, expand=False)
     second = persona.load_configured_prompt_spec(cfg, expand=False)
 
-    assert _selected(first) == _selected(second) == set(FOURTEEN)
+    assert _selected(first) == _selected(second) == set(THIRTEEN)
     assert first.sampling == {}
     assert capsys.readouterr().err.count("qwen") == 1
 
@@ -169,7 +169,7 @@ def test_a_run_reloads_its_spec_for_the_model_it_settled_on(tmp_path):
     prompts = _agent(tmp_path, [{"match": "qwen", "tools": ["shell:eager"], "core": False}])
     cfg = _cfg(tmp_path, prompts, model="startup-model")
     spec = persona.load_configured_prompt_spec(cfg, expand=False)
-    assert _selected(spec) == set(FOURTEEN)
+    assert _selected(spec) == set(THIRTEEN)
 
     settled = run_assembly.settle(cfg, model="qwen3-coder")
 

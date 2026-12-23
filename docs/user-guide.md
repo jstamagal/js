@@ -19,11 +19,10 @@ them as `sh -s -- --full`.
 
 It gets git and a C compiler when they are missing, puts js's CLI tools in
 `~/js/tools/bin` (the latest releases through eget, listed in
-`defaults/tools/`), puts `js`, `wiki` and `jswarm` on PATH in `~/.local/bin`,
+`defaults/tools/`), puts `js` and `jswarm` on PATH in `~/.local/bin`,
 downloads the Chromium build
 `browser_probe` drives, and then asks for what is missing: each key js uses that is set neither in the
-environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
-`EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
+environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
 `~/.js/etc/auth/.env` at mode 600, Enter skips), and a default model when the configured
 one has no provider to run on: add a provider through the login flow until the
 default model routes. Without a terminal
@@ -34,7 +33,7 @@ Use `~/js` for development. The live `js` runs from a frozen release in
 `just install` in the main checkout to make it live. New launches follow
 `current`; running sessions keep their original release. Reinstalling the same
 commit just switches back to it. `just uninstall` removes the launcher, the
-`wiki` and `jswarm` symlinks and the Tab completion.
+`jswarm` symlink and the Tab completion.
 
 The install includes the kernel, vision and browser packages. An agent has
 kernel/toolbox when its agent.yaml lists them. Playwright does not publish
@@ -1076,7 +1075,7 @@ doing anything, so the working directory, project config lookup, and tools all
 see `<dir>`, and it puts the tools in a jail:
 
 - Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
-  `terminal_session`, the wiki converters, the MCP stdio servers) runs under
+  `terminal_session`, the MCP stdio servers) runs under
   bubblewrap. `<dir>` is
   bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
   `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`
@@ -1108,7 +1107,7 @@ see `<dir>`, and it puts the tools in a jail:
   (the system bus, nix, tailscale). bwrap's `no_new_privs` stops `sudo`,
   `pkexec` and every setuid program. TCP listeners on the host stay
   reachable, since the network is shared.
-- The file tools (`read`, `write`, `patch`, `remove`, `undo`, `fs_search`,
+- The file tools (`read`, `write`, `patch`, `remove`, `fs_search`,
   `fetch file://` and `save=`, `browse` screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
   path under `/tmp` or `~/.js/tmp` names the file the jailed commands see there.
@@ -1592,20 +1591,6 @@ writes `descriptions/<piece>.md` in the archive area, which the index takes in.
 When it cannot run, the rules' work stands and the descriptions wait for the next
 run. `js -a cleanup` is the same agent as a conversation.
 
-## Wiki Agents
-
-Installed `wiki-*` prompt-directory agents own wiki workflows. Friendly wrapper:
-
-```bash
-wiki create ~/wiki "research notes"
-wiki ingest ~/wiki --unit ~/wiki/inbox/source.md
-wiki flow ~/wiki "ingest inbox"
-wiki query ~/wiki "what supports this claim?"
-wiki lint ~/wiki
-```
-
-Native tools keep conversion, page schema/dedup, and ingest close-out deterministic.
-
 ## Prompt-Directory Agents
 
 Use `/` between directory names to select a nested agent. For example,
@@ -1687,7 +1672,7 @@ tools:
 Each entry is `NAME` or `NAME:modifier`: `eager` publishes the tool from the
 first call, `lazy` puts it in the `tool_discovery` catalog, `ban` removes it,
 and a bare `NAME` is `NAME:eager`. Names can be globs (`"*:ban"`,
-`wiki_*:lazy`) and `tag:NAME` pulls in a tag from `~/.js/tools.yaml`. A tool no
+`terminal_*:lazy`) and `tag:NAME` pulls in a tag from `~/.js/tools.yaml`. A tool no
 entry matches is not available; no entries means the model gets no tools.
 `/tools rules` shows the resolved table. The same entries are what
 `js --tools LIST` (replacing the agent's list for one run), `js init agent -t`

@@ -10,7 +10,7 @@
 #               a box that had --full keeps it on later runs
 #   --no-sudo   never touch the package manager; everything is rootless
 #   --yes       ask nothing; API keys come from the environment and are saved
-#               (TYPESAFE_API_KEY=... TAVILY_API_KEY=... sh -s -- --yes)
+#               (TYPESAFE_API_KEY=... SERPER_API_KEY=... sh -s -- --yes)
 #   --update    every tool to its latest release, rustup update, git pull
 #   --tools     only the tools in ~/js/tools, not js itself or the hooks
 #

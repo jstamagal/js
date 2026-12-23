@@ -164,7 +164,6 @@ class TurnSetting:
 
 
 TURN_SETTINGS: tuple[TurnSetting, ...] = (
-    TurnSetting("undo_snapshot_bytes_max", "UNDO_SNAPSHOT_BYTES_MAX", integer, on_context=True),
     TurnSetting("tool_argument_strict", "TOOL_ARGUMENT_STRICT", flag),
     TurnSetting("jail_clean_private_dirs", "JAIL_CLEAN_PRIVATE_DIRS", flag, on_context=True),
     TurnSetting("jail_hide_network_filesystems", "JAIL_HIDE_NETWORK_FILESYSTEMS", flag, on_context=True),
@@ -194,8 +193,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("browse_allow_private_network", "BROWSE_ALLOW_PRIVATE_NETWORK", flag, on_context=True),
     TurnSetting("browse_stealth", "BROWSE_STEALTH", flag, on_context=True),
     TurnSetting("context7_api_key", "CONTEXT7_API_KEY", text, on_context=True),
-    TurnSetting("exa_api_key", "EXA_API_KEY", text, on_context=True),
-    TurnSetting("tavily_api_key", "TAVILY_API_KEY", text, on_context=True),
     TurnSetting("serper_api_key", "SERPER_API_KEY", text, on_context=True),
     TurnSetting("grok_search_model", "GROK_SEARCH_MODEL", text, on_context=True),
     TurnSetting("grok_search_timeout", "GROK_SEARCH_TIMEOUT", integer, on_context=True),

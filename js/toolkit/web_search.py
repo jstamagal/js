@@ -179,8 +179,6 @@ def _key(name: str, context: ToolContext) -> str | None:
 # The setting each keyed search tool reads its API key from.
 API_KEY_SETTINGS = {
     "serper_search": "SERPER_API_KEY",
-    "tavily_search": "TAVILY_API_KEY",
-    "exa_search": "EXA_API_KEY",
 }
 
 
@@ -258,82 +256,6 @@ def serper_search(
         parts.append(f"answer box: {answer}")
     parts.append(numbered)
     return truncate("\n\n".join(parts), context)
-
-
-def tavily_search(
-    query: str,
-    max_results: int | None = 8,
-    context: ToolContext | None = None,
-) -> str:
-    assert context is not None
-    query = text_or_default(query).strip()
-    if not query:
-        return "ERROR: query is required"
-    key = _key("TAVILY_API_KEY", context)
-    if key is None:
-        return "ERROR: TAVILY_API_KEY is not set"
-    reply = _http_json(
-        "https://api.tavily.com/search",
-        method="POST",
-        headers={"Authorization": f"Bearer {key}"},
-        payload={
-            "query": query,
-            "max_results": _bounded_int(max_results, 8, minimum=1, maximum=20),
-            "include_answer": True,
-        },
-        secrets=(key,),
-        timeout=context.fetch_timeout_s,
-        context=context,
-    )
-    if isinstance(reply, str):
-        return reply
-    results = reply.get("results")
-    if results is None:
-        results = []
-    numbered = _numbered(results, url_key="url", body_key="content")
-    if numbered.startswith("ERROR: "):
-        return numbered
-    parts: list[str] = []
-    answer = str(reply.get("answer") or "").strip()
-    if answer:
-        parts.append(f"answer: {answer}")
-    parts.append(numbered)
-    return truncate("\n\n".join(parts), context)
-
-
-def exa_search(
-    query: str,
-    num: int | None = 8,
-    text_chars: int | None = 1500,
-    context: ToolContext | None = None,
-) -> str:
-    assert context is not None
-    query = text_or_default(query).strip()
-    if not query:
-        return "ERROR: query is required"
-    key = _key("EXA_API_KEY", context)
-    if key is None:
-        return "ERROR: EXA_API_KEY is not set"
-    reply = _http_json(
-        "https://api.exa.ai/search",
-        method="POST",
-        headers={"x-api-key": key},
-        payload={
-            "query": query,
-            "numResults": _bounded_int(num, 8, minimum=1, maximum=100),
-            "type": "auto",
-            "contents": {"text": {"maxCharacters": _bounded_int(text_chars, 1500, minimum=100)}},
-        },
-        secrets=(key,),
-        timeout=context.fetch_timeout_s,
-        context=context,
-    )
-    if isinstance(reply, str):
-        return reply
-    results = reply.get("results")
-    if results is None:
-        results = []
-    return truncate(_numbered(results, url_key="url", body_key="text"), context)
 
 
 # The saved login grok_search goes through: the CLIProxyAPI one.
@@ -703,10 +625,9 @@ def browse(
     )
     try:
         if shot_path is not None:
-            context.snapshot(shot_path)
-            # Drop any file already at the path: the snapshot keeps its
-            # bytes for undo, and success is then `shot_path.exists()`,
-            # which a stale file would otherwise answer for obscura.
+            context.changed(shot_path)
+            # Success is `shot_path.exists()`, which a stale file would
+            # otherwise answer for obscura.
             shot_path.unlink(missing_ok=True)
         result = run_capped(
             argv,
@@ -756,31 +677,6 @@ def tools() -> tuple[Tool, ...]:
             {
                 "query": {"type": "string"},
                 "num": {"type": "integer", "minimum": 1, "maximum": 100, "default": 8},
-            },
-            required=("query",),
-            read_only=True,
-            presentation=Presentation(key=("query",), fold_noun="search"),
-        ),
-        Tool(
-            "tavily_search",
-            load_description("tavily_search"),
-            tavily_search,
-            {
-                "query": {"type": "string"},
-                "max_results": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
-            },
-            required=("query",),
-            read_only=True,
-            presentation=Presentation(key=("query",), fold_noun="search"),
-        ),
-        Tool(
-            "exa_search",
-            load_description("exa_search"),
-            exa_search,
-            {
-                "query": {"type": "string"},
-                "num": {"type": "integer", "minimum": 1, "maximum": 100, "default": 8},
-                "text_chars": {"type": "integer", "minimum": 100, "default": 1500},
             },
             required=("query",),
             read_only=True,

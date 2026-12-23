@@ -9,7 +9,7 @@ from js.toolkit.core import ToolContext
 
 def _context(tmp_path, session):
     context = ToolContext(cwd=tmp_path, file_require_read=True)
-    context.configure_snapshot_store(session)
+    context.attach_chat(session)
     return context
 
 
@@ -58,13 +58,13 @@ def test_switching_sessions_restores_only_the_selected_sessions_reads(tmp_path):
     first_session = tmp_path / "first" / "session.jsonl"
     context = _context(tmp_path, first_session)
     fs.fs_read(str(target), context=context)
-    context.configure_snapshot_store(tmp_path / "second" / "session.jsonl")
+    context.attach_chat(tmp_path / "second" / "session.jsonl")
 
     refused = fs.write(str(target), content="wrong\n", overwrite=True, context=context)
 
     assert refused.startswith("ERROR:")
     assert target.read_text(encoding="utf-8") == "old\n"
-    context.configure_snapshot_store(first_session)
+    context.attach_chat(first_session)
     restored = fs.write(str(target), content="new\n", overwrite=True, context=context)
     assert not restored.startswith("ERROR:")
     assert target.read_text(encoding="utf-8") == "new\n"

@@ -32,7 +32,6 @@ from . import (
     tool_suites,
     toolbox,
     web_search,
-    wiki,
 )
 from .core import CatalogEntry, Tool
 from .descriptions import render_tool_name_sections
@@ -158,7 +157,7 @@ class ToolRegistry:
         # Resolve each description's co-present-tool-name blocks against the tools
         # actually on this surface. This is the one model-facing chokepoint every
         # path funnels through (select()'d surfaces and the raw full registry that
-        # commit/wiki hand straight to the model), so it is leak-proof: a
+        # commit hands straight to the model), so it is leak-proof: a
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         present = frozenset(self.by_name)
@@ -1044,7 +1043,6 @@ def build_default_registry(
             ("browser", browser.tools()),
             ("meta", skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
             ("media", generate.tools()),
-            ("wiki", wiki.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
             ("swarm", _swarm_tools()),

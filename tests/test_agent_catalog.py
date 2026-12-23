@@ -168,7 +168,7 @@ def test_an_agent_that_does_not_load_is_a_load_problem(home, files):
 
 
 def test_a_tool_entry_that_selects_no_tool_is_a_tool_problem(home):
-    _agent(home, "typo", manifest="tools: [read:eager, bowser_probe:eager, 'wiki_*:lazy']\n")
+    _agent(home, "typo", manifest="tools: [read:eager, bowser_probe:eager, 'fs_*:lazy']\n")
     entry = _entries()["typo"]
     assert _codes(entry) == ["tool"]
     assert "bowser_probe" in entry.problems[0].detail

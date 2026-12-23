@@ -37,8 +37,6 @@ from . import (
 # The keys js reads from the environment, and what each one is for.
 KEYS: tuple[tuple[str, str], ...] = (
     ("TYPESAFE_API_KEY", "jev"),
-    ("TAVILY_API_KEY", "tavily_search"),
-    ("EXA_API_KEY", "exa_search"),
     ("SERPER_API_KEY", "serper_search"),
     ("CONTEXT7_API_KEY", "docs_search, which also runs without one at a lower rate limit"),
 )

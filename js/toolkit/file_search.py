@@ -208,7 +208,7 @@ def _glob_asks_for_hidden(pattern: str | None) -> bool:
 def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
     """Identity of the file a search described, so the dedup cache stops
     describing a tree that moved underneath it: any edit, external write, or
-    undo restore changes at least mtime or size."""
+    replaced file changes at least mtime or size."""
     try:
         info = path.stat()
     except OSError:

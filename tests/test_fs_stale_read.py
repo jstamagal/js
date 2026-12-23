@@ -21,8 +21,6 @@ def test_overwriting_a_10k_line_file_needs_one_read(tmp_path):
 
     assert result.startswith("wrote "), result
     assert target.read_text(encoding="utf-8") == "fresh\n"
-    assert fs.undo(str(target), context=context).startswith("restored ")
-    assert target.read_text(encoding="utf-8") == _lines(10_000)
 
 
 def test_overwrite_still_needs_a_read(tmp_path):
@@ -57,11 +55,11 @@ def test_hash_mismatch_is_named_when_no_copy_of_the_read_is_held(tmp_path):
     target.write_text("as read\n", encoding="utf-8")
     session = tmp_path / "session.jsonl"
     first = ToolContext(cwd=tmp_path, file_require_read=True)
-    first.configure_snapshot_store(session)
+    first.attach_chat(session)
     fs.fs_read(file_path=str(target), context=first)
     # A restarted process keeps the coverage but not the content that was read.
     context = ToolContext(cwd=tmp_path, file_require_read=True)
-    context.configure_snapshot_store(session)
+    context.attach_chat(session)
     target.write_text("moved underneath\n", encoding="utf-8")
 
     result = patch.patch(file_path=str(target), old_string="moved", new_string="kept", context=context)
@@ -143,7 +141,7 @@ def test_a_diff_over_the_result_budget_is_withheld_and_a_short_edit_stays_gated_
     assert changed_read.startswith("patched "), changed_read
 
 
-def test_an_overwrite_retry_after_a_withheld_diff_discards_the_change_and_undo_restores_it(tmp_path):
+def test_an_overwrite_retry_after_a_withheld_diff_discards_the_change(tmp_path):
     target, context, changed = _rewrite_lines_100_to_180_outside_js(tmp_path)
 
     refused = fs.write(file_path=str(target), content="mine\n", overwrite=True, context=context)
@@ -153,8 +151,6 @@ def test_an_overwrite_retry_after_a_withheld_diff_discards_the_change_and_undo_r
 
     assert retried.startswith("wrote "), retried
     assert target.read_text(encoding="utf-8") == "mine\n"
-    assert fs.undo(str(target), context=context).startswith("restored ")
-    assert target.read_text(encoding="utf-8") == changed
 
 
 def test_after_a_partial_read_overwrite_the_new_content_is_editable(tmp_path):

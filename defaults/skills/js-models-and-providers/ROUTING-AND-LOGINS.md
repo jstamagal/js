@@ -152,7 +152,7 @@ home lists 187 providers. `js --list-providers --json` shows them all.
 - **Provider keys:** the `key env` column above, plus the env names of models.dev providers.
 - **Run-wide:** `JS_MODEL`, `JS_PROVIDER`, `JS_BASE_URL` (plain, or the `-u` form), `JS_API_KEY`, `JS_EFFORT`/`JS_REASONING`, `JS_OUTPUT_TOKENS_MAX`/`JS_MAX_OUTPUT_TOKENS`, `JS_CONTEXT_SIZE`/`JS_CONTEXT_WINDOW`, `JS_VISION`, `JS_THINKING_BUDGET`, `JS_TEMPERATURE` and the other `JS_<SAMPLING_FIELD>`. Every setting `NAME` is env `JS_NAME`; `settings.env_names_for` lists the extra alias, if any.
 - **Media (`js generate`):** `ELEVENLABS_API_KEY`, `HF_TOKEN`, `JS_IMAGE_MODEL`, `JS_VIDEO_MODEL`, `JS_TTS_MODEL`, `JS_STT_MODEL`, `JS_MUSIC_MODEL`, `JS_SFX_MODEL`.
-- **Tool keys** (`install.KEYS`, which `just install` asks for when unset): `TYPESAFE_API_KEY` (jev), `TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`.
+- **Tool keys** (`install.KEYS`, which `just install` asks for when unset): `TYPESAFE_API_KEY` (jev), `SERPER_API_KEY`, `CONTEXT7_API_KEY`.
 
 Which builtin keys are set, right now:
 

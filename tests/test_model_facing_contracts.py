@@ -54,14 +54,11 @@ def test_patch_schema_has_complete_scalar_and_nonempty_batch_forms():
 def test_closed_sets_and_numeric_bounds_match_handler_contracts():
     specs = _specs(
         "serper_search",
-        "tavily_search",
-        "exa_search",
         "docs_search",
         "browse",
         "terminal_session",
         "terminal_snapshot",
         "browser_probe",
-        "wiki_write",
     )
     properties = {
         name: spec["parameters"]["properties"]
@@ -74,14 +71,7 @@ def test_closed_sets_and_numeric_bounds_match_handler_contracts():
     assert set(properties["terminal_session"]["action"]["enum"]) == {
         "start", "send", "look", "resize", "stop", "list",
     }
-    assert set(properties["wiki_write"]["kind"]["enum"]) == {
-        "source", "entity", "concept", "synthesis",
-    }
-    assert properties["wiki_write"]["vault"]["minLength"] == 1
     assert (properties["serper_search"]["num"]["minimum"], properties["serper_search"]["num"]["maximum"]) == (1, 100)
-    assert (properties["tavily_search"]["max_results"]["minimum"], properties["tavily_search"]["max_results"]["maximum"]) == (1, 20)
-    assert (properties["exa_search"]["num"]["minimum"], properties["exa_search"]["num"]["maximum"]) == (1, 100)
-    assert properties["exa_search"]["text_chars"]["minimum"] == 100
     assert properties["docs_search"]["tokens"]["minimum"] == 500
     assert (properties["terminal_session"]["wait_ms"]["minimum"], properties["terminal_session"]["wait_ms"]["maximum"]) == (0, 120_000)
     assert (properties["terminal_session"]["cols"]["minimum"], properties["terminal_session"]["cols"]["maximum"]) == (1, 400)

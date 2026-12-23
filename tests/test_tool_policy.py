@@ -21,7 +21,6 @@ tags:
     - read:eager
     - write:eager
     - patch:eager
-    - undo:eager
     - docs_search:lazy
   code_hacker:
     - shell:eager
@@ -59,7 +58,7 @@ def test_spec_example_code_hacker_has_shell_eager_above_the_editor_drop(tmp_path
     states = _states(full, ["tag:code_hacker"], config)
 
     assert states["shell"] == "eager"
-    assert {states[name] for name in ("read", "write", "patch", "undo")} == {"eager"}
+    assert {states[name] for name in ("read", "write", "patch")} == {"eager"}
     assert states["docs_search"] == "lazy"
     assert states["fetch"] == "ban"
     assert states["task"] == "ban"
@@ -99,7 +98,7 @@ def test_select_splits_eager_lazy_and_leaves_banned_and_unnamed_tools_off(tmp_pa
     selected = full.select(["tag:code_hacker"], config=config)
 
     names = {tool.name for tool in selected.tools}
-    assert names == {"shell", "read", "write", "patch", "undo", "docs_search"}
+    assert names == {"shell", "read", "write", "patch", "docs_search"}
     assert selected.lazy == {"docs_search"}
 
     unnamed = full.select(["read:eager"], config=config)
@@ -109,13 +108,13 @@ def test_select_splits_eager_lazy_and_leaves_banned_and_unnamed_tools_off(tmp_pa
 def test_intrinsic_read_only_tag_with_a_ban_ahead_of_it():
     full = build_default_registry()
     read_only = {tool.name for tool in full.tools if tool.read_only}
-    assert {"read", "fs_search", "tavily_search"} <= read_only
+    assert {"read", "fs_search", "serper_search"} <= read_only
     assert not {"write", "shell", "patch", "remove", "task"} & read_only
 
-    states = _states(full, ["tavily_search:ban", "tag:read_only"], policy.ToolsConfig())
+    states = _states(full, ["serper_search:ban", "tag:read_only"], policy.ToolsConfig())
 
-    assert states["tavily_search"] == "ban"
-    assert all(states[name] == "eager" for name in read_only - {"tavily_search"})
+    assert states["serper_search"] == "ban"
+    assert all(states[name] == "eager" for name in read_only - {"serper_search"})
     assert states["write"] is None
 
 

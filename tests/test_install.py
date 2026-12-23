@@ -46,36 +46,36 @@ def _login(provider_id: str, models: list[str]) -> None:
 def test_a_key_in_the_environment_or_the_env_file_is_not_missing():
     env_file = paths.global_env_file()
     env_file.parent.mkdir(parents=True, exist_ok=True)
-    env_file.write_text("EXA_API_KEY=from-file\nSERPER_API_KEY=\n", encoding="utf-8")
+    env_file.write_text("SERPER_API_KEY=from-file\nCONTEXT7_API_KEY=\n", encoding="utf-8")
 
-    missing = install.missing_keys({"TAVILY_API_KEY": "from-env"}, env_file)
+    missing = install.missing_keys({"TYPESAFE_API_KEY": "from-env"}, env_file)
 
-    assert _names(missing) == ["TYPESAFE_API_KEY", "SERPER_API_KEY", "CONTEXT7_API_KEY"]
+    assert _names(missing) == ["CONTEXT7_API_KEY"]
 
 
 def test_answers_are_saved_mode_600_and_enter_skips():
     env_file = paths.global_env_file()
-    ask = _answers("ts-key", "", "  exa-key  ", "", "")
+    ask = _answers("ts-key", "", "  c7-key  ")
 
     saved = install.ask_keys({}, env_file, ask)
 
-    assert saved == ["TYPESAFE_API_KEY", "EXA_API_KEY"]
+    assert saved == ["TYPESAFE_API_KEY", "CONTEXT7_API_KEY"]
     assert len(ask.asked) == len(install.KEYS)
     assert dotenv.parse(env_file.read_text(encoding="utf-8")) == {
-        "TYPESAFE_API_KEY": "ts-key", "EXA_API_KEY": "exa-key"}
+        "TYPESAFE_API_KEY": "ts-key", "CONTEXT7_API_KEY": "c7-key"}
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
 
 
 def test_a_rerun_asks_only_for_the_keys_still_missing():
     env_file = paths.global_env_file()
-    install.ask_keys({}, env_file, _answers("ts-key", "", "exa-key", "", ""))
-    ask = _answers("tavily-key", "", "")
+    install.ask_keys({}, env_file, _answers("ts-key", "", ""))
+    ask = _answers("serper-key", "")
 
     install.ask_keys({}, env_file, ask)
 
     named = [[name for name, _use in install.KEYS if name in prompt] for prompt in ask.asked]
-    assert named == [["TAVILY_API_KEY"], ["SERPER_API_KEY"], ["CONTEXT7_API_KEY"]]
-    assert _names(install.missing_keys({}, env_file)) == ["SERPER_API_KEY", "CONTEXT7_API_KEY"]
+    assert named == [["SERPER_API_KEY"], ["CONTEXT7_API_KEY"]]
+    assert _names(install.missing_keys({}, env_file)) == ["CONTEXT7_API_KEY"]
 
 
 def test_a_closed_terminal_stops_the_questions():
@@ -100,9 +100,9 @@ def test_a_key_joins_an_existing_env_file_and_tightens_its_mode():
     env_file.write_bytes(b"OTHER=1\nLATIN=caf\xe9")
     env_file.chmod(0o644)
 
-    install.ask_keys({}, env_file, _answers("", "", "a b#c", "", ""))
+    install.ask_keys({}, env_file, _answers("", "", "a b#c"))
 
-    assert env_file.read_bytes() == b'OTHER=1\nLATIN=caf\xe9\nEXA_API_KEY="a b#c"\n'
+    assert env_file.read_bytes() == b'OTHER=1\nLATIN=caf\xe9\nCONTEXT7_API_KEY="a b#c"\n'
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
 
 
@@ -165,10 +165,10 @@ def test_without_a_terminal_it_names_what_is_missing_and_asks_nothing(monkeypatc
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     monkeypatch.setattr(install, "getpass", pytest.fail)
 
-    assert install.main([], environ={"TAVILY_API_KEY": "x"}) == 0
+    assert install.main([], environ={"SERPER_API_KEY": "x"}) == 0
 
     out = capsys.readouterr().out
-    assert "TYPESAFE_API_KEY" in out and "TAVILY_API_KEY" not in out
+    assert "TYPESAFE_API_KEY" in out and "SERPER_API_KEY" not in out
     assert not paths.global_config_file().exists()
     assert not paths.global_env_file().exists()
 
@@ -179,10 +179,10 @@ def test_install_yes_saves_keys_from_the_environment_and_asks_nothing(monkeypatc
     monkeypatch.setattr(install, "getpass", pytest.fail)
     monkeypatch.setattr(install, "input", pytest.fail, raising=False)
 
-    assert install.main([], environ={"JS_INSTALL_YES": "1", "TAVILY_API_KEY": "tv-1"}) == 0
-    assert install.main([], environ={"JS_INSTALL_YES": "1", "TAVILY_API_KEY": "tv-1"}) == 0
+    assert install.main([], environ={"JS_INSTALL_YES": "1", "SERPER_API_KEY": "sp-1"}) == 0
+    assert install.main([], environ={"JS_INSTALL_YES": "1", "SERPER_API_KEY": "sp-1"}) == 0
 
     saved = paths.global_env_file().read_text(encoding="utf-8")
-    assert dotenv.parse(saved) == {"TAVILY_API_KEY": "tv-1"}
-    assert saved.count("TAVILY_API_KEY") == 1
+    assert dotenv.parse(saved) == {"SERPER_API_KEY": "sp-1"}
+    assert saved.count("SERPER_API_KEY") == 1
     assert stat.S_IMODE(paths.global_env_file().stat().st_mode) == 0o600

@@ -126,24 +126,6 @@ def test_a_file_changed_on_disk_comes_back_in_full(tmp_path, monkeypatch):
     assert "4|row four of" in _content(messages, "again")
 
 
-def test_a_patch_then_undo_back_to_the_same_bytes_reads_in_full(tmp_path, monkeypatch):
-    target = _file(tmp_path)
-    patch = ("edit", "patch", json.dumps({"file_path": str(target), "old_string": "row 2 of",
-                                           "new_string": "row two of"}))
-    undo = ("back", "undo", json.dumps({"path": str(target)}))
-
-    messages, _ = _run(tmp_path, monkeypatch, [
-        [_read_call("first", target)],
-        [patch],
-        [undo],
-        [_read_call("again", target)],
-    ])
-
-    assert _content(messages, "edit").startswith("patched "), _content(messages, "edit")
-    assert _content(messages, "back").startswith("restored "), _content(messages, "back")
-    assert "2|row 2" in _content(messages, "again")
-
-
 def test_a_cleared_earlier_result_is_not_named(tmp_path, monkeypatch):
     target = _file(tmp_path)
 

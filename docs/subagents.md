@@ -201,19 +201,11 @@ Child contexts do not inherit:
 - selected tool surface
 - read-before-write set
 - file hashes
-- undo snapshots
 - search cache
-
-## Wiki Agents
-
-Wiki workers are ordinary prompt-directory agents selected with `--agent`; the
-`wiki` wrapper routes friendly commands to installed `wiki-*` agents. Native
-`wiki_convert`, `wiki_write`, and `wiki_finish_ingest` tools provide deterministic
-ingestion operations.
 
 ## Predefined Subagent Types
 
-There are no typed worker classes like `research`, `commit`, `wiki`, or
+There are no typed worker classes like `research`, `commit`, or
 `reviewer` baked into the runtime.
 
 What exists today:

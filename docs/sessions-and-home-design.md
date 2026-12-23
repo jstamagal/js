@@ -48,7 +48,7 @@ it:
       session.jsonl                the record (source of truth, append-only)
       session.txt                  readable transcript, regenerated from the jsonl
       screen.log  debug.log
-      undo/  images/  tool-results/
+      images/  tool-results/
       agents/explore-01/           a subagent run, the same shape
     merrygoround6969420/           a named chat, its name as given
 ```
@@ -125,8 +125,7 @@ branched-from: -
 - **Quick:** one operator message, at most 2 tool calls, a final reply under
   about 1,000 characters (`js -p "foo"`, `wyd`, "whats my GPU temp"). Hidden
   by default.
-- **Subagent and script-started** (subagent children, the wiki pipeline,
-  the commit agent): hidden by default.
+- **Subagent and script-started** (subagent children, the commit agent): hidden by default.
 - Everything else is shown.
 
 `a` shows all of them. Quick sessions carry a `quick` marker there, and

@@ -43,7 +43,6 @@ def test_registry_selection_handles_empty_globs_aliases_unknowns_and_dedupe():
     fs_names = set(names(select(["fs_*:lazy"])))
     assert fs_names == {"fs_search"}
 
-    assert names(select(["wiki_*:lazy"])) == ["wiki_convert", "wiki_write", "wiki_finish_ingest"]
     assert names(select(["grep:lazy"])) == []
     assert names(select(["read:lazy", "Read:lazy", "fs_read:lazy", "unknown:lazy", "read:lazy"])) == ["read"]
     # An agent directory is no tool: its name selects nothing.
@@ -55,7 +54,7 @@ def test_yaml_tools_manifest_is_parsed_and_not_prompt_body(tmp_path):
         tmp_path,
         (
             "tools:\n"
-            "  - wiki_*:lazy\n"
+            "  - fs_*:lazy\n"
             "model: primary-model\n"
             "secondary_model: backup-model\n"
             "sampling:\n"
@@ -67,7 +66,7 @@ def test_yaml_tools_manifest_is_parsed_and_not_prompt_body(tmp_path):
 
     spec = persona.load_prompt_spec(prompts)
 
-    assert spec.tool_selectors == ("wiki_*:lazy",)
+    assert spec.tool_selectors == ("fs_*:lazy",)
     assert spec.model == "primary-model"
     assert spec.secondary_model == "backup-model"
     assert spec.sampling == {"temperature": 0.2}
@@ -155,7 +154,7 @@ def test_project_dir_without_a_manifest_does_not_inherit_the_lower_one(tmp_path)
 
     (repo_root / "myagent").mkdir()
     (repo_root / "myagent" / "agent.yaml").write_text(
-        "tools:\n  - wiki_*:lazy\nmodel: repo-model\n", encoding="utf-8"
+        "tools:\n  - fs_*:lazy\nmodel: repo-model\n", encoding="utf-8"
     )
     (repo_root / "myagent" / "01-prompt.md").write_text("REPO PROMPT\n", encoding="utf-8")
 
@@ -180,7 +179,7 @@ def test_project_dir_with_explicit_empty_manifest_is_not_overridden_by_fallback(
     project_root.mkdir()
 
     (repo_root / "myagent").mkdir()
-    (repo_root / "myagent" / "agent.yaml").write_text("tools:\n  - wiki_*:lazy\n", encoding="utf-8")
+    (repo_root / "myagent" / "agent.yaml").write_text("tools:\n  - fs_*:lazy\n", encoding="utf-8")
     (repo_root / "myagent" / "01-prompt.md").write_text("REPO PROMPT\n", encoding="utf-8")
 
     (project_root / "myagent").mkdir()

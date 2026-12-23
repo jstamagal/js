@@ -1,4 +1,4 @@
-"""Writes reject nonregular targets before reading or recording an undo."""
+"""Writes reject nonregular targets before reading."""
 
 import os
 import stat
@@ -13,7 +13,7 @@ from js.toolkit.core import ToolContext
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="mkfifo is unavailable")
-def test_write_refuses_fifo_without_blocking_or_snapshot(tmp_path):
+def test_write_refuses_fifo_without_blocking(tmp_path):
     fifo = tmp_path / "pipe"
     os.mkfifo(fifo)
     script = """
@@ -28,7 +28,6 @@ context = ToolContext(cwd=target.parent)
 result = fs.write(str(target), content='replacement', overwrite=True, context=context)
 assert result.startswith('ERROR:'), result
 assert stat.S_ISFIFO(target.stat().st_mode)
-assert not context.undo.count(target)
 assert not context.reads.paths()
 assert context.reads.coverage(target).content_hash is None
 """
@@ -44,7 +43,7 @@ assert context.reads.coverage(target).content_hash is None
 
 
 @pytest.mark.parametrize("kind", ["directory", "device"])
-def test_write_refuses_other_nonregular_files_without_snapshot(tmp_path, kind):
+def test_write_refuses_other_nonregular_files(tmp_path, kind):
     target = tmp_path if kind == "directory" else Path("/dev/null")
     if not target.exists():
         pytest.skip(f"{target} is unavailable")
@@ -53,7 +52,6 @@ def test_write_refuses_other_nonregular_files_without_snapshot(tmp_path, kind):
     result = fs.write(str(target), content="replacement", overwrite=True, context=context)
 
     assert result.startswith("ERROR:")
-    assert not context.undo.count(target)
     assert not context.reads.paths()
     assert context.reads.coverage(target).content_hash is None
 
@@ -71,5 +69,3 @@ def test_write_follows_regular_file_symlink(tmp_path):
     assert result.startswith("wrote ")
     assert target.read_bytes() == b"after\n"
     assert link.is_symlink()
-    assert fs.undo(str(link), context=context).startswith("restored ")
-    assert target.read_bytes() == b"before\n"

@@ -65,8 +65,6 @@ and makes a fresh one (`-a` also tars it).
 | `screen.log` | what the screen showed, ANSI stripped, `[%H:%M] ` timestamps, `<USER> `/`<APE> ` speaker prefixes, every tool call whole | `transcript.TranscriptLogSink` (gate `TRANSCRIPT_LOG`) |
 | `debug.log` | request trace: `━━ REQUEST (model_client) ━━` + JSON header, the system prompt and tool schemas once per turn, `── MESSAGES (+n) ──`, compaction `FLIGHT {json}` lines; with `-d`, the concise trace and answer too | `debug_trace.DebugTraceSink` (gate `REQUEST_LOG`) |
 | `events.jsonl` | every internal event | only with `DEBUG_LOG on` |
-| `undo/` | copies of files before an edit: `undo/<path relative to $HOME, or @/<abs path>>/<HH.MM.SS>[-N]<ext>` | the `undo` tool's `UndoStore` |
-| `undo.jsonl` | **beside** `undo/`, not inside it: `{"op":"copy",id,path,ts,kind,copy}` per snapshot, `{"op":"drop",id}` when undone. Nothing is pruned | `UndoStore`, under an exclusive flock of `undo.jsonl` |
 | `reads.json` | the read ledger behind read-before-write; also what compaction re-attaches | `toolkit/reads` |
 | `images/<sha256>` | hard links of `var/cache/images/<sha256>` (a copy across filesystems). Linked **before** the record naming it is appended | `media.link_into` |
 | `tool-results/` | spilled tool results (below) | `toolkit/results`, shell, task jobs |
@@ -153,7 +151,6 @@ has no lock files. Holding is per open file description.
 | worker hold | a subagent run / swarm member directory | exclusive, non-blocking | `ValueError("worker session is already running: …")` |
 | journal | `session.jsonl` | exclusive per append (readers shared) | blocks; reopens up to 3× if a rotation swapped the inode |
 | home hold | `var/sessions/` directory | shared, whole process | `js init -b/-a` takes it exclusive: "Not moving the home: a js process holds it." |
-| undo index | `undo.jsonl` | exclusive | blocks |
 | logs | `screen.log`, `debug.log` | shared while open | rotation skips them as "in use" |
 | index rebuild | `var/cache/` directory | exclusive | blocks |
 | prompt history | `history.jsonl` | exclusive per append | blocks |
@@ -214,7 +211,7 @@ treat None as live). There is no liveness record and no pid file.
 
 ## Retention
 
-Nothing deletes chats on a timer. Undo copies and spills are never pruned; they
+Nothing deletes chats on a timer. Spills are never pruned; they
 leave with the chat when it is rotated.
 
 ### `js rotate [AGE] [--restore [SESSION]] [--dry-run] [--extra KEY=VALUE]`

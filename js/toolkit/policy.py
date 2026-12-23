@@ -14,8 +14,8 @@ names the tool (its exact name, or an intrinsic tag it carries) decides.
 Second pass, only when nothing named it: the first glob that matches decides.
 So `"*:ban"` denies by default wherever it sits and a name allows past it,
 while two entries of the same kind resolve by position: in
-`[tavily_search:ban, tag:read_only]` the ban fires, in the reverse order the
-tag claims tavily_search first. A tool no entry matches is not on the
+`[serper_search:ban, tag:read_only]` the ban fires, in the reverse order the
+tag claims serper_search first. A tool no entry matches is not on the
 agent's surface.
 
 `~/.js/tools.yaml` holds the shared parts:

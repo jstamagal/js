@@ -1,4 +1,4 @@
-"""Read -> patch -> write -> read-range -> undo sequences through the real tool
+"""Read -> patch -> write -> read-range sequences through the real tool
 functions: which edits the read gate admits, and which it refuses and why."""
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def _overwrite(context: ToolContext, path, content: str) -> str:
 
 def _session_context(tmp_path, session: str) -> ToolContext:
     context = ToolContext(cwd=tmp_path, file_require_read=True)
-    context.configure_snapshot_store(tmp_path / "sessions" / session / "session.jsonl")
+    context.attach_chat(tmp_path / "sessions" / session / "session.jsonl")
     return context
 
 
@@ -91,31 +91,6 @@ def test_a_new_file_written_by_the_model_counts_as_read(tmp_path):
     assert _patch(context, target, "line 3\n", "line three\n") == "accepted"
 
 
-def test_undo_restores_the_coverage_of_the_restored_content(tmp_path):
-    target = tmp_path / "f.txt"
-    target.write_text(_lines(10))
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    _read(context, target, 1, 3)
-    assert _patch(context, target, "line 2\n", "line two\n") == "accepted"
-    assert _outcome(fs.undo(str(target), context=context)) == "accepted"
-    assert target.read_text() == _lines(10)
-    assert _patch(context, target, "line 3\n", "line three\n") == "accepted"
-    assert _patch(context, target, "line 8\n", "line eight\n") == "unseen lines"
-
-
-def test_undo_of_an_overwrite_brings_back_the_partial_coverage(tmp_path):
-    target = tmp_path / "f.txt"
-    target.write_text(_lines(10))
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    _read(context, target, 1, 2)
-    assert _overwrite(context, target, "fresh\n") == "accepted"
-    assert _outcome(fs.undo(str(target), context=context)) == "accepted"
-    assert _patch(context, target, "line 1\n", "line one\n") == "accepted"
-    assert _patch(context, target, "line 9\n", "line nine\n") == "unseen lines"
-
-
 def test_a_change_on_disk_refuses_once_then_the_retry_goes_through(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text(_lines(40))
@@ -166,7 +141,7 @@ def test_append_keeps_changes_made_since_the_read(tmp_path):
     assert target.read_text() == "changed\nadded\n"
 
 
-def test_coverage_and_undo_survive_a_restart_on_the_same_session(tmp_path):
+def test_coverage_survives_a_restart_on_the_same_session(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text(_lines(10))
     first = _session_context(tmp_path, "one")
@@ -176,9 +151,6 @@ def test_coverage_and_undo_survive_a_restart_on_the_same_session(tmp_path):
     restarted = _session_context(tmp_path, "one")
     assert _patch(restarted, target, "line 2\n", "line two\n") == "accepted"
     assert _patch(restarted, target, "line 8\n", "line eight\n") == "unseen lines"
-    assert _outcome(fs.undo(str(target), context=restarted)) == "accepted"
-    assert _outcome(fs.undo(str(target), context=restarted)) == "accepted"
-    assert target.read_text() == _lines(10)
 
 
 def test_another_session_starts_without_coverage(tmp_path):
@@ -187,9 +159,8 @@ def test_another_session_starts_without_coverage(tmp_path):
     context = _session_context(tmp_path, "one")
     _read(context, target)
 
-    context.configure_snapshot_store(tmp_path / "sessions" / "two" / "session.jsonl")
+    context.attach_chat(tmp_path / "sessions" / "two" / "session.jsonl")
     assert _patch(context, target, "line 2\n", "line two\n") == "unread"
-    assert _outcome(fs.undo(str(target), context=context)) != "accepted"
 
 
 def test_reads_before_the_first_session_carry_into_it(tmp_path):
@@ -198,7 +169,7 @@ def test_reads_before_the_first_session_carry_into_it(tmp_path):
     context = ToolContext(cwd=tmp_path, file_require_read=True)
     _read(context, target, 1, 3)
 
-    context.configure_snapshot_store(tmp_path / "sessions" / "one" / "session.jsonl")
+    context.attach_chat(tmp_path / "sessions" / "one" / "session.jsonl")
     assert _patch(context, target, "line 2\n", "line two\n") == "accepted"
     assert _patch(context, target, "line 8\n", "line eight\n") == "unseen lines"
 

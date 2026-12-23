@@ -27,7 +27,6 @@ var/sessions/<project-slug>/<chat>/
   session.txt       readable transcript, regenerated from the record; no tool output
   screen.log        what the screen showed (REPL, -p, --bench chats only)
   debug.log         full request trace: system prompt, tool schemas, messages (same)
-  undo/ undo.jsonl  file copies before each edit, and their index (beside undo/)
   images/<sha256>   hard links of var/cache/images/<sha256>
   tool-results/     tool output spilled past TOOL_RESULT_INLINE_MAX (51200 bytes)
   compactions/      one flight log per compaction attempt that ran
@@ -206,8 +205,8 @@ Details: `reference/attachments-and-reminders.md`.
 
 ## Locks and logs
 
-Locks are `flock` on the chat directory (shared per run), `session.jsonl`
-(exclusive per append) and `undo.jsonl`; a chat has no lock files. A chat is
+Locks are `flock` on the chat directory (shared per run) and `session.jsonl`
+(exclusive per append); a chat has no lock files. A chat is
 "in flight" while any process holds its directory. Logs of a saved chat live in
 the chat (`debug.log` gated by `REQUEST_LOG`, `screen.log` by `TRANSCRIPT_LOG`,
 `events.jsonl` by `DEBUG_LOG`); `var/log/` is only for unsaved runs and js itself.

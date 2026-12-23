@@ -135,7 +135,7 @@ persists each completed turn.
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
 | `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js init agent -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
 | `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and patch results |
-| `js/toolkit/fs.py` | read, write, remove and undo tools; the file byte and text helpers and the stale-read guard patch and the searches share |
+| `js/toolkit/fs.py` | read, write and remove tools; the file byte and text helpers and the stale-read guard patch and the searches share |
 | `js/toolkit/patch.py` | patch tool: exact and fuzzy string replacement behind the read guard |
 | `js/toolkit/file_search.py` | fs_search (ripgrep), its child processes, and stopping them on cancel |
 | `js/toolkit/path_hints.py` | the hint for a path that does not exist: nearest directory, close names, same-tail paths |
@@ -147,8 +147,6 @@ persists each completed turn.
 | `js/toolkit/outcome.py` | how a call came out (ok, an answer of no, an error), the rule for every tool, read by the row, the fold, `--json-stream` and toolstats |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
 | `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
-| `js/toolkit/undo.py` | undo snapshots, in memory and, for a saved chat, as plain copies under the chat's `undo/` with their order in `undo.jsonl` |
-| `js/toolkit/wiki/` | deterministic tools for installed wiki agents |
 
 ## Rust
 
@@ -207,7 +205,7 @@ reasoning: high
 tools:
   - read:eager
   - fs_search:eager
-  - "wiki_*:lazy"
+  - "terminal_*:lazy"
   - task:eager
 ```
 
@@ -424,7 +422,6 @@ terminal.py       terminal sessions
 browser.py        browser probe
 skill.py          skill
 subagents.py      task
-wiki/             wiki tools
 python_kernel.py  kernel
 toolbox.py        toolbox
 js/swarm.py       swarm tools
@@ -447,7 +444,6 @@ subagent run directories, its workspace and log directories),
 - fetch timeout
 - vision enabled flag
 - the read ledger (`reads`) behind read-before-write checks
-- undo snapshots
 - search cache
 
 `run_turn_async()` hydrates the active context from `Config` each turn: the

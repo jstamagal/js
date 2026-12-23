@@ -25,14 +25,14 @@ each tool's install hook (`defaults/tools/*/NAME.sh`).
 (`uv sync --no-dev --inexact` on uv's own Python with the platform's extras,
 `kernel vision browser`, musl drops browser; the Rust binaries; `tools/bin`
 linked to the checkout's; Chromium, optional); write the launcher; link
-`wiki` and `jswarm`; check `command -v js` is the launcher; then
+`jswarm`; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,
-`TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY` (saved to
+`SERPER_API_KEY`, `CONTEXT7_API_KEY` (saved to
 `<home>/etc/auth/.env`, mode 600) and, when the default `MODEL` does not route,
 offers to add a provider through the login flow. With `JS_INSTALL_YES`
 (`install.sh --yes`) it asks nothing and saves the keys set in the
 environment.
-`just uninstall` removes the launcher, any uv-tool js and the wiki link.
+`just uninstall` removes the launcher, any uv-tool js and the jswarm link.
 
 ## Running js from a checkout
 
@@ -71,7 +71,7 @@ Note: `-C` into a worktree under `~/.js` is refused by the stock
 `check` (lint + dependency freshness), `test` (offline suite, cached per tree
 state; `just test --force` reruns), `test-file FILE`,
 `test-live` (needs provider creds), focused suites `test-cli`,
-`test-runtime`, `test-tools`, `test-subagents`, `test-wiki`,
+`test-runtime`, `test-tools`, `test-subagents`,
 `test-memory`, `test-vision`; `install`, `uninstall`, `upgrade`, `lock`,
 `deps-outdated`, `tools`, `tools-update` (`install.sh --update`),
 `tools-outdated`, `install-browser`; benches `swarmbench`, `toolbench*`.

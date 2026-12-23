@@ -160,7 +160,7 @@ pi retries once. Codex does not recover inside a normal turn.
 - **Push notifications.** Shell and kernel jobs are pull-only, and there's no stall watchdog.
 - **Worktree isolation for `task` workers.** They share one tree.
 - **Provider fallback.** The stream idle watchdog (`STREAM_IDLE_TIMEOUT`) and silent-overflow detection (a reply whose input exceeds the window) are done in js-1g1.13.
-- **Automatic memory.** Possibly already covered by the wiki pipeline, which is not wired into sessions.
+- **Automatic memory.**
 
 ## Architecture review (js alone)
 

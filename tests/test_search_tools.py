@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from js.capped_process import CappedProcessResult, truncation_marker
-from js.toolkit import fs, web_search
+from js.toolkit import web_search
 from js.toolkit.core import ToolContext
 
 
@@ -51,8 +51,6 @@ def _browse_stub(monkeypatch: pytest.MonkeyPatch, run: Callable[..., CappedProce
     ("handler", "key_name", "host"),
     [
         (web_search.serper_search, "SERPER_API_KEY", "google.serper.dev"),
-        (web_search.tavily_search, "TAVILY_API_KEY", "api.tavily.com"),
-        (web_search.exa_search, "EXA_API_KEY", "api.exa.ai"),
         (web_search.docs_search, None, "context7.com"),
     ],
 )
@@ -81,8 +79,6 @@ def test_provider_root_response_must_be_an_object(
     ("handler", "key_name", "body"),
     [
         (web_search.serper_search, "SERPER_API_KEY", b'{"organic":["bad hit"]}'),
-        (web_search.tavily_search, "TAVILY_API_KEY", b'{"results":["bad hit"]}'),
-        (web_search.exa_search, "EXA_API_KEY", b'{"results":["bad hit"]}'),
         (web_search.docs_search, None, b'{"results":["bad hit"]}'),
     ],
 )
@@ -121,8 +117,6 @@ def test_serper_answer_box_must_be_an_object(monkeypatch: pytest.MonkeyPatch, tm
     ("handler", "key_name"),
     [
         (web_search.serper_search, "SERPER_API_KEY"),
-        (web_search.tavily_search, "TAVILY_API_KEY"),
-        (web_search.exa_search, "EXA_API_KEY"),
         (web_search.docs_search, None),
     ],
 )
@@ -151,12 +145,6 @@ def test_required_search_text_rejects_whitespace(
         (web_search.serper_search, "SERPER_API_KEY", "num", 0, 1),
         (web_search.serper_search, "SERPER_API_KEY", "num", 100_000, 100),
         (web_search.serper_search, "SERPER_API_KEY", "num", 2.9, 8),
-        (web_search.tavily_search, "TAVILY_API_KEY", "max_results", 0, 1),
-        (web_search.tavily_search, "TAVILY_API_KEY", "max_results", 100_000, 20),
-        (web_search.tavily_search, "TAVILY_API_KEY", "max_results", 2.9, 8),
-        (web_search.exa_search, "EXA_API_KEY", "num", 0, 1),
-        (web_search.exa_search, "EXA_API_KEY", "num", 100_000, 100),
-        (web_search.exa_search, "EXA_API_KEY", "num", 2.9, 8),
     ],
 )
 def test_search_result_count_is_bounded(
@@ -168,30 +156,13 @@ def test_search_result_count_is_bounded(
     value: object,
     expected: int,
 ) -> None:
-    response = b'{"organic":[]}' if handler is web_search.serper_search else b'{"results":[]}'
-    calls = _responses(monkeypatch, response)
+    calls = _responses(monkeypatch, b'{"organic":[]}')
 
     actual = handler("test query", **{argument: value}, context=ToolContext(cwd=tmp_path, **{key_name.lower(): "test-key"}))
 
     assert actual == "no results"
     payload = json.loads(calls[0][0].data)
-    payload_key = "num" if handler is web_search.serper_search else "max_results" if handler is web_search.tavily_search else "numResults"
-    assert payload[payload_key] == expected
-
-
-@pytest.mark.parametrize("text_chars", [0, 50, "8"])
-def test_exa_text_budget_clamps_to_minimum(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    text_chars: object,
-) -> None:
-    calls = _responses(monkeypatch, b'{"results":[]}')
-
-    actual = web_search.exa_search("test query", text_chars=text_chars, context=ToolContext(cwd=tmp_path, exa_api_key="test-key"))
-
-    assert actual == "no results"
-    payload = json.loads(calls[0][0].data)
-    assert payload["contents"]["text"]["maxCharacters"] == 100
+    assert payload[argument] == expected
 
 
 @pytest.mark.parametrize(("tokens", "expected"), [(100, "500"), (499, "500"), (500, "500")])
@@ -462,10 +433,9 @@ def test_browse_normalizes_dump(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
     assert actual == "normalized markdown"
 
 
-def test_browse_screenshot_overwrite_can_be_undone(monkeypatch, tmp_path):
+def test_browse_screenshot_replaces_a_file(monkeypatch, tmp_path):
     target = tmp_path / "screenshot.png"
-    original = b"original screenshot bytes"
-    target.write_bytes(original)
+    target.write_bytes(b"original screenshot bytes")
     context = ToolContext(cwd=tmp_path)
 
     def run(argv, **_kwargs):
@@ -476,10 +446,7 @@ def test_browse_screenshot_overwrite_can_be_undone(monkeypatch, tmp_path):
 
     result = web_search.browse("https://example.test/", screenshot=str(target), context=context)
     assert not result.startswith("ERROR"), result
-    assert target.read_bytes() != original
-    fs.undo(str(target), context=context)
-
-    assert target.read_bytes() == original
+    assert target.read_bytes() == b"new screenshot bytes"
 
 
 def test_registered_serper_key_reaches_request(monkeypatch, tmp_path):
@@ -516,10 +483,6 @@ _LONG = "é" * 400
 _LONG_REPLIES: dict[str, tuple[str | None, tuple[bytes, ...]]] = {
     "serper_search": ("SERPER_API_KEY", (json.dumps(
         {"organic": [{"title": "t", "link": "https://x.test", "snippet": _LONG}]}).encode(),)),
-    "tavily_search": ("TAVILY_API_KEY", (json.dumps(
-        {"results": [{"title": "t", "url": "https://x.test", "content": _LONG}]}).encode(),)),
-    "exa_search": ("EXA_API_KEY", (json.dumps(
-        {"results": [{"title": "t", "url": "https://x.test", "text": _LONG}]}).encode(),)),
     "docs_search": (None, (json.dumps(
         {"results": [{"id": "/tardy-org/zzz", "title": "Zzz"}]}).encode(), _LONG.encode())),
 }

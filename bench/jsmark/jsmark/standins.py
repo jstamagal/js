@@ -4,7 +4,7 @@ offline and repeats exactly.
     python -m jsmark.standins http DIR      # prints its port, serves until killed
 
 - ``http``: web pages, a large body, JSON, a 404, an image, and the four
-  search APIs (serper, tavily, exa, context7) answering in each API's own
+  search APIs (serper, context7) answering in each API's own
   shape. The search tools are pointed at it by ``redirect_search`` in the
   process running them: their requests keep their path and body and only
   change host.
@@ -74,15 +74,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, bytes(range(256)) * 64, "application/octet-stream")
         if path == "/search":
             body = json.loads(sent or b"{}")
-            if "q" in body:                                          # serper
-                return self._send(200, json.dumps({"answerBox": {"answer": "jsmark answer"},
-                                                   "organic": _hits(int(body.get("num", 8)), "link", "snippet")}).encode(),
-                                  "application/json")
-            if "numResults" in body:                                 # exa
-                return self._send(200, json.dumps({"results": _hits(int(body["numResults"]), "url", "text")}).encode(),
-                                  "application/json")
-            return self._send(200, json.dumps({"answer": "jsmark answer",           # tavily
-                                               "results": _hits(int(body.get("max_results", 8)), "url", "content")}).encode(),
+            return self._send(200, json.dumps({"answerBox": {"answer": "jsmark answer"},
+                                               "organic": _hits(int(body.get("num", 8)), "link", "snippet")}).encode(),
                               "application/json")
         if path == "/v1/responses":                                   # grok_search, through the cpa login
             body = json.loads(sent or b"{}")
@@ -115,7 +108,7 @@ def serve_http(root: Path) -> None:
 
 
 # Hosts the search tools call, and the stand-in path each keeps.
-SEARCH_HOSTS = ("google.serper.dev", "api.tavily.com", "api.exa.ai", "context7.com")
+SEARCH_HOSTS = ("google.serper.dev", "context7.com")
 
 
 def redirect_search(port: int) -> None:

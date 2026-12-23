@@ -202,7 +202,7 @@ def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
     board_watch.watch(worker, context)
     try:
         target = tmp_path / "elsewhere.txt"
-        context.snapshot(target)
+        context.changed(target)
         target.write_text("written by a file tool\n")
         [msg] = _until(lambda: main.inbox.drain(), "a changed line")
     finally:
@@ -224,7 +224,7 @@ def test_a_normal_workers_outside_changes_and_pushes_stay_on_the_board(tmp_path)
     board_watch.watch(worker, context)
     try:
         target = tmp_path / "elsewhere.txt"
-        context.snapshot(target)
+        context.changed(target)
         target.write_text("written by a file tool\n")
         _until(lambda: _logged(main, worker, board.CHANGED), "a changed line on the board")
     finally:

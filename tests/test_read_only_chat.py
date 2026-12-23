@@ -206,9 +206,8 @@ def test_a_read_only_copy_carries_what_a_resume_reads(tmp_path):
     chat = paths.sessions_root() / "-proj" / "repl-2026-12-17-10-00"
     session = chat / paths.SESSION_FILE
     memory.append_message(session, {"role": "user", "content": f"see {paths.CHAT_TOKEN}/plans/plan.md"})
-    for name, text in ((paths.WORKSPACE_FILE, "home/a/b\n"), (paths.UNDO_INDEX, "{}\n"),
-                       (paths.READS_FILE, "{}"), ("plans/plan.md", "plan"), ("tool-results/r.txt", "big"),
-                       ("undo/x/10.00.00.py", "old"), ("screen.log", "log"), ("agents/a-01/session.jsonl", "")):
+    for name, text in ((paths.WORKSPACE_FILE, "home/a/b\n"), (paths.READS_FILE, "{}"), ("plans/plan.md", "plan"), ("tool-results/r.txt", "big"),
+                       ("screen.log", "log"), ("agents/a-01/session.jsonl", "")):
         (chat / name).parent.mkdir(parents=True, exist_ok=True)
         (chat / name).write_text(text)
 
@@ -217,18 +216,16 @@ def test_a_read_only_copy_carries_what_a_resume_reads(tmp_path):
     assert copy.parent.name == chat.name and copy.parent.parent.parent == paths.tmp_root()
     assert session_catalog.read_only(copy) == session_catalog.ReadOnly(session.resolve(), 4242)
     carried = {str(p.relative_to(copy.parent)) for p in copy.parent.rglob("*") if p.is_file()}
-    assert carried == {paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE,
-                       "plans/plan.md", "tool-results/r.txt", "undo/x/10.00.00.py"}
+    assert carried == {paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.READS_FILE,
+                       "plans/plan.md", "tool-results/r.txt"}
     # Every file is a copy of its own: writing to it, in place or appending,
     # leaves the chat as it was.
-    for name in (paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE, "plans/plan.md",
-                 "tool-results/r.txt", "undo/x/10.00.00.py"):
+    for name in (paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.READS_FILE, "plans/plan.md",
+                 "tool-results/r.txt"):
         assert not os.path.samefile(chat / name, copy.parent / name)
-    for name in ("tool-results/r.txt", "undo/x/10.00.00.py"):
-        with open(copy.parent / name, "r+") as stream:
-            stream.write("XXX")
+    with open(copy.parent / "tool-results/r.txt", "r+") as stream:
+        stream.write("XXX")
     assert (chat / "tool-results/r.txt").read_text() == "big"
-    assert (chat / "undo/x/10.00.00.py").read_text() == "old"
     held = session.read_bytes()
     memory.append_message(copy, {"role": "assistant", "content": "in the copy"})
     assert session.read_bytes() == held

@@ -191,15 +191,15 @@ the value with the current one in brackets; `/help set NAME` and
 `/help fset NAME` list them; Tab completes them after the name. Empty-state rendering uses `off` for false booleans, `<none>` for no-value
 settings, and `<unset>` for settings that explicitly defer to provider defaults. With
 `PARANOID_MODE` `on`, a set secret setting (`API_KEY`, `ENDPOINT_DEFAULT_KEY`, `EXTRA_HEADERS`,
-`EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `TAVILY_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
+`EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `SERPER_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
 
 `PARANOID_MODE` also decides what the processes js's tools start get of its
 environment. With the default `off`, the shell and `pi_bash` commands, terminal
-sessions, the Python kernel and the wiki tools' commands get all of it,
+sessions and the Python kernel get all of it,
 provider keys and tokens included; the shell's `env` parameter changes
 nothing. With `on`, a shell or `pi_bash` command gets only the names in
-`SHELL_ENV_KEEP` (and the shell's `env` parameter), a wiki command only
-`PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel and
+`SHELL_ENV_KEEP` (and the shell's `env` parameter), the `pdftotext` that
+`read` runs on a PDF only `PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel and
 terminal sessions only the `SHELL_ENV_KEEP` names. Outside the jail the kernel
 always gets all of it, and terminal sessions do unless
 `TERMINAL_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
@@ -358,8 +358,7 @@ disables them (`--im-a-pussy` sets exactly that for one run). See
 
 At startup `js` fills **unset** environment names from `.env` files
 (`js/dotenv.py`). This is how tool keys that are read straight from the
-environment — `TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`,
-`CONTEXT7_API_KEY` — reach a bare `js` on PATH. `just run` already got them
+environment — `SERPER_API_KEY`, `CONTEXT7_API_KEY` — reach a bare `js` on PATH. `just run` already got them
 from the justfile's `set dotenv-load`; this makes both entry points behave the
 same.
 
@@ -371,7 +370,7 @@ Files consulted, nearest first:
 3. `~/.js/etc/auth/.env`
 
 The real process environment always wins, and the nearest file wins over a
-farther one: `TAVILY_API_KEY=x js ...` beats every file, and a project `.env`
+farther one: `SERPER_API_KEY=x js ...` beats every file, and a project `.env`
 beats `~/.js/etc/auth/.env`. Nothing is ever overwritten — only unset names are
 filled. `-C DIR` is applied first, so the walk starts at `DIR`.
 
@@ -507,8 +506,6 @@ project.
           debug.log      # requests and responses (REQUEST_LOG)
           events.jsonl   # every internal event (DEBUG_LOG)
           compactions/   # compaction flights
-          undo/          # copies of files as they were before an edit
-          undo.jsonl     # the order of those copies and what each one is
           reads.json     # what the model has read, for read-before-write
           images/        # images the chat sent: hard links of var/cache/images
           tool-results/  # results too large to inline
@@ -580,7 +577,7 @@ There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
 while its directory is held); its `session.jsonl`, held alone by a writer;
-its `undo.jsonl`, held while an undo id is taken; and the home's `var/sessions/`,
+and the home's `var/sessions/`,
 held shared by every process that starts a chat, for as long as it runs.
 Deleting `var/cache/` at any time loses only what js rebuilds.
 
@@ -716,8 +713,8 @@ opens read-only. The run loads its history as a resume does, runs its turns
 and shows them as usual, and says once at the start which pid holds the
 chat and that nothing from this run is saved to it. It works in a copy of the
 chat in a directory of its own under `~/.js/tmp/` (`read-only-*/<chat>/`):
-the record and the files that change in place are copied, the images,
-spilled results and undo copies are cloned (copy-on-write where the
+the record and the files that change in place are copied, the images
+and spilled results are cloned (copy-on-write where the
 filesystem can, a full copy elsewhere; never hard links, so nothing the run
 does in its copy changes the held chat), and logs, kernels and subagent chats
 stay behind. The run reads the held chat under shared locks only, so it never

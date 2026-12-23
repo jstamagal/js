@@ -383,7 +383,7 @@ def pi_edit(path: str, edits: list[dict[str, str]], *, context: ToolContext) -> 
                 return f"ERROR: No changes made to {path}. {detail}"
             final = updated if original == normalized else _preserve_endings(original, changes)
             data = (bom + final).encode()
-            context.snapshot(target)
+            context.changed(target)
             target.write_bytes(data)
     except (OSError, ValueError) as exc:
         return f"ERROR: {exc}"
@@ -398,7 +398,7 @@ def pi_write(path: str, content: str, *, context: ToolContext) -> str:
             if target.exists() and not target.is_file():
                 raise OSError(f"not a regular file: {target}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            context.snapshot(target)
+            context.changed(target)
             target.write_bytes(data)
     except (OSError, ValueError) as exc:
         return f"ERROR: {exc}"

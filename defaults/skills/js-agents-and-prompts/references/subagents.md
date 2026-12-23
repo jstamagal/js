@@ -64,7 +64,7 @@ A worker is a fresh conversation of agent `agent_id`:
   the task text (paths, constraints, output shape).
 - It inherits the parent turn's effective configuration (route, settings
   marked to reach subagents, cwd, the `-C` jail), its approvals, and refusal
-  hooks. It gets its own `JS_WORK`, read ledger, undo history and kernel.
+  hooks. It gets its own `JS_WORK`, read ledger and kernel.
 - Its result is its last answer (after a `send` that arrived when it had
   already answered, the earlier answer comes first). The parent gets
   nothing else unless the worker writes files.
@@ -194,7 +194,7 @@ A saved parent's workers are chats inside the parent's chat directory:
 var/sessions/<project>/<chat>/
   session.jsonl  session.txt  screen.log  debug.log  tool-results/ ...
   agents/
-    subagents__route__table-01/      session.jsonl  session.txt  reads.json  undo.jsonl  workspace
+    subagents__route__table-01/      session.jsonl  session.txt  reads.json  workspace
     subagents__relay__critic-01/
       agents/subagents__relay__fact-01/
 ```

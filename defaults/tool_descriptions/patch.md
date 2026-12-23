@@ -25,9 +25,6 @@ call leaves the file untouched and names the offending edit. An edit whose
 apply, and the result names it; when every edit is one, nothing is written. A
 path that does not exist is refused with the nearest existing directory, close
 names in its parent directory, and existing paths that end the same way.
-{{#if undo}}
-One call is one `undo` step.
-{{/if}}
 {{#if skill tool_discovery}}
 The first call that touches a file a skill's `paths:` names starts its result
 with a `<js-reminder>` offering that skill, once per session. The reminder is

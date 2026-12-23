@@ -4,6 +4,5 @@ tools:
   - write:eager
   - patch:eager
   - remove:eager
-  - undo:eager
   - fs_search:eager
   - fetch:eager

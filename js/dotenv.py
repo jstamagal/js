@@ -1,13 +1,13 @@
 """`.env` loading for js.
 
-Tool keys (`TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, ...) are read
+Tool keys (`SERPER_API_KEY`, `CONTEXT7_API_KEY`, ...) are read
 straight from `os.environ` at call time.  Launching through `just run` picked
 those up from a `.env` because the justfile sets `dotenv-load`; a bare `js` on
 PATH did not.  This module closes that gap so both entry points see the same
 keys.
 
 Precedence: the real process environment always wins.  A `.env` only fills
-names that are unset, so `TAVILY_API_KEY=x js ...` still beats the file.
+names that are unset, so `SERPER_API_KEY=x js ...` still beats the file.
 """
 
 from __future__ import annotations

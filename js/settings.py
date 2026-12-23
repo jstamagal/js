@@ -107,7 +107,6 @@ def read_help(path: Path) -> dict[str, str]:
 
 # Every setting. `/set` lists them in the order of `defaults/settings.json` (`in_layout_order`).
 REGISTRY: tuple[SettingSpec, ...] = (
-    SettingSpec("UNDO_SNAPSHOT_BYTES_MAX", "int"),
     SettingSpec("TOOL_ARGUMENT_STRICT", "bool"),
     SettingSpec("JAIL_CLEAN_PRIVATE_DIRS", "bool"),
     SettingSpec("JAIL_HIDE_NETWORK_FILESYSTEMS", "bool"),
@@ -192,8 +191,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("BROWSE_ALLOW_PRIVATE_NETWORK", "bool"),
     SettingSpec("BROWSE_STEALTH", "bool"),
     SettingSpec("CONTEXT7_API_KEY", "str", env="CONTEXT7_API_KEY", secret=True),
-    SettingSpec("EXA_API_KEY", "str", env="EXA_API_KEY", secret=True),
-    SettingSpec("TAVILY_API_KEY", "str", env="TAVILY_API_KEY", secret=True),
     SettingSpec("SERPER_API_KEY", "str", env="SERPER_API_KEY", secret=True),
     SettingSpec("GROK_SEARCH_MODEL", "str"),
     SettingSpec("GROK_SEARCH_TIMEOUT", "int"),

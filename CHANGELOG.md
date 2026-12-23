@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`undo`, the wiki tools, `tavily_search` and `exa_search` are gone**, with the `wiki` command, `UNDO_SNAPSHOT_BYTES_MAX`, `TAVILY_API_KEY` and `EXA_API_KEY`. js no longer copies a file before it changes or removes it, so what `remove` deletes is gone. An agent that still lists one of these tools runs without it and says so in one line.
+
+- **`read` shows a PDF when `TOOL_RESULT_MAX` is 0 (no cap).** It said the PDF had no text.
+
 - **Typing stays quick while many subagents run.** With 16 of them reading large source files, a keystroke took 0.6 s to show and at worst 15 s; now it takes 4 ms, and at worst under 0.1 s. A long tool result is drawn whole when you unfold it, not each time a tool returns; an agent no longer waits for another's drawing or disk sync; and subagents start one after another instead of all in one go. Unfolding everything opens the newest results first and lets you type meanwhile.
 
 - **js starts faster and spends less on each tool round.** A short `js -p` reply takes 0.61 s of js's own time instead of 0.96 s, the REPL is at its prompt in 0.67 s instead of 0.82 s, and a turn of 40 tool rounds takes 1.7 s instead of 3.1 s (`docs/performance.md`). A crash of the machine can now lose the usage records written since the last message; messages are synced as before.

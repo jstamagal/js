@@ -273,7 +273,7 @@ def test_which_calls_are_read_only():
     def ro(name: str, **args) -> bool:
         return call_is_read_only(registry.resolve(name), args)
 
-    for name in ("read", "fs_search", "skill", "docs_search", "exa_search", "serper_search", "tavily_search"):
+    for name in ("read", "fs_search", "skill", "docs_search", "serper_search"):
         assert ro(name), name
     assert ro("fetch", url="https://example.com")
     assert ro("fetch", url="https://example.com", method="head")
@@ -281,7 +281,7 @@ def test_which_calls_are_read_only():
     assert not ro("fetch", url="https://example.com", save="page.html")
     assert ro("browse", url="https://example.com")
     assert not ro("browse", url="https://example.com", screenshot="shot.png")
-    for name in ("write", "patch", "remove", "undo", "shell", "kernel", "terminal_session",
+    for name in ("write", "patch", "remove", "shell", "kernel", "terminal_session",
                  "terminal_snapshot", "toolbox", "task", "browser_probe"):
         assert not ro(name), name
 

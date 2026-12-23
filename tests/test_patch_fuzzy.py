@@ -154,17 +154,6 @@ def test_a_batch_mixes_exact_and_fuzzy_edits_and_each_sees_the_last(tmp_path):
     assert target.read_bytes() == "x = 3\ny = “new”\n".encode()
 
 
-def test_undo_restores_the_bytes_before_a_fuzzy_patch(tmp_path):
-    body = "a b  \nc\n"
-    target, context = _read(tmp_path, body)
-
-    assert patch.patch(file_path="f.txt", old_string="a b\nc", new_string="a b\nd",
-                    context=context).startswith("patched ")
-    assert fs.undo("f.txt", context=context).startswith("restored ")
-
-    assert target.read_bytes() == body.encode()
-
-
 def test_a_whitespace_only_last_line_keeps_the_next_line_as_it_was(tmp_path):
     # old_string ends with the next line's indentation, which the fuzzy view
     # reads as trailing whitespace.

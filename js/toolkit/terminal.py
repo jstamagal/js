@@ -396,7 +396,7 @@ def terminal_snapshot(
         safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
         target = paths.terminal_snapshots_dir(context.chat_dir) / f"{safe_session}-{snapshot_n:02d}.png"
     try:
-        context.snapshot(target)
+        context.changed(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if wait:
             state.ask({"wait": {"timeout_ms": wait, "view": "none"}}, wait / 1000)

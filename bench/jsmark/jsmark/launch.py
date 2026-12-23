@@ -3,7 +3,7 @@ with what it would fetch from the internet sent to the bench's stand-ins.
 
     python -m jsmark.launch [js arguments]
 
-- the search tools' hosts (serper, tavily, exa, context7) go to the stand-in
+- the search tools' hosts (serper, context7) go to the stand-in
   web service at ``JSMARK_HTTP_PORT``, the request otherwise unchanged;
 - the models.dev catalog (``--refresh-model-catalog``) is read from
   ``JSMARK_MODELS_DEV`` instead of https://models.dev/api.json.
@@ -22,7 +22,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-SEARCH_HOSTS = ("google.serper.dev", "api.tavily.com", "api.exa.ai", "context7.com")
+SEARCH_HOSTS = ("google.serper.dev", "context7.com")
 
 
 def _redirect_search(port: str) -> None:

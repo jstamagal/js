@@ -10,7 +10,7 @@ each description carries before conditional sections resolve.
 
     uv run python -m js.tooldiag
     uv run python -m js.tooldiag --surface shell
-    uv run python -m js.tooldiag --surface shell,read,write,undo
+    uv run python -m js.tooldiag --surface shell,read,write
     uv run python -m js.tooldiag --surface "jev:ban, tag:read_only"
 
 `--surface` takes the tool policy's one-line list, as `js --tools` does.

@@ -222,7 +222,7 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     )
     context.tool_registry = registry
     context.agent_id = cfg.agent_id
-    context.configure_snapshot_store(cfg.session_file)
+    context.attach_chat(cfg.session_file)
     context_window.install_context_window_overrides(cfg)
     context.model = request.model
     context.last_incomplete_reason = None

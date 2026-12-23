@@ -1479,13 +1479,6 @@
       "details": "How many seconds a kept failed write stays on disk. Older ones are deleted the next time something is kept or picked up, and everything a run kept is deleted when js exits. 0 keeps them until js exits.",
       "when": "new_agents"
     },
-    "UNDO_SNAPSHOT_BYTES_MAX": {
-      "label": "Undo Limit for Deletes",
-      "help": "In bytes. Bigger deletes can't be undone.",
-      "example": "2147483648 for 2 GB",
-      "details": "When the model deletes a file or folder, js keeps a copy so undo can bring it back, as long as the total is no bigger than this many bytes. Anything bigger is deleted with no copy and can't be undone, and the model is told so.",
-      "when": "new_agents"
-    },
     "NOTEBOOK_OUTPUT_LINES_MAX": {
       "label": "Notebook Output Lines",
       "help": "Per cell.",
@@ -1545,7 +1538,7 @@
       "label": "Web Request Timeout",
       "help": "In seconds.",
       "example": "45",
-      "details": "How many seconds a web fetch may take from start to finish before it gives up. The Serper, Tavily, Exa and Context7 search tools use the same limit for each request. Saving a file to disk uses the download timeout instead.",
+      "details": "How many seconds a web fetch may take from start to finish before it gives up. The Serper and Context7 search tools use the same limit for each request. Saving a file to disk uses the download timeout instead.",
       "when": "new_agents"
     },
     "HTTP_USER_AGENT": {
@@ -1593,18 +1586,6 @@
       "help": "In bytes. 0 is no limit.",
       "example": "5000000000 for 5 GB",
       "details": "The largest file, in bytes, the model may save to disk with fetch. 0 means no limit: downloads stream straight to disk, so an ISO or a set of model weights is fine. Only set a number if you want a quota. A download that goes over it is stopped and leaves no partial file behind.",
-      "when": "new_agents"
-    },
-    "EXA_API_KEY": {
-      "label": "Exa API Key",
-      "help": "For exa_search, from exa.ai.",
-      "details": "Your key for Exa (exa.ai), the AI-powered web search behind the exa_search tool. You can get one from the Exa dashboard. Without a key, the tool is hidden from the model. Leave this empty to use the EXA_API_KEY environment variable js was started with.",
-      "when": "new_agents"
-    },
-    "TAVILY_API_KEY": {
-      "label": "Tavily API Key",
-      "help": "For tavily_search, from tavily.com.",
-      "details": "Your key for Tavily (tavily.com), a search service built for AI agents, used by the tavily_search tool. You can get one at app.tavily.com. Without a key, the tool is hidden from the model. Leave this empty to use the TAVILY_API_KEY environment variable js was started with.",
       "when": "new_agents"
     },
     "SERPER_API_KEY": {

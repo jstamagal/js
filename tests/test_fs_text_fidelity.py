@@ -23,8 +23,6 @@ def test_write_preserves_existing_newlines(tmp_path, newline):
 
     assert result.startswith("wrote ")
     assert target.read_bytes() == newline.join([b"A", b"B", b""])
-    assert fs.undo(str(target), context=context).startswith("restored ")
-    assert target.read_bytes() == original
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"], ids=["lf", "crlf", "cr"])
@@ -39,8 +37,6 @@ def test_patch_preserves_unedited_bytes(tmp_path, newline):
 
     assert result.startswith("patched ")
     assert target.read_bytes() == original.replace(b"beta", b"BETA")
-    assert fs.undo(str(target), context=context).startswith("restored ")
-    assert target.read_bytes() == original
 
 
 @pytest.mark.parametrize("original", [b"alpha\rbeta\rgamma\r", b"alpha\r\nbeta\ngamma\r\n"])
@@ -98,7 +94,6 @@ def test_failed_patch_batch_preserves_bytes_and_snapshot_state(tmp_path, newline
 
     assert result.startswith("ERROR: edit 2: Could not find match")
     assert target.read_bytes() == original
-    assert not context.undo.count(target)
     assert context.reads.coverage(target) == coverage
 
 
@@ -113,7 +108,6 @@ def test_patch_refuses_an_ambiguous_overlapping_match(tmp_path):
 
     assert result.startswith("ERROR: Multiple matches found")
     assert target.read_text() == original
-    assert not context.undo.count(target)
 
 
 def test_patch_replace_all_rewrites_non_overlapping_occurrences(tmp_path):

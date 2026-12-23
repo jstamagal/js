@@ -317,7 +317,7 @@ def browser_probe(
     browser = None
 
     try:
-        context.snapshot(run_dir)
+        context.changed(run_dir)
         run_dir.mkdir(parents=True, exist_ok=False)
         with sync_playwright() as playwright:
             browser = _launch_browser(playwright, context)

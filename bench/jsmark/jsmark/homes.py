@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent.parent          # bench/jsmark
 REPO = HERE.parent.parent
 
 # Stand-in keys: the search tools and jev need a key set to make a request.
-KEYS = ("SERPER_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY", "CONTEXT7_API_KEY", "TYPESAFE_API_KEY")
+KEYS = ("SERPER_API_KEY", "CONTEXT7_API_KEY", "TYPESAFE_API_KEY")
 
 
 def jsrc() -> str:

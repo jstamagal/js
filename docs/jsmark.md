@@ -163,7 +163,7 @@ the three, and the scorecard shows the three beside it.
 
 #### Tool Mark tests
 One test per tool in the registry, named for the tool (Read, Write, Patch,
-Search, Remove, Undo, Shell, Kernel, Toolbox, Fetch, Browse, Skill, Tool
+Search, Remove, Shell, Kernel, Toolbox, Fetch, Browse, Skill, Tool
 discovery, and every other one the registry holds), each
 covering every way that tool can be used as described above. Plus:
 

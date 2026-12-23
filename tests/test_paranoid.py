@@ -90,8 +90,6 @@ SECRET_SAMPLES = {
     "MCP_SERVERS": json.dumps({"x": {"command": "srv", "env": {"TOKEN": SENTINEL}}}),
     "ENDPOINT_DEFAULT_KEY": SENTINEL,
     "SERPER_API_KEY": SENTINEL,
-    "TAVILY_API_KEY": SENTINEL,
-    "EXA_API_KEY": SENTINEL,
     "CONTEXT7_API_KEY": SENTINEL,
     "TYPESAFE_API_KEY": SENTINEL,
 }
@@ -145,8 +143,6 @@ BAD_SECRET_VALUES = {
     "MCP_SERVERS": f"{{{SENTINEL}",
     "ENDPOINT_DEFAULT_KEY": None,  # any string is a valid key
     "SERPER_API_KEY": None,
-    "TAVILY_API_KEY": None,
-    "EXA_API_KEY": None,
     "CONTEXT7_API_KEY": None,
     "TYPESAFE_API_KEY": None,
 }
@@ -229,8 +225,6 @@ SECRET_SAMPLES = {
     "MCP_SERVERS": json.dumps({"x": {"command": "srv", "env": {"TOKEN": SENTINEL}}}),
     "ENDPOINT_DEFAULT_KEY": SENTINEL,
     "SERPER_API_KEY": SENTINEL,
-    "TAVILY_API_KEY": SENTINEL,
-    "EXA_API_KEY": SENTINEL,
     "CONTEXT7_API_KEY": SENTINEL,
     "TYPESAFE_API_KEY": SENTINEL,
 }
@@ -256,8 +250,6 @@ BAD_SECRET_VALUES = {
     "MCP_SERVERS": f"{{{SENTINEL}",
     "ENDPOINT_DEFAULT_KEY": None,  # any string is a valid key
     "SERPER_API_KEY": None,
-    "TAVILY_API_KEY": None,
-    "EXA_API_KEY": None,
     "CONTEXT7_API_KEY": None,
     "TYPESAFE_API_KEY": None,
 }

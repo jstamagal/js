@@ -166,8 +166,8 @@ context=None, telemetry=None, on_notice=print, run_turn=None, messages=None)`:
 - `checkpoint()` saves without refreshing `session.txt`. `save()` appends what
   the file lacks. `compact(focus)` forces a summary. `answer()` is the last
   assistant text.
-- One Conversation keeps one `ToolContext`, which holds token state, read
-  coverage and undo snapshots across turns.
+- One Conversation keeps one `ToolContext`, which holds token state and read
+  coverage across turns.
 
 `note_mode_switch` and `note_model_switch` add the reminder notes when a
 session moves between REPL and `-p`, or changes model. `maybe_auto_compact_async`

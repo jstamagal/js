@@ -50,8 +50,7 @@ class Conversation:
     os.devnull, so nothing is kept. ``messages`` is the history its turns
     continue, the replay of ``cfg.session_file`` when None. ``context`` is
     the ToolContext every turn runs with, a new one in ``cwd`` when None; it
-    holds the token counts and file snapshots that compaction and undo read
-    across turns, so one Conversation keeps one. ``run_turn`` runs a turn and takes
+    holds the token counts and the read ledger kept across turns, so one Conversation keeps one. ``run_turn`` runs a turn and takes
     `runtime.run_turn_async`'s arguments; None is `runtime.run_turn_async`.
     Extra keywords to `ask` and `turn` go to it (``approve``, ``steer``,
     ``event_sink``...), over the Conversation's registry, context and

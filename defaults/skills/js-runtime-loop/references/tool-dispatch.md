@@ -136,11 +136,10 @@ arguments that do not parse. Otherwise it is `toolkit.core.call_is_read_only(too
 args)`, which is `tool.read_only`, or `tool.read_only_when(args)` (an exception
 there counts as not read-only).
 
-Stock read-only tools: `read`, `fs_search`, `serper_search`, `tavily_search`,
-`exa_search`, `docs_search`, `skill`, `jev`, `who`,
+Stock read-only tools: `read`, `fs_search`, `serper_search`, `docs_search`, `skill`, `jev`, `who`,
 `tasks`, `pi_read`. Conditionally read-only: `fetch` (GET/HEAD with no `save`) and
 `browse` (no `screenshot`). **Not read-only: `shell`, `write`, `patch`,
-`remove`, `undo`, kernel, `task`**.
+`remove`, kernel, `task`**.
 
 Concurrent calls print their exchange whole (`trace_together=True`), so
 interleaved output stays readable. A single call prints its header before it

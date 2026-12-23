@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from js import tool_binaries
-from js.toolkit import fetch, fs
+from js.toolkit import fetch
 from js.toolkit.core import ToolContext
 
 
@@ -28,7 +28,7 @@ def fake_aria(monkeypatch):
 @pytest.mark.parametrize("mode", [0o444, 0o640, 0o750])
 @pytest.mark.parametrize("backend", ["file", "aria"])
 @pytest.mark.parametrize("use_symlink", [False, True])
-def test_fetch_existing_save_preserves_mode_and_snapshot(tmp_path, monkeypatch, fake_aria, mode, backend, use_symlink):
+def test_fetch_existing_save_preserves_mode(tmp_path, monkeypatch, fake_aria, mode, backend, use_symlink):
     target = tmp_path / "target.txt"
     target.write_bytes(b"before")
     target.chmod(mode)
@@ -50,12 +50,6 @@ def test_fetch_existing_save_preserves_mode_and_snapshot(tmp_path, monkeypatch, 
     assert target.read_bytes() == b"new payload"
     assert save_path.is_symlink() == use_symlink
     assert stat.S_IMODE(target.stat().st_mode) == mode
-    if not mode & 0o200:
-        # Undo writes the existing file before restoring its recorded mode.
-        target.chmod(mode | 0o200)
-    assert fs.undo(str(target), context=context).startswith("restored ")
-    assert target.read_bytes() == b"before"
-    assert stat.S_IMODE(target.stat().st_mode) == mode
     assert not list(target.parent.glob(f".{target.name}.*"))
 
 
@@ -67,14 +61,12 @@ def test_failed_mode_copy_leaves_destination_and_cleans_partial(tmp_path, monkey
     target.write_bytes(b"before")
     target.chmod(0o750)
     context = ToolContext(cwd=tmp_path)
-    snapshots = []
-    monkeypatch.setattr(context, "snapshot", snapshots.append)
+    changes = []
+    monkeypatch.setattr(context, "changed", changes.append)
 
     def fail(*args, **kwargs):
         raise PermissionError("mode copy denied")
 
-    snapshots = []
-    monkeypatch.setattr(context, "snapshot", snapshots.append)
     monkeypatch.setattr(fetch.os, "fchmod", fail)
     if backend == "stream":
         result = fetch._stream_download(io.BytesIO(b"new payload").read, target, "text/plain", context, None)
@@ -82,10 +74,10 @@ def test_failed_mode_copy_leaves_destination_and_cleans_partial(tmp_path, monkey
     else:
         with pytest.raises(PermissionError, match="mode copy denied"):
             tool_binaries.download_with_aria2("fake-aria", "https://example.test/file", target, timeout_s=5,
-                                             before_publish=lambda: context.snapshot(target))
+                                             before_publish=lambda: context.changed(target))
     assert target.read_bytes() == b"before"
     assert stat.S_IMODE(target.stat().st_mode) == 0o750
-    assert snapshots == []
+    assert changes == []
     assert sorted(path.name for path in directory.iterdir()) == ["target.txt"]
 
 

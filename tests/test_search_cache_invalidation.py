@@ -15,7 +15,7 @@ import pytest
 
 from js.toolkit import ToolContext
 from js.toolkit.file_search import fs_search
-from js.toolkit.fs import fs_read, undo
+from js.toolkit.fs import fs_read
 from js.toolkit.patch import patch
 from js.toolkit.shell import shell
 
@@ -60,7 +60,7 @@ def test_a_shell_command_makes_the_next_identical_search_see_its_writes(tmp_path
 
 
 @requires_rg
-def test_undo_makes_the_next_identical_search_see_the_restored_bytes(tmp_path):
+def test_a_patch_makes_the_next_identical_search_see_the_new_bytes(tmp_path):
     target = tmp_path / "file.txt"
     target.write_text("before", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
@@ -68,7 +68,7 @@ def test_undo_makes_the_next_identical_search_see_the_restored_bytes(tmp_path):
     patch(str(target), old_string="before", new_string="after", context=context)
     assert "after" in fs_search("after", path=str(target), output_mode="content", context=context)
 
-    assert undo(str(target), context=context).startswith("restored ")
+    patch(str(target), old_string="after", new_string="before", context=context)
     again = fs_search("after", path=str(target), output_mode="content", context=context)
 
     assert "deduplicated" not in again

@@ -1,6 +1,6 @@
 # File tools, the read gate, held content, caps and spills
 
-Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schemas), `reads.py` (ReadLedger), `patch.py`, `file_search.py`, `undo.py`, `notebook.py`, `file_bytes.py` (hash), `path_hints.py`, `js/held.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/tool_descriptions/{read,write,patch,remove,undo,fs_search}.md`.
+Code: `js/toolkit/fs.py` (read/write/remove handlers), `fs_tools.py` (schemas), `reads.py` (ReadLedger), `patch.py`, `file_search.py`, `notebook.py`, `file_bytes.py` (hash), `path_hints.py`, `js/held.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/tool_descriptions/{read,write,patch,remove,fs_search}.md`.
 
 ## Settings (defaults from `defaults/settings.json`)
 
@@ -19,7 +19,6 @@ Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schem
 | `EDIT_FUZZY` | on | quote/dash/whitespace-tolerant patch matching |
 | `READ_DEDUPLICATE` / `SEARCH_DEDUPLICATE` | on | repeat-read stub / repeat-search marker |
 | `HELD_WRITE_MIN` / `HELD_TTL` | 512 / 86400 | hold failed writes this big / for this long |
-| `UNDO_SNAPSHOT_BYTES_MAX` | 512 MiB | remove snapshots paths up to this size for undo |
 
 All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in `settings.json` (the `tools` tab's `files` section).
 
@@ -49,7 +48,7 @@ Parameters: `file_path` (required), `start_line`, `end_line`, `show_line_numbers
 
 **Repeat-read stub.** Re-reading a range that an earlier call delivered whole, and whose result is still in history, returns:
 `Lines A-B are unchanged since read call <id> returned them (hash H); that result is current.`
-Do not read again; the earlier result is current. Any write, patch or undo of the file clears the stub.
+Do not read again; the earlier result is current. Any write or patch of the file clears the stub.
 
 **A missing path** gives `ERROR: no such file: X` plus three lists of hints: the nearest existing directory, close names in it, and existing paths that end the same way.
 
@@ -57,13 +56,13 @@ Do not read again; the earlier result is current. Any write, patch or undo of th
 
 ## The hash
 
-`sha256(raw file bytes).hexdigest()[:16]` (`file_bytes.py`). It is printed as `(hash H)` in write, patch and undo results, in the empty-file and past-EOF read messages, in the notebook header and in the dedupe stub. An ordinary line page does not print it. Get it from a write result, or by computing it: `sha256sum f | cut -c1-16`.
+`sha256(raw file bytes).hexdigest()[:16]` (`file_bytes.py`). It is printed as `(hash H)` in write and patch results, in the empty-file and past-EOF read messages, in the notebook header and in the dedupe stub. An ordinary line page does not print it. Get it from a write result, or by computing it: `sha256sum f | cut -c1-16`.
 
 ## The read-before-write gate (`reads.py` `ReadLedger`)
 
 **What counts as a read**
 - Any `read` result: a line page, a byte page (when the file is at most `FILE_BYTES_MAX`), an image, a PDF, the notebook view, or the dedupe stub.
-- Any successful write, patch or undo of the file.
+- Any successful write or patch of the file.
 - Coverage is narrowed to what the model actually received. A read whose result was spilled covers only the preview, and a clipped byte read covers nothing.
 
 **What each tool needs**
@@ -138,17 +137,10 @@ Parameters: `file_path`, `old_string`, `new_string` and `replace_all`, or `edits
 - Ambiguous: `ERROR: Multiple matches found for search text: … Either provide a more specific search pattern or use replace_all.`
 - The most common cause of a failed match is copying the `N|` line-number prefixes from `read` output into `old_string`. Strip them.
 
-## remove and undo
+## remove
 
 **remove** takes `path` and deletes it: a file, a directory tree (`shutil.rmtree`), or a symlink as a symlink.
-- It snapshots the path for undo first, unless the path is over `UNDO_SNAPSHOT_BYTES_MAX`; then it deletes with no snapshot.
-- Results: `removed X`, or `removed X (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)`.
-
-**undo** takes `path` and restores the newest snapshot of it.
-- write, patch, remove, pi_write and pi_edit each take a snapshot before they change anything.
-- A snapshot holds the file's bytes and mode, a directory tree, a symlink target, or the fact that the path did not exist.
-- Snapshots live in the chat directory: copies under `<chat>/undo/<path relative to $HOME, or @/abs/path>/<HH.MM.SS>[-N]<ext>`, and an index in `<chat>/undo.jsonl` (`copy` and `drop` records, flocked). **Nothing is pruned.**
-- Results: `restored X (hash H)`, `ERROR: no snapshot available for X`.
+- There is no undo. The result is `removed X`.
 
 ## fs_search
 
@@ -195,5 +187,4 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 
 `pi_read(path, offset, limit)`, `pi_write(path, content)` and `pi_edit(path, edits[{oldText,newText}])` are ports of Pi's tools (`js/toolkit/pi_files.py`).
 - They have no read gate, no hash, no diff on change and no held content.
-- They do take undo snapshots.
 - `pi_edit` matches every edit against the *original* file. Each edit must be unique and must not overlap another.

@@ -53,7 +53,7 @@ A line read that repeats an earlier one (same file content, same lines, same
 instead of the lines, and counts as reading them. It does so only while that
 earlier result is in the history the model sees, whole: a result that was
 clipped, spilled, cleared by compaction or summarised away is not repeated, and
-the lines come back in full. Any write, patch or undo of the file starts over.
+the lines come back in full. Any write or patch of the file starts over.
 
 Images return either a vision-disabled text stub or an internal image marker
 that the runtime expands for vision models. An image is never refused for its
@@ -89,8 +89,7 @@ Parameters:
 
 Replacing an existing file requires a prior `read` of it; one page of the file
 is enough, and a read earlier in the session counts after a restart. The
-file's hash must still match the one the read saw, and the previous state is
-snapshotted for `undo`. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
+file's hash must still match the one the read saw. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
 set `overwrite=true`.
 
 A write that fails, before or after its arguments parse, keeps content of at
@@ -128,8 +127,7 @@ seen at their new line numbers, and the lines the diff shows count as read, so
 the retry needs no second `read`. A diff larger than half the tighter of
 `TOOL_RESULT_INLINE_MAX` and `TOOL_RESULT_MAX` is
 replaced by the changed line numbers. `patch` then stays gated on those lines
-until they are read; an overwrite retry goes through and discards them, and
-`undo` brings them back.
+until they are read; an overwrite retry goes through and discards them.
 
 When `old_string` is not in the file exactly, it is matched again in a
 normalised view of both: trailing whitespace dropped from every line, smart
@@ -158,7 +156,7 @@ unchanged). Overlapping occurrences count as separate matches, so `aba` in
 result, and is atomic: any failure writes nothing and the error names the
 offending edit by position. Passing `edits` together with the scalar
 `old_string`/`new_string`/`replace_all` arguments is an error. A successful call
-writes once and snapshots once, so one `undo` reverts the whole call.
+writes once.
 
 ### `remove`
 
@@ -168,27 +166,7 @@ Parameters:
 
 - `path`
 
-Before deleting, it snapshots targets at or below `UNDO_SNAPSHOT_BYTES_MAX`
-for `undo`. A larger target is deleted with no snapshot, and the result says
-`undo` cannot restore it.
-
-### `undo`
-
-Restores the latest snapshot for a path.
-
-Parameters:
-
-- `path`
-
-Can restore files, symlinks, created-file nonexistence, and directory snapshots.
-New snapshots preserve file/directory permission modes and symlink targets
-inside directory trees. Ownership, timestamps, and extended attributes are not
-restored; older snapshots without modes restore content only.
-Successful restoration consumes one entry; a filesystem error retains the
-snapshot for retry. Unusable entries (including failed captures) are discarded
-one at a time with an error, without changing the path. Retry to reach older
-history. Saved sessions persist snapshots across restarts, in the chat's
-`undo/`.
+There is no undo: what it deletes is gone.
 
 ### `fs_search`
 
@@ -280,8 +258,8 @@ the network shared, `--die-with-parent`, and a Landlock domain
 (`jail._SOCKET_GUARD`) that refuses to connect the command to the daemon
 sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
-unix sockets (X11), made outside the jail. `kernel`,
-`terminal_session` and the wiki converters run in the same jail. The file tools
+unix sockets (X11), made outside the jail. `kernel` and
+`terminal_session` run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line.
 
 ### `fetch`
@@ -328,32 +306,6 @@ Parameters:
 
 Returns an answer box when available, followed by numbered titles, URLs, and
 snippets. Requires `SERPER_API_KEY`.
-
-### `tavily_search`
-
-Searches through Tavily and returns extracted page content plus its synthesized
-answer when available. Use it for research questions and comparisons where
-snippets alone are not enough.
-
-Parameters:
-
-- `query`: required question or search terms.
-- `max_results`: result count, default `8`.
-
-Requires `TAVILY_API_KEY`.
-
-### `exa_search`
-
-Runs semantic search through Exa. Use natural-language descriptions when the
-right page or concept is known by meaning rather than exact keywords.
-
-Parameters:
-
-- `query`: required description of what to find.
-- `num`: result count, default `8`.
-- `text_chars`: extracted text per result, default `1500`.
-
-Returns numbered titles, URLs, and page text. Requires `EXA_API_KEY`.
 
 ### `grok_search`
 
@@ -844,29 +796,6 @@ screen (`js -p`) nothing can unfold it, so the render prints whole.
 Verbosity governs the terminal render only. The model always receives the full,
 identically-shaped result — a display setting that could silently delete the
 `NAMESPACE` line would break the property the whole tool rests on.
-
-## Wiki Tools
-
-Installed wiki agents use three deterministic native operations:
-
-### `wiki_convert`
-
-Converts text, structured documents, PDFs, office files, images, and media into
-model-readable text or a vault asset embed. Images are OCR'd with `tesseract`
-when it is installed; a missing or failed `tesseract` is reported as OCR
-unavailable. Images and media are copied into `<vault>/assets/` when `vault` is
-given, or into the nearest ancestor directory with a `PURPOSE.md`; with neither,
-no copy is made.
-
-### `wiki_write`
-
-Writes a source, entity, concept, or synthesis page with normalized frontmatter,
-exact-slug overwrite protection, near-match dedup guards, and vault locking.
-
-### `wiki_finish_ingest`
-
-Closes one top-level inbox unit in order: archive into `Clippings/`, append
-`log.md`, then commit when vault is a git repository.
 
 ## Lazy Discovery And MCP Controls
 

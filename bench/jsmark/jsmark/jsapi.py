@@ -7,7 +7,6 @@ so a renamed function in js breaks this module and nothing else.
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,8 +38,6 @@ def load() -> SimpleNamespace:
     ns.skill_names = skill_names
     ns.lazy_surface = lazy_surface
     ns.setting = setting
-    ns.make_vault = make_vault
-    ns.inbox_unit = inbox_unit
     ns.swarm_agent = swarm_agent
     ns.newest_task = newest_task
     ns.agents = {}
@@ -82,22 +79,6 @@ def lazy_surface(env) -> Any:
     lazy: what tool_discovery indexes, searches and loads."""
     allowed = replace(env.registry, lazy=frozenset(t.name for t in env.registry.tools if t.name != "read"))
     return allowed.lazy_surface(env.ws)
-
-
-def make_vault(root: Path) -> None:
-    for sub in ("inbox", "Clippings", "wiki/source", "wiki/entity", "wiki/concept", "wiki/synthesis", "assets"):
-        (root / sub).mkdir(parents=True, exist_ok=True)
-    (root / "PURPOSE.md").write_text("# JS Mark vault\n")
-    (root / "log.md").write_text("# log\n")
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(root), "commit", "-qm", "vault"], check=True)
-
-
-def inbox_unit(vault: Path) -> None:
-    unit = vault / "inbox" / "unit"
-    unit.mkdir(parents=True, exist_ok=True)
-    (unit / "source.md").write_text("# source\n\n" + "text of the source\n" * 50)
 
 
 def swarm_agent(path: Path) -> Any:

@@ -71,14 +71,14 @@ def test_cut_chunked_http_response_removes_partial(tmp_path, monkeypatch):
     assert list(tmp_path.glob(".*.js-partial-*")) == []
 
 
-@pytest.mark.parametrize("failure_stage", ["snapshot", "replace"])
+@pytest.mark.parametrize("failure_stage", ["changed", "replace"])
 def test_download_publish_failure_removes_partial(tmp_path, monkeypatch, failure_stage):
     target = tmp_path / "output.bin"
     target.write_bytes(b"original")
     context = ToolContext(cwd=tmp_path)
     error = OSError("publication failed")
-    if failure_stage == "snapshot":
-        monkeypatch.setattr(context, "snapshot", Mock(side_effect=error))
+    if failure_stage == "changed":
+        monkeypatch.setattr(context, "changed", Mock(side_effect=error))
     else:
         monkeypatch.setattr(fetch.os, "replace", Mock(side_effect=error))
 

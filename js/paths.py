@@ -52,7 +52,6 @@ and code that reads one takes a missing directory as empty.
 One chat is one directory, `var/sessions/<project>/<chat>/` (`chat_dir`):
 
     session.jsonl  session.txt  screen.log  debug.log
-    undo/          copies of files as they were before an edit (`undo_copy_path`)
     images/        the images the chat sent, hard links of `shared_image_path`
     tool-results/  results too large to inline
     agents/<name>-NN/   each subagent the chat started, the same shape
@@ -1003,10 +1002,7 @@ SESSION_FILE = "session.jsonl"
 TEXT_FILE = "session.txt"
 SCREEN_LOG = "screen.log"
 DEBUG_LOG = "debug.log"
-UNDO_DIR = "undo"
-# The order of a chat's undo copies and what each one is (`js.toolkit.undo`).
-UNDO_INDEX = "undo.jsonl"
-# The read ledger beside the undo copies (`js.toolkit.reads`).
+# What the model has seen of each file (`js.toolkit.reads`).
 READS_FILE = "reads.json"
 IMAGES_DIR = "images"
 TOOL_RESULTS_DIR = "tool-results"
@@ -1057,32 +1053,6 @@ def subagent_dir(parent_chat: Path, agent: str, number: int) -> Path:
     """Where the ``number``-th run of subagent ``agent`` started by the chat in
     ``parent_chat`` lives, named by `agent_slug`."""
     return Path(parent_chat) / AGENTS_DIR / f"{agent_slug(agent)}-{number:02d}"
-
-
-def undo_relative(file: Path | str) -> Path:
-    """The path an undo copy of ``file`` is filed under: relative to the
-    user's home when it is under it, else its absolute path under `@`."""
-    absolute = Path(os.path.abspath(Path(file).expanduser()))
-    try:
-        return absolute.relative_to(user_home())
-    except ValueError:
-        return Path("@", *absolute.parts[1:])
-
-
-def undo_copy_name(file: Path | str, taken: datetime, number: int = 1, *, directory: bool = False) -> str:
-    """The name of an undo copy of ``file`` taken at ``taken`` (local time):
-    `HH.MM.SS` and the file's own extension, `-number` from the second copy
-    of one file in one second. A copy of a directory has no extension."""
-    stamp = f"{taken:%H.%M.%S}" + ("" if number == 1 else f"-{number}")
-    return stamp if directory else stamp + Path(file).suffix
-
-
-def undo_copy_path(chat: Path, file: Path | str, taken: datetime, number: int = 1, *,
-                   directory: bool = False) -> Path:
-    """Where, in the chat ``chat``, the undo copy of ``file`` taken at
-    ``taken`` lives: `undo/<file's path>/<HH.MM.SS><ext>`."""
-    return (Path(chat) / UNDO_DIR / undo_relative(file)
-            / undo_copy_name(file, taken, number, directory=directory))
 
 
 def shared_images_dir() -> Path:
