@@ -49,7 +49,7 @@ def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path, cancel_fir
     async def drive():
         task = asyncio.create_task(turn_dispatch.dispatch_batch(
             [tool_calls.PendingToolCall("1", "fs_search", ['{"pattern":"needle"}'])],
-            runtime.Telemetry(debug_log=None), 0, False, tool_errors.ToolErrorTracker(),
+            runtime.Telemetry(), 0, False, tool_errors.ToolErrorTracker(),
             registry, context, asyncio.get_running_loop(),
         ))
         deadline = time.monotonic() + 5

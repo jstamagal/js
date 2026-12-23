@@ -137,7 +137,7 @@ set JAIL_BIND ["~/.gitconfig", "/srv/data:rw"]
 # one key of a map setting
 set EXTRA_PARAMS.organization acme
 # a JSON string literal keeps edge spaces, empty values, line breaks
-set TRANSCRIPT_ASSISTANT_LABEL "  padded  "
+set BANNER "  padded  "
 # $NAME of a setting or fset entry expands once; $$ is a literal $
 set BANNER $MODEL
 fset MARK_USER >

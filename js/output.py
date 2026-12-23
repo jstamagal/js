@@ -3,7 +3,7 @@ a view.
 
 A turn emits `OutputEvent`s instead of writing to stdout; a `Sink` renders
 them. `Telemetry.sink` is the sink a turn emits to; without one, `sink_of`
-gives js's own: the transcript record (`js/transcript.py`), then the console
+gives js's own, the console
 (`js/console.py`). Library callers can scope a sink with ``using_sink``;
 ``emit`` sends it an event, or uses the console by default.
 See docs/nonblocking-windows.md.
@@ -65,8 +65,9 @@ to draw the exchange whole when it finishes. Every call still reaches the sink.
 
 from __future__ import annotations
 
+import sys
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -163,6 +164,32 @@ def failed_once(where: str, exc: BaseException) -> None:
     notice(msgs.FAILED_WARN, error=f"{where}: {type(exc).__name__}: {exc}")
 
 
+class _Unbroken:
+    """A stream that lets go of what its reader no longer takes."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> None:
+        with suppress(BrokenPipeError, ValueError):
+            self._stream.write(text)
+
+    def flush(self) -> None:
+        with suppress(BrokenPipeError, ValueError):
+            self._stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+@contextmanager
+def unbroken_stdio():
+    """A run whose reader has gone (`js -p | head`) goes on, and its chat is
+    saved: what it still prints is dropped."""
+    with redirect_stdout(_Unbroken(sys.stdout)), redirect_stderr(_Unbroken(sys.stderr)):
+        yield
+
+
 class Key:
     """What events that belong together share: a tool_call and its
     tool_result, the events of one turn's streamed reply."""
@@ -185,8 +212,7 @@ class Fanout:
 
 def sink_of(telemetry: Any) -> Sink:
     """The sink ``telemetry`` emits to: its ``sink``, else js's own, made once
-    per telemetry: the transcript record (`transcript.TranscriptSink`), then
-    the console (`console.ConsoleSink`)."""
+    per telemetry: the console (`console.ConsoleSink`)."""
     sink = getattr(telemetry, "sink", None)
     if sink is not None:
         return sink
@@ -194,13 +220,12 @@ def sink_of(telemetry: Any) -> Sink:
     if own is not None:
         return own
     from .console import ConsoleSink
-    from .transcript import TranscriptSink
 
     lock = lock_of(telemetry)
     with lock:
         own = getattr(telemetry, "own_sink", None)
         if own is None:
-            own = Fanout(TranscriptSink(telemetry), ConsoleSink(telemetry), lock=lock)
+            own = Fanout(ConsoleSink(telemetry), lock=lock)
             try:
                 telemetry.own_sink = own
             except AttributeError:

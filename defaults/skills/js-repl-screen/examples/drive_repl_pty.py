@@ -1,6 +1,6 @@
 """Drive a real `js` REPL in a pseudo-terminal, against a local server that
-replays a recorded Anthropic SSE stream, and print what the screen and
-screen.log show.
+replays a recorded Anthropic SSE stream. Prints the chat's session.txt and
+keeps the raw terminal bytes in screen.raw.
 
 Use it to check what a change looks like on a real 24-bit full-screen
 terminal without a human: startup banner, prompt, streamed markdown, the
@@ -143,10 +143,12 @@ def main() -> int:
             child.kill()
         os.close(master)
         server.shutdown()
-    print(f"raw terminal bytes: {len(drawn)}")
-    for log in sorted((home / ".js" / "var" / "sessions").rglob("screen.log")):
-        print("==", log)
-        print(log.read_text(encoding="utf-8"))
+    raw = home / "screen.raw"
+    raw.write_bytes(drawn)
+    print(f"raw terminal bytes: {len(drawn)} in {raw}")
+    for text in sorted((home / ".js" / "var" / "sessions").rglob("session.txt")):
+        print("==", text)
+        print(text.read_text(encoding="utf-8"))
     print("home kept for inspection:", home)
     return 0
 

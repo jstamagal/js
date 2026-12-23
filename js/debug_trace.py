@@ -1,13 +1,13 @@
-"""Debug trace autolog. The full request trace (unclipped system prompt + full
-tool-schema JSON + the messages sent each call) is far too large for the
-terminal, so it is written ONLY to a file: always-on by default to the chat's
-debug.log (var/log/<agent>/ for a run that saves no chat), plus any explicit
---debug-file. Every IO error
-degrades to no logging — the log must never crash a turn."""
+"""The request trace of --debug-file: the unclipped system prompt, the full
+tool-schema JSON and the messages of each call. It is far too large for the
+terminal, so it goes to that file only. A write that fails ends the trace,
+never the turn."""
 
 from __future__ import annotations
 
 import contextlib
+import json
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -15,94 +15,77 @@ from typing import Any
 import ai
 from ai.models.core import params as ai_params
 
-from . import output, paths as _paths, settings, transcript
-from .config import Config
+from . import output
 
 
 class DebugTraceSink:
-    """Append-only tee that fans one text stream to N open files (the autolog and
-    any --debug-file). Thread-safe. A file that fails a write is dropped and
-    its error reported once, so logging never breaks a turn. Stands in for a
-    stdout-like stream (write/flush/isatty) so it can also receive the
-    redirected turn output."""
+    """The --debug-file, open to append. It stands in for a stdout-like stream,
+    so it can also receive the turn's redirected output."""
 
-    def __init__(self, files: list, paths: list[Path]) -> None:
-        self._files = files
-        self.paths = paths
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = open(path, "a", encoding="utf-8", errors="backslashreplace")  # noqa: SIM115 - close() closes it
         self._lock = threading.Lock()
 
     def write(self, text: str) -> None:
-        self.emit(output.event("debug_text", text=text))
-
-    def emit(self, event: output.OutputEvent) -> None:
-        text = dict(event.fields).get("text", "")
-        if text:
-            self._each_file(lambda f: (f.write(text), f.flush()))
+        failed = None
+        with self._lock:
+            if self._file.closed:
+                return
+            try:
+                self._file.write(text)
+                self._file.flush()
+            except (OSError, ValueError) as exc:
+                failed = exc
+                with contextlib.suppress(OSError):
+                    self._file.close()
+        # Reported after the lock is released: the report can be written back into this sink.
+        if failed is not None:
+            output.failed_once(f"debug trace {self._file.name}", failed)
 
     def flush(self) -> None:
-        self._each_file(lambda f: f.flush())
-
-    def _each_file(self, act) -> None:
-        """Apply ``act`` to every open file. Failures are reported after the
-        lock is released, since the report may be written back into this sink."""
-        failures = []
-        with self._lock:
-            for f in list(self._files):
-                try:
-                    act(f)
-                except Exception as exc:
-                    failures.append((str(getattr(f, "name", "")), exc))
-                    with contextlib.suppress(Exception):
-                        f.close()
-                    self._files = [g for g in self._files if g is not f]
-        for name, exc in failures:
-            output.failed_once(f"debug trace {name}", exc)
+        """Every write is flushed as it is made."""
 
     def isatty(self) -> bool:
         return False
 
     def close(self) -> None:
-        with self._lock:
-            for f in self._files:
-                try:
-                    f.close()
-                except Exception:
-                    pass
-            self._files = []
+        with self._lock, contextlib.suppress(OSError):
+            self._file.close()
 
 
-class StdoutTee(transcript.StreamTee):
-    """Write to the real stdout AND a sink — used by `-d` so the concise trace
-    lines and the streamed answer show live on the terminal and also land in the
-    log. The oversized request trace bypasses this and goes to the sink only."""
+def open_trace(path: str | Path | None) -> DebugTraceSink | None:
+    """The trace open on ``path``; None without one, or when it does not open."""
+    if not path:
+        return None
+    try:
+        return DebugTraceSink(Path(path).expanduser())
+    except OSError as exc:
+        output.failed_once(f"debug trace {path}", exc)
+        return None
 
-    def __init__(self, primary, sink: DebugTraceSink) -> None:
-        super().__init__(primary)
+
+class StderrTee:
+    """stderr, where TRACE shows the concise trace as the model runs, and the
+    --debug-file that keeps a copy."""
+
+    def __init__(self, sink: DebugTraceSink) -> None:
+        self._stderr = sys.stderr
         self._trace = sink
 
-    def _sink(self) -> DebugTraceSink:
-        return self._trace
+    def write(self, text: str) -> None:
+        self._stderr.write(text)
+        self._trace.write(text)
 
+    def flush(self) -> None:
+        self._stderr.flush()
 
-def trace_paths(cfg: Config, live_settings: dict, debug_file: str | Path | None) -> list[Path]:
-    """The files the request trace goes to: the autolog, the chat's
-    `debug.log` (`transcript.chat_log_path`) unless REQUEST_LOG is off, and
-    --debug-file's."""
-    found = []
-    if settings.live_bool_setting(
-        live_settings, ("REQUEST_LOG",), settings.knob_attr(cfg, "debug_autolog", "REQUEST_LOG")
-    ):
-        override = settings.live_optional_str_setting(
-            live_settings, ("REQUEST_LOG_DIR",), getattr(cfg, "debug_autolog_dir", None))
-        found.append(transcript.chat_log_path(cfg, _paths.DEBUG_LOG, override,
-                                              _paths.logs_root() / _paths.agent_slug(cfg.agent_id)))
-    return [*found, Path(debug_file)] if debug_file else found
+    def isatty(self) -> bool:
+        return self._stderr.isatty()
 
 
 def _debug_json(value: Any) -> str:
-    import json as _json
-
-    return _json.dumps(value, indent=2, default=str, ensure_ascii=False)
+    return json.dumps(value, indent=2, default=str, ensure_ascii=False)
 
 
 def _message_to_debug(msg: ai.messages.Message) -> Any:
@@ -146,7 +129,7 @@ def emit_request_trace(
     call. This is the instrument the tool-contract audit reads, so it must not
     clip or summarize. Never raises: a debug trace may not break a turn.
 
-    Written ONLY to ``sink`` (the autolog file / --debug-file), never to stdout —
+    Written ONLY to ``sink`` (--debug-file), never to stdout —
     this dump is far too large for the terminal. If ``sink`` is None it is a no-op.
 
     Note: for custom providers this shows the request js hands the SDK,

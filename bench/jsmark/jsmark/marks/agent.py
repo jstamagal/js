@@ -99,7 +99,7 @@ class Agents:
         ctx = self.ToolContext(cwd=self.work, config=self.settled.config)
         turn_settings.install(ctx, self.settled.config)
         ctx.delivers_task_results = True
-        telemetry = self.runtime.Telemetry(debug_log=None)
+        telemetry = self.runtime.Telemetry()
         chat = self.Conversation(self.settled.config, self.settled.system,
                                  registry=registry or self.settled.registry, context=ctx, telemetry=telemetry,
                                  messages=[])

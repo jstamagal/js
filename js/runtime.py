@@ -29,6 +29,7 @@ from . import (
     held,
     history_record,
     login_defaults,
+    memory,
     message_times,
     messages as msgs,
     model_client,
@@ -83,14 +84,23 @@ _UNSET = object()
 # Telemetry
 # --------------------------------------------------------------------------
 
+# The events a chat's session.jsonl keeps: calls that failed or had to be
+# changed to go through. What a turn did is in its messages.
+_RECORDED_EVENTS = frozenset({
+    "context_clear_failed", "context_compaction_failed", "context_overflow_silent", "event_handler_error",
+    "event_sink_error", "fatal_error", "images_refused", "max_output_escalation_rejected", "prompt_cache_break",
+    "provider_retry", "provider_retry_stopped", "retriable_error", "retry_after_too_long",
+    "signed_reasoning_dropped", "thinking_turn_restarted", "tool_exception",
+})
+
+
 @dataclass
 class Telemetry:
-    debug_log: object  # Path | None — typed loosely to avoid import cycles
+    # The chat whose record keeps its failures; None keeps none.
+    session_file: Path | None = None
     trace_sink: object = None  # a .write()-able sink for the full request trace, or None
-    transcript_log: object = None  # visible transcript sink; never raises
     # Where the turn's output events go (`output.Sink`); None means js's own:
-    # the transcript record, then the console, which the three factories
-    # below steer.
+    # the console, which the three factories below steer.
     sink: Any = None
     # Builds the reasoning display for a screen that owns the terminal; None
     # means reasoning is written to sys.stderr.
@@ -112,28 +122,11 @@ class Telemetry:
     def event(self, kind: str, **fields: Any) -> None:
         if self.event_observer is not None:
             self.event_observer(kind, fields)
-        if self.trace_sink is None and not self.debug_log:
-            return
-        rec = {"ts": time.time(), "kind": kind, **fields}
-        line = json.dumps(rec, default=str) + "\n"
-        with output.LOCK:
-            if self.trace_sink is not None:
-                try:
-                    self.trace_sink.write("FLIGHT " + line)
-                except OSError as exc:
-                    _notice(self, msgs.FLIGHT_LOG_FAILED, stderr=True, flush=True, error=exc)
-            if not self.debug_log:
-                return
-            try:
-                try:
-                    f = open(self.debug_log, "a")
-                except FileNotFoundError:
-                    Path(self.debug_log).parent.mkdir(parents=True, exist_ok=True)
-                    f = open(self.debug_log, "a")
-                with f:
-                    f.write(line)
-            except OSError:
-                pass  # telemetry must never break the loop
+        if self.trace_sink is not None:
+            with output.LOCK:
+                self.trace_sink.write("FLIGHT " + json.dumps({"ts": time.time(), "kind": kind, **fields}, default=str) + "\n")
+        if self.session_file is not None and kind in _RECORDED_EVENTS:
+            memory.append_event(Path(self.session_file), kind, **fields)
 
 
 # --------------------------------------------------------------------------

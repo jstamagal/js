@@ -1,4 +1,4 @@
-"""Tool exchanges at TOOLS_DISPLAY 0-3, control-byte cleaning, and transcript markers."""
+"""Tool exchanges at TOOLS_DISPLAY 0-3, and control-byte cleaning."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from js import (
 )
 from js.toolkit import Tool, ToolContext, tool_screen
 from js.toolkit.registry import ToolRegistry
-from js.transcript import TranscriptLogSink
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -129,15 +128,6 @@ def test_command_is_capped_by_lines_at_level_two_and_whole_at_level_three():
     assert not any("print(" in line for line in _plain(_running("shell", args, 1)))
 
 
-def test_one_transcript_marker_per_exchange_at_every_visible_level():
-    args = {"file_path": "x.py"}
-    for level in (1, 2, 3):
-        text = _shown("read", RESULT_292, level, args=args)
-        markers = [line for line in _plain(tool_display.for_transcript(text))
-                   if line.startswith(tool_display.TOOL_MARKER + " ")]
-        assert len(markers) == 1, level
-
-
 def _registry() -> ToolRegistry:
     def lines(**_kwargs):
         return "a\nb\nc"
@@ -182,13 +172,12 @@ def test_a_failed_call_saved_with_a_retry_note_shows_the_error_without_it():
     assert "You must read the file first." in _shown("write", result, 3, width=80)
 
 
-def _traced(calls, *, level: int = 1) -> tuple[list[str], str]:
+def _traced(calls, *, level: int = 1) -> list[str]:
     """Trace `(name, args, result)` calls one after another on plain stdout;
-    returns the header rows shown and the transcript."""
+    returns the header rows shown."""
     import contextlib
 
-    log = io.StringIO()
-    telemetry = runtime.Telemetry(None, transcript_log=TranscriptLogSink([log], []))
+    telemetry = runtime.Telemetry(None)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": level})
     out = io.StringIO()
@@ -197,7 +186,7 @@ def _traced(calls, *, level: int = 1) -> tuple[list[str], str]:
             opened = console.trace_call(telemetry, context, name, args)
             console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
         console.settle_tool_trace(telemetry)
-    return _headers(_plain(out.getvalue())), log.getvalue()
+    return _headers(_plain(out.getvalue()))
 
 
 def _traced_on_screen(calls) -> list[str]:
@@ -429,17 +418,6 @@ def test_a_finished_quiet_call_unfolds_before_its_run_ends(monkeypatch):
     assert "alpha_line" in SGR.sub("", scroll.text)
 
 
-def test_the_transcript_keeps_every_call_whole_at_every_level():
-    shell = "first_out\nsecond_out\nthird_out\n[exit 0, 0.1s]"
-    for level in (1, 2):
-        _, transcript = _traced([
-            ("shell", {"command": "make"}, shell),
-            ("read", {"file_path": "/w/alpha.py"}, "1|alpha_line"),
-        ], level=level)
-        for kept in ("first_out", "second_out", "third_out", "alpha_line"):
-            assert kept in transcript, (level, kept)
-
-
 def test_a_long_run_of_quiet_calls_renders_each_call_a_fixed_number_of_times(monkeypatch):
     real = tool_display.render_exchange
     count = [0]
@@ -483,11 +461,10 @@ def test_a_quiet_call_shown_only_when_it_returns_unfolds_at_once():
     assert "nested_line" in SGR.sub("", scroll.text)
 
 
-def test_plain_stdout_keeps_what_tools_display_hides_and_shows_a_subagent_start():
+def test_plain_stdout_shows_a_subagent_start():
     import contextlib
 
-    log = io.StringIO()
-    telemetry = runtime.Telemetry(None, transcript_log=TranscriptLogSink([log], []))
+    telemetry = runtime.Telemetry(None)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1, "TOOLS_PREVIEW_LINES": 3})
     big = "\n".join(f"line {n}" for n in range(500))
@@ -503,7 +480,6 @@ def test_plain_stdout_keeps_what_tools_display_hides_and_shows_a_subagent_start(
 
     shown = _plain(out.getvalue())
     assert "line 2" in "\n".join(shown) and "line 3" not in "\n".join(shown)
-    assert "line 499" in log.getvalue()
     assert any("coder" in row for row in started)
 
 

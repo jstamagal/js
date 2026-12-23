@@ -170,14 +170,14 @@ def test_overflow_classification_ignores_non_provider_exceptions():
 
 
 def test_recovery_records_failure_with_original_tool_bodies(monkeypatch, tmp_path, capsys):
-    import json
-
     import pytest
-    from turn_driver import config
+    from turn_driver import config, recorded_events
 
-    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
+    from js import memory
+
+    cfg = config(tmp_path, {})
     msgs = _history(22)
-    original = list(msgs)
+    memory.persist_messages(cfg.session_file, msgs)
 
     def fail(*args, **kwargs):
         raise RuntimeError("clear failed")
@@ -185,30 +185,27 @@ def test_recovery_records_failure_with_original_tool_bodies(monkeypatch, tmp_pat
     monkeypatch.setattr(microcompact, "microcompact", fail)
     with pytest.raises(RuntimeError, match="clear failed"):
         microcompact.recover_overflow(msgs, 1, cfg=cfg, system="SYSTEM",
-                                    error=ai.ProviderAPIError("context length exceeded"), flight_data={},
-                                    log_dir=compaction.flight_log_dir(cfg), emit=compaction.printing())
-    records = [json.loads(line) for line in next((tmp_path / "flights").glob("*.jsonl")).read_text().splitlines()]
-    assert records[1]["messages"] == original
-    assert records[-2]["messages"] == original
-    assert records[-1]["event"] == "failure"
-    assert records[0]["id"][:12] in capsys.readouterr().err
+                                    error=ai.ProviderAPIError("context length exceeded"), emit=compaction.printing())
+    [record] = recorded_events(cfg.session_file)
+    assert (record["operation"], record["stage"]) == ("tool-result-clearing", "failure")
+    assert "clear failed" in record["detail"]
+    assert record["id"] in capsys.readouterr().err
 
 
 def test_recovery_records_no_eligible_results(tmp_path, capsys):
-    import json
+    from turn_driver import config, recorded_events
 
-    from turn_driver import config
+    from js import memory
 
-    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
+    cfg = config(tmp_path, {})
     msgs = _history(2)
+    memory.persist_messages(cfg.session_file, msgs)
     assert microcompact.recover_overflow(msgs, 1, cfg=cfg, system="SYSTEM",
-                                      error=ai.ProviderAPIError("context length exceeded"), flight_data={},
-                                      log_dir=compaction.flight_log_dir(cfg),
+                                      error=ai.ProviderAPIError("context length exceeded"),
                                       emit=compaction.printing()) == ("summarize", 0, 0)
-    records = [json.loads(line) for line in next((tmp_path / "flights").glob("*.jsonl")).read_text().splitlines()]
-    assert records[-1]["event"] == "skipped"
-    assert records[1]["messages"] == records[-2]["messages"]
-    assert records[0]["id"][:12] in capsys.readouterr().err
+    [record] = recorded_events(cfg.session_file)
+    assert record["stage"] == "skipped"
+    assert record["id"] in capsys.readouterr().err
 
 
 def _status_error(message, status, **kwargs):

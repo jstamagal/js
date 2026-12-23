@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -65,7 +64,6 @@ def make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        debug_log=None,
         trace=False,
         history_file=tmp_path / ".js" / "var" / "sessions" / agent / ".history",
         sessions_dir=tmp_path / ".js" / "var" / "sessions" / agent,
@@ -375,7 +373,7 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
     asyncio.run(real_run(
         replace(cfg, model="effective-model", provider_id="openai",
                 provider_base_url="https://offline.invalid/v1", provider_api_key="test-key"),
-        "PARENT", [{"role": "user", "content": "delegate"}], runtime.Telemetry(debug_log=None),
+        "PARENT", [{"role": "user", "content": "delegate"}], runtime.Telemetry(),
         tool_context=context, tool_registry=build_default_registry().select(["task:lazy"]),
         reasoning_effort_override="low", max_output_override=321, suppress_output=True,
     ))
@@ -790,19 +788,14 @@ def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path)
     assert without_digest(task(["reply"], agent_id="worker", context=parent)) == "X" * 500
 
 
-@pytest.mark.parametrize("saved", [True, False])
-def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
-    from js import paths
-    from js.config import events_log
+def test_what_fails_in_a_child_is_recorded_in_its_own_chat(monkeypatch, tmp_path):
     from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
-    session_file = cfg.session_file if saved else Path(os.devnull)
-    cfg = replace(cfg, session_file=session_file, debug_log=events_log(session_file, cfg.agent_id))
 
     async def turn(cfg, system, messages, telemetry, **kwargs):
-        telemetry.event("worker_probe")
+        telemetry.event("fatal_error", error="worker_probe")
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
@@ -810,12 +803,9 @@ def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
         1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
 
     assert "done" in result
-    if saved:
-        child_log, = (cfg.session_file.parent / "agents").rglob(paths.EVENTS_LOG)
-    else:
-        child_log = paths.logs_root() / "subagents__worker" / paths.EVENTS_LOG
-    assert "worker_probe" in child_log.read_text()
-    assert not cfg.debug_log.exists()
+    child, = (cfg.session_file.parent / "agents").rglob("session.jsonl")
+    assert "worker_probe" in child.read_text()
+    assert not cfg.session_file.exists() or "worker_probe" not in cfg.session_file.read_text()
 
 
 def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:

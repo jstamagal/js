@@ -14,12 +14,11 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
     cache_keepalive,
-    compaction_flight,
+    compaction_attempt,
     compaction_settings,
     compaction_summary,
     context_budget,
@@ -33,12 +32,7 @@ from . import (
     snippets,
     toolkit as T,
 )
-from .compaction_flight import (
-    NOTICE as NOTICE,
-    CompactionFlight,
-    flight_log_dir as flight_log_dir,
-    printing as printing,
-)
+from .compaction_attempt import NOTICE as NOTICE, printing as printing
 from .config import Config
 from .toolkit import file_bytes
 from .toolkit.fs import detect_visual_mime
@@ -284,7 +278,7 @@ def _summary_selection(cfg: Config, system: str, messages: list[dict], *, contex
 
 
 # Phases js starts on its own. A summary one of them would skip is returned
-# without a flight log or notice; a manual /compact and an overflow recovery
+# without a record or notice; a manual /compact and an overflow recovery
 # still report theirs.
 _AUTOMATIC_PHASES = frozenset({"between-turn", "preflight", "midturn"})
 
@@ -299,18 +293,15 @@ async def compact_now(
     model: str | None = None,
     preserve_from: int | None = None,
     trigger: dict | None = None,
-    flight_data: dict | None = None,
     tail_tokens: int | None = None,
     context: Any = None,
     emit: Callable[..., Any] | None = None,
-    log_dir: Path | None = None,
 ) -> msgs.Said:
     """Summarize ``messages`` before the kept tail, in place. ``emit(event,
     **payload)`` hears pre_compact when the summary is about to be written,
-    post_compact once it replaced the history, and each flight notice as a
-    ``compaction_notice`` event. The flight log goes to ``log_dir``; None
-    writes none. A skip in an automatic phase returns at once, with no
-    flight log or notice."""
+    post_compact once it replaced the history, and each of the attempt's
+    notices as a ``compaction_notice`` event. A skip in an automatic phase
+    returns at once, with no record or notice."""
     context = context or T.STOCK_CONTEXT
     selection = _summary_selection(cfg, system, messages, context=context,
                                    tail_tokens=tail_tokens, preserve_from=preserve_from,
@@ -319,37 +310,30 @@ async def compact_now(
     automatic = (trigger or {}).get("phase") in _AUTOMATIC_PHASES
     if automatic and not (trigger or {}).get("forced_recovery") and selection.skipped is not None:
         return selection.skipped
-    flight = CompactionFlight(
-        cfg, system, messages, trigger=trigger or {"phase": "manual"},
-        forced=forced, focus=focus, preserve_from=preserve_from, details=flight_data,
-        directory=log_dir, emit=emit,
-    )
-    with microcompact.flight_recording(flight, system, messages):
+    with compaction_attempt.attempt(cfg, "summary", emit=emit, trigger=trigger or {"phase": "manual"},
+                                    forced=forced, focus=focus, messages=len(messages)) as attempt:
         chars_per_token = selection.chars_per_token
         min_savings = selection.min_savings
         original_len = len(messages)
         keep_from = selection.keep_from
         original_est = selection.original_est
-        flight.record("decision", chars_per_token=chars_per_token, tail_tokens=selection.tail_tokens,
-                      min_savings=min_savings, keep_from=keep_from,
-                      original_estimate=original_est, tail_estimate=selection.tail_est)
+        attempt.note(keep_from=keep_from, tail_tokens=selection.tail_tokens, min_savings=min_savings,
+                     original_estimate=original_est, tail_estimate=selection.tail_est)
         if selection.skipped is not None:
-            flight.finish("skipped", system, messages, result=selection.skipped)
+            attempt.finish("skipped", selection.skipped)
             return selection.skipped
         compact_model = model or compaction_settings.get_model(cfg)
-        flight.notice("start", msgs.COMPACTION_FLIGHT_START.words(compact_model=compact_model, value=trigger or 'manual', original_len=original_len))
+        attempt.notice("start", msgs.COMPACTION_START.words(compact_model=compact_model, value=trigger or 'manual', original_len=original_len))
         phase = (trigger or {}).get("phase", "manual")
         if emit is not None:
             emit("pre_compact", phase=phase, forced=forced, focus=focus, model=compact_model,
                  messages=original_len, keep_from=keep_from)
         # The hook is a blocking subprocess: off the event loop.
         guidance = await asyncio.to_thread(compaction_summary.run_pre_hook, cfg)
-        flight.record("summary_input", model=compact_model, guidance=guidance,
-                      messages=messages[:keep_from])
+        attempt.note(model=compact_model, guidance=guidance)
         summary = await compaction_summary.summarize(cfg, compact_model, messages[:keep_from], focus, guidance,
                                                      cached=context.cached_request, history=messages)
-        recorded_trigger = {**(trigger or {"phase": "manual"}), "attempt_id": flight.id,
-                            **({"flight_path": str(flight.path)} if flight.path else {})}
+        recorded_trigger = {**(trigger or {"phase": "manual"}), "attempt_id": attempt.id}
         # The re-attached files fill no more than the request holds after the
         # summary and the tail, so they never set off another compaction.
         _, summarized = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
@@ -373,10 +357,9 @@ async def compact_now(
             # next, until the breaker would have stopped it.
             if trigger and trigger.get("phase") == "between-turn":
                 if (paused := record_auto_failure(cfg, context)) is not None:
-                    compaction_flight.notice(paused.message, **paused.fields)
-            flight.finish("skipped", system, messages, result=result)
+                    compaction_attempt.notice(paused.message, **paused.fields)
+            attempt.finish("skipped", result)
             return result
-        flight.record("commit_pending", summary=summary, keep_from=keep_from, rehydrated=rehydrated)
         M.persist_messages(cfg.session_file, messages, stamp=M.config_stamp(cfg))
         M.append_mark(cfg.session_file, marker)
         messages[:] = after
@@ -386,7 +369,7 @@ async def compact_now(
         context.summary_failures = 0
         history_rewritten(context)
         result = msgs.COMPACTED.said(keep_from=keep_from, total=original_len, model=compact_model)
-        flight.finish("success", system, messages, result=result, keep_from=keep_from)
+        attempt.finish("success", result)
         if emit is not None:
             emit("post_compact", phase=phase, forced=forced, model=compact_model,
                  messages=len(messages), summarized=keep_from)
@@ -425,10 +408,9 @@ async def maybe_auto_compact_async(
     messages: list[dict],
     resolve_window: Any,
     emit: Callable[..., Any] | None = None,
-    log_dir: Path | None = None,
 ) -> AutoCompactOutcome:
-    """Run the between-turn trigger, compacting if it fires. ``emit`` and
-    ``log_dir`` go to compact_now.
+    """Run the between-turn trigger, compacting if it fires. ``emit``
+    goes to compact_now.
 
     ``resolve_window`` is a zero-arg callable returning the model's context
     window (or None); it is invoked at most once and only when the configured
@@ -479,14 +461,9 @@ async def maybe_auto_compact_async(
         return out
     try:
         out.result = await compact_now(
-            cfg, system, messages, forced=fullness >= force_at, context=context, emit=emit, log_dir=log_dir,
+            cfg, system, messages, forced=fullness >= force_at, context=context, emit=emit,
             trigger={"phase": "between-turn", "context_tokens": prompt_tokens,
                      "context_window": window, "effective_input_limit": effective_window},
-            flight_data={"auto_state": dict(vars(ac)), "last_prompt_tokens": context.last_prompt_tokens,
-                         "last_cached_tokens": context.last_cached_tokens,
-                         "last_incomplete_reason": context.last_incomplete_reason,
-                         "usage_anchor": tracker.anchor if tracker is not None else None,
-                         "tools": context.tool_registry.openai_specs() if context.tool_registry else []},
         )
     except snippets.SnippetError:
         raise
@@ -513,12 +490,10 @@ async def maybe_auto_compact_async(
 
 
 def compact_hooks(state: ReplState, cfg: Config) -> dict:
-    """The ``emit`` and ``log_dir`` keywords a compaction call takes: notices
-    print, other events go to the state's `on` handler table when it has one,
-    and the flight log goes to js's flight log directory."""
+    """The ``emit`` keyword a compaction call takes: notices print, other
+    events go to the state's `on` handler table when it has one."""
     hook_table = state.events
-    return {"emit": printing(None if hook_table is None else hook_table.emit),
-            "log_dir": flight_log_dir(cfg)}
+    return {"emit": printing(None if hook_table is None else hook_table.emit)}
 
 
 def track_compact_skips(emit: Callable[..., Any]) -> tuple[Callable[..., Any], set[str]]:

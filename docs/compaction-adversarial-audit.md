@@ -61,5 +61,5 @@ for historical marks whose telemetry was absent. See #113 and #117.
 
 Final standalone fault runner: 25/25 scenarios pass. Loopback SDK runner: 2/2
 scenarios pass. Full offline suite: 1,705 passed; `just lint` passed. Captures
-include provider requests, summary flights, journal/replay pairs, and the seeded
-60-step sequence. No live-provider credentials are needed to rerun these checks.
+include provider requests, journal/replay pairs, and the seeded 60-step
+sequence. No live-provider credentials are needed to rerun these checks.
