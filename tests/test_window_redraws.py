@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import weakref
 from types import SimpleNamespace
 
 from prompt_toolkit.application import create_app_session
@@ -134,14 +135,31 @@ def test_the_control_draws_each_row_as_it_reads_now():
     scrollback = screen_scrollback.Scrollback()
     control = screen_scrollback.ScrollbackControl(scrollback)
     rows = ["\x1b[1mbold\x1b[0m plain", "\x1b[38;2;1;2;3mcolour\x1b[39m", "plain"]
+
+    def characters(fragments):
+        return [(style, character) for style, text in fragments for character in text]
+
     span = scrollback.exchange_open(rows[1] + "\n")
     scrollback.append(rows[2] + "\n")
-    assert control.create_content(80, 10).get_line(0) == to_formatted_text(ANSI(rows[1]))
+    assert characters(control.create_content(80, 10).get_line(0)) == to_formatted_text(ANSI(rows[1]))
     scrollback.exchange_close(span, "\x1b[3mchanged\x1b[0m\n")
     second = control.create_content(80, 10)
 
-    assert second.get_line(0) == to_formatted_text(ANSI("\x1b[3mchanged\x1b[0m"))
-    assert second.get_line(1) == to_formatted_text(ANSI(rows[2]))
+    assert characters(second.get_line(0)) == to_formatted_text(ANSI("\x1b[3mchanged\x1b[0m"))
+    assert characters(second.get_line(1)) == to_formatted_text(ANSI(rows[2]))
+
+
+def test_a_frame_of_an_unchanged_scrollback_leaves_nothing_behind():
+    scrollback = screen_scrollback.Scrollback()
+    control = screen_scrollback.ScrollbackControl(scrollback)
+    scrollback.append("one\ntwo\n")
+    scrollback.flush()
+
+    # prompt_toolkit adds what each frame measured to the content it drew.
+    drawn = weakref.ref(control.create_content(80, 10))
+    control.create_content(80, 10)
+
+    assert drawn() is None
 
 
 class _Live:

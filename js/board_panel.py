@@ -15,7 +15,6 @@ model still gets every message as it did.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 
 from . import board, fset, messages as msgs, swarm, text_layout
@@ -65,4 +64,4 @@ async def tick(panel: BoardPanel) -> None:
     while True:
         if panel.poll():
             panel.invalidate()
-        await asyncio.sleep(swarm.POLL_S)
+        await swarm.next_look()

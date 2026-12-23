@@ -229,7 +229,7 @@ def sixel_marks(fragments: list[tuple[str, str]]) -> list[tuple[int, int, int]]:
     for style, text in fragments:
         mark = None
         words = style.split()
-        if text == " " and "hidden" in words:
+        if text.isspace() and "hidden" in words:
             colour = next((word for word in words if word.startswith("#") and len(word) == 7), None)
             if colour is not None:
                 value = int(colour[1:], 16)
