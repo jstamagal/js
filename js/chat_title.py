@@ -329,10 +329,8 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
     return task
 
 
-def title_now(cfg: Any, messages: list[dict]) -> str | None:
-    """Name the chat now from its whole contents (`/name auto`), off the
-    event loop. Returns the title, or None when the smol role is unset or the
-    chat has no user text yet. Provider errors raise."""
-    from . import owning_loop
-
-    return owning_loop.run_owning_loop(_title(cfg, list(messages), True))
+async def title_now(cfg: Any, messages: list[dict]) -> str | None:
+    """Name the chat now from its whole contents (`/name auto`). Returns the
+    title, or None when the smol role is unset or the chat has no user text
+    yet. Provider errors raise."""
+    return await _title(cfg, list(messages), True)

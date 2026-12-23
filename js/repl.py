@@ -211,16 +211,15 @@ def _event_dispatcher(state: ReplState, cfg: Config):
     def dispatch(hook: events.EventHook, emission: events.EventEmission) -> events.EventHandlerResult:
         line = setcmd.expand_line(hook.handler, state.settings)
         turns = state.turns
-        if turns is None or repl_commands.standalone(line) is not None:
-            handled, outcome = repl_commands.run_command(line, state, cfg)
-            error = repl_commands.finished_here(outcome)
-        elif threading.get_ident() != turns.thread:
-            handled, error = asyncio.run_coroutine_threadsafe(on_loop(line), turns.sup.loop).result()
-        else:
+        here = turns is not None and threading.get_ident() == turns.thread
+        if turns is None or here or repl_commands.standalone(line) is not None:
             handled, error = repl_commands.run_command(line, state, cfg)
-            if inspect.iscoroutine(error):
+            if here and inspect.iscoroutine(error):
                 turns.run_command(repl_commands.say_when_finished(error), main=False)
                 error = None
+            error = repl_commands.finished_here(error)
+        else:
+            handled, error = asyncio.run_coroutine_threadsafe(on_loop(line), turns.sup.loop).result()
         if not handled:
             parsed = jsrc_line.split_command(hook.handler)
             error = msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value=parsed[0] if parsed else '<blank>')
@@ -370,13 +369,12 @@ class _Asked:
     line while he is idle) is unasked: it leaves his view where it is
     (`Scrollback.unasked`), and the status bar says there is output below."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
+    def __init__(self, sup: supervisor.Supervisor) -> None:
+        self._sup = sup
         # Owner actions whose output may still be on its way to the screen.
         self._acting = 0
-        # Whether the turn that runs now is the owner's, and which turn that is.
+        # Whether the turn that runs now is the owner's; js's startup counts as one.
         self.turn = True
-        self._item = 0
         # The main window's `Scrollback.release`: a view held while the
         # owner asked for nothing follows the tail again when his turn starts.
         self.release: Callable[[], None] = lambda: None
@@ -392,31 +390,24 @@ class _Asked:
         try:
             yield
         finally:
-            self._loop.call_soon(self._done_acting)
+            self._sup.loop.call_soon(self._done_acting)
 
     def _done_acting(self) -> None:
         self._acting -= 1
 
-    def item(self, asked: bool) -> int:
-        """A turn starts, the owner's or not; its number."""
-        self._item += 1
+    def turn_starts(self, asked: bool) -> None:
+        """A turn starts, the owner's or not."""
         self.turn = asked
         if asked:
             self.release()
-        return self._item
 
-    def started(self) -> None:
-        """js's startup output (banner, resume) has been written: from when it
-        lands, what arrives with no turn running is unasked."""
-        self.item_done(0)
+    def turn_ended(self) -> None:
+        """A turn, or js's startup, has ended: once the writes it queued on
+        the loop have landed, what arrives with no turn running is unasked."""
+        self._sup.loop.call_soon(self._none_runs)
 
-    def item_done(self, item: int) -> None:
-        """Turn ``item`` has ended; the writes it queued on the loop land first."""
-        self._loop.call_soon(self._end_item, item)
-
-    def _end_item(self, item: int) -> None:
-        if item == self._item:
-            self.turn = False
+    def _none_runs(self) -> None:
+        self.turn = self.turn and self._sup.turn_active()
 
 
 def _wake_due(state: ReplState) -> bool:
@@ -518,7 +509,7 @@ class Turns:
         self.cfg, self.state, self.telemetry, self.sup = cfg, state, telemetry, sup
         self.waiting: list[_Prompt | _Work | _Command] = []
         self.thread = threading.get_ident()
-        self.asked = _Asked(sup.loop)
+        self.asked = _Asked(sup)
         # Whether the starting turn's `input` event is with its handlers.
         self._greeting = False
         # Called after each turn and command, with what it raised.
@@ -649,11 +640,11 @@ class Turns:
         """Start what can start: a turn when none runs, a command when none runs."""
         if self._context is not None:
             if not self.sup.turn_active() and (turn := self._next_turn()) is not None:
-                number = self.asked.item(turn.asked)
+                self.asked.turn_starts(turn.asked)
                 run, label = ((turn.run(), turn.label) if isinstance(turn, _Work)
                               else (self._run_message(turn.message), ""))
                 job = self._context.copy().run(self.sup.spawn, run, kind="turn", label=label)
-                job.task.add_done_callback(functools.partial(self._turn_ended, number))
+                job.task.add_done_callback(self._turn_ended)
             command = next((item for item in self.waiting if isinstance(item, _Command)), None)
             if command is not None and command.task is None:
                 command.task = self.sup.loop.create_task(self._run_command(command), context=command.context)
@@ -703,8 +694,8 @@ class Turns:
         await self._run_message({"role": "user", "content": snippets.render(
             "background-task-wake" if finished else "board-wake").strip()})
 
-    def _turn_ended(self, number: int, task: asyncio.Task) -> None:
-        self.asked.item_done(number)
+    def _turn_ended(self, task: asyncio.Task) -> None:
+        self.asked.turn_ended()
         self.on_end(None if task.cancelled() else task.exception())
         self.advance()
 
@@ -928,23 +919,11 @@ def _net_level(state: ReplState) -> int:
     return value if isinstance(value, int) and value in range(4) else settings.default_value("NET_DISPLAY")
 
 
-_TITLE_CACHE: dict[Path, tuple[tuple[int, int], str | None]] = {}
-
-
-def _chat_title(session_file: Path) -> str | None:
-    """The chat's /name title, read again only when its file changed: the
-    top bar asks for it on every repaint."""
-    try:
-        info = session_file.stat()
-    except OSError:
-        return None
-    key = (info.st_mtime_ns, info.st_size)
-    cached = _TITLE_CACHE.get(session_file)
-    if cached is not None and cached[0] == key:
-        return cached[1]
-    title = session_catalog.session_title(session_file)
-    _TITLE_CACHE[session_file] = (key, title)
-    return title
+@functools.lru_cache(maxsize=16)
+def _title_at(session_file: Path, stamp: tuple[int, int] | None) -> str | None:
+    """The chat's /name title in its file as it is at ``stamp``: the top bar
+    asks for it on every repaint."""
+    return None if stamp is None else session_catalog.session_title(session_file)
 
 
 async def _stop_tasks(tasks: list[asyncio.Task]) -> None:
@@ -1056,7 +1035,7 @@ class Repl:
         ending.enter_context(screen.capture_stdio(loop, scrollback))
         ending.callback(network_display.install_sink, None)
         self._print_startup(screen.ScreenLive(loop, scrollback, self.app).width())
-        turns.asked.started()
+        turns.asked.turn_ended()
         background = [status_bar.tick(self.app, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
                       self._settings_changes(), self._keepalive.run()]
@@ -1364,7 +1343,7 @@ class Repl:
             effort=effort,
             editing=settings.knob(state.settings, "EDITING_MODE"),
             fmt=fmt,
-            title=_chat_title(session_file) if top and session_file is not None else None,
+            title=_title_at(session_file, _paths.file_stamp(session_file)) if top and session_file is not None else None,
             directory=settings_file.shown(Path.cwd()) if top else None,
         )
 

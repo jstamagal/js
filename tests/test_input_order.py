@@ -14,11 +14,14 @@ from repl_driver import repl_state, run_on_screen, thread_event, until, within
 
 from js import (
     attach,
+    chat_title,
     conversation,
     messages as msgs,
+    model_roles,
     repl,
     repl_commands,
     runtime,
+    session_catalog,
     subagent_windows,
     turn_dispatch,
 )
@@ -391,3 +394,32 @@ def test_a_handlers_quit_closes_the_session_at_the_end_of_the_turn(monkeypatch, 
     run_on_screen(monkeypatch, cfg, script)
 
     assert prompts == ["last one"]
+
+
+@pytest.mark.parametrize("sent", ["/name auto", "/on input name auto"])
+def test_a_command_goes_on_while_the_model_names_the_chat(monkeypatch, cfg, prompts, sent):
+    asked, release = asyncio.Event(), asyncio.Event()
+
+    async def ask(role, prompt, cfg, **kwargs):
+        asked.set()
+        await release.wait()
+        return "Red kites"
+
+    monkeypatch.setattr(model_roles, "ask", ask)
+    monkeypatch.setattr(chat_title, "after_turn", lambda cfg, messages: None)
+
+    async def script(live):
+        await live.enter("about kites")
+        live._pipe.send_text(f"{sent}\r")
+        if sent.startswith("/on"):
+            live._pipe.send_text("and red ones\r")
+        await within(asked.wait(), "the model to be asked")
+        live._pipe.send_text("/set STEER_MODE batch\r")
+        await until(lambda: live.session.state.settings.get("STEER_MODE") == "batch", "the setting to change")
+        release.set()
+        await until(lambda: "Red kites" in live.scrollback.text, "the title to be said")
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert session_catalog.session_title(cfg.session_file) == "Red kites"
+    assert prompts[0] == "about kites"

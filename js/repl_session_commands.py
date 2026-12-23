@@ -42,23 +42,25 @@ from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
 
 
-def _cmd_name(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+async def _name_auto(state: ReplState, cfg: Config) -> str | None:
+    try:
+        title = await chat_title.title_now(state.config_for_turn(cfg), state.messages)
+    except Exception as exc:  # noqa: BLE001
+        return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
+    if title is None:
+        msgs.say(msgs.SESSION_AUTO_TITLE_NONE)
+    else:
+        msgs.say(msgs.SESSION_TITLED, title=title)
+    return None
+
+
+def _cmd_name(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     if cfg.session_file == Path(os.devnull):
         msgs.say(msgs.SESSION_NOT_SAVED_TITLE)
         return None
     title = " ".join(arg.split())
     if title == "auto":
-        if state is None:
-            return msgs.REPL_ONLY.said(command="/name auto")
-        try:
-            title = chat_title.title_now(state.config_for_turn(cfg), state.messages)
-        except Exception as exc:  # noqa: BLE001
-            return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
-        if title is None:
-            msgs.say(msgs.SESSION_AUTO_TITLE_NONE)
-        else:
-            msgs.say(msgs.SESSION_TITLED, title=title)
-        return None
+        return msgs.REPL_ONLY.said(command="/name auto") if state is None else _name_auto(state, cfg)
     if title:
         append_title(cfg.session_file, title)
         msgs.say(msgs.SESSION_TITLED, title=title)
