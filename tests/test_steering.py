@@ -14,10 +14,10 @@ import threading
 import pytest
 from ai.providers import history_utils
 from repl_driver import run_async, thread_event, within
-from turn_driver import one_turn, reply
+from turn_driver import config, one_turn, reply
 
 from js import cli, repl_state, runtime, turn_budget
-from js.config import Config, from_env
+from js.config import from_env
 from js.memory import load_messages
 from js.toolkit import ToolContext
 from js.toolkit.core import Tool
@@ -30,29 +30,6 @@ def _user_texts(convo) -> list[str]:
         for message in convo
         if message.role == "user"
     ]
-
-
-def _cfg(tmp_path):
-    base = tmp_path / "s" / "a"
-    return Config(
-        agent_id="a",
-        agent_dir=base,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=base / ".history",
-        sessions_dir=base,
-        session_file=base / "auto.jsonl",
-        prompts_dir=tmp_path / "p" / "a",
-    )
 
 
 # --------------------------------------------------------------------------
@@ -74,7 +51,7 @@ def test_steered_message_follows_the_tool_results_and_precedes_the_next_call(mon
     messages = [{"role": "user", "content": "go"}]
 
     one_turn(
-        _cfg(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+        config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
         tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         steer=lambda: offered.pop() if offered else None,
     )

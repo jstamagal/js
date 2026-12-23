@@ -7,8 +7,7 @@ import signal
 from pathlib import Path
 
 from repl_driver import turn_stub
-from test_steering import _cfg
-from turn_driver import js, one_turn, reply
+from turn_driver import config, js, one_turn, reply
 
 from js import runtime, session_store
 from js.memory import load_messages
@@ -38,7 +37,7 @@ def test_checkpoint_runs_after_each_tool_batch_with_its_results(monkeypatch, tmp
     seen: list[list[str]] = []
 
     one_turn(
-        _cfg(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+        config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
         tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         checkpoint=lambda: seen.append([m["role"] for m in messages]),
     )

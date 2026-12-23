@@ -12,6 +12,7 @@ import asyncio
 
 import pytest
 from repl_driver import record_turns, run_async, within
+from turn_driver import config
 
 from js import (
     messages as msgs,
@@ -29,18 +30,6 @@ from js.sampling import Sampling
 # /set: display forms vs mutations
 # ---------------------------------------------------------------------------
 
-def _repl_cfg(tmp_path) -> Config:
-    d = tmp_path / "sessions"
-    return Config(
-        agent_id="a", agent_dir=d, model="offline-test-model", provider_id=None,
-        provider_base_url=None, provider_api_key=None, reasoning_effort=None,
-        max_output_tokens=None, max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=False,
-        history_file=d / ".history", sessions_dir=d, session_file=d / "s.jsonl",
-        prompts_dir=tmp_path / "prompts",
-    )
-
-
 def _with_prompt(tmp_path, monkeypatch, cfg: Config) -> Config:
     """`cfg` with its agent prompt in place, the working directory the test's own."""
     monkeypatch.chdir(tmp_path)
@@ -50,7 +39,7 @@ def _with_prompt(tmp_path, monkeypatch, cfg: Config) -> Config:
 
 
 def test_set_display_forms_leave_the_store_alone_and_mutations_reach_live_state(tmp_path, monkeypatch):
-    cfg = _with_prompt(tmp_path, monkeypatch, _repl_cfg(tmp_path))
+    cfg = _with_prompt(tmp_path, monkeypatch, config(tmp_path))
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, [
@@ -78,7 +67,7 @@ def test_a_turn_runs_on_the_live_settings_of_its_start(tmp_path, monkeypatch, st
     """A prompt typed while a turn runs waits for it; a /set typed after that
     prompt, before its turn starts, applies to its turn and not to the one
     already running."""
-    cfg = _with_prompt(tmp_path, monkeypatch, _repl_cfg(tmp_path))
+    cfg = _with_prompt(tmp_path, monkeypatch, config(tmp_path))
     started, release = asyncio.Event(), asyncio.Event()
     turns: list[tuple[str, object]] = []
 

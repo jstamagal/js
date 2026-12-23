@@ -9,7 +9,7 @@ import shutil
 import ai
 import pytest
 from tool_loading import after_loading
-from turn_driver import config, one_turn, registry as turn_registry, run as run_turn
+from turn_driver import config, one_turn, registry as turn_registry, reply, run as run_turn
 
 from js import (
     capped_process,
@@ -23,7 +23,6 @@ from js import (
     tool_result_messages,
     toolkit as runtime_tools,
 )
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import (
     Tool,
     ToolContext,
@@ -1105,30 +1104,8 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
         msgs = kw["messages"]
         call_messages.append(list(msgs))
         if len(call_messages) == 1:
-            return ModelStreamResult(
-                text="",
-                tool_calls=[ModelToolCall(id="c1", name="read", arguments='{"file_path":"pixel.png"}')],
-                reasoning="",
-                usage=None,
-                finish_reason="tool_calls",
-                assistant_message=ai.messages.Message(
-                    role="assistant",
-                    parts=[ai.types.messages.ToolCallPart(
-                        tool_call_id="c1", tool_name="read", tool_args='{"file_path":"pixel.png"}'
-                    )],
-                ),
-            )
-        return ModelStreamResult(
-            text="I can see the image.",
-            tool_calls=[],
-            reasoning="",
-            usage=None,
-            finish_reason="stop",
-            assistant_message=ai.messages.Message(
-                role="assistant",
-                parts=[ai.types.messages.TextPart(text="I can see the image.")],
-            ),
-        )
+            return reply(("c1", "read", '{"file_path":"pixel.png"}'))
+        return reply(text="I can see the image.")
 
     monkeypatch.setattr(model_client, "stream_model_async", after_loading(stream_model_stub, "read"))
 
@@ -1173,38 +1150,8 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
         call_messages.append(list(kw["messages"]))
         if len(call_messages) == 1:
             images = [("c1", "one.png"), ("c2", "two.png")]
-            return ModelStreamResult(
-                text="",
-                tool_calls=[
-                    ModelToolCall(id=cid, name="read", arguments=json.dumps({"file_path": name}))
-                    for cid, name in images
-                ],
-                reasoning="",
-                usage=None,
-                finish_reason="tool_calls",
-                assistant_message=ai.messages.Message(
-                    role="assistant",
-                    parts=[
-                        ai.types.messages.ToolCallPart(
-                            tool_call_id=cid,
-                            tool_name="read",
-                            tool_args=json.dumps({"file_path": name}),
-                        )
-                        for cid, name in images
-                    ],
-                ),
-            )
-        return ModelStreamResult(
-            text="two images.",
-            tool_calls=[],
-            reasoning="",
-            usage=None,
-            finish_reason="stop",
-            assistant_message=ai.messages.Message(
-                role="assistant",
-                parts=[ai.types.messages.TextPart(text="two images.")],
-            ),
-        )
+            return reply(*((cid, "read", json.dumps({"file_path": name})) for cid, name in images))
+        return reply(text="two images.")
 
     monkeypatch.setattr(model_client, "stream_model_async", after_loading(stream_model_stub, "read"))
 

@@ -16,36 +16,13 @@ from dataclasses import replace
 
 import pytest
 from repl_driver import run_async, thread_event
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import cli, runtime
-from js.config import Config, from_env
+from js.config import from_env
 from js.toolkit import ToolContext, shell
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
-
-
-def _cfg(tmp_path):
-    base = tmp_path / "s" / "a"
-    return Config(
-        agent_id="a",
-        agent_dir=base,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=base / ".history",
-        sessions_dir=base,
-        session_file=base / "auto" / "session.jsonl",
-        prompts_dir=tmp_path / "p" / "a",
-    )
 
 
 def test_second_line_is_processed_while_a_tool_runs(monkeypatch, tmp_path):
@@ -152,7 +129,7 @@ def test_cancelling_a_turn_kills_the_running_shell_command(monkeypatch, tmp_path
     async def drive() -> float:
         task = asyncio.get_running_loop().create_task(
             runtime.run_turn_async(
-                _cfg(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+                config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
                 tool_registry=shell_only, tool_context=ctx, suppress_output=True,
             )
         )
