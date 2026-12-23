@@ -510,8 +510,7 @@ class ConsoleSink:
 
     def _on_kernel_note(self, *, context: Any, kind: str, level: str, content: Any,
                         style: str, verbose_only: bool) -> None:
-        getattr(kernel_display, f"render_{kind}")(context, level, content,
-                                                  style=style, verbose_only=verbose_only)
+        kernel_display.render_note(context, kind, level, content, style=style, verbose_only=verbose_only)
 
     def _on_user_echo(self, *, text: str) -> None:
         sys.stdout.write(msgs.for_stream(display.user_line(text)))

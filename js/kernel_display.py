@@ -155,25 +155,12 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
                         subtitle_align="right", border_style=_style("COLOR_SEPARATOR")))
 
 
-def render_event(context: Any, level: str, message: str, *, style: str = "COLOR_ACCENT",
-                 verbose_only: bool = False) -> None:
-    """Lifecycle/activity note made of text: kernel died, tool saved, a
-    toolbox listing. The text is cleaned; see `render_note`."""
-    lines = [[("", line)] for line in clean(message).splitlines()]
-    render_note(context, level, lines, style=style, verbose_only=verbose_only)
-
-
-def render_entry(context: Any, level: str, runs: list, *, style: str = "COLOR_ACCENT",
-                 verbose_only: bool = False) -> None:
-    """Lifecycle note from an entry's colour runs (`Message.body_runs`), drawn
-    as its format says: kernel started, restarted."""
-    render_note(context, level, _fset.split_lines(runs), style=style, verbose_only=verbose_only)
-
-
-def render_note(context: Any, level: str, lines: list, *, style: str = "COLOR_ACCENT",
-                verbose_only: bool = False) -> None:
-    """Lines of colour runs as `· ` notes in ``style``, the /fset colour entry
-    a run without its own colour is drawn in.
+def render_note(context: Any, kind: str, level: str, content: Any, *, style: str, verbose_only: bool) -> None:
+    """Lines as `· ` notes in ``style``, the /fset colour entry a run without
+    its own colour is drawn in. An "event" (kernel died, tool saved, a toolbox
+    listing) is text, which is cleaned; an "entry" (kernel started, restarted)
+    is a catalogue entry's colour runs (`Message.body_runs`), drawn as its
+    format says.
 
     Multi-line messages print one line per line. Folding them onto one line with
     separators is how a five-tool toolbox listing became an unreadable ribbon.
@@ -185,6 +172,7 @@ def render_note(context: Any, level: str, lines: list, *, style: str = "COLOR_AC
     from rich.text import Text
 
     dim = _style("COLOR_DIM")
+    lines = _fset.split_lines(content) if kind == "entry" else [[("", line)] for line in clean(content).splitlines()]
     lines = lines or [[]]
 
     def draw(console: Any, limit: int | None) -> None:
