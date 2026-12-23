@@ -177,7 +177,9 @@ def _reply_parts(msg: dict) -> list[Any] | None:
     and reasoning no longer fill."""
     layout, content = msg.get("reasoning_layout"), msg.get("content")
     calls, thoughts = msg.get("tool_calls") or [], msg.get("reasoning_parts") or []
+    metadata = msg.get("part_metadata")
     if not (isinstance(layout, list) and isinstance(content, str)
+            and (metadata is None or len(metadata) == len(layout))
             and layout.count("reasoning") == len(thoughts)
             and layout.count("tool_call") == len(calls)
             and sum(item for item in layout if type(item) is int) == len(content)):
@@ -185,7 +187,7 @@ def _reply_parts(msg: dict) -> list[Any] | None:
     next_thought, next_call = iter(thoughts), iter(calls)
     parts: list[Any] = []
     position = 0
-    for item, metadata in zip(layout, msg.get("part_metadata") or [None] * len(layout), strict=True):
+    for item, own in zip(layout, metadata or [None] * len(layout), strict=True):
         if item == "reasoning":
             thought = next(next_thought)
             part = ai.thinking(thought["text"], provider_metadata=thought.get("provider_metadata"))
@@ -194,7 +196,7 @@ def _reply_parts(msg: dict) -> list[Any] | None:
         else:
             part = ai.types.messages.TextPart(text=content[position:position + item])
             position += item
-        parts.append(part.model_copy(update={"provider_metadata": metadata}) if metadata else part)
+        parts.append(part.model_copy(update={"provider_metadata": own}) if own else part)
     return parts
 
 

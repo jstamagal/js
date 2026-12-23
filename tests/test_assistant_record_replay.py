@@ -24,7 +24,7 @@ import httpx2
 import pytest
 from turn_driver import one_turn
 
-from js import history_record, memory, model_client, runtime
+from js import history_record, memory, model_client, reasoning, runtime
 from js.config import Config, InvocationSources, from_env
 from js.toolkit import ToolContext
 
@@ -427,3 +427,21 @@ def test_a_reply_item_openai_no_longer_holds_is_sent_again_in_full(monkeypatch, 
     assert {"type": "function_call", "call_id": "call_1", "name": "no_such_tool",
             "arguments": '{"path": "a"}'} in resent
     assert messages[-1]["content"] == "ok"
+
+
+@pytest.mark.parametrize("damage", [
+    {"part_metadata": [None, None]}, {"part_metadata": []}, {"reasoning_layout": [4]},
+    {"reasoning_layout": [5, "tool_call"]}, {"reasoning_layout": [5, "reasoning"]},
+])
+def test_a_record_whose_layout_does_not_fit_it_replays_its_text(damage):
+    record = {"role": "assistant", "content": "hello", "reasoning_layout": [5],
+              "part_metadata": [{"anthropic": {"id": "item"}}],
+              "reasoning_from": reasoning.reasoning_origin("anthropic", "m")}
+
+    def sent(record):
+        user = {"role": "user", "content": "hi"}
+        _, reply = history_record.history_to_ai_messages("", [user, record], provider_id="anthropic", model_id="m")
+        return [(part.text, part.provider_metadata) for part in reply.parts]
+
+    assert sent(record) == [("hello", {"anthropic": {"id": "item"}})]
+    assert sent({**record, **damage}) == [("hello", None)]
