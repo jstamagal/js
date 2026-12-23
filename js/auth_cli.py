@@ -331,12 +331,14 @@ def _shown(path: Path) -> str:
 
 
 def _key_shown(login: Any, *, always: bool = False) -> str:
-    from . import logins
+    from . import logins, paranoid
 
     if login.provider_api_key_link:
         return login.provider_api_key_link
     key = login.provider_api_key
-    return logins.mask_key(key, always=always) if key else msgs.NONE_VALUE.words()
+    if not key:
+        return msgs.NONE_VALUE.words()
+    return logins.mask_key(key, always or paranoid.masks(paranoid.mode()))
 
 
 def _shape_of(login: Any) -> str:

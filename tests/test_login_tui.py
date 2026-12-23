@@ -18,6 +18,7 @@ from js import (
     logins,
     model_roles,
     paths,
+    providers,
     settings,
     settings_file,
 )
@@ -58,11 +59,12 @@ def _fetch(monkeypatch, models=(), metadata=None) -> list[logins.Login]:
 
 def test_provider_status_marks_a_login_ready_with_a_key_and_cached_models():
     box = logins.Login("box", provider_base_url="http://box:8000/v1", provider_api_key="k")
-    assert login_tui_providers.provider_status(box, 2) == "good"
+    provider = providers.provider_for_login("box")
+    assert login_tui_providers.provider_status(box, 2, provider) == "good"
     # Saved, but no models kept yet.
-    assert login_tui_providers.provider_status(box, 0) == "money"
+    assert login_tui_providers.provider_status(box, 0, provider) == "money"
     # A provider that needs a key and has none.
-    assert login_tui_providers.provider_status(logins.Login("openai"), 3) == "bad"
+    assert login_tui_providers.provider_status(logins.Login("openai"), 3, providers.provider_for_login("openai")) == "bad"
 
 
 def test_key_rows_say_where_each_key_comes_from():
@@ -122,10 +124,10 @@ def test_a_typed_model_id_leads_when_nothing_cached_holds_it():
     assert picker.rows == ["cpa/gpt-5", "cpa/gpt-5-mini", "gpt"]
     picker.edit.set("other/model")
     picker.key("end")
-    picker._refilter()
+    picker.refilter()
     assert picker.rows[0] == "other/model"
     picker.edit.set("two words")
-    picker._refilter()
+    picker.refilter()
     assert "two words" not in picker.rows
 
 
@@ -136,7 +138,7 @@ def test_a_click_moves_the_cursor_and_a_second_one_opens_the_row():
     screen = login_tui.LoginScreen("providers")
 
     def click(row: int) -> None:
-        screen.top().body(80, 20).clicks[row](0)
+        screen.top().click(row)(0)
 
     click(1)
     assert screen.top().cursor == 1 and isinstance(screen.top(), login_tui_providers.ProvidersView)

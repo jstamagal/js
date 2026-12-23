@@ -392,10 +392,9 @@ def test_dialect_map_tags_anthropic_models():
     assert tags["glm-5.2"] == "openai"
 
 
-def test_mask_does_not_reveal_complete_keys_even_across_separators(monkeypatch):
-    monkeypatch.setenv("JS_PARANOID_MODE", "on")
+def test_mask_does_not_reveal_complete_keys_even_across_separators():
     for key in ("short", "sk-12345678x", "x" * 11, "sk-1234567890abcd"):
-        masked = login_cli.mask(key)
+        masked = logins.mask_key(key)
         assert masked
         # A prefix + separator + suffix must not expose every character of a
         # short key. Checking contiguous substrings would miss that regression.

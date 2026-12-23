@@ -203,49 +203,59 @@ class LineEdit:
     """One line of text being typed: the text and where the cursor is."""
 
     def __init__(self, text: str = "", *, secret: bool = False) -> None:
-        self.text = text
-        self.pos = len(text)
+        self.set(text)
         self.secret = secret
 
     def set(self, text: str) -> None:
         self.text = text
         self.pos = len(text)
 
+    def insert(self, text: str) -> None:
+        self.text = self.text[:self.pos] + text + self.text[self.pos:]
+        self.pos += len(text)
+
+    def paste(self, data: str) -> None:
+        self.insert(data.split("\n")[0])
+
+    def line(self) -> tuple[int, int]:
+        """Where the line the cursor is on starts and ends in the text."""
+        end = self.text.find("\n", self.pos)
+        return self.text.rfind("\n", 0, self.pos) + 1, len(self.text) if end < 0 else end
+
     def key(self, key: str, data: str = "") -> bool:
         """Apply ``key``; whether it was an editing key."""
-        text, pos = self.text, self.pos
+        pos = self.pos
+        start, end = self.line()
         if key == "paste":
-            data = data.replace("\r\n", "\n").replace("\r", "\n").split("\n")[0]
-            self.text, self.pos = text[:pos] + data + text[pos:], pos + len(data)
+            self.paste(data.replace("\r\n", "\n").replace("\r", "\n"))
         elif is_text_key(key):
-            self.text, self.pos = text[:pos] + key + text[pos:], pos + 1
-        elif key == "backspace":
-            if pos:
-                self.text, self.pos = text[:pos - 1] + text[pos:], pos - 1
-        elif key in ("delete", "c-d"):
-            self.text = text[:pos] + text[pos + 1:]
+            self.insert(key)
         elif key in ("left", "c-b"):
             self.pos = max(0, pos - 1)
         elif key in ("right", "c-f"):
-            self.pos = min(len(text), pos + 1)
+            self.pos = min(len(self.text), pos + 1)
         elif key in ("home", "c-a"):
-            self.pos = 0
+            self.pos = start
         elif key in ("end", "c-e"):
-            self.pos = len(text)
+            self.pos = end
+        elif key == "backspace":
+            self.cut(max(0, pos - 1), pos)
+        elif key in ("delete", "c-d"):
+            self.cut(pos, pos + 1)
         elif key == "c-u":
-            self.text, self.pos = text[pos:], 0
+            self.cut(start, pos)
         elif key == "c-k":
-            self.text = text[:pos]
+            self.cut(pos, end)
         elif key == "c-w":
-            start = pos
-            while start and text[start - 1] == " ":
-                start -= 1
-            while start and text[start - 1] != " ":
-                start -= 1
-            self.text, self.pos = text[:start] + text[pos:], start
+            word = self.text[start:pos].rstrip(" ")
+            self.cut(start + word.rfind(" ") + 1, pos)
         else:
             return False
         return True
+
+    def cut(self, start: int, end: int) -> None:
+        self.text = self.text[:start] + self.text[end:]
+        self.pos = start
 
     def shown(self, hide: bool) -> str:
         return "•" * len(self.text) if hide and self.secret else self.text
@@ -261,10 +271,10 @@ class LineEdit:
         if not text and focused:
             return fit([("cursor", " "), ("quiet", " " + placeholder if placeholder else "")], room)
         pos = self.pos
-        # Keep the cursor inside the room: start late enough for it to show.
-        start = 0
-        while get_cwidth(text[start:pos]) > room - 2:
-            start += 1
+        # Keep the cursor inside the room: as much before it as fits.
+        start, left = pos, room - 2
+        while start and (left := left - get_cwidth(text[start - 1])) >= 0:
+            start -= 1
         visible = text[start:]
         cursor = pos - start
         if not focused:
@@ -273,101 +283,50 @@ class LineEdit:
         return fit([(style, before), ("cursor", at), (style, after)], room)
 
 
-class TextEdit:
+class TextEdit(LineEdit):
     """Several lines of text being typed, for a JSON value."""
 
-    def __init__(self, text: str = "") -> None:
-        self.lines = text.split("\n") or [""]
-        self.row = len(self.lines) - 1
-        self.col = len(self.lines[-1])
-        self.top = 0
+    top = 0
 
-    @property
-    def text(self) -> str:
-        return "\n".join(self.lines)
+    def paste(self, data: str) -> None:
+        first, *rest = data.split("\n")
+        self.insert(first)
+        for piece in rest:
+            self.key("enter")
+            self.insert(piece)
 
     def key(self, key: str, data: str = "") -> bool:
-        line = self.lines[self.row]
-        if key == "paste":
-            for index, piece in enumerate(data.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
-                if index:
-                    self.key("enter")
-                line = self.lines[self.row]
-                self.lines[self.row] = line[:self.col] + piece + line[self.col:]
-                self.col += len(piece)
-        elif is_text_key(key):
-            self.lines[self.row] = line[:self.col] + key + line[self.col:]
-            self.col += 1
-        elif key == "enter":
-            indent = len(line) - len(line.lstrip(" "))
-            self.lines[self.row:self.row + 1] = [line[:self.col], " " * indent + line[self.col:]]
-            self.row += 1
-            self.col = indent
+        start, end = self.line()
+        column = self.pos - start
+        if key == "enter":
+            line = self.text[start:end]
+            self.insert("\n" + " " * (len(line) - len(line.lstrip(" "))))
         elif key == "tab":
-            self.lines[self.row] = line[:self.col] + "  " + line[self.col:]
-            self.col += 2
-        elif key == "backspace":
-            if self.col:
-                self.lines[self.row] = line[:self.col - 1] + line[self.col:]
-                self.col -= 1
-            elif self.row:
-                above = self.lines[self.row - 1]
-                self.lines[self.row - 1:self.row + 1] = [above + line]
-                self.row -= 1
-                self.col = len(above)
-        elif key == "delete":
-            if self.col < len(line):
-                self.lines[self.row] = line[:self.col] + line[self.col + 1:]
-            elif self.row + 1 < len(self.lines):
-                self.lines[self.row:self.row + 2] = [line + self.lines[self.row + 1]]
-        elif key == "left":
-            if self.col:
-                self.col -= 1
-            elif self.row:
-                self.row -= 1
-                self.col = len(self.lines[self.row])
-        elif key == "right":
-            if self.col < len(line):
-                self.col += 1
-            elif self.row + 1 < len(self.lines):
-                self.row += 1
-                self.col = 0
+            self.insert("  ")
         elif key == "up":
-            if self.row:
-                self.row -= 1
-                self.col = min(self.col, len(self.lines[self.row]))
+            if start:
+                self.pos = min(self.text.rfind("\n", 0, start - 1) + 1 + column, start - 1)
         elif key == "down":
-            if self.row + 1 < len(self.lines):
-                self.row += 1
-                self.col = min(self.col, len(self.lines[self.row]))
-        elif key in ("home", "c-a"):
-            self.col = 0
-        elif key in ("end", "c-e"):
-            self.col = len(line)
-        elif key == "c-k":
-            self.lines[self.row] = line[:self.col]
-        elif key == "c-u":
-            self.lines[self.row] = line[self.col:]
-            self.col = 0
+            if end < len(self.text):
+                self.pos = end + 1
+                self.pos = min(end + 1 + column, self.line()[1])
         else:
-            return False
+            return super().key(key, data)
         return True
 
-    def render(self, room: int, height: int) -> list[Line]:
-        if self.row < self.top:
-            self.top = self.row
-        elif self.row >= self.top + height:
-            self.top = self.row - height + 1
+    def draw(self, room: int, height: int) -> list[Line]:
+        """The ``height`` lines around the cursor, numbered."""
+        lines = self.text.split("\n")
+        row = self.text.count("\n", 0, self.pos)
+        column = self.pos - self.line()[0]
+        self.top = max(row - height + 1, min(self.top, row))
         out: list[Line] = []
-        for index in range(self.top, min(len(self.lines), self.top + height)):
-            line = self.lines[index]
+        for index, line in enumerate(lines[self.top:self.top + height], self.top):
             number = ("quiet", f"{index + 1:>3} ")
-            if index == self.row:
-                start = max(0, self.col - (room - 6))
-                shown = line[start:]
-                col = self.col - start
-                out.append(fit([number, ("value", shown[:col]), ("cursor", shown[col:col + 1] or " "),
-                                ("value", shown[col + 1:])], room))
+            if index == row:
+                start = max(0, column - (room - 6))
+                out.append(fit([number, ("value", line[start:column]), ("cursor", line[column:column + 1] or " "),
+                                ("value", line[column + 1:])], room))
             else:
                 out.append(fit([number, ("value", line)], room))
         return out
@@ -377,6 +336,21 @@ class TextEdit:
 # Views
 # ---------------------------------------------------------------------------
 
+class Drawn(Sequence):
+    """``count`` lines, each drawn by ``draw`` when it is looked at: of a
+    long list only the lines on the screen are."""
+
+    def __init__(self, count: int, draw: Callable[[int], Line]) -> None:
+        self.count = count
+        self.draw = draw
+
+    def __len__(self) -> int:
+        return self.count
+
+    def __getitem__(self, index: int) -> Line:
+        return self.draw(index)
+
+
 @dataclass
 class Body:
     """What a view draws inside the frame.
@@ -384,19 +358,19 @@ class Body:
     ``lines`` scroll, with ``cursor`` the one highlighted (its index) and a
     scrollbar when they do not fit; ``head`` stays above them (a search box,
     a row of tabs) and ``foot`` below them, under a rule titled
-    ``foot_title`` (the highlighted row's description). ``clicks`` maps a
-    line of ``lines`` to what a click on it does, given the column;
-    ``head_clicks`` the same for ``head``."""
+    ``foot_title`` (the highlighted row's description). What a click on a
+    line does is the view's `click`."""
 
-    lines: list[Line] = field(default_factory=list)
+    lines: Sequence[Line] = field(default_factory=list)
     cursor: int | None = None
     head: list[Line] = field(default_factory=list)
     foot: list[Line] = field(default_factory=list)
     foot_title: Line = field(default_factory=list)
-    clicks: dict[int, Callable[[int], None]] = field(default_factory=dict)
-    head_clicks: dict[int, Callable[[int], None]] = field(default_factory=dict)
     # How many rows the foot may take at most, when it has more.
     foot_max: int | None = None
+
+
+Click = Callable[[int], None]   # what a click does, given its column
 
 
 class View:
@@ -407,34 +381,93 @@ class View:
     # Whether typed characters belong to this view (a text field or search
     # box has the focus), so the tab keys and digits are not the screen's.
     typing = False
-    # The row under the cursor, in a view of rows.
-    cursor = 0
 
     def __init__(self, app: Any) -> None:
         self.app = app
         self.top = 0
 
     def title(self) -> Line:
-        return []
+        raise NotImplementedError
 
     def body(self, room: int, height: int) -> Body:
-        return Body()
+        raise NotImplementedError
 
     def hints(self) -> str:
         """The hint bar: `KEY what it does · KEY …` (`keys_hint`)."""
-        return ""
+        raise NotImplementedError
 
     def key(self, key: str, data: str = "") -> bool:
         """Handle ``key``; whether it did anything."""
+        raise NotImplementedError
+
+    def click(self, line: int) -> Click | None:
+        """What a click on line ``line`` of the body does."""
+        return None
+
+    def head_click(self, line: int) -> Click | None:
+        """The same for a line of the head."""
+        return None
+
+    def scroll(self, step: int) -> None:
+        """The mouse wheel turned ``step`` rows."""
+        self.key("down" if step > 0 else "up")
+
+
+class ListView(View):
+    """A view of ``rows`` with a cursor on one. ``adds`` are the lines under
+    them that make a new row; the cursor goes on to those."""
+
+    rows: Sequence[Any] = ()
+    adds: tuple[msgs.Message, ...] = ()
+
+    def __init__(self, app: Any) -> None:
+        super().__init__(app)
+        self.cursor = 0
+        self.above = 0  # how many lines the body has over the first row
+
+    def heading(self, index: int) -> bool:
+        """Whether row ``index`` is a section title, which the cursor skips."""
         return False
 
-    def press(self) -> None:
-        """A click on the row under the cursor."""
-        self.key("enter")
+    def move(self, step: int) -> None:
+        """The cursor ``step`` rows on, past headings; back over them at an end."""
+        count = len(self.rows) + len(self.adds)
+        target = max(0, min(count - 1, self.cursor + step))
+        ahead, behind = range(target, count), range(min(target, count - 1), -1, -1)
+        for index in (*ahead, *behind) if step > 0 else (*behind, *ahead):
+            if not self.heading(index):
+                self.cursor = index
+                return
 
-    def click(self, index: int) -> Callable[[int], None]:
-        """What a click on row ``index`` does (`Body.clicks`): the cursor
-        goes to it, or `press` when it is there."""
+    def listed(self, rows: Sequence[Any], draw: Callable[[int, Any], Line], *, above: Sequence[Line] = (),
+               **rest: Any) -> Body:
+        """The body of ``rows``, each drawn by ``draw`` from its index and
+        itself, under the lines ``above`` them."""
+        self.above = len(above)
+        self.cursor = max(0, min(self.cursor, len(rows) + len(self.adds) - 1))
+        add_at = self.above + len(rows) + 1
+
+        def line(index: int) -> Line:
+            if index < self.above:
+                return above[index]
+            if index >= add_at:
+                return [("label", self.adds[index - add_at].text())]
+            index -= self.above
+            return draw(index, rows[index]) if index < len(rows) else []
+
+        return Body(lines=Drawn(add_at + len(self.adds) if self.adds else add_at - 1, line),
+                    cursor=self.above + self.cursor + (self.cursor >= len(rows)), **rest)
+
+    def click(self, line: int) -> Click | None:
+        """The cursor goes to the row, or `press` when it is there."""
+        index, count = line - self.above, len(self.rows)
+        if index > count:
+            index -= 1
+        elif index == count:
+            return None
+        if not 0 <= index < count + len(self.adds) or self.heading(index):
+            return None
+
         def clicked(_column: int) -> None:
             if index == self.cursor:
                 self.press()
@@ -442,29 +475,12 @@ class View:
                 self.cursor = index
         return clicked
 
-    def scroll(self, step: int) -> None:
-        """The mouse wheel turned ``step`` rows."""
-        self.key("down" if step > 0 else "up")
+    def press(self) -> None:
+        """A click on the row under the cursor."""
+        self.key("enter")
 
 
-class Cursor:
-    """A cursor over ``count`` rows, some of which it skips."""
-
-    @staticmethod
-    def step(index: int, step: int, count: int, skip: Callable[[int], bool] = lambda _i: False) -> int:
-        if count <= 0:
-            return 0
-        target = max(0, min(count - 1, index + step))
-        direction = 1 if step > 0 else -1
-        probe = target
-        while 0 <= probe < count and skip(probe):
-            probe += direction
-        if 0 <= probe < count:
-            return probe
-        probe = target
-        while 0 <= probe < count and skip(probe):
-            probe -= direction
-        return probe if 0 <= probe < count else index
+_STEPS = {"up": -1, "down": 1, "c-p": -1, "c-n": 1, "pageup": -10, "pagedown": 10, "home": -10**6, "end": 10**6}
 
 
 def page_keys(key: str, *, letters: bool = False) -> int | None:
@@ -472,8 +488,7 @@ def page_keys(key: str, *, letters: bool = False) -> int | None:
     with ``letters``; None for another key."""
     if letters and key in ("j", "k"):
         return 1 if key == "j" else -1
-    return {"up": -1, "down": 1, "c-p": -1, "c-n": 1, "pageup": -10, "pagedown": 10,
-            "home": -10**6, "end": 10**6}.get(key)
+    return _STEPS.get(key)
 
 
 def matches(text: str, query: str) -> bool:
@@ -580,29 +595,76 @@ class PickItem:
     heading: bool = False
 
 
-class ListPicker(View):
-    """A list to pick one row from, filtered as you type. Enter closes the
-    picker and hands the row's value to ``on_pick``."""
+class SearchList(ListView):
+    """A list to pick one row from, filtered as you type. Enter closes it
+    and hands the row under the cursor to `pick`. A subclass says which rows
+    answer a search (`found`)."""
 
     typing = True
+
+    def __init__(self, app: Any, title: str, on_pick: Callable[[Any], None]) -> None:
+        super().__init__(app)
+        self._title = title
+        self.on_pick = on_pick
+        self.edit = LineEdit()
+
+    def found(self, query: str) -> list[Any]:
+        raise NotImplementedError
+
+    def pick(self, row: Any) -> None:
+        self.on_pick(row)
+
+    def title(self) -> Line:
+        return [("title", self._title)]
+
+    def refilter(self) -> None:
+        self.rows = self.found(self.edit.text)
+        self.cursor = 0
+        self.move(0)
+
+    def key(self, key: str, data: str = "") -> bool:
+        step = page_keys(key)
+        if step is not None and key not in ("home", "end"):
+            self.move(step)
+        elif key == "escape" and not self.edit.text:
+            self.app.pop()
+        elif key == "escape":
+            self.edit.set("")
+            self.refilter()
+        elif key == "enter":
+            if self.rows and not self.heading(self.cursor):
+                self.app.pop()
+                self.pick(self.rows[self.cursor])
+        elif self.edit.key(key, data):
+            self.refilter()
+        else:
+            return False
+        return True
+
+
+class ListPicker(SearchList):
+    """A `SearchList` of `PickItem`s; ``on_pick`` gets the row's value."""
 
     def __init__(self, app: Any, title: str, items: Sequence[PickItem], on_pick: Callable[[Any], None], *,
                  current: Any = None, placeholder: str = "", foot_title: str = "",
                  match: Callable[[str, str], bool] = matches) -> None:
-        super().__init__(app)
-        self._title = title
+        super().__init__(app, title, on_pick)
         self.match = match
-        self.items = list(items)
-        self.on_pick = on_pick
-        self.edit = LineEdit()
+        self.items = items
+        self.total = sum(not item.heading for item in items)
         self.placeholder = placeholder
         self.foot_title = foot_title
-        self.rows = self._filtered()
+        self.refilter()
         self.cursor = next((i for i, item in enumerate(self.rows) if not item.heading and item.value == current),
-                           Cursor.step(-1, 1, len(self.rows), lambda i: self.rows[i].heading))
+                           self.cursor)
 
-    def _filtered(self) -> list[PickItem]:
-        query = self.edit.text
+    def heading(self, index: int) -> bool:
+        return self.rows[index].heading
+
+    def pick(self, row: PickItem) -> None:
+        self.on_pick(row.value)
+
+    def found(self, query: str) -> list[PickItem]:
         if not query:
             return list(self.items)
         out: list[PickItem] = []
@@ -617,53 +679,14 @@ class ListPicker(View):
                 out.append(item)
         return out
 
-    def title(self) -> Line:
-        return [("title", self._title)]
-
     def body(self, room: int, height: int) -> Body:
-        pickable = [item for item in self.rows if not item.heading]
-        total = sum(1 for item in self.items if not item.heading)
-        head = [search_line(self.edit, room, shown=len(pickable), total=total, placeholder=self.placeholder), []]
-        lines: list[Line] = []
-        clicks: dict[int, Callable[[int], None]] = {}
-        for index, item in enumerate(self.rows):
-            if item.heading:
-                lines.append(item.parts)
-                continue
-            lines.append(item.parts)
-            clicks[index] = self.click(index)
-        if not pickable:
-            lines.append([("quiet", msgs.LOGIN_PICK_NOTHING.text())])
-        chosen = self.rows[self.cursor] if pickable and 0 <= self.cursor < len(self.rows) else None
-        foot = described(chosen.help, room) if chosen is not None and chosen.help else []
-        return Body(lines=lines, cursor=self.cursor if chosen is not None else None, head=head, foot=foot,
-                    foot_title=[("label", self.foot_title)] if foot and self.foot_title else [], clicks=clicks)
+        shown = sum(not item.heading for item in self.rows)
+        head = [search_line(self.edit, room, shown=shown, total=self.total, placeholder=self.placeholder), []]
+        if not shown:
+            return Body(lines=[*(item.parts for item in self.rows), [("quiet", msgs.LOGIN_PICK_NOTHING.text())]], head=head)
+        text = self.rows[self.cursor].help
+        return self.listed(self.rows, lambda _index, item: item.parts, head=head, foot=described(text, room),
+                           foot_title=[("label", self.foot_title)] if text and self.foot_title else [])
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_PICK.text()
-
-    def key(self, key: str, data: str = "") -> bool:
-        step = page_keys(key)
-        if step is not None and key not in ("home", "end"):
-            self.cursor = Cursor.step(self.cursor, step, len(self.rows), lambda i: self.rows[i].heading)
-            return True
-        if key == "escape":
-            if self.edit.text:
-                self.edit.set("")
-                self._refilter()
-            else:
-                self.app.pop()
-            return True
-        if key == "enter":
-            if self.rows and 0 <= self.cursor < len(self.rows) and not self.rows[self.cursor].heading:
-                self.app.pop()
-                self.on_pick(self.rows[self.cursor].value)
-            return True
-        if self.edit.key(key, data):
-            self._refilter()
-            return True
-        return False
-
-    def _refilter(self) -> None:
-        self.rows = self._filtered()
-        self.cursor = Cursor.step(-1, 1, len(self.rows), lambda i: self.rows[i].heading)

@@ -849,13 +849,11 @@ def test_login_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCa
     return asyncio.run(fetch_models_with_metadata(login))
 
 
-def mask_key(value: str, *, always: bool = False) -> str:
-    """A key as js shows it: whole with PARANOID_MODE off, else (or with
-    ``always``) its first 8 and last 4 characters around stars, or all stars
-    when it is too short for that to hide anything."""
-    from . import paranoid
-
-    if not always and not paranoid.masks(paranoid.mode()):
+def mask_key(value: str, hidden: bool = True) -> str:
+    """A key as js shows it: whole unless it is to be ``hidden``
+    (PARANOID_MODE), else its first 8 and last 4 characters around stars, or
+    all stars when it is too short for that to hide anything."""
+    if not hidden:
         return value
     # An 8-char prefix and a 4-char suffix cover a value of 12 or fewer
     # characters whole: that looks redacted but is not.

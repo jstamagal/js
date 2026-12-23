@@ -1,9 +1,8 @@
 """The pieces of a login the login screen (`js.login_tui`) and `js auth`
-(`js.auth_cli`) share: masking a key for the screen (`mask`), the API
-shapes a custom endpoint can speak (`API_SHAPES`), every provider one can
-log in to (`provider_choices`), the wire dialect of each model a gateway
-lists (`dialect_map`), and the one-line test request that proves a key can
-generate (`test_call`).
+(`js.auth_cli`) share: the API shapes a custom endpoint can speak
+(`API_SHAPES`), every provider one can log in to (`provider_choices`), the
+wire dialect of each model a gateway lists (`dialect_map`), and the one-line
+test request that proves a key can generate (`test_call`).
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from . import (
     turn_settings,
 )
 from .auth_cli import TEST_PROMPT
-from .logins import Login, load_logins, mask_key
+from .logins import Login, load_logins
 
 
 @dataclass(frozen=True)
@@ -44,11 +43,6 @@ API_SHAPES: tuple[ApiShape, ...] = (
     ApiShape("cliproxyapi", "openai", msgs.LOGIN_SHAPE_PROXY),
 )
 API_SHAPE_IDS = frozenset(shape.id for shape in API_SHAPES)
-
-
-def mask(value: str) -> str:
-    """``value`` as the screen shows a key; `logins.mask_key` decides."""
-    return mask_key(value)
 
 
 @dataclass(frozen=True)
