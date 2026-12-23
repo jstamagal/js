@@ -498,3 +498,21 @@ def test_rows_are_read_by_a_word_of_the_id_or_family_with_date_and_image(monkeyp
     assert [(row.model_id, bool(row.image_input), row.release_date) for row in model_catalog.rows("alpha")] == [
         ("Alpha-1", True, "2026-05-01"), ("beta-2", False, "2026-05-01")]
     assert len(model_catalog.rows()) == 3
+
+
+def test_a_catalog_damaged_while_js_runs_falls_back_to_the_bundled_one(monkeypatch, tmp_path):
+    """js-st16: no lookup of a turn raises because the catalog file is broken."""
+    own = tmp_path / "own.sqlite"
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: own)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: tmp_path / "status.json")
+    own.write_bytes(model_catalog.bundled_db_path().read_bytes())
+    model_metadata.reset_caches()
+    known = model_metadata.context_window("gpt-5", "openai")
+    assert known
+
+    own.write_bytes(b"not a database" * 100)
+
+    assert model_metadata.context_window("gpt-5", "openai") == known
+    assert model_metadata.context_window("cpa/gpt-5-high", "cpa") == known
+    assert model_metadata.accepts_image_input("gpt-5") is True
+    assert model_metadata.model_prices("gpt-5", "openai")

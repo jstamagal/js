@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 _EFFORT = re.compile(r"-(off|low|med|medium|high|xhigh|max|minimal)$")
+_TAIL = re.compile(r"[:@\[][^:@\[]*$")
 _VARIANTS = {
     "mini", "nano", "super", "ultra", "lite", "image", "tts", "audio",
     "embedding", "embed", "rerank", "safety", "guard", "realtime", "vision",
@@ -27,6 +29,28 @@ def name_key(value: str) -> str:
 
 def without_effort(value: str) -> str:
     return _EFFORT.sub("", value)
+
+
+def spellings(request: str, rows: tuple[Any, ...]) -> Iterator[str]:
+    """The names (`name_key` form) the model ``request`` names may have among
+    the catalog ``rows``, the likeliest first: as asked, an ollama
+    `family:size` with a dash, without an effort suffix; then the same without
+    each thing a route puts behind the name (`:cloud`, `[1m]`, `@date`), the
+    last one first. A name that rows go on from is a model's own and has no
+    effort suffix: with a `qwen3-max-preview` row, `qwen3-max` is not `qwen3`
+    at max effort."""
+    name, longer = name_key(request), None
+    while name != longer:
+        yield name
+        if ":" in name:
+            yield name.replace(":", "-")
+        if (base := without_effort(name)) != name and not _extending(name, rows):
+            yield base
+        name, longer = _TAIL.sub("", name), name
+
+
+def _extending(name: str, rows: tuple[Any, ...]) -> list[Any]:
+    return [row for row in rows if name_key(row.model_id).startswith(name + "-")]
 
 
 def family_candidates(request: str, rows: tuple[Any, ...]) -> list[Any]:
@@ -178,36 +202,35 @@ def _select(pool: list[Any], requested: set[str]) -> Any:
     return _pick([row for row in voters if row.context_window == window], requested)
 
 
-def match_routed(request: str, rows: tuple[Any, ...]) -> tuple[Any | None, str]:
-    """Catalog row for a routed model name, and how it was matched
-    (`normalized`, `effort` or `family-release`).
+def match_routed(request: str, rows: tuple[Any, ...]) -> Any | None:
+    """Catalog row for a routed model name.
 
-    1. Rows whose name equals the request (else the request without an effort
-       suffix). If the maker has such a row with a window, it answers alone: a
+    1. Rows whose name is the first of the request's `spellings` that any row
+       has. If the maker has such a row with a window, it answers alone: a
        real id like `gpt-5.2-chat-latest` keeps its own limits even when a
        newer sibling or a reseller relist says otherwise.
     2. A `-latest` request also draws the family (newest release) and lets
        reseller rows of the exact name compete, maker first.
+    3. A name that only looks like a model and an effort (`qwen3-max`) is
+       answered by the rows that go on from it (`qwen3-max-preview`).
     """
-    wanted = name_key(request)
-    stripped = without_effort(name_key(request))
+    key = name_key(request)
+    stripped = without_effort(key)
     requested = set(stripped.replace("-latest", "").split("-"))
-    latest = stripped.endswith("-latest")
-    method = "normalized"
-    exact = [row for row in rows if name_key(row.model_id) == wanted]
-    if not exact and stripped != wanted:
-        exact = [row for row in rows if name_key(row.model_id) == stripped]
-        method = "effort"
-    maker_exact = [row for row in exact if issuer_rank(row) == 1 and row.context_window]
+    keys = [name_key(row.model_id) for row in rows]
+    pool: list[Any] = []
+    for name in spellings(request, rows):
+        if name in keys:
+            pool = [row for row, held in zip(rows, keys, strict=True) if held == name]
+            break
+    maker_exact = [row for row in pool if issuer_rank(row) == 1 and row.context_window]
     if maker_exact:
-        return _select(maker_exact, requested), method
-    pool = list(exact)
-    if latest:
+        return _select(maker_exact, requested)
+    if stripped.endswith("-latest"):
         pool += [row for row in family_candidates(stripped, rows) if not any(row is seen for seen in pool)]
-    if not pool:
-        return None, method
-    row = _select(pool, requested)
-    return row, (method if any(row is seen for seen in exact) else "family-release")
+    if not pool and stripped != key:
+        pool = _extending(key, rows)
+    return _select(pool, requested) if pool else None
 
 
 # Words a finetuner or a quantizer puts after the base model's name. From the
@@ -270,9 +293,9 @@ def _extending_family(stem: str, keys: set[str]) -> str | None:
     return None
 
 
-def match_family(request: str, rows: tuple[Any, ...]) -> tuple[Any | None, str]:
+def match_family(request: str, rows: tuple[Any, ...]) -> Any | None:
     """Catalog row for a name `match_routed` does not know, by the model it
-    derives from (`derived`) or the one family it is short for (`family-extension`).
+    derives from or the one family it is short for.
 
     For what a model can take (image input), not for its limits: a finetune
     or a quantization keeps the base model's modalities, while its served
@@ -283,13 +306,7 @@ def match_family(request: str, rows: tuple[Any, ...]) -> tuple[Any | None, str]:
     """
     keys = {name_key(row.model_id) for row in rows}
     for stem in _base_names(request):
-        if stem != name_key(request) and stem in keys:
-            row, _method = match_routed(stem, rows)
-            if row is not None:
-                return row, "derived"
-        base = _extending_family(stem, keys)
-        if base is not None:
-            row, _method = match_routed(base, rows)
-            if row is not None:
-                return row, "family-extension"
-    return None, "family-extension"
+        name = stem if stem != name_key(request) and stem in keys else _extending_family(stem, keys)
+        if name is not None:
+            return match_routed(name, rows)
+    return None

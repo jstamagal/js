@@ -103,7 +103,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | Images not sent / model says it can't see | `vision=off` in the banner | `set VISION on` / `JS_VISION=1` |
 | `{model} takes no images; dropped them, sending again` | endpoint refused images | expected; text-only for the rest of the run |
 | `ctx=1000000` in the banner; late compaction; overflow errors | no context window found | `set CONTEXT_SIZE N`, or `CONTEXT_SIZE_PER_MODEL`; for llama-server log in as `llama.cpp` (uses `/props`) |
-| Wrong context window for a model | models.dev match picked another row | `lookup_limits(...)` to see the row and `match_method`; override with `CONTEXT_SIZE_PER_MODEL` |
+| Wrong context window for a model | models.dev match picked another row | `lookup_limits(...)` to see the row; override with `CONTEXT_SIZE_PER_MODEL` |
 | Catalog seems old | refresh is background-only and throttled | `js --refresh-model-catalog` |
 | Model does fewer parallel tool calls than in another harness | js sends no `parallel_tool_calls`; the provider default applies | `EXTRA_PARAMS {"parallel_tool_calls": true}` if the endpoint honours it |
 | Upstream content-policy refusal ends the run | no special handling, no fallback model | switch model with `-m` |

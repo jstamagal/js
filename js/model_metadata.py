@@ -60,7 +60,6 @@ class ModelLimits:
     context_window: int | None
     max_output_tokens: int | None
     max_input_tokens: int | None
-    match_method: str = "exact"
 
 
 _catalog_lock = RLock()
@@ -148,18 +147,22 @@ def accepts_image_input(model_id: str) -> bool | None:
 
 @_catalog_cache(maxsize=256)
 def _accepts_image_input(model_id: str) -> bool | None:
-    wanted = _bare_model_name(model_id)
+    wanted = _letters(model_id)
     if not wanted:
         return None
     rows = _rows_for(model_id)
-    matched, _method = model_matching.match_routed(model_id, rows)
-    if matched is not None:
-        return _row_takes_image(matched, rows)
-    known = [row.image_input for row in rows if _bare_model_name(row.model_id) == wanted]
-    if known:
-        return any(known)
-    derived, _method = model_matching.match_family(model_id, rows)
-    return None if derived is None else _row_takes_image(derived, rows)
+    matched = model_matching.match_routed(model_id, rows)
+    if matched is None:
+        known = [row.image_input for row in rows if _letters(row.model_id) == wanted]
+        if known:
+            return any(known)
+        matched = model_matching.match_family(model_id, rows)
+    return None if matched is None else _row_takes_image(matched, rows)
+
+
+def _letters(model_id: str) -> str:
+    """The letters and digits of a model name: `glm-53` is `glm-5.3`."""
+    return re.sub(r"[-:]", "", model_matching.name_key(model_id))
 
 
 def _row_takes_image(row: ModelRow, rows: tuple[ModelRow, ...]) -> bool:
@@ -172,15 +175,6 @@ def _row_takes_image(row: ModelRow, rows: tuple[ModelRow, ...]) -> bool:
         return bool(row.image_input)
     key = model_matching.name_key(row.model_id)
     return any(other.image_input for other in rows if model_matching.name_key(other.model_id) == key)
-
-
-def _bare_model_name(model_id: str) -> str:
-    """Strip provider/router prefixes and punctuation so ``openai/qwen3.8:27B``,
-    ``9router/cx/gpt-5.6-sol`` and ``Qwen/Qwen3.8-27B`` compare equal to their
-    catalog rows."""
-    name = (model_id or "").strip().lower()
-    name = name.rsplit("/", 1)[-1]
-    return name.replace(":", "-").replace("_", "-").replace(".", "")
 
 
 def _served_context_window(payload: Any) -> int | None:
@@ -575,8 +569,8 @@ def ensure_fresh_catalog() -> CatalogStatus | None:
         if checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:
             return checked[1]
         status = model_catalog.current_catalog_status()
-        if status is not None:
-            model_catalog.activate(status.db_path)
+        # A damaged copy has no status: the bundled one serves until it is replaced.
+        model_catalog.activate(model_catalog.bundled_db_path() if status is None else status.db_path)
         if auto and model_catalog.catalog_is_stale(status, age_max):
             model_catalog.refresh_in_background(age_max)
         if _seen_db != [db]:
@@ -635,27 +629,6 @@ def _refresh_opencode_go_prices() -> bool:
     return True
 
 
-def _is_wrapper_request(catalog_id: str, request: str) -> bool:
-    """True when ``request`` is ``catalog_id`` plus a wrapper suffix, e.g. the
-    catalog id ``deepseek-v4-pro`` against the request ``deepseek-v4-pro:cloud``.
-
-    Requires an exact prefix match followed by a boundary that is not itself
-    part of a bare model slug (letters, digits, ``-`` and ``.`` continue one), so a
-    genuinely distinct sibling model — ``gpt-5-mini-2026`` against the catalog
-    id ``gpt-5`` — is rejected: ``-`` continues the slug, it isn't a wrapper
-    marker like ``:``.
-    """
-    if not request.startswith(catalog_id):
-        return False
-    tail = request[len(catalog_id):]
-    return not tail or not (tail[0].isalnum() or tail[0] in "-.")
-
-
-def _limits_of(row: ModelRow, method: str = "exact") -> ModelLimits:
-    return ModelLimits(row.provider_id, row.model_id, row.context_window, row.max_output_tokens,
-                       row.max_input_tokens, method)
-
-
 @_catalog_cache(maxsize=512)
 def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits | None:
     """Resolve exact IDs, routed names and newest dated family aliases.
@@ -681,23 +654,10 @@ def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits 
                 max_input_tokens=None if limits is None else limits.input,
             )
 
-    matched, method = model_matching.match_routed(model_id, _rows_for(model_id))
-    if matched is not None:
-        return _limits_of(matched, method)
-
-    request = model_id.lower()
-    # A catalog id the request starts with has the request's first word whole.
-    word = re.match(r"[a-z0-9]*", request).group()
-    pattern_matches = [row for row in _rows(word) if _is_wrapper_request(row.model_id.lower(), request)]
-    if not pattern_matches:
+    row = model_matching.match_routed(model_id, _rows_for(model_id))
+    if row is None:
         return None
-
-    def _rank(row: ModelRow) -> tuple[int, int, int, str]:
-        preferred = 1 if row.provider_id in candidates else 0
-        provider_hint = 1 if row.provider_id.lower() in request else 0
-        return (preferred, provider_hint, len(row.model_id), row.provider_id)
-
-    return _limits_of(max(pattern_matches, key=_rank))
+    return ModelLimits(row.provider_id, row.model_id, row.context_window, row.max_output_tokens, row.max_input_tokens)
 
 
 def _cached_server_metadata(model_id: str, provider_id: str | None):
@@ -810,12 +770,10 @@ def price_rows(model_id: str, routes: tuple[str, ...] = ()) -> list[str]:
     its maker's first (claude: anthropic, deepseek: deepseek, glm: zai), then
     the row of a provider in ``routes`` the call went through, which is what
     it charged (opencode-go's deepseek-v4.1-flash-fast), then
-    `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. A name the
-    catalog does not know is retried without a `:tag` (`gpt-5:cloud`), then
-    without an effort suffix (`gpt-6-luna-high`)."""
-    key = model_matching.name_key(model_id)
+    `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. The name is
+    looked for in each of its `model_matching.spellings`."""
     rows: list[ModelRow] = []
-    for request in dict.fromkeys((model_id, key.split(":", 1)[0], model_matching.without_effort(key))):
+    for request in model_matching.spellings(model_id, _rows_for(model_id)):
         names = model_matching.same_model(request)
         rows = [row for name in names for row in _rows_for(name) if model_matching.name_key(row.model_id) == name]
         if rows:

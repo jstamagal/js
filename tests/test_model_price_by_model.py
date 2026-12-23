@@ -158,3 +158,14 @@ def test_a_model_no_row_prices_stays_unpriced(model, provider):
     assert model_metadata.model_prices(model, provider) is None
     call = usage.call_usage(SimpleNamespace(input_tokens=1_000), model=model, provider_id=provider)
     assert call.cost is None
+
+
+def test_a_name_ending_like_an_effort_is_not_priced_as_the_smaller_model(monkeypatch):
+    """js-35yf: with only `qwen3-max-preview` listed, `qwen3-max` has no known
+    price; `qwen3`'s would be a false one."""
+    rows = tuple(model_catalog.ModelRow("alibaba", model, 32768, 8192, None, "qwen", "2025-09-01")
+                 for model in ("qwen3", "qwen3-max-preview"))
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
+
+    assert model_metadata.price_rows("qwen3-max") == []
+    assert model_metadata.price_rows("qwen3-high") == ["alibaba:qwen3"]

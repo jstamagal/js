@@ -142,25 +142,25 @@ Compaction fires at fractions of the effective window: warn 0.5, start 0.8, forc
 **`model_metadata.lookup_limits(model_id, provider_id)`** tries in order:
 1. **Exact `<provider>:<model>` catalog ids**, for the route's SDK id, then its js id. Explicit catalog providers keep their own limits.
 2. **`model_matching.match_routed`:**
-   - The names are normalized (`name_key`: prefix dropped, lower case, `_` and `.` → `-`, `:latest` → `-latest`), then compared exactly, then again with a trailing effort suffix (`-high`, `-xhigh`...) removed.
+   - The names are normalized (`name_key`: prefix dropped, lower case, `_` and `.` → `-`, `:latest` → `-latest`). `spellings` gives the names to look for, in order: the name itself; ollama's `family:size` with a dash; without a trailing effort suffix (`-high`, `-xhigh`...); then the same without each thing a route puts behind the name (`:cloud`, `[1m]`, `@date`). So `deepseek-v4-pro:cloud` is `deepseek-v4-pro`, but `gpt-5-mini` never matches `gpt-5`.
+   - An effort suffix stays when other rows go on from the whole name: with only `qwen3-max-preview` listed, `qwen3-max` takes that row's limits, not `qwen3`'s, and has no price.
    - When the **maker's** row (`issuer_rank`: claude→anthropic, gpt/o3/o4→openai, qwen→alibaba, glm→zhipuai/zai, kimi→moonshotai, ...) exists with a window, it answers alone.
    - Otherwise the rows vote on the window. The top issuer present votes alone; the most common window wins, and a tie goes to the **smaller** one.
    - A `-latest` request also draws the newest-released row of the family, with no extra variant words (`mini`, `flash`, `coder`...).
-3. **An exact raw `model_id`** in any provider.
-4. **A wrapper suffix.** `deepseek-v4-pro:cloud` → `deepseek-v4-pro`, but `gpt-5-mini` never matches `gpt-5`.
-5. **`None`.** "No definition".
+3. **`None`.** "No definition".
+
+Image input (`accepts_image_input`) and prices (`price_rows`) look a name up by the same `spellings`.
 
 Check a model yourself (verified output, fresh home):
 
 ```sh
 uv run python -c "from js import model_metadata as m; print(m.lookup_limits('deepseek-v4-pro:cloud','ollama'))"
-# ModelLimits(provider_id='deepseek', model_id='deepseek-v4-pro', context_window=1000000, max_output_tokens=384000, ..., match_method='exact')
+# ModelLimits(provider_id='deepseek', model_id='deepseek-v4-pro', context_window=1000000, max_output_tokens=384000, max_input_tokens=None)
 uv run python -c "from js import model_metadata as m; print(m.lookup_limits('totally-made-up-7b'))"
 # None
 ```
 
-`match_method` is `exact` (step 1), `normalized`, `effort` or `family-release`
-(step 2). There is no CLI listing that marks each `--list-models` entry as
+The row's `provider_id` and `model_id` say what matched. There is no CLI listing that marks each `--list-models` entry as
 matched or unmatched. Loop over `js --list-models --json` with `lookup_limits`:
 
 ```sh
@@ -169,7 +169,7 @@ import json, sys
 from js import model_metadata as m
 for q in json.load(sys.stdin)['models']:
     lim = m.lookup_limits(q)
-    print(f\"{q:50} {'NO DEFINITION' if lim is None else f'{lim.context_window} ctx / {lim.max_output_tokens} out via {lim.provider_id}:{lim.model_id} ({lim.match_method})'}\")"
+    print(f\"{q:50} {'NO DEFINITION' if lim is None else f'{lim.context_window} ctx / {lim.max_output_tokens} out via {lim.provider_id}:{lim.model_id}'}\")"
 ```
 
 ### No definition: what js does
