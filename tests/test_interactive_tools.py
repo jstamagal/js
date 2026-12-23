@@ -383,7 +383,7 @@ def test_terminal_snapshot_draws_colour_and_the_cursor(tmp_path):
 def test_local_probe_server_returns_empty_favicon(tmp_path):
     target = tmp_path / "index.html"
     target.write_text("<p>clean</p>", encoding="utf-8")
-    server, url, _ = browser_module._start_local_server(target)
+    server, url = browser_module._start_local_server(target, ToolContext(cwd=tmp_path))
     try:
         favicon_url = url.rsplit("/", 1)[0] + "/favicon.ico"
         with urllib.request.urlopen(favicon_url) as response:
@@ -408,7 +408,7 @@ def test_local_probe_directory_listing_respects_jail_hide(tmp_path, monkeypatch)
     context = ToolContext(cwd=root)
     context.jail_hide = (str(hidden),)
 
-    server, url, _ = browser_module._start_local_server(root, context=context)
+    server, url = browser_module._start_local_server(root, context)
     try:
         with urllib.request.urlopen(url) as response:
             listing = response.read().decode()
@@ -436,7 +436,7 @@ def test_browser_probe_closes_local_server_when_output_setup_fails(
     monkeypatch.setattr(
         browser_module,
         "_start_local_server",
-        lambda path, *, context: (FakeServer(), "http://127.0.0.1:12345/index.html", path.parent),
+        lambda path, context: (FakeServer(), "http://127.0.0.1:12345/index.html"),
     )
     context = ToolContext(cwd=tmp_path)
 
