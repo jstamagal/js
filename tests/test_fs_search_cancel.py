@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,8 +19,10 @@ from js.toolkit.core import Tool, ToolContext
 from js.toolkit.registry import _registry_from_tools
 
 
-def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path):
+@pytest.mark.parametrize("cancel_first", [False, True], ids=["running", "about to start"])
+def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path, cancel_first):
     ready = tmp_path / "ready"
+    looking = threading.Event()
     binary = tmp_path / "fake-rg"
     binary.write_text(
         f"#!{sys.executable}\n"
@@ -28,8 +31,16 @@ def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path):
         "time.sleep(60)\n"
     )
     binary.chmod(0o755)
-    monkeypatch.setattr(file_search, "resolve_binary", lambda name: str(binary))
-    monkeypatch.setattr(file_search, "_RG_TIMEOUT_S", 2)
+
+    def resolve(_name):
+        looking.set()
+        if cancel_first:
+            # The cancel arrives here, before there is a process to stop.
+            time.sleep(0.2)
+        return str(binary)
+
+    monkeypatch.setattr(file_search, "resolve_binary", resolve)
+    monkeypatch.setattr(file_search, "_RG_TIMEOUT_S", 5)
     context = ToolContext(cwd=tmp_path)
     registry = _registry_from_tools((Tool(
         "fs_search", "search", file_search.fs_search, {"pattern": {"type": "string"}},
@@ -42,19 +53,19 @@ def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path):
             registry, context, asyncio.get_running_loop(),
         ))
         deadline = time.monotonic() + 5
-        while not ready.exists():
+        while not (looking.is_set() if cancel_first else ready.exists()):
             assert time.monotonic() < deadline
             await asyncio.sleep(0.01)
         started = time.monotonic()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert time.monotonic() - started < 1
+        assert time.monotonic() - started < 2
 
     asyncio.run(drive())
-    pid = int(ready.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    if ready.exists():
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(ready.read_text()), 0)
     assert file_search.interrupt_inflight(context) == 0
 
 

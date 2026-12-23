@@ -429,6 +429,11 @@ def _interrupt_inflight(tool_context: ToolContext) -> None:
     if tool_context.tool_approval is not None:
         tool_context.tool_approval.cancel()
     python_kernel.interrupt_inflight(tool_context)
+    _stop_waiting(tool_context)
+
+
+def _stop_waiting(tool_context: ToolContext) -> None:
+    """End what a sync call is blocked on: its command, search or HTTP request."""
     shell.interrupt_inflight(tool_context)
     file_search.interrupt_inflight(tool_context)
     generate.interrupt_inflight(tool_context)
@@ -497,12 +502,10 @@ async def dispatch_batch(
                 try:
                     await asyncio.wait_for(asyncio.shield(future), 0.05)
                 except TimeoutError:
-                    # A shell command or HTTP request started just before
+                    # A command, search or HTTP request started just before
                     # the cancel registers as stoppable only once its call
                     # is under way; signal again until it returns.
-                    shell.interrupt_inflight(tool_context)
-                    generate.interrupt_inflight(tool_context)
-                    web_search.interrupt_inflight(tool_context)
+                    _stop_waiting(tool_context)
                 except asyncio.CancelledError:
                     continue
             future.result()
