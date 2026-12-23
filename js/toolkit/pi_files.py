@@ -115,39 +115,45 @@ def _select_lines(target: Path, start: float, limit: float | None) -> tuple[_Rea
             head.add(line, len(line.encode()), terminal_empty=not line and index == len(selected) - 1)
         return head, len(lines)
 
-    # Count the entire file but retain just the lines that could fit in the output.
+    # The lines before and after the wanted ones are only counted, and just
+    # the lines that could fit in the output are kept.
     fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"not a regular file: {target}")
-        remaining = info.st_size or None
         index = 0
+        while index < start and (block := stream.read(65536)):
+            breaks = block.count(b"\n")
+            if index + breaks >= start:
+                position = 0
+                for _ in range(int(start) - index):
+                    position = block.index(b"\n", position) + 1
+                stream.seek(position - len(block), os.SEEK_CUR)
+                breaks = int(start) - index
+            index += breaks
+        if index < start:
+            return head, index + 1
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         pieces: list[str] = []
         size = 0
-        while remaining is None or remaining:
-            chunk = stream.readline(65536 if remaining is None else min(remaining, 65536))
-            if not chunk:
-                break
-            if remaining is not None:
-                remaining -= len(chunk)
+        newline = True
+        while (end is None or index < end) and not head.truncated_by:
+            chunk = stream.readline(65536)
             newline = chunk.endswith(b"\n")
-            if index >= start and (end is None or index < end) and not head.truncated_by:
-                piece = decoder.decode(chunk.removesuffix(b"\n") if newline else chunk, final=newline)
-                size += len(piece.encode())
-                if size <= _MAX_BYTES:
-                    pieces.append(piece)
-                if newline:
-                    head.add("".join(pieces), size, terminal_empty=size == 0 and end == index + 1)
-                    decoder.reset()
-                    pieces.clear()
-                    size = 0
-            if newline:
+            piece = decoder.decode(chunk.removesuffix(b"\n"), final=newline or not chunk)
+            size += len(piece.encode())
+            if size <= _MAX_BYTES:
+                pieces.append(piece)
+            if newline or not chunk:
+                head.add("".join(pieces), size, terminal_empty=not size and (not chunk or end == index + 1))
+                if not chunk:
+                    break
                 index += 1
-        if index >= start and (end is None or index < end) and not head.truncated_by:
-            tail = decoder.decode(b"", final=True)
-            head.add("".join(pieces) + tail, size + len(tail.encode()), terminal_empty=not pieces and not tail)
+                decoder.reset()
+                pieces.clear()
+                size = 0
+        while block := stream.read(65536):
+            index += block.count(b"\n")
     return head, index + 1
 
 

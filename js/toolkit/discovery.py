@@ -173,10 +173,14 @@ def tokenize(text: str) -> list[str]:
     """
     words: list[str] = []
     for word in re.findall(r"[^\W_]+", str(text)):
+        folded = word.casefold()
+        if word[1:].islower() or folded == word:
+            words.append(folded)
+            continue
         spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", word)
         spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", spaced)
         parts = spaced.casefold().split()
-        words += parts if len(parts) == 1 else [*parts, word.casefold()]
+        words += parts if len(parts) == 1 else [*parts, folded]
     return [_stem(token) for token in words if token not in _STOP_WORDS]
 
 
