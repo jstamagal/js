@@ -5,6 +5,7 @@ once; what is drawn while a reply streams lands above it, whole and in order."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 
 import pytest
@@ -145,6 +146,8 @@ def _streamed(draw, markdown: bool = True) -> str:
     async def main():
         pane = screen.Pane(asyncio.get_running_loop(), screen_scrollback.Scrollback(), demo.Unseen(80))
         pane.print("printed before\n")
+        await _settle()
+        assert "printed before" in _text(pane.scrollback)
         sink = console.ConsoleSink(runtime.Telemetry(pane=pane))
         stream = output.Key()
         sink.emit(output.event("stream_open", stream=stream))
@@ -154,6 +157,8 @@ def _streamed(draw, markdown: bool = True) -> str:
             if n == 0:
                 draw(pane)
                 await _settle()
+                # It shows at once, and not when the reply has ended.
+                assert "DRAWN" in _text(pane.scrollback)
         sink.emit(output.event("answer_end", stream=stream, suppressed=False))
         pane.print("printed after\n")
         await _settle()
@@ -167,6 +172,12 @@ def _print(pane) -> None:
         screen._ScreenStdout(pane, None).write("DRAWN\n")
 
 
+def _start_subagent(pane) -> None:
+    with screen.writing(pane), contextlib.redirect_stderr(screen._ScreenStdout(pane, None)):
+        console.ConsoleSink(None).emit(output.event(
+            "subagent_start", agent="w", index=1, total=1, label="DRAWN", model="m", effort="", window=2))
+
+
 def _think(pane) -> None:
     block = pane.reasoning(2)
     block.append("DRAWN")
@@ -174,7 +185,7 @@ def _think(pane) -> None:
 
 
 @pytest.mark.parametrize("markdown", [True, False])
-@pytest.mark.parametrize("draw", [_print, _think, lambda pane: pane.exchange().open("DRAWN\n"),
+@pytest.mark.parametrize("draw", [_print, _start_subagent, _think, lambda pane: pane.exchange().open("DRAWN\n"),
                                   lambda pane: pane.folded("DRAWN\n", "DRAWN\nwhole\n")])
 def test_what_is_drawn_while_a_reply_streams_lands_above_it(draw, markdown):
     shown = _streamed(draw, markdown)
