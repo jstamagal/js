@@ -77,12 +77,12 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
     try:
         process = start_capped(
             argv, cwd=str(context.cwd), env=env, merge_stderr=True, cap=2 * (_MAX_BYTES + 5),
-            spill_prefix=context.tool_results_dir / f"pi-bash-{secrets.token_hex(8)}",
+            spill_prefix=context.tool_results_dir / f"pi-bash-{secrets.token_hex(8)}", pipe_idle=0.1,
         )
     except OSError as exc:
         return ToolResult.text(str(exc), is_error=True)
     with blocking_command(context, command, process):
-        result = process.wait(timeout, pipe_idle=0.1)
+        result = process.wait(timeout)
         timed_out = result is None
         if timed_out:
             result = process.kill()

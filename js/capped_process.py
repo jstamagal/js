@@ -11,16 +11,15 @@ import subprocess
 import threading
 import time
 import traceback
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import jail, paths, settings as _settings
 
-# After the process exits, how long its reader threads get to drain the pipes
-# before a reader still blocked (a grandchild holding the pipe) is stopped.
+# After the process exits, how long its reader goes on draining pipes a
+# grandchild still holds open.
 READER_GRACE_S = 2.0
-# How often a reader with a silent pipe looks for a stop.
-READER_STOP_CHECK_S = 0.25
 
 
 @dataclass(frozen=True)
@@ -117,7 +116,6 @@ class _StreamCapture:
         self._total = 0
         self._file = None
         self._spilled = False
-        self._spill_failed = False
         self._closed = False
         self._lock = threading.Lock()
 
@@ -125,7 +123,8 @@ class _StreamCapture:
         return self._total > self._head_cap + self._tail_cap
 
     def _start_spill(self) -> None:
-        if self.spill_path is None or self._spilled or self._spill_failed:
+        # Once bytes were dropped, the file could not hold the whole stream.
+        if self.spill_path is None or self._spilled or self._dropped():
             return
         try:
             self.spill_path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,7 +135,6 @@ class _StreamCapture:
             if self._closed:
                 handle.close()
         except OSError:
-            self._spill_failed = True
             return
         self._spilled = True
         if not self._closed:
@@ -144,14 +142,12 @@ class _StreamCapture:
 
     def feed(self, chunk: bytes) -> None:
         with self._lock:
-            if (self.spill_path is not None and not self._spilled
-                    and self._total + len(chunk) > self._head_cap + self._tail_cap):
+            if self._total + len(chunk) > self._head_cap + self._tail_cap:
                 self._start_spill()
             if self._file is not None:
                 try:
                     self._file.write(chunk)
                 except OSError:
-                    self._spill_failed = True
                     self._spilled = False
                     with contextlib.suppress(OSError):
                         self._file.close()
@@ -176,7 +172,6 @@ class _StreamCapture:
                 try:
                     self._file.close()
                 except OSError:
-                    self._spill_failed = True
                     self._spilled = False
                 self._file = None
 
@@ -184,8 +179,7 @@ class _StreamCapture:
         """The path holding the whole stream, writing it now if it is still
         all in memory. None when there is no spill path or it failed."""
         with self._lock:
-            if not self._dropped():
-                self._start_spill()
+            self._start_spill()
             return self.spill_path if self._spilled else None
 
     @property
@@ -223,7 +217,6 @@ class _StreamCapture:
                         spilled.seek(start)
                         return spilled.read(end - start)
                 except OSError:
-                    self._spill_failed = True
                     self._spilled = False
                     if self._file is not None:
                         with contextlib.suppress(OSError):
@@ -258,49 +251,34 @@ class _StreamCapture:
                        path if self._spilled else None)
 
 
-def descendants(root_pid: int) -> list[tuple[int, int]]:
-    """Pids and process groups below a process, including children in new sessions."""
-    children: dict[int, list[tuple[int, int]]] = {}
-    try:
-        entries = os.scandir("/proc")
-    except OSError:
-        return []
-    with entries:
+def _processes() -> Iterator[tuple[int, int, int, int]]:
+    """The pid, parent, process group and session of every process, read from
+    /proc (nothing where there is none)."""
+    with contextlib.suppress(OSError), os.scandir("/proc") as entries:
         for entry in entries:
             if not entry.name.isdecimal():
                 continue
             try:
-                stat = Path(entry.path, "stat").read_bytes()
-                fields = stat[stat.rfind(b")") + 2:].split()
-                parent, group = int(fields[1]), int(fields[2])
-            except (OSError, ValueError, IndexError):
+                with open(f"/proc/{entry.name}/stat", "rb") as file:
+                    stat = file.read()
+            except OSError:
                 continue
-            children.setdefault(parent, []).append((int(entry.name), group))
+            # Fields after the command name, which may hold spaces and ')'.
+            _state, parent, group, session = stat[stat.rfind(b")") + 2:].split(maxsplit=4)[:4]
+            yield int(entry.name), int(parent), int(group), int(session)
+
+
+def descendants(root_pid: int) -> list[tuple[int, int]]:
+    """Pids and process groups below a process, including children in new sessions."""
+    children: dict[int, list[tuple[int, int]]] = {}
+    for pid, parent, group, _session in _processes():
+        children.setdefault(parent, []).append((pid, group))
     found = []
     pending = [root_pid]
     while pending:
         for pid, group in children.get(pending.pop(), ()):
             found.append((pid, group))
             pending.append(pid)
-    return found
-
-
-def _session_members(sid: int) -> list[int]:
-    """Pids in session ``sid``, read from /proc (empty where there is none)."""
-    found = []
-    with contextlib.suppress(OSError):
-        for entry in os.scandir("/proc"):
-            if not entry.name.isdigit():
-                continue
-            try:
-                with open(f"/proc/{entry.name}/stat", "rb") as f:
-                    stat = f.read()
-            except OSError:
-                continue
-            # Fields after the command name, which may hold spaces and ')'.
-            fields = stat[stat.rfind(b")") + 2:].split()
-            if len(fields) > 3 and int(fields[3]) == sid:
-                found.append(int(entry.name))
     return found
 
 
@@ -335,69 +313,42 @@ def _signal_tree(proc: subprocess.Popen) -> None:
     does, and so does any job-control shell) stays in it; killing the group
     alone left those running and the box busy. Returns without waiting for
     them to die."""
-    members = _session_members(proc.pid)
+    members = [pid for pid, _parent, _group, session in _processes() if session == proc.pid]
     _log_kill(proc, members)
     for pid in members:
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGKILL)
-    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+    with contextlib.suppress(OSError):
         os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(Exception):
-        proc.kill()
-
-
-def _kill_tree(proc: subprocess.Popen) -> None:
-    _signal_tree(proc)
-    proc.wait()
-
-
-def _readable(fd: int, timeout: float | None) -> bool:
-    """Whether ``fd`` has something to read, or its end, within ``timeout``
-    seconds. `poll`, which takes a descriptor of any number."""
-    waiter = select.poll()
-    waiter.register(fd, select.POLLIN)
-    return bool(waiter.poll(None if timeout is None else max(0.0, timeout) * 1000))
-
-
-def _wait_exit(proc: subprocess.Popen, timeout: float | None) -> int | None:
-    """``proc``'s exit status, waiting up to ``timeout`` seconds; None while
-    it still runs. Sleeps on the process's pidfd, so the wait ends when the
-    process does; where the kernel has none, `Popen.wait` polls for it."""
-    if proc.poll() is not None:
-        return proc.returncode
-    try:
-        pidfd = os.pidfd_open(proc.pid)
-    except (AttributeError, OSError):
-        try:
-            return proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None
-    try:
-        if not _readable(pidfd, timeout):
-            return None
-    finally:
-        os.close(pidfd)
-    return proc.wait()
 
 
 class CappedProcess:
-    """A started ``argv`` whose streams are being captured in the background.
+    """A started command and the thread that captures its streams.
 
     ``wait(timeout)`` blocks up to ``timeout`` seconds and returns the result
     once the process exits, or ``None`` while it is still running — the caller
     decides whether to keep waiting, read a ``stream()``, or ``kill()``.
+
+    The thread reads the pipes from the first byte and sleeps until one has
+    more or the process exits. After the exit it goes on until every pipe
+    ends, or, when a grandchild keeps one open, for READER_GRACE_S; with
+    ``pipe_idle``, until the pipes have been silent for that many seconds.
     """
 
     def __init__(self, proc: subprocess.Popen, captures: dict[str, _StreamCapture],
-                 threads: list[threading.Thread], stop_readers: threading.Event) -> None:
+                 pipe_idle: float | None) -> None:
         self.proc = proc
         self.started = time.monotonic()
         self._captures = captures
-        self._threads = threads
-        self._stop_readers = stop_readers
-        self._result: CappedProcessResult | None = None
+        self._pipe_idle = pipe_idle
         self._ended: float | None = None
+        self._drained = False
+        self._wake = threading.Event()   # the streams are drained, or a waiter is to give up
+        self._result: CappedProcessResult | None = None
         self._lock = threading.Lock()
+        self._exit = os.pidfd_open(proc.pid)
+        self._reader = threading.Thread(target=self._read, daemon=True, name="capped-process")
+        self._reader.start()
 
     @property
     def pid(self) -> int:
@@ -407,77 +358,97 @@ class CappedProcess:
         return self._result is None and self.proc.poll() is None
 
     def elapsed(self) -> float:
-        """Seconds it has run; once its exit is collected, how long it ran."""
+        """Seconds it has run; once it has exited, how long it ran."""
         return (self._ended or time.monotonic()) - self.started
 
     def stream(self, name: str) -> _StreamCapture:
         """The capture of ``stdout`` or ``stderr``."""
         return self._captures[name]
 
-    def _finish_readers(self) -> None:
-        """Give the readers ``READER_GRACE_S`` to drain the pipes, then stop
-        the ones still polling (a grandchild holding a pipe keeps them from
-        seeing EOF). Each reader closes its own pipe on the way out; this side
-        never touches the fds, so no close lands on a number the kernel has
-        already handed to another file."""
-        deadline = time.monotonic() + READER_GRACE_S
-        for thread in self._threads:
-            thread.join(timeout=max(0.0, deadline - time.monotonic()))
-        if any(thread.is_alive() for thread in self._threads):
-            self._stop_readers.set()
-            for thread in self._threads:
-                thread.join(timeout=0.5)
-        for capture in self._captures.values():
-            capture.close()
+    def _read(self) -> None:
+        pipes = {pipe.fileno(): (pipe, self._captures[name])
+                 for name, pipe in (("stdout", self.proc.stdout), ("stderr", self.proc.stderr)) if pipe is not None}
+        ready = select.poll()
+        for fd in (self._exit, *pipes):
+            ready.register(fd, select.POLLIN)
+        reading, idle, stop = set(pipes), self._pipe_idle, None
+        try:
+            while stop is None or reading:
+                # Past the stop, what the pipes already hold is still read.
+                late = stop is not None and time.monotonic() >= stop
+                for fd, _event in ready.poll(None if stop is None else max(0, stop - time.monotonic()) * 1000):
+                    if fd == self._exit:
+                        ready.unregister(fd)
+                        self._ended = time.monotonic()
+                        stop = self._ended + (READER_GRACE_S if idle is None else idle)
+                        continue
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        ready.unregister(fd)
+                        reading.discard(fd)
+                        continue
+                    pipes[fd][1].feed(chunk)
+                    if stop is not None and self._pipe_idle is not None:
+                        stop = time.monotonic() + idle
+                if late and time.monotonic() >= stop:
+                    break
+        finally:
+            os.close(self._exit)
+            for pipe, _capture in pipes.values():
+                pipe.close()
+            for capture in self._captures.values():
+                capture.close()
+            self._drained = True
+            self._wake.set()
 
-    def _collect(self, rc: int) -> CappedProcessResult:
+    def _collect(self) -> CappedProcessResult:
+        """The result of a process that has exited, once its streams are drained."""
+        returncode = self.proc.wait()
+        # The reader is at most its grace behind the exit.
+        deadline = time.monotonic() + READER_GRACE_S + 0.5
+        while not self._drained and (left := deadline - time.monotonic()) > 0:
+            self._wake.wait(left)
+            if not self._drained:
+                self._wake.clear()
         with self._lock:
             if self._result is None:
-                self._ended = time.monotonic()
-                self._finish_readers()
                 stdout, stdout_truncated = self._captures["stdout"].snapshot()
                 stderr, stderr_truncated = self._captures["stderr"].snapshot()
                 self._result = CappedProcessResult(
-                    returncode=rc, stdout=stdout, stderr=stderr,
+                    returncode=returncode, stdout=stdout, stderr=stderr,
                     stdout_truncated=stdout_truncated, stderr_truncated=stderr_truncated,
                 )
             return self._result
 
-    def wait(self, timeout: float | None, *, pipe_idle: float | None = None) -> CappedProcessResult | None:
-        """Wait for exit. With pipe_idle, drain active descendants until EOF or
-        that many seconds of silence, within the same overall timeout."""
-        if self._result is not None:
-            return self._result
-        deadline = None if timeout is None else time.monotonic() + timeout
-        rc = _wait_exit(self.proc, timeout)
-        if rc is None:
-            return None
-        if pipe_idle is not None:
-            for thread in self._threads:
-                while thread.is_alive():
-                    before = sum(stream.total for stream in self._captures.values())
-                    wait = pipe_idle if deadline is None else min(pipe_idle, deadline - time.monotonic())
-                    thread.join(max(0, wait))
-                    if not thread.is_alive():
-                        break
-                    if deadline is not None and time.monotonic() >= deadline:
-                        return None
-                    if before == sum(stream.total for stream in self._captures.values()):
-                        self._stop_readers.set()
-                        break
-        return self._collect(rc)
+    def wait(self, timeout: float | None) -> CappedProcessResult | None:
+        """The result once it has exited and its streams are drained; None
+        when that takes longer than ``timeout`` seconds or `stop_waiting` is
+        called. A process that exited in time is waited for past ``timeout``
+        while its last output is read, unless ``pipe_idle`` was given."""
+        if self._result is None:
+            self._wake.wait(timeout)
+            if not self._drained:
+                self._wake.clear()
+                if not self._drained and (self._pipe_idle is not None or self.proc.poll() is None):
+                    return None
+        return self._collect()
+
+    def stop_waiting(self) -> None:
+        """End a ``wait`` blocked on it; the process goes on."""
+        self._wake.set()
 
     def send_kill(self) -> None:
-        """Kill the whole tree without waiting; a blocked ``wait`` then returns."""
-        if self._result is None:
+        """Kill the whole tree without waiting; a blocked ``wait`` then
+        returns. A process that has exited is not signalled: what it left
+        running lives on, and is waited for no longer than READER_GRACE_S."""
+        self._pipe_idle = None
+        if self.running():
             _signal_tree(self.proc)
 
     def kill(self) -> CappedProcessResult:
-        """Kill the whole tree and return what was captured before it died."""
-        if self._result is not None:
-            return self._result
-        _kill_tree(self.proc)
-        return self._collect(self.proc.returncode)
+        """`send_kill`, and what was captured before the end."""
+        self.send_kill()
+        return self._collect()
 
 
 def start_capped(
@@ -488,18 +459,14 @@ def start_capped(
     cap: int,
     spill_prefix: Path | None = None,
     merge_stderr: bool = False,
+    pipe_idle: float | None = None,
 ) -> CappedProcess:
     """Start ``argv`` with both streams captured to at most ``cap`` bytes each.
 
     With ``spill_prefix``, each stream keeps its head and tail in memory and
     goes whole to ``<spill_prefix>-stdout.log`` / ``-stderr.log`` once it
-    passes ``cap`` (see ``_StreamCapture``).
-
-    Readers run in daemon threads from the first byte, so a snapshot taken
-    while the process is still running returns what it has printed so far.
-    After exit, readers get a short grace to drain the pipe buffers; a reader
-    still blocked past that (a backgrounded grandchild deliberately keeps the
-    pipe open) is stopped and the parent's read end is closed.
+    passes ``cap`` (see ``_StreamCapture``). ``pipe_idle`` drains what its
+    descendants still print after it exits (see ``CappedProcess``).
     Intentionally-spawned daemons are not killed.
 
     The child's stdin is /dev/null. js's own stdin is the terminal the input
@@ -511,6 +478,7 @@ def start_capped(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+        bufsize=0,
         cwd=cwd,
         env=env,
         start_new_session=True,
@@ -520,41 +488,7 @@ def start_capped(
             cap, None if spill_prefix is None else spill_prefix.with_name(f"{spill_prefix.name}-{name}.log"))
         for name in ("stdout", "stderr")
     }
-    stop_readers = threading.Event()
-
-    def _reader(name: str, stream) -> None:
-        capture = captures[name]
-        try:
-            fd = stream.fileno()
-            os.set_blocking(fd, False)
-            while not stop_readers.is_set():
-                # Sleep until the pipe has bytes or its end; wake now and
-                # then only to see a stop.
-                if not _readable(fd, READER_STOP_CHECK_S):
-                    continue
-                try:
-                    chunk = os.read(fd, 65536)
-                except BlockingIOError:
-                    continue
-                if not chunk:
-                    return
-                capture.feed(chunk)
-        except Exception:  # noqa: BLE001 - a dying pipe just ends the capture
-            return
-        finally:
-            with contextlib.suppress(Exception):
-                stream.close()
-
-    threads = [
-        threading.Thread(target=_reader, args=(name, stream), daemon=True,
-                         name=f"capped-process-{name}")
-        for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))
-        if stream is not None
-    ]
-
-    for thread in threads:
-        thread.start()
-    return CappedProcess(proc, captures, threads, stop_readers)
+    return CappedProcess(proc, captures, pipe_idle)
 
 
 def run_capped(

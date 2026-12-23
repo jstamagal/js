@@ -64,7 +64,7 @@ def test_run_capped_timeout_retains_truncation_metadata():
     assert raised.value.stderr_truncated is False
 
 
-def test_run_capped_stops_readers_when_grandchild_keeps_pipes_open(monkeypatch):
+def test_run_capped_stops_its_reader_when_grandchild_keeps_pipes_open(monkeypatch):
     real_thread = threading.Thread
     created_threads = []
 
@@ -91,8 +91,8 @@ def test_run_capped_stops_readers_when_grandchild_keeps_pipes_open(monkeypatch):
     )
     grandchild_pid = int(result.stdout.strip())
     try:
-        assert len(created_threads) == 2
-        assert all(thread.finished.is_set() for thread in created_threads)
+        assert len(created_threads) == 1
+        assert created_threads[0].finished.wait(1)
     finally:
         try:
             os.kill(grandchild_pid, signal.SIGTERM)
@@ -127,8 +127,7 @@ def test_stopping_readers_never_closes_a_file_opened_under_a_freed_fd(monkeypatc
     finally:
         monkeypatch.setattr(os, "close", real_close)
     try:
-        for thread in job._threads:
-            thread.join(5)
+        job._reader.join(5)
         lost = []
         for fd, inode in reopened:
             try:
@@ -164,11 +163,11 @@ def test_a_reader_busy_past_the_grace_keeps_its_pipe_until_it_exits(monkeypatch)
     try:
         assert entered.wait(5)
         assert job.wait(5) is not None
-        stdout_reader = job._threads[0]
-        assert stdout_reader.is_alive()
+        reader = job._reader
+        assert reader.is_alive()
         assert not job.proc.stdout.closed
         release.set()
-        stdout_reader.join(5)
+        reader.join(5)
         assert job.proc.stdout.closed
     finally:
         release.set()
@@ -200,6 +199,31 @@ def test_kill_reaches_a_grandchild_that_moved_to_its_own_process_group():
     else:
         os.kill(sleeper, signal.SIGKILL)
         pytest.fail("the grandchild outlived the kill")
+
+
+def test_a_kill_leaves_alone_what_an_exited_command_started():
+    job = capped_process.start_capped(
+        ["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], cwd=None, cap=4096)
+    deadline = time.monotonic() + 5
+    while job.running():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    result = job.kill()
+    daemon = int(result.stdout)
+    try:
+        assert result.returncode == 0
+        os.kill(daemon, 0)
+    finally:
+        os.kill(daemon, signal.SIGKILL)
+
+
+def test_stop_waiting_ends_a_wait_and_leaves_the_command_running():
+    job = capped_process.start_capped(["/bin/sh", "-c", "sleep 1; echo done"], cwd=None, cap=4096)
+    threading.Timer(0.1, job.stop_waiting).start()
+    started = time.monotonic()
+    assert job.wait(30) is None
+    assert time.monotonic() - started < 0.9
+    assert job.wait(30).stdout == b"done\n"
 
 
 def test_a_kill_is_logged_with_its_command(tmp_path, monkeypatch):

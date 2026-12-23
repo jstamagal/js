@@ -782,7 +782,7 @@ def test_a_kernel_and_a_background_command_outlive_the_call_that_started_them(ja
 
     async def call(name: str, **args) -> str:
         [(_call, _args, result)] = await turn_dispatch.dispatch_batch(
-            [tool_calls.PendingToolCall("1", name, [json.dumps(args)])], runtime.Telemetry(debug_log=None),
+            [tool_calls.PendingToolCall("1", name, [json.dumps(args)])], runtime.Telemetry(None),
             0, False, tool_errors.ToolErrorTracker(), registry, jailed, asyncio.get_running_loop())
         return str(result)
 
