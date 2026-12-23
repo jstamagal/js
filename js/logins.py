@@ -729,30 +729,17 @@ def cached_metadata(provider_id: str) -> dict[str, ModelCacheMetadata]:
     return records[provider_id]["metadata"] if records else {}
 
 
-def load_model_cache_metadata() -> dict[str, dict[str, ModelCacheMetadata]]:
-    return {provider_id: record["metadata"] for provider_id, record in _load_model_cache_records().items()}
-
-
-def save_model_cache(cache: dict[str, list[str]]) -> None:
-    """Replace the cached model lists with ``cache`` (metadata kept per provider).
-
-    Load-merge-write under the store lock: two processes caching different
-    providers at once must not drop each other's list. A cache file that
-    cannot be parsed is not overwritten.
-    """
-    with hold_login_lock():
-        current = _read_model_cache_records()
-        _write_model_cache_records({
-            provider_id: {"models": models, "metadata": current.get(provider_id, {}).get("metadata", {})}
-            for provider_id, models in cache.items()
-        })
-
-
 def cache_models(
     provider_id: str,
     models: list[str],
     metadata: dict[str, ModelCacheMetadata] | None = None,
 ) -> None:
+    """Replace a provider's cached model list; its metadata is added to.
+
+    Load-merge-write under the store lock: two processes caching different
+    providers at once must not drop each other's list. A cache file that
+    cannot be parsed is not overwritten.
+    """
     with hold_login_lock():
         records = _read_model_cache_records()
         known = records.get(provider_id, {}).get("metadata", {})

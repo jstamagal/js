@@ -223,7 +223,7 @@ def test_run_login_caches_server_model_metadata(monkeypatch):
 
     assert cli.main(["--login", "vllm", "--base-url", "http://127.0.0.1:8000/v1", "--non-interactive"]) == 0
     assert logins.load_model_cache()["vllm"] == ["served-model"]
-    cached = logins.load_model_cache_metadata()["vllm"]["served-model"]
+    cached = logins.cached_metadata("vllm")["served-model"]
     assert cached.context_window == 32768
     assert cached.max_output_tokens == 4096
     assert cached.training_context_window == 262144

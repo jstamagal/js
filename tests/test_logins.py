@@ -259,7 +259,7 @@ def test_model_cache_metadata_round_trip_keeps_old_list_view(tmp_logins_dir):
     )
 
     assert logins.load_model_cache()["vllm"] == ["served-model"]
-    metadata = logins.load_model_cache_metadata()["vllm"]["served-model"]
+    metadata = logins.cached_metadata("vllm")["served-model"]
     assert metadata.context_window == 32768
     assert metadata.max_output_tokens == 4096
     assert metadata.training_context_window == 262144

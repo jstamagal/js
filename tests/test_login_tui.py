@@ -269,7 +269,7 @@ def test_adding_a_provider_offers_the_environment_key_and_caches_what_is_kept(mo
     assert [login.provider_api_key for login in fetched] == ["sk-from-env"]
     assert logins.load_logins()["deepseek"].provider_api_key == "sk-from-env"
     assert logins.load_model_cache()["deepseek"] == ["deepseek-chat"]
-    assert logins.load_model_cache_metadata()["deepseek"] == metadata
+    assert logins.cached_metadata("deepseek") == metadata
 
 
 def test_a_server_whose_models_cannot_be_listed_is_saved_on_s(monkeypatch):

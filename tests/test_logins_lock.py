@@ -128,13 +128,14 @@ def test_concurrent_processes_do_not_lose_each_others_logins_or_caches(store, ho
 
 
 def test_model_cache_write_is_atomic_and_never_overwrites_an_unreadable_file(store):
-    logins.save_model_cache({"alpha": ["a1"], "beta": ["b1"]})
+    logins.cache_models("alpha", ["a1"])
+    logins.cache_models("beta", ["b1"])
     cache = store / "models-cache.json"
     raw = cache.read_text()
     cache.write_text(raw[: len(raw) // 2])  # a torn file, as a killed writer leaves it
     assert logins.load_model_cache() == {}  # readers still degrade quietly
     with pytest.raises(logins._CacheUnreadable):
-        logins.save_model_cache({"gamma": ["g1"]})
+        logins.cache_models("gamma", ["g1"])
     assert cache.read_text() == raw[: len(raw) // 2]  # bytes untouched for the human
     names = {entry.name for entry in store.iterdir() if entry.is_file()}
     assert not any(name.endswith(".tmp") for name in names)
