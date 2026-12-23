@@ -28,22 +28,6 @@ from js import (
     tool_display,
 )
 
-RESULTS = {
-    "read": ({"file_path": "src/app.py"}, "\n".join(f"{n}|\tvalue_{n} = {n}  # été" for n in range(1, 60))),
-    "shell": ({"command": "printf hi"}, "hi\n\x1b[31mred\x1b[0m\n[exit 0, 0.1s]"),
-    "write": ({"file_path": "notes.md", "content": "# one\n\ntwo\n"}, "wrote notes.md (3 lines)"),
-    "fs_search": ({"pattern": "def ", "path": "."}, "a.py:1:def f():\nb.py:9:def g():\n"),
-}
-
-
-@pytest.mark.parametrize("name", sorted(RESULTS))
-@pytest.mark.parametrize("level", [1, 2, 3])
-def test_an_exchange_rendered_without_colour_is_the_coloured_one_with_its_colour_dropped(name, level):
-    args, result = RESULTS[name]
-    styled = tool_display.render_exchange(name, args, result, level=level)
-    plain = tool_display.render_exchange(name, args, result, level=level, plain=True)
-    assert tool_display.for_transcript(plain) == tool_display.for_transcript(styled)
-
 
 @pytest.mark.parametrize("path", ["a.py", "lib/b.c", "m.h", "index.html", "Makefile", "r.rs", "p.pl", "d.m",
                                   "notes.md", "data.json", "noext", "z.unknownext", "CMakeLists.txt"])

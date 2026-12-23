@@ -16,12 +16,11 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from rich.control import strip_control_codes
 from rich.syntax import Syntax
 from rich.text import Text
 
 from . import fset, media_preview, messages as msgs, settings as _settings
-from .control_sequences import SGR, clean
+from .control_sequences import clean
 from .display import Theme, render_console, setting, theme
 from .text_bytes import elide
 from .text_layout import TAB, block_width, cells, cut_points
@@ -29,10 +28,6 @@ from .toolkit import outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
 from .toolkit.tool_screen import ScreenResult, bookkeeping_row, call_kind, declared, tool_output
 from .toolkit.tool_suites import display_name
-
-# Transcript marker for a tool exchange: typeable ASCII, one per exchange, so a
-# grep of a saved transcript finds every exchange the screen showed.
-TOOL_MARKER = ">"
 
 
 def tools_level(settings: Any) -> int:
@@ -63,22 +58,6 @@ _INDENT = 1
 _PAD = 1
 # Columns a wrapped header row sits in from the rail: past the mark.
 _HANG = 2
-
-
-@functools.lru_cache(maxsize=8)
-def _transcript_patterns(rail: str, marks: tuple[str, ...]) -> tuple[re.Pattern[str], re.Pattern[str]]:
-    return (re.compile(rf"^{re.escape(rail)} ?", re.M),
-            re.compile(rf"^(?:{'|'.join(re.escape(mark) for mark in marks)}) +", re.M))
-
-
-def for_transcript(rendered: str) -> str:
-    """`rendered` as the transcript log records it: plain text without the
-    rail, every exchange header opening with `TOOL_MARKER` whatever mark the
-    screen drew."""
-    rail, header = _transcript_patterns(
-        fset.setting_value("EXCHANGE_RAIL"),
-        tuple(fset.setting_value(key) for key in _MARK_SETTING.values()))
-    return header.sub(f"{TOOL_MARKER} ", rail.sub("", SGR.sub("", rendered)))
 
 
 def _byte_len(text: str) -> int:
@@ -302,16 +281,6 @@ def _highlight_source(lines: list[str], lexer: str) -> list[Text]:
     return parts if len(parts) == len(lines) else [Text(line) for line in lines]
 
 
-def _unhighlighted(lines: list[str], lexer: str) -> list[Text]:
-    """`_highlight` without the colour: each line as text, its tabs as wide
-    as the highlighter makes them."""
-    rows = [Text(line) for line in lines]
-    if lexer not in ("text", "default"):
-        for row in rows:
-            row.expand_tabs(_SYNTAX_TAB)
-    return rows
-
-
 def _fit(text: Text, room: int) -> list[Text]:
     """`text` as rows of at most `room` cells: a long line breaks at the
     column, as a terminal wraps it, and keeps all of itself."""
@@ -337,7 +306,6 @@ class _Block:
         self.state = state
         self.rows: list[Text] = []
         self.whole = False  # TOOLS_DISPLAY 3: the header shows every argument whole
-        self.plain = False  # for a reader that drops colour: no highlighting, rendered as text
 
     def colour(self) -> str:
         return {MARK: self.theme.warn, OK: self.theme.ok, NO: self.theme.warn, FAIL: self.theme.error}[self.state]
@@ -428,10 +396,6 @@ class _Block:
     def render(self) -> str:
         if not self.rows:
             return ""
-        if self.plain:
-            rail = fset.setting_value("EXCHANGE_RAIL") + " "
-            plains = (row.plain for row in self.rows)
-            return "".join(f"{rail}{plain if plain.isprintable() else strip_control_codes(plain)}\n" for plain in plains)
         console = render_console(self.width)
         rail = Text.assemble((fset.setting_value("EXCHANGE_RAIL") + " ", self.colour()))
         # One print for the block: a print a row costs more than the row.
@@ -497,10 +461,9 @@ def render_fold(name: str, calls: list[dict | None], *, running: int = 0,
     return block.render()
 
 
-def _read_view(output: ScreenResult, args: dict | None, *, limit: int | None = None,
-               plain: bool = False) -> tuple[list[tuple[str, Text]], int | None] | None:
+def _read_view(output: ScreenResult, args: dict | None, *, limit: int | None = None) -> tuple[list[tuple[str, Text]], int | None] | None:
     """The read result as numbered rows. Only the first ``limit`` rows are
-    drawn, so only those are highlighted; ``plain`` highlights none."""
+    drawn, so only those are highlighted."""
     if output.read is None:
         return None
     rows, total = output.read
@@ -509,7 +472,7 @@ def _read_view(output: ScreenResult, args: dict | None, *, limit: int | None = N
     drawn = len(kept) if limit is None else min(limit, len(kept))
     head = [text for _, text in kept[:drawn]]
     lexer = _path_lexer(args or {}, "\n".join(head))
-    code = _unhighlighted(head, lexer) if plain else _highlight(head, lexer)
+    code = _highlight(head, lexer)
     code += [Text(text) for _, text in kept[drawn:]]
     return [(number, text) for (number, _), text in zip(kept, code, strict=True)] + notes, total
 
@@ -540,7 +503,7 @@ def _program(block: _Block, name: str, args: dict, level: int, preview: int) -> 
     hidden = len(lines) - preview if level == 2 and len(lines) > preview else 0
     lines = lines[:len(lines) - hidden]
     lexer = _lexer(name, args, "\n".join(lines))
-    code = _unhighlighted(lines, lexer) if block.plain else _highlight(lines, lexer)
+    code = _highlight(lines, lexer)
     if shown.body_is_file:
         block.numbered([(str(n), text) for n, text in enumerate(code, 1)])
     else:
@@ -651,7 +614,7 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
         block.note(metrics(output) if output.failed or output.answer else msgs.TOOL_NO_OUTPUT.body_runs(),
                    note_style)
         return
-    read = _read_view(output, args, limit=limit, plain=block.plain)
+    read = _read_view(output, args, limit=limit)
     diff = _diff_view(output, colours)
     if read is not None:
         rows, of = read
@@ -689,11 +652,10 @@ def whole_rows(name: str, args: dict | None, result: Any) -> int:
 def render_exchange(name: str, args: dict | None, result: Any = None, *, level: int,
                     preview: int = 12, width: int | None = None, malformed: bool = False,
                     settings: Any = None, live: list[str] | None = None, elapsed: str = "",
-                    plain: bool = False, can_unfold: bool = True, pictures: bool = False) -> str:
+                    can_unfold: bool = True, pictures: bool = False) -> str:
     """One tool exchange behind its rail. `result` None is a call still
     running: `live` is the tail of its output so far, `elapsed` how long it
-    has run. `plain` is the exchange as text without colour, for
-    `for_transcript`: the same rows with no escape sequences in them.
+    has run.
     `pictures`, for the screen, draws the images a finished call of a tool
     that declares them wrote (`Presentation.pictures`) under its exchange,
     while GENERATE_PREVIEW is on.
@@ -729,12 +691,11 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
     output = tool_output(name, result, args)
     block = _Block(width or block_width(), colours, _MARK_OF[output.state])
     block.whole = level >= 3
-    block.plain = plain
     if level == 1:
         _finished_brief(block, name, args, output, call_kind(name, args, settings), preview, malformed, can_unfold)
     else:
         _finished_full(block, name, args, output, level, preview, malformed)
-    if (pictures and not plain and not output.failed and declared(name).pictures and fset.colour_on()
+    if (pictures and not output.failed and declared(name).pictures and fset.colour_on()
             and (drawn := media_preview.way(setting(settings, "GENERATE_PREVIEW"))) is not None):
         _pictures(block, output, drawn, settings)
     return block.render()

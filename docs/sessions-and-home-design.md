@@ -47,7 +47,6 @@ it:
     repl-2026-09-29-08-02/
       session.jsonl                the record (source of truth, append-only)
       session.txt                  readable transcript, regenerated from the jsonl
-      screen.log  debug.log
       images/  tool-results/
       agents/explore-01/           a subagent run, the same shape
     merrygoround6969420/           a named chat, its name as given

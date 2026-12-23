@@ -502,10 +502,6 @@ project.
         <chat>/          # one chat: repl-2026-11-28-15-35, or the name it was given
           session.jsonl  # the record, append-only
           session.txt    # its readable transcript
-          screen.log     # what the terminal showed (TRANSCRIPT_LOG)
-          debug.log      # requests and responses (REQUEST_LOG)
-          events.jsonl   # every internal event (DEBUG_LOG)
-          compactions/   # compaction flights
           reads.json     # what the model has read, for read-before-write
           images/        # images the chat sent: hard links of var/cache/images
           tool-results/  # results too large to inline
@@ -515,8 +511,6 @@ project.
         swarm-<time>/    # a swarm run: one chat directory per member
           <member>/
     log/                 # logs that belong to no chat
-      <agent>/           # a run that saves no chat: request trace, events, compactions
-      transcript/<agent>/  # its screen log
       kill.log           # every process tree js killed (KILL_LOG_FILE)
       schedule/<name>.log  # a scheduled job's output
     cache/               # what js can rebuild exactly or needs only while it runs
@@ -1037,8 +1031,8 @@ suffix added, so a chat's directory is archived as files under
 ```
 ~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
   -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
-~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log
-  -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log.xz
+~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/session.txt
+  -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.txt.xz
 ~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl
   -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl.xz
 ```

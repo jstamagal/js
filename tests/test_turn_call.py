@@ -94,7 +94,7 @@ class _Budget:
     def provider_window(self):
         return self.window
 
-    async def recover_overflow(self, error, *, overflow_round, tools, specs):
+    async def recover_overflow(self, error, *, overflow_round, specs):
         self.recoveries.append((type(error), overflow_round))
         return self.recovers
 
@@ -118,7 +118,7 @@ class _Turn:
         self.events: list[tuple[str, dict]] = []
         self.telemetry = SimpleNamespace(
             event=lambda kind, **fields: self.events.append((kind, fields)),
-            trace_sink=None, transcript_log=None, reasoning_factory=None, display_factory=None,
+            trace_sink=None, reasoning_factory=None, display_factory=None,
         )
         self.raised: list[str] = []
         events = TurnEvents(None, lambda event, payload: self.raised.append(event), self.telemetry,

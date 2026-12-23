@@ -1,12 +1,9 @@
 """js's console: the sink that draws a turn's output events on stdout, or on
 the screen when the telemetry's factories are set (`Telemetry.display_factory`,
-`reasoning_factory`, `exchange_factory`). The transcript log records the tool
-calls and the answer from the same events (`transcript.TranscriptSink`), so
-the console mutes the transcript's stdout tee while it draws them."""
+`reasoning_factory`, `exchange_factory`)."""
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import functools
 import sys
@@ -47,12 +44,11 @@ def _tool_settings(tool_context: ToolContext | None) -> Any:
 
 
 def _print_trace(telemetry: Any, text: str) -> None:
-    """Write `text` to stdout with the transcript tee muted. Caller holds its `output.lock_of`."""
+    """Write `text` to stdout. Caller holds its `output.lock_of`."""
     if not text:
         return
-    with _muted_tee(getattr(telemetry, "transcript_log", None)):
-        sys.stdout.write(msgs.for_stream(text))
-        sys.stdout.flush()
+    sys.stdout.write(msgs.for_stream(text))
+    sys.stdout.flush()
 
 
 # Seconds between redraws of a running command's output, and how long a
@@ -389,11 +385,8 @@ def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: 
 
 @dataclass
 class _Stream:
-    """The Displays one turn's streamed reply is drawn in, and the transcript
-    log whose tee is muted while they draw: the one the telemetry had when
-    the turn began."""
+    """The Displays one turn's streamed reply is drawn in."""
 
-    transcript: Any = None
     answer: display.Display | None = None
     thinking: ReasoningDisplay | None = None
 
@@ -446,9 +439,8 @@ class ConsoleSink:
         if fields == self._run_fields:
             return
         self._run_fields = list(fields)
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            for row in run_line_rows(fields):
-                print(msgs.for_stream(row), flush=True)
+        for row in run_line_rows(fields):
+            print(msgs.for_stream(row), flush=True)
 
     def _on_call_stats(self, **fields: Any) -> None:
         label = fields["label"]
@@ -457,21 +449,17 @@ class ConsoleSink:
             self._retry_repeat.set(None)
             if repeated[1] > 1:
                 line = msgs.NET_RETRY_RECOVERED.said(count=repeated[1])
-                with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-                    network_display.always(network_display.LabelledLine(label, line) if label else line)
+                network_display.always(network_display.LabelledLine(label, line) if label else line)
         said = call_stats_fields(**fields)
         if said is not None:
-            with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-                msgs.say(msgs.CALL_STATS, flush=True, **said)
+            msgs.say(msgs.CALL_STATS, flush=True, **said)
 
     def _on_notice(self, *, message: msgs.Message, fields: dict, stderr: bool, flush: bool) -> None:
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            msgs.say(message, file=sys.stderr if stderr else None, flush=flush, **fields)
+        msgs.say(message, file=sys.stderr if stderr else None, flush=flush, **fields)
 
     def _on_network(self, *, level: int, line: Any, fallback: bool) -> None:
         if fallback and network_display.installed_sink is None:
-            with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-                network_display.draw(level, line, fallback=fallback)
+            network_display.draw(level, line, fallback=fallback)
         else:
             network_display.draw(level, line, fallback=fallback)
 
@@ -491,8 +479,7 @@ class ConsoleSink:
         if label:
             line = network_display.LabelledLine(label, line)
         if not duplicate:
-            with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-                network_display.always(line)
+            network_display.always(line)
         if not label and delay >= 1:
             network_display.countdown_start(
                 lambda left: msgs.RETRY_COUNTDOWN.said(n=n, of=attempts, seconds=left), delay)
@@ -525,8 +512,7 @@ class ConsoleSink:
             failure = msgs.NET_FAILURE_REPEATED.said(failure=failure, count=repeated[1] + 1)
         template = msgs.NET_OUTAGE_STOP if outage else msgs.RETRY_GAVE_UP
         line = template.said(n=n, failure=failure)
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            network_display.always(network_display.LabelledLine(label, line) if label else line)
+        network_display.always(network_display.LabelledLine(label, line) if label else line)
 
     def _on_subagent_start(self, **fields: Any) -> None:
         self._agent_notice(msgs.SUBAGENT_STARTED, subagent_started_fields(fields))
@@ -537,12 +523,11 @@ class ConsoleSink:
     def _agent_notice(self, message: msgs.Message, fields: dict) -> None:
         """A subagent's line on stderr: on the screen a notice, which waits
         for a reply streaming in its window to end (`Scrollback.notice`)."""
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            notice = getattr(sys.stderr, "write_notice", None)
-            if callable(notice):
-                notice(msgs.line_for(message, file=sys.stderr, **fields) + "\n")
-            else:
-                msgs.say(message, file=sys.stderr, flush=True, **fields)
+        notice = getattr(sys.stderr, "write_notice", None)
+        if callable(notice):
+            notice(msgs.line_for(message, file=sys.stderr, **fields) + "\n")
+        else:
+            msgs.say(message, file=sys.stderr, flush=True, **fields)
 
     def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:
         kernel_display.render_execution(context, **fields)
@@ -559,7 +544,7 @@ class ConsoleSink:
     # The streamed reply
 
     def _on_stream_open(self, *, stream: output.Key) -> None:
-        self._streams[stream] = _Stream(getattr(self._telemetry, "transcript_log", None))
+        self._streams[stream] = _Stream()
 
     def _shown(self, stream: output.Key) -> _Stream:
         shown = self._streams.get(stream)
@@ -577,24 +562,22 @@ class ConsoleSink:
         if suppressed:
             return
         shown = self._shown(stream)
-        with _muted_tee(shown.transcript):
-            if shown.answer is None:
-                self._on_tools_settle()
-                factory = self._telemetry.display_factory
-                shown.answer = (
-                    factory(markdown) if factory is not None
-                    else display.Display.for_stream(sys.stdout, markdown=markdown)
-                )
-                shown.answer.speaker(*display.agent_speaker())
-            shown.answer.chunk("text", text)
+        if shown.answer is None:
+            self._on_tools_settle()
+            factory = self._telemetry.display_factory
+            shown.answer = (
+                factory(markdown) if factory is not None
+                else display.Display.for_stream(sys.stdout, markdown=markdown)
+            )
+            shown.answer.speaker(*display.agent_speaker())
+        shown.answer.chunk("text", text)
 
     def _on_answer_end(self, *, stream: output.Key, suppressed: bool) -> None:
         shown = self._streams.get(stream)
         if shown is None:
             return
         if not suppressed and shown.answer is not None:
-            with _muted_tee(shown.transcript):
-                getattr(shown.answer, "end", shown.answer.finish)()
+            getattr(shown.answer, "end", shown.answer.finish)()
         shown.answer = None
 
     def _on_reasoning(self, *, stream: output.Key, text: str, level: int, suppressed: bool) -> None:
@@ -617,13 +600,6 @@ class ConsoleSink:
             shown.thinking = None
 
 
-def _muted_tee(transcript: Any):
-    mute = getattr(transcript, "mute_tee", None)
-    if callable(mute):
-        return mute()
-    return contextlib.nullcontext()
-
-
 def compaction_events(emit: Callable[..., Any] | None = None, *,
                       warn: Callable[..., Any] | None = None) -> Callable[..., Any]:
     """The ``emit`` js's own callers hand compaction: a compaction notice
@@ -639,7 +615,7 @@ def compaction_events(emit: Callable[..., Any] | None = None, *,
                 output.emit(notice)
             return None
         if event == "compaction_notice":
-            (warn or output.notice)(msgs.FLIGHT_NOTICE, **payload)
+            (warn or output.notice)(msgs.COMPACTION_NOTICE, **payload)
             return None
         return None if emit is None else emit(event, **payload)
     return handler

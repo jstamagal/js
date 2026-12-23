@@ -60,13 +60,12 @@ Rows the loop itself reads:
 | `compaction_overflow_rounds_max` | `COMPACTION_OVERFLOW_ROUNDS_MAX` | 3 | `CallLimits` |
 | `max_output_tokens` | `OUTPUT_TOKENS_MAX` | unset | `ModelRequest.max_out` |
 | `trace` | `TRACE` | on | run line, exchanges |
-| `debug_autolog`, `debug_autolog_dir` | `REQUEST_LOG`, `REQUEST_LOG_DIR` | on, unset | debug.log |
 | `task_max_depth`, `subagent_max_workers` (ctx) | `SUBAGENT_DEPTH_MAX`, `SUBAGENT_WORKERS_MAX` | 2, 8 | subagents |
 
 Read as knobs without a row: `OUTPUT_RESUMES_MAX` 3, `OUTPUT_TOKENS_RETRY_MAX`
 64000, `RETRY_COUNT_MAX` 3, `RETRY_WAIT_MAX` 120, `CONNECT_TIMEOUT` 15,
 `FIRST_BYTE_TIMEOUT` 0, `STREAM_IDLE_TIMEOUT` 300, `STEER_MODE` now,
-`ACP_STEER_TIMEOUT` 2, `DEBUG_LOG` off, `COMPACTION_AUTO` on,
+`ACP_STEER_TIMEOUT` 2, `COMPACTION_AUTO` on,
 `REASONING_DISPLAY` 1, `LOOP_ATTEMPTS_MULTIPLIER` 3, `LOOP_FAILURES_MAX` 5,
 `LOOP_BACKOFF_MAX` 8.
 
@@ -221,7 +220,7 @@ ModelStreamResult`. `scripts/offline_turn.py` does this and has a `reply()`
 helper. In tests use `tests/turn_driver.py`: `run(tmp_path, monkeypatch,
 registry(tool), [[("c1", "tool", "{}")]])` returns a `Turn` with
 `messages`, `received` (what each model call got), `offered` (tool names),
-`calls()`, `results()`, `events(kind)` (flight records). `config(tmp_path,
+`calls()`, `results()`, `events(kind)` (telemetry records). `config(tmp_path,
 settings, **fields)` builds an offline Config, and `recording(name)` returns
 `(tool, received)`: a tool, and the list of kwargs each call got.
 

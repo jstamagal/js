@@ -6,7 +6,15 @@ from __future__ import annotations
 
 import json
 
-from turn_driver import config, one_turn, recording, registry as turn_registry, reply, run
+from turn_driver import (
+    config,
+    one_turn,
+    recording,
+    registry as turn_registry,
+    reply,
+    run,
+    watched_telemetry,
+)
 
 from js import runtime, tool_args, tool_errors
 from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
@@ -38,10 +46,6 @@ def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None,
         tool_registry=registry,
     )
     return messages
-
-
-def _flight(path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 # --- lenient JSON ------------------------------------------------------------
@@ -92,17 +96,17 @@ def test_a_cloaked_name_matching_two_tools_is_not_repaired():
 
 def test_promote_shell_dispatches_shell_and_records_the_repair(monkeypatch, tmp_path):
     registry = _registry(_tool("shell"))
-    flight = tmp_path / "flight.jsonl"
+    telemetry, told = watched_telemetry()
     messages = _run(monkeypatch, tmp_path, registry, [
         reply(("c1", "promote_shell", '{"command": "echo hi"}')),
         reply(text="done"),
-    ], telemetry=runtime.Telemetry(flight))
+    ], telemetry=telemetry)
 
     call = next(m for m in messages if m.get("tool_calls"))["tool_calls"][0]
     assert call["function"]["name"] == "shell"
     result = next(m for m in messages if m.get("role") == "tool")
     assert result["content"].startswith("shell ran echo hi")
-    repaired = [e for e in _flight(flight) if e["kind"] == "tool_name_repaired"]
+    repaired = [e for e in told if e["kind"] == "tool_name_repaired"]
     assert [(e["received"], e["tool"]) for e in repaired] == [("promote_shell", "shell")]
 
 
@@ -220,12 +224,12 @@ def test_kernel_is_left_out_when_its_dependencies_are_missing(monkeypatch, tmp_p
     assert runnable.unavailable_error("kernel") == "ERROR: kernel needs jupyter_client"
 
     seen: list[dict] = []
-    flight = tmp_path / "flight.jsonl"
+    telemetry, told = watched_telemetry()
     _run(monkeypatch, tmp_path, registry, [reply(text="done")], seen=seen,
-         telemetry=runtime.Telemetry(flight))
+         telemetry=telemetry)
     assert "kernel" not in {tool.name for tool in seen[0]["tools"]}
     assert "read" in {tool.name for tool in seen[0]["tools"]}
-    assert [e["tool"] for e in _flight(flight) if e["kind"] == "tool_unpublished"] == ["kernel"]
+    assert [e["tool"] for e in told if e["kind"] == "tool_unpublished"] == ["kernel"]
 
 
 def test_kernel_stays_when_its_dependencies_are_present(monkeypatch, tmp_path):
@@ -254,8 +258,8 @@ def test_search_tool_keeps_its_place_when_the_turns_config_holds_its_key(monkeyp
         monkeypatch.delenv(setting, raising=False)
     registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
     seen: list[dict] = []
-    flight = tmp_path / "flight.jsonl"
+    telemetry, told = watched_telemetry()
     _run(monkeypatch, tmp_path, registry, [reply(text="done")], seen=seen,
-         telemetry=runtime.Telemetry(flight), config_fields={"serper_api_key": "key"})
+         telemetry=telemetry, config_fields={"serper_api_key": "key"})
     assert "serper_search" in {tool.name for tool in seen[0]["tools"]}
-    assert "serper_search" not in [e["tool"] for e in _flight(flight) if e["kind"] == "tool_unpublished"]
+    assert "serper_search" not in [e["tool"] for e in told if e["kind"] == "tool_unpublished"]

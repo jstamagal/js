@@ -8,7 +8,7 @@ import pytest
 from test_turn_budget import _overflow, _Setup, _tool_history
 from turn_driver import config
 
-from js import compaction_summary, microcompact, model_client, runtime
+from js import compaction_summary, memory, microcompact, model_client, runtime
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
@@ -26,7 +26,7 @@ def test_direct_recovery_restores_original_objects_when_required_persist_fails(t
     expected = deepcopy(before)
     real_persist = microcompact.M.persist_messages
     real_persist(setup.cfg.session_file, setup.messages)
-    disk_before = setup.cfg.session_file.read_bytes()
+    saved_before = memory.load_replay_messages(setup.cfg.session_file)
     calls = []
 
     def persist(path, messages, **kwargs):
@@ -38,10 +38,10 @@ def test_direct_recovery_restores_original_objects_when_required_persist_fails(t
     monkeypatch.setattr(microcompact.M, "persist_messages", persist)
     with pytest.raises(OSError, match="full session disk"):
         microcompact.recover_overflow(setup.messages, 1, cfg=setup.cfg, system="SYSTEM",
-                                   error=_overflow(), flight_data={}, log_dir=tmp_path / "flights")
+                                   error=_overflow())
     assert setup.messages == expected
     assert all(actual is original for actual, original in zip(setup.messages, before, strict=True))
-    assert setup.cfg.session_file.read_bytes() == disk_before
+    assert memory.load_replay_messages(setup.cfg.session_file) == saved_before
 
 
 @pytest.mark.parametrize("fail_at", [1, 2])
@@ -63,7 +63,7 @@ def test_turn_recovery_does_not_rebuild_or_summarize_after_required_persist_fail
 
     monkeypatch.setattr(microcompact.M, "persist_messages", persist)
     monkeypatch.setattr(compaction_summary, "summarize", unexpected_summary)
-    changed = asyncio.run(setup.budget.recover_overflow(_overflow(), overflow_round=1, tools=[], specs=[]))
+    changed = asyncio.run(setup.budget.recover_overflow(_overflow(), overflow_round=1, specs=[]))
     assert changed is False
     assert setup.messages == before
     assert setup.convo.ai is ai_before
