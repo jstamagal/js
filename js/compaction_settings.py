@@ -8,14 +8,6 @@ from . import settings as _settings
 from .config import Config
 from .setting_values import parse_bool
 
-# --------------------------------------------------------------------------
-# compact.* settings readers — the one family
-# --------------------------------------------------------------------------
-
-
-# A reader called without a default falls back to the knob's stock value.
-
-
 # A reader called without a default falls back to the knob's stock value.
 _JSRC = object()
 
