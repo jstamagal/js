@@ -1208,3 +1208,17 @@ def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_st
     [turn] = turns
     assert "result of alpha" in turn.messages[-1]["content"]
 
+
+def test_cancel_takes_a_tasks_handle(workers, ctx, monkeypatch, tmp_path, capsys):
+    cfg = offline_config(tmp_path)
+    cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.prompts_dir / "01-prompt.md").write_text("sys\n", encoding="utf-8")
+    record_turns(monkeypatch)
+
+    async def lines(enter) -> None:
+        started = await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
+        assert await asyncio.to_thread(workers.started.wait, 5)
+        await enter(f"/cancel {_handle(started)}")
+        assert await asyncio.to_thread(workers.cancelled.wait, 5)
+
+    run_repl(monkeypatch, cfg, lines)

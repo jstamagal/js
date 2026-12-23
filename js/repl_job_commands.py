@@ -27,7 +27,7 @@ def _cmd_jobs(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
     sup = supervisor.get_current()
     if sup is None:
         msgs.say(msgs.REPL_ONLY, command="/cancel")
@@ -41,6 +41,8 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> str | None:
             msgs.say(msgs.NO_QUEUED_PROMPTS)
         return None
     if arg:
+        if agents_view.find(arg, task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)) is not None:
+            return _cmd_agents(f"stop {arg}", state, cfg)
         if not arg.isdigit():
             return msgs.USAGE.said(usage="/cancel [id | queued]. Bare cancels the active turn.")
         targets = [j for j in sup.jobs() if j.id == int(arg)]
