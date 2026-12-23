@@ -64,14 +64,6 @@ def test_sync_lock_times_out_instead_of_blocking_forever(store):
         proc.wait()
 
 
-def test_lock_is_reentrant_so_save_login_works_under_a_held_lock(store):
-    with logins.hold_login_lock():
-        logins.save_login(logins.Login(provider_id="a", provider_api_key="k"))
-        with logins.hold_login_lock():
-            logins.save_login(logins.Login(provider_id="b", provider_api_key="k"))
-    assert set(logins.load_logins()) == {"a", "b"}
-
-
 def test_lock_held_on_store_a_is_not_a_lock_on_store_b(tmp_path: Path):
     store_a, store_b = tmp_path / "a", tmp_path / "b"
     store_b.mkdir()
@@ -88,30 +80,6 @@ def test_lock_held_on_store_a_is_not_a_lock_on_store_b(tmp_path: Path):
                 proc.kill()
                 proc.wait()
             logins.set_config_dir(store_a)
-    finally:
-        logins.set_config_dir(paths.login_store_dir())
-
-
-def test_nested_hold_survives_a_store_switch_inside(tmp_path: Path):
-    # The inner level must release the store it entered, not whatever the
-    # config dir says at exit time.
-    store_a, store_b = tmp_path / "a", tmp_path / "b"
-    try:
-        logins.set_config_dir(store_a)
-        with logins.hold_login_lock():
-            with logins.hold_login_lock():
-                logins.set_config_dir(store_b)
-            logins.set_config_dir(store_a)
-        assert logins._owner.holders == {}
-        # And a foreign holder of A's sidecar is honoured afterwards (no stale ownership).
-        proc = _hold_in_subprocess(logins.lock_path(), 2.0)
-        try:
-            with pytest.raises(logins.LoginStoreBusyError):
-                with logins.hold_login_lock(timeout_s=0.3):
-                    pass
-        finally:
-            proc.kill()
-            proc.wait()
     finally:
         logins.set_config_dir(paths.login_store_dir())
 

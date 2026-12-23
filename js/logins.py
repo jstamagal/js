@@ -8,11 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import os
 import re
-import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
@@ -25,7 +23,16 @@ import tomli_w
 from ai.providers.openai import errors as openai_errors
 from ai.providers.openai.provider import OpenAICompatibleProvider
 
-from . import atomic, login_defaults, messages as msgs, output, paths, providers, served_limits
+from . import (
+    atomic,
+    login_defaults,
+    messages as msgs,
+    oslock,
+    output,
+    paths,
+    providers,
+    served_limits,
+)
 
 _CONFIG_DIR_OVERRIDE: Path | None = None
 _LOGINS_FILE = "logins.toml"
@@ -120,105 +127,28 @@ def lock_path() -> Path:
     return _config_dir()
 
 
-def _open_lock_fd() -> int:
-    _ensure_config_dir()
-    return os.open(lock_path(), os.O_RDONLY | os.O_DIRECTORY)
-
-
-def _try_flock(fd: int) -> bool:
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
-
-
-class _Owner:
-    """Who holds a store's lock in this process, for re-entrancy.
-
-    Identity is the running asyncio task when there is one, else the
-    thread: every task shares the loop's thread, so a per-thread depth
-    would let task B walk in under task A's flock. One record per store
-    path: a lock held on store A is not a lock on store B after a
-    config-dir switch.
-    """
-
-    def __init__(self) -> None:
-        self.guard = threading.Lock()
-        self.holders: dict[Path, tuple[tuple[str, int], int]] = {}
-
-
-_owner = _Owner()
-
-
-def _identity() -> tuple[str, int]:
-    try:
-        task = asyncio.current_task()
-    except RuntimeError:
-        task = None
-    if task is not None:
-        return ("task", id(task))
-    return ("thread", threading.get_ident())
-
-
-def _reenter(store: Path) -> bool:
-    """Bump the depth if the caller already holds this store's lock."""
-    with _owner.guard:
-        held = _owner.holders.get(store)
-        if held is not None and held[0] == _identity():
-            _owner.holders[store] = (held[0], held[1] + 1)
-            return True
-    return False
-
-
-def _become_owner(store: Path) -> None:
-    with _owner.guard:
-        _owner.holders[store] = (_identity(), 1)
-
-
-def _leave(store: Path) -> None:
-    with _owner.guard:
-        held = _owner.holders.get(store)
-        if held is None:
-            return
-        if held[1] > 1:
-            _owner.holders[store] = (held[0], held[1] - 1)
-        else:
-            del _owner.holders[store]
-
-
 @contextlib.contextmanager
-def hold_login_lock(timeout_s: float | None = None) -> Iterator[None]:
-    """Hold the cross-process store lock for the block.
+def hold_login_lock(timeout_s: float = _LOCK_TIMEOUT_S) -> Iterator[None]:
+    """Hold the cross-process store lock for the block. It does not nest.
 
     Non-blocking flock in a sleep loop, never a blocking flock: a blocking
     flock has no timeout, and a caller must not hang forever behind a
-    stuck holder. Raises LoginStoreBusyError on
-    timeout. Re-entrant for the same task/thread, so save_login inside a
-    held lock works; a different task or thread waits for the flock, which
-    excludes separate open-file-descriptions within one process too.
+    stuck holder. Raises LoginStoreBusyError on timeout.
     """
+    _ensure_config_dir()
     store = lock_path()
-    if _reenter(store):
+    deadline = time.monotonic() + timeout_s
+    while True:
         try:
-            yield
-        finally:
-            _leave(store)
-        return
-    fd = _open_lock_fd()
-    try:
-        timeout_s = _LOCK_TIMEOUT_S if timeout_s is None else timeout_s
-        deadline = time.monotonic() + timeout_s
-        while not _try_flock(fd):
+            fd = oslock.take(store, oslock.EXCLUSIVE, wait=False)
+            break
+        except oslock.Busy:
             if time.monotonic() >= deadline:
-                raise LoginStoreBusyError(msgs.LOGIN_STORE_HELD_BY_ANOTHER_PROCESS_FOR_S.format(store=store, timeout_s=timeout_s))
-            time.sleep(_LOCK_POLL_S)
-        _become_owner(store)
-        try:
-            yield
-        finally:
-            _leave(store)
-            fcntl.flock(fd, fcntl.LOCK_UN)
+                raise LoginStoreBusyError(msgs.LOGIN_STORE_HELD_BY_ANOTHER_PROCESS_FOR_S.format(
+                    store=store, timeout_s=timeout_s)) from None
+        time.sleep(_LOCK_POLL_S)
+    try:
+        yield
     finally:
         os.close(fd)
 
@@ -350,49 +280,36 @@ def _login_from_section(provider_id: str, raw: dict[str, Any]) -> Login:
 
 @dataclass(frozen=True)
 class _Store:
-    """One parse of logins.toml: the usable logins plus everything a rewrite
-    must carry through verbatim. Travels as one value so a quarantined table
-    can never outlive the file it came from (a config-dir switch, a deleted
-    file, a fresh store)."""
+    """One parse of logins.toml: the usable logins, and the file's tables, a
+    usable login's under its id. A write changes one of those tables and
+    writes them all back, so what js cannot read there survives it."""
 
     ident: tuple | None
     logins: dict[str, Login]
-    quarantined: dict[str, Any]
-    extra_fields: dict[str, dict[str, Any]]
+    tables: dict[str, Any]
 
 
-_EMPTY_STORE = _Store(None, {}, {}, {})
+_EMPTY_STORE = _Store(None, {}, {})
 
 
-def _parse_store(ident: tuple | None, data: dict[str, Any]) -> _Store:
-    """Split a parsed logins.toml into usable logins and quarantined tables.
-
-    A section whose values have the wrong shape (a hand edit, ``provider_id
-    = 5``) is kept verbatim in ``quarantined``, so a later save writes it
-    back unchanged instead of deleting it. Unknown keys inside a good
-    section are kept the same way (``extra_fields``), so a newer js writing
-    a field this checkout does not know survives a save from here.
-    """
+def _parse_store(ident: tuple, data: dict[str, Any]) -> _Store:
+    """The usable logins of a parsed logins.toml. A section whose values have
+    the wrong shape (a hand edit, ``provider_id = 5``) is named and left out."""
     logins: dict[str, Login] = {}
-    quarantined: dict[str, Any] = {}
-    extra_fields: dict[str, dict[str, Any]] = {}
+    tables: dict[str, Any] = {}
+    unusable: dict[str, Any] = {}
     for provider_id, raw in data.items():
-        if not isinstance(raw, dict):
-            quarantined[provider_id] = raw
-            output.notice(msgs.ENV_SETTING_IGNORED, name=f"logins.toml [{provider_id}]", error="not a table")
-            continue
         try:
+            if not isinstance(raw, dict):
+                raise _BadSection("not a table")
             login = _login_from_section(provider_id, raw)
         except _BadSection as exc:
-            quarantined[provider_id] = raw
+            unusable[provider_id] = raw
             output.notice(msgs.ENV_SETTING_IGNORED, name=f"logins.toml [{provider_id}]", error=exc)
             continue
-        key = providers.normalize_provider_id(provider_id) or provider_id
-        logins[key] = login
-        extra = {k: v for k, v in raw.items() if k not in _KNOWN_FIELDS}
-        if extra:
-            extra_fields[key] = extra
-    return _Store(ident, logins, quarantined, extra_fields)
+        key = _normalize_provider_id(provider_id)
+        logins[key], tables[key] = login, raw
+    return _Store(ident, logins, unusable | tables)
 
 
 def _file_ident(path: Path) -> tuple | None:
@@ -407,46 +324,37 @@ def _file_ident(path: Path) -> tuple | None:
 
 
 def _read_store(*, strict: bool = False) -> _Store:
-    """Parse logins.toml now, bypassing the identity cache, and cache the
-    result. An empty store when the file is missing, unreadable or not
-    TOML. Writers use ``strict``, which raises instead: rewriting a file
-    that could not be read would drop every login in it."""
+    """Parse logins.toml now and keep the result. An empty store when the
+    file is missing, unreadable or not TOML. Writers use ``strict``, which
+    raises for the last two instead: rewriting a file that could not be read
+    would drop every login in it."""
     global _loaded
+    _loaded = _EMPTY_STORE
     path = _logins_path()
     try:
         ident = _file_ident(path)
-    except OSError:
-        _loaded = _EMPTY_STORE
-        if strict:
-            raise
-        return _loaded
-    if ident is None:
-        _loaded = _EMPTY_STORE
-        return _loaded
-    try:
+        if ident is None:
+            return _loaded
         with path.open("rb") as f:
-            data = tomllib.load(f)
-    except Exception as exc:  # noqa: BLE001
-        _loaded = _EMPTY_STORE
+            tables = tomllib.load(f)
+    except (OSError, ValueError) as exc:
         if strict:
             raise LoginsCorruptError(
                 msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)) from exc
         return _loaded
-    _loaded = _parse_store(ident, data)
+    _loaded = _parse_store(ident, tables)
     return _loaded
 
 
 def _current_store() -> _Store:
-    """The cached parse while the file is unchanged, else a fresh one."""
+    """The kept parse while the file is unchanged, else a fresh one."""
     try:
         ident = _file_ident(_logins_path())
     except OSError:
-        return _read_store()
+        ident = None
     if ident is None:
-        return _read_store()
-    if _loaded.ident == ident:
-        return _loaded
-    return _read_store()
+        return _EMPTY_STORE
+    return _loaded if _loaded.ident == ident else _read_store()
 
 
 def _resolved_logins(store: _Store) -> dict[str, Login]:
@@ -496,19 +404,13 @@ def _login_row(login: Login) -> dict[str, Any]:
     return row
 
 
-def _serialize(store: _Store, loaded: dict[str, Login]) -> dict[str, dict[str, Any]]:
-    """The TOML tables for ``loaded``, plus what ``store`` says must be
-    carried through unchanged: unknown keys of good sections and whole
-    quarantined sections."""
-    data: dict[str, dict[str, Any]] = {}
-    for lid, item in loaded.items():
-        row = _login_row(item)
-        for k, v in store.extra_fields.get(lid, {}).items():
-            row.setdefault(k, v)
-        data[lid] = row
-    for lid, raw in store.quarantined.items():
-        data.setdefault(lid, raw)
-    return data
+def _with_login(store: _Store, login: Login) -> dict[str, Any]:
+    """``store``'s tables with ``login``'s in it; the keys the login's table
+    had that this js does not know are kept."""
+    pid = login.provider_id
+    had = store.tables[pid] if pid in store.logins else {}
+    unknown = {key: value for key, value in had.items() if key not in _KNOWN_FIELDS}
+    return store.tables | {pid: _login_row(login) | unknown}
 
 
 def save_login(login: Login) -> None:
@@ -532,7 +434,7 @@ def _save_into(store: _Store, login: Login) -> None:
             defaults=previous.defaults if login.defaults is None else login.defaults,
             model_defaults=previous.model_defaults if login.model_defaults is None else login.model_defaults,
         )
-    _write_logins_toml(_serialize(store, {**store.logins, login.provider_id: login}))
+    _write_logins_toml(_with_login(store, login))
 
 
 # What CLIProxyAPI's root route answers (its internal/api/server_routes.go).
@@ -587,12 +489,10 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
             return False
         if provider_id == new_provider_id:
             return True
-        with _cache_path().open("r", encoding="utf-8") if _cache_path().exists() else contextlib.nullcontext() as f:
-            cache = json.load(f) if f is not None else {}
+        cache = _read_raw_model_cache()
         if not isinstance(cache, dict):
             raise ValueError("Model cache must be an object; provider unchanged.")
-        data = _serialize(store, store.logins)
-        occupied = {*data, *cache, *(p.id for p in providers.login_providers())}
+        occupied = {*store.tables, *cache, *(p.id for p in providers.login_providers())}
         if any(name.casefold() == new_provider_id.casefold() for name in occupied):
             raise ValueError(f"Provider name {new_provider_id!r} is already in use.")
         provider = next((p for p in providers.login_providers() if p.id == provider_id), None)
@@ -600,18 +500,17 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
                           sdk_provider_id=login.sdk_provider_id or (provider.effective_sdk_provider_id if provider else None),
                           shape_provider_id=login.shape_provider_id or (provider.id if provider else None),
                           provider_base_url=login.provider_base_url or (provider.default_base_url if provider else None))
-        row = data.pop(provider_id)
-        row.update(_login_row(renamed))
-        data[new_provider_id] = row
+        tables = _with_login(store, login)
+        tables[new_provider_id] = tables.pop(provider_id) | _login_row(renamed)
         # Publish credentials before moving cache: a failed cache write can roll
         # back the login file without removing the source cache.
-        _write_logins_toml(data)
+        _write_logins_toml(tables)
         try:
             if provider_id in cache:
                 cache[new_provider_id] = cache.pop(provider_id)
                 _write_raw_model_cache(cache)
         except BaseException:
-            _write_logins_toml(_serialize(store, store.logins))
+            _write_logins_toml(store.tables)
             raise
     return True
 
@@ -625,16 +524,13 @@ def remove_login(provider_id: str) -> bool:
     provider_id = _normalize_provider_id(provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
-        loaded = dict(store.logins)
-        existed = provider_id in loaded
+        existed = provider_id in store.logins
         if existed:
-            del loaded[provider_id]
-            _write_logins_toml(_serialize(store, loaded))
+            _write_logins_toml({name: raw for name, raw in store.tables.items() if name != provider_id})
         # Also drop its cached models.
-        cache = load_model_cache()
-        if provider_id in cache:
-            del cache[provider_id]
-            save_model_cache(cache)
+        records = _load_model_cache_records()
+        if records.pop(provider_id, None) is not None:
+            _write_model_cache_records(records)
     return existed
 
 
@@ -709,17 +605,22 @@ class _CacheUnreadable(RuntimeError):
     """models-cache.json exists but could not be parsed."""
 
 
+def _read_raw_model_cache() -> Any:
+    """What the cache file holds; {} when there is none."""
+    try:
+        with _cache_path().open("r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
 def _read_model_cache_records() -> dict[str, dict[str, Any]]:
     """Parse the cache; raises _CacheUnreadable instead of pretending it is
     empty, so a writer never replaces a file it could not read."""
-    if not _cache_path().exists():
-        return {}
     try:
-        with _cache_path().open("r", encoding="utf-8") as f:
-            data = json.load(f)
+        return _coerce_model_cache_records(_read_raw_model_cache())
     except (OSError, ValueError) as exc:
         raise _CacheUnreadable(msgs.LOGIN_STORE__911.format(value=_cache_path(), exc=exc)) from exc
-    return _coerce_model_cache_records(data)
 
 
 def _load_model_cache_records() -> dict[str, dict[str, Any]]:
