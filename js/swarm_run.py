@@ -810,7 +810,7 @@ class _Launcher:
         elif kind == "runner_idle":
             share.state = "idle"
             self.settle()
-        elif kind == "runner_ready" and str(event.get("round")) == str(self.round):
+        elif kind == "runner_ready" and share.state == "asked" and str(event.get("round")) == str(self.round):
             share.state = "ready"
             self.settle()
         return kind == "run_end" or str(kind).startswith("runner_")

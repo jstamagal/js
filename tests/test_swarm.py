@@ -1450,6 +1450,60 @@ def test_a_sharded_run_ends_its_runners_once_every_one_has_no_agents_left(tmp_pa
     assert events[-1]["type"] == "run_end"
 
 
+# Two runners in one round: a1 has an agent again when it is asked, and a0
+# answers the round only after that.
+_LATE_RUNNER = r"""
+import json, os, sys, time
+spec = json.load(open(sys.argv[1]))
+me, bus, control = spec["agents"][0]["name"], spec["root"], spec["control"]
+def say(**event):
+    sys.stdout.write(json.dumps({"agent": "", **event}) + "\n")
+    sys.stdout.flush()
+def done(name):
+    open(os.path.join(bus, name), "w").close()
+def wait_for(name):
+    while not os.path.exists(os.path.join(bus, name)):
+        time.sleep(0.01)
+    time.sleep(0.2)
+say(type="runner_idle")
+for line in os.fdopen(control):
+    word, _, arg = line.strip().partition(" ")
+    if word == "finish":
+        sys.exit(0)
+    if arg == "1" and me == "a1":
+        say(type="runner_busy")
+        done("busy")
+        wait_for("answered")
+        say(type="runner_idle")
+        continue
+    if arg == "1":
+        wait_for("busy")
+    say(type="runner_ready", round=int(arg))
+    if arg == "1":
+        done("answered")
+"""
+
+
+def test_an_answer_to_a_round_that_was_called_off_does_not_stop_the_next(tmp_path, monkeypatch):
+    import subprocess
+
+    real = subprocess.Popen
+    children = []
+
+    def spawn(args, **kwargs):
+        children.append(real([sys.executable, "-c", _LATE_RUNNER, args[-1]], **kwargs))
+        return children[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    watchdog = threading.Timer(20, lambda: [child.kill() for child in children])
+    watchdog.start()
+    agents = [{"name": f"a{i}", "agent": "voice", "opener": "go"} for i in range(2)]
+    try:
+        assert swarm_run.run_sharded(_spec(tmp_path, agents), 2, out=io.StringIO()) == 0
+    finally:
+        watchdog.cancel()
+
+
 class _ClosedOut(io.StringIO):
     """A stdout whose reader has gone, as ``| head`` leaves it."""
 
