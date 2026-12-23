@@ -25,6 +25,7 @@ import re
 import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
+from operator import itemgetter
 
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples, to_formatted_text
@@ -80,7 +81,6 @@ class ScrollbackControl(UIControl):
     def __init__(self, scrollback: Scrollback) -> None:
         self.scrollback = scrollback
         self._lexed: dict[str, StyleAndTextTuples] = {}
-        self._content: tuple[tuple, UIContent] | None = None
 
     def is_focusable(self) -> bool:
         return False
@@ -90,22 +90,17 @@ class ScrollbackControl(UIControl):
         if fragments is None:
             if len(self._lexed) >= _LEXED_ROWS_MAX:
                 self._lexed.clear()
-            fragments = self._lexed[line] = to_formatted_text(ANSI(line))
+            # `ANSI` gives a tuple for every character; a run of one style is one here.
+            fragments = self._lexed[line] = [(style, "".join(text for _, text in run)) for style, run
+                                             in itertools.groupby(to_formatted_text(ANSI(line)), itemgetter(0))]
         return fragments
 
     def create_content(self, width: int, height: int) -> UIContent:
-        scrollback = self.scrollback
-        row = scrollback.cursor_row()
-        key = (scrollback.generation, row)
-        if self._content is not None and self._content[0] == key:
-            # Unchanged since the last frame: the same content, whose row
-            # heights prompt_toolkit has measured already.
-            return self._content[1]
-        line = scrollback.line
-        content = UIContent(get_line=lambda n: self._fragments(line(n)), line_count=scrollback.line_count,
-                            cursor_position=Point(x=0, y=row), show_cursor=False)
-        self._content = (key, content)
-        return content
+        # New for each frame: a UIContent keeps the height of every row every
+        # frame measured, by the frame's number, so one kept only grows.
+        line = self.scrollback.line
+        return UIContent(get_line=lambda n: self._fragments(line(n)), line_count=self.scrollback.line_count,
+                         cursor_position=Point(x=0, y=self.scrollback.cursor_row()), show_cursor=False)
 
     def get_invalidate_events(self):
         return iter(())
@@ -213,8 +208,6 @@ class Scrollback:
         self.unasked: Callable[[], bool] = lambda: False
         # Whether output has landed under the view since it last followed the tail.
         self.below = False
-        # Counts every change to what it shows; the control's frame key.
-        self.generation = 0
         # The fold_toggle key the marked block names, and the keys that move
         # the mark, which every other block that folds names; "" names none,
         # and a toggle_key of "" shows no hint at all.
@@ -562,7 +555,6 @@ class Scrollback:
     def _done(self) -> None:
         """After a change: trim, and tell the window."""
         self._trim()
-        self.generation += 1
         if self.changed is not None:
             self.changed()
 
