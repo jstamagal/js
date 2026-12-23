@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import sys
 import threading
 import weakref
@@ -23,6 +24,7 @@ from . import (
     messages as msgs,
     network_display,
     output,
+    screen_scrollback,
     text_layout,
     tool_display,
     toolkit as T,
@@ -45,7 +47,7 @@ def _tool_settings(tool_context: ToolContext | None) -> Any:
 
 
 def _print_trace(telemetry: Any, text: str) -> None:
-    """Write `text` to stdout with the transcript tee muted. Caller holds `output.LOCK`."""
+    """Write `text` to stdout with the transcript tee muted. Caller holds its `output.lock_of`."""
     if not text:
         return
     with _muted_tee(getattr(telemetry, "transcript_log", None)):
@@ -57,6 +59,9 @@ def _print_trace(telemetry: Any, text: str) -> None:
 # command runs before its output is shown at all.
 _LIVE_TICK_S = 0.5
 _LIVE_AFTER_S = 1.0
+# A call with more lines than this in its program and result is long: its
+# whole form is drawn when it is unfolded, not when the call returns.
+_LONG_ROWS = 40
 
 
 def _elapsed_text(seconds: float) -> str:
@@ -72,8 +77,8 @@ class _Fold:
     # Each call as (key, args); the key is the call's own object, so two calls
     # with equal arguments stay apart.
     calls: list[tuple[object, dict | None]] = field(default_factory=list)
-    # id(key) -> the whole form of a call that returned, rendered once when it returned.
-    wholes: dict[int, str] = field(default_factory=dict)
+    # id(key) -> the whole form of a call that returned.
+    wholes: dict[int, str | screen_scrollback.Whole] = field(default_factory=dict)
     # id(key) of each call that worked and answered no.
     answered: set[int] = field(default_factory=set)
     running: int = 0
@@ -136,15 +141,18 @@ class ToolTrace:
             # The calls that have returned unfold at once, before the run ends.
             fold.exchange.update(text, self._fold_whole(fold))
 
-    def _fold_whole(self, fold: _Fold) -> str | None:
+    def _fold_whole(self, fold: _Fold) -> str | screen_scrollback.Whole | None:
         """Every call of a fold row whole, as TOOLS_DISPLAY 3 draws it; None
         for a row left with no call that returned."""
         if not any(id(key) in fold.wholes for key, _args in fold.calls):
             return None
-        return "".join(fold.wholes[id(key)] for key, _args in fold.calls if id(key) in fold.wholes)
+        wholes = [fold.wholes[id(key)] for key, _args in fold.calls if id(key) in fold.wholes]
+        if all(isinstance(whole, str) for whole in wholes):
+            return "".join(wholes)
+        return screen_scrollback.Whole(lambda: "".join(map(str, wholes)))
 
     def settle(self) -> None:
-        """End the run: the next quiet call starts a new row. Caller holds `output.LOCK`."""
+        """End the run: the next quiet call starts a new row. Caller holds its `output.lock_of`."""
         folds, held = self._folds, self._held
         self._folds, self._held = {}, []
         if self._factory() is not None:
@@ -162,7 +170,7 @@ class ToolTrace:
         if level <= 0:
             return None
         opened = _OpenCall(name, args, malformed)
-        with output.LOCK:
+        with output.lock_of(self._telemetry):
             # Quiet calls fold only on the screen, where the fold keys unfold them.
             if (level == 1 and not malformed and self._factory() is not None
                     and call_kind(name, args, settings) == "quiet"):
@@ -207,7 +215,7 @@ class ToolTrace:
             if tail is None:
                 continue
             lines, seconds = tail
-            with output.LOCK:
+            with output.lock_of(self._telemetry):
                 if opened.done.is_set():
                     return
                 opened.exchange.update(tool_display.render_exchange(
@@ -236,13 +244,17 @@ class ToolTrace:
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings, can_unfold=can_unfold, pictures=can_unfold)
         # A folded row's or a preview's whole form, for the fold keys to unfold.
-        # Plain stdout has no such key, so it is rendered only for a screen.
-        whole = (tool_display.render_exchange(name, args, result, level=3, malformed=malformed, settings=settings,
-                                              pictures=True)
-                 if level < 3 and can_unfold else None)
-        if whole == finished:
-            whole = None  # shown whole already: nothing to unfold
-        with output.LOCK:
+        # Plain stdout has no such key, so it is drawn only for a screen; a
+        # long one only once it is unfolded.
+        whole = None
+        if level < 3 and can_unfold:
+            draw = functools.partial(tool_display.render_exchange, name, args, result, level=3, malformed=malformed,
+                                     settings=settings, pictures=True)
+            if tool_display.whole_rows(name, args, result) > max(_LONG_ROWS, 2 * finished.count("\n")):
+                whole = screen_scrollback.Whole(draw)
+            elif (drawn_whole := draw()) != finished:
+                whole = drawn_whole
+        with output.lock_of(self._telemetry):
             if opened is not None:
                 opened.done.set()
             fold = opened.fold if opened is not None else None
@@ -418,7 +430,7 @@ class ConsoleSink:
         self._trace.result(context, name, result if screen is None else screen, args=args, malformed=malformed, opened=opened)
 
     def _on_tools_settle(self) -> None:
-        with output.LOCK:
+        with output.lock_of(self._telemetry):
             self._trace.settle()
 
     # Lines
@@ -636,7 +648,7 @@ def emit_event(telemetry: Telemetry, name: str, /, **fields: Any) -> None:
 def settle_tool_trace(telemetry: Telemetry) -> None:
     """End the run of quiet tool calls: called before anything else is shown
     and when the turn ends."""
-    with output.LOCK:
+    with output.lock_of(telemetry):
         emit_event(telemetry, "tools_settle")
 
 
@@ -645,7 +657,7 @@ def trace_call(telemetry: Telemetry, tool_context: ToolContext | None, name: str
                 deferred: bool = False) -> output.Key:
     """Show a call that is starting; returns what `trace_result` finishes."""
     call = output.Key()
-    with output.LOCK:
+    with output.lock_of(telemetry):
         emit_event(telemetry, "tool_call", call=call, name=name, args=args, malformed=malformed,
                 context=tool_context, traced=traced, deferred=deferred)
     return call
@@ -659,7 +671,7 @@ def trace_result(telemetry: Telemetry, tool_context: ToolContext | None, name: s
     without one the call is shown whole now. `view` is what the tool handed
     the screen beside its result (`toolkit.core.view`)."""
     screen = tool_output(name, result, args) if traced else None
-    with output.LOCK:
+    with output.lock_of(telemetry):
         if exchange is None:
             exchange = trace_call(telemetry, tool_context, name, args, malformed=malformed,
                                    traced=traced, deferred=True)

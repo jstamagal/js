@@ -11,6 +11,7 @@ import contextlib
 import functools
 import subprocess
 import sys
+import threading
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -748,24 +749,24 @@ class ScreenExchange:
     def _open(self, rendered: str) -> None:
         self._span = self._scrollback.exchange_open(rendered)
 
-    def _close(self, rendered: str, expanded: str | None) -> None:
+    def _close(self, rendered: str, expanded: str | screen_scrollback.Whole | None) -> None:
         if self._span is None:
             self._span = self._scrollback.exchange_open(rendered)
         self._scrollback.exchange_close(self._span, rendered, expanded)
 
-    def _update(self, rendered: str, expanded: str | None) -> None:
+    def _update(self, rendered: str, expanded: str | screen_scrollback.Whole | None) -> None:
         if self._span is not None:
             self._scrollback.exchange_update(self._span, rendered, expanded)
 
     def open(self, rendered: str) -> None:
         self._loop.call_soon_threadsafe(self._open, rendered)
 
-    def update(self, rendered: str, expanded: str | None = None) -> None:
+    def update(self, rendered: str, expanded: str | screen_scrollback.Whole | None = None) -> None:
         """Redraw the running exchange; ``expanded`` is the whole form of the
         calls in it that have returned."""
         self._loop.call_soon_threadsafe(self._update, rendered, expanded)
 
-    def close(self, rendered: str, expanded: str | None = None) -> None:
+    def close(self, rendered: str, expanded: str | screen_scrollback.Whole | None = None) -> None:
         """Finish the exchange; ``expanded`` is its whole form when ``rendered``
         is folded."""
         self._loop.call_soon_threadsafe(self._close, rendered, expanded)
@@ -819,6 +820,7 @@ def drawing_into(telemetry, loop, scrollback: screen_scrollback.Scrollback, app)
     telemetry.reasoning_factory = lambda level: ScreenReasoningDisplay(loop, scrollback, level)
     telemetry.display_factory = lambda markdown: reply_display(loop, scrollback, app, markdown, out.write, out.flush)
     telemetry.exchange_factory = lambda: ScreenExchange(loop, scrollback)
+    telemetry.lock = threading.RLock()
     return telemetry
 
 

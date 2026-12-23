@@ -48,7 +48,7 @@ records, each synced to disk.
 - **A tool result was drawn two or three times.** The console drew it at the
   TOOLS_DISPLAY level, drew it again whole for the unfold key, and the
   transcript log drew it a third time whole, syntax-highlighted, then stripped
-  the colour. Now the whole form is drawn only when a screen can unfold it,
+  the colour. Now the whole form of a long result is drawn only when it is unfolded,
   the log's copy is rendered as plain text, and a folded `read` highlights
   only the rows it shows. A block is printed in one call, not one a row.
 - **Every captured command polled.** `capped_process` read its pipes

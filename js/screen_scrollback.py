@@ -18,9 +18,11 @@ finds its block by bisection (`Scrollback.line`)."""
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import os
 import re
+import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 
@@ -64,6 +66,8 @@ _LEXED_ROWS_MAX = 4096
 # characters; the next append starts a new run. An append copies its run.
 _RUN_ROWS_MAX = 64
 _RUN_CHARS_MAX = 16384
+# How long unfolding every block may hold the loop at a time, in seconds.
+UNFOLD_S = 0.02
 
 
 class ScrollbackControl(UIControl):
@@ -221,6 +225,8 @@ class Scrollback:
         self._pinned = False
         # The one block that names the keys that move the mark (`fold_hints`).
         self._chooser: _Block | None = None
+        # The blocks `toggle_all` has still to unfold, the newest last.
+        self._unfolding: list[_Block] = []
         # Called after each change to the text (`Windows` asks for a redraw
         # with it, or marks the window active).
         self.changed: Callable[[], None] | None = None
@@ -668,7 +674,7 @@ class Scrollback:
         self._render_span(span)
         return span
 
-    def exchange_update(self, span: AnswerSpan, rendered: str, expanded: str | None = None) -> None:
+    def exchange_update(self, span: AnswerSpan, rendered: str, expanded: str | Whole | None = None) -> None:
         """Redraw an open exchange where it stands; it stays open. With
         ``expanded``, the whole form of what it holds so far, the
         fold keys unfold it already."""
@@ -677,7 +683,7 @@ class Scrollback:
             span.expanded = expanded
         self._render_span(span)
 
-    def exchange_close(self, span: AnswerSpan, rendered: str, expanded: str | None = None) -> None:
+    def exchange_close(self, span: AnswerSpan, rendered: str, expanded: str | Whole | None = None) -> None:
         """Replace an open exchange with its final text, where it stands.
         With ``expanded``, its whole form, the exchange stays folded with the
         fold hint, and the fold keys unfold and fold it."""
@@ -734,20 +740,68 @@ class Scrollback:
     def toggle_all(self, collapse: bool | None = None) -> bool:
         """Unfold every block that folds (``collapse`` False), fold them all
         (True), or, with None, unfold them all, or fold them all back when
-        none is folded. False when none folds."""
+        none is folded. False when none folds. Blocks whose whole form was
+        never drawn unfold from the newest back, a slice of `UNFOLD_S` at a
+        time where a loop runs, so the keys keep working meanwhile."""
         blocks = [block for block in self._spans if self.foldable(block)]
         if not blocks:
             return False
-        self.flush()
         if collapse is None:
-            collapse = not any(block.collapsed for block in blocks)
+            collapse = bool(self._unfolding) or not any(block.collapsed for block in blocks)
+        self._unfolding = []
+        if not collapse:
+            self._unfolding = [block for block in blocks if block.collapsed and isinstance(block, AnswerSpan)
+                               and isinstance(block.expanded, Whole) and not block.expanded.drawn]
+        later = set(self._unfolding)
+        self._fold([block for block in blocks if block not in later], collapse)
+        self._unfold_some()
+        return True
+
+    def _fold(self, blocks: list[_Block], collapse: bool) -> None:
+        self.flush()
         width = text_layout.block_width()
         for block in blocks:
             block.manual = True
             block.collapsed = collapse
             self._redraw(block, width)
         self._done()
-        return True
+
+    def _unfold_some(self) -> None:
+        """Unfold what `toggle_all` left to draw: one block, and more until
+        `UNFOLD_S` has passed; the rest a little later, or now when no loop
+        runs."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        began = time.monotonic()
+        while self._unfolding:
+            block = self._unfolding.pop()
+            if block in self._spans and block.collapsed:
+                self._fold([block], False)
+            if self._unfolding and loop is not None and time.monotonic() - began >= UNFOLD_S:
+                loop.call_later(UNFOLD_S / 4, self._unfold_some)
+                return
+
+
+class Whole:
+    """The whole form of a folded block, drawn the first time it is read as
+    a string: a long tool result takes some 75 ms of computing to draw, and
+    most are never unfolded."""
+
+    def __init__(self, draw: Callable[[], str]) -> None:
+        self._draw: Callable[[], str] | None = draw
+        self._text = ""
+
+    @property
+    def drawn(self) -> bool:
+        return self._draw is None
+
+    def __str__(self) -> str:
+        if self._draw is not None:
+            self._text = self._draw()
+            self._draw = None
+        return self._text
 
 
 class AnswerSpan(_Block):
@@ -760,7 +814,7 @@ class AnswerSpan(_Block):
     def __init__(self, owner: Scrollback | None = None) -> None:
         super().__init__()
         self.text = ""
-        self.expanded: str | None = None
+        self.expanded: str | Whole | None = None
         self.collapsed = True
         self.manual = False
         self.owner = owner
@@ -785,7 +839,7 @@ class AnswerSpan(_Block):
         if self.expanded is None or not self.text.strip():
             drawn = self.text
         elif not self.collapsed:
-            drawn = _hinted(self.expanded, hint, variants, width, above=True)
+            drawn = _hinted(str(self.expanded), hint, variants, width, above=True)
             # The folded and whole headers can leave different room for a hint,
             # and their hints can wrap to different heights.
             folded_hint, folded_variants, _ = (self.owner.fold_hints(self, True) if self.owner is not None

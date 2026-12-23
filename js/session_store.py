@@ -563,6 +563,9 @@ class _Chain:
             self.leaf = record_id
 
 
+# Held only to look a chain up or put it back: the file's own lock
+# (`_open_locked`) keeps the writers of one file apart, and a writer of
+# another must not wait for this one's fsync.
 _chains_lock = threading.Lock()
 _chains: OrderedDict[str, _Chain] = OrderedDict()
 
@@ -571,7 +574,8 @@ def _chain(key: str, fd: int) -> tuple[_Chain, bool]:
     """The chain of the file open at `fd`, brought up to its end, and whether
     the file ends inside a line."""
     info = os.fstat(fd)
-    chain = _chains.pop(key, None)
+    with _chains_lock:
+        chain = _chains.get(key)
     if chain is None or (chain.device, chain.inode) != (info.st_dev, info.st_ino) or info.st_size < chain.offset:
         chain = _Chain(info.st_dev, info.st_ino)
     # Chunked: a cold cache on a 100+ MB session must not load the whole
@@ -595,9 +599,11 @@ def _chain(key: str, fd: int) -> tuple[_Chain, bool]:
         carry = data[fed:]
         if fed:
             chain.offset = read - len(carry)
-    _chains[key] = chain
-    while len(_chains) > _CACHED_CHAINS:
-        _chains.popitem(last=False)
+    with _chains_lock:
+        _chains[key] = chain
+        _chains.move_to_end(key)
+        while len(_chains) > _CACHED_CHAINS:
+            _chains.popitem(last=False)
     return chain, chain.offset < info.st_size
 
 
@@ -697,20 +703,19 @@ def append(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> 
         media.link_into(chat_of(session_file), parts)
     with _open_locked(session_file, "a+b") as stream:
         fd = stream.fileno()
-        with _chains_lock:
-            chain, torn = _chain(key, fd)
-            linked = _linked(record, new_id(chain.taken), chain.leaf)
-            # A line a crashed writer left unfinished is closed first, so this
-            # record does not run into it.
-            data = (b"\n" if torn else b"") + _encode(linked)
-            stream.write(data)
-            stream.flush()
-            if sync:
-                os.fsync(fd)
-            chain.taken.add(linked["id"])
-            if on_path(linked):
-                chain.leaf = linked["id"]
-            chain.offset = os.fstat(fd).st_size
+        chain, torn = _chain(key, fd)
+        linked = _linked(record, new_id(chain.taken), chain.leaf)
+        # A line a crashed writer left unfinished is closed first, so this
+        # record does not run into it.
+        data = (b"\n" if torn else b"") + _encode(linked)
+        stream.write(data)
+        stream.flush()
+        if sync:
+            os.fsync(fd)
+        chain.taken.add(linked["id"])
+        if on_path(linked):
+            chain.leaf = linked["id"]
+        chain.offset = os.fstat(fd).st_size
     return linked
 
 

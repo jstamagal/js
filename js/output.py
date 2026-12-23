@@ -73,8 +73,16 @@ from typing import Any, Protocol
 
 from . import messages as msgs
 
-# Serializes output from the threads of one dispatch batch.
+# Serializes what the threads of one process write to its terminal. A
+# telemetry that draws somewhere of its own has a lock of its own (`lock_of`).
 LOCK = threading.RLock()
+
+
+def lock_of(telemetry: Any) -> Any:
+    """What serializes ``telemetry``'s output: its own lock when it draws in
+    a window of its own, so one agent's rendering never holds up another's,
+    else `LOCK`."""
+    return getattr(telemetry, "lock", None) or LOCK
 
 
 @dataclass(frozen=True)
@@ -163,13 +171,14 @@ class Key:
 
 
 class Fanout:
-    """A sink that hands each event to its sinks, in order."""
+    """A sink that hands each event to its sinks, in order, under ``lock``."""
 
-    def __init__(self, *sinks: Sink) -> None:
+    def __init__(self, *sinks: Sink, lock: Any = LOCK) -> None:
         self.sinks = sinks
+        self._lock = lock
 
     def emit(self, event: OutputEvent) -> None:
-        with LOCK:
+        with self._lock:
             for sink in self.sinks:
                 sink.emit(event)
 
@@ -187,10 +196,11 @@ def sink_of(telemetry: Any) -> Sink:
     from .console import ConsoleSink
     from .transcript import TranscriptSink
 
-    with LOCK:
+    lock = lock_of(telemetry)
+    with lock:
         own = getattr(telemetry, "own_sink", None)
         if own is None:
-            own = Fanout(TranscriptSink(telemetry), ConsoleSink(telemetry))
+            own = Fanout(TranscriptSink(telemetry), ConsoleSink(telemetry), lock=lock)
             try:
                 telemetry.own_sink = own
             except AttributeError:

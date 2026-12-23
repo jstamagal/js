@@ -473,6 +473,9 @@ class Inbox:
     def __init__(self, room: Room, name: str) -> None:
         self.room, self.name = room, name
         self.path = room.root / name / "inbox"
+        # The waiting messages read so far, by file name: a message is
+        # written once, and the REPL looks at its inbox four times a second.
+        self._read_before: dict[str, Msg] = {}
 
     def pending(self) -> bool:
         try:
@@ -499,17 +502,19 @@ class Inbox:
         except FileNotFoundError:
             return []
         out = []
+        before, self._read_before = self._read_before, {}
         for n in names:
             p = self.path / n
             try:
-                msg = Msg.loads(p.read_text(encoding="utf-8"))
+                msg = before.get(n) or Msg.loads(p.read_text(encoding="utf-8"))
+                if take and keep(msg):
+                    p.unlink()
             except (OSError, ValueError):
                 continue
-            if not keep(msg):
-                continue
-            out.append(msg)
-            if take:
-                p.unlink(missing_ok=True)
+            if keep(msg):
+                out.append(msg)
+            if not (take and keep(msg)):
+                self._read_before[n] = msg
         return out
 
     def wait(self, timeout: float | None = None) -> list[Msg]:

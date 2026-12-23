@@ -105,6 +105,9 @@ class Telemetry:
     # js's own sink for this telemetry, made on its first event (`output.sink_of`).
     own_sink: Any = field(default=None, init=False, repr=False)
     event_observer: Callable[[str, dict], None] | None = None
+    # What serializes its output when it draws in a window of its own; None
+    # shares the terminal's (`output.lock_of`).
+    lock: Any = field(default=None, repr=False)
 
     def event(self, kind: str, **fields: Any) -> None:
         if self.event_observer is not None:

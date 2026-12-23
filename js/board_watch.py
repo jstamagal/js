@@ -151,6 +151,14 @@ def kept_in(context: Any) -> Path | None:
     return session_store.chat_of(Path(session)) / paths.OWN_FOLDERS_FILE
 
 
+def prepare() -> None:
+    """Build the shim `watch` needs, which runs the compiler the first time."""
+    from . import jail
+
+    if jail.active() is None:
+        shim()
+
+
 def watch(seat: swarm.Agent, context: Any) -> None:
     """Post the changes ``seat``'s programs and tools make outside its own folder."""
     global _reader
@@ -323,12 +331,18 @@ def _said(lines: list[str], where: str) -> str:
 
 _SOURCE = Path(__file__).with_name("board_shim.c")
 _built: dict[str, Path | None] = {}
+_building = threading.Lock()
 
 
 def shim() -> Path | None:
     """The board shim, built from its source with the system's C compiler
     the first time it is needed and kept by the source's hash. None when it
     cannot be built: no compiler, or a failed build."""
+    with _building:
+        return _shim()
+
+
+def _shim() -> Path | None:
     source = _SOURCE.read_bytes()
     key = hashlib.sha256(source).hexdigest()[:16]
     if key in _built:

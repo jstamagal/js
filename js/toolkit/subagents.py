@@ -10,7 +10,8 @@ import os
 import re
 import threading
 import time
-from contextlib import contextmanager, nullcontext
+import weakref
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
@@ -676,6 +677,19 @@ class LocalWindow:
         self._window.finished(resume, outcome, chat=chat)
 
 
+# One lock per event loop: a loop's subagents settle one after another.
+_settling: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+@asynccontextmanager
+async def _one_at_a_time():
+    """Settle one subagent per turn of the loop: a large fan-out settled in
+    one go would hold the screen, which shares the loop, for all of it."""
+    async with _settling.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
+        yield
+        await asyncio.sleep(0)
+
+
 async def _run_one_task_async(
     idx: int,
     total: int,
@@ -693,8 +707,9 @@ async def _run_one_task_async(
     """Run one subagent of a task call in this process: settled
     (`plan_child`), then run on its node of the task tree and in a window of
     this screen (`run_child`)."""
-    planned = plan_child(idx, total, item, parent_context, parent_cfg, agent_id, global_session_id, model,
-                         reasoning, model_route=model_route)
+    async with _one_at_a_time():
+        planned = plan_child(idx, total, item, parent_context, parent_cfg, agent_id, global_session_id, model,
+                             reasoning, model_route=model_route)
     if isinstance(planned, task_jobs.WorkerFailure):
         return planned
     plan, cfg, prompt_spec = planned
@@ -724,7 +739,10 @@ async def run_child(
 
     idx, total, prompt, agent, reasoning = plan.idx, plan.total, plan.prompt, plan.agent_id, plan.reasoning
     with worker_session(Path(cfg.session_file)):
-        prompt_spec = run_assembly.expand(prompt_spec, cfg)
+        # Its prompt may run shell commands: off the loop, which the screen shares.
+        prompt_spec = await asyncio.to_thread(run_assembly.expand, prompt_spec, cfg)
+        if parent.seat is not None:
+            await asyncio.to_thread(board_watch.prepare)
 
         registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                         tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents)

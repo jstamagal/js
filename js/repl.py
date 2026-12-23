@@ -1468,6 +1468,7 @@ class Repl:
                     if self.banner:
                         print(self.banner)
                     model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
+                    threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
                     herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
                                  chat=lambda: herdr_chat(cfg),
                                  resume=lambda: resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))

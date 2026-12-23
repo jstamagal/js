@@ -57,6 +57,7 @@ import os
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from . import (
@@ -128,6 +129,10 @@ def palette_name(slot: int) -> str:
 
 _defaults: dict[str, str] | None = None
 _defaults_path: Path | None = None
+# The home and directory the defaults file was last looked up from, and when.
+_looked: tuple[tuple[Path, str], float] | None = None
+# How long a lookup of the defaults file stands, in seconds.
+LOOKUP_S = 1.0
 _themes: dict[Path, dict[str, str]] = {}
 _overrides: dict[str, str] = {}
 _settings: dict | None = None
@@ -161,8 +166,15 @@ def read_file(path: Path) -> dict[str, str]:
 def defaults() -> dict[str, str]:
     """The entries `defaults/fset` sets: the palette, THEME and the formats that are
     not their message's own text."""
-    global _defaults, _defaults_path
+    global _defaults, _defaults_path, _looked
+    # Every string drawn asks for several entries, and looking the file up
+    # asks the disk about each directory above this one.
+    where = (paths.home(), os.getcwd())
+    now = monotonic()
+    if _defaults is not None and _looked is not None and _looked[0] == where and now - _looked[1] < LOOKUP_S:
+        return _defaults
     path = paths.find("fset") or PACKAGE_FSET
+    _looked = (where, now)
     if _defaults is None or _defaults_path != path:
         _defaults = read_file(path)
         _defaults_path = path

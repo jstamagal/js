@@ -12,6 +12,7 @@ import functools
 import json
 import os
 import re
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -273,10 +274,28 @@ def _path_lexer(args: dict, body: str) -> str:
 _SYNTAX_TAB = 4
 
 
+# Highlighting is pure computation on the thread of the tool call it draws:
+# one at a time, so that a dozen agents' results leave the REPL's loop its
+# turn at the interpreter, and a lexer is compiled once, not once a thread.
+_highlighting = threading.Lock()
+
+
+def warm_highlighter() -> None:
+    """Load the highlighter and the lexers most results need, before the
+    first result needs them."""
+    for path, line in (("a.py", "x = 1"), ("a.json", "{}"), ("a.sh", "ls"), ("a.md", "# a")):
+        _highlight([line], _path_lexer({"path": path}, line))
+
+
 def _highlight(lines: list[str], lexer: str) -> list[Text]:
     """Each line as `lexer` source, one Text per input line."""
     if lexer in ("text", "default"):
         return [Text(line) for line in lines]
+    with _highlighting:
+        return _highlight_source(lines, lexer)
+
+
+def _highlight_source(lines: list[str], lexer: str) -> list[Text]:
     code = "\n".join(lines)
     parts = list(Syntax(code, lexer, theme=fset.code_style(), background_color="default", tab_size=_SYNTAX_TAB)
                  .highlight(code).split("\n", allow_blank=True))[:len(lines)]
@@ -658,6 +677,13 @@ def _pictures(block: _Block, output: ScreenResult, drawn: str, settings: Any) ->
         if os.path.isabs(path):
             block.rows += [Text(" " * _INDENT) + Text.from_ansi(row)
                            for row in media_preview.screen_rows(path, block.inner - _INDENT, rows, drawn)]
+
+
+def whole_rows(name: str, args: dict | None, result: Any) -> int:
+    """At least about how many rows a finished call takes whole: the lines
+    of its program and of its result."""
+    body = (args if isinstance(args, dict) else {}).get(declared(name).body or "")
+    return len(tool_output(name, result, args).lines) + (body.count("\n") if isinstance(body, str) else 0)
 
 
 def render_exchange(name: str, args: dict | None, result: Any = None, *, level: int,

@@ -52,6 +52,20 @@ uv run python bench/swarm/repl_lag.py --fan-out 16 --json
 uv run python bench/swarm/repl_lag.py --js-root ~/js/.wt/<branch>   # another checkout's js
 ```
 
+Before and after tool results were drawn on unfolding (2026-12-23, `bcc76228`
+and the commit that added this table), 16 subagents, 160 keystrokes a row,
+the two run side by side on that machine, load 2 to 8:
+
+| 16 subagents | before: p50 / p95 / max ms | after: p50 / p95 / max ms |
+|---|---|---|
+| reading an 80 KB source file over and over (`--reply-tokens 20 --steps 400 --read-path js/toolkit/subagents.py`) | 642 / 11864 / 15112 | 3.7 / 45 / 98 |
+| the same as the `coder` agent (`--agent coder`) | 8.4 / 134 / 196 | 5.0 / 27 / 58 |
+| the same file, long replies (`--reply-tokens 400 --steps 4`) | 4.6 / 4804 / 4822 | 3.4 / 32 / 75 |
+
+Read a large file (`--read-path`) for a load like real work: with small
+ones the drawing of results costs nothing. "later" leaves out the first
+seconds (`--launch`), when the subagents start.
+
 Baseline, subagents in-process (`c6af3cdb`, before `SUBAGENT_PROCESS`), on
 a Ryzen 9 9950X (32 threads), 200 keystrokes per row, two runs on a quiet
 machine (1-minute load under 2.2):

@@ -1,6 +1,10 @@
 # Plan: run each subagent as its own OS process, with the REPL only showing them and talking to them
 
-**State:** S0 to S3 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, the child bootstrap and codecs, and the wire, hub and worker entry. Nothing uses the hub yet: every subagent still runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
+**State: on hold, since the lag it was for is fixed without it (2026-12-23).** The lag was not the cost of running agents on the REPL's loop. It was drawing: each tool result was drawn whole, highlighted from the first line to the last, on the chance that somebody unfolds it, and 16 agents doing that kept the interpreter from the loop. With results drawn when they are unfolded, and a few waits on shared locks gone, 16 agents reading 80 KB files leave a keystroke at 4 ms (median) and under 0.1 s (worst), from 0.6 s and 15 s. `bench/swarm/README.md` has the numbers.
+
+What would bring this plan back: `bench/swarm/repl_lag.py` showing lag again under a real load, with the time going to the agents' own work and not to something that can be skipped; or wanting a REPL that reloads while its workers run (S9).
+
+S0 to S3 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, the child bootstrap and codecs, and the wire, hub and worker entry. Nothing uses the hub: every subagent runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
 
 Measured before S0, on 2026-12-19:
 - Importing `js.runtime`, `conversation`, `subagents`, `registry` and `run_assembly` takes 0.59 s and 73 MB max RSS.
