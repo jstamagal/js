@@ -293,7 +293,7 @@ everything that waits, the lines that would steer it included.
 |---|---|---|
 | REPL | `Turns._take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
 | `-p` | `prompt_run` `finished_tasks` (`turn_kwargs.setdefault("steer", ...)`) | finished background-task notes |
-| Subagent (no `steered` flag) | its window's steer and its job worker's steer, joined by `subagents._joined_steer` | lines typed in the subagent's window, messages sent to the worker |
+| Subagent | its window's steer and its job worker's steer, joined by `subagents._joined_steer` | lines typed in the subagent's window, messages sent to the worker |
 | Swarm | `swarm` member `steer` | its bus inbox, rendered as one steered message |
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
