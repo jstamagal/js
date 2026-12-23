@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Any
 
 from .. import board as agent_board
+from ..setting_values import parse_bool
 from ..swarm import BROADCAST, CLAIM_TTL_S, Agent, board, bus_view, clock, expiry, render, roster
 from . import policy, subagent_gate
 from .core import Tool
@@ -83,15 +84,11 @@ def _subscribe(kind: str = "", off: Any = False, context: Any = None) -> str:
     if agent is None:
         return _OFF_BUS
     try:
-        kinds = agent.room.subscribe(agent.name, str(kind or ""), on=not _truthy(off))
+        kinds = agent.room.subscribe(agent.name, str(kind or ""), on=not parse_bool(str(off)))
     except ValueError as exc:
         return f'ERROR: {exc}'
     bus_view(subscriptions=sorted(kinds))
     return 'subscribed to: ' + (', '.join(sorted(kinds)) if kinds else 'nothing')
-
-
-def _truthy(value: Any) -> bool:
-    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _wake_me(seconds: Any = None, context: Any = None) -> str:

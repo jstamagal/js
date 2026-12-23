@@ -103,55 +103,31 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
             "patch",
             load_description("patch"),
             result_wrapper(patch),
+            # Flat, not oneOf: llama.cpp's schema-to-grammar path emits {} for a
+            # bare oneOf with no top-level properties (same lesson as the task schema in subagents._task_params).
+            # patch() rejects mixing the scalar and batch forms.
             {
-                "file_path": {"type": "string", "description": load_parameter_description('patch', 'params.file_path')},
-                "old_string": {"type": "string", "description": load_parameter_description('patch', 'params.old_string')},
-                "new_string": {"type": "string", "description": load_parameter_description('patch', 'params.new_string')},
-                "replace_all": {"type": "boolean", "default": False, "description": load_parameter_description('patch', 'params.replace_all')},
+                "file_path": {"type": "string", "description": load_parameter_description('patch', 'file_path')},
+                "old_string": {"type": "string", "description": load_parameter_description('patch', 'old_string')},
+                "new_string": {"type": "string", "description": load_parameter_description('patch', 'new_string')},
+                "replace_all": {"type": "boolean", "default": False, "description": load_parameter_description('patch', 'replace_all')},
                 "edits": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "type": "object",
                         "properties": {
-                            "old_string": {"type": "string", "description": load_parameter_description('patch', 'params.edits.items.old_string')},
-                            "new_string": {"type": "string", "description": load_parameter_description('patch', 'params.edits.items.new_string')},
-                            "replace_all": {"type": "boolean", "default": False, "description": load_parameter_description('patch', 'params.edits.items.replace_all')},
+                            "old_string": {"type": "string", "description": load_parameter_description('patch', 'edits.items.old_string')},
+                            "new_string": {"type": "string", "description": load_parameter_description('patch', 'edits.items.new_string')},
+                            "replace_all": {"type": "boolean", "default": False, "description": load_parameter_description('patch', 'edits.items.replace_all')},
                         },
                         "required": ["old_string", "new_string"],
                         "additionalProperties": False,
                     },
-                    "description": load_parameter_description('patch', 'params.edits'),
+                    "description": load_parameter_description('patch', 'edits'),
                 },
             },
-            input_schema={
-                # Flat, not oneOf: llama.cpp's schema-to-grammar path emits {} for a
-                # bare oneOf with no top-level properties (same lesson as the task schema in subagents._task_params).
-                # patch() rejects mixing the scalar and batch forms.
-                "type": "object",
-                "properties": {
-                    "file_path": {"type": "string", "description": load_parameter_description('patch', 'file_path')},
-                    "old_string": {"type": "string", "description": load_parameter_description('patch', 'old_string')},
-                    "new_string": {"type": "string", "description": load_parameter_description('patch', 'new_string')},
-                    "replace_all": {"type": "boolean", "default": False, "description": load_parameter_description('patch', 'replace_all')},
-                    "edits": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "old_string": {"type": "string", "description": load_parameter_description('patch', 'edits.items.old_string')},
-                                "new_string": {"type": "string", "description": load_parameter_description('patch', 'edits.items.new_string')},
-                                "replace_all": {"type": "boolean", "default": False, "description": load_parameter_description('patch', 'edits.items.replace_all')},
-                            },
-                            "required": ["old_string", "new_string"],
-                            "additionalProperties": False,
-                        },
-                        "description": load_parameter_description('patch', 'edits'),
-                    },
-                },
-                "required": ["file_path"],
-                "additionalProperties": False,
-            },
+            required=("file_path",),
             presentation=Presentation(unlisted=("old_string", "new_string", "edits"), note="edits",
                                       kind="diff", result="diff"),
         ),

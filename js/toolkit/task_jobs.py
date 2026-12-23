@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import (
+    atomic,
     board,
     board_watch,
     control_sequences,
@@ -531,12 +532,6 @@ class TaskJob:
         self.delivered = True
         _prune()
 
-    def invalidate_owner_search_cache(self) -> None:
-        context = self._owner_context() if self._owner_context is not None else None
-        if context is not None:
-            with contextlib.suppress(Exception):
-                context.invalidate_search_cache()
-
     def elapsed(self) -> float:
         return (self.finished_at or time.monotonic()) - self.started
 
@@ -736,10 +731,7 @@ def forget(owner: str) -> None:
 
 def _save(job: TaskJob, text: str) -> None:
     try:
-        job.result_path.parent.mkdir(parents=True, exist_ok=True)
-        partial = job.result_path.with_name(f".{job.result_path.name}.tmp")
-        partial.write_text(text, encoding="utf-8")
-        os.replace(partial, job.result_path)
+        atomic.write(job.result_path, text.encode("utf-8"))
         job.saved = True
     except OSError:
         job.saved = False
@@ -762,11 +754,10 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future) -
             _save(job, text)
             job.future.set_result(text)
     # A worker can change any file the owner has searched.
-    owner_context = job._owner_context() if job._owner_context is not None else None
-    if owner_context is not None:
+    context = job._owner_context() if job._owner_context is not None else None
+    if context is not None:
         with contextlib.suppress(Exception):
-            owner_context.invalidate_search_cache()
-    job.invalidate_owner_search_cache()
+            context.invalidate_search_cache()
     if listener is not None:
         with contextlib.suppress(Exception):
             listener(job)
@@ -1107,7 +1098,7 @@ def unread(owner: str) -> bool:
     return any(not job.running() for job in outstanding(owner))
 
 
-def wait_any(owner: str, poll_s: float = 0.5, until: Callable[[], bool] | None = None) -> None:
+def wait_any(owner: str, until: Callable[[], bool] | None = None) -> None:
     """Block until one of ``owner``'s outstanding jobs has finished, none is
     left running, or ``until`` says so. Waits in short steps so ^C reaches
     the caller."""
@@ -1115,7 +1106,7 @@ def wait_any(owner: str, poll_s: float = 0.5, until: Callable[[], bool] | None =
         jobs = outstanding(owner)
         if not jobs or any(not job.running() for job in jobs) or (until is not None and until()):
             return
-        concurrent.futures.wait([job.future for job in jobs], timeout=poll_s,
+        concurrent.futures.wait([job.future for job in jobs], timeout=0.5,
                                 return_when=concurrent.futures.FIRST_COMPLETED)
 
 

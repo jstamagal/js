@@ -22,6 +22,7 @@ from . import (
     routing as _routing,
     session_store as _session_store,
     setting_layers,
+    setting_values as _setting_values,
     settings as _settings,
     turn_settings as _turn_settings,
 )
@@ -35,15 +36,6 @@ def _norm_effort(raw: str | None) -> str | None:
     if raw is None:
         return None
     return raw.strip() or None
-
-
-def _env_bool(raw: str) -> bool | None:
-    value = raw.strip().lower()
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    if value in {"0", "false", "no", "off"}:
-        return False
-    return None
 
 
 # Vision-capable model-name fragments the SDK registry does not cover (proxy-
@@ -97,7 +89,7 @@ def vision_enabled_for_model(
     5. Curated name hints, for ids nothing else knows.
     """
     if settings is None:
-        explicit = _env_bool(os.environ.get("JS_VISION", ""))
+        explicit = _setting_values.parse_bool(os.environ.get("JS_VISION", ""))
     else:
         explicit = _settings.get_dotted(settings, ("VISION",))
     if isinstance(explicit, bool):

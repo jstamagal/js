@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import logins as _logins, settings as _settings
-from ..capped_process import CappedProcessResult, run_capped
+from ..capped_process import run_capped
 from ..tool_binaries import resolve_binary
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
@@ -90,11 +90,13 @@ def _http_body(
     method: str = "GET",
     headers: dict[str, str] | None = None,
     payload: dict[str, Any] | None = None,
-    secrets: tuple[str, ...] = (),
-    retry_without_auth_on: tuple[int, ...] = (),
+    secrets: tuple[str | None, ...] = (),
+    retry_without_auth: bool = False,
     timeout: float,
 ) -> bytes | str:
-    """Fetch a response body, optionally retrying once without Authorization.
+    """Fetch a response body, or an ERROR string with ``secrets`` taken out.
+    ``retry_without_auth`` asks once more without the Authorization header
+    when the server refuses the key (401, 403).
 
     The request's connections are kept under ``context`` while it runs, so a
     cancelled turn can abort it (`interrupt_inflight`)."""
@@ -104,10 +106,14 @@ def _http_body(
         data = json.dumps(payload).encode("utf-8")
         all_headers.setdefault("Content-Type", "application/json")
 
+    def redacted(detail: str) -> str:
+        for secret in filter(None, secrets):
+            detail = detail.replace(secret, "[REDACTED]")
+        return detail
+
     key, connections = id(context), []
     with _RUNNING_LOCK:
         _RUNNING.setdefault(key, []).append(connections)
-    retried_without_auth = False
     try:
         while True:
             req = urllib.request.Request(url, data=data, headers=all_headers, method=method)
@@ -116,30 +122,15 @@ def _http_body(
                 with _urlopen(req, timeout) as resp:
                     return resp.read()
             except urllib.error.HTTPError as exc:
-                has_authorization = any(name.lower() == "authorization" for name in all_headers)
-                if not retried_without_auth and exc.code in retry_without_auth_on and has_authorization:
-                    all_headers = {
-                        name: value
-                        for name, value in all_headers.items()
-                        if name.lower() != "authorization"
-                    }
-                    retried_without_auth = True
+                if retry_without_auth and exc.code in (401, 403) and "Authorization" in all_headers:
+                    del all_headers["Authorization"]
                     continue
                 detail = ""
-                try:
-                    detail = exc.read().decode("utf-8", errors="replace")
-                except Exception:  # noqa: BLE001
-                    pass
-                for secret in secrets:
-                    if secret:
-                        detail = detail.replace(secret, "[REDACTED]")
+                with contextlib.suppress(Exception):
+                    detail = redacted(exc.read().decode("utf-8", errors="replace"))
                 return f"ERROR: HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}: {detail[:200]}"
             except Exception as exc:  # noqa: BLE001
-                detail = str(exc)
-                for secret in secrets:
-                    if secret:
-                        detail = detail.replace(secret, "[REDACTED]")
-                return f"ERROR: {type(exc).__name__}: {detail}"
+                return f"ERROR: {type(exc).__name__}: {redacted(str(exc))}"
     finally:
         with _RUNNING_LOCK:
             running = _RUNNING.get(key, [])
@@ -148,36 +139,18 @@ def _http_body(
                 _RUNNING.pop(key, None)
 
 
-def _http_json(
-    url: str,
-    *,
-    context: ToolContext,
-    method: str = "GET",
-    headers: dict[str, str] | None = None,
-    payload: dict[str, Any] | None = None,
-    secrets: tuple[str, ...] = (),
-    retry_without_auth_on: tuple[int, ...] = (),
-    timeout: float,
-) -> dict[str, Any] | str:
-    """One JSON-object round-trip. Returns a mapping, or an ERROR string."""
-    body = _http_body(
-        url,
-        context=context,
-        method=method,
-        headers=headers,
-        payload=payload,
-        secrets=secrets,
-        retry_without_auth_on=retry_without_auth_on,
-        timeout=timeout,
-    )
+def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
+    """One JSON-object round-trip, ``request`` as `_http_body` takes it.
+    Returns a mapping, or an ERROR string."""
+    body = _http_body(url, **request)
     if isinstance(body, str):
         return body
+    host = urllib.parse.urlparse(url).netloc
     try:
         parsed = json.loads(body)
     except ValueError:
-        return f"ERROR: non-JSON response from {urllib.parse.urlparse(url).netloc}"
+        return f"ERROR: non-JSON response from {host}"
     if not isinstance(parsed, dict):
-        host = urllib.parse.urlparse(url).netloc
         return f"ERROR: expected a JSON object from {host}, got {_json_kind(parsed)}"
     return parsed
 
@@ -222,11 +195,6 @@ def missing_api_key(tool_name: str, context: ToolContext) -> str | None:
     return setting
 
 
-def _hidden(context: ToolContext, *keys: str | None) -> tuple[str, ...]:
-    """The keys an error to the model shows as [REDACTED]."""
-    return tuple(key for key in keys if key)
-
-
 def _bounded_int(raw: Any, default: int, *, minimum: int, maximum: int | None = None) -> int:
     if isinstance(raw, float) and not raw.is_integer():
         value = default
@@ -267,7 +235,7 @@ def serper_search(
         method="POST",
         headers={"X-API-KEY": key},
         payload={"q": query, "num": _bounded_int(num, 8, minimum=1, maximum=100)},
-        secrets=_hidden(context, key),
+        secrets=(key,),
         timeout=context.fetch_timeout_s,
         context=context,
     )
@@ -313,7 +281,7 @@ def tavily_search(
             "max_results": _bounded_int(max_results, 8, minimum=1, maximum=20),
             "include_answer": True,
         },
-        secrets=_hidden(context, key),
+        secrets=(key,),
         timeout=context.fetch_timeout_s,
         context=context,
     )
@@ -356,7 +324,7 @@ def exa_search(
             "type": "auto",
             "contents": {"text": {"maxCharacters": _bounded_int(text_chars, 1500, minimum=100)}},
         },
-        secrets=_hidden(context, key),
+        secrets=(key,),
         timeout=context.fetch_timeout_s,
         context=context,
     )
@@ -428,7 +396,7 @@ def grok_search(
         method="POST",
         headers={"Authorization": f"Bearer {key}"},
         payload={"model": context.grok_search_model, "input": question, "tools": search_tools},
-        secrets=_hidden(context, key),
+        secrets=(key,),
         timeout=context.grok_search_timeout,
         context=context,
     )
@@ -514,8 +482,6 @@ def docs_search(
     topic: str | None = "",
     tokens: int | None = 4000,
     context: ToolContext | None = None,
-    *,
-    retry_without_auth_on: tuple[int, ...] = (401, 403),
 ) -> str:
     assert context is not None
     library = text_or_default(library).strip()
@@ -529,8 +495,8 @@ def docs_search(
     found = _http_json(
         "https://context7.com/api/v1/search?query=" + urllib.parse.quote(library),
         headers=headers,
-        secrets=_hidden(context, key),
-        retry_without_auth_on=retry_without_auth_on if key is not None else (),
+        secrets=(key,),
+        retry_without_auth=True,
         timeout=context.fetch_timeout_s,
         context=context,
     )
@@ -566,8 +532,8 @@ def docs_search(
     body = _http_body(
         doc_url,
         headers=headers,
-        secrets=_hidden(context, key),
-        retry_without_auth_on=retry_without_auth_on if key is not None else (),
+        secrets=(key,),
+        retry_without_auth=True,
         timeout=context.fetch_timeout_s,
         context=context,
     )
@@ -752,16 +718,10 @@ def browse(
         return f"ERROR: browse timed out after {process_timeout} seconds fetching {_redacted_url(url)}"
     except Exception as exc:  # noqa: BLE001
         return f"ERROR: {type(exc).__name__}: {exc}"
-    if isinstance(result, CappedProcessResult):
-        code, raw_out, raw_err = result.returncode, result.stdout, result.stderr
-        out_truncated = result.stdout_truncated
-    else:
-        code, raw_out, raw_err = result
-        out_truncated = False
-    stdout = raw_out.decode("utf-8", errors="replace")
-    stderr = raw_err.decode("utf-8", errors="replace").strip()
-    if code != 0:
-        return f"ERROR: obscura exited {code}: {stderr[-300:] or stdout[-300:]}"
+    stdout = result.stdout.decode("utf-8", errors="replace")
+    stderr = result.stderr.decode("utf-8", errors="replace").strip()
+    if result.returncode != 0:
+        return f"ERROR: obscura exited {result.returncode}: {stderr[-300:] or stdout[-300:]}"
     if shot_path is not None:
         # obscura's --screenshot short-circuits the dump: it writes the PNG and emits
         # nothing on stdout, and -o writes no file either (measured on obscura 0.2.0).
@@ -776,7 +736,7 @@ def browse(
         stdout = stdout.strip()
     if dump == "markdown":
         stdout = absolutize(stdout, url)
-    if out_truncated:
+    if result.stdout_truncated:
         stdout = truncate(stdout, context, cut=True)
     body = stdout or "(empty page)"
     if status is not None and status >= 400:

@@ -8,7 +8,7 @@ import pytest
 from ai.providers import history_utils
 from turn_driver import recording, registry, run
 
-from js import tool_calls
+from js import tool_args, tool_calls
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
 
@@ -51,7 +51,7 @@ def test_malformed_identity_leaves_valid_duplicates_folded():
 def test_unknown_tool_keeps_its_parse_failure():
     raw = '{"path":"broken'
     with pytest.raises(ValueError) as failure:
-        tool_calls.repair_jsonish(raw)
+        tool_args.repair_jsonish(raw)
     empty = ToolRegistry(tools=(), aliases={})
     retained, stats = tool_calls.normalize_tool_call_batch(
         [P("bad", "unknown_tool", [raw]), P("valid", "unknown_tool", ["{}"])], empty)

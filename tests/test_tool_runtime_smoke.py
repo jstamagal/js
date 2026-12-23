@@ -18,6 +18,7 @@ from js import (
     result_caps,
     setcmd,
     settings,
+    tool_args,
     tool_calls,
     tool_errors,
     tool_result_messages,
@@ -542,26 +543,26 @@ def test_tool_resolution_is_canonical_case_insensitive_and_not_compat_alias_base
 
 
 def test_runtime_repairs_common_jsonish_argument_shapes():
-    assert tool_calls.repair_jsonish('{"path":"a",}') == {"path": "a"}
-    assert tool_calls.repair_jsonish('"{\\"path\\":\\"a\\"}"') == {"path": "a"}
-    assert tool_calls.repair_jsonish('{"path":"a"') == {"path": "a"}
-    assert tool_calls.repair_jsonish("") == {}
+    assert tool_args.repair_jsonish('{"path":"a",}') == {"path": "a"}
+    assert tool_args.repair_jsonish('"{\\"path\\":\\"a\\"}"') == {"path": "a"}
+    assert tool_args.repair_jsonish('{"path":"a"') == {"path": "a"}
+    assert tool_args.repair_jsonish("") == {}
 
     with pytest.raises(ValueError, match="tool args must be an object"):
-        tool_calls.repair_jsonish('["not", "an", "object"]')
+        tool_args.repair_jsonish('["not", "an", "object"]')
 
 
 def test_canonical_tool_args_preserves_valid_and_repairs_blankable():
     # Valid JSON is returned byte-for-byte (model's exact bytes preserved).
     valid = '{"file_path": "/tmp/out.md", "content": "hi"}'
-    assert tool_calls.canonical_tool_args(valid) == valid
+    assert tool_args.canonical_tool_args(valid) == valid
 
     # Trailing comma / unclosed brace: js repairs for execution, but the raw
     # string would be blanked to "{}" by the SDK's integrity pass on resend.
     # _canonical_tool_args must substitute the repaired, json-decodable form.
     for bad in ('{"file_path": "/tmp/out.md", "content": "hi",}',
                 '{"file_path": "/tmp/out.md", "content": "hi"'):
-        fixed = tool_calls.canonical_tool_args(bad)
+        fixed = tool_args.canonical_tool_args(bad)
         import json as _json
         assert _json.loads(fixed) == {"file_path": "/tmp/out.md", "content": "hi"}
 
@@ -574,7 +575,7 @@ def test_canonical_tool_args_unwraps_double_encoded_object():
     # was returning the raw string untouched because it happens to be valid JSON.
     import json as _json
     double = '"{\\"file_path\\": \\"/tmp/out.md\\", \\"content\\": \\"hi\\"}"'
-    fixed = tool_calls.canonical_tool_args(double)
+    fixed = tool_args.canonical_tool_args(double)
     assert _json.loads(fixed) == {"file_path": "/tmp/out.md", "content": "hi"}
     assert isinstance(_json.loads(fixed), dict)
 
@@ -586,7 +587,7 @@ def test_canonical_tool_args_survives_sdk_integrity_pass():
     from ai.providers import history_utils
 
     bad = '{"file_path": "/tmp/out.md", "content": "hi",}'  # trailing comma
-    fixed = tool_calls.canonical_tool_args(bad)
+    fixed = tool_args.canonical_tool_args(bad)
 
     asst = ai.assistant_message(
         ai.types.messages.ToolCallPart(

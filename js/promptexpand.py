@@ -69,7 +69,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import jail, messages as msgs, paths, session_store, settings
-from .capped_process import CappedProcessResult, run_capped, truncation_marker
+from .capped_process import run_capped, truncation_marker
 
 __all__ = ["expand_prompt", "session_variables", "PromptExpansionError", "Directive", "Confinement"]
 
@@ -541,7 +541,7 @@ def _sub_env(body: str, *, environ: dict, timeout_s: int) -> str:
     return environ.get(name, "")
 
 
-def _sub_file(body: str, *, environ: dict, timeout_s: int, on_missing=None) -> str:
+def _sub_file(body: str, *, environ: dict, timeout_s: int) -> str:
     path = Path(os.path.expanduser(body.strip()))
     confined = _CONFINED.get()
     try:
@@ -553,7 +553,7 @@ def _sub_file(body: str, *, environ: dict, timeout_s: int, on_missing=None) -> s
         return ""
     except OSError as exc:
         _note(status=MISSING, reason=f"{path}: {exc.strerror or exc}")
-        return "" if on_missing is None else on_missing(path, exc)
+        return ""
     except ValueError as exc:
         # A non-UTF-8 file raises UnicodeDecodeError (a ValueError), not
         # OSError. Do not embed nothing silently: surface the unreadable
@@ -591,8 +591,6 @@ def run_capture(
         raise PromptExpansionError(msgs.DIRECTIVE_NOT_ON_PATH.said(label=label, program=argv[0])) from None
     except subprocess.TimeoutExpired:
         raise PromptExpansionError(msgs.DIRECTIVE_TIMED_OUT.said(label=label, seconds=timeout_s)) from None
-    if not isinstance(proc, CappedProcessResult):
-        proc = CappedProcessResult(proc[0], proc[1], proc[2])
     stdout = _decode_capped(
         proc.stdout,
         truncated=proc.stdout_truncated,

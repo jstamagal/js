@@ -22,6 +22,7 @@ from . import (
     output,
     result_caps,
     snippets,
+    tool_args,
     tool_calls,
     tool_errors,
     toolkit as T,
@@ -141,7 +142,7 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
     count errors, narrow read coverage. Returns (parsed_args, result)."""
     logged_name = called_name or name
     try:
-        args = tool_calls.repair_jsonish(raw_args)
+        args = tool_args.repair_jsonish(raw_args)
     except ValueError as exc:
         opened = console.trace_call(telemetry, context, name, None, malformed=True,
                              traced=trace, deferred=trace_together)
@@ -261,7 +262,7 @@ def _is_read_only_call(pc: PendingToolCall, registry: ToolRegistry) -> bool:
     if tool is None or pc.validation_error is not None:
         return False
     try:
-        args = tool_calls.repair_jsonish(pc.arguments())
+        args = tool_args.repair_jsonish(pc.arguments())
     except ValueError:
         return False
     return call_is_read_only(tool, args)

@@ -2,7 +2,7 @@
 the default model.
 
 Each key in `KEYS` that is in neither the environment nor ~/.js/etc/auth/.env is asked
-for in the terminal; an answer is appended to ~/.js/etc/auth/.env, which is kept at mode
+for in the terminal; an answer is saved to ~/.js/etc/auth/.env, which is kept at mode
 600, and Enter skips the key. When the `MODEL` js starts with has no
 provider to run on, the operator can add a provider through the login flow.
 A rerun asks only about what is still missing. Without a terminal nothing is
@@ -15,7 +15,6 @@ to ~/.js/etc/auth/.env.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from collections.abc import Callable, Mapping, MutableMapping
@@ -47,58 +46,34 @@ KEYS: tuple[tuple[str, str], ...] = (
 Ask = Callable[[str], "str | None"]
 
 
-def missing_keys(environ: Mapping[str, str], env_file: Path, *, keys=None) -> list[tuple[str, str]]:
+def missing_keys(environ: Mapping[str, str], env_file: Path) -> list[tuple[str, str]]:
     """The `KEYS` entries set neither in ``environ`` nor in ``env_file``."""
     try:
         saved = dotenv.parse(env_file.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         saved = {}
-    return [(name, use) for name, use in (KEYS if keys is None else keys)
+    return [(name, use) for name, use in KEYS
             if not environ.get(name, "").strip() and not saved.get(name, "").strip()]
-
-
-def _env_value(value: str) -> str:
-    """``value`` as `dotenv.parse` reads it back: quoted when bare text would
-    lose a space, an inline comment or its quotes."""
-    if value and not any(ch.isspace() or ch in "#'\"" for ch in value):
-        return value
-    return json.dumps(value, ensure_ascii=True)
-
-
-def save_key(env_file: Path, name: str, value: str) -> None:
-    """Append `name=value` to ``env_file``, creating it, and leave it mode 600."""
-    env_file.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        before = env_file.read_bytes()
-    except FileNotFoundError:
-        before = b""
-    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as handle:
-        os.fchmod(handle.fileno(), 0o600)
-        if before and not before.endswith(b"\n"):
-            handle.write("\n")
-        handle.write(f"{name}={_env_value(value)}\n")
 
 
 class Cancelled(Exception):
     """The operator pressed Ctrl-C or closed the terminal at a prompt."""
 
 
-def ask_keys(environ: Mapping[str, str], env_file: Path, ask: Ask, *, keys=None, say=None) -> list[str]:
+def ask_keys(environ: Mapping[str, str], env_file: Path, ask: Ask) -> list[str]:
     """Ask for each missing key and save the answers. An empty answer skips a
     key; None, the terminal closing or Ctrl-C, raises Cancelled so the install
     stops instead of going on to the next question. Returns the names saved."""
-    announce = msgs.say if say is None else say
     saved: list[str] = []
-    for name, use in missing_keys(environ, env_file, keys=keys):
+    for name, use in missing_keys(environ, env_file):
         answer = ask(msgs.INSTALL_ASK_KEY.words(name=name, use=use))
         if answer is None:
             raise Cancelled
         value = answer.strip()
         if not value:
             continue
-        save_key(env_file, name, value)
-        announce(msgs.INSTALL_KEY_SAVED, name=name, path=env_file)
+        dotenv.set_value(env_file, name, value)
+        msgs.say(msgs.INSTALL_KEY_SAVED, name=name, path=env_file)
         saved.append(name)
     return saved
 
@@ -134,22 +109,9 @@ def _say_unrouted(model_id: str | None) -> None:
         msgs.say(msgs.INSTALL_MODEL_UNSET)
 
 
-MODEL_ANSWERS: Mapping[str, str] = {"a": "add"}
-
-
-def _model_question(message: msgs.Message, answers: Mapping[str, str]) -> str:
-    def keymap(table):
-        return {action: tuple((word,) for word, target in table.items() if target == action)
-                for action in set(table.values())}
-
-    return message.with_keymap(keymap(answers), keymap(MODEL_ANSWERS)).words()
-
-
-def ask_model(environ: Mapping[str, str], ask: Ask, *, add_provider: Callable[[], Any],
-              answers: Mapping[str, str] | None = None) -> None:
+def ask_model(environ: Mapping[str, str], ask: Ask, *, add_provider: Callable[[], Any]) -> None:
     """When the default model does not route: offer the login flow to add a
     provider until the default model routes or the operator skips."""
-    answers = MODEL_ANSWERS if answers is None else answers
     model_id, routes = default_model(environ)
     if routes:
         return
@@ -162,10 +124,10 @@ def ask_model(environ: Mapping[str, str], ask: Ask, *, add_provider: Callable[[]
                                                          models=msgs.plural(len(cache.get(provider_id, [])), "model"))
                              for provider_id in sorted(saved))
             msgs.say(msgs.INSTALL_LOGINS, logins=rows)
-        choice = (ask(_model_question(msgs.INSTALL_ASK_PROVIDER, answers)) or "").strip().lower()
+        choice = (ask(msgs.INSTALL_ASK_PROVIDER.words()) or "").strip().lower()
         if not choice:
             return
-        if answers.get(choice) == "add":
+        if choice == "a":
             add_provider()
             # The new login may be the default model's provider: then the
             # default routes and there is nothing left to ask.
@@ -197,7 +159,7 @@ def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None
         # so `TYPESAFE_API_KEY=... install.sh --yes` keeps it for later runs.
         for name, _use in missing_keys({}, env_file) if yes else ():
             if env.get(name, "").strip():
-                save_key(env_file, name, env[name].strip())
+                dotenv.set_value(env_file, name, env[name].strip())
         missing = missing_keys(env, env_file)
         if missing:
             msgs.say(msgs.INSTALL_KEYS_MISSING, names=", ".join(name for name, _use in missing), path=env_file)

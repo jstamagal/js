@@ -51,7 +51,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import archive, media, messages as msgs, oslock, paths
+from . import archive, atomic, media, messages as msgs, oslock, paths
 
 if TYPE_CHECKING:
     from .config import Config
@@ -493,14 +493,8 @@ def write_latest(agent_state_dir: Path, session_file: Path) -> None:
         before = None
     if isinstance(before, dict) and "chat" not in before:
         return
-    agent_state_dir.mkdir(parents=True, exist_ok=True)
-    tmp = agent_state_dir / f".latest.{secrets.token_hex(6)}.tmp"
-    tmp.write_text(
-        json.dumps({"chat": link_name(chat_of(session_file)), "session_name": display_name(session_file)},
-                   separators=(",", ":")) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(tmp, agent_state_dir / "latest.json")
+    latest = {"chat": link_name(chat_of(session_file)), "session_name": display_name(session_file)}
+    atomic.write(agent_state_dir / "latest.json", (json.dumps(latest, separators=(",", ":")) + "\n").encode("utf-8"))
 
 
 def read_latest(agent_state_dir: Path) -> Path | None:
@@ -759,9 +753,7 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
                 directory.rmdir()
                 return taken
             # The record names no workspace of the layout: this claim replaces it.
-            staged = record.with_name(f".{record.name}.{secrets.token_hex(4)}")
-            staged.write_text(text, encoding="utf-8")
-            os.replace(staged, record)
+            atomic.write(record, text.encode("utf-8"))
             return directory
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(text)

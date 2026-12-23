@@ -786,7 +786,6 @@ ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so
 ALIAS_UNKNOWN_COMMAND = Message("alias {name}: unknown command {verb}")
 KEY_UNBOUND = "unbound"
 _HINT_ACTIONS = {
-    "INSTALL_ASK_PROVIDER": {"a": ("add",)},
     "TURN_RUNNING": {"^C": ("interrupt",)},
     "STARTUP_HINT": {"Ctrl-D": ("eof",)},
     "PICKER_KEYS": {"↑↓/jk": ("up", "down"), "pgup/pgdn": ("page_up", "page_down"),
@@ -2493,8 +2492,6 @@ KERNEL_MORE_LINES = Message("... {count} more lines. The model got the full text
 KERNEL_MORE_CODE_LINES = Message("... {count} more lines of code.")
 KERNEL_EVENT_MORE_LINES = Message("... {count} more lines.")
 KERNEL_CELL = Message("Kernel cell {cell}:")
-KERNEL_CELL_INTERRUPTED = Message("Cell interrupted.")
-KERNEL_STOPPED = Message("SIGINT sent. Namespace intact.")
 KERNEL_PANEL_TITLE = Message("Kernel cell {cell}")
 KERNEL_STARTED = Message("Kernel started in {cwd}")
 KERNEL_RESTARTED = Message("Kernel restarted. Namespace cleared.")

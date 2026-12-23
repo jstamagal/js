@@ -215,7 +215,7 @@ def _widen_over_whitespace(
     whitespace. A span never grows into its neighbour."""
     lines = old.splitlines(keepends=True)
     first_body, first_trailing, first_ending = _line_parts(lines[0])
-    last_body, last_trailing, last_ending = _line_parts(lines[-1])
+    _, last_trailing, last_ending = _line_parts(lines[-1])
     back = len(first_trailing) if first_ending and not first_body else 0
     forward = 0 if last_ending else len(last_trailing)
 

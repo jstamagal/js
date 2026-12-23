@@ -11,6 +11,7 @@ in place. A forced refresh is available from js CLI/REPL commands.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import ipaddress
 import json
@@ -21,7 +22,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing
 from contextvars import ContextVar
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime, timedelta
@@ -36,6 +36,7 @@ import modelsdotdev
 from modelsdotdev._internal import data as modelsdotdev_data, sync as modelsdotdev_sync
 
 from . import (
+    atomic,
     messages as msgs,
     model_matching,
     oslock,
@@ -177,15 +178,9 @@ def _saved_rows(stamp: list) -> tuple[_ModelRow, ...] | None:
 
 
 def _save_rows(stamp: list, rows: tuple[_ModelRow, ...]) -> None:
-    target = _rows_file()
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", dir=target.parent, prefix=f".{target.name}.", suffix=".tmp",
-                                         delete=False, encoding="utf-8") as staged:
-            json.dump({"stamp": stamp, "rows": [astuple(row) for row in rows]}, staged)
-        os.replace(staged.name, target)
-    except OSError:
-        pass
+    saved = json.dumps({"stamp": stamp, "rows": [astuple(row) for row in rows]})
+    with contextlib.suppress(OSError):
+        atomic.write(_rows_file(), saved.encode("utf-8"), mode=0o600)
 
 
 @_catalog_cache(maxsize=1)
@@ -221,7 +216,7 @@ def _release_dates() -> dict[str, str]:
     path = _custom_db_path()
     if not path.is_file():
         return {}
-    with closing(sqlite3.connect(path)) as connection:
+    with contextlib.closing(sqlite3.connect(path)) as connection:
         exists = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_release_dates'"
         ).fetchone()
@@ -237,7 +232,7 @@ def _generate_database(*, output: Path) -> None:
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as staging_dir:
         staged = Path(staging_dir) / output.name
         modelsdotdev_sync._write_database(payload, staged, modelsdotdev_sync.API_URL)
-        with closing(sqlite3.connect(staged)) as connection:
+        with contextlib.closing(sqlite3.connect(staged)) as connection:
             connection.execute(
                 "CREATE TABLE model_release_dates (full_id TEXT PRIMARY KEY, release_date TEXT NOT NULL)"
             )
@@ -760,7 +755,7 @@ def _read_db_metadata(path: Path) -> dict[str, str] | None:
     if not path.is_file():
         return None
     try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             rows = connection.execute("SELECT key, value FROM metadata").fetchall()
     except sqlite3.Error:
         return None
@@ -853,7 +848,7 @@ def catalog_is_stale(
     if current - checked_at >= timedelta(seconds=age_max):
         return True
     try:
-        with closing(sqlite3.connect(status.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        with contextlib.closing(sqlite3.connect(status.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             return connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_release_dates'"
             ).fetchone() is None

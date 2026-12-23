@@ -53,7 +53,7 @@ class CappedProcessTimeout(subprocess.TimeoutExpired):
         self.stderr_truncated = stderr_truncated
 
 
-def _utf8_end(buf: bytes | bytearray) -> int:
+def utf8_end(buf: bytes | bytearray) -> int:
     """Length of ``buf`` without a trailing, incomplete UTF-8 character."""
     for back in range(1, min(4, len(buf)) + 1):
         byte = buf[-back]
@@ -248,7 +248,7 @@ class _StreamCapture:
         path = self.ensure_spilled()
         head_n = budget // 2
         head = self.read(start, start + head_n)
-        head = head[:_utf8_end(head)]
+        head = head[:utf8_end(head)]
         cut = head.rfind(b"\n", max(0, len(head) - _LINE_SNAP))
         head = head[:cut + 1] if cut >= 0 else head
         tail = self.read(total - (budget - head_n), total)

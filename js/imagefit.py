@@ -15,9 +15,8 @@ import mimetypes
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
 
-from . import paths
+from . import atomic, paths
 
 MAX_EDGE = 2000
 MAX_BYTES = 5 * 1024 * 1024 * 3 // 4
@@ -145,10 +144,5 @@ def stored(fitted: Fitted) -> Path:
     suffix = mimetypes.guess_extension(fitted.mime) or ".img"
     path = paths.tmp_dir() / f"image-{hashlib.sha256(fitted.data).hexdigest()[:24]}{suffix}"
     if not path.exists():
-        partial = path.with_name(f".{path.name}.{uuid4().hex}.partial")
-        try:
-            partial.write_bytes(fitted.data)
-            partial.replace(path)
-        finally:
-            partial.unlink(missing_ok=True)
+        atomic.write(path, fitted.data)
     return path

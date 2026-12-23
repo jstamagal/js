@@ -346,27 +346,24 @@ def digest(seat: swarm.Agent | None) -> str:
     kinds: dict[str, list[str]] = {START: [], GIT: [], CHANGED: [], TOOL: []}
     # The changes outside its folder its posts counted but did not name.
     unnamed = 0
-    with contextlib.suppress(OSError), open(seat.room.log, encoding="utf-8") as f:
-        for raw in f:
-            with contextlib.suppress(ValueError, KeyError):
-                msg = swarm.Msg.loads(raw)
-                if msg.sender != seat.name or msg.kind not in kinds:
-                    continue
-                lines = msg.body.splitlines()
-                if msg.kind == CHANGED:
-                    if lines[0].startswith(f"{OUTSIDE}: "):
-                        lines = [lines[0].removeprefix(f"{OUTSIDE}: ")]
-                    elif re.match(rf"\d+ changes {OUTSIDE}, ", lines[0]):
-                        lines = lines[1:]
-                        if (more := re.fullmatch(r"and (\d+) more", lines[-1])) is not None:
-                            unnamed += int(more[1])
-                            lines = lines[:-1]
-                    else:
-                        continue
-                elif msg.kind == TOOL:
-                    lines = [line.removeprefix("picked up ").removesuffix(", which it did not start with")
-                             for line in lines]
-                kinds[msg.kind] += lines
+    for msg in _logged(seat.room.log)[0]:
+        if msg.sender != seat.name or msg.kind not in kinds:
+            continue
+        lines = msg.body.splitlines()
+        if msg.kind == CHANGED:
+            if lines[0].startswith(f"{OUTSIDE}: "):
+                lines = [lines[0].removeprefix(f"{OUTSIDE}: ")]
+            elif re.match(rf"\d+ changes {OUTSIDE}, ", lines[0]):
+                lines = lines[1:]
+                if (more := re.fullmatch(r"and (\d+) more", lines[-1])) is not None:
+                    unnamed += int(more[1])
+                    lines = lines[:-1]
+            else:
+                continue
+        elif msg.kind == TOOL:
+            lines = [line.removeprefix("picked up ").removesuffix(", which it did not start with")
+                     for line in lines]
+        kinds[msg.kind] += lines
     if not any(kinds.values()):
         return ""
 
@@ -420,6 +417,23 @@ class Pickups:
 
 # -- the board log ---------------------------------------------------------------
 
+def _logged(log: Path, at: int = 0) -> tuple[list[swarm.Msg], int]:
+    """The messages of a room's log from byte ``at`` on, and where the next
+    read starts: a line still being written is left for it."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(at)
+            chunk = f.read()
+    except OSError:
+        return [], at
+    end = chunk.rfind(b"\n") + 1
+    found = []
+    for raw in chunk[:end].splitlines():
+        with contextlib.suppress(ValueError, KeyError):
+            found.append(swarm.Msg.loads(raw.decode("utf-8", "replace")))
+    return found, at + end
+
+
 class Recent:
     """The latest messages of one room's log by seat, read as the log grows:
     what the agents pane shows under a worker."""
@@ -435,28 +449,13 @@ class Recent:
         if seat is None:
             return []
         root = seat.room.root
-        self._read(root, seat.room.log)
-        return list(self.by_seat.get((root, seat.name), ()))
-
-    def _read(self, root: Path, log: Path) -> None:
-        at = self.at.get(root, 0)
-        try:
-            with open(log, "rb") as f:
-                f.seek(at)
-                chunk = f.read()
-        except OSError:
-            return
-        end = chunk.rfind(b"\n") + 1
-        self.at[root] = at + end
-        for raw in chunk[:end].splitlines():
-            try:
-                msg = swarm.Msg.loads(raw.decode("utf-8", "replace"))
-            except (ValueError, KeyError):
-                continue
+        messages, self.at[root] = _logged(seat.room.log, self.at.get(root, 0))
+        for msg in messages:
             for name in {msg.sender, msg.to}:
                 kept = self.by_seat.setdefault((root, name), [])
                 kept.append(msg)
                 del kept[:-self.KEEP]
+        return list(self.by_seat.get((root, seat.name), ()))
 
 
 class Received:
@@ -482,25 +481,10 @@ class Received:
     def read(self) -> bool:
         """Take in what the log gained since the last read; whether the seat
         received anything in it."""
-        try:
-            with open(self.seat.room.log, "rb") as f:
-                f.seek(self.at)
-                chunk = f.read()
-        except OSError:
-            return False
-        end = chunk.rfind(b"\n") + 1
-        self.at += end
-        came = False
-        for raw in chunk[:end].splitlines():
-            try:
-                msg = swarm.Msg.loads(raw.decode("utf-8", "replace"))
-            except (ValueError, KeyError):
-                continue
-            if self.counts(msg):
-                self.messages.append(msg)
-                came = True
-        del self.messages[:-self.KEEP]
-        return came
+        messages, self.at = _logged(self.seat.room.log, self.at)
+        came = [msg for msg in messages if self.counts(msg)]
+        self.messages = (self.messages + came)[-self.KEEP:]
+        return bool(came)
 
 
 def live_rooms() -> list[tuple[Path, dict]]:

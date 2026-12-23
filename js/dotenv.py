@@ -15,10 +15,9 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
 
-from . import config, paranoid, paths as _paths, settings as _settings
+from . import atomic, config, paranoid, paths as _paths, settings as _settings
 
 FILENAME = ".env"
 
@@ -129,7 +128,7 @@ def _rewrite(path: Path, name: str, value: str | None) -> bool:
     it changed."""
     target = path.resolve(strict=False)
     try:
-        text = target.read_text(encoding="utf-8")
+        text = target.read_text(encoding="utf-8", errors="surrogateescape")
     except FileNotFoundError:
         if value is None:
             return False
@@ -153,16 +152,7 @@ def _rewrite(path: Path, name: str, value: str | None) -> bool:
     after = "".join(out)
     if after == text and target.exists():
         return False
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            os.fchmod(handle.fileno(), 0o600)
-            handle.write(after)
-        os.replace(temp, target)
-    except BaseException:
-        Path(temp).unlink(missing_ok=True)
-        raise
+    atomic.write(target, after.encode("utf-8", "surrogateescape"), mode=0o600)
     return True
 
 

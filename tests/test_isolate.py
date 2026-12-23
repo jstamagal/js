@@ -122,7 +122,7 @@ def test_instructions_skills_commands_and_toolbox_skip_the_home(mono, monkeypatc
     assert catalog.get("homey") is None and catalog.get("rooty") is None
     assert set(prompt_commands.discover(package)) >= {"pkgcmd"}
     assert "homecmd" not in prompt_commands.discover(package)
-    assert paths.global_toolbox_dir() not in toolbox.toolbox_dirs(package)
+    assert paths.global_toolbox_dir() not in [layer.directory for layer in toolbox.layers(package)]
 
 
 def test_stock_agents_stay_underneath(mono):

@@ -33,7 +33,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -43,7 +42,7 @@ from typing import Any
 
 import httpx
 
-from . import model_matching, oslock, paths, providers, request_params
+from . import atomic, model_matching, oslock, paths, providers, request_params
 
 _CACHE_VERSION = 1
 FETCH_TIMEOUT_S = 30.0
@@ -167,14 +166,9 @@ def refresh() -> int:
 
 def write_cache(models: list[dict], *, fetched_at: float | None = None) -> None:
     """Replace the cache with ``models`` (`id`, `canonical_id`, `cost`)."""
-    path = cache_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"version": _CACHE_VERSION, "url": models_url(),
                "fetched_at": time.time() if fetched_at is None else fetched_at, "models": models}
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False,
-                                     prefix=".models.", suffix=".json") as stream:
-        json.dump(payload, stream)
-    os.replace(stream.name, path)
+    atomic.write(cache_path(), json.dumps(payload).encode("utf-8"), mode=0o600)
 
 
 def ensure_fresh() -> None:

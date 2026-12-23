@@ -2,7 +2,7 @@
 
 import pytest
 
-from js import dotenv, install
+from js import dotenv
 
 
 @pytest.mark.parametrize("value", [
@@ -10,10 +10,10 @@ from js import dotenv, install
     "back\\slash and \"quote\"", "literal\\n not newline", "actual\nnewline",
     "tabs\tand\rcarriage", "Unicode: 界 🐒", "line\u2028separator", "", "ends\\", "space ends\\",
 ])
-def test_save_key_value_roundtrips(tmp_path, value):
+def test_a_set_value_roundtrips(tmp_path, value):
     path = tmp_path / ".env"
     path.write_text("UNRELATED=keep\nKEY=old\n", encoding="utf-8")
-    install.save_key(path, "KEY", value)
+    dotenv.set_value(path, "KEY", value)
     assert dotenv.parse(path.read_text(encoding="utf-8")) == {"UNRELATED": "keep", "KEY": value}
 
 

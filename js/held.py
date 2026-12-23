@@ -24,7 +24,7 @@ from json.decoder import JSONDecoder, scanstring
 from pathlib import Path
 from typing import Any
 
-from . import jail, paths, session_store, settings as _settings, snippets
+from . import atomic, jail, paths, session_store, settings as _settings, snippets
 
 _LOCK = threading.Lock()
 _MADE: set[Path] = set()
@@ -140,15 +140,7 @@ def hold(context: Any, text: str, file_path: str | None) -> Held:
         number = _next_number(directory, session, files)
         base = re.sub(r"[^\w.-]", "_", Path(str(file_path or "")).name).lstrip(".") or "content"
         target = directory / f"{session}-{number}-{base}"
-        temporary = directory / f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-            os.replace(temporary, target)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
+        atomic.write(target, data, mode=0o600)
         _MADE.add(target)
     return Held(f"h{number}", target, stored)
 

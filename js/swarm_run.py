@@ -595,8 +595,13 @@ class Runner:
             events.emit("agent_end", reason=reason)
 
 
-def load_spec(path: str | os.PathLike[str]) -> tuple[Path, list[AgentSpec], int | None]:
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+def _read_spec(path: str | os.PathLike[str]) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _bus_and_agents(raw: dict) -> tuple[Path, list[AgentSpec]]:
+    """The bus directory and the agents a spec names; a ValueError for a spec
+    that cannot run."""
     root = Path(str(raw.get("root") or "")).expanduser()
     if not str(raw.get("root") or ""):
         raise ValueError(msgs.SWARM_RUN_THE_SPEC_NEEDS_A_ROOT_THE_BUS.format())
@@ -606,14 +611,16 @@ def load_spec(path: str | os.PathLike[str]) -> tuple[Path, list[AgentSpec], int 
     names = [a.name for a in agents]
     if len(set(names)) != len(names):
         raise ValueError(msgs.SWARM_RUN_AGENT_NAMES_REPEAT.format(value=', '.join(n for n in names if names.count(n) > 1)))
-    slots = raw.get("slots")
-    return root, agents, None if slots is None else int(slots)
+    return root, agents
 
 
 def run(path: str | os.PathLike[str], out: TextIO | None = None, *, configure=None, slots: int | None = None) -> int:
-    root, agents, spec_slots = load_spec(path)
-    control = json.loads(Path(path).read_text(encoding="utf-8")).get("control")
-    runner = Runner(root, agents, spec_slots if slots is None else slots, out or sys.stdout, configure=configure,
+    raw = _read_spec(path)
+    root, agents = _bus_and_agents(raw)
+    control, spec_slots = raw.get("control"), raw.get("slots")
+    if slots is None and spec_slots is not None:
+        slots = int(spec_slots)
+    runner = Runner(root, agents, slots, out or sys.stdout, configure=configure,
                     control=None if control is None else int(control))
     return asyncio.run(runner.run())
 
@@ -710,8 +717,8 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
 
     out = out or sys.stdout
     if raw is None:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    root, agents, _slots = load_spec(path)
+        raw = _read_spec(path)
+    root, agents = _bus_and_agents(raw)
     room = swarm.Room(root)
     for agent in agents:
         room.join(agent.name)
@@ -719,7 +726,7 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
     shards.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
     # The spec's agents and every one a runner started besides (a recruit).
-    names: list[str] = [str(a.get("name")) for a in raw.get("agents") or []]
+    names: list[str] = [agent.name for agent in agents]
     children: list[subprocess.Popen] = []
     # The write end of each runner's control pipe.
     controls: list[int] = []
@@ -882,7 +889,7 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
 def main(path: str) -> int:
     try:
         paths.configure_home()
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = _read_spec(path)
         if raw.get("jail"):
             # The jail is process-wide: each runner of a sharded run enters
             # it here, from the share it is given.
