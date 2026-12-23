@@ -8,7 +8,9 @@ with the metrics. The colours are /fset's `COLOR_*` entries (`js.fset`).
 
 from __future__ import annotations
 
+import fnmatch
 import functools
+import importlib
 import json
 import os
 import re
@@ -25,7 +27,7 @@ from .control_sequences import SGR, clean
 from .display import Theme, render_console, setting, theme
 from .text_bytes import elide
 from .text_layout import TAB, block_width, cells, cut_points
-from .toolkit import outcome as _outcome
+from .toolkit import STOCK_CONTEXT, outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
 from .toolkit.tool_screen import ScreenResult, bookkeeping_row, call_kind, declared, tool_output
 from .toolkit.tool_suites import display_name
@@ -123,10 +125,10 @@ def metrics(output: ScreenResult, *, shown: int | None = None, lines: int | None
 
 
 def short_path(path: str) -> str:
-    """`path` under the working directory as a relative path, under the home
+    """`path` under js's working directory as a relative path, under the home
     directory as `~/…`, anything else unchanged. Run from the home directory
-    itself, a path there is `~/…`."""
-    home, cwd = os.path.expanduser("~"), os.getcwd()
+    itself, a path there is `~/…`. The directory may be gone from the disk."""
+    home, cwd = os.path.expanduser("~"), str(STOCK_CONTEXT.cwd)
     bases = ((home, "~/"),) if cwd.rstrip("/") == home.rstrip("/") else ((cwd, ""), (home, "~/"))
     for base, prefix in bases:
         if base not in ("", "/") and path.startswith(base.rstrip("/") + "/"):
@@ -220,19 +222,35 @@ def _lexer(name: str, args: dict, body: str) -> str:
     return _path_lexer(args, body) if language is None else language
 
 
+# The pygments modules whose lexers also claim names they share
+# (`alias_filenames`, which pygments' own table leaves out).
+SHARING_LEXER_MODULES = {"pygments.lexers.javascript", "pygments.lexers.templates"}
+
+
+def _takes(pattern: str, filename: str) -> bool:
+    """`fnmatchcase`, without a compiled pattern for a plain name or `*.ext`."""
+    tail = pattern.removeprefix("*")
+    if any(char in tail for char in "*?["):
+        return fnmatch.fnmatchcase(filename, pattern)
+    return filename == pattern if tail == pattern else filename.endswith(tail)
+
+
 @functools.lru_cache(maxsize=256)
 def _claiming_lexers(filename: str) -> tuple[tuple[Any, bool], ...]:
     """Every pygments lexer that takes a file named ``filename``, each with
-    whether the name is one of its own (not one it shares)."""
-    from pygments.lexers import _fn_matches, _iter_lexerclasses
+    whether the name is one of its own (not one it shares). Only the modules
+    of lexers that may take it are imported, not all of pygments."""
+    from pygments.lexers import LEXERS
 
-    claiming: dict[Any, bool] = {}
-    for lexer in _iter_lexerclasses():
-        if any(_fn_matches(filename, pattern) for pattern in lexer.filenames):
-            claiming[lexer] = True
-        elif any(_fn_matches(filename, pattern) for pattern in lexer.alias_filenames):
-            claiming[lexer] = False
-    return tuple(claiming.items())
+    claiming: list[tuple[Any, bool]] = []
+    for name in sorted(LEXERS):
+        module, _title, _aliases, patterns, _mimetypes = LEXERS[name]
+        own = any(_takes(pattern, filename) for pattern in patterns)
+        if own or module in SHARING_LEXER_MODULES:
+            lexer = getattr(importlib.import_module(module), name)
+            if own or any(_takes(pattern, filename) for pattern in lexer.alias_filenames):
+                claiming.append((lexer, own))
+    return tuple(claiming)
 
 
 def _filename_lexer(path: str, body: str) -> str | None:
@@ -240,31 +258,26 @@ def _filename_lexer(path: str, body: str) -> str | None:
     file at ``path``, without its walk over every lexer on each call; None
     when no lexer takes the name. Of several lexers certain of the text, the
     first registered."""
-    try:
-        claiming = _claiming_lexers(os.path.basename(path))
-    except ImportError:
-        return None
+    claiming = _claiming_lexers(os.path.basename(path))
     if not claiming:
         return None
-    chosen = claiming[0][0]
-    if len(claiming) > 1:
-        ranked = []
-        for lexer, own in claiming:
-            score = lexer.analyse_text(body)
-            if score == 1.0:
-                ranked = [((score, own, lexer.priority, lexer.__name__), lexer)]
-                break
-            ranked.append(((score, own, lexer.priority, lexer.__name__), lexer))
-        chosen = max(ranked, key=lambda pair: pair[0])[1]
+    chosen, best = claiming[0][0], None
+    for lexer, own in claiming if len(claiming) > 1 else ():
+        rank = (lexer.analyse_text(body), own, lexer.priority, lexer.__name__)
+        if best is None or rank > best or rank[0] == 1.0:
+            chosen, best = lexer, rank
+        if rank[0] == 1.0:
+            break
     return chosen.aliases[0] if chosen.aliases else chosen.name
 
 
 def _path_lexer(args: dict, body: str) -> str:
-    """The lexer for `body`, guessed from the call's path."""
+    """The lexer for `body`, guessed from the call's path: by its name, else
+    by its extension alone."""
     path = args.get("file_path") or args.get("path")
     if isinstance(path, str) and path:
         try:
-            return (body and _filename_lexer(path, body)) or Syntax.guess_lexer(path, body)
+            return (body and _filename_lexer(path, body)) or Syntax.guess_lexer(path)
         except Exception:  # noqa: BLE001 - pygments lookup on an odd path
             return "text"
     return "text"

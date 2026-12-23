@@ -46,10 +46,18 @@ def test_an_exchange_rendered_without_colour_is_the_coloured_one_with_its_colour
 
 
 @pytest.mark.parametrize("path", ["a.py", "lib/b.c", "m.h", "index.html", "Makefile", "r.rs", "p.pl", "d.m",
-                                  "notes.md", "data.json", "noext", "z.unknownext", "CMakeLists.txt"])
+                                  "notes.md", "data.json", "noext", "z.unknownext", "CMakeLists.txt",
+                                  "page.tpl", "x.php", "x.js", "x.css", "x.xhtml", "x.lasso8", "Dockerfile", ".bashrc"])
 @pytest.mark.parametrize("body", ["int main(){}\n", "<html>{% block %}</html>", "@interface Foo\n@end\n", "foo :- bar.\n"])
 def test_the_lexer_for_a_path_is_the_one_pygments_guesses(path, body):
     assert tool_display._path_lexer({"file_path": path}, body) == Syntax.guess_lexer(path, body)
+
+
+def test_the_lexers_that_share_file_names_are_in_the_modules_named_for_it():
+    from pygments.lexers import LEXERS, find_lexer_class
+
+    assert tool_display.SHARING_LEXER_MODULES == {
+        module for module, title, *_ in LEXERS.values() if find_lexer_class(title).alias_filenames}
 
 
 def test_several_colours_from_one_read_are_each_colour_looked_up_alone():

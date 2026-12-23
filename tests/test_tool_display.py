@@ -522,3 +522,20 @@ def test_a_fold_hint_never_splits_a_header_that_wraps(rail, monkeypatch):
     finally:
         fset.bind_settings(None)
     assert header.endswith("echo ab") and following.endswith("c" * 50)
+
+
+def test_rows_are_drawn_the_same_once_the_working_directory_is_gone(tmp_path, monkeypatch):
+    """js-vkpw: a command may delete the directory js was started in."""
+    here = tmp_path / "gone"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(tool_display.STOCK_CONTEXT, "cwd", here)
+    monkeypatch.setattr(fset, "LOOKUP_S", 0.0)
+
+    def drawn() -> list[str]:
+        return [_shown("read", "1|x = 1", 1, args={"path": str(here / "notes.py")}), msgs.NO_JOBS.line()]
+
+    before = drawn()
+    assert "notes.py" in before[0] and str(here) not in before[0]
+    here.rmdir()
+    assert drawn() == before
