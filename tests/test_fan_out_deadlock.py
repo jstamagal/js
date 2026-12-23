@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tool_loading import after_loading
-from turn_driver import reply
+from turn_driver import config, reply
 
 from js import runtime, supervisor
 from js.config import Config
@@ -32,25 +32,8 @@ from js.toolkit.registry import build_default_registry
 
 def _make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
     base = tmp_path / ".js" / "var" / "sessions" / agent
-    return Config(
-        agent_id=agent,
-        agent_dir=base,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=base / ".history",
-        sessions_dir=base,
-        session_file=base / "auto" / "session.jsonl",
-        prompts_dir=prompts,
-    )
+    return config(tmp_path, agent_id=agent, agent_dir=base, sessions_dir=base,
+                  session_file=base / "auto" / "session.jsonl", prompts_dir=prompts)
 
 
 def _pending_user_text(messages: list) -> str:

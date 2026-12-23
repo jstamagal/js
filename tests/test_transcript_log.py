@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 from prompt_toolkit.application import Application, create_app_session
 from repl_driver import stub_screen, turn_stub
-from turn_driver import js, reply
+from turn_driver import config, js, reply
 
 from js import cli, console, conversation, run_assembly, runtime, screen, transcript
 from js.config import Config
@@ -20,30 +20,9 @@ def _cfg(tmp_path: Path, log_dir: Path, *, session_name: str = "sess.jsonl") -> 
     prompts.mkdir(exist_ok=True)
     (prompts / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     sessions = tmp_path / ".js" / "var" / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=sessions,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=sessions / ".history",
-        sessions_dir=sessions,
-        session_file=sessions / Path(session_name).stem / "session.jsonl",
-        prompts_dir=prompts,
-        settings={
-            "REQUEST_LOG": False, "TRANSCRIPT_LOG_DIR": str(log_dir)
-        },
-        debug_autolog=False,
-        transcript_log_dir=str(log_dir),
-    )
+    return config(tmp_path, {"REQUEST_LOG": False, "TRANSCRIPT_LOG_DIR": str(log_dir)}, agent_dir=sessions,
+                  sessions_dir=sessions, session_file=sessions / Path(session_name).stem / "session.jsonl",
+                  prompts_dir=prompts, debug_autolog=False, transcript_log_dir=str(log_dir))
 
 
 def test_transcript_log_knob_defaults_on(monkeypatch, tmp_path):

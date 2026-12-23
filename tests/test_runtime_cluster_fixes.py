@@ -11,10 +11,9 @@ from types import SimpleNamespace
 
 import ai
 import pytest
-from turn_driver import one_turn, reply
+from turn_driver import config, one_turn, reply
 
 from js import debug_trace, history_record, model_client as MC, result_caps, runtime, turn_call
-from js.config import Config
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
@@ -22,25 +21,8 @@ from js.toolkit.registry import build_default_registry
 
 def _cfg(tmp_path, agent="a"):
     base = tmp_path / "s" / agent
-    return Config(
-        agent_id=agent,
-        agent_dir=base,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=base / ".history",
-        sessions_dir=base,
-        session_file=base / "auto.jsonl",
-        prompts_dir=tmp_path / "p" / agent,
-    )
+    return config(tmp_path, agent_id=agent, agent_dir=base, model="offline-test-model", sessions_dir=base,
+                  session_file=base / "auto.jsonl")
 
 
 class _Recorder:

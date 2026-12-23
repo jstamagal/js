@@ -48,25 +48,8 @@ def fresh_tool_context(monkeypatch, tmp_path):
 def _prompt_cfg(tmp_path: Path, prompts: Path, session_stem: str) -> Config:
     """A test-agent Config whose session file is sessions/test-agent/<session_stem>/session.jsonl."""
     agent_dir = tmp_path / ".js" / "var" / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=agent_dir,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=agent_dir,
-        session_file=agent_dir / session_stem / "session.jsonl",
-        prompts_dir=prompts,
-    )
+    return config(tmp_path, agent_id="test-agent", agent_dir=agent_dir, model="offline-test-model", sessions_dir=agent_dir,
+                  session_file=agent_dir / session_stem / "session.jsonl", prompts_dir=prompts)
 
 
 def _continue_args(err: str) -> list[str]:
