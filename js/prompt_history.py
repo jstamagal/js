@@ -27,7 +27,7 @@ from pathlib import Path
 
 from prompt_toolkit.history import History
 
-from . import pastes
+from . import jsrc_line, pastes, settings
 
 
 @dataclass(frozen=True)
@@ -134,9 +134,18 @@ def append_entry(path: Path, entry: Entry) -> None:
         os.close(fd)
 
 
+def _sets_secret(line: str) -> bool:
+    """Whether ``line`` is a `/set` of a setting whose value is a secret."""
+    line = line.strip()
+    verb, arg = (line.startswith("/") and jsrc_line.split_command(line)) or ("", "")
+    spec = settings.spec_for(jsrc_line.first_word(arg)[0]) if verb == "set" else None
+    return spec is not None and spec.secret
+
+
 class PromptHistory(History):
     """The prompt history file as the input line's history. ``origin()`` is
-    read when an entry is stored and when the history loads."""
+    read when an entry is stored and when the history loads. A line that sets
+    a secret, an API key say, is not kept."""
 
     def __init__(self, path: Path, origin: Callable[[], Origin], *,
                  cwd_first: bool = True, limit: int | None = None) -> None:
@@ -149,6 +158,10 @@ class PromptHistory(History):
     def load_history_strings(self) -> Iterable[str]:
         entries = read_entries(self.path, self._limit)
         return browse_order(entries, self._origin().cwd, cwd_first=self._cwd_first)
+
+    def append_string(self, string: str) -> None:
+        if not _sets_secret(string):
+            super().append_string(string)
 
     def store_string(self, string: str) -> None:
         # A prompt is sent whether or not its history line could be written.

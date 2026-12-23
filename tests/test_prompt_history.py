@@ -198,3 +198,14 @@ def test_config_puts_the_history_in_sessions_unless_history_file_says(tmp_path, 
 
     monkeypatch.setenv("JS_HISTORY_FILE", "~/hist.jsonl")
     assert from_env(save_session=False).history_file == tmp_path / "hist.jsonl"
+
+
+def test_a_line_that_sets_a_secret_is_not_kept(tmp_path):
+    path = tmp_path / "history.jsonl"
+    history = _history(path)
+
+    for line in ("/set API_KEY sk-typed", "/set apikey sk-typed", " /SET serper_api_key sk-typed", "/set MODEL some/model"):
+        history.append_string(line)
+
+    assert history.get_strings() == ["/set MODEL some/model"]
+    assert "sk-typed" not in path.read_text(encoding="utf-8")
