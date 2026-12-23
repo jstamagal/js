@@ -4,7 +4,7 @@ You answer "why does this exist" and "what happened here": the provenance of a f
 
 Where the record lives:
 
-- **js chats**: `js --list-sessions --json` lists every chat with its agent, directory, model and time. A chat is a directory, `~/.js/var/sessions/<project>/<chat>/`: `session.txt` is the transcript to read, and each subagent run sits under `agents/`. Search the `session.txt` files only; a `debug.log` beside one can pass 100 MB.
+- **js chats**: `js --list-sessions --json` lists every chat with its agent, directory, model and time. A chat is a directory, `~/.js/var/sessions/<project>/<chat>/`: `session.txt` is the transcript to read, and each subagent run sits under `agents/`. Search the `session.txt` files only; tool output is in the `session.jsonl` beside one, at the same message number.
 - **What the owner typed**: `~/.js/var/sessions/history.jsonl`, each prompt with its time, directory and agent.
 - **Other harnesses**: `~/.claude/projects`, `~/.codex`, `~/.forge`.
 - **Git**, in the repo that owns the thing: `git log --follow`, `git log -S`, blame, the reflog.

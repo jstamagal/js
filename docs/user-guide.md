@@ -78,7 +78,7 @@ with `JS_MODEL`, `MODEL` in `~/.js/settings.json`, or `--model` for one run.
 Settings live in `~/.js/settings.json`, one JSON object in tabs and sections,
 the way a settings screen groups them: `model`, `agent`, `subagents`, `look`,
 `repl`, `tools`, `shell`, `jail`, `mcp`, `compaction`, `requests`, `sessions`,
-`logs`, `system`. Values are real JSON; a key starting with `_` is a comment.
+`system`. Values are real JSON; a key starting with `_` is a comment.
 `defaults/settings.json` in js holds every setting at its stock value, with
 what it does, in the same layout: copy what you want to change.
 
@@ -477,8 +477,7 @@ its launch and end lines show, and the first subagent of a task call to find
 no window free says so. A subagent's window shows everything it streams: its
 launch and end lines, its answer, reasoning, tool exchanges and kernel cells,
 each at the same display levels as the original conversation. A launch or end line that arrives while a
-reply streams in its window waits until the reply has ended. The chat's
-`screen.log` records the original conversation. Output in a hidden window marks it on the
+reply streams in its window waits until the reply has ended. Output in a hidden window marks it on the
 bar's `[Act: ...]` list until you show it; runs of numbers show as one,
 `[Act: 2-9,12]`, and a long list is cut to its first runs and a count on a
 narrow bar.
@@ -688,7 +687,7 @@ a row, and each call is printed once, when it finishes, as its level draws it:
 at `1` a quiet call is a row of its own instead of joining a row per tool, and
 a result, diff or message is cut at `TOOLS_PREVIEW_LINES` as on the screen; at
 `2` every result is cut there; only `3` prints every call whole. A subagent run
-also gets a row when it starts. A saved transcript keeps every call whole.
+also gets a row when it starts. `session.jsonl` keeps every call and the result the model got.
 
 ### Folds
 
@@ -738,9 +737,8 @@ closes it. Demo samples stay in the window and out of the session transcript.
 draw it in another theme or width, and `--extra KEY=VALUE` under another
 setting. It calls no model.
 
-In a saved transcript every call is recorded on its own and its header starts
-with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
-higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and
+In a chat's `session.txt` every call is a line of its own whatever
+`TOOLS_DISPLAY` says, so `grep ' tool:shell '` finds every shell call. Tool output, tool arguments and
 model text are stripped of escape sequences and control bytes before the
 terminal sees them.
 
@@ -1002,7 +1000,7 @@ A benchmark always shows complete reasoning, tool calls and results, and raw
 markdown. Each benchmark still starts from a clean context, and each is saved
 as a chat of its own inside the run's directory, `bench-YYYY-MM-DD-HH-MM[-N]`
 in the start directory's project, named `<agent>-<file stem>` (`/` in the agent
-written `__`), with its `session.jsonl`, `screen.log` and `debug.log`; an
+written `__`), with its `session.jsonl` and `session.txt`; an
 agent's setup exchange is one more such chat, the `setup` row of the JSON.
 `--list-sessions` lists them, and `--session bench-.../NAME` selects one for a
 follow-up. A run that stops early (Ctrl-C, a crash, a provider error) prints
@@ -1017,8 +1015,9 @@ own `session` names the run. Relative stats paths resolve from the run
 directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
 streams events and ends with it.
 
-`--debug` streams the trace to stdout. `--debug-file` writes the rich trace to a
-file and keeps stdout clean. They are mutually exclusive. With `TRACE`
+`--debug` streams the concise trace and the answer to stdout. `--debug-file` writes
+the full request trace (system prompt, tool schemas, messages) to a file and
+keeps stdout clean. They are mutually exclusive. With `TRACE`
 on, a plain one-shot run shows the trace on stderr and keeps stdout answer-only.
 
 `-q` / `--quiet` suppresses the `*** Continue: ...` resume hint that one-shot mode

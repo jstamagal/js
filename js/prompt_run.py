@@ -57,7 +57,6 @@ from . import (
     snippets,
     standalone_hooks,
     stats,
-    transcript as transcript_mod,
     usage as usage_mod,
 )
 from .cli_options import current
@@ -167,21 +166,22 @@ def run(prompt: str | None, **kwargs) -> int:
     """One `-p` run (`_prompt_run`). Once its session is open, the Continue
     line prints on every exit: an answer, no answer, an error, ^C; once its
     turns start, session_end fires before it."""
-    inputs = PromptInputs(prompt, **kwargs)
-    opened: dict = {}
-    try:
-        code = _prompt_run(inputs, opened)
-        events = inputs.events
-        if events is not None and code not in (0, *loop_controller.CONTROL_EXITS) and not events.errored:
-            headless.emit_failure(events, getattr(sys.stderr, "last_line", ""), code)
-        return code
-    finally:
-        if (end := opened.get("end")) is not None:
-            end()
-        if (summary := opened.get("summary")) is not None:
-            summary()
-        if (say_continue := opened.get("say")) is not None:
-            say_continue()
+    with output.unbroken_stdio():
+        inputs = PromptInputs(prompt, **kwargs)
+        opened: dict = {}
+        try:
+            code = _prompt_run(inputs, opened)
+            events = inputs.events
+            if events is not None and code not in (0, *loop_controller.CONTROL_EXITS) and not events.errored:
+                headless.emit_failure(events, getattr(sys.stderr, "last_line", ""), code)
+            return code
+        finally:
+            if (end := opened.get("end")) is not None:
+                end()
+            if (summary := opened.get("summary")) is not None:
+                summary()
+            if (say_continue := opened.get("say")) is not None:
+                say_continue()
 
 
 def _prompt_run(inputs: PromptInputs, opened: dict) -> int:
@@ -221,7 +221,7 @@ def _asked(inputs: PromptInputs) -> tuple[str | None, list[str]] | int:
 def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[str],
                   opened: dict) -> _PreparedRun | int:
     """The run's config and what its session's last stamp resumes, the saved
-    session made the run's own, the telemetry and transcript, and the
+    session made the run's own, the telemetry, and the
     Continue line the run prints when it ends. An exit code when the config
     does not load."""
     try:
@@ -245,15 +245,12 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
             announce_generated=inputs.session is None and os.environ.get("JS_SESSION") is None,
             model=resumed.model,
         )
-    telemetry = runtime.Telemetry(debug_log=cfg.debug_log)
-    log_cfg = cfg if inputs.save else replace(cfg, session_file=Path(os.devnull))
-    transcript_mod.sync_transcript_sink(log_cfg, getattr(cfg, "settings", {}) or {}, telemetry)
+    telemetry = runtime.Telemetry(session_file=cfg.session_file if inputs.save else None)
     read_only = session_catalog.read_only(cfg.session_file)
-    with transcript_mod.transcript_stdio(telemetry):
-        if read_only is not None:
-            msgs.warn(msgs.CHAT_READ_ONLY, pid=read_only.pid, path=session_store.chat_of(read_only.held))
-        for warning in cfg.jsrc_warnings:
-            msgs.warn(msgs.FAILED_WARN, error=warning)
+    if read_only is not None:
+        msgs.warn(msgs.CHAT_READ_ONLY, pid=read_only.pid, path=session_store.chat_of(read_only.held))
+    for warning in cfg.jsrc_warnings:
+        msgs.warn(msgs.FAILED_WARN, error=warning)
     prepared = _PreparedRun(inputs, prompt, attachments, inputs.reasoning, resumed, cfg, telemetry)
     # A read-only run is in no chat it could be resumed from.
     if inputs.save and inputs.show_continue and read_only is None:
@@ -279,17 +276,15 @@ def _settle(prepared: _PreparedRun) -> int | None:
             run_assembly.PROMPT, prepared.cfg, reasoning=prepared.effort, resumed=resumed,
             config_pins=inputs.config_pins)
     except run_assembly.RunNotSettled as e:
-        with transcript_mod.transcript_stdio(prepared.telemetry):
-            msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(prepared.cfg, e.cause) if e.loading else e.cause)
+        msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(prepared.cfg, e.cause) if e.loading else e.cause)
         return 2
     # A resumed session's reasoning is this session's own choice, like /set,
     # even when it is what the model would pick: its turns and the children
     # they start run on it.
     prepared.settled, prepared.cfg, prepared.effort = settled, settled.config, settled.effort
     if resumed.unreachable is not None:
-        with transcript_mod.transcript_stdio(prepared.telemetry):
-            msgs.warn(msgs.RESUME_MODEL_FALLBACK, stamped=resumed.unreachable,
-                      model=conversation.stamp_label(prepared.cfg.model, prepared.cfg.provider_id))
+        msgs.warn(msgs.RESUME_MODEL_FALLBACK, stamped=resumed.unreachable,
+                  model=conversation.stamp_label(prepared.cfg.model, prepared.cfg.provider_id))
     return None
 
 
@@ -316,9 +311,8 @@ def _load_history(prepared: _PreparedRun) -> bool:
         # The subagents of a chat another process holds may still be running there.
         owner = (prepared.inputs.tool_context or runtime.T.STOCK_CONTEXT).task_owner
         prepared.interrupted = task_records.adopt(cfg.session_file, owner)
-        with transcript_mod.transcript_stdio(prepared.telemetry):
-            for line in task_records.owner_lines(prepared.interrupted, file=sys.stderr):
-                print(line, file=sys.stderr, flush=True)
+        for line in task_records.owner_lines(prepared.interrupted, file=sys.stderr):
+            print(line, file=sys.stderr, flush=True)
     return cut_off
 
 
@@ -388,9 +382,8 @@ def _open_live_state(prepared: _PreparedRun) -> None:
     """The run's `on` handlers from its jsrc files, and the live state its
     events and auto-compaction read."""
     cfg = prepared.cfg
-    with transcript_mod.transcript_stdio(prepared.telemetry):
-        hooks = standalone_hooks.table(cfg, config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()),
-                                              prepared.inputs.sources))
+    hooks = standalone_hooks.table(cfg, config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()),
+                                          prepared.inputs.sources))
     prepared.state = _run_state(cfg, prepared.settled.system, prepared.messages, hooks)
 
 
@@ -416,13 +409,10 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
         # A plain -p -d run's end on stderr: never without -d, in a side mode,
         # under --json or for a protocol client.
         def summary() -> None:
-            with transcript_mod.transcript_stdio(telemetry):
-                session_summary.print_run_lines(prepared.cfg.session_file, prepared.started_at)
+            session_summary.print_run_lines(prepared.cfg.session_file, prepared.started_at)
         opened["summary"] = summary
-    trace_sink = transcript_mod.open_log_sink(debug_trace.DebugTraceSink, debug_trace.trace_paths(
-        cfg, getattr(cfg, "settings", {}) or {}, inputs.debug_file))
+    trace_sink = debug_trace.open_trace(inputs.debug_file)
     telemetry.trace_sink = trace_sink
-    transcript = transcript_mod.transcript_sink(telemetry)
     chat = Conversation(cfg, prepared.settled.system, registry=prepared.settled.registry,
                         context=inputs.tool_context or runtime.T.STOCK_CONTEXT,
                         telemetry=telemetry, messages=prepared.messages)
@@ -445,7 +435,7 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
         getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True)
 
     def turns() -> None:
-        _turns(prepared, chat, transcript, turn_kwargs, cut_off)
+        _turns(prepared, chat, turn_kwargs, cut_off)
 
     previous_sigterm = None
     with contextlib.suppress(ValueError):  # not the main thread: no signal hook
@@ -461,7 +451,8 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
             if cap is not None:
                 cap.arm(run_cap.interrupt_main, on_call=run_cap.meter_line)
             if inputs.debug:
-                _turns_on_the_terminal(prepared, trace_sink, turns)
+                # The concise trace and the streamed answer, live on the terminal.
+                turns()
             else:
                 _turns_captured(prepared, trace_sink, turns)
             if cap is not None:
@@ -469,17 +460,15 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
         except (KeyboardInterrupt, asyncio.CancelledError):
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             capped = cap is not None and cap.ran_out is not None
-            with transcript_mod.transcript_stdio(telemetry):
-                if capped:
-                    message, fields = cap.ran_out_line()
-                    msgs.warn(message, **fields)
-                else:
-                    msgs.warn(msgs.TURN_INTERRUPTED)
-                _stop_subagents(chat)
+            if capped:
+                message, fields = cap.ran_out_line()
+                msgs.warn(message, **fields)
+            else:
+                msgs.warn(msgs.TURN_INTERRUPTED)
+            _stop_subagents(chat)
             return run_cap.EXIT if capped else 130
         except Exception as e:  # noqa: BLE001
-            with transcript_mod.transcript_stdio(telemetry):
-                msgs.warn(msgs.FAILED, error=network_display.error_text(e))
+            msgs.warn(msgs.FAILED, error=network_display.error_text(e))
             code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
             events = inputs.events
             if events is not None and not events.errored:
@@ -516,7 +505,7 @@ def _stop_subagents(chat: Conversation) -> None:
             task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
 
 
-def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: dict, cut_off: bool = False) -> None:
+def _turns(prepared: _PreparedRun, chat: Conversation, turn_kwargs: dict, cut_off: bool = False) -> None:
     """The agent's startup exchanges when the session has no messages, then
     the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
     prompt is not sent."""
@@ -532,7 +521,7 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
     taken = False
     if prompt_spec.exchanges and not prepared.messages:
         initialization = owning_loop.run_owning_loop(agent_messages.initialize(
-            cfg, prompt_spec, prepared.messages, replace(telemetry, transcript_log=transcript),
+            cfg, prompt_spec, prepared.messages, telemetry,
             system=prepared.settled.system, save=inputs.save, trace_override=trace_override,
             tool_context=inputs.tool_context, echo_user=echo_user, prompt=prepared.prompt or "",
             **turn_kwargs,
@@ -549,16 +538,14 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
         return
     if prepared.user_message is None or taken:
         # The exchanges can leave tasks running, as the prompt's turn can.
-        _background_turns(prepared, chat, transcript, echo_user, trace_override, turn_kwargs)
+        _background_turns(prepared, chat, echo_user, trace_override, turn_kwargs)
         return
 
     def started() -> None:
-        """The prompt is on disk, in the transcript and echoed before the
+        """The prompt is on disk and echoed before the
         model is called."""
         if inputs.save:
             conversation.append_turn(cfg, prepared.user_message)
-        if transcript is not None:
-            transcript.emit(output.event("transcript_user", text=prepared.prompt))
         if echo_user is not None:
             echo_user(prepared.prompt)
 
@@ -566,7 +553,7 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
                                attachments=[each for each in prepared.attachments if isinstance(each, str)])
     owning_loop.run_owning_loop(chat.turn(
         prepared.user_message, started=started, trace_override=trace_override, **turn_kwargs))
-    _background_turns(prepared, chat, transcript, echo_user, trace_override, turn_kwargs)
+    _background_turns(prepared, chat, echo_user, trace_override, turn_kwargs)
 
 
 def _finished_task_notes(chat: Conversation) -> list[str]:
@@ -579,11 +566,10 @@ def _finished_task_notes(chat: Conversation) -> list[str]:
 
 def _say_board(telemetry, root: Path) -> None:
     """A `-d` run's line, at its first subagent: how to follow the board."""
-    with transcript_mod.transcript_stdio(telemetry):
-        msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
+    msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
 
 
-def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, echo_user,
+def _background_turns(prepared: _PreparedRun, chat: Conversation, echo_user,
                       trace_override: bool, turn_kwargs: dict) -> None:
     """With SUBAGENT_WAKE on, the run waits for each background task the
     agent left running and gives it the result in a turn of its own, until
@@ -617,8 +603,6 @@ def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, ec
         def started(message: dict = message) -> None:
             if prepared.inputs.save:
                 conversation.append_turn(cfg, message)
-            if transcript is not None:
-                transcript.emit(output.event("transcript_user", text=message["content"]))
             if echo_user is not None:
                 echo_user(message["content"])
 
@@ -626,46 +610,24 @@ def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, ec
             message, started=started, trace_override=trace_override, **turn_kwargs))
 
 
-def _turns_on_the_terminal(prepared: _PreparedRun, trace_sink, turns: Callable[[], None]) -> None:
-    """-d: the concise trace and the streamed answer live on the terminal;
-    the giant request trace goes to the log only. stdout is teed so the log
-    also keeps the concise lines and the answer."""
-    with transcript_mod.transcript_stdio(prepared.telemetry):
-        stdout = sys.stdout
-        stdout_ctx = (
-            contextlib.redirect_stdout(debug_trace.StdoutTee(stdout, trace_sink))
-            if trace_sink is not None
-            else contextlib.nullcontext()
-        )
-        with stdout_ctx:
-            turns()
-
-
 def _turns_captured(prepared: _PreparedRun, trace_sink, turns: Callable[[], None]) -> None:
     """Plain and --debug-file: stdout carries only the final answer, which
-    `_finish` prints. The log captures the streamed answer plus, for
-    --debug-file, the concise trace lines; the full request trace lands there
-    via telemetry.trace_sink. With TRACE on, the concise trace also shows on
+    `_finish` prints. The --debug-file captures the streamed answer, the
+    concise trace lines and, via telemetry.trace_sink, the full request trace. With TRACE on, the concise trace also shows on
     stderr as the model runs."""
     telemetry = prepared.telemetry
     capture = trace_sink if trace_sink is not None else io.StringIO()
     trace = bool(getattr(prepared.cfg, "trace", False))
-    visible_transcript = telemetry.transcript_log
     visible_display = telemetry.display_factory
-    # The answer is recorded once it is printed; the tool calls are recorded
-    # as they finish.
-    telemetry.transcript_log = (transcript_mod.ToolRecordsOnly(visible_transcript)
-                                if visible_transcript is not None else None)
     if trace:
         answer_sink = capture
         telemetry.display_factory = (
             lambda markdown: display_mod.Display.for_stream(answer_sink, markdown=markdown))
-        capture = debug_trace.StdoutTee(sys.stderr, trace_sink) if trace_sink is not None else sys.stderr
+        capture = debug_trace.StderrTee(trace_sink) if trace_sink is not None else sys.stderr
     try:
         with contextlib.redirect_stdout(capture):
             turns()
     finally:
-        telemetry.transcript_log = visible_transcript
         telemetry.display_factory = visible_display
 
 
@@ -675,32 +637,23 @@ def _finish(prepared: _PreparedRun) -> int:
     stats file was not written. A run its user files ended on a control word
     needs no answer and exits with that word's code; for a protocol client
     the word ends the turn, which exits 0."""
-    inputs, cfg, telemetry = prepared.inputs, prepared.cfg, prepared.telemetry
+    inputs, cfg = prepared.inputs, prepared.cfg
     answer = _turn_answer(prepared.messages)
     stats_ok = _record_stats(prepared, answer)
     if not answer and prepared.control is None:
         if inputs.client and inputs.events and inputs.events.stop_reason and stats_ok:
             return 0
-        with transcript_mod.transcript_stdio(telemetry):
-            msgs.warn(msgs.NO_ANSWER)
+        msgs.warn(msgs.NO_ANSWER)
         return 1
     # In debug, run_turn already streamed the answer live to stdout — a
     # second print here is the double-print bug. Only print when the
     # stream was suppressed (non-debug one-shot/pipe).
-    with transcript_mod.transcript_stdio(telemetry):
-        if answer and not inputs.debug:
-            sink = transcript_mod.transcript_sink(telemetry)
-            if sink is not None:
-                sink.emit(output.event("transcript_assistant", text=answer))
-            if inputs.events is None:
-                display_mod.blocking_stdio()
-                with contextlib.nullcontext() if sink is None else sink.mute_tee():
-                    display_mod.print_answer(
-                        answer, sys.stdout,
-                        markdown=display_mod.markdown_enabled(getattr(cfg, "settings", None)),
-                    )
-        if inputs.save:
-            owning_loop.run_owning_loop(conversation.maybe_auto_compact_async(cfg, prepared.state))
+    if answer and not inputs.debug and inputs.events is None:
+        display_mod.blocking_stdio()
+        display_mod.print_answer(answer, sys.stdout,
+                                 markdown=display_mod.markdown_enabled(getattr(cfg, "settings", None)))
+    if inputs.save:
+        owning_loop.run_owning_loop(conversation.maybe_auto_compact_async(cfg, prepared.state))
     if not stats_ok:
         return 1
     if inputs.client is not None:
@@ -787,5 +740,4 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
         words += ["--home", str(_paths.home())]
     words += command_line.argv(*command_line.isolate_argv())
     words += ["--session", hint]
-    with transcript_mod.transcript_stdio(telemetry):
-        msgs.warn(msgs.CONTINUE_HINT, command=shlex.join(words))
+    msgs.warn(msgs.CONTINUE_HINT, command=shlex.join(words))

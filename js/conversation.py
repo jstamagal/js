@@ -121,16 +121,16 @@ class Conversation:
                 return str(message["content"])
         return ""
 
-    async def maybe_compact(self, *, emit: Callable[..., Any] | None = None, log_dir: Path | None = None) -> bool:
+    async def maybe_compact(self, *, emit: Callable[..., Any] | None = None) -> bool:
         """The between-turn check: compact when the history is full enough,
-        as COMPACTION_AUTO says. ``emit`` and ``log_dir`` go to
+        as COMPACTION_AUTO says. ``emit`` goes to
         `compaction.compact_now`."""
         if not compaction_settings.get_bool(self.cfg, "COMPACTION_AUTO"):
             return False
         window = lambda: context_window.resolve_context_window(  # noqa: E731
             self.cfg.model, self.cfg.provider_id, self.cfg.provider_base_url)
         outcome = await compaction.maybe_auto_compact_async(
-            self.cfg, self.auto, self.context, self.system, self.messages, window, emit=emit, log_dir=log_dir)
+            self.cfg, self.auto, self.context, self.system, self.messages, window, emit=emit)
         for notice in outcome.notices:
             self.on_notice(str(notice))
         if outcome.result is not None:

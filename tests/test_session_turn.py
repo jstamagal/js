@@ -39,7 +39,7 @@ def checks(monkeypatch) -> list[int]:
     """One entry per between-turn compaction check: the history length it saw."""
     ran: list[int] = []
 
-    async def check(cfg, auto, context, system, messages, resolve_window, emit=None, log_dir=None):
+    async def check(cfg, auto, context, system, messages, resolve_window, emit=None):
         ran.append(len(messages))
         return compaction.AutoCompactOutcome()
 
@@ -219,8 +219,8 @@ class _Window:
     def __init__(self) -> None:
         self.resume = None
 
-    def telemetry(self, debug_log):
-        return runtime.Telemetry(debug_log=debug_log)
+    def telemetry(self, session_file):
+        return runtime.Telemetry(session_file=session_file)
 
     def running(self, context, task: str = "") -> None:
         pass

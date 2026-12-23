@@ -22,7 +22,7 @@ Detail lives in four reference files next to this one:
 | `references/commands-and-keys.md` | every slash command with its file, markdown commands, aliases, Tab completion, key bindings, the keybindings file, the vi `:` ex line, paste and image handling |
 | `references/rendering-and-themes.md` | the path from a stream event to the terminal, tool, reasoning and usage rendering, every display setting, the `/fset` format, themes and colours |
 | `references/screen-and-windows.md` | the screen layout, scrollback spans and folding, the status bar, `Windows` and subagent windows, the `/window` ops |
-| `references/testing.md` | `tests/repl_driver.py`, a test that passes as written, driving a real REPL in a pty, `screen.log` |
+| `references/testing.md` | `tests/repl_driver.py`, a test that passes as written, driving a real REPL in a pty, what a chat keeps |
 
 Two runnable files sit in `examples/`. `examples/repl_turn_example.py` is an end-to-end REPL test you can copy into `tests/`. `examples/drive_repl_pty.py` drives a real `js` REPL in a pty against a recorded stream.
 
@@ -85,7 +85,6 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Cell widths, wrapping | `js/text_layout.py` | `cells`, `wrap_words`, `block_width` |
 | Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js --login` app) | |
 | MOTD, resume replay | `js/motd.py`, `js/resume_view.py` | |
-| Transcript / `screen.log` | `js/transcript.py` | `TranscriptLogSink`, `TranscriptSink` |
 
 ## Input loop, turn queue, steering
 
@@ -137,7 +136,8 @@ can be:
 3. expands `/skill name …` or a markdown `/cmd`;
 4. snapshots the config with `state.config_for_turn` (so `/set` and `/model`
    take effect at the next turn, not mid-turn);
-5. adds the queued notes, logs `transcript_user`, and spawns the job.
+5. adds the queued notes, saves the message (`conversation.append_turn`), and
+   spawns the job.
 
 **Cancel.** `_do_turn` owns cancellation:
 - Ctrl-C or Esc cancels the Task.
@@ -171,8 +171,8 @@ Nothing in the turn path writes straight to the terminal. In order:
 
 1. The turn emits `output.OutputEvent`s: `answer`, `reasoning`, `tool_call`,
    `tool_result`, `call_stats`, `notice`, and others.
-2. `sink_of` fans them out to `TranscriptSink` (which writes `screen.log`)
-   and then `ConsoleSink`.
+2. `sink_of` hands them to `ConsoleSink`, unless the telemetry has a sink of
+   its own.
 3. In the REPL, `ConsoleSink` uses the three telemetry factories `Repl.run`
    installs:
    - `display_factory` → `screen.reply_display`: a `display.Display` with
@@ -239,7 +239,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
   no scrollback search: Ctrl-R searches input history. The app is full-screen
   with mouse support off. To get long text out, use `/copy [N]` (the Nth-last
   answer to the clipboard), `/view [N]` (that answer in the editor) or read
-  the chat's `screen.log`.
+  the chat's `session.txt`.
 - **Testing from `/tmp` without the conftest.** `tests/conftest.py` isolates
   HOME. A test outside `tests/` needs `-p conftest` and `PYTHONPATH=tests`, or it
   writes into the real `~/.js` (see `references/testing.md`).
@@ -308,7 +308,7 @@ js/messages.py             every printed message (the fset formats)
 js/control_sequences.py    output sanitiser
 js/text_layout.py          cells, wrapping, width
 js/picker.py js/session_picker.py js/skill_picker.py js/login_tui*.py   pickers, js --login
-js/motd.py js/resume_view.py js/transcript.py   MOTD, resume replay, screen.log
+js/motd.py js/resume_view.py   MOTD, resume replay
 defaults/fset              stock fset entries
 defaults/themes/           bitchx claude crush github paper splash3
 defaults/settings.json     stock values of every display setting (tab look)
