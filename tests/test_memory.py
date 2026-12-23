@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import json
 import re
+import weakref
 from pathlib import Path
 
 from session_marks import append_compaction_mark
@@ -324,7 +326,8 @@ def _records(path: Path) -> list[dict]:
 
 def test_a_save_that_only_appends_does_not_replay_the_file(tmp_path: Path, monkeypatch):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
     live.append({"role": "tool", "tool_call_id": "tc1", "content": "ok"})
     M.persist_messages(f, live)
     replays = []
@@ -341,9 +344,26 @@ def test_a_save_that_only_appends_does_not_replay_the_file(tmp_path: Path, monke
     assert [r["kind"] for r in _records(f)] == ["message"] * 3 + ["usage", "message"]
 
 
+def test_a_history_let_go_leaves_no_message_behind(tmp_path: Path):
+    class Message(dict):
+        """A message a weak reference can watch."""
+
+    f = tmp_path / "s.jsonl"
+    live = M.load_replay_messages(f)
+    live.append(Message(role="user", content="go"))
+    M.persist_messages(f, live)
+    message = weakref.ref(live[0])
+
+    del live
+    gc.collect()
+
+    assert message() is None
+
+
 def test_a_message_replaced_in_its_slot_is_written_as_a_rollback(tmp_path: Path):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}, {"role": "assistant", "content": "first"}]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}, {"role": "assistant", "content": "first"}]
     M.persist_messages(f, live)
 
     live[1] = {"role": "assistant", "content": "second"}
@@ -381,7 +401,8 @@ def test_a_save_that_fails_part_way_leaves_the_file_as_it_was(tmp_path: Path, mo
 
 def test_a_file_another_writer_appended_to_is_replayed_before_saving(tmp_path: Path):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}]
     M.persist_messages(f, live)
     M.append_message(f, {"role": "assistant", "content": "from elsewhere"})
 
@@ -393,7 +414,8 @@ def test_a_file_another_writer_appended_to_is_replayed_before_saving(tmp_path: P
 
 def test_an_unanswered_tool_call_saved_mid_history_replays_healed(tmp_path: Path):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
     M.persist_messages(f, live)
 
     live.append({"role": "user", "content": "next"})

@@ -19,9 +19,7 @@ import fcntl
 import hashlib
 import json
 import os
-import threading
 import time
-from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,15 +47,20 @@ def _file_key(path: Path) -> str:
 
 
 class _Snapshot(list):
-    """Live history with the journal position it was read or saved from."""
+    """Live history with the journal position it was read or saved from, and
+    what its last save left in the file (`_Saved`), kept no longer than the
+    history itself."""
 
     def __init__(self, messages: list[dict], path: Path, revision: tuple[int, int, int] | None) -> None:
         super().__init__(messages)
         self.path = _file_key(path)
         self.revision = revision
+        self.saved: _Saved | None = None
 
     def copy(self) -> _Snapshot:
-        return _Snapshot(self, Path(self.path), self.revision)
+        copied = _Snapshot(self, Path(self.path), self.revision)
+        copied.saved = self.saved
+        return copied
 
 
 @contextlib.contextmanager
@@ -798,7 +801,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
             _check_snapshot(memory_file, messages)
         elif isinstance(messages, _Snapshot) and messages.revision is not None:
             raise OSError(errno.ESTALE, "session removed; reload before saving", str(memory_file))
-        common = _saved_prefix(memory_file, key, messages)
+        common = _saved_prefix(memory_file, messages)
         # What is not yet known to replay as it is: all of it, or what a
         # remembered save does not cover.
         unchecked = 0
@@ -830,11 +833,10 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
                     os.truncate(memory_file, size_before)
             raise
         revision = _stat_revision(memory_file)
-        if revision is not None and memory_file != Path(os.devnull) and _replays_as_is(messages[unchecked:]):
-            _remember_saved(key, revision, messages)
-        if isinstance(messages, _Snapshot) and memory_file.exists():
-            with _open_locked(memory_file, "r") as stream:
-                messages.revision = _revision(stream)
+        if isinstance(messages, _Snapshot) and revision is not None:
+            messages.revision = revision
+            if memory_file != Path(os.devnull) and _replays_as_is(messages[unchecked:]):
+                messages.saved = _Saved(key, revision, list(messages))
     if changed and not refresh_text:
         _text_behind.add(key)
     elif changed or key in _text_behind:
@@ -846,16 +848,19 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
 _text_behind: set[str] = set()
 
 
-# The history each session file was last saved from in this process: the
-# file's revision right after that save, and the message objects it held.
-# A save to a file whose history has not changed since that revision (usage
-# records and notes may follow), of a history that still starts with those
-# same objects, appends the rest without replaying the file. A
-# message is never changed in place once it is in the history (a rewrite puts
-# a new dict in its slot), so the same object is the same message.
-_SAVED: OrderedDict[str, tuple[tuple[int, int, int], list[dict]]] = OrderedDict()
-_SAVED_MAX = 1024
-_saved_lock = threading.Lock()
+@dataclass(frozen=True)
+class _Saved:
+    """A history as it was right after a save: the file, its revision then, and
+    the message objects it held. A save to a file whose history has not changed
+    since that revision (usage records and notes may follow), of a history
+    that still starts with those same objects, appends the rest without
+    replaying the file. A message is never changed in place once it is in the
+    history (a rewrite puts a new dict in its slot), so the same object is the
+    same message."""
+
+    file: str
+    revision: tuple[int, int, int]
+    messages: list[dict]
 
 
 def _stat_revision(path: Path) -> tuple[int, int, int] | None:
@@ -866,18 +871,18 @@ def _stat_revision(path: Path) -> tuple[int, int, int] | None:
     return info.st_dev, info.st_ino, info.st_size
 
 
-def _saved_prefix(path: Path, key: str, messages: list[dict]) -> int | None:
+def _saved_prefix(path: Path, messages: list[dict]) -> int | None:
     """How many of ``messages`` the file already holds, known from what was
-    appended since the last save; None when only a replay can tell."""
-    with _saved_lock:
-        saved = _SAVED.get(key)
-    if saved is None or len(saved[1]) > len(messages):
+    appended since their last save; None when only a replay can tell."""
+    saved = messages.saved if isinstance(messages, _Snapshot) else None
+    if saved is None or saved.file != _file_key(path) or len(saved.messages) > len(messages):
         return None
-    if not all(old is new for old, new in zip(saved[1], messages)):
+    if not all(old is new for old, new in zip(saved.messages, messages)):
         return None
-    if saved[0] != _stat_revision(path) and (not path.is_file() or _history_changes_since(path, saved[0]) != []):
+    if saved.revision != _stat_revision(path) and (
+            not path.is_file() or _history_changes_since(path, saved.revision) != []):
         return None
-    return len(saved[1])
+    return len(saved.messages)
 
 
 def _replays_as_is(messages: list[dict]) -> bool:
@@ -887,14 +892,6 @@ def _replays_as_is(messages: list[dict]) -> bool:
     a remembered save's messages need no second look."""
     healed = _heal_orphaned_tool_calls(messages)
     return len(healed) == len(messages) and all(a is b for a, b in zip(healed, messages))
-
-
-def _remember_saved(key: str, revision: tuple[int, int, int], messages: list[dict]) -> None:
-    with _saved_lock:
-        _SAVED[key] = (revision, list(messages))
-        _SAVED.move_to_end(key)
-        while len(_SAVED) > _SAVED_MAX:
-            _SAVED.popitem(last=False)
 
 
 def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:
