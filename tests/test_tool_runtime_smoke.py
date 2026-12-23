@@ -920,7 +920,7 @@ def test_alias_profile_skips_existing_tool_name_collisions_from_config():
     assert result.error is None
     alias_map = tool_calls.resolve_alias_profile(live_settings, "openai-test", None)
     specs = tool_calls.aliased_tool_specs(registry.openai_specs(), alias_map)
-    aliased_registry = registry.aliased(alias_map)
+    aliased_registry = registry.with_public_aliases(alias_map)
 
     assert [spec["function"]["name"] for spec in specs] == ["read", "write"]
     assert aliased_registry.resolve("WRITE").name == "write"
@@ -943,14 +943,14 @@ def test_resolve_alias_profile_matches_model_or_provider_substring():
 
 def test_registry_aliased_resolves_noncase_variant_alias_to_canonical():
     base = build_default_registry().select(["read:lazy", "write:lazy"])
-    aliased = base.aliased({"read": "view_file"})
+    aliased = base.with_public_aliases({"read": "view_file"})
     # A non-case-variant alias dispatches back to the canonical handler.
     assert aliased.resolve("view_file").name == "read"
     # Case-insensitive resolution still works.
     assert aliased.resolve("Read").name == "read"
     # Empty/None profile returns the same registry object.
-    assert base.aliased({}) is base
-    assert base.aliased(None) is base
+    assert base.with_public_aliases({}) is base
+    assert base.with_public_aliases(None) is base
 
 
 def test_long_lines_are_returned_whole_for_every_suffix(tmp_path):

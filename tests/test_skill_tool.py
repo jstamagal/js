@@ -4,7 +4,7 @@ from pathlib import Path
 
 from js.skills import ToolActivationResult
 from js.toolkit import ToolContext, skill
-from js.toolkit.registry import select
+from js.toolkit.registry import build_default_registry
 
 
 def _write_skill(root: Path, name: str, text: str) -> Path:
@@ -51,7 +51,7 @@ def test_skill_tool_refuses_user_only_skill(tmp_path):
 
 def test_skill_with_declared_tools_is_unchanged_for_plain_registry(tmp_path):
     context = ToolContext(cwd=tmp_path)
-    context.tool_registry = select(["shell:lazy"])
+    context.tool_registry = build_default_registry().select(["shell:lazy"])
     _write_skill(
         tmp_path / ".js" / "lib" / "skills",
         "legacy",

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import os
 import re
@@ -79,11 +78,9 @@ class ToolRegistry:
     model: str = ""
 
     def resolve(self, name: str) -> Tool | None:
+        tools = self.by_name
         trimmed = str(name).strip()
-        if trimmed in self.by_name:
-            return self.by_name[trimmed]
-        canonical = self.aliases.get(trimmed.lower(), trimmed)
-        return self.by_name.get(canonical)
+        return tools.get(trimmed) or tools.get(self.aliases.get(trimmed.lower(), trimmed))
 
     def repaired_name(self, name: str) -> str:
         """The published tool a proxy-cloaked ``name`` stands for, or "".
@@ -174,9 +171,6 @@ class ToolRegistry:
             specs.append(spec)
         return specs
 
-    def names(self) -> str:
-        return "/".join(tool.name for tool in self.tools)
-
     def select(
         self,
         entries: Iterable[str] | None,
@@ -217,7 +211,10 @@ class ToolRegistry:
                        lazy=self.lazy & names)
 
     def with_public_aliases(self, profile: Mapping[str, str], *, strict: bool = False) -> ToolRegistry:
-        """Add public names to the selected surface, keeping canonical policy keys."""
+        """This registry with the public name ``profile`` gives each canonical
+        tool: a call by it resolves to the tool, whose policy keys stay
+        canonical. A name another tool holds is left out, or raises when
+        ``strict``."""
         if not profile:
             return self
         names = self.by_name
@@ -229,41 +226,23 @@ class ToolRegistry:
         }
         reserved = set(names) | set(candidates) | {discovery.DISCOVERY_TOOL_NAME}
         owners = {**self.aliases, **{name.lower(): name for name in reserved}}
-        aliases = dict(self.public_aliases)
+        aliases, public_aliases = dict(self.aliases), dict(self.public_aliases)
         for canonical, public in candidates.items():
-            owner = owners.get(public.lower())
+            key = public.lower()
+            owner = owners.get(key)
             if owner is not None and owner != canonical:
                 if strict:
                     raise policy.ToolPolicyError(f"tool alias {public!r} for {canonical!r} conflicts with {owner!r}")
                 continue
-            owners[public.lower()] = canonical
-            aliases[canonical] = public
-        return replace(self.aliased(aliases), public_aliases=aliases)
+            owners[key] = canonical
+            public_aliases[canonical] = public
+            if canonical in names:
+                aliases[key] = canonical
+        return replace(self, aliases=aliases, public_aliases=public_aliases)
 
     def argument_refusal(self, name: str, args: Any) -> str | None:
         return (policy.argument_refusal(name, args, self.arg_bans)
                 or model_policy.command_refusal(name, args, self.model_bans, self.model))
-
-    def aliased(self, profile: dict[str, str] | None) -> ToolRegistry:
-        """Return a registry that also resolves model-facing aliases back to
-        canonical handlers.
-
-        ``profile`` maps canonical tool name -> model-facing alias (e.g.
-        ``{"read": "Read"}``). Only entries whose canonical name is a real
-        tool are honoured. The original tool set is untouched; only the alias
-        resolution table grows, so ``resolve("Read")`` dispatches to ``read``.
-        Empty/falsey ``profile`` returns ``self`` unchanged.
-        """
-        if not profile:
-            return self
-        merged = dict(self.aliases)
-        names = self.by_name
-        for canonical, alias in profile.items():
-            key = str(alias).strip().lower()
-            existing = merged.get(key)
-            if canonical in names and key and existing in (None, canonical):
-                merged[key] = canonical
-        return replace(self, aliases=merged)
 
     def lazy_surface(
         self, cwd: Path, mcp_host: object | None = None, disabled_skills: Iterable[str] = (),
@@ -277,21 +256,13 @@ class ToolRegistry:
                                skill_catalog=skill_catalog, pool=pool)
 
 
-def _search_text(tool: Tool, present: set[str]) -> str:
-    """The full description and schema text discovery ranks a native tool on."""
-    rendered = render_tool_name_sections(tool.description, present, tool=tool.name)
-    schema = tool.openai_spec()["function"]["parameters"]
-    return f"{rendered} {discovery.schema_search_text(schema)}"
-
-
-def _catalog_summary(description: str, present: set[str], tool: str) -> str:
+def _catalog_summary(rendered: str) -> str:
     """Index the opening paragraph, not the first hard-wrapped line.
 
     Descriptions wrap at 80 columns, so the first line alone often stops before
     the sentence that names what the tool can do. Collapsing the whole first
     paragraph keeps the capability in the catalog entry.
     """
-    rendered = render_tool_name_sections(description, present, tool=tool)
     for paragraph in rendered.split("\n\n"):
         collapsed = " ".join(paragraph.split())
         if collapsed:
@@ -339,6 +310,10 @@ class _SurfaceReach:
         chain = surface.allowed.mcp
         return (any(name.startswith(policy.server_heads(server)) for name in surface.operator_add)
                 or (default == "eager" if chain is None else chain.eager_server(server, default)))
+
+
+# What a discovery's `kind` may be; "" is every kind.
+_KINDS = ("", "native", "skill", "mcp")
 
 
 class TurnToolSurface:
@@ -508,8 +483,9 @@ class TurnToolSurface:
     def dispatch_registry(self) -> ToolRegistry:
         """Freeze the tools available for one model response's dispatch batch."""
         tools = self.tools
-        unavailable = self._unavailable_errors()
-        candidates = {tool.name for tool in tools} | set(unavailable)
+        callable_names = {tool.name for tool in tools}
+        unavailable = self._unavailable_errors(callable_names)
+        candidates = callable_names | set(unavailable)
         return ToolRegistry(
             tools=tools,
             aliases={**self.aliases, **{public.lower(): canonical
@@ -528,12 +504,11 @@ class TurnToolSurface:
         return {tool.name: tool for tool in self.tools}
 
     def resolve(self, name: str) -> Tool | None:
+        tools = self.by_name
         trimmed = str(name).strip()
-        if trimmed in self.by_name:
-            return self.by_name[trimmed]
-        canonical = self.aliases.get(trimmed.lower(), trimmed)
-        return self.by_name.get(canonical) or next(
-            (tool for tool in self.tools if self.public_name(tool.name).lower() == trimmed.lower()), None,
+        folded = trimmed.lower()
+        return tools.get(trimmed) or tools.get(self.aliases.get(folded, trimmed)) or next(
+            (tool for tool in tools.values() if self.public_name(tool.name).lower() == folded), None,
         )
 
     def public_name(self, canonical: str) -> str:
@@ -543,7 +518,7 @@ class TurnToolSurface:
         """The tool specs the model is sent: the chat's published list once
         its first model call sent one, else the surface as it stands."""
         if self._published_specs is not None:
-            return copy.deepcopy(self._published_specs)
+            return self._published_specs
         return _registry_from_tools(self.tools).openai_specs()
 
     def request_specs(self) -> list[dict]:
@@ -553,14 +528,15 @@ class TurnToolSurface:
         the list, and `definitions_note` tells the model of it. A surface
         without tool_discovery has no other way to reach a tool, so there a
         change of tools publishes the list again."""
-        names = tuple(tool.name for tool in self.tools)
+        tools = self.tools
+        names = tuple(tool.name for tool in tools)
         if self._published is None or (
                 discovery.DISCOVERY_TOOL_NAME not in self._published and names != self._published):
             self._published = names
-            self._published_specs = _registry_from_tools(self.tools).openai_specs()
+            self._published_specs = _registry_from_tools(tools).openai_specs()
             if self.on_publish is not None:
-                self.on_publish(copy.deepcopy(self._published_specs))
-        return copy.deepcopy(self._published_specs)
+                self.on_publish(self._published_specs)
+        return self._published_specs
 
     @property
     def published(self) -> tuple[str, ...] | None:
@@ -574,35 +550,30 @@ class TurnToolSurface:
         changed since reaches the model as a definition (`definitions_note`),
         not as a new list."""
         self._published = tuple(spec["function"]["name"] for spec in specs)
-        self._published_specs = copy.deepcopy(specs)
+        self._published_specs = specs
 
-    def _published_tools(self) -> tuple[Tool, ...]:
-        """The published names' tools as js has them now; a name js no
-        longer has a tool for is left out."""
-        by_name = self.by_name
-        return tuple(tool for name in self._published or ()
-                     if (tool := by_name.get(name) or self.tool_for(name)) is not None)
-
-    def _definitions(self) -> dict[str, dict]:
-        """Each tool's definition as the model should have it now, by the
-        name it calls it: a published tool's rendered among the published
-        list, every other callable tool's among all of them."""
+    def _definitions(self, specs: list[dict]) -> dict[str, dict]:
+        """The definition each of ``specs`` gives the model, by the name the
+        model calls the tool by."""
         from .. import tool_calls  # tool_calls reads this registry
 
-        published = set(self._published or ())
-        callable_now = self.tools
-        listed = self._published_tools()
+        functions = (spec["function"] for spec in tool_calls.aliased_tool_specs(specs, self.public_aliases))
+        return {function["name"]: {"name": function["name"], "description": function.get("description", ""),
+                                   "parameters": function.get("parameters", {})}
+                for function in functions}
+
+    def _current_specs(self, callable_now: dict[str, Tool]) -> list[dict]:
+        """Each tool's spec as the model should have it now: a published
+        tool's rendered among the published list (a name js no longer has a
+        tool for is left out), every other callable tool's among all of them."""
+        published = self._published or ()
+        listed = tuple(tool for name in published
+                       if (tool := callable_now.get(name) or self.tool_for(name)) is not None)
         specs = _registry_from_tools(listed).openai_specs()
-        extra = tuple(tool for tool in callable_now if tool.name not in published)
+        extra = tuple(tool for name, tool in callable_now.items() if name not in published)
         if extra:
-            have = {tool.name for tool in listed}
-            together = _registry_from_tools((*listed, *(tool for tool in extra if tool.name not in have)))
-            specs += [spec for spec in together.openai_specs() if spec["function"]["name"] not in published]
-        specs = tool_calls.aliased_tool_specs(specs, self.public_aliases)
-        return {spec["function"]["name"]: {"name": spec["function"]["name"],
-                                           "description": spec["function"].get("description", ""),
-                                           "parameters": spec["function"].get("parameters", {})}
-                for spec in specs}
+            specs += _registry_from_tools((*listed, *extra)).openai_specs()[len(listed):]
+        return specs
 
     def definitions_note(self, messages: Iterable[dict]) -> str:
         """A js-reminder carrying the definition of each tool the model can
@@ -614,16 +585,11 @@ class TurnToolSurface:
         compaction that summarized a definition away gets it sent again."""
         if self._published is None:
             return ""
-        from .. import tool_calls  # tool_calls reads this registry
-
         told = discovery.told_definitions(messages)
-        sent = {spec["function"]["name"]: {"name": spec["function"]["name"],
-                                           "description": spec["function"].get("description", ""),
-                                           "parameters": spec["function"].get("parameters", {})}
-                for spec in tool_calls.aliased_tool_specs(copy.deepcopy(self._published_specs or []),
-                                                          self.public_aliases)}
-        callable_names = {self.public_name(tool.name) for tool in self.tools}
-        new = [definition for name, definition in self._definitions().items()
+        sent = self._definitions(self._published_specs or [])
+        callable_now = self.by_name
+        callable_names = {self.public_name(name) for name in callable_now}
+        new = [definition for name, definition in self._definitions(self._current_specs(callable_now)).items()
                if name in callable_names and told.get(name, sent.get(name)) != definition]
         if not new:
             return ""
@@ -634,38 +600,27 @@ class TurnToolSurface:
         return snippets.render("tools-defined", CALL=call,
                                DEFINITIONS="\n".join(discovery.definition_block(item) for item in new))
 
-    def names(self) -> str:
-        return "/".join(tool.name for tool in self.tools)
-
-    def _unavailable_errors(self) -> dict[str, str]:
+    def _unavailable_errors(self, callable_names: set[str]) -> dict[str, str]:
+        """The ERROR line a call to each tool the model knows of but cannot
+        call now gets."""
         errors = dict(self.allowed.unavailable_errors)
-        callable_names = {tool.name for tool in self.tools}
         for name in self._published or ():
             if name not in callable_names and name not in errors:
                 errors[name] = f"ERROR: {self.public_name(name)} was taken off this chat's tools; it cannot be called now."
-        discover = self.public_name(discovery.DISCOVERY_TOOL_NAME)
-        lazy = self._lazy_tools()
-        for item in self.catalog():
-            if item.kind == "skill":
-                continue
-            canonical = (
-                lazy[item.id].name if item.id in lazy
-                else item.id.removeprefix("mcp:") if item.loadable
-                else item.name
-            )
-            if item.loadable:
-                errors[canonical] = (
-                    f'ERROR: {item.name} is not in the published tool set for this call. Fix: {discover} {{"load":"{item.id}"}} then re-issue on the next model call. Retrying unchanged will fail again.'
-                )
-            else:
-                errors[canonical] = f'ERROR: {item.name} is a catalog status entry, not a loadable tool.'
+        loadable: dict[str, str] = {}
         host = self.mcp_host
         if host is not None:
-            for name in host.remote_tools:
-                if name not in self.operator_remove and host.load(f"mcp:{name}", self._reach) is not None:
-                    errors[name] = (
-                        f'ERROR: {self.public_name(name)} is not in the published tool set for this call. Fix: {discover} {{"load":"mcp:{name}"}} then re-issue on the next model call. Retrying unchanged will fail again.'
-                    )
+            loadable.update((item.name, item.id) for item in host.initial_catalog(self._reach))
+        loadable.update((tool.name, item_id) for item_id, tool in self._lazy_tools().items())
+        if host is not None:
+            loadable.update((name, f"mcp:{name}") for name in host.remote_tools
+                            if host.load(f"mcp:{name}", self._reach) is not None)
+        discover = self.public_name(discovery.DISCOVERY_TOOL_NAME)
+        for name, item_id in loadable.items():
+            if name not in self.operator_remove:
+                errors[name] = (
+                    f'ERROR: {self.public_name(name)} is not in the published tool set for this call. Fix: {discover} {{"load":"{item_id}"}} then re-issue on the next model call. Retrying unchanged will fail again.'
+                )
         return errors
 
     def unavailable_error(self, name: str) -> str:
@@ -732,32 +687,26 @@ class TurnToolSurface:
 
     def activate_tools(self, names: Iterable[str]) -> ToolActivationResult:
         """Activate declared native tools without widening selected policy."""
-        with self._activation_lock:
-            return self._activate_tools(names)
-
-    def _activate_tools(self, names: Iterable[str]) -> ToolActivationResult:
         activated: list[str] = []
         denied: list[str] = []
         missing: list[str] = []
-        seen: set[str] = set()
         # A name the operator's policy excluded is denied; a name no registry
         # knows at all is missing. Reporting both as denied tells a skill
         # author to fix permissions when the real problem is a typo.
         known = self.allowed.known_names or frozenset(self.allowed.by_name)
-        for requested in names:
-            tool = self.allowed.resolve(requested)
-            if tool is None:
-                bucket = denied if str(requested).strip() in known else missing
-                if requested not in bucket:
-                    bucket.append(requested)
-                continue
-            if tool.name not in seen:
-                activated.append(tool.name)
-                seen.add(tool.name)
-                if tool.name in self.allowed.lazy:
-                    self._loaded.add(tool.name)
-                    self._loaded_ids.add(f"native:{tool.name}")
-        self._state_changed()
+        with self._activation_lock:
+            for requested in names:
+                tool = self.allowed.resolve(requested)
+                if tool is None:
+                    bucket = denied if str(requested).strip() in known else missing
+                    if requested not in bucket:
+                        bucket.append(requested)
+                elif tool.name not in activated:
+                    activated.append(tool.name)
+                    if tool.name in self.allowed.lazy:
+                        self._loaded.add(tool.name)
+                        self._loaded_ids.add(f"native:{tool.name}")
+            self._state_changed()
         return ToolActivationResult(activated=tuple(activated), denied=tuple(denied), missing=tuple(missing))
 
     def offer_path_skills(self, path: Path, cwd: Path) -> str:
@@ -797,18 +746,16 @@ class TurnToolSurface:
             self._state_changed()
 
     def catalog(self) -> tuple[CatalogEntry, ...]:
-        present = set(self.allowed.by_name)
-        native = (
-            CatalogEntry(
-                item_id,
-                self.public_name(tool.name),
-                _catalog_summary(tool.description, present, tool.name),
-                "native",
-                tool.source,
-                search_text=_search_text(tool, present),
-            )
-            for item_id, tool in self._lazy_tools().items()
-        )
+        present = frozenset(self.allowed.by_name)
+
+        def native_entry(item_id: str, tool: Tool) -> CatalogEntry:
+            # Discovery ranks a tool on its full description and schema text.
+            rendered = _rendered_description(tool.description, present, tool.name)
+            schema = tool.openai_spec()["function"]["parameters"]
+            return CatalogEntry(item_id, self.public_name(tool.name), _catalog_summary(rendered), "native", tool.source,
+                                search_text=f"{rendered} {discovery.schema_search_text(schema)}")
+
+        native = (native_entry(item_id, tool) for item_id, tool in self._lazy_tools().items())
         skills = (
             CatalogEntry(item_id, skill.name, skill.description, "skill", skill.source)
             for item_id, skill in self._skills.items()
@@ -825,30 +772,25 @@ class TurnToolSurface:
         )
 
     async def discover_async(self, *, query: str = "", kind: str = "", source: str = "", load: str = "", offset: int = 0) -> str:
+        """`discover`, once the MCP servers it asks about are connected."""
+        host = self.mcp_host
         folded_kind = str(kind).strip().lower()
-        folded_source = str(source).strip().casefold()
-        if folded_kind and folded_kind not in {"native", "skill", "mcp"}:
-            return 'ERROR: kind must be native, skill, or mcp'
-        mcp_source = (
-            self.mcp_host is not None
-            and bool(folded_source)
-            and self.mcp_host.is_server_source(source, self._reach)
-        )
         load_id = str(load).strip()
-        if load_id.startswith("mcp:"):
-            await self._connect_for_load(load_id)
-        if self.mcp_host is not None and not load and not folded_kind and not folded_source:
-            remote = await self.mcp_host.discover(query=query, rank=False, aliases=self.public_aliases,
-                                                  reach=self._reach)
-            entries = {item.id: item for item in (*self.catalog(), *self._alias_mcp_catalog(remote))}
-            return discovery.catalog_result(entries.values(), query, self._loaded_ids, offset)
-        if self.mcp_host is not None and not load and (folded_kind == "mcp" or (not folded_kind and mcp_source)):
-            entries = await self.mcp_host.discover(
-                query=query, rank=False, aliases=self.public_aliases,
-                source="" if folded_source == "mcp" else source, reach=self._reach,
-            )
-            # The host has already applied source aliases and MCP query scoping.
-            return discovery.catalog_result(self._alias_mcp_catalog(entries), query, self._loaded_ids, offset)
+        if host is not None and folded_kind in _KINDS:
+            folded_source = str(source).strip().casefold()
+            everything = not folded_kind and not folded_source
+            if load_id.startswith("mcp:"):
+                await self._connect_for_load(load_id)
+            elif not load and (everything or folded_kind == "mcp"
+                               or (not folded_kind and host.is_server_source(source, self._reach))):
+                # The host applies source aliases and MCP query scoping.
+                entries: Iterable[CatalogEntry] = self._alias_mcp_catalog(await host.discover(
+                    query=query, rank=False, aliases=self.public_aliases,
+                    source="" if folded_source == "mcp" else source, reach=self._reach,
+                ))
+                if everything:
+                    entries = {item.id: item for item in (*self.catalog(), *entries)}.values()
+                return discovery.catalog_result(entries, query, self._loaded_ids, offset)
         return self.discover(query=query, kind=kind, source=source, load=load, offset=offset)
 
     async def connect_eager(self, *, say: bool = True) -> tuple[tuple[str, str], ...]:
@@ -890,7 +832,7 @@ class TurnToolSurface:
     def discover(self, *, query: str = "", kind: str = "", source: str = "", load: str = "", offset: int = 0) -> str:
         folded_kind = str(kind).strip().lower()
         folded_source = str(source).strip().casefold()
-        if folded_kind and folded_kind not in {"native", "skill", "mcp"}:
+        if folded_kind not in _KINDS:
             return 'ERROR: kind must be native, skill, or mcp'
         load_id = str(load).strip()
         if load_id:
@@ -947,10 +889,6 @@ def _registry_from_tools(
         for alias in tool.aliases:
             aliases[alias.lower()] = tool.name
     return ToolRegistry(tools=tools, aliases=aliases, known_names=known_names)
-
-
-def _default_prompts_root() -> Path:
-    return paths.defaults_dir() / "agents"
 
 
 def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
@@ -1016,12 +954,6 @@ def registry_for_roots(
     return _cached_registry(tuple(prompt_roots or ()), tuple(flags))
 
 
-def _swarm_tools() -> tuple[Tool, ...]:
-    # The bus tools: on every swarm agent's surface (js.swarm_run), selectable by
-    # agent.yaml like any tool otherwise.
-    return bus_tools.tools()
-
-
 def build_default_registry(
     prompts_root: Path | Sequence[Path] | None = None,
     flags: tuple[str, ...] = ("model_override",),
@@ -1030,8 +962,7 @@ def build_default_registry(
 ) -> ToolRegistry:
     """Assemble the supplied suites, using the stock surface by default; the
     agent roots give the task tool its list (`described_agents`)."""
-    roots = _default_prompts_root() if prompts_root is None else prompts_root
-    by_id = _agent_directories(roots)
+    by_id = _agent_directories(paths.defaults_dir() / "agents" if prompts_root is None else prompts_root)
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
@@ -1045,15 +976,13 @@ def build_default_registry(
             ("media", generate.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
-            ("swarm", _swarm_tools()),
+            # The bus tools: on every swarm agent's surface (js.swarm_run),
+            # selectable by agent.yaml like any tool otherwise.
+            ("swarm", bus_tools.tools()),
             # A subagent's post and ask, on every subagent's surface (`subagents`).
             ("board", bus_tools.board_tools()),
         )
     return _registry_from_tools(tuple(replace(tool, source=source) for source, tools in suites for tool in tools))
-
-
-def select(entries: Iterable[str] | None, prompts_root: Path | Sequence[Path] | None = None) -> ToolRegistry:
-    return build_default_registry(prompts_root=prompts_root).select(entries)
 
 
 def stock_registry() -> ToolRegistry:
