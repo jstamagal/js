@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from js import stats
+from js import atomic, stats
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = """
@@ -39,7 +39,7 @@ def test_stats_output_permissions_follow_umask_or_existing_mode(tmp_path, kind, 
                              env={**os.environ, "PYTHONPATH": str(ROOT)})
     assert process.returncode == 0, process.stderr.decode()
     assert stat.S_IMODE(path.stat().st_mode) == (expected if existing is None else existing)
-    assert not list(tmp_path.glob(".stats-*.tmp"))
+    assert not list(tmp_path.glob(".*.tmp"))
 
 
 @pytest.mark.parametrize("kind", ["json", "csv"])
@@ -51,7 +51,7 @@ def test_stats_publication_failure_keeps_existing_bytes_mode_and_cleans_partial(
     def fail(*args):
         raise PermissionError("publication failed")
 
-    monkeypatch.setattr(stats.os, "replace", fail)
+    monkeypatch.setattr(atomic.os, "replace", fail)
     with pytest.raises(PermissionError, match="publication failed"):
         if kind == "json":
             stats.write_json(path, {"ok": True})
@@ -59,13 +59,13 @@ def test_stats_publication_failure_keeps_existing_bytes_mode_and_cleans_partial(
             stats.write_csv(path, [{"name": "run"}])
     assert path.read_text() == "original"
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
-    assert not list(tmp_path.glob(".stats-*.tmp"))
+    assert not list(tmp_path.glob(".*.tmp"))
 
 
 def test_staging_name_collision_never_clobbers_unrelated_file(tmp_path, monkeypatch):
-    partial = tmp_path / ".stats-fixed.tmp"
+    partial = tmp_path / ".stats.json.fixed.tmp"
     partial.write_text("unrelated")
-    monkeypatch.setattr(stats.secrets, "token_hex", lambda count: "fixed")
+    monkeypatch.setattr(atomic.secrets, "token_hex", lambda count: "fixed")
     target = tmp_path / "stats.json"
     with pytest.raises(FileExistsError):
         stats.write_json(target, {"ok": True})

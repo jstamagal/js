@@ -26,6 +26,7 @@ import contextlib
 import fcntl
 import os
 import re
+import stat
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,54 +74,20 @@ def parse_age(text: str) -> Age:
     return Age(older=sign != "<", seconds=float(number) * _UNITS[unit])
 
 
-def _open_files() -> set[tuple[int, int]]:
-    """(st_dev, st_ino) of every file another process this user can see has
-    open. This process's own opens are the rotation's."""
-    found: set[tuple[int, int]] = set()
-    try:
-        processes = os.listdir("/proc")
-    except OSError:
-        return found
-    own = str(os.getpid())
-    for pid in processes:
-        if not pid.isdigit() or pid == own:
-            continue
-        directory = f"/proc/{pid}/fd"
-        try:
-            descriptors = os.listdir(directory)
-        except OSError:
-            continue
-        for fd in descriptors:
-            try:
-                info = os.stat(f"{directory}/{fd}")
-            except OSError:
-                continue
-            found.add((info.st_dev, info.st_ino))
-    return found
-
-
-def _identity(path: Path) -> tuple[int, int] | None:
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    return info.st_dev, info.st_ino
-
-
 # --- what a rotation takes ---------------------------------------------------
 
 
 @dataclass
 class Plan:
-    """The files one rotation takes: chats, each by its record, and logs,
-    and the chats left live because they are in use."""
+    """The files one rotation takes: chats, each its record with its files,
+    and logs, and the chats left live because they are in use."""
 
-    sessions: list[Path] = field(default_factory=list)
+    sessions: dict[Path, list[Path]] = field(default_factory=dict)
     logs: list[Path] = field(default_factory=list)
     in_use: list[Path] = field(default_factory=list)
 
     def files(self) -> list[Path]:
-        return [*(path for session in self.sessions for path in chat_files(session)), *self.logs]
+        return [*(path for files in self.sessions.values() for path in files), *self.logs]
 
 
 def _session_files() -> list[Path]:
@@ -134,70 +101,66 @@ def _records(session: Path) -> list[Path]:
     return session_store.with_runs(session_store.chat_of(session))
 
 
+def _files(root: Path, *kept: Path) -> list[Path]:
+    """The files under ``root`` a rotation takes: none under ``kept``, hidden
+    or already compressed, and no links."""
+    found = []
+    for here, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if Path(here, name) not in kept]
+        for name in files:
+            if name.startswith(".") or os.path.splitext(name)[1] in _COMPRESSED:
+                continue
+            path = Path(here, name)
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG(path.lstat().st_mode):
+                    found.append(path)
+    return sorted(found, key=str)
+
+
 def chat_files(session: Path) -> list[Path]:
     """The files a rotation of the chat of ``session`` takes: every file in
-    its directory but its images, hidden files and files already compressed."""
+    its directory but its images, hidden files and files already compressed.
+    The record comes first: it is archived under its own lock."""
     chat = session_store.chat_of(session)
-    images = chat / paths.IMAGES_DIR
-    found: list[Path] = []
-    with contextlib.suppress(OSError):
-        found.extend(path for path in chat.rglob("*")
-                     if not path.name.startswith(".") and path.suffix not in _COMPRESSED
-                     and not path.is_relative_to(images) and path.is_file() and not path.is_symlink())
-    # The record first: it is archived under its own lock.
-    return sorted(found, key=lambda path: (path != session, str(path)))
+    return sorted(_files(chat, chat / paths.IMAGES_DIR), key=lambda path: path != session)
 
 
-def _log_files() -> list[Path]:
-    root = paths.logs_root()
-    # Operator bundles and scheduler output written through shell redirection.
-    kept = (root / "archive", root / "schedule")
-    found: list[Path] = []
-    with contextlib.suppress(OSError):
-        found.extend(path for path in root.rglob("*")
-                     if not path.name.startswith(".") and path.suffix not in _COMPRESSED
-                     and not any(path.is_relative_to(directory) for directory in kept) and path.is_file() and not path.is_symlink())
-    return sorted(found)
+def _open_elsewhere(path: Path) -> bool:
+    try:
+        with open(path, "rb") as stream:
+            return archive.in_use(stream)
+    except OSError:
+        return False
 
 
-def _in_flight(session: Path, open_files: set[tuple[int, int]]) -> bool:
-    return any((session_store.chat_of(record).is_dir() and session_catalog.session_in_flight(record) is not False)
-               or _identity(record) in open_files
-               for record in _records(session))
-
-
-def _newest(session: Path) -> float | None:
+def _newest(records: list[Path]) -> float | None:
     times = []
-    for record in _records(session):
+    for record in records:
         with contextlib.suppress(OSError):
             times.append(archive.stat(record).st_mtime)
-    return max(times) if times else None
+    return max(times, default=None)
 
 
-def plan(age: Age, *, now: float | None = None, floor: float = 0.0,
-         open_files: set[tuple[int, int]] | None = None) -> Plan:
-    """What a rotation over `age` takes now. Reads only: no lock is taken
+def plan(age: Age, *, floor: float = 0.0) -> Plan:
+    """What a rotation over `age` takes now. Reads only: no lock is kept
     and nothing is created."""
-    now = time.time() if now is None else now
-    open_files = _open_files() if open_files is None else open_files
+    now = time.time()
     result = Plan()
     for session in _session_files():
-        mtime = _newest(session)
-        if mtime is None or not age.selects(mtime, now, floor):
+        records = _records(session)
+        mtime = _newest(records)
+        if mtime is None or not age.selects(mtime, now, floor) or not (files := chat_files(session)):
             continue
-        if not session.is_file() and not chat_files(session):
-            continue
-        if _in_flight(session, open_files):
+        if any(session_catalog.session_in_flight(record) is not False or _open_elsewhere(record) for record in records):
             result.in_use.append(session)
         else:
-            result.sessions.append(session)
-    for log in _log_files():
-        try:
-            mtime = log.stat().st_mtime
-        except OSError:
-            continue
-        if age.selects(mtime, now, floor) and _identity(log) not in open_files:
-            result.logs.append(log)
+            result.sessions[session] = files
+    root = paths.logs_root()
+    # Operator bundles and scheduler output written through shell redirection stay.
+    for log in _files(root, root / "archive", root / "schedule"):
+        with contextlib.suppress(OSError):
+            if age.selects(log.stat().st_mtime, now, floor) and not _open_elsewhere(log):
+                result.logs.append(log)
     return result
 
 
@@ -228,7 +191,7 @@ def estimate(files: list[Path], fmt: str) -> int:
         except OSError:
             rest += size
             continue
-        compressor = archive._compressor(fmt)
+        compressor = archive.compressor(fmt)
         packed = len(compressor.compress(sample)) + len(compressor.flush())
         sampled_in += len(sample)
         sampled_out += packed
@@ -250,41 +213,34 @@ class Tally:
     # The files that could not be read or written, as opposed to left alone.
     failed: int = 0
 
-    def add(self, done: archive.Archived) -> None:
-        self.files += 1
-        self.before += done.before
-        self.after += done.after
+    def skip(self, path: Path, why: object) -> None:
+        self.skipped.append((path, str(why)))
+
+    def fail(self, path: Path, error: OSError) -> None:
+        self.skip(path, error)
+        self.failed += 1
 
 
-def _unused(path: Path):
-    """Whether no process has `path` open, asked again just before its removal."""
-    identity = _identity(path)
-    return lambda: identity not in _open_files()
-
-
-def _archive_one(path: Path, fmt: str, tally: Tally, *, source=None) -> bool:
+def _archive_one(path: Path, fmt: str, tally: Tally, source=None) -> bool:
     try:
-        tally.add(archive.archive_file(path, fmt, source=source, unused=_unused(path)))
-    except archive.Changed:
-        tally.skipped.append((path, msgs.ROTATE_SKIP_CHANGED.text()))
-        return False
-    except (archive.InUse, oslock.Busy):
-        tally.skipped.append((path, msgs.ROTATE_SKIP_IN_USE.text()))
-        return False
-    except archive.Conflict as exc:
-        tally.skipped.append((path, str(msgs.ROTATE_SKIP_CONFLICT.said(archive=exc))))
-        return False
+        before, after = archive.archive_file(path, fmt, source=source)
+    except archive.LeftAlone as exc:
+        tally.skip(path, exc)
+    except oslock.Busy:
+        tally.skip(path, msgs.ROTATE_SKIP_IN_USE.text())
     except OSError as exc:
-        tally.skipped.append((path, str(exc)))
-        tally.failed += 1
-        return False
-    return True
+        tally.fail(path, exc)
+    else:
+        tally.files += 1
+        tally.before += before
+        tally.after += after
+        return True
+    return False
 
 
-def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple[int, int]]) -> bool:
+def _rotate_session(session: Path, fmt: str, tally: Tally) -> None:
     """Rotate one chat, holding its directory and its subagent runs' alone,
-    and each of their records, from its first file to its last; False when
-    any is held by another process or its record could not be rotated."""
+    and each of their records, from its first file to its last."""
     with contextlib.ExitStack() as held:
         try:
             records = _records(session)
@@ -295,77 +251,38 @@ def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple
             streams = {record: held.enter_context(open(record, "rb")) for record in records if record.is_file()}
             for stream in streams.values():
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            in_use = any(map(archive.in_use, streams.values()))
         except (oslock.Busy, BlockingIOError):
-            tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
-            return False
+            in_use = True
         except OSError as exc:
-            tally.skipped.append((session, str(exc)))
-            tally.failed += 1
-            return False
-        if any(_identity(record) in open_files for record in streams):
-            tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
-            return False
-        if session in streams and not _archive_one(session, fmt, tally, source=streams[session]):
-            return False
-        for path in chat_files(session):
-            if path != session and path.is_file():
-                _archive_one(path, fmt, tally, source=streams.get(path))
-    return True
-
-
-def _rotate_log(log: Path, fmt: str, tally: Tally) -> None:
-    """Rotate one log while no writer holds it (`archive.open_log`): its
-    writers hold it shared, so this one holding it alone is the proof none
-    is writing, until it is gone."""
-    try:
-        stream = open(log, "rb")  # noqa: SIM115 - closed below
-    except OSError as exc:
-        tally.skipped.append((log, str(exc)))
-        return
-    with stream:
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            tally.skipped.append((log, msgs.ROTATE_SKIP_IN_USE.text()))
+            tally.fail(session, exc)
             return
-        _archive_one(log, fmt, tally, source=stream)
+        if in_use:
+            tally.skip(session, msgs.ROTATE_SKIP_IN_USE.text())
+            return
+        for path in chat_files(session):
+            if not _archive_one(path, fmt, tally, streams.get(path)) and path == session:
+                return
 
 
 def rotate(age: Age, fmt: str, *, floor: float = 0.0) -> Tally:
-    open_files = _open_files()
-    selected = plan(age, floor=floor, open_files=open_files)
+    selected = plan(age, floor=floor)
     tally = Tally()
     for session in selected.sessions:
-        _rotate_session(session, fmt, tally, open_files)
+        _rotate_session(session, fmt, tally)
     for log in selected.logs:
-        _rotate_log(log, fmt, tally)
+        _archive_one(log, fmt, tally)
     return tally
 
 
 # --- restoring ------------------------------------------------------------------
 
 
-def archived_files() -> list[Path]:
-    """The live path of every file in the archive tree."""
-    found = set()
-    for live_root in (paths.sessions_root(), paths.logs_root()):
-        root = archive.archive_base(live_root)
-        if root is None or root.is_symlink():
-            continue
-        with contextlib.suppress(OSError):
-            for archived in root.rglob("*"):
-                if archived.name.startswith(".") or not archived.is_file() or archived.is_symlink():
-                    continue
-                live = archive.live_path(archived)
-                if live is not None:
-                    found.add(live)
-    return sorted(found)
-
-
-def session_archived_files(session: Path) -> list[Path]:
-    """The archived files of one chat: every file of its directory, its
-    subagent runs' included."""
-    return [path for path in archive.files_under(session_store.chat_of(session), "*") if archive.is_archived(path)]
+def archived_files(*live_roots: Path) -> list[Path]:
+    """The live path of every file under ``live_roots``, by default the whole
+    archive tree, whose bytes are only in the archive."""
+    return sorted(path for root in live_roots or (paths.sessions_root(), paths.logs_root())
+                  for path in archive.archived_under(root) if not path.is_file())
 
 
 def restore_all(files: list[Path]) -> tuple[int, int, list[tuple[Path, str]]]:

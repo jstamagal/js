@@ -188,9 +188,8 @@ def restore_rotated(session_file: Path) -> bool:
 
 def _restore_files(session_file: Path) -> bool:
     rotated = archive.is_archived(session_file)
-    for live in archive.files_under(chat_of(session_file), "*"):
-        if archive.is_archived(live):
-            archive.restore(live)
+    for live in archive.archived_under(chat_of(session_file)):
+        archive.restore(live)
     if rotated:
         msgs.warn(msgs.SESSION_RESTORED, path=session_file)
     return rotated
