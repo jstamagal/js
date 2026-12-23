@@ -21,7 +21,6 @@ import ai
 
 from . import (
     board,
-    compaction_settings,
     console,
     context_budget,
     context_window,
@@ -224,13 +223,7 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.context_tokens = 0
     context.tokens_until_compaction = None
     context.turn_status.reset()
-    chars_per_token = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
-    token_state = context.context_budget_state
-    if token_state is None:
-        token_state = context_budget.TokenState(chars_per_token=chars_per_token)
-    else:
-        token_state.chars_per_token = chars_per_token
-    context.context_budget_state = token_state
+    token_state = context_window.token_state(cfg, context)
     context.vision_enabled = context.config.vision_enabled
     # Subagents started through this context answer to this turn's tool_call guards.
     context.tool_call_hooks = event_hooks
@@ -367,15 +360,14 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
     sink.clear()
     token_state.record_provider_usage(
         None if reply.usage_stale else result.usage,
-        message_count=len(messages),
         messages=messages,
         system=system,
-        tools=reply.ai_tools,
+        tools=reply.specs,
     )
     current_tokens, _used_provider = token_state.current_context_tokens(
         system=system,
         messages=messages,
-        tools=reply.ai_tools,
+        tools=reply.specs,
     )
     context.context_tokens = current_tokens
     if text:

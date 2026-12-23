@@ -5,7 +5,7 @@ import json
 import pytest
 from turn_driver import config
 
-from js import compaction, compaction_summary
+from js import compaction, compaction_summary, context_budget
 from js.toolkit import ToolContext, file_bytes
 
 _BUDGETS = {
@@ -101,14 +101,23 @@ def test_text_growth_after_stat_still_uses_bounded_read(tmp_path, monkeypatch, r
     monkeypatch.setattr(file_bytes, "read_regular_bytes", grow)
     content = rehydrate(path, per_file_tokens=10)
     assert "LARGE_PAYLOAD" not in content
-    assert limits == [4096, 173]
+    assert limits == [4096, 161]
 
 
-@pytest.mark.parametrize("text", ["x" * 43, "日" * 43, "😀" * 43])
-def test_multibyte_utf8_uses_character_budget_and_preserves_flooring(tmp_path, text, rehydrate):
+@pytest.mark.parametrize("text", ["x" * 40, "日" * 20, "😀" * 10])
+def test_a_file_of_exactly_the_token_budget_comes_back_whatever_its_bytes(tmp_path, text, rehydrate):
+    assert context_budget.estimate_text_tokens(text) == 10
     path = tmp_path / "unicode.txt"
     path.write_text(text)
     assert text in rehydrate(path, per_file_tokens=10)
+
+
+@pytest.mark.parametrize("text", ["x" * 41, "日" * 21, "😀" * 11])
+def test_a_file_of_one_token_too_many_is_named_as_too_large(tmp_path, text, rehydrate):
+    path = tmp_path / "unicode.txt"
+    path.write_text(text)
+    content = rehydrate(path, per_file_tokens=10)
+    assert text not in content and str(path) in content
 
 
 def test_shared_budget_omission_is_not_a_per_file_size_omission(tmp_path, rehydrate):

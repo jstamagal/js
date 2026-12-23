@@ -14,7 +14,7 @@ clearing), `js/turn_budget.py` (in-turn budget), `js/context_budget.py`
 |---|---|
 | compaction deletes history | it appends a `compaction:{…}` mark; every earlier record stays in `session.jsonl` and `session.txt`. Only the replayed list changes |
 | it keeps a head and a tail and summarizes the middle | **no head is kept.** Everything before `keep_from` (the first user message and earlier summaries included) is summarized. Result: `[<compaction-summary>, <post-compaction-files>?, tail]`. The system prompt is separate and never summarized |
-| the last 16k tokens are kept | `COMPACTION_KEEP_RECENT_TOKENS` (16384) is an *estimated* budget (JSON chars ÷ calibrated chars/token), widened so a tool call is never split from its results; the newest message is always kept. In-turn compaction keeps everything from the current user message on; overflow rounds halve the tail |
+| the last 16k tokens are kept | `COMPACTION_KEEP_RECENT_TOKENS` (16384) is an *estimated* budget (`context_budget.estimate_message_tokens`), widened so a tool call is never split from its results; the newest message is always kept. In-turn compaction keeps everything from the current user message on; overflow rounds halve the tail |
 | auto-compaction fires at 80% of the window | 80% of the **effective** window, and only between turns. The in-turn check fires at 100% of the effective window |
 | cache reads are extra context | `input_tokens` already includes cache reads |
 | `COMPACTION_AUTO off` disables all compaction | it stops between-turn and in-turn budget compaction; overflow recovery after a provider rejection still clears and summarizes, and idle compaction is not gated by it |
@@ -37,8 +37,10 @@ effective; between-turn compaction starts near 140.7k.
 
 **Current context** (`context_budget.TokenState`): last provider usage
 `input_tokens + output_tokens`, plus an estimate of messages added since, plus any
-change in system prompt/tool size. With no valid anchor it uses the lexical
-estimator; the chars/token ratio is calibrated (clamped 1–20).
+change in system prompt/tool size. With no valid anchor all of it is estimated.
+There is one estimator: per text, the larger of chars ÷ `COMPACTION_CHARS_PER_TOKEN`
+and a lexical count. The tail, a summary's savings and what a rewrite removed
+are counted with it too.
 
 **Attachment room** (`context_window.attachment_room`): `effective − current`,
 the current context counted as the turn's budget check counts it (the provider

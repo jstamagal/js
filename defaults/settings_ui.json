@@ -1810,7 +1810,7 @@
       "label": "Characters per Token Guess",
       "help": "Used until the provider gives real counts.",
       "example": "3.0",
-      "details": "js's starting guess at how many characters make one token. It is used to estimate sizes before the provider has reported real counts; after that js corrects it for each chat. Lower assumes denser text, so js compacts earlier and pastes less of an @file. Higher does the opposite. Any number above 0.",
+      "details": "js's guess at how many characters make one token. It is used to estimate the sizes of what the provider has not counted yet, and of what a compaction keeps and removes. Lower assumes denser text, so js compacts earlier and pastes less of an @file. Higher does the opposite. Any number above 0.",
       "when": "next_turn"
     },
     "COMPACTION_KEEP_RECENT_TOKENS": {

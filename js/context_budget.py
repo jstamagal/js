@@ -1,18 +1,16 @@
 """Canonical context-window accounting for js provider requests.
 
 This module is intentionally independent of the runtime loop.  It knows how to
-estimate model-visible request pieces, anchor estimates to the last provider
-usage report, and answer the two budget questions the rest of js should ask:
-"how large is the current context?" and "how many tokens remain before we must
-compact?".
+estimate model-visible request pieces and anchor estimates to the last provider
+usage report, and so answers the one question every budget decision asks: how
+many tokens does this context hold? The compaction triggers, the kept tail, a
+summary's savings and an attachment's room all count with it.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
-import operator
 import re
 import threading
 from dataclasses import dataclass
@@ -45,47 +43,19 @@ class TokenUsage:
 
 
 @dataclass(frozen=True)
-class TokenEstimate:
-    system_tokens: int = 0
-    message_tokens: int = 0
-    tool_tokens: int = 0
-
-    @property
-    def total_tokens(self) -> int:
-        return max(0, self.system_tokens) + max(0, self.message_tokens) + max(0, self.tool_tokens)
-
-
-@dataclass(frozen=True)
-class BudgetStatus:
-    current_context_tokens: int
-    context_window: int | None
-    output_reserve_tokens: int
-    buffer_tokens: int
-    effective_input_limit: int | None
-    tokens_until_compaction: int | None
-    should_compact: bool
-    used_provider_usage: bool
-
-
-@dataclass(frozen=True)
 class _UsageAnchor:
-    usage: TokenUsage
-    message_count: int
-    system_tokens: int
-    tool_tokens: int
-    # The messages the usage measured, as the objects the history held then.
-    prefix: tuple[Any, ...] | None = None
+    """What the provider counted for the last request and its reply."""
 
-    def measured(self, messages: list[Any] | tuple[Any, ...]) -> bool:
+    usage: TokenUsage
+    # The messages the usage measured, as the objects the history held then.
+    messages: list[dict]
+    # What the estimator makes of that request's system prompt and tools.
+    overhead_tokens: int
+
+    def measured(self, messages: list[dict]) -> bool:
         """Whether ``messages`` still starts with the messages this usage
-        measured. A history that holds the same objects does; one that holds
-        others in their place does when they say the same."""
-        if self.prefix is None:
-            return True
-        current = messages[: self.message_count]
-        if len(current) == len(self.prefix) and all(map(operator.is_, current, self.prefix)):
-            return True
-        return _messages_fingerprint(current) == _messages_fingerprint(self.prefix)
+        measured."""
+        return messages[: len(self.messages)] == self.messages
 
 
 def _as_nonnegative_int(value: Any) -> int:
@@ -171,11 +141,6 @@ def _jsonish(value: Any) -> str:
         return str(value)
 
 
-def _messages_fingerprint(messages: list[Any] | tuple[Any, ...]) -> str:
-    payload = _jsonish(list(messages))
-    return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
-
-
 # What providers bill for one image as js sends it (imagefit caps the long
 # edge at 2000 px): Anthropic ~1.6k after its own downscale, OpenAI high
 # detail ~1.1k, Gemini ~260. The budget takes the top so compaction runs
@@ -206,88 +171,50 @@ def media_tokens(mime: str, data: Any) -> int:
 
 
 def _part_tokens(part: Any, *, chars_per_token: float) -> int:
-    if isinstance(part, str):
-        return estimate_text_tokens(part, chars_per_token=chars_per_token)
-    kind = getattr(part, "kind", None)
-    if kind == "text":
-        return estimate_text_tokens(getattr(part, "text", ""), chars_per_token=chars_per_token)
-    if kind == "reasoning":
-        return estimate_text_tokens(getattr(part, "text", ""), chars_per_token=chars_per_token)
-    if kind == "tool_call":
-        return (
-            6
-            + estimate_text_tokens(getattr(part, "tool_name", ""), chars_per_token=chars_per_token)
-            + estimate_text_tokens(getattr(part, "tool_args", ""), chars_per_token=chars_per_token)
-            + estimate_text_tokens(getattr(part, "tool_call_id", ""), chars_per_token=chars_per_token)
-        )
-    if kind == "tool_result":
-        return (
-            6
-            + estimate_text_tokens(getattr(part, "tool_name", ""), chars_per_token=chars_per_token)
-            + estimate_text_tokens(getattr(part, "tool_call_id", ""), chars_per_token=chars_per_token)
-            + estimate_text_tokens(getattr(part, "result", ""), chars_per_token=chars_per_token)
-        )
-    if kind == "file":
-        data = getattr(part, "data", None)
-        return media_tokens(str(getattr(part, "media_type", "") or ""), data)
-    return estimate_text_tokens(_jsonish(part), chars_per_token=chars_per_token)
+    if getattr(part, "kind", None) == "file":
+        return media_tokens(str(part.media_type), part.data)
+    return estimate_text_tokens(part if isinstance(part, str) else _jsonish(part), chars_per_token=chars_per_token)
 
 
-def estimate_message_tokens(message: Any, *, chars_per_token: float = 4.0) -> int:
-    """Estimate one history dict or ai SDK message."""
-    role = ""
-    content: Any = ""
-    if isinstance(message, dict):
-        role = str(message.get("role", ""))
-        content = message.get("content", "")
-        total = 4 + estimate_text_tokens(role, chars_per_token=chars_per_token)
-        if isinstance(content, (list, tuple)):
-            total += sum(_part_tokens(part, chars_per_token=chars_per_token) for part in content)
-        else:
-            total += estimate_text_tokens(content, chars_per_token=chars_per_token)
-        # Media parts (`js.media`) go to the model as file parts.
-        for part in message.get("media") or []:
-            if isinstance(part, dict):
-                total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
-        blocks = message.get("reasoning_blocks")
-        reasoning = message.get("reasoning_content")
-        if blocks:
-            # Claude's thinking blocks go back whole (text and signature) in
-            # place of the reasoning text.
-            total += estimate_text_tokens(_jsonish(blocks), chars_per_token=chars_per_token)
-        elif reasoning:
-            total += estimate_text_tokens(reasoning, chars_per_token=chars_per_token)
-        # Signed reasoning replays its provider payload too: a signature, or an
-        # OpenAI Responses item's encrypted content, which runs to kilobytes.
-        for part in message.get("reasoning_parts") or []:
-            if isinstance(part, dict) and part.get("provider_metadata"):
-                total += estimate_text_tokens(_jsonish(part["provider_metadata"]), chars_per_token=chars_per_token)
-        if role == "tool":
-            total += estimate_text_tokens(message.get("tool_call_id", ""), chars_per_token=chars_per_token)
-            total += estimate_text_tokens(message.get("name", ""), chars_per_token=chars_per_token)
-        for call in message.get("tool_calls", []) or []:
-            fn = call.get("function", {}) if isinstance(call, dict) else {}
-            total += 8
-            total += estimate_text_tokens(call.get("id", ""), chars_per_token=chars_per_token)
-            total += estimate_text_tokens(fn.get("name", ""), chars_per_token=chars_per_token)
-            total += estimate_text_tokens(fn.get("arguments", ""), chars_per_token=chars_per_token)
-        return total
-
-    role = str(getattr(message, "role", ""))
+def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> int:
+    """Estimate one history message."""
+    role = str(message.get("role", ""))
+    content = message.get("content", "")
     total = 4 + estimate_text_tokens(role, chars_per_token=chars_per_token)
-    blocks = ((getattr(message, "provider_metadata", None) or {}).get("js") or {}).get("reasoning_blocks")
+    if isinstance(content, (list, tuple)):
+        total += sum(_part_tokens(part, chars_per_token=chars_per_token) for part in content)
+    else:
+        total += estimate_text_tokens(content, chars_per_token=chars_per_token)
+    # Media parts (`js.media`) go to the model as file parts.
+    for part in message.get("media") or []:
+        if isinstance(part, dict):
+            total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
+    blocks = message.get("reasoning_blocks")
+    reasoning = message.get("reasoning_content")
     if blocks:
+        # Claude's thinking blocks go back whole (text and signature) in
+        # place of the reasoning text.
         total += estimate_text_tokens(_jsonish(blocks), chars_per_token=chars_per_token)
-    for part in getattr(message, "parts", None) or []:
-        if blocks and getattr(part, "kind", None) == "reasoning":
-            continue  # sent as the blocks above
-        total += _part_tokens(part, chars_per_token=chars_per_token)
-    if not getattr(message, "parts", None):
-        total += estimate_text_tokens(_jsonish(message), chars_per_token=chars_per_token)
+    elif reasoning:
+        total += estimate_text_tokens(reasoning, chars_per_token=chars_per_token)
+    # Signed reasoning replays its provider payload too: a signature, or an
+    # OpenAI Responses item's encrypted content, which runs to kilobytes.
+    for part in message.get("reasoning_parts") or []:
+        if isinstance(part, dict) and part.get("provider_metadata"):
+            total += estimate_text_tokens(_jsonish(part["provider_metadata"]), chars_per_token=chars_per_token)
+    if role == "tool":
+        total += estimate_text_tokens(message.get("tool_call_id", ""), chars_per_token=chars_per_token)
+        total += estimate_text_tokens(message.get("name", ""), chars_per_token=chars_per_token)
+    for call in message.get("tool_calls", []) or []:
+        fn = call.get("function", {}) if isinstance(call, dict) else {}
+        total += 8
+        total += estimate_text_tokens(call.get("id", ""), chars_per_token=chars_per_token)
+        total += estimate_text_tokens(fn.get("name", ""), chars_per_token=chars_per_token)
+        total += estimate_text_tokens(fn.get("arguments", ""), chars_per_token=chars_per_token)
     return total
 
 
-def estimate_messages_tokens(messages: list[Any] | tuple[Any, ...], *, chars_per_token: float = 4.0) -> int:
+def estimate_messages_tokens(messages: list[dict], *, chars_per_token: float = 4.0) -> int:
     return sum(estimate_message_tokens(message, chars_per_token=chars_per_token) for message in messages)
 
 
@@ -297,39 +224,10 @@ def estimate_system_tokens(system: str | None, *, chars_per_token: float = 4.0) 
     return 4 + estimate_text_tokens(system, chars_per_token=chars_per_token)
 
 
-def _tool_debug_payload(tool: Any) -> Any:
-    if isinstance(tool, dict):
-        return tool
-    spec = getattr(tool, "spec", None)
-    return {
-        "name": getattr(tool, "name", ""),
-        "description": getattr(spec, "description", ""),
-        "parameters": getattr(spec, "params", {}),
-    }
-
-
-def estimate_tools_tokens(tools: Any, *, chars_per_token: float = 4.0) -> int:
-    if not tools:
-        return 0
-    total = 0
-    for tool in tools:
-        payload = _tool_debug_payload(tool)
-        total += 12 + estimate_text_tokens(_jsonish(payload), chars_per_token=chars_per_token)
-    return total
-
-
-def estimate_request_tokens(
-    *,
-    system: str = "",
-    messages: list[Any] | tuple[Any, ...],
-    tools: Any = None,
-    chars_per_token: float = 4.0,
-) -> TokenEstimate:
-    return TokenEstimate(
-        system_tokens=estimate_system_tokens(system, chars_per_token=chars_per_token),
-        message_tokens=estimate_messages_tokens(messages, chars_per_token=chars_per_token),
-        tool_tokens=estimate_tools_tokens(tools, chars_per_token=chars_per_token),
-    )
+def estimate_tools_tokens(specs: list[dict] | None, *, chars_per_token: float = 4.0) -> int:
+    """Estimate the tool list a request carries, from its OpenAI-shaped specs."""
+    return sum(12 + estimate_text_tokens(_jsonish(spec["function"]), chars_per_token=chars_per_token)
+               for spec in specs or ())
 
 
 class TokenState:
@@ -339,26 +237,20 @@ class TokenState:
         self.chars_per_token = chars_per_token if chars_per_token > 0 else 4.0
         self._anchor: _UsageAnchor | None = None
 
-    def record_provider_usage(
-        self,
-        usage: Any,
-        *,
-        message_count: int,
-        messages: list[Any] | tuple[Any, ...] | None = None,
-        system: str = "",
-        tools: Any = None,
-    ) -> None:
+    def _overhead(self, system: str, tools: list[dict] | None) -> int:
+        return (estimate_system_tokens(system, chars_per_token=self.chars_per_token)
+                + estimate_tools_tokens(tools, chars_per_token=self.chars_per_token))
+
+    def record_provider_usage(self, usage: Any, *, messages: list[dict], system: str = "",
+                              tools: list[dict] | None = None) -> None:
+        """Take the provider's count of the request that sent ``system``,
+        ``tools`` and ``messages`` up to its reply, the last of them."""
         normalized = usage_from_provider(usage)
         if normalized.prompt_tokens <= 0:
             self._anchor = None
             return
-        self._anchor = _UsageAnchor(
-            usage=normalized,
-            message_count=max(0, int(message_count)),
-            system_tokens=estimate_system_tokens(system, chars_per_token=self.chars_per_token),
-            tool_tokens=estimate_tools_tokens(tools, chars_per_token=self.chars_per_token),
-            prefix=tuple(messages[: max(0, int(message_count))]) if messages is not None else None,
-        )
+        self._anchor = _UsageAnchor(usage=normalized, messages=list(messages),
+                                    overhead_tokens=self._overhead(system, tools))
 
     @property
     def anchor(self) -> _UsageAnchor | None:
@@ -370,85 +262,21 @@ class TokenState:
     def last_usage(self) -> TokenUsage | None:
         return self._anchor.usage if self._anchor is not None else None
 
-    def calibrated_chars_per_token(
-        self,
-        *,
-        messages: list[Any] | tuple[Any, ...],
-        system: str = "",
-        tools: Any = None,
-    ) -> float:
-        """chars_per_token corrected against the provider's real count.
-
-        Fullness is measured in provider tokens while tail_tokens and
-        min_savings_tokens were measured with the raw 4.0 estimate — two
-        currencies for one decision. When an anchor exists we know how far the
-        estimator drifts for THIS conversation (mostly a function of how much
-        of it is JSON tool traffic) and can correct the ratio so both sides
-        agree. Clamped so a bad anchor cannot produce an absurd tail.
-        """
-        anchor = self._anchor
-        if anchor is None or anchor.usage.total_tokens <= 0 or anchor.message_count > len(messages):
-            return self.chars_per_token
-        if not anchor.measured(messages):
-            return self.chars_per_token
-        estimated = estimate_request_tokens(
-            system=system,
-            messages=messages[: anchor.message_count],
-            tools=tools,
-            chars_per_token=self.chars_per_token,
-        ).total_tokens
-        if estimated <= 0:
-            return self.chars_per_token
-        # The anchored prefix includes the reply, so compare it with input + output.
-        # An overshoot increases chars/token and shrinks subsequent estimates.
-        factor = estimated / anchor.usage.total_tokens
-        corrected = self.chars_per_token * factor
-        return max(1.0, min(20.0, corrected))
-
     def reset(self) -> None:
         self._anchor = None
 
-    def current_context_tokens(
-        self,
-        *,
-        system: str = "",
-        messages: list[Any] | tuple[Any, ...],
-        tools: Any = None,
-    ) -> tuple[int, bool]:
+    def estimate(self, messages: list[dict]) -> int:
+        """What ``messages`` cost, without the provider's count."""
+        return estimate_messages_tokens(messages, chars_per_token=self.chars_per_token)
+
+    def current_context_tokens(self, *, system: str = "", messages: list[dict],
+                               tools: list[dict] | None = None) -> tuple[int, bool]:
         """The tokens the next request holds, and whether that is counted on
         from the provider's own figure for the last one; the whole history is
         estimated only when it is not."""
+        overhead = self._overhead(system, tools)
         anchor = self._anchor
-        if anchor is None or anchor.message_count > len(messages) or not anchor.measured(messages):
-            return estimate_request_tokens(system=system, messages=messages, tools=tools,
-                                           chars_per_token=self.chars_per_token).total_tokens, False
-        added = estimate_request_tokens(system=system, messages=messages[anchor.message_count:], tools=tools,
-                                        chars_per_token=self.chars_per_token).total_tokens
-        return max(0, anchor.usage.total_tokens + added - anchor.system_tokens - anchor.tool_tokens), True
-
-    def budget_status(
-        self,
-        *,
-        system: str = "",
-        messages: list[Any] | tuple[Any, ...],
-        tools: Any = None,
-        context_window: int | None,
-        output_reserve_tokens: int = 0,
-        buffer_tokens: int = 0,
-    ) -> BudgetStatus:
-        current, used_provider = self.current_context_tokens(system=system, messages=messages, tools=tools)
-        window = int(context_window) if context_window and context_window > 0 else None
-        output = max(0, int(output_reserve_tokens or 0))
-        buffer = max(0, int(buffer_tokens or 0))
-        effective = None if window is None else max(0, window - output - buffer)
-        remaining = None if effective is None else effective - current
-        return BudgetStatus(
-            current_context_tokens=current,
-            context_window=window,
-            output_reserve_tokens=output,
-            buffer_tokens=buffer,
-            effective_input_limit=effective,
-            tokens_until_compaction=remaining,
-            should_compact=remaining is not None and remaining < 0,
-            used_provider_usage=used_provider,
-        )
+        if anchor is None or not anchor.measured(messages):
+            return overhead + self.estimate(messages), False
+        added = self.estimate(messages[len(anchor.messages):])
+        return max(0, anchor.usage.total_tokens + added + overhead - anchor.overhead_tokens), True

@@ -9,6 +9,7 @@ from js import (
     compaction_summary,
     context_window,
     memory,
+    model_client,
     persona,
     settings,
 )
@@ -137,7 +138,7 @@ def test_summarize_invalid_summary_max_tokens_falls_back(monkeypatch, tmp_path):
         captured.append(kwargs["max_output_tokens"])
         return reply(text="Summary")
 
-    monkeypatch.setattr(compaction.model_client, "stream_model_async", stream_stub)
+    monkeypatch.setattr(model_client, "stream_model_async", stream_stub)
     cfg = config(tmp_path, {"COMPACTION_SUMMARY_TOKENS_MAX": "bad-max"})
     messages = [
         {"role": "user", "content": "old " * 20000},

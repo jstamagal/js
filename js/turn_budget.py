@@ -27,7 +27,6 @@ from . import (
     history_record,
     messages as msgs,
     microcompact,
-    model_client,
     output,
     snippets,
     stream_transport,
@@ -119,24 +118,17 @@ class TurnConvo:
 
 @dataclass
 class _Check:
-    """One budget check: what it measured, and what it has reclaimed so far."""
+    """One budget check: the request it measured, and what it did about it."""
 
     phase: str
     force: bool
-    status: Any
     trigger: dict
-    chars_per_token: float
-    reclaimed: int = 0
+    # How far the request was over the input limit, and what its history was
+    # estimated at then. What a rewrite removed is the drop in that estimate.
+    excess: int
+    history_tokens: int
     changed: bool = False
     summary_failed: bool = False
-
-    def over_budget(self, more: int = 0) -> bool:
-        """The provider-anchored count, minus what was removed in the currency
-        the anchor was calibrated in, is still over the input limit."""
-        if self.status.effective_input_limit is None:
-            return False
-        remaining = self.status.current_context_tokens - int((self.reclaimed + more) / self.chars_per_token)
-        return remaining > self.status.effective_input_limit
 
 
 class TurnBudget:
@@ -191,39 +183,30 @@ class TurnBudget:
         window = self.context_window()
         if window <= 0 and not force:
             return False
-        ai_tools = model_client.tool_specs_to_ai_tools(specs) if specs else None
-        reserved = window - context_window.effective_context_window(cfg, window)
-        buffer_tokens = min(compaction_settings.get_nonnegative_int(cfg, "COMPACTION_HEADROOM_TOKENS"), max(0, reserved))
-        status = self._tokens.budget_status(
-            system=system,
-            messages=messages,
-            tools=ai_tools,
-            context_window=window if window > 0 else None,
-            output_reserve_tokens=max(0, reserved - buffer_tokens),
-            buffer_tokens=buffer_tokens,
-        )
-        context.context_tokens = status.current_context_tokens
-        context.tokens_until_compaction = status.tokens_until_compaction
+        limit = context_window.effective_context_window(cfg, window) if window > 0 else None
+        current, used_provider_usage = self._tokens.current_context_tokens(
+            system=system, messages=messages, tools=specs)
+        remaining = None if limit is None else limit - current
+        context.context_tokens = current
+        context.tokens_until_compaction = remaining
         self._telemetry.event(
             "context_budget",
             phase=phase,
-            context_tokens=status.current_context_tokens,
-            context_window=status.context_window,
-            effective_input_limit=status.effective_input_limit,
-            tokens_until_compaction=status.tokens_until_compaction,
-            used_provider_usage=status.used_provider_usage,
+            context_tokens=current,
+            context_window=window or None,
+            effective_input_limit=limit,
+            tokens_until_compaction=remaining,
+            used_provider_usage=used_provider_usage,
         )
-        if not (force or status.should_compact):
+        if not force and (remaining is None or remaining >= 0):
             return False
         check = _Check(
-            phase=phase, force=force, status=status,
-            trigger={"phase": phase, "context_tokens": status.current_context_tokens,
+            phase=phase, force=force,
+            trigger={"phase": phase, "context_tokens": current,
                      "context_window": window,
-                     "effective_input_limit": status.effective_input_limit,
+                     "effective_input_limit": limit,
                      "forced_recovery": force},
-            chars_per_token=self._tokens.calibrated_chars_per_token(
-                system=system, messages=messages, tools=ai_tools,
-            ),
+            excess=-(remaining or 0), history_tokens=self._tokens.estimate(messages),
         )
 
         # 1. Old tool-result bodies are the bulk of a long turn and cost no
@@ -243,7 +226,7 @@ class TurnBudget:
         if (preserve_from is not None and preserve_from > 0
                 and microcompact.prefix_worth_summarizing(messages, preserve_from)
                 and await self._summarize(check, preserve_from, f"{phase} context budget")
-                and (force or not check.over_budget())):
+                and (force or not self._over_budget(check))):
             return True
         # 3. Clearing deferred in step 1 runs now whatever the cache: a summary
         #    of the current turn rewrites the whole history too, and when
@@ -259,12 +242,12 @@ class TurnBudget:
         if check.summary_failed:
             return check.changed
         tail_tokens = compaction_settings.keep_recent_tokens(cfg, window)
-        history_tokens = int(context_window.history_chars(messages) / check.chars_per_token)
+        history_tokens = self._tokens.estimate(messages)
         if force:
             tail_tokens = min(tail_tokens, history_tokens) // 2 ** overflow_round
         else:
             tail_tokens = min(tail_tokens, history_tokens // 2)
-        keep_from = compaction.tail_start(messages, tail_tokens, check.chars_per_token)
+        keep_from = compaction.tail_start(messages, tail_tokens, self._tokens)
         if keep_from > 0 and microcompact.prefix_worth_summarizing(messages, keep_from):
             await self._summarize(check, None, f"{phase} context budget: current turn over budget",
                                   tail_tokens=tail_tokens)
@@ -302,6 +285,10 @@ class TurnBudget:
         self._context.compacted_during_turn = True
         compaction.history_rewritten(self._context)
 
+    def _over_budget(self, check: _Check) -> bool:
+        """Whether the history as it is now is still over the input limit."""
+        return check.excess > check.history_tokens - self._tokens.estimate(self._convo.messages)
+
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request
         under budget. A failure (the clearing record or the history write hits
@@ -311,9 +298,9 @@ class TurnBudget:
         messages = self._convo.messages
         before = list(messages)
         try:
-            cleared, chars = microcompact.clear_for_budget(
+            cleared, _chars = microcompact.clear_for_budget(
                 messages, cfg=self._cfg, system=self._convo.system, trigger=check.trigger,
-                over_budget=check.over_budget, emit=compaction.printing(warn=self._warn),
+                over_budget=lambda: self._over_budget(check), emit=compaction.printing(warn=self._warn),
             )
         except snippets.SnippetError:
             raise
@@ -325,11 +312,10 @@ class TurnBudget:
             return False
         if not cleared:
             return False
-        check.reclaimed += chars
         check.changed = True
         self._rewritten()
         self._telemetry.event("context_results_cleared", phase=check.phase, cleared=cleared)
-        return not (check.force or check.over_budget())
+        return not (check.force or self._over_budget(check))
 
     async def _summarize(self, check: _Check, preserve_from: int | None, focus: str, *,
                          tail_tokens: int | None = None) -> bool:
@@ -338,7 +324,6 @@ class TurnBudget:
             self._telemetry.event("context_compaction_skipped", phase=check.phase,
                                   reason="paused_after_failures")
             return False
-        before_chars = context_window.history_chars(messages)
         self._status.compacting = True
         try:
             with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
@@ -362,7 +347,6 @@ class TurnBudget:
         if not compaction.compacted(result):
             self._telemetry.event("context_compaction_skipped", phase=check.phase, reason=result)
             return False
-        check.reclaimed += before_chars - context_window.history_chars(messages)
         check.changed = True
         self._rewritten()
         self._telemetry.event("context_compacted", phase=check.phase, result=result)

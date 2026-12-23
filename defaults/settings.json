@@ -663,7 +663,7 @@
       "COMPACTION_CONSECUTIVE_MAX": 2,
       "_COMPACTION_FAILURES_MAX": "Failed automatic summaries in a row that pause automatic compaction. A successful /compact resumes it.",
       "COMPACTION_FAILURES_MAX": 3,
-      "_COMPACTION_CHARS_PER_TOKEN": "Fallback/self-calibrating character-to-token estimate.",
+      "_COMPACTION_CHARS_PER_TOKEN": "Characters counted as one token where the provider has not counted: the least js estimates for a text.",
       "COMPACTION_CHARS_PER_TOKEN": 4.0
     },
     "keep": {

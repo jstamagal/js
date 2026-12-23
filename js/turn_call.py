@@ -155,8 +155,8 @@ class ModelRequest:
 @dataclass
 class ModelReply:
     result: model_client.ModelStreamResult
-    # The SDK tools the reply's request carried.
-    ai_tools: Any
+    # The tool specs the reply's request carried.
+    specs: list[dict]
     # The reply's usage counts history that silent-overflow recovery has
     # since shed.
     usage_stale: bool
@@ -227,7 +227,7 @@ class ModelCaller:
                     self._tell_definitions()
                 ai_tools = model_client.tool_specs_to_ai_tools(specs) if specs else None
                 result = await self._stream(specs, ai_tools, call_max_out)
-                reply = self._reply(result, ai_tools, call_max_out, t0, usage_stale)
+                reply = self._reply(result, specs, call_max_out, t0, usage_stale)
                 cut_by_cap = cut_off_by_cap(result.incomplete_reason,
                                             [call.arguments for call in result.tool_calls])
                 # Reply text already on the screen or stdout. Sending the
@@ -388,7 +388,7 @@ class ModelCaller:
         self._sink.close(getattr(result.usage, "reasoning_tokens", None))
         return result
 
-    def _reply(self, result: Any, ai_tools: Any, max_out: int | None, t0: float,
+    def _reply(self, result: Any, specs: list[dict], max_out: int | None, t0: float,
                usage_stale: bool) -> ModelReply:
         """Read the reply, and charge and report the call."""
         model, provider_id, context = self._request.model, self._request.provider_id, self._context
@@ -437,7 +437,7 @@ class ModelCaller:
             trace=self._trace, suppressed=self._suppress))
         # Charged after its stats line, so a -p run's --cap meter follows it.
         usage_mod.record(usage, model=model, provider_id=provider_id, seconds=seconds)
-        return ModelReply(result=result, ai_tools=ai_tools, usage_stale=usage_stale)
+        return ModelReply(result=result, specs=specs, usage_stale=usage_stale)
 
     def _escalation(self, usage: Any, max_out: int | None, window: int | None) -> int | None:
         """The cap to resend a reply cut off at ``max_out`` with, or None."""

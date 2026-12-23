@@ -124,7 +124,7 @@ def test_a_usage_anchor_holds_for_the_same_history_and_not_for_a_changed_one():
     history = [{"role": "user", "content": "go"}, {"role": "assistant", "content": "done"}]
     state = context_budget.TokenState()
     usage = type("Usage", (), {"input_tokens": 1000, "output_tokens": 10})()
-    state.record_provider_usage(usage, message_count=2, messages=history)
+    state.record_provider_usage(usage, messages=history)
     grown = [*history, {"role": "user", "content": "more"}]
     assert state.current_context_tokens(messages=grown)[1] is True
     copied = [dict(message) for message in grown]
