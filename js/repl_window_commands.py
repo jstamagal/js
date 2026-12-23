@@ -542,7 +542,7 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             repl_model_commands.say_window_model(view.number, providers.qualified_model_id(cfg.provider_id, cfg.model))
 
         try:
-            active = owner.chat_config or owner.initial_model_config(state.config_for_turn(cfg))
+            active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))
         except (run_assembly.RunNotSettled, routing.ProviderNotLoggedInError) as exc:
             return msgs.COMMAND_REFUSED.said(error=str(exc))
         if not changing:

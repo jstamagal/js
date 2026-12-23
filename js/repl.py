@@ -1216,16 +1216,18 @@ class Repl:
         if not line or not self._takes(line):
             return
         shown = self.windows.on_screen()
+        # A command and a subagent get the line as text; a turn attaches its images.
+        text = pastes.shown(line)
         try:
             if shown is None:
                 with self.turns.asked.acting():
-                    if not self._command(line, None):
+                    if not self._command(text, None):
                         self.turns.send(line)
             else:
                 with screen.writing(shown.scrollback):
-                    handled = self._command(line, shown)
+                    handled = self._command(text, shown)
                 if not handled:
-                    shown.send(line)
+                    shown.send(text)
         except snippets.SnippetError as error:
             self._fail(error)
         if not self.state.running and self._failure is None:
@@ -1319,7 +1321,7 @@ class Repl:
             if benchmark:
                 provider = model = context = effort = None
             elif isinstance(shown, subagent_windows.SubagentWindow):
-                launch, route, context = shown.launch or {}, shown.chat_config or shown.first_route, shown.context
+                launch, route, context = shown.launch or {}, shown.config or shown.first_route, shown.context
                 provider, model, effort = launch.get("provider"), launch.get("model"), launch.get("effort") or None
                 session_file = Path(launch["session_file"]) if launch.get("session_file") else None
                 if route is not None:

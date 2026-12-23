@@ -172,16 +172,17 @@ Any other verb:
 
 ## Paste and images at the prompt
 
-- **Large pastes** (`js/pastes.py`): the terminal's bracketed paste reaches js as `Keys.BracketedPaste`.
-  - In the input buffer, a paste longer than `PASTE_COLLAPSE_LINES` (10) lines or `PASTE_COLLAPSE_CHARS` (1000) characters is stored and shown as `[paste #N +X lines]` or `[paste #N X chars]`. A limit of 0 means no limit.
+A large paste and a clipboard image are each one *part* of the input line (`js/pastes.py`): one private-use character in the buffer, which `pastes.PartLabels` draws as its label. One Backspace deletes a part whole, and a typed or quoted label is only text. Parts live for the whole process, so a line recalled from history still holds them. `pastes.parts` is the one reader; `expand` puts pastes back, `shown` puts labels in.
+
+- **Large pastes:** the terminal's bracketed paste reaches js as `Keys.BracketedPaste`.
+  - In the input buffer, a paste longer than `PASTE_COLLAPSE_LINES` (10) lines or `PASTE_COLLAPSE_CHARS` (1000) characters becomes a part, drawn `[paste #N +X lines]` or `[paste #N X chars]`. A limit of 0 means no limit.
   - `screen.submit` calls `pastes.expand`, so the model gets the full text.
-  - Stored pastes live for the whole process, so a marker recalled from history still expands.
   - The ex line and the search field always get the raw text.
   - A terminal that does not send bracketed paste delivers a paste as keystrokes: every newline in it then acts as Enter.
-- **Clipboard image** (`js/clipimage.py`): `PASTE_IMAGE_KEY` (stock `c-v`) reads the clipboard and inserts `[image #N]`.
+- **Clipboard image** (`js/clipimage.py`): `PASTE_IMAGE_KEY` (stock `c-v`) reads the clipboard and inserts a part, drawn `[image #N]`.
   - The command is `PASTE_IMAGE_COMMAND` if set; otherwise the first available of `PASTE_IMAGE_BACKENDS` (`wayland` → `wl-paste --type image/png`, `x11` → `xclip …`, `kitty` → `kitten clipboard -g`, which works over ssh).
   - The read times out after `PASTE_IMAGE_TIMEOUT` (5 s).
-  - On submit, `attach.split_repl_attachments` turns each kept placeholder into an image attachment. The placeholder stays in the text.
+  - On submit, `attach.split_repl_attachments` makes each image part an attachment and leaves its label in the text.
   - Failures print one line (`CLIPBOARD_NONE`, `CLIPBOARD_TOOL_MISSING`, `CLIPBOARD_NO_IMAGE`).
 - **`@path` attachments:** `@file` or `@"path with spaces.png"` in a line attaches that file. A bare `@word` that names no file stays in the text.
 

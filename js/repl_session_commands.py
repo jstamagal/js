@@ -276,8 +276,7 @@ def compact_window(arg: str, state: ReplState, window) -> str | None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
     if not isinstance(window, SubagentWindow):
         return msgs.WINDOW_COMPACT_NO_CHAT.said()
-    busy = msgs.TURN_RUNNING.said(command="/compact")
-    return window.start_compact(*options, busy=busy)
+    return window.compact(*options)
 
 
 def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> Outcome:

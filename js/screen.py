@@ -909,8 +909,8 @@ def build_app(
     deletes the character under the cursor inside a line, and at the end of
     a line with text arms the exit, quitting on a second press within the
     same window. While an exit is armed a row under the input says so. A
-    sent line's paste markers (`js.pastes`) are expanded before ``on_line`` gets it; the
-    scrollback echoes the line as typed when ``echo`` of the expanded line is true.
+    sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
+    scrollback echoes the line as it was drawn when ``echo`` of the expanded line is true.
     A sent line is echoed and handed to ``on_line`` as its Enter is read,
     before the keys after it: what follows `/window 2` goes to window 2.
     ``windows`` holds the scrollback region's windows (`Windows`); the
@@ -950,7 +950,7 @@ def build_app(
         sent = pastes.expand(line).strip()
         windows.scrollback().line_sent()
         if sent and echo(sent):
-            windows.scrollback().append(display.user_line(line))
+            windows.scrollback().append(display.user_line(pastes.shown(line)))
         on_line(sent)
 
     editor = InputEditor(input_buffer, send)
@@ -1184,7 +1184,7 @@ def build_app(
                 *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(_status_text), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,
-                                     input_processors=[HighlightIncrementalSearchProcessor()],
+                                     input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
                                      search_buffer_control=search_toolbar.control,
                                      lexer=None),
                        # A long line wraps; the box grows to half the screen before it scrolls.
@@ -1196,7 +1196,8 @@ def build_app(
                     filter=Condition(lambda: bool(armed)),
                 ),
                 ConditionalContainer(
-                    Window(BufferControl(buffer=ex_buffer), height=1, get_line_prefix=lambda *_: ":"),
+                    Window(BufferControl(buffer=ex_buffer, input_processors=[pastes.PartLabels()]),
+                           height=1, get_line_prefix=lambda *_: ":"),
                     filter=has_focus(ex_buffer),
                 ),
                 search_toolbar,

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A paste or an image in the input line is one thing, not text that looks like one.** One Backspace deletes `[paste #1 +40 lines]` or `[image #1]` whole. Text you type or paste that reads like such a label is sent as it stands: it no longer turns into an earlier paste, or attaches an earlier image. `:e` shows a paste's text and keeps the line's images where their labels stand.
+
 - **A chat has one log, its `session.jsonl`.** js no longer writes `screen.log`, `debug.log`, `events.jsonl` or `compactions/` in a chat, or their counterparts under `var/log/` for a run that saves none; files already there are left alone. `session.jsonl` now also notes failed and retried calls and each compaction attempt, as `event:` marks that a resume skips, with credentials in URLs masked; `session.txt` is still its readable form. For the full request trace, run with `--debug-file FILE`; `-d` shows the concise trace and the answer on the terminal and writes no file. The settings `TRANSCRIPT_*`, `REQUEST_LOG`, `REQUEST_LOG_DIR`, `DEBUG_LOG` and `COMPACTION_LOG_DIR` are gone, and with them the `logs` tab of `settings.json`.
 
 - **`undo`, the wiki tools, `tavily_search` and `exa_search` are gone**, with the `wiki` command, `UNDO_SNAPSHOT_BYTES_MAX`, `TAVILY_API_KEY` and `EXA_API_KEY`. js no longer copies a file before it changes or removes it, so what `remove` deletes is gone. An agent that still lists one of these tools runs without it and says so in one line.

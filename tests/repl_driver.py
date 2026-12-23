@@ -407,12 +407,12 @@ class ReplScreen:
         return fset.plain(self.session.status(self.app.output.get_size().columns))
 
 
-def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 50, **state_kwargs):
+def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 50, history=None, **state_kwargs):
     """Run the REPL on its real screen, on a terminal ``columns`` by ``rows``
     that nothing reads, and ``await script(ReplScreen)`` once it is up; then
     Ctrl-D closes it. Returns the session's state."""
     state, prompt_spec = repl_state(cfg, **state_kwargs)
-    session = repl.Repl(cfg, state, prompt_spec)
+    session = repl.Repl(cfg, state, prompt_spec, history=history)
 
     async def main():
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=_SizedOutput(columns, rows)):

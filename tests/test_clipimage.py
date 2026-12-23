@@ -16,7 +16,16 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from turn_driver import config
 
-from js import attach, clipimage, history_record, messages as msgs, screen, setting_values, settings
+from js import (
+    attach,
+    clipimage,
+    history_record,
+    messages as msgs,
+    pastes,
+    screen,
+    setting_values,
+    settings,
+)
 from js.config import Config
 
 _PNG = base64.b64decode(
@@ -27,7 +36,7 @@ CTRL_V = "\x16"
 
 @pytest.fixture(autouse=True)
 def _fresh_store(monkeypatch):
-    monkeypatch.setattr(clipimage, "_images", {})
+    monkeypatch.setattr(pastes, "_kept", [])
 
 
 @pytest.fixture
@@ -110,22 +119,22 @@ def test_no_clipboard_prints_one_line_and_leaves_the_line_alone(no_display, caps
 
     assert left == "hello"
     assert lines == []
-    assert clipimage._images == {}
+    assert pastes._kept == []
     assert len(capsys.readouterr().out.strip().splitlines()) == 1
 
 
 # --- submit ------------------------------------------------------------------
 
-def test_placeholders_become_attachments_and_stay_in_the_text(tmp_path, monkeypatch):
+def test_images_become_attachments_and_their_labels_stay_in_the_text(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "a.png").write_bytes(_PNG)
-    token = clipimage.keep(_PNG)
+    image = pastes.keep_image(_PNG)
 
-    prompt, attachments = attach.split_repl_attachments(f"compare {token} with @a.png")
+    prompt, attachments = attach.split_repl_attachments(f"compare {image} with @a.png and {image}")
 
-    assert attachments == ["a.png", token]
-    assert token in prompt
-    assert attach.split_repl_attachments("text [image #9]") == ("text [image #9]", [])
+    assert attachments == ["a.png", "[image #1]"]
+    assert prompt == "compare [image #1] with  and [image #1]"
+    assert attach.split_repl_attachments("text [image #1]") == ("text [image #1]", [])
 
 
 @pytest.mark.parametrize("vision", [True, False])
@@ -133,7 +142,7 @@ def test_pasted_image_reaches_the_model_as_an_at_path_image_does(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     cfg = _cfg(tmp_path, vision=vision)
     (tmp_path / "shot.png").write_bytes(_PNG)
-    token = clipimage.keep(_PNG)
+    token = pastes.keep_image(_PNG)
 
     def parts(line: str) -> list:
         prompt, attachments = attach.split_repl_attachments(line)
@@ -160,17 +169,6 @@ def test_paste_command_setting_refuses_unsplittable_or_empty(command):
     value, error = setting_values.coerce_value(spec, command)
     assert value is None and error
     assert setting_values.coerce_value(spec, "wl-paste --type image/png") == ("wl-paste --type image/png", None)
-
-
-def test_placeholder_takes_plain_bounded_numbers_only():
-    token = clipimage.keep(_PNG)
-    assert token == "[image #1]"
-
-    assert clipimage.lookup("[image #01]") is None
-    assert clipimage.lookup("[image #\u0661]") is None
-    assert clipimage.lookup("[image #" + "1" * 5000 + "]") is None
-    assert clipimage.placeholders("[image #" + "1" * 5000 + "] [image #1]") == ["[image #1]"]
-    assert clipimage.placeholders("[image #01] and [image #1]") == ["[image #1]"]
 
 
 def test_registered_clipboard_backends_control_fallback_order():
