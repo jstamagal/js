@@ -275,9 +275,9 @@ class LiveScreen:
         """Paint frames until one changes nothing: a frame can move the fold
         mark, which asks for the next one."""
         for _ in range(5):
-            generation = self.scrollback.generation
+            text = self.scrollback.text
             self.app._redraw()
-            if self.scrollback.generation == generation:
+            if self.scrollback.text == text:
                 return
 
     @property
@@ -381,9 +381,9 @@ class ReplScreen:
     def paint(self) -> None:
         """Paint frames until one changes nothing (one can move the fold mark)."""
         for _ in range(5):
-            generation = self.scrollback.generation
+            text = self.scrollback.text
             self.app._redraw()
-            if self.scrollback.generation == generation:
+            if self.scrollback.text == text:
                 return
 
     def shown(self) -> tuple[int, int]:
