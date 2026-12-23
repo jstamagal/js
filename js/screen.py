@@ -1127,7 +1127,7 @@ def build_app(
             if focused is not None:
                 # The pane's keys stand in for the bar while it has the focus.
                 return text_layout.elide(focused.keys(columns), columns)
-            return ANSI(status_bar.accent_clock(status(columns)))
+            return ANSI(status(columns))
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
 
@@ -1135,7 +1135,7 @@ def build_app(
         try:
             columns = get_app().output.get_size().columns
             line = topbar(columns) if topbar is not None else None
-            return ANSI(status_bar.accent_clock(line)) if line else " "
+            return ANSI(line) if line else " "
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
 

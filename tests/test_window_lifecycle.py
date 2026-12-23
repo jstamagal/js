@@ -481,7 +481,7 @@ def test_window_keys_lists_every_window_key_as_bound_and_every_op():
             continue
         for sequence in keymap[name]:
             assert msgs.describe_keys(sequence) in text, name
-        assert keys.ACTION_BY_NAME[name].doc in words
+        assert keys.ACTION_BY_NAME[name].doc() in words
     # Ctrl-W then each digit is one row, from the first digit's key to the last's.
     assert msgs.describe_keys(keymap["window_1"][0]) in text
     assert msgs.describe_keys(keymap[f"window_{screen.Windows.KEYED}"][0]) in text
@@ -613,7 +613,7 @@ def test_the_bar_names_many_active_windows_in_runs_and_gives_way_when_narrow():
         line = status_bar.status_line(
             width, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
             throbber="", agent_id="a", session_short="chat", cache_pct=40, window=41, activity=active)
-        assert len(line) == width
+        assert len(fset.plain(line)) == width
         assert "chat" in line
     assert shown in status_bar.status_line(
         200, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
