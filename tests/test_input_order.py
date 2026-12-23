@@ -22,6 +22,7 @@ from js import (
     repl_commands,
     runtime,
     session_catalog,
+    settings_watch,
     subagent_windows,
     turn_dispatch,
 )
@@ -127,6 +128,25 @@ def test_a_command_goes_on_while_a_slow_one_runs(monkeypatch, cfg, slow):
         await within(started.wait(), "the command to start")
         live._pipe.send_text("/set STEER_MODE batch\r")
         await until(lambda: live.session.state.settings.get("STEER_MODE") == "batch", "the setting to change")
+        assert not release.is_set()
+        release.set()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+
+def test_an_edit_of_a_settings_file_arrives_while_a_slow_command_runs(monkeypatch, cfg, tmp_path, slow):
+    started, release = slow
+    monkeypatch.setattr(settings_watch, "POLL_S", 0.01)
+    path = tmp_path / "settings.json"
+    path.write_text('{"x": {"STEER_MODE": "one"}}')
+
+    async def script(live):
+        state = live.session.state
+        state.settings_watch = settings_watch.SettingsWatch([path])
+        live._pipe.send_text("/stats\r")
+        await within(started.wait(), "the command to start")
+        path.write_text('{"x": {"STEER_MODE": "batch"}}')
+        await until(lambda: state.settings.get("STEER_MODE") == "batch", "the edit to arrive")
         assert not release.is_set()
         release.set()
 
