@@ -100,23 +100,15 @@ def replays(record: dict) -> bool:
 
 def _history_records(stream: IO[bytes], start: int, chat: str) -> Iterator[tuple[int, dict]]:
     """Each message and mark record of the session file open as ``stream``
-    from the byte ``start`` on, with its offset. A tool result names a file
+    from the byte ``start`` on, with the offset it ends at. A tool result names a file
     of the chat by its path in ``chat`` (`_swap_paths`)."""
     stream.seek(start)
     token = paths.CHAT_TOKEN + "/"
-    for line in stream:
-        offset = start
-        start += len(line)
-        try:
-            # Bytes that are not UTF-8 (a torn character from a crashed
-            # writer) are replaced, so they never make the file unreadable.
-            record = json.loads(line.decode("utf-8", "replace"))
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("kind") in ("message", "mark"):
+    for end, _, record in session_store.records(stream, start):
+        if record is not None and record.get("kind") in ("message", "mark"):
             if isinstance(record.get("message"), dict):
                 record["message"] = _swap_paths(record["message"], token, chat)
-            yield offset, record
+            yield end, record
 
 
 def _call_id(call: object) -> str | None:
@@ -578,8 +570,8 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
     since = live is not None and live.saved is not None
     records = []
     own = _written.get(_file_key(memory_file), ())
-    for offset, record in _history_records(stream, seen if since else 0, _chat_prefix(memory_file)):
-        if live is not None and offset >= seen and _changes_history(record) and record.get("id") not in own:
+    for end, record in _history_records(stream, seen if since else 0, _chat_prefix(memory_file)):
+        if live is not None and end > seen and _changes_history(record) and record.get("id") not in own:
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
         records.append(record)
     if not since:

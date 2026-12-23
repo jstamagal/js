@@ -137,16 +137,9 @@ class Summary:
 def _records(path: Path) -> Iterator[dict]:
     try:
         with open(path, "rb") as stream:
-            lines = stream.read().splitlines()
+            yield from (record for _, _, record in session_store.records(stream) if record is not None)
     except OSError:
         return
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if isinstance(record, dict):
-            yield record
 
 
 def _ts(record: dict) -> float | None:

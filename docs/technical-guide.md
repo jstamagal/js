@@ -108,8 +108,8 @@ persists each completed turn.
 | `js/turn_budget.py` | the turn's SDK conversation (`TurnConvo`) and the context budget it is held to (`TurnBudget`) |
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
 | `js/memory.py` | locked JSONL persistence and loader control marks |
-| `js/session_text.py` | a session's parse (`_Transcript`): the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
-| `js/session_index.py` | the index `var/cache/sessions.sqlite`: stored after every write (`store`), caught up before a listing (`catch_up`), rebuilt when damaged or of another layout |
+| `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
+| `js/session_index.py` | the index `var/cache/sessions.sqlite`: stored when a turn is saved, a chat is named or `/model` switches (`store`), caught up before a listing (`catch_up`), rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
 | `js/session_picker.py` | `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
@@ -168,8 +168,8 @@ argv it hands the engine is already the jail's.
 
 `rust/sessions` is the `js-sessions` binary: the session picker and catalog. Python still owns the session files and their parse;
 `js/session_text.py` stores each session's summary, message rows and search
-text in `var/cache/sessions.sqlite` after every write, and the binary reads
-that index and never writes it:
+text in `var/cache/sessions.sqlite` when a turn is saved, a chat is named or
+`/model` switches, and the binary reads that index and never writes it:
 
 - `js-sessions stale` walks the sessions (live and rotated) and names the
   files the index is behind on; `session_index.catch_up` parses those.

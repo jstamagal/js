@@ -304,13 +304,9 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     kept: list[str] = []
     parts: list[dict] = []
     try:
-        with archive.open_read(parent_file) as stream:
-            for line in stream:
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(record, dict) or record.get("kind") in (
+        with archive.open_read(parent_file, binary=True) as stream:
+            for _, line, record in session_store.records(stream):
+                if record is None or record.get("kind") in (
                         _METADATA_KIND, _TITLE_KIND, usage_mod.RECORD_KIND):
                     continue
                 kept.append(line if line.endswith("\n") else line + "\n")

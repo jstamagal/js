@@ -383,11 +383,10 @@ def started_in(session_file: Path) -> str | None:
     its first record is not a start record."""
     try:
         with archive.open_read(session_file, binary=True) as stream:
-            line = stream.readline()
-        record = json.loads(line)
-    except (OSError, ValueError):
+            _, _, record = next(records(stream), (0, "", None))
+    except OSError:
         return None
-    if not isinstance(record, dict) or record.get("kind") != START_KIND:
+    if record is None or record.get("kind") != START_KIND:
         return None
     cwd = record.get("cwd")
     return cwd if isinstance(cwd, str) and cwd else None
@@ -512,6 +511,28 @@ def on_path(record: dict) -> bool:
     bare message of a session that predates the record envelope."""
     kind = record.get("kind")
     return kind in _PATH_KINDS or (kind is None and "role" in record)
+
+
+def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, str, dict[str, Any] | None]]:
+    """Each line of the session file open as ``stream`` from the byte
+    ``start`` on, where the stream stands: the offset it ends at, its text and
+    its record, None when it holds none. Every reader of a session file goes
+    through here. Only LF ends a line, and bytes that are not UTF-8 (a torn
+    character from a crashed writer) are replaced, so they never make the file
+    unreadable. A last line with no LF is left out unless it holds a record:
+    a writer may still be in it."""
+    for line in stream:
+        start += len(line)
+        text = line.decode("utf-8", "replace")
+        try:
+            record = json.loads(text)
+        except ValueError:
+            record = None
+        if not isinstance(record, dict):
+            if not line.endswith(b"\n"):
+                return
+            record = None
+        yield start, text, record
 
 
 def new_id(taken: set[str]) -> str:

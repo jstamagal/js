@@ -38,7 +38,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from . import archive, atomic, memory, session_index, session_store, settings
 from .text_bytes import elide, well_formed
@@ -250,6 +250,8 @@ class Row:
 
 @dataclass
 class _Transcript:
+    # Where the last line taken in ends in the session file.
+    offset: int = 0
     agent: str | None = None
     last_agent: str | None = None
     cwd: str | None = None
@@ -299,9 +301,19 @@ class _Transcript:
         """The stamp of the newest reply in the replayed history that has one."""
         return next((light["_stamp"] for light in reversed(self.replay) if "_stamp" in light), None)
 
-    def feed(self, record: Any) -> None:
-        if not isinstance(record, dict):
-            return
+    def read(self, stream: IO[bytes]) -> None:
+        """Take in the records of ``stream`` from `offset` on, where it stands."""
+        for self.offset, text, record in session_store.records(stream, self.offset):
+            if record is None:
+                continue
+            # A lone surrogate (surrogateescape tool output, half an emoji
+            # pair) is read as `?`: neither the `.txt` nor sqlite takes one. A
+            # mark keeps its own, which may name a file.
+            if ("\\ud" in text or "\\uD" in text) and record.get("kind") != "mark":
+                record = _well_formed(record)
+            self.feed(record)
+
+    def feed(self, record: dict[str, Any]) -> None:
         if record.get("kind") == "message":
             message = record.get("message")
             if isinstance(message, dict) and message.get("role") == "user":
@@ -551,23 +563,9 @@ class _Transcript:
 def parse(session_file: Path) -> _Transcript:
     """The whole of `session_file`, live or rotated, parsed from the start."""
     transcript = _Transcript()
-    with archive.open_read(session_file) as stream:
-        for line in stream:
-            _feed_line(transcript, line)
+    with archive.open_read(session_file, binary=True) as stream:
+        transcript.read(stream)
     return transcript
-
-
-def _feed_line(transcript: _Transcript, line: str) -> None:
-    try:
-        record = json.loads(line)
-    except json.JSONDecodeError:
-        return
-    # A lone surrogate (surrogateescape tool output, half an emoji pair) is
-    # read as `?`: neither the `.txt` nor sqlite takes one. A mark keeps its
-    # own, which may name a file.
-    if ("\\ud" in line or "\\uD" in line) and isinstance(record, dict) and record.get("kind") != "mark":
-        record = _well_formed(record)
-    transcript.feed(record)
 
 
 def _well_formed(value: Any) -> Any:
@@ -583,11 +581,10 @@ def _well_formed(value: Any) -> Any:
 
 @dataclass
 class _Parsed:
-    """A session file's kept parse: which file it read, up to where, and how
-    much of that the `.txt` and the index show."""
+    """A session file's kept parse: which file it read, and how much of it the
+    `.txt` and the index show."""
 
     file: tuple[int, int] | None = None     # device, inode
-    offset: int = 0
     mtime_ns: int = 0
     written: int | None = None
     indexed: int | None = None
@@ -597,20 +594,16 @@ class _Parsed:
     def catch_up(self, session_file: Path) -> None:
         """Read what was appended since the last time, up to the last whole line."""
         info = os.stat(session_file)
-        if self.file != (info.st_dev, info.st_ino) or info.st_size < self.offset:
-            self.file, self.offset = (info.st_dev, info.st_ino), 0
+        if self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset:
+            self.file = info.st_dev, info.st_ino
             self.written = self.indexed = None
             self.transcript = _Transcript()
         self.mtime_ns = info.st_mtime_ns
-        if info.st_size == self.offset:
+        if info.st_size == self.transcript.offset:
             return
         with open(session_file, "rb") as stream:
-            stream.seek(self.offset)
-            for line in stream:
-                if not line.endswith(b"\n"):
-                    break
-                _feed_line(self.transcript, line.decode("utf-8", errors="replace"))
-                self.offset += len(line)
+            stream.seek(self.transcript.offset)
+            self.transcript.read(stream)
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
@@ -667,15 +660,15 @@ def refresh(session_file: Path, *, index: bool = True) -> None:
     with parsed.lock:
         try:
             parsed.catch_up(session_file)
-            if parsed.written != parsed.offset:
+            if parsed.written != parsed.transcript.offset:
                 atomic.write(session_store.text_path(session_file), parsed.transcript.text().encode("utf-8"))
-                parsed.written = parsed.offset
+                parsed.written = parsed.transcript.offset
         except OSError:
             pass
-        if index and parsed.indexed != parsed.offset:
+        if index and parsed.indexed != parsed.transcript.offset:
             try:
-                session_index.store(session_file, parsed.transcript, size=parsed.offset, mtime_ns=parsed.mtime_ns)
-                parsed.indexed = parsed.offset
+                session_index.store(session_file, parsed.transcript, size=parsed.transcript.offset, mtime_ns=parsed.mtime_ns)
+                parsed.indexed = parsed.transcript.offset
             except (OSError, sqlite3.Error):
                 # The index is derived; the next listing catches up.
                 pass
