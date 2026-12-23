@@ -316,12 +316,10 @@ class KernelSession:
     def install_tools(self) -> None:
         """Bind `tools` in the kernel's namespace, pointed at this session's bridge.
         A failure goes to the kernel log; the kernel runs on without `tools`."""
-        if self.bridge is None:
-            return
         cell = python_kernel_bridge.install_cell(self.bridge.socket_path, self.bridge.token)
         result = run_cell(self, cell, timeout=60, store_history=False)
         problem = result.error or ("timed out" if result.timed_out else "")
-        if problem and self.log_handle is not None:
+        if problem:
             self.log_handle.write(f"js: could not bind `tools` in the kernel: {problem}\n".encode())
             self.log_handle.flush()
 
@@ -369,8 +367,7 @@ class KernelSession:
             self.start()
             return
         self.manager.restart_kernel(now=True)
-        if self.client is not None:
-            self.client.stop_channels()
+        self.client.stop_channels()
         self._connect()
         self.namespace = {}
         self.visible_names = set()
@@ -380,8 +377,7 @@ class KernelSession:
         # IPython's own `In[n]` counter restarts too. Letting ours run on would
         # print "kernel cell 9" beside a traceback that says "Cell In[1]".
         self.executions = 0
-        if self.bridge is not None:
-            self.bridge.revive()
+        self.bridge.revive()
         self.install_tools()
 
     def submit(self, code: str, *, store_history: bool = True, label: str = "",
