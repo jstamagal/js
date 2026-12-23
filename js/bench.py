@@ -227,19 +227,16 @@ def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
     if args.commit or args.compact or args.agent:
         msgs.warn(msgs.BENCH_EXCLUSIVE)
         return 2
-    return run_bench(args.bench, model=args.model, reasoning=args.reasoning,
-                     maxout=args.max_out, quiet=args.quiet, sources=sources,
-                     stats_json=args.stats_json, stats_csv=args.stats_csv,
-                     debug=args.debug, save_session=not args.no_save, session=args.session)
+    return run_agent_bench(args.bench, args, sources)
 
 
-def run_agent_bench(agent: str, args: argparse.Namespace, sources: InvocationSources) -> int:
-    """Benchmark `agent` with the model, reasoning, output cap, quiet, stats and
-    debug flags of the command line."""
-    return run_bench(agent, model=args.model, reasoning=args.reasoning,
+def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, sources: InvocationSources) -> int:
+    """Benchmark `selectors` with the model, reasoning, output cap, quiet and
+    stats flags of the command line."""
+    return run_bench(selectors, model=args.model, reasoning=args.reasoning,
                      maxout=args.max_out, quiet=args.quiet, sources=sources,
                      stats_json=args.stats_json, stats_csv=args.stats_csv,
-                     debug=args.debug, save_session=not args.no_save)
+                     save_session=not args.no_save, session=args.session)
 
 
 FRESH_DIR_MODES = setting_choices.FRESH_DIR_MODES
@@ -290,7 +287,7 @@ def _recorded_cwd(session_file: Path) -> Path | None:
 def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: str | None,
               maxout: int | None, quiet: bool, sources: InvocationSources,
               stats_json: str | None, stats_csv: str | None,
-              debug: bool = False, save_session: bool = True, prepared: Config | None = None,
+              save_session: bool = True, prepared: Config | None = None,
               session: str | None = None) -> int:
     """Run the NN-benchmark.md turns `selectors` name (module docstring), each
     on a clean slate (fresh context), measuring TTFT / tok-s / turn time. The
@@ -704,29 +701,19 @@ class _Run:
                 telemetry = chat.telemetry(tool_names)
                 with redirect(chat, telemetry):
                     chat.record_workspace()
-                    if chat.history:
-                        messages = chat.history
-                        bench_system = chat.system()
+                    messages = chat.history or messages
+                    bench_system = chat.system() if chat.history else chat.expand().system
 
-                        async def run_benchmark():
+                    async def run_benchmark():
+                        nonlocal prompt_text
+                        said = None
+                        if chat.history:
                             if not quiet:
                                 msgs.warn(msgs.BENCH_CONTINUE, name=label, session=chat.name or chat.earlier)
                             if messages[-1].get("role") not in ("user", "tool"):
-                                note = snippets.render("bench-resume")
-                                messages.append({"role": "user", "content": note})
-                                sink = transcript_mod.transcript_sink(telemetry)
-                                if sink is not None:
-                                    sink.write_user(note)
-                            await runtime.run_turn_async(
-                                chat.cfg, bench_system, messages, telemetry, trace_override=True,
-                                **turn_options(chat, eff_max, call_stats),
-                            )
-                    else:
-                        bench_system = chat.expand().system
-
-                        async def run_benchmark():
-                            nonlocal prompt_text
-                            prompt_text = P.expand_agent_text(
+                                said = snippets.render("bench-resume")
+                        else:
+                            prompt_text = said = P.expand_agent_text(
                                 bench.prompt, chat.cfg,
                                 parts=(P.PromptPart(str(bench.file), bench.prompt),) if bench.file else ())
                             if agent_messages.control_word(prompt_text) == agent_messages.HALT:
@@ -734,14 +721,15 @@ class _Run:
                             if not quiet:
                                 first = (prompt_text.splitlines() or [""])[0][:80]
                                 msgs.warn(msgs.BENCH_START, name=label, prompt=first)
-                            messages.append({"role": "user", "content": prompt_text})
+                        if said is not None:
+                            messages.append({"role": "user", "content": said})
                             sink = transcript_mod.transcript_sink(telemetry)
                             if sink is not None:
-                                sink.write_user(prompt_text)
-                            await runtime.run_turn_async(
-                                chat.cfg, bench_system, messages, telemetry, trace_override=True,
-                                **turn_options(chat, eff_max, call_stats),
-                            )
+                                sink.write_user(said)
+                        await runtime.run_turn_async(
+                            chat.cfg, bench_system, messages, telemetry, trace_override=True,
+                            **turn_options(chat, eff_max, call_stats),
+                        )
 
                     owning_loop.run_owning_loop(run_benchmark())
             except KeyboardInterrupt:
