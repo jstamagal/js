@@ -306,6 +306,13 @@ class LiveScreen:
         return lines.index(line) if line in lines else None
 
 
+def painted_rows(app) -> list[str]:
+    """The text of every row of the terminal at the last paint, plain."""
+    data = app.renderer.last_rendered_screen.data_buffer
+    size = app.output.get_size()
+    return ["".join(data[y][x].char for x in range(size.columns)).rstrip() for y in range(size.rows)]
+
+
 @contextlib.asynccontextmanager
 async def live_screen(**build_kwargs):
     """The real screen running on a terminal of 80 columns and 40 rows that
@@ -408,10 +415,7 @@ class ReplScreen:
         return [fset.plain(self.scrollback.line(n)) for n in range(top, bottom + 1)]
 
     def screen_rows(self) -> list[str]:
-        """The text of every row of the terminal at the last paint, plain."""
-        data = self.app.renderer.last_rendered_screen.data_buffer
-        size = self.app.output.get_size()
-        return ["".join(data[y][x].char for x in range(size.columns)).rstrip() for y in range(size.rows)]
+        return painted_rows(self.app)
 
     def status(self) -> str:
         """The status bar as it reads now."""

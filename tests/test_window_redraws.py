@@ -16,7 +16,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output.vt100 import Vt100_Output
-from repl_driver import live_screen, pane_on
+from repl_driver import live_screen, painted_rows, pane_on
 
 from js import display, fset, repl, screen, screen_scrollback
 from js.control_sequences import SGR
@@ -251,6 +251,28 @@ def test_a_tick_redraws_only_when_a_line_on_screen_reads_otherwise():
     asyncio.run(main())
 
 
+def test_keys_read_before_a_frame_lay_the_view_out_once_and_the_frame_draws_it(monkeypatch):
+    async def main() -> None:
+        async with live_screen() as live:
+            live.scrollback.append("".join(f"row {n}\n" for n in range(400)))
+            live.paint()
+            top, _ = live.shown()
+            laid: list[str] = []
+            real = screen_scrollback._rows_of
+            monkeypatch.setattr(screen_scrollback, "_rows_of", lambda text, *args: laid.append(text) or real(text, *args))
+            page = live.windows.page()
+            live.windows.scroll(-page)
+            live.windows.scroll(-page)
+            assert live.shown()[0] == top - 2 * page
+            keyed = len(laid)
+            live.paint()
+            assert live.shown()[0] == top - 2 * page
+            assert painted_rows(live.app)[live.windows.main.window.y].startswith(f"row {top - 2 * page}")
+            assert keyed == len(laid) == len(set(laid))
+
+    asyncio.run(main())
+
+
 def test_a_line_added_under_the_view_leaves_the_rows_above_it_unwritten():
     async def main() -> None:
         async with live_screen() as live:
@@ -262,5 +284,18 @@ def test_a_line_added_under_the_view_leaves_the_rows_above_it_unwritten():
             live.paint()
             assert "another" in "".join(written)
             assert "row" not in "".join(written)
+
+    asyncio.run(main())
+
+
+def test_a_bar_that_fails_to_render_leaves_the_rest_of_the_screen_up():
+    def broken(width: int) -> str:
+        raise RuntimeError("no status")
+
+    async def main() -> None:
+        async with live_screen(status=broken, topbar=broken) as live:
+            live.scrollback.append("still here\n")
+            live.paint()
+            assert "still here" in painted_rows(live.app)
 
     asyncio.run(main())

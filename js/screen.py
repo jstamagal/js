@@ -193,7 +193,6 @@ class View:
         self.pane: Pane | None = None
         self.window = screen_scrollback.ScrollbackWindow(scrollback)
         self.label_window: Window | None = None
-        self.layout_pending = False
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
@@ -315,8 +314,8 @@ class Windows:
         """Tell ``left`` of each window that was on screen in ``before``
         and is open but off screen now."""
         for number in before:
-            view = self._views.get(number)
-            if view is not None and number not in self.visible:
+            if number not in self.visible:
+                view = self._views[number]
                 view.window.leave()
                 self.left(view)
 
@@ -532,45 +531,41 @@ class Windows:
     # --- the screen's view of a scrollback: scrolling and folds ---------
 
     def shown_lines(self, view: View) -> tuple[int, int] | None:
-        """The first and last visible scrollback line, if the view has been painted."""
-        window = view.window
-        if not window.lines or not self._on_screen(view):
-            return None
-        pending, view.layout_pending = view.layout_pending, False
-        if pending:
-            # A second key may arrive before the redraw.
-            window.place()
-        top, bottom = window.lines[0], window.lines[-1]
-        if pending:
-            view.scrollback.mark_on_screen(top, bottom)
-        return top, bottom
+        """The first and last line of its scrollback ``view`` shows; None when
+        it is off the screen or not painted yet."""
+        lines = view.window.lines
+        return (lines[0], lines[-1]) if lines and self._on_screen(view) else None
+
+    def _moved(self, view: View) -> None:
+        """A key moved ``view``: lay it out there now, so that a key read
+        before the next frame acts on what it shows. The frame draws the same
+        rows."""
+        if self.shown_lines(view) is not None:
+            view.window.place()
+            self._mark_fold(view)
 
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
         view = self._views[self.current]
         view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
-        view.layout_pending = True
+        self._moved(view)
 
     def mark_folds(self) -> None:
-        """Place the fold mark of each window on screen for the lines it
-        shows (`Scrollback.mark_on_screen`)."""
+        """Place the fold mark of each window on screen for the lines it shows."""
         for number in self.visible:
-            view = self._views.get(number)
-            if view is None:
-                continue
-            view.layout_pending = False
-            shown = self.shown_lines(view)
-            if shown is not None:
-                view.scrollback.mark_on_screen(*shown)
+            self._mark_fold(self._views[number])
+
+    def _mark_fold(self, view: View) -> None:
+        shown = self.shown_lines(view)
+        if shown is not None:
+            view.scrollback.mark_on_screen(*shown)
 
     def _sixels_shown(self) -> set[tuple[int, int, int]]:
         """Each sixel picture a window on screen shows whole: its number and
         the screen row and column of its first cell."""
         shown: set[tuple[int, int, int]] = set()
         for number in self.visible:
-            view = self._views.get(number)
-            if view is None:
-                continue
+            view = self._views[number]
             window = view.window
             starts: dict[int, dict[int, tuple[int, int]]] = {}
             for y, (line, row) in enumerate(zip(window.lines, window.shown), window.y):
@@ -618,7 +613,7 @@ class Windows:
         row = self._row_of(view, block)
         view.scrollback.toggle(block)
         self._keep(view, block, row)
-        view.layout_pending = True
+        self._moved(view)
         return True
 
     def fold_step(self, step: int) -> bool:
@@ -643,7 +638,7 @@ class Windows:
             self._keep(view, block, row)
         elif anchor is not None:
             view.window.show_from(view.scrollback.anchored_line(anchor))
-        view.layout_pending = True
+        self._moved(view)
         return True
 
     def _row_of(self, view: View, block) -> int | None:
@@ -672,14 +667,14 @@ class Windows:
         panel. A window that follows the tail keeps its bottom anyway; with
         more than one window on screen, which one gives up the rows is the
         layout's, and nothing is moved."""
-        views = [self._views[n] for n in self.visible if n in self._views] or [self.main]
+        views = [self._views[n] for n in self.visible]
         if len(views) != 1 or not rows:
             return
         window = views[0].window
         if window.lines and not window.scrollback.following():
             window.shift(rows)
 
-    def container(self, watched: Callable[[Callable], Callable]) -> DynamicContainer:
+    def container(self, watched: Callable[..., Callable]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
         keeping its own window (and so its own scroll position). Only the

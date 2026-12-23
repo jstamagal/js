@@ -173,6 +173,17 @@ class ScrollbackWindow(Container):
             line -= 1
         return line
 
+    def _show_page(self, top: int) -> None:
+        """Lay out the window's rows from line ``top`` on."""
+        self.shown, self.lines = [], []
+        for line in range(top, self.scrollback.line_count):
+            if len(self.shown) >= self.rows:
+                break
+            rows = self._rows(line)
+            self.shown += rows
+            self.lines += [line] * len(rows)
+        del self.shown[self.rows:], self.lines[self.rows:]
+
     def place(self) -> None:
         """Lay out the rows it shows for the scrollback as it is now."""
         scrollback = self.scrollback
@@ -180,25 +191,16 @@ class ScrollbackWindow(Container):
         placed = (scrollback.generation, cursor, self._top, self.columns, self.rows, self._style)
         if placed == self._placed:
             return
-        last = scrollback.line_count - 1
-        if len(self._rows(cursor)) > self.rows:
-            top = cursor
-        else:
-            top = scrollback.anchored_line(self._top) if self._top is not None else 0
-            tail = self._page_to(last)
-            top = min(max(top, tail if cursor == last else self._page_to(cursor)), cursor, tail)
-        shown: list[Row] = []
-        lines: list[int] = []
-        line = top
-        while line <= last and len(shown) < self.rows:
-            rows = self._rows(line)
-            shown += rows
-            lines += [line] * len(rows)
-            line += 1
-        self._read = {line: self._read[line] for line in range(top, line)}
+        self._show_page(self._page_to(cursor) if self._top is None
+                        else min(scrollback.anchored_line(self._top), cursor))
+        if self.lines.count(cursor) < len(self._rows(cursor)) and self.lines[0] != cursor:
+            # The cursor's line is under the page, or cut by its end.
+            self._show_page(self._page_to(cursor))
+        if len(self.shown) < self.rows:
+            self._show_page(self._page_to(scrollback.line_count - 1))
+        self._read = {line: self._read[line] for line in self.lines}
         self._laid = dict(self._read.values())
-        self.shown, self.lines = shown[:self.rows], lines[:self.rows]
-        self._top = scrollback.line_anchor(top)
+        self._top = scrollback.line_anchor(self.lines[0])
         self._placed = (*placed[:2], self._top, *placed[3:])
 
     def leave(self) -> None:
