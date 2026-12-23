@@ -484,6 +484,7 @@ project.
   tools.yaml
   bin/                   # global tools flat at the top (*.py)
     .shelves/<path hash>/ # project-local saves when there is no .js/bin
+    .seeded             # shipped examples already copied here once
   etc/
     agents/<agent_id>/   # global agent prompts
     commands/            # markdown commands, /NAME
