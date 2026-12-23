@@ -915,72 +915,6 @@
       "details": "Where js --bench lets the agent work. off: the run's own folder (DIR under -C). run: a new folder inside it for the whole run, named by time, agent and model, shared by all its benchmarks. benchmark: inside that, a new folder for each benchmark, so none sees another's files. Under -C, DIR itself stays shared.",
       "when": "next_command"
     },
-    "DEBUG_LOG": {
-      "label": "Event Log",
-      "help": "js's internal events, in events.jsonl.",
-      "details": "on: js appends a record of every internal event (turns starting and ending, tool calls and so on) to events.jsonl in the chat's folder, or to ~/.js/var/log/<agent>/events.jsonl for a run that saves no chat. Meant for debugging js itself; off by default to save disk.",
-      "when": "next_turn"
-    },
-    "REQUEST_LOG": {
-      "label": "Request Trace Log",
-      "help": "Every request sent to the model, in debug.log.",
-      "details": "on: js writes down exactly what it sends the model on every call (the full system prompt, the tool definitions and the messages) to debug.log in the chat's folder, or under ~/.js/var/log/<agent>/ for a run that saves no chat. It never shows on screen. Turn it off to save disk on long sessions.",
-      "when": "next_turn"
-    },
-    "REQUEST_LOG_DIR": {
-      "label": "Request Trace Folder",
-      "help": "Empty uses the chat's folder.",
-      "example": "~/js-traces",
-      "details": "A folder that collects the request traces, one <chat>.log per chat, instead of a debug.log in each chat's own folder. Empty means each chat's own folder.",
-      "when": "next_turn"
-    },
-    "TRANSCRIPT_LOG": {
-      "label": "Screen Transcript Log",
-      "help": "What's on screen, as plain text in screen.log.",
-      "details": "on: js keeps a plain-text copy of what it showed you, with your lines tagged <USER> and replies tagged <APE> like an IRC log, in screen.log in the chat's folder (or under ~/.js/var/log/transcript/<agent>/ for a run that saves no chat). Colours and escape codes are stripped, and reasoning shown only on screen is left out.",
-      "when": "next_turn"
-    },
-    "TRANSCRIPT_LOG_DIR": {
-      "label": "Screen Transcript Folder",
-      "help": "Empty uses the chat's folder.",
-      "example": "~/logs/js",
-      "details": "A folder that collects the screen transcripts, one <chat>.log per chat, instead of a screen.log in each chat's folder. Empty means each chat's own folder.",
-      "when": "next_turn"
-    },
-    "TRANSCRIPT_DISABLE_ALL_ON_ERROR": {
-      "label": "Stop Log on Write Error",
-      "help": "Off stops only the file that failed.",
-      "details": "What happens when the transcript log can't be written, for example because the disk is full. on: transcript logging stops for the rest of the session. off: only the file that failed is dropped, and any other transcript file keeps going. Normally there is just one file, so both behave the same. Either way you get one warning.",
-      "when": "now"
-    },
-    "TRANSCRIPT_USER_LABEL": {
-      "label": "Your Name in the Log",
-      "help": "",
-      "example": "USER",
-      "details": "The speaker name the transcript log writes before what you typed. The speaker tag format decides how it is wrapped, so it reads <USER> by default.",
-      "when": "now"
-    },
-    "TRANSCRIPT_ASSISTANT_LABEL": {
-      "label": "Assistant Name in the Log",
-      "help": "",
-      "example": "js",
-      "details": "The speaker name the transcript log writes before the model's replies. The speaker tag format decides how it is wrapped, so it reads <APE> by default.",
-      "when": "now"
-    },
-    "TRANSCRIPT_SPEAKER_FORMAT": {
-      "label": "Speaker Tag Format",
-      "help": "",
-      "example": "<{speaker}>",
-      "details": "What starts each line of someone's text in the transcript log; {speaker} is replaced by your name or the assistant's. Keep a trailing space so the text doesn't run into the tag.",
-      "when": "now"
-    },
-    "TRANSCRIPT_TIMESTAMP_FORMAT": {
-      "label": "Log Timestamp Format",
-      "help": "In strftime codes.",
-      "example": "[%Y-%m-%d %H:%M:%S]",
-      "details": "The time stamp at the start of every line in the transcript log, tool output included, written with strftime codes: %H hour, %M minute, %S second, %Y-%m-%d the date.",
-      "when": "now"
-    },
     "REASONING_DISPLAY": {
       "label": "Show Model Reasoning",
       "help": "0 hides it, 1 folds it when the answer starts, 2 keeps it, 3 adds the token count.",
@@ -1981,13 +1915,6 @@
       "help": "Empty uses $SHELL.",
       "example": "/bin/bash",
       "details": "The shell that runs the summary hint command, as a program path. Empty uses your $SHELL, or /bin/sh when that isn't set.",
-      "when": "next_turn"
-    },
-    "COMPACTION_LOG_DIR": {
-      "label": "Compaction Log Folder",
-      "help": "Empty uses the chat's folder.",
-      "example": "/tmp/js-compactions",
-      "details": "Folder where js writes a log for every compaction and every clearing of old tool output. Each log holds the history before and after, the numbers behind the decision, and the summary request and reply. Useful when a summary lost something. Empty keeps each chat's logs in its own compactions folder.",
       "when": "next_turn"
     },
     "COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS": {

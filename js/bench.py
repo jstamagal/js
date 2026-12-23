@@ -39,7 +39,6 @@ from . import (
     agent_messages,
     command_line,
     config,
-    debug_trace,
     headless,
     jail,
     memory,
@@ -56,12 +55,10 @@ from . import (
     settings,
     snippets,
     stats,
-    transcript as transcript_mod,
 )
 from .config import (
     Config,
     InvocationSources,
-    events_log,
     validate_agent_id,
 )
 from .toolkit.core import ToolContext
@@ -232,10 +229,11 @@ def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
 def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, sources: InvocationSources) -> int:
     """Benchmark `selectors` with the model, reasoning, output cap, quiet and
     stats flags of the command line."""
-    return run_bench(selectors, model=args.model, reasoning=args.reasoning,
-                     maxout=args.max_out, quiet=args.quiet, sources=sources,
-                     stats_json=args.stats_json, stats_csv=args.stats_csv,
-                     save_session=not args.no_save, session=args.session)
+    with output.unbroken_stdio():
+        return run_bench(selectors, model=args.model, reasoning=args.reasoning,
+                         maxout=args.max_out, quiet=args.quiet, sources=sources,
+                         stats_json=args.stats_json, stats_csv=args.stats_csv,
+                         save_session=not args.no_save, session=args.session)
 
 
 FRESH_DIR_MODES = setting_choices.FRESH_DIR_MODES
@@ -294,7 +292,7 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
     head; benchmarks never see each other. An agent's setup exchange and each
     benchmark are saved as chats of their own by default, in the run's
     directory, kind `bench`, filed in the start directory's project: each
-    one's session, screen log and request trace are in its directory.
+    one's session is in its directory.
     `session` names an earlier run to finish.
 
     `BENCH_FRESH_DIR run` works in a new directory under the run's directory,
@@ -500,7 +498,6 @@ class _Run:
             if not quiet:
                 msgs.warn(msgs.BENCH_DIRECTORY, name="run", directory=run_dir)
 
-        live = getattr(cfg, "settings", {}) or {}
         run = self
 
         class _Chat:
@@ -511,7 +508,7 @@ class _Run:
             def __init__(self, turn_cfg: Config, member: str, resumed: bool) -> None:
                 self.context = ToolContext(cwd=Path.cwd())
                 self.cfg = turn_cfg
-                self.lease = self.trace = self.screen = None
+                self.lease = None
                 self.earlier = run.member_file(member) if resumed else None
                 if save_session:
                     session = run.claim_member(member)
@@ -524,8 +521,6 @@ class _Run:
                                                              agent=agent_id, model=cfg.model,
                                                              provider=cfg.provider_id, mode="bench",
                                                              command=start.get("command"))
-                    self.trace = transcript_mod.open_log_sink(debug_trace.DebugTraceSink,
-                                                              debug_trace.trace_paths(self.cfg, live, None))
                 # What an earlier run saved of this chat's conversation.
                 self.history = memory.load_replay_messages(self.earlier) if self.earlier is not None else []
 
@@ -539,13 +534,8 @@ class _Run:
                 )
 
             def telemetry(self, tools: _BenchTools):
-                telemetry = runtime.Telemetry(
-                    debug_log=events_log(self.cfg.session_file, agent_id) if save_session and cfg.debug_log else None)
-                telemetry.trace_sink = self.trace
+                telemetry = runtime.Telemetry(session_file=self.cfg.session_file if save_session else None)
                 telemetry.event_observer = tools.event
-                if save_session:
-                    transcript_mod.sync_transcript_sink(self.cfg, live, telemetry)
-                    self.screen = transcript_mod.transcript_sink(telemetry)
                 if events is not None:
                     telemetry.sink = output.Fanout(output.sink_of(telemetry), headless.OutputEvents(events))
                 return telemetry
@@ -572,10 +562,6 @@ class _Run:
                     try:
                         close_child_tools(self.context)
                     finally:
-                        if self.screen is not None:
-                            self.screen.close()
-                        if self.trace is not None:
-                            self.trace.close()
                         if self.lease is not None:
                             self.lease.release()
 
@@ -590,20 +576,9 @@ class _Run:
                 options["event_sink"] = events.runtime_event
             return options
 
-        @contextlib.contextmanager
-        def redirect(chat: _Chat, telemetry):
-            """stdout for one chat's turn: muted under -q, else on the terminal and
-            teed into the chat's request trace and screen log."""
-            if quiet:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    yield
-                return
-            with transcript_mod.transcript_stdio(telemetry):
-                if chat.trace is not None:
-                    with contextlib.redirect_stdout(debug_trace.StdoutTee(sys.stdout, chat.trace)):
-                        yield
-                else:
-                    yield
+        def muted():
+            """-q shows nothing of a turn; without it the turn is on the terminal."""
+            return contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
 
         # A benchmark no earlier run saved a message of starts from the setup.
         setup_messages: list[dict] = []
@@ -625,7 +600,7 @@ class _Run:
                     # An earlier run's setup that did not finish is run again from the start.
                     memory.append_mark(setup_chat.cfg.session_file, "session_reset")
                 telemetry = setup_chat.telemetry(setup_tools)
-                with redirect(setup_chat, telemetry):
+                with muted():
                     setup_spec = setup_chat.expand()
                     owning_loop.run_owning_loop(agent_messages.initialize(
                         setup_chat.cfg, setup_spec, setup_messages, telemetry, save=save_session,
@@ -692,7 +667,7 @@ class _Run:
                     os.chdir(run_dir or place.start)
                 chat = _Chat(bench_cfg, member, resumed)
                 telemetry = chat.telemetry(tool_names)
-                with redirect(chat, telemetry):
+                with muted():
                     chat.record_workspace()
                     messages = chat.history or messages
                     bench_system = chat.system() if chat.history else chat.expand().system
@@ -716,9 +691,6 @@ class _Run:
                                 msgs.warn(msgs.BENCH_START, name=label, prompt=first)
                         if said is not None:
                             messages.append({"role": "user", "content": said})
-                            sink = transcript_mod.transcript_sink(telemetry)
-                            if sink is not None:
-                                sink.write_user(said)
                         await runtime.run_turn_async(
                             chat.cfg, bench_system, messages, telemetry, trace_override=True,
                             **turn_options(chat, eff_max, call_stats),

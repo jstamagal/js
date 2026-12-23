@@ -51,13 +51,12 @@ and code that reads one takes a missing directory as empty.
 
 One chat is one directory, `var/sessions/<project>/<chat>/` (`chat_dir`):
 
-    session.jsonl  session.txt  screen.log  debug.log
+    session.jsonl  session.txt
     images/        the images the chat sent, hard links of `shared_image_path`
     tool-results/  results too large to inline
     agents/<name>-NN/   each subagent the chat started, the same shape
 
-and, when the chat made them, `events.jsonl` (DEBUG_LOG), `compactions/`,
-`kernel/` and `probes/`.
+and, when the chat made them, `kernel/` and `probes/`.
 """
 
 from __future__ import annotations
@@ -818,11 +817,6 @@ def schedule_logs_dir(home_dir: Path) -> Path:
     return home_dir / "var" / "log" / "schedule"
 
 
-def transcript_root() -> Path:
-    """The screen logs of runs that save no chat."""
-    return logs_root() / "transcript"
-
-
 def kill_log_file() -> Path:
     """Where a killed command tree is logged when KILL_LOG_FILE is unset."""
     return logs_root() / "kill.log"
@@ -915,15 +909,11 @@ def ensure_home() -> None:
 
 SESSION_FILE = "session.jsonl"
 TEXT_FILE = "session.txt"
-SCREEN_LOG = "screen.log"
-DEBUG_LOG = "debug.log"
 # What the model has seen of each file (`js.toolkit.reads`).
 READS_FILE = "reads.json"
 IMAGES_DIR = "images"
 TOOL_RESULTS_DIR = "tool-results"
 COMPACTIONS_DIR = "compactions"
-# The chat's DEBUG_LOG record of every internal event.
-EVENTS_LOG = "events.jsonl"
 KERNEL_DIR = "kernel"
 PROBES_DIR = "probes"
 # How a session record names a path inside its own chat (a spilled tool

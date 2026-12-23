@@ -1747,18 +1747,14 @@ def test_the_stock_agent_has_the_mcp_servers(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("interactive", [False, True])
-def test_named_no_save_keeps_chat_logs_intact(monkeypatch, tmp_path, interactive):
+def test_named_no_save_leaves_the_chat_and_writes_no_log(monkeypatch, tmp_path, interactive):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("JS_DEBUG_LOG", "on")
-    monkeypatch.setenv("JS_TRANSCRIPT_LOG", "on")
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
                         lambda **kwargs: reply(text="answer"))
     assert js(monkeypatch, "--session", "saved", "-p", "original question") == 0
     home = tmp_path / ".js"
     session, = (home / "var" / "sessions").rglob("session.jsonl")
-    before = {file: file.read_bytes() for file in (
-        session, session.with_name(_paths.EVENTS_LOG), session.with_name(_paths.SCREEN_LOG),
-    )}
+    before = {file: file.read_bytes() for file in session.parent.rglob("*") if file.is_file()}
 
     args = ("--session", "saved", "--no-save")
     if interactive:
@@ -1766,11 +1762,8 @@ def test_named_no_save_keeps_chat_logs_intact(monkeypatch, tmp_path, interactive
     else:
         assert js(monkeypatch, *args, "-p", "disposable question") == 0
 
-    assert {file: file.read_bytes() for file in before} == before
-    debug, = (home / "var" / "log").rglob(_paths.EVENTS_LOG)
-    assert debug.stat().st_size > 0
-    transcript, = (home / "var" / "log" / "transcript").rglob("*.log")
-    assert transcript.stat().st_size > 0
+    assert {file: file.read_bytes() for file in session.parent.rglob("*") if file.is_file()} == before
+    assert not [file for file in (home / "var" / "log").rglob("*") if file.is_file()]
 
 
 @pytest.mark.parametrize("interactive", [False, True])
