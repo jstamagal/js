@@ -786,7 +786,6 @@ ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so
 ALIAS_UNKNOWN_COMMAND = Message("alias {name}: unknown command {verb}")
 KEY_UNBOUND = "unbound"
 _HINT_ACTIONS = {
-    "INSTALL_ASK_PROVIDER": {"a": ("add",)},
     "TURN_RUNNING": {"^C": ("interrupt",)},
     "STARTUP_HINT": {"Ctrl-D": ("eof",)},
     "PICKER_KEYS": {"↑↓/jk": ("up", "down"), "pgup/pgdn": ("page_up", "page_down"),

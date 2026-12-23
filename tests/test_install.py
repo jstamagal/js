@@ -97,12 +97,12 @@ def test_ctrl_c_at_a_key_prompt_ends_the_install_without_the_model_question(monk
 def test_a_key_joins_an_existing_env_file_and_tightens_its_mode():
     env_file = paths.global_env_file()
     env_file.parent.mkdir(parents=True, exist_ok=True)
-    env_file.write_text("OTHER=1", encoding="utf-8")
+    env_file.write_bytes(b"OTHER=1\nLATIN=caf\xe9")
     env_file.chmod(0o644)
 
-    install.save_key(env_file, "EXA_API_KEY", "a b#c")
+    install.ask_keys({}, env_file, _answers("", "", "a b#c", "", ""))
 
-    assert dotenv.parse(env_file.read_text(encoding="utf-8")) == {"OTHER": "1", "EXA_API_KEY": "a b#c"}
+    assert env_file.read_bytes() == b'OTHER=1\nLATIN=caf\xe9\nEXA_API_KEY="a b#c"\n'
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
 
 
@@ -135,13 +135,6 @@ def test_a_routed_default_model_asks_nothing():
 
     assert install.ask_model({}, ask, add_provider=pytest.fail) is None
     assert ask.asked == []
-
-
-def test_model_setup_accepts_supplied_answer_words():
-    _write_jsrc("set MODEL mimo/mimo-v3\n")
-    install.ask_model({}, _answers("new"), add_provider=lambda: _login("mimo", ["mimo-v3"]),
-                      answers={"new": "add"})
-    assert install.default_model({}) == ("mimo/mimo-v3", True)
 
 
 def test_the_login_flow_runs_until_the_default_routes_and_the_jsrc_is_left_alone():
@@ -193,14 +186,3 @@ def test_install_yes_saves_keys_from_the_environment_and_asks_nothing(monkeypatc
     assert dotenv.parse(saved) == {"TAVILY_API_KEY": "tv-1"}
     assert saved.count("TAVILY_API_KEY") == 1
     assert stat.S_IMODE(paths.global_env_file().stat().st_mode) == 0o600
-
-
-def test_installer_accepts_key_catalogue_and_notice_sink(tmp_path, capsys):
-    notices = []
-    env_file = tmp_path / "environment"
-    saved = install.ask_keys({}, env_file, _answers("value"),
-                             keys=(("ASSEMBLY_KEY", "service"),),
-                             say=lambda *args, **kwargs: notices.append((args, kwargs)))
-    assert saved == ["ASSEMBLY_KEY"]
-    assert dotenv.parse(env_file.read_text()) == {"ASSEMBLY_KEY": "value"}
-    assert notices and capsys.readouterr().out == ""

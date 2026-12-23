@@ -38,7 +38,7 @@
 | `js/cli.py` | `SETTING_FLAGS` (flags → `--extra`), login dispatch before argparse, `--list-*` validation |
 | `js/command_line.py` | the argparse definition (`MODELS & LOGINS`, `SAMPLING` groups) |
 | `js/settings.py` | every setting's spec (env aliases such as `JS_MAX_OUTPUT_TOKENS`, `JS_CONTEXT_WINDOW`, `JS_REASONING`) |
-| `js/install.py` | `just install` key prompts (`KEYS`), `save_key` to `etc/auth/.env`, default-model check |
+| `js/install.py` | `just install` key prompts (`KEYS`), saved to `etc/auth/.env` (`dotenv.set_value`), default-model check |
 | `js/rotate.py`, `js/rotate_cli.py` | `js rotate`: archives chats and logs (not credentials) |
 | `js/generate_*.py` | `js generate` (cli, route, request, http, files, space, writer) |
 | `defaults/settings.json` | every default, with its help (`/help set NAME`) and its tab and section (`MODEL cpa/claude-opus-5-5`, `EFFORT medium`, retry/timeout/cache values) |
