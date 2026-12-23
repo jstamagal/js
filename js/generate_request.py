@@ -1,12 +1,15 @@
-"""Encode the selected operation as the endpoint's native HTTP request."""
+"""A media endpoint's native HTTP: the operation as its request (`prepare`), and
+the request sent and its artifacts fetched (`execute`)."""
 from __future__ import annotations
 
+import base64
 import json
 import math
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
-from .generate_files import Asset, InlineImage
+from .generate_files import Asset, InlineImage, fill
+from .generate_http import Charged, checked, cost_ticks, download, error_detail, refusal
 
 
 @dataclass
@@ -19,18 +22,8 @@ class Request:
     api_key_header: str = "Authorization"
 
     def preview(self):
-        return {"method": self.method, "url": self.url, "fields": printable(self.fields),
+        return {"method": self.method, "url": self.url, "fields": fill(self.fields, lambda asset: asset.source),
                 "files": [[key, asset.source] for key, asset in self.files], "query": self.query}
-
-
-def printable(value):
-    if isinstance(value, Asset):
-        return value.source
-    if isinstance(value, dict):
-        return {k: printable(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [printable(v) for v in value]
-    return value
 
 
 def add(fields, **kwargs):
@@ -65,14 +58,14 @@ def diffusion(body, a):
         seed=a.seed, sampler=a.sampler, scheduler=a.scheduler, loras=loras(a.lora))
 
 
-def images(req, a, fmt, grok):
+def images(req, a, grok):
     body = req.fields
     diffusion(body, a)
     add(body, width=a.width, height=a.height)
     add(body, n=a.count, size=a.size, quality=a.quality, background=a.background,
         resolution=a.resolution, aspect_ratio=a.aspect_ratio)
-    if not grok and (a.format or a.output and a.output != "-" and fmt != "png"):
-        body["output_format"] = "jpeg" if fmt == "jpg" else fmt
+    if not grok and (a.format or a.output and a.output != "-" and a.fmt != "png"):
+        body["output_format"] = "jpeg" if a.fmt == "jpg" else a.fmt
     if a.op == "t2i":
         return "/images/generations"
     sources = [Asset(i) for i in ([a.image] if a.image else []) + (a.ref or [])]
@@ -127,7 +120,7 @@ def video(req, a):
     return {"v2v": "/videos/edits", "extend-video": "/videos/extensions"}.get(a.op, "/videos/generations")
 
 
-def eleven(req, a, model, fmt):
+def eleven(req, a, model):
     req.api_key_header = "xi-api-key"
     req.fields = {"model_id": model}
     body = req.fields
@@ -136,7 +129,7 @@ def eleven(req, a, model, fmt):
         req.method = "GET"
         return "/voices"
     formats = {"mp3": "mp3_44100_128", "wav": "wav_44100", "pcm": "pcm_44100"}
-    req.query["output_format"] = formats.get(fmt, fmt)
+    req.query["output_format"] = formats.get(a.fmt, a.fmt)
     if a.op == "tts":
         if a.enhance:
             raise ValueError("ElevenLabs speech takes delivery cues in the script; omit --enhance")
@@ -164,16 +157,16 @@ def eleven(req, a, model, fmt):
     return "/music"
 
 
-def google_route(a, route, base):
+def google_route(a, base):
     if a.kind != "image":
         return False
     if urlsplit(base).hostname == "generativelanguage.googleapis.com" or base.rstrip("/").endswith("/v1beta"):
         return True
-    name = route.model.rsplit("/", 1)[-1]
-    return route.provider_id in {"cpa", "cliproxyapi"} and name.startswith("gemini-") and "image" in name
+    name = a.route.model.rsplit("/", 1)[-1]
+    return a.route.provider_id in {"cpa", "cliproxyapi"} and name.startswith("gemini-") and "image" in name
 
 
-def google_image(a, route, base, fmt):
+def google_image(a, base):
     if (a.resume or a.mask or a.markup or a.size or a.quality or a.background or a.width or a.steps or a.cfg is not None
             or a.negative_prompt is not None or a.seed is not None or a.sampler or a.scheduler or a.lora):
         raise ValueError("native Google image requests take --aspect-ratio and --resolution; "
@@ -183,7 +176,7 @@ def google_image(a, route, base, fmt):
         base = base[:-3]
     if not base.endswith("/v1beta"):
         base += "/v1beta"
-    model = route.model
+    model = a.route.model
     url = base + "/models/" + quote(model, safe="/")
     if model.rsplit("/", 1)[-1].startswith("imagen-"):
         if a.op != "t2i":
@@ -191,7 +184,7 @@ def google_image(a, route, base, fmt):
         params = {}
         add(params, sampleCount=a.count, aspectRatio=a.aspect_ratio, sampleImageSize=a.resolution)
         if a.format:
-            params["outputOptions"] = {"mimeType": "image/" + ("jpeg" if fmt == "jpg" else fmt)}
+            params["outputOptions"] = {"mimeType": "image/" + ("jpeg" if a.fmt == "jpg" else a.fmt)}
         req = Request(url + ":predict", fields={"instances": [{"prompt": a.prompt}], "parameters": params})
     else:
         parts = [InlineImage(s) for s in ([a.image] if a.image else []) + (a.ref or [])]
@@ -208,16 +201,17 @@ def google_image(a, route, base, fmt):
     return req
 
 
-
-def prepare(a, route, fmt):
+def prepare(a):
+    """The request ``a`` is on the endpoint of ``a.route``."""
+    route = a.route
     base = route.base_url
     if not base:
         base = {"openai": "https://api.openai.com/v1", "mistral": "https://api.mistral.ai/v1",
                 "elevenlabs": "https://api.elevenlabs.io/v1"}.get(route.provider_id)
     if not base:
         raise ValueError("no media endpoint resolved; use a saved provider/model or -u URL")
-    if google_route(a, route, base):
-        return google_image(a, route, base, fmt)
+    if google_route(a, base):
+        return google_image(a, base)
     model = route.model
     host = urlsplit(base).hostname
     if urlsplit(base).path in {"", "/"}:
@@ -233,11 +227,11 @@ def prepare(a, route, fmt):
         req.fields.clear()
         path = "/videos/" + quote(a.resume, safe="")
     elif a.kind == "image":
-        path = images(req, a, fmt, grok)
+        path = images(req, a, grok)
     elif a.kind == "video":
         path = video(req, a)
     elif a.kind in {"music", "sfx"} or (is_eleven and a.op == "tts"):
-        path = eleven(req, a, model, fmt)
+        path = eleven(req, a, model)
     elif a.op == "stt":
         path = "/audio/transcriptions"
         req.files = [("file", Asset(a.audio_file))]
@@ -251,12 +245,98 @@ def prepare(a, route, fmt):
         if a.instructions or a.enhance:
             raise ValueError("native Grok TTS takes delivery cues in the spoken script; omit --instructions and --enhance")
         path = "/tts"
-        req.fields = {"text": a.prompt, "output_format": {"codec": fmt}}
+        req.fields = {"text": a.prompt, "output_format": {"codec": a.fmt}}
         add(req.fields, voice_id=a.voice, language=a.language)
     else:
         path = "/audio/speech"
-        req.fields = {"model": model, "input": a.prompt, "response_format": fmt}
+        req.fields = {"model": model, "input": a.prompt, "response_format": a.fmt}
         add(req.fields, voice=a.voice, instructions=a.instructions, language=a.language)
     req.url += path
     merge(req.fields, a.params, [k for k, _ in req.files] + list(req.query))
     return req
+
+
+def _pretty(value):
+    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def execute(client, req, a):
+    """Send ``req`` and return its artifacts: none for a --submit-only job."""
+    headers = {}
+    if a.route.api_key:
+        headers[req.api_key_header] = ("Bearer " if req.api_key_header == "Authorization" else "") + a.route.api_key
+    headers.update(a.route.headers)
+    if a.resume:
+        return [wait_video(client, req.url, headers, a)]
+    if req.method == "GET":
+        response = client.get(req.url, headers=headers)
+    elif req.files:
+        files = [(k, src.upload(client)) for k, src in req.files]
+        fields = {k: v if isinstance(v, str) else json.dumps(v) for k, v in req.fields.items()}
+        response = client.post(req.url, headers=headers, params=req.query, data=fields, files=files)
+    else:
+        response = client.post(req.url, headers=headers, params=req.query,
+                               json=fill(req.fields, lambda asset: asset.wire(client)))
+    checked(response)
+    if a.list_voices:
+        return [_pretty(response.json())]
+    if a.op == "stt":
+        data = response.json()
+        if a.fmt == "json":
+            return [_pretty(data)]
+        return [(data["text"].rstrip("\n") + "\n").encode()]
+    if a.kind == "image":
+        results = []
+        data = response.json()
+        a.cost_ticks = cost_ticks(data)
+        if req.url.endswith(":generateContent"):
+            for candidate in data.get("candidates", []):
+                for part in candidate.get("content", {}).get("parts", []):
+                    if "inlineData" in part and not part.get("thought"):
+                        results.append(base64.b64decode(part["inlineData"]["data"], validate=True))
+            if not results:
+                raise ValueError(f"Gemini returned no image: {data.get('promptFeedback') or 'no image part'}")
+            return results
+        if req.url.endswith(":predict"):
+            return [base64.b64decode(item["bytesBase64Encoded"], validate=True) for item in data["predictions"]]
+        for item in data["data"]:
+            if item.get("b64_json"):
+                results.append(base64.b64decode(item["b64_json"], validate=True))
+            else:
+                results.append(download(client, item["url"], response, headers, a.network))
+        return results
+    if a.kind == "video":
+        job = response.json().get("request_id")
+        if not isinstance(job, str) or not job:
+            raise ValueError("video endpoint did not return a request_id")
+        a.job = job
+        if a.submit_only:
+            return []
+        a.say(f"request_id={job}")
+        return [wait_video(client, req.url.rsplit("/", 1)[0] + "/" + quote(job, safe=""), headers, a)]
+    if response.headers.get("content-type", "").split(";")[0] in {"application/json", "text/html"}:
+        raise ValueError(f"expected audio bytes, received {response.text[:500]}")
+    return [response.content]
+
+
+def wait_video(client, url, headers, a):
+    while True:
+        response = checked(client.get(url, headers=headers))
+        data = response.json()
+        status = data.get("status")
+        if status == "done":
+            # xAI reports the job's cost on the finished poll, not on the submission.
+            a.cost_ticks = cost_ticks(data)
+            video = data.get("video") if isinstance(data.get("video"), dict) else {}
+            if video.get("url"):
+                return download(client, video["url"], response, headers, a.network)
+            moderation = ("video withheld by content moderation (respect_moderation false)"
+                          if video.get("respect_moderation") is False else None)
+            detail = error_detail(data, moderation)
+            if a.cost_ticks is not None:
+                raise Charged(a.cost_ticks, "video job done", detail)
+            raise ValueError(f"video job done without a video URL: {detail}")
+        if status not in {"pending", "queued", "in_progress", "processing", "running"}:
+            raise (refusal(data, f"video job {status}")
+                   or ValueError(f"video job {status}: {data.get('error') or data.get('message') or status}"))
+        a.network.aborted.wait(5)
