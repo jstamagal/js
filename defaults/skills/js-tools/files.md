@@ -44,7 +44,8 @@ Parameters: `file_path` (required), `start_line`, `end_line`, `show_line_numbers
 - Images are detected by magic bytes. With vision on, the image itself is returned; without it, `VISUAL_FILE path mime=… size=…`.
 - PDFs go through `pdftotext`.
 - A notebook read without a range shows a cell view: a header line `PATH: notebook, N cells (…), hash H`, then `[cell N id=ID type]` blocks.
-- Other binary files are refused.
+- Other binary files are refused: a file with a NUL byte in its first 4096 bytes, unless its suffix is a source or text one (`_TEXT_EXTS`). No suffix makes a file binary.
+- Text that is not UTF-8 (a Latin-1 file) is shown with `�` for each byte that is not, and a last line says so. `patch` refuses such a file.
 
 **Repeat-read stub.** Re-reading a range that an earlier call delivered whole, and whose result is still in history, returns:
 `Lines A-B are unchanged since read call <id> returned them (hash H); that result is current.`

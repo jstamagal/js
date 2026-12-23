@@ -30,13 +30,6 @@ _TEXT_EXTS = {
     ".yaml", ".yml", ".json", ".sh", ".bash", ".zsh", ".css", ".html", ".xml",
     ".sql", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php",
 }
-_BINARY_EXTS = {
-    ".exe", ".dll", ".so", ".dylib", ".bin", ".obj", ".o", ".class", ".pyc",
-    ".jar", ".war", ".ear", ".zip", ".tar", ".gz", ".rar", ".7z", ".iso",
-    ".img", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".bmp",
-    ".ico", ".mp3", ".mp4", ".avi", ".mov", ".sqlite", ".db", ".png", ".jpg",
-    ".jpeg", ".gif", ".webp",
-}
 _IMAGE_MIME_BY_EXT = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -150,18 +143,6 @@ def changed_since_read(
     )
 
 
-def _is_binary(path: Path) -> bool:
-    if path.suffix.lower() in _BINARY_EXTS:
-        return True
-    if path.suffix.lower() in _TEXT_EXTS:
-        return False
-    try:
-        chunk = file_bytes.read_regular_bytes(path, 4096)
-    except OSError:
-        return False
-    return b"\x00" in chunk
-
-
 def detect_visual_mime(path: Path, header: bytes) -> str | None:
     suffix_mime = _IMAGE_MIME_BY_EXT.get(path.suffix.lower())
     if header.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -216,15 +197,8 @@ def _read_pdf_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
     return f"ERROR: pdftotext failed for {path}: {detail}", data
 
 
-def _read_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
-    data = file_bytes.read_regular_bytes(path)
-    if len(data) > context.max_file_bytes:
-        raise ValueError(
-            f"File size ({len(data)} bytes) exceeds the maximum allowed size of {context.max_file_bytes} bytes"
-        )
-    if _is_binary(path):
-        raise ValueError("Binary or visual files are not supported by this Python port yet")
-    return data.decode("utf-8"), data
+# What a read of a file that is not UTF-8 ends with.
+_NOT_UTF8 = "\n[not valid UTF-8: the bytes that are not show as \ufffd, and patch cannot edit this file]"
 
 
 def format_numbered_lines(lines: list[str], start_line: int) -> str:
@@ -481,13 +455,14 @@ def fs_read(
 
     try:
         size = target.stat().st_size
-        header = file_bytes.read_regular_bytes(target, 16)
+        header = file_bytes.read_regular_bytes(target, 4096)
     except OSError as exc:
         return f"ERROR: {exc}"
 
     mime = detect_visual_mime(target, header)
+    binary = b"\x00" in header and target.suffix.lower() not in _TEXT_EXTS
     if byte_ranged:
-        if mime or _is_binary(target):
+        if mime or binary:
             return f"ERROR: byte ranges read text files; {target} is not text"
         return _read_byte_range(target, context, max(0, byte_start), None if byte_end == -1 else byte_end)
     if mime and mime.startswith("image/"):
@@ -540,15 +515,22 @@ def fs_read(
     numbered = bool(show_line_numbers)
 
     if size > context.max_file_bytes:
-        if _is_binary(target):
+        if binary:
             return (f"ERROR: {target} is a binary file of {size} bytes, over FILE_BYTES_MAX "
                     f"({context.max_file_bytes}), so read cannot show it; inspect it with a shell command.")
         return _read_streamed_lines(target, size, start, last, numbered, note)
 
+    if binary:
+        return "ERROR: Binary or visual files are not supported by this Python port yet"
     try:
-        text, data = _read_text(target, context)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        data = file_bytes.read_regular_bytes(target)
+    except OSError as exc:
         return f"ERROR: {exc}"
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("utf-8", errors="replace")
+        note += _NOT_UTF8
 
     content_hash = file_bytes.hash_bytes(data)
 
@@ -606,15 +588,19 @@ def _read_streamed_lines(target: Path, size: int, start: int, last: int, numbere
     more = False
     count = 0
     try:
-        with open(target, encoding="utf-8", newline="") as handle:
+        with open(target, encoding="utf-8", errors="surrogateescape", newline="") as handle:
             for count, line in enumerate(handle, start=1):
                 if count > last:
                     more = True
                     break
                 if count >= start:
                     selected.append(line.rstrip("\r\n"))
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
         return f"ERROR: {exc}"
+    shown = [line.encode("utf-8", "surrogateescape").decode("utf-8", "replace") for line in selected]
+    if shown != selected:
+        selected = shown
+        note += _NOT_UTF8
     if not selected:
         return f"{target} has {count} total lines; requested start_line={start} is past EOF{note}"
     end = start + len(selected) - 1
