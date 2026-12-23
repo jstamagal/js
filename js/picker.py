@@ -362,21 +362,6 @@ class ModelPicker:
         kb = KeyBindings()
         keymap = MODEL_KEYMAP if keymap is None else keymap
 
-        def _up(event: KeyPressEvent) -> None:
-            self.move(-1)
-
-        def _down(event: KeyPressEvent) -> None:
-            self.move(1)
-
-        def _page_up(event: KeyPressEvent) -> None:
-            self.move(-10)
-
-        def _page_down(event: KeyPressEvent) -> None:
-            self.move(10)
-
-        def _toggle(event: KeyPressEvent) -> None:
-            self.toggle_focus()
-
         def _choose(event: KeyPressEvent) -> None:
             if self.focus == "providers":
                 if self.model_rows:
@@ -398,8 +383,9 @@ class ModelPicker:
 
             event.app.create_background_task(run())
 
-        actions = {"up": _up, "down": _down, "page_up": _page_up, "page_down": _page_down,
-                   "focus": _toggle, "choose": _choose, "quit": _quit, "fetch": _fetch}
+        actions: dict[str, Callable[[KeyPressEvent], None]] = {
+            name: lambda _event, delta=delta: self.move(delta) for name, delta in MOVES.items()}
+        actions |= {"focus": lambda _event: self.toggle_focus(), "choose": _choose, "quit": _quit, "fetch": _fetch}
         if handlers is not None:
             actions.update(handlers)
         for action, sequences in keymap.items():

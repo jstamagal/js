@@ -717,6 +717,18 @@ def load_model_cache() -> dict[str, list[str]]:
     return {provider_id: record["models"] for provider_id, record in _load_model_cache_records().items()}
 
 
+def cached_metadata(provider_id: str) -> dict[str, ModelCacheMetadata]:
+    """The metadata cached for one provider's models; the others' is not read."""
+    try:
+        cache = _read_raw_model_cache()
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(cache, dict) or provider_id not in cache:
+        return {}
+    records = _coerce_model_cache_records({provider_id: cache[provider_id]})
+    return records[provider_id]["metadata"] if records else {}
+
+
 def load_model_cache_metadata() -> dict[str, dict[str, ModelCacheMetadata]]:
     return {provider_id: record["metadata"] for provider_id, record in _load_model_cache_records().items()}
 
