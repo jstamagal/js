@@ -12,6 +12,7 @@ from turn_driver import js, one_turn
 
 from js import (
     config,
+    control_sequences,
     history_record,
     memory,
     model_client,
@@ -76,7 +77,7 @@ def test_display_is_separate_from_answer_transcript_and_session(monkeypatch, tmp
     monkeypatch.setattr(runtime.sys, "stderr", transcript.TranscriptTee(err, lambda: sink))
 
     def before_answer():
-        assert (THOUGHT in transcript.strip_ansi(err.getvalue())) is (level > 0 and not suppressed)
+        assert (THOUGHT in control_sequences.clean(err.getvalue())) is (level > 0 and not suppressed)
         assert THOUGHT not in out.getvalue()
 
     scripted(monkeypatch, before_answer=before_answer)
@@ -123,18 +124,18 @@ def test_scrollback_collapse_restores_reasoning_without_losing_other_output(leve
     scroll.append("before\n")
     block = scroll.reasoning(level)
     block.append(THOUGHT)
-    assert THOUGHT in transcript.strip_ansi(scroll.text)
+    assert THOUGHT in control_sequences.clean(scroll.text)
     scroll.append("queued input\n")
     block.answer_started()
     scroll.append("answer\n")
     block.finish(17)
-    visible = transcript.strip_ansi(scroll.text)
+    visible = control_sequences.clean(scroll.text)
     assert (THOUGHT in visible) is (level != 1)
     assert "before\n" in visible and "queued input\nanswer\n" in visible
     scroll.toggle_all()
-    assert (THOUGHT in transcript.strip_ansi(scroll.text)) is (level == 1)
+    assert (THOUGHT in control_sequences.clean(scroll.text)) is (level == 1)
     scroll.toggle_all()
-    assert transcript.strip_ansi(scroll.text) == visible
+    assert control_sequences.clean(scroll.text) == visible
     assert block.text == THOUGHT
 
 
@@ -168,12 +169,12 @@ def test_the_fold_toggle_key_keeps_input_intact_and_restores_reasoning():
                 block = scroll.reasoning(1)
                 block.append(THOUGHT)
                 block.answer_started()
-                assert THOUGHT not in transcript.strip_ansi(scroll.text)
+                assert THOUGHT not in control_sequences.clean(scroll.text)
                 for visible in (True, False):
                     toggled.clear()
                     pipe.send_bytes(b"\x0f")
                     await asyncio.wait_for(toggled.wait(), 2)
-                    assert (THOUGHT in transcript.strip_ansi(scroll.text)) is visible
+                    assert (THOUGHT in control_sequences.clean(scroll.text)) is visible
                     assert app.current_buffer.text == "unfinished input"
             finally:
                 if app.is_running:
@@ -196,15 +197,15 @@ def test_screen_reasoning_shares_stdout_ordering_without_losing_queued_input():
         output.write("answer\n")
         display.finish(7)
         await asyncio.sleep(0)
-        visible = transcript.strip_ansi(scroll.text)
+        visible = control_sequences.clean(scroll.text)
         assert visible.startswith("before\n")
         assert "first\nsecond\nqueued input\nanswer\n" in visible
         scroll.toggle_all()
-        hidden = transcript.strip_ansi(scroll.text)
+        hidden = control_sequences.clean(scroll.text)
         assert "first\nsecond\n" not in hidden
         assert "queued input\nanswer\n" in hidden
         scroll.toggle_all()
-        assert transcript.strip_ansi(scroll.text) == visible
+        assert control_sequences.clean(scroll.text) == visible
     asyncio.run(drive())
 
 
@@ -228,7 +229,7 @@ def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch
     scroll.append("latest answer\n")
     scroll.toggle_all()
     scroll.toggle_all()
-    visible = transcript.strip_ansi(scroll.text)
+    visible = control_sequences.clean(scroll.text)
     assert "latest thought\nlatest answer\n" in visible
     assert scroll.toggle_all()
     assert scroll.line_count <= 8
@@ -246,7 +247,7 @@ def test_unlogged_reasoning_bypasses_nested_and_replaced_transcript_sinks():
     sink = transcript.TranscriptLogSink([second], [])
     display.append("second thought")
     display.finish()
-    assert "first thoughtsecond thought" in transcript.strip_ansi(visible.getvalue())
+    assert "first thoughtsecond thought" in control_sequences.clean(visible.getvalue())
     assert first.getvalue() == second.getvalue() == ""
 
 
@@ -268,7 +269,7 @@ def test_reasoning_to_stderr_that_is_not_a_terminal_is_plain_text(level):
 
     assert "\x1b" not in plain.getvalue()
     assert "weighing the options\nthen pick" in plain.getvalue()
-    assert transcript.strip_ansi(terminal.getvalue()) == plain.getvalue()
+    assert control_sequences.clean(terminal.getvalue()) == plain.getvalue()
     assert "\x1b[" in terminal.getvalue()
 
 
@@ -292,7 +293,7 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
         async def __aiter__(self):
             yield sse({"role": "assistant", "reasoning_content": THOUGHT})
             await asyncio.sleep(0)
-            visible = transcript.strip_ansi(scroll.text)
+            visible = control_sequences.clean(scroll.text)
             # A mock transport may iterate the body again after the response
             # ends; only the pass the turn streamed from counts.
             if not received_before_answer:
@@ -321,12 +322,12 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
             await asyncio.sleep(0)
             assert received_before_answer == [True]
             assert body.closed
-            assert THOUGHT not in transcript.strip_ansi(scroll.text)
-            assert "answer" in transcript.strip_ansi(scroll.text)
+            assert THOUGHT not in control_sequences.clean(scroll.text)
+            assert "answer" in control_sequences.clean(scroll.text)
             memory.persist_messages(cfg.session_file, messages)
             assert memory.load_messages(cfg.session_file, preserve_reasoning=True)[-1]["reasoning_content"] == THOUGHT
             scroll.toggle_all()
-            assert THOUGHT in transcript.strip_ansi(scroll.text)
+            assert THOUGHT in control_sequences.clean(scroll.text)
     asyncio.run(drive())
 
 
@@ -345,7 +346,7 @@ def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, 
     scripted(monkeypatch, cancel=cancel)
     assert js(monkeypatch, "-p", "first") == (130 if cancel else 0)
     displayed = capsys.readouterr()
-    assert (THOUGHT in transcript.strip_ansi(displayed.err)) is (level > 0)
+    assert (THOUGHT in control_sequences.clean(displayed.err)) is (level > 0)
     assert THOUGHT not in displayed.out
     messages = memory.load_messages(cfg.session_file, preserve_reasoning=True)
     assert messages[-1]["reasoning_content"] == THOUGHT
@@ -405,7 +406,7 @@ def test_stderr_reasoning_shows_every_word_once_when_the_window_is_resized(monke
                 width[0] = then
             view.append(word + " ")
         view.answer_started()
-        rows = transcript.strip_ansi(stream.getvalue()).splitlines()
+        rows = control_sequences.clean(stream.getvalue()).splitlines()
         assert [w for row in rows[1:] for w in row.split()] == words, (first, then, rows)
 
 
@@ -422,7 +423,7 @@ def test_unfolding_long_reasoning_and_folding_it_back_loses_no_scrollback(monkey
     assert "early 0" in scroll.text
 
     assert scroll.toggle_all()
-    unfolded = transcript.strip_ansi(scroll.text)
+    unfolded = control_sequences.clean(scroll.text)
     assert "early 0" in unfolded and all(f"thought {n}\n" in unfolded for n in range(30))
     assert scroll.toggle_all()
     assert "early 0" in scroll.text
@@ -448,7 +449,7 @@ def test_open_reasoning_rewraps_only_its_last_row_as_it_streams(monkeypatch):
         for start in range(0, len(line), 4):
             block.append(line[start:start + 4])
         wrapped = text_layout.wrap_words(line, text_layout.block_width())
-        assert "\n" + wrapped + "\n" in transcript.strip_ansi(scroll.text)
+        assert "\n" + wrapped + "\n" in control_sequences.clean(scroll.text)
         return measured[0]
 
     assert stream(2000) < 3 * stream(1000)

@@ -22,30 +22,25 @@ from typing import TYPE_CHECKING, Any
 from . import (
     archive,
     control_sequences,
-    fset,
     messages as msgs,
     network_display,
     output,
     paths as _paths,
     session_store as _session_store,
     settings as _settings,
-    text_layout,
     tool_display,
     toolkit as _toolkit,
 )
-from .console import call_stats_visible, subagent_finished_fields, subagent_started_fields
+from .console import (
+    call_stats_fields,
+    run_line_rows,
+    subagent_finished_fields,
+    subagent_started_fields,
+)
 
 if TYPE_CHECKING:
     from . import runtime
     from .config import Config
-
-
-def strip_ansi(text: str) -> str:
-    """``text`` without terminal escapes, the ones `control_sequences.clean` removes,
-    so no write puts an escape into the log. Other control bytes stay, so the
-    log keeps carriage returns and tabs as they were shown."""
-    cleaner = control_sequences.StreamCleaner(controls=True)
-    return cleaner.feed(text) + cleaner.flush()
 
 
 class TranscriptLogSink:
@@ -187,11 +182,8 @@ class TranscriptLogSink:
             if at_line_start:
                 self._write_locked(self._stamp() + prefix)
                 at_line_start = False
-            if part.endswith("\n"):
-                self._write_locked(part)
-                at_line_start = True
-            else:
-                self._write_locked(part)
+            self._write_locked(part)
+            at_line_start = part.endswith("\n")
         self._speaker_at_line_start[speaker] = at_line_start
 
     def end_speaker_stream(self, speaker: str) -> None:
@@ -274,54 +266,34 @@ def unlogged_stdio() -> Iterator[None]:
         _stdio_unlogged.reset(token)
 
 
-class TranscriptTee:
-    """Write to a real stream and the current transcript sink. The screen's
-    folded blocks and held notices (`write_folded`, `write_notice`) pass
-    through when the stream takes them; the log gets the whole block, and
-    the notice when it is written."""
+class StreamTee:
+    """Write to a real stream and to the log sink `_sink` names, when it names one."""
 
-    def __init__(self, primary, sink_getter: Callable[[], TranscriptLogSink | None]) -> None:
+    def __init__(self, primary) -> None:
         self._primary = primary
-        self._sink_getter = sink_getter
-        if callable(getattr(primary, "write_folded", None)):
-            self.write_folded = self._write_folded
-        if callable(getattr(primary, "write_notice", None)):
-            self.write_notice = self._write_notice
+
+    def _sink(self) -> Any:
+        raise NotImplementedError
 
     def _log(self, text: str) -> None:
-        sink = None if _stdio_unlogged.get() else self._sink_getter()
+        sink = self._sink()
         if sink is not None:
             sink.emit(output.event("transcript_plain", text=text, source=f"tee:{id(self)}"))
 
     def write(self, text: str) -> None:
-        try:
+        with contextlib.suppress(*READER_GONE):
             self._primary.write(text)
-        except READER_GONE:
-            pass
-        self._log(text)
-
-    def _write_folded(self, folded: str, whole: str) -> None:
-        self._primary.write_folded(folded, whole)
-        self._log(whole)
-
-    def _write_notice(self, text: str) -> None:
-        self._primary.write_notice(text)
         self._log(text)
 
     def write_unlogged(self, text: str) -> None:
-        """Write display-only material without feeding any nested transcript tee."""
-        try:
-            write = getattr(self._primary, "write_unlogged", self._primary.write)
-            write(text)
-        except READER_GONE:
-            pass
+        """Write display-only material without feeding any nested tee's log."""
+        with contextlib.suppress(*READER_GONE):
+            getattr(self._primary, "write_unlogged", self._primary.write)(text)
 
     def flush(self) -> None:
-        try:
+        with contextlib.suppress(*READER_GONE):
             self._primary.flush()
-        except READER_GONE:
-            pass
-        sink = None if _stdio_unlogged.get() else self._sink_getter()
+        sink = self._sink()
         if sink is not None:
             sink.flush()
 
@@ -330,6 +302,32 @@ class TranscriptTee:
             return bool(self._primary.isatty())
         except Exception:
             return False
+
+
+class TranscriptTee(StreamTee):
+    """The tee of the current transcript sink. The screen's
+    folded blocks and held notices (`write_folded`, `write_notice`) pass
+    through when the stream takes them; the log gets the whole block, and
+    the notice when it is written."""
+
+    def __init__(self, primary, sink_getter: Callable[[], TranscriptLogSink | None]) -> None:
+        super().__init__(primary)
+        self._sink_getter = sink_getter
+        if callable(getattr(primary, "write_folded", None)):
+            self.write_folded = self._write_folded
+        if callable(getattr(primary, "write_notice", None)):
+            self.write_notice = self._write_notice
+
+    def _sink(self) -> TranscriptLogSink | None:
+        return None if _stdio_unlogged.get() else self._sink_getter()
+
+    def _write_folded(self, folded: str, whole: str) -> None:
+        self._primary.write_folded(folded, whole)
+        self._log(whole)
+
+    def _write_notice(self, text: str) -> None:
+        self._primary.write_notice(text)
+        self._log(text)
 
 
 class TranscriptSink:
@@ -363,24 +361,12 @@ class TranscriptSink:
             stream = getattr(stream, "_primary", None)
 
     def _on_run_line(self, *, fields: list[str]) -> None:
-        parts = msgs.RUN_LINE.runs(fields="".join(
-            text_layout.FIELD_BREAK + control_sequences.clean(field) for field in fields))
-        for row in text_layout.field_rows(parts, text_layout.block_width()):
-            self._plain(fset.to_ansi(row) + "\n")
+        for row in run_line_rows(fields):
+            self._plain(row + "\n")
 
-    def _on_call_stats(self, *, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
-                       first_token_s: float | None, prompt_tokens: int, cached_tokens: int,
-                       trace: bool | None = None, suppressed: bool = False) -> None:
-        if not call_stats_visible(label, trace, suppressed):
-            return
-        tps = (tokens / elapsed_s) if elapsed_s > 0 else 0.0
-        cache = ""
-        if prompt_tokens > 0 and cached_tokens > 0:
-            cache = f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
-        ttft = f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else ""
-        self._plain(msgs.CALL_STATS.line(
-            label=f"{label}: " if label else "", ms=int(elapsed_s * 1000),
-            finish=finish, tool_calls=tool_calls, tokens=tokens, tps=tps, ttft=ttft, cache=cache) + "\n")
+    def _on_call_stats(self, **fields: Any) -> None:
+        if (said := call_stats_fields(**fields)) is not None:
+            self._plain(msgs.CALL_STATS.line(**said) + "\n")
 
     def _on_notice(self, *, message: msgs.Message, fields: dict, stderr: bool, flush: bool) -> None:
         self._plain(message.line(**fields) + "\n", stderr=stderr)
@@ -446,58 +432,54 @@ class TranscriptSink:
             end_stream()
 
 
-def open_transcript_sink(paths: list[Path]) -> TranscriptLogSink | None:
+def open_log_sink(kind: Callable[[list, list[Path]], Any], paths: list[Path]) -> Any:
+    """Each path opened for append in one ``kind`` of log sink; None when none
+    opens: a bad log path degrades to no logging, never a crash."""
     files: list = []
     opened: list[Path] = []
     for path in paths:
-        try:
+        with contextlib.suppress(OSError):
             files.append(archive.open_log(path))
             opened.append(path)
-        except OSError:
-            pass
-    if not files:
-        return None
-    return TranscriptLogSink(files, opened)
+    return kind(files, opened) if files else None
 
 
-def _transcript_log_path(cfg: Config, live_settings: dict) -> Path | None:
-    """Resolve the per-session visible transcript path, or None when disabled:
-    the chat's `screen.log`, `<chat>.log` in TRANSCRIPT_LOG_DIR, or for a run
-    that saves no chat `var/log/transcript/<agent>/<agent>-<pid>.log`."""
-    if not _settings.live_bool_setting(
-        live_settings, ("TRANSCRIPT_LOG",), getattr(cfg, "transcript_log", True)
-    ):
-        return None
-    override = _settings.live_optional_str_setting(
-        live_settings, ("TRANSCRIPT_LOG_DIR",), getattr(cfg, "transcript_log_dir", None)
-    )
+def sync_log_sink(telemetry: runtime.Telemetry, slot: str, kind: type, paths: list[Path]) -> None:
+    """``telemetry``'s ``slot`` a ``kind`` of log sink open on exactly
+    ``paths``: the one there when it already is, so a long session keeps one
+    open handle, else a new one, and the old one closed."""
+    old = getattr(telemetry, slot, None)
+    if isinstance(old, kind) and old.paths == paths:
+        return
+    setattr(telemetry, slot, open_log_sink(kind, paths))
+    if isinstance(old, kind):
+        old.close()
+
+
+def chat_log_path(cfg: Config, name: str, override: str | None, unsaved_root: Path) -> Path:
+    """Where a chat's log ``name`` goes: in the chat's directory, or as
+    `<chat>.log` in the directory ``override`` names. A run that saves no
+    chat logs to `<agent>-<pid>.log` in ``override`` or ``unsaved_root``."""
     session = cfg.session_file
     if not session or Path(session) == Path(os.devnull):
-        root = Path(override).expanduser() if override else (_paths.transcript_root() / cfg.agent_id)
+        root = Path(override).expanduser() if override else unsaved_root
         return root / f"{cfg.agent_id}-{os.getpid()}.log"
     if override:
         return Path(override).expanduser() / f"{_session_store.chat_label(Path(session))}.log"
-    return _session_store.chat_of(Path(session)) / _paths.SCREEN_LOG
-
-
-def _open_transcript_log_sink(paths: list[Path]):
-    return open_transcript_sink(paths)
+    return _session_store.chat_of(Path(session)) / name
 
 
 def sync_transcript_sink(cfg: Config, live_settings: dict, telemetry: runtime.Telemetry) -> None:
-    desired: list[Path] = []
-    transcript_path = _transcript_log_path(cfg, live_settings)
-    if transcript_path is not None:
-        desired.append(transcript_path)
-    old = getattr(telemetry, "transcript_log", None)
-    if isinstance(old, TranscriptLogSink) and old.paths == desired:
-        old.settings = live_settings
-        return
-    telemetry.transcript_log = _open_transcript_log_sink(desired) if desired else None
-    if isinstance(telemetry.transcript_log, TranscriptLogSink):
-        telemetry.transcript_log.settings = live_settings
-    if isinstance(old, TranscriptLogSink) and old is not telemetry.transcript_log:
-        old.close()
+    """The telemetry's transcript log open on the chat's `screen.log`
+    (`chat_log_path`), or closed when TRANSCRIPT_LOG is off."""
+    paths: list[Path] = []
+    if _settings.live_bool_setting(live_settings, ("TRANSCRIPT_LOG",), getattr(cfg, "transcript_log", True)):
+        override = _settings.live_optional_str_setting(
+            live_settings, ("TRANSCRIPT_LOG_DIR",), getattr(cfg, "transcript_log_dir", None))
+        paths = [chat_log_path(cfg, _paths.SCREEN_LOG, override, _paths.transcript_root() / cfg.agent_id)]
+    sync_log_sink(telemetry, "transcript_log", TranscriptLogSink, paths)
+    if (sink := transcript_sink(telemetry)) is not None:
+        sink.settings = live_settings
 
 
 def transcript_sink(telemetry: runtime.Telemetry):

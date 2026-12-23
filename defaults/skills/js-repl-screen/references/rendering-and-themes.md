@@ -142,7 +142,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 ## Usage, stats and the status bar
 
-- **`CALL_STATS`** is `{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}`. Whether it shows is decided by `console.call_stats_visible`:
+- **`CALL_STATS`** is `{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}`. Whether it shows is decided by `console.call_stats_fields`:
   - in the REPL (a network sink is installed): only at `NET_DISPLAY` ≥ 3;
   - elsewhere: when `TRACE` is on.
 - **`RUN_LINE`** is `run  host= model= key= wire= provider= base= ctx= max_out= …`. It is printed only when `TRACE` is on (stock `on`).

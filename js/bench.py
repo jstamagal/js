@@ -527,8 +527,8 @@ class _Run:
                                                              agent=agent_id, model=cfg.model,
                                                              provider=cfg.provider_id, mode="bench",
                                                              command=start.get("command"))
-                    autolog = debug_trace.debug_autolog_path(self.cfg, live)
-                    self.trace = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
+                    self.trace = transcript_mod.open_log_sink(debug_trace.DebugTraceSink,
+                                                              debug_trace.trace_paths(self.cfg, live, None))
                 # What an earlier run saved of this chat's conversation.
                 self.history = memory.load_replay_messages(self.earlier) if self.earlier is not None else []
 

@@ -178,27 +178,9 @@ def _sync_telemetry_from_live_settings(cfg: Config, state: ReplState, telemetry:
         except OSError:
             pass
     telemetry.debug_log = debug_log
-    _sync_trace_sink(cfg, state.settings, telemetry, state.debug_file)
+    transcript_mod.sync_log_sink(telemetry, "trace_sink", debug_trace.DebugTraceSink,
+                                 debug_trace.trace_paths(cfg, state.settings, state.debug_file))
     transcript_mod.sync_transcript_sink(cfg, state.settings, telemetry)
-
-
-def _sync_trace_sink(cfg: Config, live_settings: dict, telemetry: runtime.Telemetry,
-                     debug_file: Path | None = None) -> None:
-    """Attach/refresh ``telemetry.trace_sink`` for the always-on autolog and any
-    --debug-file. Reopens only when the target path set changes, so a long REPL
-    session keeps one open handle; toggling ``REQUEST_LOG`` off closes the autolog."""
-    desired: list[Path] = []
-    autolog = debug_trace.debug_autolog_path(cfg, live_settings)
-    if autolog is not None:
-        desired.append(autolog)
-    if debug_file is not None:
-        desired.append(debug_file)
-    old = telemetry.trace_sink
-    if isinstance(old, debug_trace.DebugTraceSink) and old.paths == desired:
-        return  # already open on exactly these targets
-    telemetry.trace_sink = debug_trace.open_debug_trace_sink(desired) if desired else None
-    if isinstance(old, debug_trace.DebugTraceSink) and old is not telemetry.trace_sink:
-        old.close()
 
 
 def _sync_provider_delta_from_live_settings(

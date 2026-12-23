@@ -416,7 +416,8 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
             with transcript_mod.transcript_stdio(telemetry):
                 session_summary.print_run_lines(prepared.cfg.session_file, prepared.started_at)
         opened["summary"] = summary
-    trace_sink = _open_trace_sink(prepared)
+    trace_sink = transcript_mod.open_log_sink(debug_trace.DebugTraceSink, debug_trace.trace_paths(
+        cfg, getattr(cfg, "settings", {}) or {}, inputs.debug_file))
     telemetry.trace_sink = trace_sink
     transcript = transcript_mod.transcript_sink(telemetry)
     chat = Conversation(cfg, prepared.settled.system, registry=prepared.settled.registry,
@@ -510,16 +511,6 @@ def _stop_subagents(chat: Conversation) -> None:
     with contextlib.suppress(KeyboardInterrupt):
         for kill in kills:
             task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
-
-
-def _open_trace_sink(prepared: _PreparedRun) -> debug_trace.DebugTraceSink | None:
-    """The debug trace: the run's autolog and its --debug-file."""
-    cfg = prepared.cfg
-    autolog = debug_trace.debug_autolog_path(cfg, getattr(cfg, "settings", {}) or {})
-    sink_paths: list[Path] = [p for p in (autolog,) if p is not None]
-    if prepared.inputs.debug_file:
-        sink_paths.append(Path(prepared.inputs.debug_file))
-    return debug_trace.open_debug_trace_sink(sink_paths)
 
 
 def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: dict, cut_off: bool = False) -> None:

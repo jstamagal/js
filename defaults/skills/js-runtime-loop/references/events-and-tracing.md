@@ -138,7 +138,7 @@ A chat is `~/.js/var/sessions/<project>/<chat>/` (see `js/paths.py`).
 | `agents/<name>-NN/` | each subagent | the child's session files. A subagent turn gets `Telemetry(debug_log=cfg.debug_log)` and **no trace sink**, so it writes no request dumps or `FLIGHT` lines. Its records exist only in its `events.jsonl`, and only with `DEBUG_LOG on` |
 
 A run that saves no chat (session `os.devnull`) logs to
-`~/.js/var/log/<agent>/<agent>-<pid>.log` (`debug_trace.chat_log_path`), and
+`~/.js/var/log/<agent>/<agent>-<pid>.log` (`transcript.chat_log_path`), and
 events go to `~/.js/var/log/<agent>/events.jsonl`. `REQUEST_LOG_DIR DIR` puts
 `<chat>.log` files in DIR instead.
 
@@ -155,7 +155,7 @@ everything.
 | `TRACE` (default on) | run line + tool exchanges on the console; `trace_override=` per turn |
 | `-d`, `--debug` | `-p` shows each user line, the trace and the streamed answer on the terminal, teed into the trace sink (`debug_trace.StdoutTee`); the answer is not printed again at the end |
 | `--debug-file PATH` | an extra trace file next to the autolog; can't be combined with `-d` |
-| `REQUEST_LOG` (on) / `REQUEST_LOG_DIR` | the `debug.log` autolog and where it goes; the REPL re-syncs it live (`repl._sync_trace_sink`) |
+| `REQUEST_LOG` (on) / `REQUEST_LOG_DIR` | the `debug.log` autolog and where it goes; the REPL re-syncs it live (`transcript.sync_log_sink`) |
 | `DEBUG_LOG` (off) | `events.jsonl` |
 | `REASONING_DISPLAY` 0-3 (1) | how much reasoning the console shows |
 | `--json`, `--json-stream` | one final object / JSON Lines on stdout |

@@ -121,7 +121,7 @@ emulator such as `pyte` to check cell positions.
 
 ## `screen.log`
 
-| Case | Path (`transcript._transcript_log_path`) |
+| Case | Path (`transcript.sync_transcript_sink`) |
 |---|---|
 | default | `~/.js/var/sessions/<project>/<chat>/screen.log` |
 | `TRANSCRIPT_LOG_DIR` set | `DIR/<chat>.log` |

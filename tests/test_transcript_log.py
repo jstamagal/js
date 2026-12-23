@@ -140,7 +140,7 @@ def test_the_screen_draws_on_the_terminal_not_on_the_transcript_tee(monkeypatch,
 
 def test_transcript_sink_strips_ansi(tmp_path):
     path = tmp_path / "screen.log"
-    sink = transcript.open_transcript_sink([path])
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [path])
     assert sink is not None
 
     sink.write_plain("\x1b[31merror: bad\x1b[0m\n")
@@ -154,7 +154,7 @@ def test_transcript_sink_strips_ansi(tmp_path):
 
 def test_lone_surrogates_do_not_disable_transcript_destinations(tmp_path):
     paths = [tmp_path / "session.log", tmp_path / "combined.log"]
-    sink = transcript.open_transcript_sink(paths)
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, paths)
     assert sink is not None
 
     sink.write_plain("bad \udc80\n")
@@ -188,7 +188,18 @@ def test_transcript_logging_failure_never_raises(tmp_path):
     sink.close()
 
 
-def test_strip_ansi_removes_string_sequences_and_two_byte_escapes():
+def _logged(path, raw):
+    """What the log at ``path`` holds of ``raw``, without the time it starts with."""
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [path])
+    sink.settings = {"TRANSCRIPT_TIMESTAMP_FORMAT": ""}
+    sink.write_plain(raw)
+    sink.close()
+    text = path.read_bytes().decode()
+    path.unlink()
+    return text
+
+
+def test_the_log_keeps_no_string_sequence_or_two_byte_escape(tmp_path):
     """OSC (title, clipboard 52, hyperlink 8), DCS, APC and two-byte escapes
     must not reach the transcript file, where `cat`/`tail -f` would run them."""
     for raw in (
@@ -201,22 +212,23 @@ def test_strip_ansi_removes_string_sequences_and_two_byte_escapes():
         "a\x1b=b",
         "a\x1b[31mb",
     ):
-        assert transcript.strip_ansi(raw) == "ab", repr(raw)
+        assert _logged(tmp_path / "t.log", raw) == "ab", repr(raw)
 
 
-def test_strip_ansi_keeps_plain_control_characters():
-    assert transcript.strip_ansi("a\tb\r\nc") == "a\tb\r\nc"
+def test_the_log_keeps_plain_control_characters(tmp_path):
+    assert _logged(tmp_path / "t.log", "a\tb\r\nc") == "a\tb\r\nc"
 
 
-def test_strip_ansi_drops_lone_esc_and_c1_openers():
+def test_the_log_drops_a_lone_esc_and_c1_openers(tmp_path):
     for raw in ("a\x1b", "a\x9d0;PWNED", "a\x90qpayload", "a\x9b2J"):
-        assert "\x1b" not in transcript.strip_ansi(raw)
-        assert not any("\x80" <= ch <= "\x9f" for ch in transcript.strip_ansi(raw)), repr(raw)
+        text = _logged(tmp_path / "t.log", raw)
+        assert text.startswith("a") and "\x1b" not in text
+        assert not any("\x80" <= ch <= "\x9f" for ch in text), repr(raw)
 
 
 def test_escape_split_across_writes_does_not_rejoin_in_the_file(tmp_path):
     path = tmp_path / "t.log"
-    sink = transcript.open_transcript_sink([path])
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [path])
     sink.write_plain("a\x1b")
     sink.write_plain("[2Jb\n")
     sink.close()
@@ -225,7 +237,7 @@ def test_escape_split_across_writes_does_not_rejoin_in_the_file(tmp_path):
 
 def test_transcript_file_gets_no_osc(tmp_path):
     path = tmp_path / "t.log"
-    sink = transcript.open_transcript_sink([path])
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [path])
     sink.write_assistant("hi\x1b]0;PWNED\x07 there")
     sink.write_plain("tool \x1b]52;c;eA==\x07out\n")
     sink.close()
@@ -287,7 +299,7 @@ def test_the_transcript_records_the_same_bytes_whatever_console_draws_the_turn(m
 
     def record(console) -> str:
         path = tmp_path / f"{console}.log"
-        log = transcript.open_transcript_sink([path])
+        log = transcript.open_log_sink(transcript.TranscriptLogSink, [path])
         telemetry = runtime.Telemetry(None, transcript_log=log)
         if console == "silent":
             telemetry.sink = output.Fanout(transcript.TranscriptSink(telemetry), Silent())
@@ -334,8 +346,7 @@ def test_transcript_failure_setting_keeps_healthy_files_writable(tmp_path, monke
     cfg = _cfg(tmp_path, tmp_path / "transcripts")
     cfg.settings["TRANSCRIPT_DISABLE_ALL_ON_ERROR"] = False
     healthy = io.StringIO()
-    monkeypatch.setattr(transcript, "_open_transcript_log_sink",
-                        lambda paths: transcript.TranscriptLogSink([BadFile(), healthy], paths))
+    monkeypatch.setattr(transcript, "open_log_sink", lambda kind, paths: kind([BadFile(), healthy], paths))
     telemetry = runtime.Telemetry(None)
     transcript.sync_transcript_sink(cfg, cfg.settings, telemetry)
     sink = telemetry.transcript_log

@@ -222,7 +222,7 @@ def test_the_tee_passes_the_screens_folds_on_so_a_kernel_cell_folds(monkeypatch)
 
 
 def test_writes_made_while_the_log_is_off_are_not_logged(tmp_path, monkeypatch):
-    sink = transcript.open_transcript_sink([tmp_path / "screen.log"])
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [tmp_path / "screen.log"])
     telemetry = runtime.Telemetry(debug_log=None, transcript_log=sink)
     logging = {"on": True}
     monkeypatch.setattr("sys.stdout", io.StringIO())
@@ -239,7 +239,7 @@ def test_writes_made_while_the_log_is_off_are_not_logged(tmp_path, monkeypatch):
 
 
 def test_a_line_logged_inside_a_streaming_reply_gets_its_own_row(tmp_path):
-    sink = transcript.open_transcript_sink([tmp_path / "screen.log"])
+    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [tmp_path / "screen.log"])
 
     sink.write_assistant_chunk("The reply starts ")
     sink.write_plain("*** a notice\n")
