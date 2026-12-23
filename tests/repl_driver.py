@@ -37,11 +37,14 @@ from js import (
     persona as P,
     repl,
     repl_commands,
+    routing,
+    run_assembly,
     runtime,
     screen,
     screen_scrollback,
 )
 from js.config import Config
+from js.repl_state import ReplState
 
 
 def turn_stub(turn):
@@ -75,6 +78,12 @@ def record_turns(monkeypatch) -> list[TurnCall]:
 
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
     return turns
+
+
+def switched(cfg, model: str | None, **state_kwargs):
+    """A REPL's live state on ``cfg`` after `/model MODEL`."""
+    return ReplState(settings=dict(cfg.settings), typed=(routing.Ask("/model command", model=model, here=True),),
+                     **state_kwargs)
 
 
 def repl_state(cfg, **state_kwargs):
@@ -176,8 +185,10 @@ def stub_screen(monkeypatch, lines, *, wait: bool = False, screen_parts: dict | 
 
 
 def run_async(monkeypatch, cfg, lines, *, wait: bool = False, screen_parts: dict | None = None,
-              trace_to: Path | None = None, **state_kwargs) -> dict:
-    """Run the REPL over `lines` (see `stub_screen`) and return its state."""
+              trace_to: Path | None = None, model: str | None = None, **state_kwargs) -> dict:
+    """Run the REPL over `lines` (see `stub_screen`) and return its state.
+    ``model`` is the run's --model."""
+    cfg = run_assembly.route(cfg, model)
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     state.debug_file = trace_to
     session = repl.Repl(cfg, state, prompt_spec)

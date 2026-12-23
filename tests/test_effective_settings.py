@@ -15,6 +15,7 @@ from repl_driver import record_turns, run_async, within
 from turn_driver import config
 
 from js import (
+    logins,
     messages as msgs,
     repl_settings_commands,
     runtime,
@@ -23,8 +24,8 @@ from js import (
     settings,
     settings_save,
 )
-from js.config import Config
-from js.sampling import Sampling
+from js.config import Config, from_env
+from js.repl_state import ReplState
 
 # ---------------------------------------------------------------------------
 # /set: display forms vs mutations
@@ -140,35 +141,23 @@ def test_show_lines_unknown_key_errors():
 # ---------------------------------------------------------------------------
 
 
-def test_overlay_login_provider_and_masked_key():
-    class _Login:
-        provider_base_url = "http://localhost:8050/v1"
-        provider_api_key = "sk-login"
-
-    store = settings.seed_defaults()
-    settings.set_dotted(store, ("PARANOID_MODE",), "on")
-    overlay = repl_settings_commands._live_settings_overlay(
-        store,
-        live_model=None,
-        model_source=None,
-        provider_id="testes",
-        provider_base_url="http://localhost:8050/v1",
-        provider_api_key="sk-login",
-        saved_login=_Login(),
-        provider_default_base_url=None,
-        eff_sampling=Sampling(),
-        env_sampling=Sampling(),
-        manifest_sampling=Sampling(),
-        environ={},
-    )
-    assert overlay["PROVIDER"].source == "login testes"
-    assert overlay["BASE_URL"] == setcmd.LiveValue(
-        "http://localhost:8050/v1", "login testes"
-    )
+def test_set_names_the_login_behind_the_route_and_masks_its_key(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    logins.save_login(logins.Login(provider_id="testes", sdk_provider_id="openai",
+                                   provider_base_url="http://localhost:8050/v1", provider_api_key="sk-login"))
+    monkeypatch.setenv("JS_MODEL", "testes/m")
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
+    cfg = from_env(save_session=False)
+    state = ReplState(settings=dict(cfg.settings))
+    shown = {}
+    for key in ("MODEL", "PROVIDER", "BASE_URL", "API_KEY"):
+        assert repl_settings_commands.cmd_set(key, state, cfg) is None
+        shown[key] = capsys.readouterr().out
+    assert "login" not in shown["MODEL"]
+    assert all("login testes" in shown[key] for key in ("PROVIDER", "BASE_URL", "API_KEY"))
+    assert "http://localhost:8050/v1" in shown["BASE_URL"]
     # secret is never printed in the clear
-    assert overlay["API_KEY"].display
-    assert "sk-login" not in overlay["API_KEY"].display
-    assert overlay["API_KEY"].source == "login testes"
+    assert "sk-login" not in shown["API_KEY"]
 
 
 # ---------------------------------------------------------------------------

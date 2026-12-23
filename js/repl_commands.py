@@ -381,7 +381,7 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                 changed.append(spec.key)
         # The model, provider and the rest of the state follow only what the
         # run changed: the flags and the resumed session stay over the jsrc.
-        repl_settings_commands.apply_settings_result(setcmd.CommandResult(handled=True, changed=bool(changed),
-                                                                          changed_keys=changed), state, cfg)
+        repl_settings_commands.apply_reloaded(
+            setcmd.CommandResult(handled=True, changed=bool(changed), changed_keys=changed), state, cfg)
         msgs.set_banner(str(settings.knob(live, "BANNER")))
     return errors

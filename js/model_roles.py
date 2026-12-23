@@ -173,22 +173,15 @@ def set_role(settings_path, role: str, model: str | None, effort: str | None = N
 
 def route(role: str, cfg: Any):
     """``role``'s model as a `routing.ModelRoute` with its effort, or None
-    when the role is unset. Raises what `routing.resolve_model_route` raises
+    when the role is unset. Raises `routing.ProviderNotLoggedInError`
     when the model cannot route."""
     from . import routing
 
     found = resolve(role, getattr(cfg, "settings", None))
     if found is None:
         return None
-    route = routing.resolve_model_route(
-        found.model,
-        configured_provider_id=getattr(cfg, "provider_id", None),
-        configured_base_url=getattr(cfg, "provider_base_url", None),
-        configured_api_key=getattr(cfg, "provider_api_key", None),
-        configured_headers=getattr(cfg, "provider_headers", None),
-        explicit_model=True,
-        prefix_overrides_provider=True,
-    )
+    asks = (*routing.asks_of(cfg), routing.Ask(role, model=found.model, strict=True, beside=True))
+    route = routing.require(routing.resolve(asks))
     return route, found
 
 

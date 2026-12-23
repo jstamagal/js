@@ -542,13 +542,11 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
         except (run_assembly.RunNotSettled, routing.ProviderNotLoggedInError) as exc:
             return msgs.COMMAND_REFUSED.said(error=str(exc))
         if changing:
-            route = ReplState(model=active.model, provider_id=active.provider_id,
-                              provider_base_url=active.provider_base_url, provider_api_key=active.provider_api_key,
-                              provider_headers=active.provider_headers, settings=dict(active.settings or {}),
-                              has_unscoped_api_key=active.has_unscoped_api_key)
-            if not repl_model_commands.select_model(arg, route):
+            asks = routing.asks_of(active)
+            if (ask := repl_model_commands.asked_model(arg, routing.resolve(asks))) is None:
                 return None
-            active = login_defaults.for_turn(route.config_for_route(active))
+            asks = (*asks, ask)
+            active = login_defaults.for_turn(config_mod.apply_route(active, routing.resolve(asks), asks=asks))
             _on_loop(lambda: owner.set_model_config(active))
         repl_model_commands.say_window_model(view.number, providers.qualified_model_id(active.provider_id, active.model))
     return None

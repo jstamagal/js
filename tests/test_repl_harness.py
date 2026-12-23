@@ -28,6 +28,7 @@ from js import (
 from js.config import Config
 from js.memory import append_message, load_messages
 from js.repl_state import ReplState
+from js.routing import Ask
 from js.toolkit import ToolContext
 
 
@@ -847,31 +848,32 @@ def test_set_provider_uses_the_saved_login(tmp_path, monkeypatch):
     assert _route(turn) == ("my-proxy", "http://proxy.test/v1", "sk-proxy")
 
 
-def test_picker_opens_on_the_cleared_provider_not_the_configs(monkeypatch, tmp_path):
+def test_picker_opens_on_the_route_in_use(monkeypatch, tmp_path):
     cfg = repl_cfg(tmp_path, monkeypatch, provider_id="openai", provider_base_url="http://cfg.test/v1",
                    provider_api_key="cfg-key")
-    captured = {}
+    opened = []
 
     def fake_pick_model(**kwargs):
-        captured.update(kwargs)
-        return None
+        opened.append((kwargs["provider_id"], kwargs["provider_base_url"], kwargs["provider_api_key"]))
 
     monkeypatch.setattr(picker, "pick_model", fake_pick_model)
 
-    run_async(monkeypatch, cfg, ["/set PROVIDER openai", "/set -PROVIDER", "/model"])
+    run_async(monkeypatch, cfg, ["/set PROVIDER deepseek", "/model", "/set -PROVIDER", "/model"])
 
-    assert captured["provider_id"] is None
-    assert captured["provider_base_url"] is None
-    assert captured["provider_api_key"] is None
+    assert opened[0][0] == "deepseek"
+    assert "cfg-key" not in opened[0] and "http://cfg.test/v1" not in opened[0]
+    assert opened[1] == ("openai", "http://cfg.test/v1", "cfg-key")
+
 
 def test_config_for_turn_carries_provider_overrides(tmp_path):
     cfg = make_cfg(tmp_path)
-    state = ReplState(
+    state = ReplState(asked=(Ask(
+        "config",
         model="other-model",
         provider_id=None,
-        provider_base_url="http://proxy.test/v1",
-        provider_api_key="sk-proxy",
-    )
+        base_url="http://proxy.test/v1",
+        api_key="sk-proxy",
+    ),))
 
     active = state.config_for_turn(cfg)
     assert active.model == "other-model"
@@ -885,13 +887,14 @@ def test_config_for_turn_keeps_pinned_provider_for_prefixed_model(tmp_path):
     # explicitly pinned provider must NOT let the prefix hijack the provider or
     # inherit the gateway's base/api/headers onto a native provider transport.
     cfg = make_cfg(tmp_path)
-    state = ReplState(
+    state = ReplState(asked=(Ask(
+        "config",
         model="anthropic/claude-sonnet-4",
         provider_id="omp",
-        provider_base_url="https://gateway.test/v1",
-        provider_api_key="sk-omp",
-        provider_headers={"x-omp": "1"},
-    )
+        base_url="https://gateway.test/v1",
+        api_key="sk-omp",
+        headers={"x-omp": "1"},
+    ),))
 
     active = state.config_for_turn(cfg)
     assert active.provider_id == "omp"
@@ -905,12 +908,13 @@ def test_config_for_turn_strips_same_provider_prefix(tmp_path):
     # When the prefix names the pinned provider, the prefix is stripped without
     # disturbing the pinned credentials.
     cfg = make_cfg(tmp_path)
-    state = ReplState(
+    state = ReplState(asked=(Ask(
+        "config",
         model="deepseek/deepseek-v4-flash",
         provider_id="deepseek",
-        provider_base_url="https://api.deepseek.com",
-        provider_api_key="sk-deepseek",
-    )
+        base_url="https://api.deepseek.com",
+        api_key="sk-deepseek",
+    ),))
 
     active = state.config_for_turn(cfg)
     assert active.provider_id == "deepseek"
@@ -927,12 +931,13 @@ def test_config_for_turn_routes_prefix_when_provider_unset(monkeypatch, tmp_path
     monkeypatch.setattr(logins, "_CONFIG_DIR_OVERRIDE", tmp_path / "logins")
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="x"))
     cfg = make_cfg(tmp_path)
-    state = ReplState(
+    state = ReplState(asked=(Ask(
+        "config",
         model="deepseek/deepseek-v4-flash",
         provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-    )
+        base_url=None,
+        api_key=None,
+    ),))
 
     active = state.config_for_turn(cfg)
     assert active.provider_id == "deepseek"

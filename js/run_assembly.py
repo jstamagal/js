@@ -61,7 +61,7 @@ class Resume:
     stamp: dict | None = None        # the newest stamp, read before this run records its own
     model: str | None = None         # the model the run names, else the stamp's
     from_stamp: bool = False         # ``model`` is the stamp's
-    literal_model: bool = False      # a reachable stamp's model is a downstream id
+    ask: routing.Ask | None = None   # a reachable stamp's model, the endpoint's own id
     unreachable: str | None = None   # provider/model of a stamp whose provider cannot route
     layer: dict = field(default_factory=dict)  # the resume layer: the stamp's effort
 
@@ -155,39 +155,38 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
         return Resume(model=model)
     unreachable = None
     from_stamp = False
-    literal_model = False
+    ask = None
     if model is None and not explicit_endpoint:
         unreachable = unreachable_stamp(stamp, cfg)
         model = stamp_model(stamp, cfg)
         from_stamp = model is not None
-        literal_model = unreachable is None and isinstance(stamp.get("model"), str) and bool(stamp["model"])
+        stamped, provider = stamp.get("model"), stamp.get("provider")
+        if unreachable is None and isinstance(stamped, str) and stamped:
+            ask = routing.Ask(routing.RESUME, model=stamped, whole=True, pins=False,
+                              provider_id=provider if isinstance(provider, str) else None)
     effort = stamped_effort(stamp) if reasoning is None else None
-    return Resume(stamp=stamp, model=model, from_stamp=from_stamp, literal_model=literal_model, unreachable=unreachable,
+    return Resume(stamp=stamp, model=model, from_stamp=from_stamp, ask=ask, unreachable=unreachable,
                   layer={"EFFORT": effort} if effort else {})
 
 
-def route(cfg: Any, model: str | None, *, from_stamp: bool = False,
-          stamped_provider: str | None = None, literal_model: bool = False) -> Any:
-    """Route to a model named by this run or its session stamp."""
+def route(cfg: Any, model: str | None) -> Any:
+    """``cfg`` on the model this run names (-m, a task's or an agent's model).
+    The id ``cfg`` was given as its endpoint's own is not read as
+    `provider/model` when it is named again."""
     if model is None:
         return cfg
-    use_stamped_provider = bool(stamped_provider) and model.startswith(f"{stamped_provider}/")
-    return config.apply_route(cfg, routing.resolve_model_route(
-        model,
-        configured_provider_id=cfg.provider_id,
-        configured_base_url=cfg.provider_base_url,
-        configured_api_key=cfg.provider_api_key,
-        unscoped_api_key=None if from_stamp else getattr(cfg, "unscoped_api_key", None),
-        configured_headers=getattr(cfg, "provider_headers", {}),
-        env=os.environ,
-        explicit_model=True,
-        prefix_overrides_provider=use_stamped_provider or not getattr(cfg, "explicit_provider", False),
-        # `cfg.literal_model` says cfg.model is already the downstream id. It
-        # covers that one model only: another model named on the same config
-        # (a subagent's agent.yaml `model:`, on a resumed session) is parsed.
-        parse_prefix=(not literal_model or use_stamped_provider)
-        and not (getattr(cfg, "literal_model", False) and model == cfg.model),
-    ))
+    return config.asked(cfg, routing.Ask("--model flag", model=model,
+                                         whole=model == cfg.model and routing.whole_model(cfg)))
+
+
+def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool) -> Any:
+    """``cfg`` on the model a session starts with: the one the run names, else
+    the session's stamp, else agent.yaml's `model:` for a fresh session."""
+    if resumed.ask is not None:
+        return config.asked(cfg, resumed.ask)
+    if resumed.stamp is None:
+        cfg = P.apply_agent_model(cfg, prompt_spec, resumed.model, config_pins=config_pins)
+    return route(cfg, resumed.model)
 
 
 def endpoint_resume_url(cfg: Any) -> str:
@@ -268,13 +267,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
         resumed = Resume(model=model)
     prompt_spec = load_spec(cfg)
     try:
-        if resumed.stamp is None:
-            cfg = P.apply_agent_model(cfg, prompt_spec, model, config_pins=config_pins)
-        stamped_provider = (resumed.stamp or {}).get("provider") if resumed.from_stamp else None
-        cfg = route(cfg, model, from_stamp=resumed.from_stamp, stamped_provider=stamped_provider,
-                    literal_model=resumed.literal_model)
-        if resumed.literal_model:
-            cfg = replace(cfg, literal_model=True)
+        cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins)
     except ValueError as exc:
         raise RunNotSettled(exc, loading=False) from exc
     prompt_spec = for_model(prompt_spec, cfg)

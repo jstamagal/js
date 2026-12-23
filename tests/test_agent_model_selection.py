@@ -10,6 +10,7 @@ from turn_driver import js, reply
 
 from js import cli, conversation, logins, model_metadata, persona, prompt_run, run_assembly, runtime
 from js.config import Config
+from js.routing import Ask, ProviderNotLoggedInError, require, resolve
 from js.toolkit import ToolContext
 from js.toolkit.subagents import task
 
@@ -86,7 +87,8 @@ def _make_cfg(
         sessions_dir=agent_dir,
         session_file=agent_dir / "parent.jsonl",
         prompts_dir=prompts_dir,
-        explicit_model=explicit_model,
+        asks=(Ask("env", model=model, provider_id=provider_id, base_url=provider_base_url, api_key=provider_api_key,
+                  headers=provider_headers, whole=True, pins=False),) if explicit_model else (),
         prompt_roots=(prompts_dir.parent.parent if prompts_dir.parent.name == "subagents" else prompts_dir.parent,),
         agents_files=agents_files,
         project_dir=tmp_path,
@@ -315,20 +317,10 @@ def test_subagent_frontmatter_model_survives_agents_file_prepend(monkeypatch, tm
     assert "WORKER BODY" in system
 
 def test_prefixed_model_overrides_pinned_parent_provider():
-    from js.routing import ProviderNotLoggedInError, resolve_model_route
-
     # An explicit agent/subagent prefixed model the operator LOGGED INTO overrides a
     # differently-pinned parent provider, and does NOT inherit the parent's base/key.
     _save_login("deepseek")
-    route = resolve_model_route(
-        "deepseek/deepseek-v4-flash",
-        configured_provider_id="ollama",
-        configured_base_url=OLLAMA_BASE_URL,
-        configured_api_key="ollama-parent-key",
-        explicit_model=True,
-        use_saved_login=False,
-        prefix_overrides_provider=True,
-    )
+    route = require(resolve([Ask("flag", model='deepseek/deepseek-v4-flash', provider_id='ollama', base_url=OLLAMA_BASE_URL, api_key='ollama-parent-key')]))
     assert route.provider_id == "deepseek"
     assert route.model == "deepseek-v4-flash"
     assert route.base_url != OLLAMA_BASE_URL
@@ -338,20 +330,12 @@ def test_prefixed_model_overrides_pinned_parent_provider():
     # different known provider without a login, fail instead of riding the stale
     # pinned provider.
     with pytest.raises(ProviderNotLoggedInError):
-        resolve_model_route(
-            "anthropic/claude-sonnet-4",
-            configured_provider_id="ollama",
-            configured_base_url=OLLAMA_BASE_URL,
-            configured_api_key="ollama-parent-key",
-            explicit_model=True,
-            use_saved_login=False,
-            prefix_overrides_provider=True,
-        )
+        require(resolve([
+            Ask("config", provider_id="ollama", base_url=OLLAMA_BASE_URL, api_key="ollama-parent-key", pins=False),
+            Ask("agent worker", model="anthropic/claude-sonnet-4")]))
 
 
 def test_saved_login_prefix_overrides_pinned_provider_without_flag():
-    from js.routing import resolve_model_route
-
     # The operator logged into opencode-go and asks for opencode-go/glm-5.1 while
     # a stale `PROVIDER=deepseek` sits pinned in jsrc. The saved login makes
     # the prefix authoritative even without prefix_overrides_provider and even
@@ -362,14 +346,7 @@ def test_saved_login_prefix_overrides_pinned_provider_without_flag():
         provider_api_key="sk-oc",
         provider_base_url="https://opencode.ai/zen/go/v1",
     ))
-    route = resolve_model_route(
-        "opencode-go/glm-5.1",
-        configured_provider_id="deepseek",
-        configured_base_url=DEEPSEEK_BASE_URL,
-        configured_api_key="sk-deepseek",
-        explicit_model=True,
-        use_saved_login=False,
-    )
+    route = require(resolve([Ask("flag", model='opencode-go/glm-5.1', provider_id='deepseek', base_url=DEEPSEEK_BASE_URL, api_key='sk-deepseek')]))
     assert route.provider_id == "opencode-go"
     assert route.model == "glm-5.1"
     assert route.base_url == "https://opencode.ai/zen/go/v1"
@@ -377,65 +354,37 @@ def test_saved_login_prefix_overrides_pinned_provider_without_flag():
 
 
 def test_unlogged_vendor_prefix_does_not_hijack_pinned_gateway():
-    from js.routing import resolve_model_route
-
     # Gateway protection: a vendor prefix the operator never logged into yields
     # to the pinned gateway (no saved `anthropic` login -> no override).
-    route = resolve_model_route(
-        "anthropic/claude-sonnet-4",
-        configured_provider_id="omp",
-        configured_base_url="https://gateway.test/v1",
-        configured_api_key="sk-omp",
-        explicit_model=True,
-        use_saved_login=False,
-    )
+    route = require(resolve([Ask("flag", model='anthropic/claude-sonnet-4', provider_id='omp', base_url='https://gateway.test/v1', api_key='sk-omp')]))
     assert route.provider_id == "omp"
     assert route.model == "anthropic/claude-sonnet-4"
     assert route.base_url == "https://gateway.test/v1"
 
 
 def test_env_key_alone_creates_no_route_and_errors():
-    from js.routing import ProviderNotLoggedInError, resolve_model_route
-
     # A provider-native env key never creates a route. The default
     # model prefixes deepseek; with DEEPSEEK_API_KEY set but no login and nothing
     # pinned, routing must fail loud rather than farm the key.
     with pytest.raises(ProviderNotLoggedInError) as excinfo:
-        resolve_model_route(
-            "deepseek/deepseek-v4-flash",
-            env={"DEEPSEEK_API_KEY": "sk-decoy"},
-        )
+        require(resolve([Ask("stock", model='deepseek/deepseek-v4-flash')], env={'DEEPSEEK_API_KEY': 'sk-decoy'}))
     assert "deepseek" in str(excinfo.value)
 
 
 def test_catalog_prefix_with_env_token_but_no_login_errors():
-    from js.routing import ProviderNotLoggedInError, resolve_model_route
-
     # A catalog provider (models.dev) is KNOWN, so its prefix splits — but an env
     # token (HF_TOKEN) does not authorize it. No login, nothing pinned -> error.
     with pytest.raises(ProviderNotLoggedInError) as excinfo:
-        resolve_model_route(
-            "huggingface/some-org/some-model",
-            env={"HF_TOKEN": "hf-decoy"},
-        )
+        require(resolve([Ask("stock", model='huggingface/some-org/some-model')], env={'HF_TOKEN': 'hf-decoy'}))
     assert "huggingface" in str(excinfo.value)
     assert "js --login huggingface" in str(excinfo.value)
 
 
 def test_js_namespace_env_routes_without_any_login():
-    from js.routing import resolve_model_route
-
     # JS_* vars are explicit js-directed instructions, not
     # provider-native env farming. They arrive as configured PROVIDER/base/key
     # and must route with no login at all.
-    route = resolve_model_route(
-        "custom-model",
-        configured_provider_id="openai",
-        configured_base_url="http://js-directed.test/v1",
-        configured_api_key="sk-js",
-        env={},
-        explicit_model=True,
-    )
+    route = require(resolve([Ask("flag", model='custom-model', provider_id='openai', base_url='http://js-directed.test/v1', api_key='sk-js')], env={}))
     assert route.provider_id == "openai"
     assert route.model == "custom-model"
     assert route.base_url == "http://js-directed.test/v1"
@@ -528,8 +477,6 @@ def test_env_model_prefix_without_login_errors(monkeypatch, tmp_path):
     prefix fails loud instead of running with provider_id=None and the raw
     slashy id."""
     from js.config import from_env
-    from js.routing import ProviderNotLoggedInError
-
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     for name in ("JS_MODEL", "JS_PROVIDER"):

@@ -2,29 +2,42 @@
 
 ## 1. How a route is resolved
 
-`routing.resolve_model_route(requested_model, configured_provider_id=..., configured_base_url=..., configured_api_key=..., configured_headers=..., explicit_model=..., prefix_overrides_provider=...)`
-is the one function that turns a model string and the configured `PROVIDER` /
-`BASE_URL` / `API_KEY` / headers into a `ModelRoute(model, provider_id, base_url, api_key, headers, transport)`.
-Config assembly, the REPL's per-turn route, agent.yaml `model:`, subagents,
-compaction and `js generate -m` all go through it.
+`routing.resolve(asks, env)` is the one function that decides where requests
+go. An `Ask` is one thing asked of the route: `source` (who asked), and any of
+`model`, `provider_id`, `base_url`, `api_key`, `headers`. `resolve` reads the
+asks in order and returns `ModelRoute(model, provider_id, base_url, api_key,
+headers, unlogged, sources)`. It keeps nothing: a Config holds the asks its
+route came from (`cfg.asks`), the REPL holds those plus the `/set` and `/model`
+lines typed since (`ReplState.asked`, `ReplState.typed`), and each turn resolves
+them again. So undoing a `/set` is dropping its ask.
 
-Steps:
+A run's asks, in order: what its settings ask (`config.configured_ask`: MODEL,
+PROVIDER, BASE_URL and API_KEY after the files, env and `--extra` are layered),
+agent.yaml's `model:`, the resumed chat's stamp, `-m`, then `/set` and `/model`.
+Subagents, model roles, compaction and `js generate -m` add their own ask.
 
-1. **Split the prefix.** `providers.parse_model_prefix(model)` splits on the first `/`.
+How one ask moves the route:
+
+1. **A provider** (`PROVIDER`): another provider than the current one leaves the URL, key and headers behind.
+2. **A URL** (`BASE_URL`): another URL than the current one leaves the key behind.
+3. **A key** (`API_KEY`): belongs to the provider and URL in use. Asked for with neither, it is the general key, and goes to whichever provider a model id names.
+4. **A model id.** `providers.parse_model_prefix` splits on the first `/`.
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
-   - It splits only if the segment normalizes to a provider `get_provider` knows, and the rest is non-empty.
-   - `get_provider` looks in this order: builtins (`_BUILTINS` in `providers.py`, aliases folded case-insensitively), then models.dev providers the `ai` SDK supports (`_dynamic_login_providers`), then a saved login (`_saved_login_provider_def`).
-2. **Decide whether the prefix routes.** It routes when any of these holds:
-   - `prefix_login`: a saved login exists for it;
-   - it equals the configured (pinned) provider;
-   - the provider has `env_key_routes_prefix=True` (only `openrouter`), its key env var is set, and no pin outranks it (no pin, or `prefix_overrides_provider`).
-3. **When it does not route:**
-   - `prefix_overrides_provider` (set for `-m`, `JS_MODEL`, agent.yaml `model:` when no provider was pinned explicitly) and the prefix differs from the pin → `ProviderNotLoggedInError`.
-   - A prefix with nothing pinned → `ProviderNotLoggedInError`.
-   - Under a pin, the **whole** slashy string goes to the pinned provider as the model id (`anthropic/claude-x` on a pinned gateway like `omp`).
-4. **Switching providers drops configured credentials.** When the prefix routed to a different provider than the configured one, configured base/key/headers are discarded (`switched`), so the new provider's login, env or defaults fill them in.
-5. **Fill from the saved login** (when the caller supplied none): `base_url or login.provider_base_url`, `api_key or login.provider_api_key`, headers when empty.
-6. **Fill from the provider definition**: `provider_base_url` (explicit, else first set `base_url_env`, else `default_base_url`) and `provider_api_key` (explicit, else first set `api_key_env`, else `default_api_key`). When the model was not explicit and had no prefix, `provider_model` may substitute the provider's `*_MODEL` env var or `default_model`.
+   - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
+   - The prefix of the provider in use is dropped.
+   - Another prefix moves the route there when it has a saved login, when there is a general key (js's stock MODEL does not claim it), or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
+   - Otherwise, under a PROVIDER, the **whole** string goes there as the model id (`anthropic/claude-x` on a gateway like `omp`). `/model` and `/set MODEL` also send it whole to a bare BASE_URL (`Ask.here`). A model role, agent.yaml in the catalog check and `js generate` never do (`Ask.strict`).
+   - Otherwise the route is `unlogged`, and `routing.require` raises `ProviderNotLoggedInError`.
+   - A model from a `-u` URL or a chat's stamp is the endpoint's own id and is never split (`Ask.whole`).
+
+The same rule holds between settings layers (`setting_layers._one_layer`): a
+file, the environment or `--extra` that names another PROVIDER does not take the
+URL and key of the layers below, nor one that names another BASE_URL their key.
+
+Last, what nobody asked for is filled in:
+
+- from the saved login: base URL, key, headers;
+- from the provider definition: `provider_base_url` (first set `base_url_env`, else `default_base_url`) and `provider_api_key` (first set `api_key_env`, else `default_api_key`). When MODEL is js's stock one, `provider_model` may substitute the provider's `*_MODEL` env var or `default_model`.
 
 Then `model_client.resolve_model` builds the SDK model:
 
@@ -75,7 +88,7 @@ Verified with `endpoint_uri.parse`:
 Rules:
 
 - **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy.
-- **Defaults.** No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
+- **Defaults.** No key: `JS_API_KEY`, else an `API_KEY` set with no PROVIDER or BASE_URL, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
 - **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=… API_KEY=…` (`EndpointSpec.as_settings`), so it beats jsrc and env.
 - **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same four. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.

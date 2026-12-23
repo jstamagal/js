@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from repl_driver import record_turns, run_async, stub_screen, turn_stub
+from repl_driver import record_turns, run_async, stub_screen, switched, turn_stub
 from task_results import without_digest
 from turn_driver import js, one_turn
 
@@ -35,7 +35,7 @@ from js import (
 from js.config import from_env
 from js.logins import Login
 from js.repl_state import ReplState
-from js.routing import ProviderNotLoggedInError, resolve_model_route
+from js.routing import Ask, ProviderNotLoggedInError, require, resolve
 
 BASE_URL = "http://localhost:8050/v1"
 GGUF = str(Path.home() / ".cache/huggingface/models/ornith-1.0-35b-Q5_K_M.gguf")
@@ -106,21 +106,11 @@ def test_prefix_splits_on_saved_login_with_path_model():
 
 def test_malformed_provider_prefix_does_not_fall_back_to_default():
     _save_custom_login("cpa")
-    route = resolve_model_route(
-        "cpa/hyper/Qwen3.8-2.4T-A95B",
-        configured_provider_id="deepseek",
-        env={},
-        explicit_model=True,
-    )
+    route = require(resolve([Ask("flag", model='cpa/hyper/Qwen3.8-2.4T-A95B', provider_id='deepseek')], env={}))
     assert route.provider_id == "cpa"
     assert route.model == "hyper/Qwen3.8-2.4T-A95B"
     with pytest.raises(ValueError):
-        resolve_model_route(
-            "'cpa/gpt-6.1-sol",
-            configured_provider_id="deepseek",
-            env={},
-            explicit_model=True,
-        )
+        require(resolve([Ask("flag", model="'cpa/gpt-6.1-sol", provider_id='deepseek')], env={}))
 
 
 def test_unknown_prefix_still_passes_through_whole():
@@ -129,12 +119,12 @@ def test_unknown_prefix_still_passes_through_whole():
 
 def test_route_by_prefix_carries_login_endpoint():
     _save_custom_login("testes")
-    route = resolve_model_route("testes/test", env={}, explicit_model=True)
+    route = require(resolve([Ask("flag", model='testes/test')], env={}))
     assert route.provider_id == "testes"
     assert route.model == "test"
     assert route.base_url == BASE_URL
     assert route.api_key == "x"
-    assert route.transport == "custom_openai"
+    assert providers.get_provider(route.provider_id).transport == "custom_openai"
 
 
 @pytest.mark.parametrize("model", [
@@ -307,14 +297,11 @@ def test_continue_names_the_model_asked_for_when_its_login_is_missing(monkeypatc
 
 def test_openrouter_without_credentials_requires_login():
     with pytest.raises(ProviderNotLoggedInError):
-        resolve_model_route("openrouter/google/gemini-4-neon", env={})
+        require(resolve([Ask("stock", model='openrouter/google/gemini-4-neon')], env={}))
 
 
 def test_pinned_openrouter_uses_its_endpoint_and_model_env():
-    route = resolve_model_route("default", configured_provider_id="openrouter", env={
-        "OPENROUTER_BASE_URL": BASE_URL,
-        "OPENROUTER_MODEL": "google/gemini-4-neon:batch",
-    })
+    route = require(resolve([Ask("stock", model='default', provider_id='openrouter')], env={'OPENROUTER_BASE_URL': BASE_URL, 'OPENROUTER_MODEL': 'google/gemini-4-neon:batch'}))
     assert route.base_url == BASE_URL
     assert route.model == "google/gemini-4-neon:batch"
 
@@ -361,10 +348,10 @@ def test_openrouter_saved_login_uses_builtin_and_appears_once(monkeypatch, tmp_p
     ))
     logins.cache_models("openrouter", [model])
 
-    route = resolve_model_route(f"openrouter/{model}", explicit_model=True)
+    route = require(resolve([Ask("flag", model=f'openrouter/{model}')]))
     assert (route.provider_id, route.model) == ("openrouter", model)
     assert (route.base_url, route.api_key) == (base_url, "openrouter-saved-key")
-    assert route.transport == "openai_compatible"
+    assert providers.get_provider(route.provider_id).transport == "openai_compatible"
 
     assert js(monkeypatch, "--list-providers", "--json") == 0
     rows = json.loads(capsys.readouterr().out)
@@ -378,12 +365,7 @@ def test_openrouter_saved_login_uses_builtin_and_appears_once(monkeypatch, tmp_p
 
 def test_login_prefix_overrides_pinned_provider():
     _save_custom_login("testes")
-    route = resolve_model_route(
-        "testes/test",
-        configured_provider_id="deepseek",
-        env={},
-        explicit_model=True,
-    )
+    route = require(resolve([Ask("flag", model='testes/test', provider_id='deepseek')], env={}))
     assert route.provider_id == "testes"
     assert route.model == "test"
     assert route.base_url == BASE_URL
@@ -391,16 +373,11 @@ def test_login_prefix_overrides_pinned_provider():
 
 def test_pinned_custom_provider_resolves_transport_and_endpoint():
     _save_custom_login("testes")
-    route = resolve_model_route(
-        "test",
-        configured_provider_id="testes",
-        env={},
-        explicit_model=True,
-    )
+    route = require(resolve([Ask("flag", model='test', provider_id='testes')], env={}))
     assert route.provider_id == "testes"
     assert route.model == "test"
     assert route.base_url == BASE_URL
-    assert route.transport == "custom_openai"
+    assert providers.get_provider(route.provider_id).transport == "custom_openai"
 
 
 def test_known_provider_ids_includes_saved_logins():
@@ -454,7 +431,6 @@ def test_explicit_gateway_provider_keeps_known_provider_model_id(monkeypatch, tm
     assert cfg.provider_id == "omp"
     assert cfg.model == "anthropic/claude-x"
     assert cfg.provider_base_url == "https://omp.test/v1"
-    assert cfg.explicit_provider is True
 
 
 def test_cli_model_override_keeps_known_provider_id_under_explicit_gateway(monkeypatch, tmp_path):
@@ -519,15 +495,7 @@ def test_model_flag_to_another_provider_does_not_ride_a_stray_base_url(monkeypat
 
 
 def test_pinned_gateway_unknown_prefix_passes_through_whole_model_id():
-    route = resolve_model_route(
-        "unknown-vendor/model-name",
-        configured_provider_id="omp",
-        configured_base_url="https://gateway.test/v1",
-        configured_api_key="sk-omp",
-        env={},
-        explicit_model=True,
-        prefix_overrides_provider=True,
-    )
+    route = require(resolve([Ask("flag", model='unknown-vendor/model-name', provider_id='omp', base_url='https://gateway.test/v1', api_key='sk-omp')], env={}))
 
     assert route.provider_id == "omp"
     assert route.model == "unknown-vendor/model-name"
@@ -542,13 +510,7 @@ def test_login_routed_prefix_carries_login_even_when_caller_opts_out(pin):
     # endpoint, not the provider default with an env key.
     logins.save_login(Login(provider_id="deepseek", provider_base_url="https://private.test/v1",
                             provider_api_key="LOGIN-KEY"))
-    route = resolve_model_route(
-        "deepseek/model-x",
-        configured_provider_id=pin,
-        env={"DEEPSEEK_API_KEY": "ENV-KEY"},
-        explicit_model=True,
-        use_saved_login=False,
-    )
+    route = require(resolve([Ask("flag", model='deepseek/model-x', provider_id=pin)], env={'DEEPSEEK_API_KEY': 'ENV-KEY'}))
     assert route.provider_id == "deepseek"
     assert route.base_url == "https://private.test/v1"
     assert route.api_key == "LOGIN-KEY"
@@ -557,15 +519,7 @@ def test_login_routed_prefix_carries_login_even_when_caller_opts_out(pin):
 def test_same_pin_opt_out_keeps_explicit_base_and_key():
     logins.save_login(Login(provider_id="deepseek", provider_base_url="https://private.test/v1",
                             provider_api_key="LOGIN-KEY"))
-    route = resolve_model_route(
-        "deepseek/model-x",
-        configured_provider_id="deepseek",
-        configured_base_url="https://override.test/v1",
-        configured_api_key="OVERRIDE",
-        env={},
-        explicit_model=True,
-        use_saved_login=False,
-    )
+    route = require(resolve([Ask("flag", model='deepseek/model-x', provider_id='deepseek', base_url='https://override.test/v1', api_key='OVERRIDE')], env={}))
     assert route.base_url == "https://override.test/v1"
     assert route.api_key == "OVERRIDE"
 
@@ -749,7 +703,7 @@ def test_save_leaves_a_models_login_defaults_out_of_the_settings_file(monkeypatc
     cfg = from_env(cwd=tmp_path, save_session=False)
     turns = record_turns(monkeypatch)
 
-    run_async(monkeypatch, cfg, ["go", "/save"], wait=True, model="testes/b")
+    run_async(monkeypatch, cfg, ["/model testes/b", "go", "/save"], wait=True)
     assert turns[0].cfg.model_context_window == 32768
     assert "32768" not in paths.global_settings_file().read_text()
 
@@ -764,7 +718,7 @@ def test_resolving_twice_after_a_switch_gives_the_same_sampling(monkeypatch, tmp
     _two_model_login(a={"TEMPERATURE": 0.2}, b={"TEMPERATURE": 0.9})
     monkeypatch.setenv("JS_MODEL", "testes/a")
     cfg = from_env(cwd=tmp_path, save_session=False)
-    state = ReplState(settings=dict(cfg.settings), model="testes/b")
+    state = switched(cfg, "testes/b")
 
     first = state.config_for_turn(cfg)
     second = state.config_for_turn(cfg)
@@ -866,7 +820,7 @@ def test_a_model_switch_stamps_the_effort_the_new_model_resolves_to(monkeypatch,
     _two_model_login(a={"EFFORT": "low"}, b={"EFFORT": "xhigh"})
     monkeypatch.setenv("JS_MODEL", "testes/a")
     cfg = from_env(cwd=tmp_path, save_session=False)
-    state = ReplState(settings=dict(cfg.settings), model="testes/b")
+    state = switched(cfg, "testes/b")
 
     assert repl_model_commands.live_stamp(cfg, state)["reasoning"] == "xhigh"
 
@@ -940,7 +894,7 @@ def test_an_explicit_set_equal_to_the_current_value_still_pins_it(monkeypatch, t
     state = ReplState(settings=dict(cfg.settings), messages=[], system="s")
 
     assert repl_settings_commands.cmd_set("TEMPERATURE 0.2", state, cfg) is None
-    state.model = "testes/b"
+    state.typed += (Ask("/model command", model="testes/b"),)
 
     assert login_defaults.sampling(state.config_for_turn(cfg)).temperature == 0.2
 

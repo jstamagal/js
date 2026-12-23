@@ -18,11 +18,11 @@ from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any
 
-from . import config, mcp_config
+from . import config, mcp_config, routing
 
 _PATH, _TUPLE, _DICT, _MAPPING = "$path", "$tuple", "$dict", "$mapping"
-_MCP, _MCP_SERVER = "$mcp", "$mcp_server"
-_DATACLASSES = {_MCP: mcp_config.MCPConfiguration, _MCP_SERVER: mcp_config.MCPServer}
+_MCP, _MCP_SERVER, _ASK = "$mcp", "$mcp_server", "$ask"
+_DATACLASSES = {_MCP: mcp_config.MCPConfiguration, _MCP_SERVER: mcp_config.MCPServer, _ASK: routing.Ask}
 _TAG_OF = {kind: tag for tag, kind in _DATACLASSES.items()}
 _TAGS = frozenset({_PATH, _TUPLE, _DICT, _MAPPING, *_DATACLASSES})
 

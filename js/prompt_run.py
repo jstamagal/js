@@ -73,11 +73,6 @@ def _run_state(cfg: Config, system: str, messages: list[dict],
     return ReplState(
         system=system,
         messages=messages,
-        model=cfg.model,
-        provider_id=cfg.provider_id,
-        provider_base_url=cfg.provider_base_url,
-        provider_api_key=cfg.provider_api_key,
-        provider_headers=dict(getattr(cfg, "provider_headers", {}) or {}),
         settings=cfg.settings,
         events=hooks,
     )
@@ -720,7 +715,7 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
             pass
         elif cfg.provider_base_url and (saved_login is None or saved_login.provider_id != cfg.provider_id):
             words += ["-u", run_assembly.endpoint_resume_url(cfg)]
-        elif cfg.provider_id is None and getattr(cfg, "literal_model", False):
+        elif cfg.provider_id is None and routing.whole_model(cfg):
             # The session stamp retains the downstream id for a providerless route.
             pass
         else:

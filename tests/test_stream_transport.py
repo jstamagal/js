@@ -263,10 +263,7 @@ def test_model_http_cookies_stay_on_their_login_route(monkeypatch):
         ))
 
     def model(model_id, provider_id, key):
-        route = routing.resolve_model_route(
-            model_id, configured_provider_id=provider_id,
-            configured_api_key=key, explicit_model=True,
-        )
+        route = routing.require(routing.resolve([routing.Ask("flag", model=model_id, provider_id=provider_id, api_key=key)]))
         return model_client.resolve_model(
             route.model, provider_id=route.provider_id, provider_base_url=route.base_url,
             provider_api_key=route.api_key, provider_headers=route.headers,

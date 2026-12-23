@@ -7,7 +7,16 @@ from __future__ import annotations
 import io
 import sys
 
-from js import fset, messages as msgs, paths, repl_commands, setting_layers, settings, settings_save
+from js import (
+    fset,
+    messages as msgs,
+    paths,
+    repl_commands,
+    run_assembly,
+    setting_layers,
+    settings,
+    settings_save,
+)
 
 
 def test_the_startup_run_of_the_jsrc_leaves_a_model_flag_in_charge(monkeypatch, tmp_path):
@@ -18,10 +27,10 @@ def test_the_startup_run_of_the_jsrc_leaves_a_model_flag_in_charge(monkeypatch, 
     (tmp_path / ".js").mkdir()
     (tmp_path / ".js" / "jsrc").write_text("set MODEL from-jsrc\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    cfg = from_env()
-    state, _spec = repl_state(cfg, model="from-flag")
+    cfg = run_assembly.route(from_env(), "from-flag")
+    state, _spec = repl_state(cfg)
     repl_commands.run_rc_commands(state, cfg, config_files(tmp_path))
-    assert state.model == "from-flag"
+    assert state.route(cfg).model == "from-flag"
 
 
 def test_the_startup_run_of_the_jsrc_leaves_a_resumed_session_s_effort_in_charge(monkeypatch, tmp_path):

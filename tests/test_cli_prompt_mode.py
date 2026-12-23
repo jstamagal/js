@@ -36,6 +36,7 @@ from js import (
 from js.config import Config, InvocationSources
 from js.memory import load_messages
 from js.repl_state import ReplState
+from js.routing import Ask
 
 
 @pytest.fixture(autouse=True)
@@ -1089,7 +1090,7 @@ def test_auto_compact_uses_active_model_for_same(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=compact_stub))
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
-    state.model = "active-model"
+    state.typed = (Ask("/model command", model="active-model"),)
 
     _auto_compact(cfg, state)
 

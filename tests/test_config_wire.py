@@ -11,6 +11,7 @@ import pytest
 
 from js import config, config_wire, repl_settings_commands
 from js.repl_state import ReplState
+from js.routing import Ask
 
 
 def same(left, right, where="cfg"):
@@ -44,8 +45,9 @@ def turn_cfg(monkeypatch, tmp_path):
     monkeypatch.setenv("JS_MODEL", "offline")
     monkeypatch.setenv("JS_MCP_SERVERS", json.dumps(servers))
     cfg = config.from_env(save_session=False, cwd=project)
-    state = ReplState(settings=dict(cfg.settings), model="routed-model", provider_id="llama.cpp",
-                      provider_base_url="http://127.0.0.1:9/v1", provider_headers={"X-Route": "wire"})
+    state = ReplState(settings=dict(cfg.settings), asked=(Ask(
+        "config", model="routed-model", provider_id="llama.cpp", base_url="http://127.0.0.1:9/v1",
+        headers={"X-Route": "wire"}),))
     assert repl_settings_commands.cmd_set("TEMPERATURE 0.25", state, cfg) is None
     return state.config_for_turn(cfg)
 
