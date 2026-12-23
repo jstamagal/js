@@ -295,7 +295,7 @@ def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = Non
                           "call": call.as_dict(), "totals": live.as_dict()}
                 if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0:
                     record["seconds"] = round(seconds, 3)
-                session_store.append(Path(session_file), record)
+                session_store.append(Path(session_file), record, sync=False)
             except OSError:
                 pass  # accounting must never break the turn
     return live

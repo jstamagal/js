@@ -913,7 +913,10 @@ newest title is the session's name in `--list-sessions --json`.
 - unknown kinds
 - messages whose role is not `user`, `assistant`, `tool`, or `system`
 
-The writer uses `fcntl` locks and `fsync` on append.
+The writer uses `fcntl` locks and `fsync`. Bookkeeping records (usage, the
+prompt seen, the turn mode, the tool list) and all but the last message of a
+save are written without an fsync of their own: the next message's covers the
+whole file.
 
 ## Control Marks
 

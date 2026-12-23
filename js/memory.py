@@ -77,25 +77,32 @@ def _check_snapshot(path: Path, messages: list[dict]) -> None:
     if not isinstance(messages, _Snapshot) or messages.path != _file_key(path):
         return
     owned = _owned_records.get((os.getpid(), messages.path), set())
+    changes = _history_changes_since(path, messages.revision)
+    if changes is None or any(not isinstance(record.get("id"), str) or record["id"] not in owned for record in changes):
+        raise OSError(errno.ESTALE, "session changed; reload before saving", str(path))
+
+
+def _history_changes_since(path: Path, previous: tuple[int, int, int] | None) -> list[dict] | None:
+    """The records appended to ``path`` since it was at revision ``previous``
+    (None: all of them) that change the history a replay returns: messages,
+    and the marks that rewrite it. None when the file is another one now, or
+    shorter."""
     with _open_locked(path, "r") as stream:
         current = _revision(stream)
-        previous = messages.revision
         if previous is not None and (current[:2] != previous[:2] or current[2] < previous[2]):
-            raise OSError(errno.ESTALE, "session changed; reload before saving", str(path))
+            return None
         # Text streams seek by byte offsets at record boundaries.
         stream.seek(previous[2] if previous is not None else 0)
+        changes = []
         for line in stream:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if not isinstance(record, dict):
-                continue
-            changes_history = record.get("kind") == "message" or (
-                record.get("kind") == "mark" and _rewrites_history(record.get("marker")))
-            record_id = record.get("id")
-            if changes_history and (not isinstance(record_id, str) or record_id not in owned):
-                raise OSError(errno.ESTALE, "session changed; reload before saving", str(path))
+            if isinstance(record, dict) and (record.get("kind") == "message" or (
+                    record.get("kind") == "mark" and _rewrites_history(record.get("marker")))):
+                changes.append(record)
+        return changes
 
 
 @dataclass
@@ -711,9 +718,9 @@ def load_messages(memory_file: Path, *, preserve_reasoning: bool = False) -> lis
     return messages
 
 
-def _append(memory_file: Path, rec: Record, *, refresh: bool = True) -> None:
+def _append(memory_file: Path, rec: Record, *, refresh: bool = True, sync: bool = True) -> None:
     with _save_lock(memory_file):
-        _append_owned(memory_file, rec)
+        _append_owned(memory_file, rec, sync=sync)
     if refresh:
         session_text.refresh(memory_file)
 
@@ -749,11 +756,11 @@ def _loaded(memory_file: Path, message: dict) -> dict:
     return _swap_paths(message, paths.CHAT_TOKEN + "/", _chat_prefix(memory_file))
 
 
-def _append_owned(memory_file: Path, rec: Record) -> None:
+def _append_owned(memory_file: Path, rec: Record, *, sync: bool = True) -> None:
     record = rec.as_dict()
     if isinstance(record.get("message"), dict) and memory_file != Path(os.devnull):
         record["message"] = _stored(memory_file, record["message"])
-    linked = session_store.append(memory_file, record)
+    linked = session_store.append(memory_file, record, sync=sync)
     if "id" in linked:
         _owned_records.setdefault((os.getpid(), _file_key(memory_file)), set()).add(linked["id"])
 
@@ -813,8 +820,8 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
         try:
             if rollback:
                 _append_owned(memory_file, Record(kind="mark", ts=time.time(), marker=_rollback_marker(common)))
-            for message in messages[common:]:
-                _append_owned(memory_file, _message_record(message, stamp))
+            for index in range(common, len(messages)):
+                _append_owned(memory_file, _message_record(messages[index], stamp), sync=index == len(messages) - 1)
         except OSError:
             # Half a save must not stand: a rollback mark without the messages
             # that follow it would drop them on the next load.
@@ -841,8 +848,9 @@ _text_behind: set[str] = set()
 
 # The history each session file was last saved from in this process: the
 # file's revision right after that save, and the message objects it held.
-# A save to a file still at that revision, of a history that still starts
-# with those same objects, appends the rest without replaying the file. A
+# A save to a file whose history has not changed since that revision (usage
+# records and notes may follow), of a history that still starts with those
+# same objects, appends the rest without replaying the file. A
 # message is never changed in place once it is in the history (a rewrite puts
 # a new dict in its slot), so the same object is the same message.
 _SAVED: OrderedDict[str, tuple[tuple[int, int, int], list[dict]]] = OrderedDict()
@@ -859,13 +867,15 @@ def _stat_revision(path: Path) -> tuple[int, int, int] | None:
 
 
 def _saved_prefix(path: Path, key: str, messages: list[dict]) -> int | None:
-    """How many of ``messages`` the file already holds, known without reading
-    it; None when only a replay can tell."""
+    """How many of ``messages`` the file already holds, known from what was
+    appended since the last save; None when only a replay can tell."""
     with _saved_lock:
         saved = _SAVED.get(key)
-    if saved is None or saved[0] != _stat_revision(path) or len(saved[1]) > len(messages):
+    if saved is None or len(saved[1]) > len(messages):
         return None
     if not all(old is new for old, new in zip(saved[1], messages)):
+        return None
+    if saved[0] != _stat_revision(path) and (not path.is_file() or _history_changes_since(path, saved[0]) != []):
         return None
     return len(saved[1])
 
@@ -887,8 +897,9 @@ def _remember_saved(key: str, revision: tuple[int, int, int], messages: list[dic
             _SAVED.popitem(last=False)
 
 
-def append_mark(memory_file: Path, marker: str) -> None:
-    _append(memory_file, Record(kind="mark", ts=time.time(), marker=marker))
+def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:
+    """Append a mark. ``sync`` as `session_store.append` has it."""
+    _append(memory_file, Record(kind="mark", ts=time.time(), marker=marker), sync=sync)
 
 
 def _rollback_marker(keep: int) -> str:
@@ -909,7 +920,7 @@ _SYSTEM_MARK = "system:"
 
 def append_system_prompt(memory_file: Path, system: str) -> None:
     """Record the system prompt a session was started with."""
-    append_mark(memory_file, _SYSTEM_MARK + json.dumps({"system": system}, separators=(",", ":")))
+    append_mark(memory_file, _SYSTEM_MARK + json.dumps({"system": system}, separators=(",", ":")), sync=False)
 
 
 def _last_mark_payload(memory_file: Path, prefix: str) -> str | None:
@@ -1037,7 +1048,7 @@ def record_prompt_seen(memory_file: Path, prompt: str) -> bool:
     prompt is the on-disk prompt."""
     previous = last_prompt_seen(memory_file)
     current = prompt_fingerprint(prompt)
-    append_mark(memory_file, _PROMPT_SEEN_MARK + current)
+    append_mark(memory_file, _PROMPT_SEEN_MARK + current, sync=False)
     return previous is not None and previous != current
 
 
@@ -1054,7 +1065,7 @@ def record_turn_mode(memory_file: Path, mode: str) -> str | None:
     previous = last_turn_mode(memory_file)
     if previous == mode:
         return None
-    append_mark(memory_file, _TURN_MODE_MARK + mode)
+    append_mark(memory_file, _TURN_MODE_MARK + mode, sync=False)
     return previous
 
 
@@ -1151,13 +1162,13 @@ def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: b
 
 def append_tool_surface(memory_file: Path, state: dict) -> None:
     """Persist session tool visibility independently of compacted messages."""
-    append_mark(memory_file, 'tool_surface:' + json.dumps(state, separators=(',', ':')))
+    append_mark(memory_file, 'tool_surface:' + json.dumps(state, separators=(',', ':')), sync=False)
 
 
 def append_tool_list(memory_file: Path, state: dict) -> None:
     """Record the tool list a chat's model calls send, as it was first sent:
     ``state`` is its scope (`version`, `agent_id`) and its `specs`."""
-    append_mark(memory_file, _TOOL_LIST_MARK + json.dumps(state, separators=(',', ':')))
+    append_mark(memory_file, _TOOL_LIST_MARK + json.dumps(state, separators=(',', ':')), sync=False)
 
 
 _TOOL_LIST_MARK = 'tool_list:'

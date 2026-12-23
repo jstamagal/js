@@ -681,12 +681,14 @@ def file_key(session_file: str) -> str:
     return str(Path(session_file).resolve(strict=False))
 
 
-def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
+def append(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> dict[str, Any]:
     """Append `record` to `session_file` under an exclusive lock, with a fresh
     id and its parent, and fsync, once the images it names are linked into
     the chat's `images/` (`js.media`; OSError when one cannot be). Returns
     the record as written. A record for
-    os.devnull, the file of a session that is not saved, is discarded."""
+    os.devnull, the file of a session that is not saved, is discarded.
+    ``sync=False`` leaves the fsync to the next record that has one, which
+    covers the whole file: for bookkeeping a message always follows."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
         return dict(record)
@@ -709,7 +711,8 @@ def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
             data = (b"\n" if torn else b"") + _encode(linked)
             stream.write(data)
             stream.flush()
-            os.fsync(fd)
+            if sync:
+                os.fsync(fd)
             chain.taken.add(linked["id"])
             if on_path(linked):
                 chain.leaf = linked["id"]

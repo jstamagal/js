@@ -6,7 +6,7 @@ from pathlib import Path
 
 from session_marks import append_compaction_mark
 
-from js import history_record, memory as M
+from js import history_record, memory as M, usage
 
 
 def _assistant_toolcall(cid: str = "tc1") -> dict:
@@ -331,12 +331,14 @@ def test_a_save_that_only_appends_does_not_replay_the_file(tmp_path: Path, monke
     real = M.load_replay_messages
     monkeypatch.setattr(M, "load_replay_messages", lambda path: replays.append(path) or real(path))
 
+    # A reply's usage record comes between the saves of a turn.
+    usage.charge(f, usage.CallUsage(model="m", provider="p", input_tokens=1, output_tokens=1))
     live.append({"role": "assistant", "content": "done"})
     M.persist_messages(f, live)
 
     assert replays == []
     assert list(real(f)) == live
-    assert [r["kind"] for r in _records(f)] == ["message"] * 4
+    assert [r["kind"] for r in _records(f)] == ["message"] * 3 + ["usage", "message"]
 
 
 def test_a_message_replaced_in_its_slot_is_written_as_a_rollback(tmp_path: Path):
@@ -358,11 +360,11 @@ def test_a_save_that_fails_part_way_leaves_the_file_as_it_was(tmp_path: Path, mo
     before = f.read_bytes()
     append, calls = M.session_store.append, []
 
-    def fail_second(path, record):
+    def fail_second(path, record, **sync):
         calls.append(record)
         if len(calls) == 2:
             raise OSError(28, "No space left on device")
-        return append(path, record)
+        return append(path, record, **sync)
 
     monkeypatch.setattr(M.session_store, "append", fail_second)
     live = [saved[0], {"role": "assistant", "content": "second"}]

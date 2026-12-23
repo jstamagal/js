@@ -195,8 +195,8 @@ def session_in_flight(session_file: Path) -> bool | None:
     return oslock.locked(session_store.chat_of(Path(os.path.realpath(session_file))))
 
 
-def _append_record(session_file: Path, record: dict[str, Any]) -> None:
-    session_store.append(session_file, record)
+def _append_record(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> None:
+    session_store.append(session_file, record, sync=sync)
     session_text.refresh(session_file)
 
 
@@ -258,7 +258,7 @@ def record_session_start(
         record["branched_from"] = branched_from
     if subagent is not None:
         record["subagent"] = dict(subagent)
-    _append_record(session_file, record)
+    _append_record(session_file, record, sync=False)
 
 
 def append_title(session_file: Path, title: str) -> None:
