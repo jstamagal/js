@@ -135,9 +135,23 @@ class ChatCompletionsProtocol(OpenAIChatCompletionsProtocol):
 
     protocol_class_id: Literal["js_chat_completions"] = "js_chat_completions"
 
+    def _entries(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> list[dict[str, Any]]:
+        """The request's `messages`, from the ones the SDK made of ``messages``."""
+        return entries
+
+    def _observed(self, response: Any) -> Any:
+        """The client's response, on its way to the SDK."""
+        return response
+
     def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
         async def create(**api_kwargs: Any):
-            response = await client.chat.completions.create(**api_kwargs)
+            # The messages are plain JSON already, so they go in the part of
+            # the body the client sends as it is: a typed argument is walked
+            # field by field, which for a long history takes longer than
+            # everything else js does for the request.
+            body = {"messages": self._entries(api_kwargs.pop("messages"), messages),
+                    **(api_kwargs.pop("extra_body", None) or {})}
+            response = self._observed(await client.chat.completions.create(messages=[], extra_body=body, **api_kwargs))
             return _FlatContentStream(response) if hasattr(response, "__aiter__") else response
 
         view = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -164,38 +178,33 @@ class ReasoningContentProtocol(ChatCompletionsProtocol):
     protocol_class_id: Literal["js_reasoning_content"] = "js_reasoning_content"
     reasoning_blocks: bool = False
 
-    def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
+    def _entries(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> list[dict[str, Any]]:
         # The SDK turns each assistant message the history keeps into one
         # assistant entry, in order, so the n-th entry is the n-th message.
         per_assistant: list[list[dict[str, Any]] | None] = []
         if self.reasoning_blocks:
             kept, _issues = history_utils.drop_internal(messages)
             per_assistant = [_stored_reasoning_blocks(m) for m in kept if m.role == "assistant"]
+        entries = [dict(entry) for entry in entries]
+        assistants = [entry for entry in entries if entry.get("role") == "assistant"]
+        blocks_by_entry = per_assistant if len(per_assistant) == len(assistants) else []
+        for entry, blocks in zip(assistants, blocks_by_entry or [None] * len(assistants), strict=True):
+            if blocks is not None:
+                entry["reasoning_blocks"] = blocks
+                entry.pop("reasoning", None)
+                entry.pop("reasoning_content", None)
+            elif "reasoning" in entry:
+                entry.setdefault("reasoning_content", entry.pop("reasoning"))
+        return entries
 
-        async def create(**api_kwargs: Any):
-            entries = [dict(message) for message in api_kwargs["messages"]]
-            assistants = [entry for entry in entries if entry.get("role") == "assistant"]
-            blocks_by_entry = per_assistant if len(per_assistant) == len(assistants) else []
-            for entry, blocks in zip(assistants, blocks_by_entry or [None] * len(assistants), strict=True):
-                if blocks is not None:
-                    entry["reasoning_blocks"] = blocks
-                    entry.pop("reasoning", None)
-                    entry.pop("reasoning_content", None)
-                elif "reasoning" in entry:
-                    entry.setdefault("reasoning_content", entry.pop("reasoning"))
-            outgoing = entries
-            api_kwargs["messages"] = outgoing
-            response = await client.chat.completions.create(**api_kwargs)
-            sink = reasoning_blocks_sink.get()
-            if sink is None:
-                return response
-            if hasattr(response, "__aiter__"):
-                return _ObservedStream(response, sink)
-            sink.observe(response)
+    def _observed(self, response: Any) -> Any:
+        sink = reasoning_blocks_sink.get()
+        if sink is None:
             return response
-
-        view = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        return super().stream(view, model, messages, **kwargs)
+        if hasattr(response, "__aiter__"):
+            return _ObservedStream(response, sink)
+        sink.observe(response)
+        return response
 
 
 class _RedactedThinkingStream:

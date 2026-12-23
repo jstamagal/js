@@ -748,7 +748,8 @@ async def _wire_messages(protocol, history: list[dict], chunks=()):
     messages = history_record.history_to_ai_messages("sys", history, provider_id=None, model_id="claude")
     async for _event in protocol.stream(client, model, messages, provider="openai"):
         pass
-    return sent["messages"]
+    # As the client builds the body: `extra_body` over the arguments.
+    return {**sent, **sent["extra_body"]}["messages"]
 
 
 _BLOCKS = [{"type": "thinking", "thinking": "plan", "signature": "sig"}]
