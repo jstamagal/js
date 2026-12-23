@@ -40,7 +40,8 @@ _CACHE_FILE = "models-cache.json"
 # How long a caller waits for the store lock.
 _LOCK_TIMEOUT_S = 30.0
 _LOCK_POLL_S = 0.05
-_broken_links: set[tuple[str, str]] = set()
+# The unreadable stores and key links already told about: (which, why).
+_told: set[tuple[str, str]] = set()
 
 
 class KeyLinkError(ValueError):
@@ -341,6 +342,7 @@ def _read_store(*, strict: bool = False) -> _Store:
         if strict:
             raise LoginsCorruptError(
                 msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)) from exc
+        _tell_once(str(path), exc, msgs.LOGINS_UNREADABLE, path=path)
         return _loaded
     _loaded = _parse_store(ident, tables)
     return _loaded
@@ -357,6 +359,13 @@ def _current_store() -> _Store:
     return _loaded if _loaded.ident == ident else _read_store()
 
 
+def _tell_once(which: str, exc: Exception, message: msgs.Message, **fields: Any) -> None:
+    problem = (which, str(exc))
+    if problem not in _told:
+        _told.add(problem)
+        output.notice(message, error=str(exc), **fields)
+
+
 def _resolved_logins(store: _Store) -> dict[str, Login]:
     """Read key files on every load, never keeping their values in the store."""
     loaded = dict(store.logins)
@@ -368,10 +377,7 @@ def _resolved_logins(store: _Store) -> dict[str, Login]:
             key = read_key_link(link)
         except KeyLinkError as exc:
             key = None
-            problem = (name, str(exc))
-            if problem not in _broken_links:
-                _broken_links.add(problem)
-                output.notice(msgs.KEY_LINK_BROKEN, name=name, link=link, error=str(exc))
+            _tell_once(name, exc, msgs.KEY_LINK_BROKEN, name=name, link=link)
         loaded[name] = replace(login, provider_api_key=key)
     return loaded
 
@@ -379,9 +385,9 @@ def _resolved_logins(store: _Store) -> dict[str, Login]:
 def load_logins() -> dict[str, Login]:
     """Return map provider_id -> Login.
 
-    A malformed file degrades to {} here — this runs on every routing/picker
-    call and must never crash a turn; the write path raises instead
-    (`_read_store`).
+    A malformed file is named once and degrades to {} here — this runs on
+    every routing/picker call and must never crash a turn; the write path
+    raises instead (`_read_store`).
     A single section with wrong-typed values (valid TOML, bad shape) is
     skipped with one warning and quarantined: the other logins load, and a
     later save writes the bad section back untouched.
