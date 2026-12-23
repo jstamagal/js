@@ -334,11 +334,6 @@ def _repl_history(cfg: Config) -> prompt_history.PromptHistory:
     )
 
 
-def _persist_turn_messages(cfg: Config, messages: list[dict]) -> None:
-    """Persist the turn; `cfg` is the one the turn ran on, so its stamp is the turn's model."""
-    M.persist_messages(cfg.session_file, messages, stamp=M.config_stamp(cfg))
-
-
 def _turn_user_index(messages: list[dict], user_message: dict) -> int | None:
     for index in range(len(messages) - 1, -1, -1):
         if messages[index] is user_message or messages[index] == user_message:
@@ -736,13 +731,15 @@ class Turns:
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = _with_notes(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
-        state.messages.append(user_message)
-        conversation.append_turn(cfg, user_message)
-        # Logged as the turn starts, not as the line was typed: a line queued
-        # behind a running turn joins the transcript where the model sees it.
-        if (sink := transcript_mod.transcript_sink(telemetry)) is not None:
-            sink.emit(output.event("transcript_user", text=message if typed else text))
-        await self._run_job(self.run_turn(user_message, turn_cfg, notes), text[:40])
+
+        def started() -> None:
+            conversation.append_turn(cfg, user_message)
+            # Logged as the turn starts, not as the line was typed: a line queued
+            # behind a running turn joins the transcript where the model sees it.
+            if (sink := transcript_mod.transcript_sink(telemetry)) is not None:
+                sink.emit(output.event("transcript_user", text=message if typed else text))
+
+        await self._run_job(self.run_turn(user_message, turn_cfg, notes, started), text[:40])
 
     def _build(self, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
         """The user message of ``text`` and its attachments, after ``before``."""
@@ -777,77 +774,74 @@ class Turns:
         # was being built has taken none.
         return _with_notes({**built, "steered": True}, _finished_task_notes(turn_cfg, state, built))
 
-    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str]) -> None:
-        """One main turn: it persists the new messages, then awaits
-        auto-compaction. It owns cancellation ENTIRELY: on ^C its Task is
-        cancelled, and this handler — never the caller — persists partial work
-        and heals orphaned tool_calls, then re-raises so the job ends cancelled.
+    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str],
+                       started: Callable[[], None]) -> None:
+        """One main turn on ``user_message``, then auto-compaction. The turn is
+        `Conversation.turn`, which saves what it added however it ends; what the
+        REPL adds is what it says of a turn that did not finish, and that one
+        that added nothing leaves the history as it was (`_discard_unstarted`).
 
-        ``notes`` are the queued reminders ``user_message`` carries; a
-        discarded turn puts them back in the queue."""
+        ``notes`` are the queued reminders ``user_message`` carries;
+        ``started`` is called once it is in the history."""
         cfg, state, telemetry = self.cfg, self.state, self.telemetry
-        prior_request = runtime.T.STOCK_CONTEXT.cached_request
+        context = runtime.T.STOCK_CONTEXT
+        prior_request = context.cached_request
+        chat = conversation.Conversation(turn_cfg, state.system, registry=state.tool_registry, context=context,
+                                         telemetry=telemetry, messages=state.messages)
         try:
-            await runtime.run_turn_async(
-                turn_cfg,
-                state.system,
-                state.messages,
-                telemetry,
+            await chat.turn(
+                user_message,
+                started=started,
                 trace_override=bool(
                     settings.get_dotted(state.settings, ("TRACE",), cfg.trace)
                 ),
                 reasoning_effort_override=turn_cfg.reasoning_effort,
                 max_output_override=turn_cfg.max_output_tokens,
-                tool_registry=state.tool_registry,
                 sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events,
                 mcp_host=state.mcp_host,
                 steer=lambda: self._take_steer(turn_cfg),
-                checkpoint=lambda: _persist_turn_messages(turn_cfg, state.messages),
             )
             _sync_telemetry_from_live_settings(cfg, state, telemetry)
-            _persist_turn_messages(turn_cfg, state.messages)
             chat_title.after_turn(turn_cfg, state.messages)
             await conversation.maybe_auto_compact_async(turn_cfg, state)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             _sync_telemetry_from_live_settings(cfg, state, telemetry)
-            kept = self._keep_or_discard(user_message, turn_cfg, notes, prior_request)
+            discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
             print()
-            msgs.say(msgs.TURN_INTERRUPTED_KEPT if kept else msgs.TURN_ABORTED)
-            M.append_mark(cfg.session_file, "turn_interrupted" if kept else "turn_aborted")
-            if kept:
-                state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
+            msgs.say(msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
+            M.append_mark(cfg.session_file, "turn_aborted" if discarded else "turn_interrupted")
+            state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
             raise
         except snippets.SnippetError:
-            self._keep_or_discard(user_message, turn_cfg, notes, prior_request)
+            self._discard_unstarted(chat, user_message, notes, prior_request)
             raise
         except Exception as e:  # noqa: BLE001
             msgs.say(msgs.FAILED, error=network_display.error_text(e))
             if isinstance(e, OSError) and e.errno == errno.ESTALE:
-                cache_keepalive.forget(runtime.T.STOCK_CONTEXT)
+                cache_keepalive.forget(context)
                 state.messages = M.load_replay_messages(turn_cfg.session_file)
                 return
-            self._keep_or_discard(user_message, turn_cfg, notes, prior_request)
+            self._discard_unstarted(chat, user_message, notes, prior_request)
             M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
-    def _keep_or_discard(self, user_message: dict, turn_cfg: Config, notes: list[str],
-                         prior_request: cache_keepalive.CachedRequest | None) -> bool:
-        """Persist what a turn that did not finish added to the history; one
-        that added nothing is taken out of it again. Whether it was kept."""
-        state = self.state
-        index = _turn_user_index(state.messages, user_message)
-        if state.messages and (index is None or index < len(state.messages) - 1):
-            _persist_turn_messages(turn_cfg, state.messages)
-            return True
-        context = runtime.T.STOCK_CONTEXT
-        if context.cached_request is not prior_request:
-            cache_keepalive.forget(context)
+    def _discard_unstarted(self, chat: conversation.Conversation, user_message: dict, notes: list[str],
+                           prior_request: cache_keepalive.CachedRequest | None) -> bool:
+        """Take the message of a turn that added nothing after it out of the
+        history again, and queue its reminders for the next one. False when
+        the turn did add something, which is kept."""
+        messages = chat.messages
+        index = _turn_user_index(messages, user_message)
+        if messages and (index is None or index < len(messages) - 1):
+            return False
+        if chat.context.cached_request is not prior_request:
+            cache_keepalive.forget(chat.context)
         if index is not None:
-            del state.messages[index:]
-        _persist_turn_messages(self.cfg, state.messages)
-        state.pending_notes = [*notes, *state.pending_notes]
-        return False
+            del messages[index:]
+        chat.save()
+        self.state.pending_notes = [*notes, *self.state.pending_notes]
+        return True
 
 
 def _quit_without_waiting() -> None:

@@ -1,5 +1,5 @@
 """The async REPL drives one real turn end-to-end on its loop: Enter handler →
-queue → supervised _do_turn → run_turn_async → persist → clean EOF shutdown.
+queue → supervised Turns.run_turn → run_turn_async → persist → clean EOF shutdown.
 Headless: a stub app feeds lines, run_turn_async is stubbed, and stdio capture
 is neutralized (prompt_toolkit's terminal machinery is its own concern)."""
 

@@ -177,8 +177,6 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", context)
     state, prompt_spec = repl_state(cfg, live_settings=settings.seed_defaults())
     user = {"role": "user", "content": "discard this prompt"}
-    state.messages.append(user)
-    append_message(cfg.session_file, user)
     started = asyncio.Event()
     calls = []
 
@@ -194,7 +192,7 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
     async def cancel_then_idle():
         loop = asyncio.get_running_loop()
         turns = repl.Turns(cfg, state, runtime.Telemetry(None), supervisor.Supervisor(loop))
-        turn = loop.create_task(turns.run_turn(user, cfg, []))
+        turn = loop.create_task(turns.run_turn(user, cfg, [], lambda: append_message(cfg.session_file, user)))
         await within(started.wait(), "the provider request to start")
         cached = context.cached_request
         assert cached is not None
