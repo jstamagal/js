@@ -15,7 +15,6 @@ import errno
 import functools
 import json
 import os
-import shlex
 import sys
 import threading
 import time
@@ -102,39 +101,23 @@ from .repl_state import ReplState
 from .toolkit import subagents, task_jobs
 
 
-def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
+def print_resume_hint(cfg: Config, state: ReplState) -> None:
     """Print the command that reopens this session.
 
     Without it the name is only recoverable by hunting through the sessions
     directory, and the session is effectively lost the moment the screen scrolls."""
-    if (command := resume_command(cfg, state, explicit_endpoint=explicit_endpoint)) is not None:
+    if (command := resume_command(cfg, state)) is not None:
         msgs.say(msgs.RESUME_HINT, command=command)
 
 
-def resume_command(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> str | None:
-    """The command that reopens this session, None when there is none to
-    reopen. The model is folded in so the resume comes back on the one in use.
-    A read-only run is in no chat it could be resumed from."""
+def resume_command(cfg: Config, state: ReplState) -> str | None:
+    """The command that reopens this session on the model in use, None when
+    there is none to reopen. A read-only run is in no chat it could be resumed
+    from."""
     if (cfg.session_file == Path(os.devnull) or not state.messages
             or session_catalog.read_only(cfg.session_file) is not None):
         return None
-    # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the hint names the
-    # agent unless both this run and that setting are on the stock default.
-    stock = settings.default_value("DEFAULT_AGENT")
-    named = cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock
-    model = state.model
-    route = command_line.argv(("--model", model if isinstance(model, str) and model else None))
-    if explicit_endpoint:
-        turn_cfg = state.config_for_turn(cfg)
-        if turn_cfg.provider_base_url:
-            route = ["-u", run_assembly.endpoint_resume_url(turn_cfg)]
-    elif getattr(cfg, "literal_model", False) and model == cfg.model and state.provider_id == cfg.provider_id:
-        route = []
-    resume = [*command_line.argv(("--agent", cfg.agent_id if named else None)), *route,
-              *command_line.argv(("--home", str(_paths.home()) if _paths.custom_home() else None),
-                                 *command_line.isolate_argv(),
-                                 ("--session", session_store.session_hint_arg(cfg)))]
-    return shlex.join(["js", *resume])
+    return run_assembly.resume_command(state.config_for_route(cfg), explicit_endpoint=state.explicit_endpoint)
 
 
 def herdr_tokens(cfg: Config, state: ReplState) -> dict[str, str | None]:
@@ -149,15 +132,15 @@ def herdr_chat(cfg: Config) -> tuple[str, str] | None:
     return cfg.session_file.parent.name, str(cfg.session_file)
 
 
-def print_exit_summary(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
+def print_exit_summary(cfg: Config, state: ReplState) -> None:
     """What the REPL leaves in the scrollback when it ends: the session
     summary box, resume command included, when this run made a model or tool
     call; else, and when it ends to switch chats, just the resume command."""
     if state.switch_session is None and session_summary.print_box(
             cfg.session_file, state.started, only_if_used=True,
-            resume=resume_command(cfg, state, explicit_endpoint=explicit_endpoint)):
+            resume=resume_command(cfg, state)):
         return
-    print_resume_hint(cfg, state, explicit_endpoint=explicit_endpoint)
+    print_resume_hint(cfg, state)
 
 
 def _sync_provider_delta_from_live_settings(
@@ -1433,7 +1416,7 @@ class Repl:
                     threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
                     herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
                                  chat=lambda: herdr_chat(cfg),
-                                 resume=lambda: resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))
+                                 resume=lambda: resume_command(cfg, state))
                     repl_state.emit_session_event(state, telemetry, cfg, "session_start")
                     _show_resume(state, telemetry, screen.ScreenLive(loop, scrollback, app).width())
                     asked.started()
@@ -1566,7 +1549,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         message, fields = cap.ran_out_line()
         msgs.warn(message, **fields)
         code = run_cap.EXIT
-    print_exit_summary(cfg, state, explicit_endpoint=sources.explicit_endpoint)
+    print_exit_summary(cfg, state)
     if code == 0:
         # A run its cap ended starts no other in its place.
         _queue_switch(state)

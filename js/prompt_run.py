@@ -9,7 +9,6 @@ import contextlib
 import io
 import json
 import os
-import shlex
 import signal
 import sys
 import time
@@ -30,7 +29,6 @@ from . import (
     events,
     headless,
     herdr,
-    jail,
     login_defaults,
     loop_controller,
     mcp_config,
@@ -40,10 +38,7 @@ from . import (
     observer,
     output,
     owning_loop,
-    paths as _paths,
-    providers,
     repl_state,
-    routing,
     run_assembly,
     run_cap,
     run_opening,
@@ -58,7 +53,6 @@ from . import (
     stats,
     usage as usage_mod,
 )
-from .cli_options import current
 from .config import Config, InvocationSources, config_files
 from .conversation import Conversation
 from .repl_state import ReplState
@@ -225,10 +219,14 @@ class _Run:
                 self.cfg, mcp=mcp_config.resolve({**self.cfg.settings, "MCP_SERVERS": servers}))
 
     def say_continue(self) -> None:
-        inputs = self.inputs
-        say_continue(self.telemetry, session_store.session_hint_arg(self.cfg), resume_prefix=inputs.resume_prefix,
-                     agent=inputs.agent, model=None, cfg=self.cfg, reasoning=self.effort,
-                     explicit_endpoint=inputs.sources.explicit_endpoint)
+        """The Continue line. It repeats the run's effort and sampling, which
+        its flags may have set."""
+        flags = ["-r", self.effort or "off"]
+        for setting, value in login_defaults.sampling(self.cfg).as_dict_nonnull().items():
+            flags += [command_line.flag(setting), json.dumps(list(value)) if isinstance(value, tuple) else str(value)]
+        msgs.warn(msgs.CONTINUE_HINT, command=run_assembly.resume_command(
+            self.cfg, prefix=self.inputs.resume_prefix, flags=flags,
+            explicit_endpoint=self.inputs.sources.explicit_endpoint))
 
     def emit_start(self) -> None:
         """The `start` record of a --json run."""
@@ -525,46 +523,3 @@ def _turn_answer(messages: list[dict]) -> str:
             content = message.get("content")
             return content.strip() if isinstance(content, str) else ""
     return ""
-
-
-def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str | None,
-                  agent: str | None, model: str | None, cfg: Config | None = None,
-                  reasoning: str | None = None, explicit_endpoint: bool = False) -> None:
-    words = shlex.split(resume_prefix) if resume_prefix else ["js"]
-    selected_agent = cfg.agent_id if cfg is not None else agent
-    if resume_prefix is None and selected_agent and selected_agent != settings.default_value("DEFAULT_AGENT"):
-        words += ["--agent", selected_agent]
-    if cfg is not None:
-        saved_login = login_defaults.login_for(cfg.provider_id, cfg.provider_base_url)
-        provider = providers.get_provider(cfg.provider_id)
-        if explicit_endpoint and cfg.provider_base_url:
-            words += ["-u", run_assembly.endpoint_resume_url(cfg)]
-        elif model:
-            words += ["--model", model]
-        elif (routing.has_prefix_env_key(provider, os.environ)
-                and providers.provider_base_url(provider, None, os.environ) == cfg.provider_base_url):
-            # The session stamp retains this provider's identity and dedicated key route.
-            pass
-        elif cfg.provider_base_url and (saved_login is None or saved_login.provider_id != cfg.provider_id):
-            words += ["-u", run_assembly.endpoint_resume_url(cfg)]
-        elif cfg.provider_id is None and getattr(cfg, "literal_model", False):
-            # The session stamp retains the downstream id for a providerless route.
-            pass
-        else:
-            route = f"{cfg.provider_id}/{cfg.model}" if cfg.provider_id else cfg.model
-            words += ["--model", route]
-        effort = reasoning if reasoning is not None else cfg.reasoning_effort
-        words += ["-r", effort or "off"]
-        for setting, value in login_defaults.sampling(cfg).as_dict_nonnull().items():
-            words += [command_line.flag(setting),
-                      json.dumps(list(value)) if isinstance(value, tuple) else str(value)]
-    elif model:
-        words += ["--model", model]
-    words += command_line.options_argv(current())
-    if (active_jail := jail.active()) is not None:
-        words += ["-C", str(active_jail.root)]
-    if _paths.custom_home():
-        words += ["--home", str(_paths.home())]
-    words += command_line.argv(*command_line.isolate_argv())
-    words += ["--session", hint]
-    msgs.warn(msgs.CONTINUE_HINT, command=shlex.join(words))

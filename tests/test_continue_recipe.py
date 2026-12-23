@@ -3,9 +3,9 @@
 import shlex
 
 import pytest
-from turn_driver import reply
+from turn_driver import config, reply
 
-from js import cli, logins, prompt_run, runtime
+from js import cli, logins, run_assembly, runtime
 
 
 class Terminal:
@@ -76,12 +76,11 @@ def test_continue_qualifies_saved_login_provider_and_agent(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("custom", [False, True])
-def test_continue_keeps_an_explicit_home(custom, tmp_path, monkeypatch, capsys):
+def test_continue_keeps_an_explicit_home(custom, tmp_path, monkeypatch):
     from js import paths
     monkeypatch.setenv("JS_HOME", str(tmp_path / "chosen home"))
     monkeypatch.setattr(paths, "custom_home", lambda: custom, raising=False)
-    prompt_run.say_continue(runtime.Telemetry(None), "session", resume_prefix=None, agent=None, model=None)
-    recipe = _command(capsys.readouterr().err)
+    recipe = shlex.split(run_assembly.resume_command(config(tmp_path)))
     assert ("--home" in recipe) is custom
     if custom:
         assert recipe[recipe.index("--home") + 1] == str(tmp_path / "chosen home")

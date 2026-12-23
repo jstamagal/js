@@ -19,15 +19,20 @@ session, records the prompt it saw and appends the system prompt.
 from __future__ import annotations
 
 import os
+import shlex
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from . import (
+    command_line,
     config,
+    jail,
     login_defaults,
     memory as M,
     messages as msgs,
+    paths,
     persona as P,
     providers,
     routing,
@@ -189,11 +194,46 @@ def route(cfg: Any, model: str | None, *, from_stamp: bool = False,
     ))
 
 
-def endpoint_resume_url(cfg: Any) -> str:
-    """The settled endpoint as a `-u` argument, with its credentials omitted."""
-    wire = routing.resolve_wire(cfg.provider_id).name
-    scheme, _, host = cfg.provider_base_url.partition("://")
-    return f"{wire}+{scheme}://{cfg.model}@{host}"
+def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),
+                   explicit_endpoint: bool = False) -> str:
+    """The command that reopens ``cfg``'s chat as this process runs it.
+
+    ``cfg`` is the config of its latest turn, settled. ``prefix`` starts the
+    command in place of `js` and the agent. ``flags`` are what the mode adds
+    after the model. ``explicit_endpoint`` says the run was given -u."""
+    words = shlex.split(prefix) if prefix else ["js"]
+    # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the agent is
+    # named unless both this run and that setting are on the stock default.
+    stock = settings.default_value("DEFAULT_AGENT")
+    if not prefix and (cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock):
+        words += ["--agent", cfg.agent_id]
+    words += [*_model_words(cfg, explicit_endpoint), *flags, *command_line.options_argv(current())]
+    if (active_jail := jail.active()) is not None:
+        words += ["-C", str(active_jail.root)]
+    words += command_line.argv(("--home", str(paths.home()) if paths.custom_home() else None),
+                               *command_line.isolate_argv(),
+                               ("--session", session_store.session_hint_arg(cfg)))
+    return shlex.join(words)
+
+
+def _model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
+    """The flag that puts a resumed run back on ``cfg``'s model: its endpoint
+    without credentials when the run was given one, or when no provider or
+    login has that URL; none when --model would route it elsewhere, which
+    leaves it to the session's stamp."""
+    provider = providers.get_provider(cfg.provider_id)
+    url = cfg.provider_base_url
+    login = login_defaults.login_for(cfg.provider_id, url)
+    own_url = (login is not None and login.provider_id == cfg.provider_id) or (
+        provider is not None and providers.provider_base_url(provider, None, os.environ) == url)
+    if url and (explicit_endpoint or not own_url):
+        scheme, _, host = url.partition("://")
+        return ["-u", f"{routing.resolve_wire(cfg.provider_id).name}+{scheme}://{cfg.model}@{host}"]
+    if cfg.provider_id is not None:
+        # A configured PROVIDER beats a prefix whose key is only in the environment.
+        return [] if routing.has_prefix_env_key(provider, os.environ) else ["--model", f"{cfg.provider_id}/{cfg.model}"]
+    # An id that starts with a provider's name would be sent to that provider.
+    return [] if providers.parse_model_prefix(cfg.model)[0] else ["--model", cfg.model]
 
 
 def load_spec(cfg: Any) -> P.PromptSpec:
