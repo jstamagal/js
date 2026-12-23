@@ -310,10 +310,6 @@ def layers(cwd: Path) -> tuple[Layer, ...]:
     return tuple(found)
 
 
-def toolbox_dirs(cwd: Path) -> tuple[Path, ...]:
-    return tuple(layer.directory for layer in layers(cwd))
-
-
 def save_layer(cwd: Path, scope: str = "", name: str = "") -> Layer | str:
     """Where a save in ``cwd`` writes, or the ERROR saying why it cannot.
 

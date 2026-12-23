@@ -61,7 +61,7 @@ def _kernel_cell(context: ToolContext | None = None) -> str:
     """A tool that draws a kernel cell, as the kernel tool does at the end of a call."""
     python_kernel.render_execution(
         context, level="normal", code=CELL_CODE, stdout="out\n", stderr="", display="", error="",
-        elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[], interrupted=False)
+        elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[])
     return "ran"
 
 
@@ -213,8 +213,7 @@ def test_the_tee_passes_the_screens_folds_on_so_a_kernel_cell_folds(monkeypatch)
     context = ToolContext()
     console.ConsoleSink(None).emit(output.event(
         "kernel_execution", context=context, level="normal", code="x = 1", stdout="".join(f"{n}\n" for n in range(20)),
-        stderr="", display="", error="", elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[],
-        interrupted=False))
+        stderr="", display="", error="", elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[]))
 
     (folded, whole), = folds
     assert "19" in whole and "19" not in folded

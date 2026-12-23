@@ -44,7 +44,7 @@ The loop's events, and their fields:
     subagent_end   the subagent_start fields, outcome (ok/error/cancelled),
                    elapsed_s, prompt_tokens, output_tokens, calls
     kernel_execution context, level, code, stdout, stderr, display, error,
-                   elapsed, cell, added, removed, namespace, images, interrupted
+                   elapsed, cell, added, removed, namespace, images
     kernel_note    context, kind (event/entry/note), level, content, style, verbose_only
 
 ``call`` ties a tool_result to its tool_call; ``stream`` ties the chunks of

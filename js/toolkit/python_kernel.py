@@ -1050,7 +1050,7 @@ def kernel(
             context, level=level, code="# namespace query", stdout="", stderr="",
             display="", error="", elapsed=0.0, cell=session.executions,
             added=added, removed=removed, namespace=sorted(session.namespace),
-            images=[], interrupted=False,
+            images=[],
         )
         return "\n".join([*notes, f"NAMESPACE {live}"])
 
@@ -1075,18 +1075,12 @@ def kernel(
         display=output.display, error=output.error, elapsed=live.age(),
         cell=session.executions, added=[session.namespace.get(n, n) for n in added],
         removed=removed, namespace=sorted(session.namespace), images=output.images,
-        interrupted=live.timed_out,
     )
 
     if live.finished:
-        head: list[str] = list(notes)
-        if live.timed_out:
-            head.append(
-                f'INTERRUPTED after {limit:g}s. The cell was stopped with a KeyboardInterrupt; the namespace and everything defined in it are intact.'
-            )
         # Images are reported before the footer so every result really does end with
         # the NAMESPACE line the description promises.
-        return compose(context, head, output, _namespace_footer(session, added, removed))
+        return compose(context, notes, output, _namespace_footer(session, added, removed))
 
     head = [
         *notes,

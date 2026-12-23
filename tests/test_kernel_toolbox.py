@@ -81,7 +81,7 @@ def saved_header(path: Path) -> dict:
 
 
 def save_global(cwd: Path, name: str, body: str, **options) -> str:
-    """A save to the top of the home toolbox, where `toolbox_dirs(cwd)[0]` is."""
+    """A save to the top of the home toolbox, where `layers(cwd)[0].directory` is."""
     return tbmod.write_revision(cwd, name, body, scope="global", **options)
 
 
@@ -122,7 +122,7 @@ def test_history_source_fallback_keeps_decorators(definition, capsys, monkeypatc
 @pytest.mark.parametrize("bad_entry", ["oops", None, 7, ["nested"]])
 def test_malformed_history_entries_preserve_listing_and_valid_revisions(ctx, bad_entry):
     cwd = Path(ctx.cwd)
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     directory.mkdir(parents=True)
     valid = {"revision": 1, "model": "first", "date": "2026-01-01", "note": "original"}
     original = header_line({"revision": 2, "history": [bad_entry, valid]})
@@ -148,7 +148,7 @@ def test_malformed_history_entries_preserve_listing_and_valid_revisions(ctx, bad
 @pytest.mark.parametrize("model", [5, ["a"], {"x": 1}])
 def test_non_string_history_models_do_not_break_listing_or_saving(ctx, model):
     cwd = Path(ctx.cwd)
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     directory.mkdir(parents=True)
     history = [{"revision": 1, "model": model}]
     target = directory / "sample.py"
@@ -166,7 +166,7 @@ def test_save_writes_a_parseable_provenance_header_with_model_note_and_revision(
     save_global(Path(ctx.cwd), "adder", "def adder(a, b):\n    return a + b\n",
                          model="qwen", note="first cut", stamp=time.time())
 
-    path = tbmod.toolbox_dirs(Path(ctx.cwd))[0] / "adder.py"
+    path = tbmod.layers(Path(ctx.cwd))[0].directory / "adder.py"
     header = saved_header(path)
 
     assert header["name"] == "adder"
@@ -184,7 +184,7 @@ def test_second_save_bumps_the_revision_and_archives_the_previous_body(ctx):
     report = save_global(cwd, "adder", "def adder(a, b):\n    return int(a) + int(b)\n",
                                   model="fable", note="coerce strings")
 
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     archived = (directory / ".history" / "adder.r1.py").read_text(encoding="utf-8")
     current = (directory / "adder.py").read_text(encoding="utf-8")
 
@@ -200,7 +200,7 @@ def test_recreating_deleted_tool_continues_above_archived_revisions(ctx):
     cwd = Path(ctx.cwd)
     save_global(cwd, "adder", "def adder():\n    return 1\n")
     save_global(cwd, "adder", "def adder():\n    return 2\n")
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     archive = directory / ".history" / "adder.r1.py"
     original = archive.read_bytes()
     (directory / "adder.py").unlink()
@@ -215,7 +215,7 @@ def test_recreating_deleted_tool_continues_above_archived_revisions(ctx):
 def test_revision_exceeds_archived_max_even_with_lower_live_header(ctx):
     cwd = Path(ctx.cwd)
     save_global(cwd, "adder", "def adder():\n    return 1\n")
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     archive = directory / ".history" / "adder.r9.py"
     archive.parent.mkdir()
     archive.write_text("old revision nine")
@@ -230,7 +230,7 @@ def test_revision_numbering_does_not_mix_global_and_project_archives(ctx):
     project_dir = project_toolbox(cwd)
     for scope in ("global", "local"):
         tbmod.write_revision(cwd, "adder", "def adder():\n    return 1\n", scope=scope)
-    global_dir = tbmod.toolbox_dirs(cwd)[0]
+    global_dir = tbmod.layers(cwd)[0].directory
     archive = global_dir / ".history" / "adder.r9.py"
     archive.parent.mkdir()
     archive.write_text("global revision nine")
@@ -243,7 +243,7 @@ def test_revision_numbering_does_not_mix_global_and_project_archives(ctx):
 def test_save_never_overwrites_an_existing_archive(ctx):
     cwd = Path(ctx.cwd)
     save_global(cwd, "adder", "def adder():\n    return 1\n")
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     target = directory / "adder.py"
     original = target.read_bytes()
     save_global(cwd, "adder", "def adder():\n    return 2\n")
@@ -291,7 +291,7 @@ def test_history_reports_every_revision_and_what_can_be_restored(ctx):
 
 def test_discover_records_a_syntax_error_as_broken_and_still_indexes_the_rest(ctx):
     cwd = Path(ctx.cwd)
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     directory.mkdir(parents=True)
     (directory / "good.py").write_text("def good():\n    return 1\n", encoding="utf-8")
     (directory / "bad.py").write_text("def bad(:\n    pass\n", encoding="utf-8")
@@ -307,7 +307,7 @@ def test_discover_records_a_syntax_error_as_broken_and_still_indexes_the_rest(ct
 
 def test_a_project_tool_shadows_a_global_tool_of_the_same_name(ctx):
     cwd = Path(ctx.cwd)
-    global_dir, project_dir = tbmod.toolbox_dirs(cwd)[0], project_toolbox(cwd)
+    global_dir, project_dir = tbmod.layers(cwd)[0].directory, project_toolbox(cwd)
     for directory, body in ((global_dir, "return 'global'"), (project_dir, "return 'project'")):
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "who.py").write_text(f"def who():\n    {body}\n", encoding="utf-8")
@@ -333,7 +333,7 @@ def test_the_shipped_example_is_seeded_once_and_an_edited_copy_is_left_alone(ctx
     cwd = Path(ctx.cwd)
 
     first = tbmod.toolbox(action="list", context=ctx)
-    path = tbmod.toolbox_dirs(cwd)[0] / "word_frequencies.py"
+    path = tbmod.layers(cwd)[0].directory / "word_frequencies.py"
 
     assert "word_frequencies r1 [global] js" in first
     assert path.is_file()
@@ -432,7 +432,7 @@ def test_verbose_splits_the_streams_that_normal_merges(ctx, monkeypatch):
         _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_execution(
             ctx, level=level, code="x=1", stdout="OUT-TEXT\n", stderr="ERR-TEXT\n",
             display="DISPLAY-TEXT\n", error="", elapsed=0.1, cell=1, added=[],
-            removed=[], namespace=["f"], images=[], interrupted=False))
+            removed=[], namespace=["f"], images=[]))
         return screen
 
     verbose, normal = render("verbose"), render("normal")
@@ -448,7 +448,7 @@ def test_quiet_stays_silent_on_success_and_still_reports_an_error(ctx, monkeypat
         _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_execution(
             ctx, level="quiet", code="x=1", stdout="hello\n", stderr="",
             display="", error=error, elapsed=0.1, cell=3, added=[], removed=[],
-            namespace=["f"], images=[], interrupted=False))
+            namespace=["f"], images=[]))
         return screen
 
     assert render("") == ""
@@ -970,7 +970,7 @@ def test_class_save_requires_the_source_of_the_live_class(ctx):
 
 @needs_kernel
 def test_load_reports_a_broken_tool_by_name_and_still_loads_the_healthy_ones(ctx):
-    directory = tbmod.toolbox_dirs(Path(ctx.cwd))[0]
+    directory = tbmod.layers(Path(ctx.cwd))[0].directory
     directory.mkdir(parents=True)
     (directory / "healthy.py").write_text("def healthy():\n    return 'ok'\n", encoding="utf-8")
     (directory / "unparseable.py").write_text("def unparseable(:\n", encoding="utf-8")
@@ -988,7 +988,7 @@ def test_load_reports_a_broken_tool_by_name_and_still_loads_the_healthy_ones(ctx
 @needs_kernel
 def test_a_tool_whose_module_level_calls_a_sibling_loads_whatever_its_name(ctx):
     """Alphabetical order decides nothing: the sibling may sort after the caller."""
-    directory = tbmod.toolbox_dirs(Path(ctx.cwd))[0]
+    directory = tbmod.layers(Path(ctx.cwd))[0].directory
     directory.mkdir(parents=True)
     (directory / "leaf.py").write_text("def leaf(n):\n    return n + 1\n", encoding="utf-8")
     (directory / "amodulelevel.py").write_text("VALUE = leaf(3)\n", encoding="utf-8")
@@ -1030,7 +1030,7 @@ def test_save_refuses_a_definition_whose_free_name_lives_in_the_session(ctx):
 
     report = tbmod.toolbox(action="save", name="shout", note="loud", context=ctx)
 
-    directory = tbmod.toolbox_dirs(Path(ctx.cwd))[0]
+    directory = tbmod.layers(Path(ctx.cwd))[0].directory
     assert report.startswith("ERROR: 'shout' uses PREFIX")
     assert not (directory / "shout.py").exists()
     assert not (directory / ".history").exists()
@@ -1050,7 +1050,7 @@ def test_a_refused_save_leaves_the_previous_revision_and_history_alone(ctx):
 
     report = tbmod.toolbox(action="save", name="shout", note="loud", context=ctx)
 
-    directory = tbmod.toolbox_dirs(cwd)[0]
+    directory = tbmod.layers(cwd)[0].directory
     record = tbmod.discover(cwd)["shout"]
     assert report.startswith("ERROR: 'shout' uses PREFIX")
     assert record.revision == 1
@@ -1111,7 +1111,7 @@ def test_a_live_kernel_is_tracked_so_process_exit_can_shut_it_down(ctx):
 
 @needs_kernel
 def test_the_toolbox_load_probe_reports_json_the_kernel_actually_produced(ctx):
-    directory = tbmod.toolbox_dirs(Path(ctx.cwd))[0]
+    directory = tbmod.layers(Path(ctx.cwd))[0].directory
     directory.mkdir(parents=True)
     (directory / "alpha.py").write_text("def alpha():\n    return 'a'\n", encoding="utf-8")
     session, error, _started = python_kernel.get_session(ctx)
@@ -1137,7 +1137,7 @@ def test_the_shipped_example_loads_and_calls_cleanly_in_a_fresh_kernel(ctx):
 def test_saving_to_global_archives_the_global_body_even_when_a_project_copy_shadows_it(ctx):
     """discover() lets project shadow global; save must not trust that view."""
     cwd = Path(ctx.cwd)
-    global_dir, project_dir = tbmod.toolbox_dirs(cwd)[0], project_toolbox(cwd)
+    global_dir, project_dir = tbmod.layers(cwd)[0].directory, project_toolbox(cwd)
     tbmod.write_revision(cwd, "summarise", "def summarise():\n    return 'g1'\n",
                          model="qwen", scope="global")
     tbmod.write_revision(cwd, "summarise", "def summarise():\n    return 'p1'\n",

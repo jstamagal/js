@@ -485,7 +485,7 @@ KeyError: 'paper'"""
 def _kernel(stage: Stage, verbosity: str) -> None:
     context = stage.context(KERNEL_VERBOSITY=verbosity)
     base = dict(context=context, level=verbosity, stderr="", display="", error="", elapsed=0.42, added=[],
-                removed=[], namespace=["Path", "paths"], images=[], interrupted=False)
+                removed=[], namespace=["Path", "paths"], images=[])
     stage.emit("kernel_note", context=context, kind="entry", level=verbosity,
                content=msgs.KERNEL_STARTED.body_runs(cwd="~/js"), style="COLOR_ACCENT", verbose_only=False)
     stage.emit("kernel_execution", **{**base, "code": _PYTHON, "stdout": "display.py\nfset.py\ndemo.py\n",
@@ -493,11 +493,9 @@ def _kernel(stage: Stage, verbosity: str) -> None:
                                       "cell": 1, "added": ["paths"], "images": [Path("~/js/var/cache/images/cell1.png")]})
     stage.emit("kernel_execution", **{**base, "code": 'theme = load("paper")\nprint(theme)', "stdout": "",
                                       "error": _TRACEBACK, "cell": 2, "removed": ["theme"]})
-    stage.emit("kernel_execution", **{**base, "code": "import time\ntime.sleep(600)", "stdout": "",
-                                      "cell": 3, "interrupted": True})
     many = "\n".join(f"row {n}" for n in range(1, int(context.kernel_render_max_lines) + 9))
     stage.emit("kernel_execution", **{**base, "code": "for n in range(1, 40):\n    print('row', n)",
-                                      "stdout": many + "\n", "cell": 4})
+                                      "stdout": many + "\n", "cell": 3})
     stage.emit("kernel_note", context=context, kind="event", level=verbosity,
                content="Kernel died: exit 137. Restarting.", style="COLOR_WARN", verbose_only=False)
     stage.emit("kernel_note", context=context, kind="note", level=verbosity,

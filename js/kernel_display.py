@@ -91,20 +91,18 @@ def render_execution(
     removed: list[str],
     namespace: list[str],
     images: list[Path],
-    interrupted: bool,
 ) -> None:
-    if level == "quiet" and not error and not interrupted:
+    if level == "quiet" and not error:
         return
     code, stdout, stderr, display, error = (clean(part) for part in (code, stdout, stderr, display, error))
     _show(lambda console, limit: _draw_execution(
         console, limit, level=level, code=code, stdout=stdout, stderr=stderr, display=display, error=error,
-        elapsed=elapsed, cell=cell, added=added, removed=removed, namespace=namespace, images=images,
-        interrupted=interrupted), render_max_lines(context))
+        elapsed=elapsed, cell=cell, added=added, removed=removed, namespace=namespace, images=images), render_max_lines(context))
 
 
 def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, stdout: str, stderr: str,
                     display: str, error: str, elapsed: float, cell: int, added: list[str], removed: list[str],
-                    namespace: list[str], images: list[Path], interrupted: bool) -> None:
+                    namespace: list[str], images: list[Path]) -> None:
     """One kernel call's render on ``console``, each section capped at
     ``limit`` lines (None for whole)."""
     from rich.panel import Panel
@@ -115,11 +113,9 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
     dim = _style("COLOR_DIM")
 
     if level == "quiet":
-        # Severity is the colour: warn for an interrupt, error for a failure.
-        style = "bold " + _style("COLOR_WARN" if interrupted and not error else "COLOR_ERROR")
-        body, hidden = _clip(error, limit) if error else ("", 0)
-        said = Text(" " + body) if error else Text(" ") + _piece(msgs.KERNEL_CELL_INTERRUPTED.body_runs())
-        console.print(_piece(msgs.KERNEL_CELL.body_runs(cell=cell), style=style) + said)
+        body, hidden = _clip(error, limit)
+        console.print(_piece(msgs.KERNEL_CELL.body_runs(cell=cell), style="bold " + _style("COLOR_ERROR"))
+                      + Text(" " + body))
         if hidden:
             console.print(Text("  ") + _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden), style=dim))
         return
@@ -156,8 +152,6 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
         if hidden:
             grid.add_row("", _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden),
                                   style=dim))
-    if interrupted:
-        grid.add_row("stopped", _piece(msgs.KERNEL_STOPPED.body_runs(), style="bold " + _style("COLOR_WARN")))
     if added:
         grid.add_row("defined", Text(", ".join(added), style=_style("COLOR_OK")))
     if removed:
