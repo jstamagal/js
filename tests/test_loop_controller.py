@@ -89,8 +89,8 @@ def test_interrupt_reaps_detached_capped_child(tmp_path: Path):
     sleeper = tmp_path / "sleeper.py"
     sleeper.write_text("import os,sys,time\nopen(sys.argv[1],'w').write(str(os.getpid()))\ntime.sleep(30)\n")
     shell_body = " ".join(shlex.quote(part) for part in (sys.executable, str(sleeper), str(pid_path)))
-    js_child = ("import sys;from js.promptexpand import _sub_sh;"
-                "_sub_sh(sys.argv[1],timeout_s=30,max_output_bytes=1024)")
+    js_child = ("import sys;from js.promptexpand import expand_prompt;"
+                "expand_prompt('!{sh '+sys.argv[1]+'}',allow_code=True,timeout_s=30)")
     controller = ("import sys;from js.loop_controller import run;"
                   "sys.exit(run(['--loop','10'],'10',bench=None,prompt='task',"
                   "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2]]))")

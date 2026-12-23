@@ -1383,7 +1383,7 @@ JAIL_REFUSED = Message("{error}")
 LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
-LAST_WITH_SESSION = Message("--last and --session are mutually exclusive.")
+LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")

@@ -233,7 +233,7 @@ fset SURVEY_FAILED %C04%G%C Commit survey failed for $0: $1-
 fset BAD_URL_SPEC %C04%G%C -u: $0-
 fset JAIL_REFUSED %C04%G%C $0-
 fset LIST_EXCLUSIVE %C04%G%C --list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, --bench or --target.
-fset LAST_WITH_SESSION %C04%G%C --last and --session are mutually exclusive.
+fset LAST_WITH_SESSION %C04%G%C --last and $0- are mutually exclusive.
 fset NO_PREVIOUS_SESSION %C04%G%C --last: agent $0- has no session to resume yet. Run without --last to start one.
 fset DEBUG_FLAGS_EXCLUSIVE %C04%G%C --debug and --debug-file are mutually exclusive.
 fset MODES_EXCLUSIVE %C04%G%C --commit and --compact are mutually exclusive.

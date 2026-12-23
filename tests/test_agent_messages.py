@@ -673,7 +673,7 @@ def test_exchanges_are_the_prompt_when_stdin_is_not_a_terminal_and_empty(tmp_pat
 
     _agent(tmp_path, monkeypatch, {"1-user.md": "one"})
     requests = _model(monkeypatch, ["first"])
-    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO()))
     assert cli.main(["--session", "seeded"]) == 0
     assert [request[-1] for request in requests] == [("user", "one")]
 

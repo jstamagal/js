@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import os
 import re
 import sys
@@ -63,11 +62,16 @@ from .tool_binaries import resolve_binary
 
 def _latest_session_name(agent_id: str) -> str | None:
     """The most recently started session file for *agent_id*, or None when there is none.
+    When that one was opened and left empty, the newest with messages in it.
 
     A recorded session that no longer exists is treated as absent rather
     than resurrected, so --last never creates an empty session."""
     latest = session_store.read_latest(_paths.agent_cache_dir(agent_id))
-    return str(latest) if latest is not None else None
+    if latest is None or session_catalog.has_messages(latest):
+        return latest and str(latest)
+    chats = sorted(_paths.sessions_root().glob("*/*/session.jsonl"), key=lambda chat: chat.stat().st_mtime, reverse=True)
+    return next((str(chat) for chat in chats if session_catalog.has_messages(chat)
+                 and (session_catalog.first_metadata(chat) or {}).get("agent") == agent_id), str(latest))
 
 
 def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
@@ -182,30 +186,21 @@ def invocation_sources(args: argparse.Namespace) -> InvocationSources:
 _stdin_read: bytes | None = None
 
 
-def _read_stdin_if_piped() -> str:
+def _read_stdin() -> bytes:
     global _stdin_read
+    _stdin_read = sys.stdin.buffer.read()
+    return _stdin_read
+
+
+def _read_stdin_if_piped() -> str:
+    """The text piped in, "" from a terminal or a closed stdin. Bytes that are
+    not text in stdin's encoding read as U+FFFD."""
     if sys.stdin.isatty():
         return ""
     try:
-        buffer = getattr(sys.stdin, "buffer", None)
-        if buffer is None:
-            text = sys.stdin.read()
-            _stdin_read = text.encode("utf-8", errors="surrogateescape")
-            return text
-        _stdin_read = buffer.read()
-        with io.TextIOWrapper(io.BytesIO(_stdin_read), encoding=sys.stdin.encoding,
-                              errors=sys.stdin.errors, newline="") as replay:
-            return replay.read()
+        return _read_stdin().decode(sys.stdin.encoding, "replace")
     except (OSError, ValueError):
         return ""
-
-def _read_stdin_attachment_if_piped() -> bytes:
-    global _stdin_read
-    if sys.stdin.isatty():
-        return b""
-    buffer = getattr(sys.stdin, "buffer", None)
-    _stdin_read = buffer.read() if buffer is not None else sys.stdin.read().encode("utf-8")
-    return _stdin_read
 
 
 # The command-line flags that set a setting: (args attribute, setting). Each
@@ -425,6 +420,11 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cap:
         _start_cap(parser, args)
     if args.loop is not None:
+        try:
+            loop_controller.parse_limit(args.loop)
+        except ValueError as exc:
+            parser.error(str(exc))
+
         def run_loop() -> int:
             try:
                 loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
@@ -434,7 +434,8 @@ def _main(argv: list[str] | None = None) -> int:
                     relay=None if headless.active is None else headless.active.relay,
                 )
             except (ValueError, OSError) as exc:
-                parser.error(str(exc))
+                msgs.warn(msgs.FAILED, error=exc)
+                return 2
 
         if _json_run_requested(args):
             return headless.json_run(run_loop, stream=args.json_stream)
@@ -656,33 +657,13 @@ def _recorded_command(argv: list[str]) -> list[str]:
 
 
 def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
-    """Before any mode: the setting sources with -u and the setting flags in
-    them, the session a bare --session picks, .env, and the -C jail. An exit
+    """Before any mode: the setting sources with the setting flags in them,
+    the session a bare --session picks, .env, the -C jail, and -u. An exit
     code when one of them stops the run."""
     session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv),
                                              "terminal": sys.stdin.isatty()}
     command_line.INVOKED[:] = dispatch_argv
     sources = invocation_sources(args)
-    if args.url:
-        # Desugar before anything reads the extras. Prepended, not appended, so
-        # an explicit --extra on the same command line still overrides a field
-        # the spec filled in.
-        try:
-            endpoint_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
-                                             sources=sources)
-            endpoint = endpoint_uri.parse(args.url, settings=endpoint_settings, env=os.environ)
-            sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
-        except endpoint_uri.EndpointSpecError as exc:
-            msgs.warn(msgs.BAD_URL_SPEC, error=exc)
-            return 2
-    else:
-        # The env layer reads a JS_BASE_URL in the -u form; one it cannot
-        # read, or one another JS_ variable contradicts, stops the run here.
-        try:
-            endpoint_uri.from_env(os.environ)
-        except endpoint_uri.EndpointSpecError as exc:
-            msgs.warn(msgs.BAD_BASE_URL, error=exc)
-            return 2
     flag_extras, flag_error = _setting_flag_extras(args)
     if flag_error is not None:
         return flag_error
@@ -724,6 +705,25 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
                 args.session = str(path)
     if (code := enter_run_directory(args.cd)) is not None:
         return code
+    # The environment has the names .env fills now.
+    if args.url:
+        # Prepended, not appended, so an explicit --extra on the same command
+        # line still overrides a field the spec filled in.
+        try:
+            endpoint = endpoint_uri.parse(args.url, settings=run_settings(sources=sources), env=os.environ)
+        except endpoint_uri.EndpointSpecError as exc:
+            msgs.warn(msgs.BAD_URL_SPEC, error=exc)
+            return 2
+        sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
+        set_invocation(sources)
+    else:
+        # The env layer reads a JS_BASE_URL in the -u form; one it cannot
+        # read, or one another JS_ variable contradicts, stops the run here.
+        try:
+            endpoint_uri.from_env(os.environ)
+        except endpoint_uri.EndpointSpecError as exc:
+            msgs.warn(msgs.BAD_BASE_URL, error=exc)
+            return 2
     for marker in _paths.tracked_markers():
         msgs.warn(msgs.ISOLATE_TRACKED, marker=marker)
     return Setup(sources)
@@ -735,9 +735,10 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
     exit code when the session cannot be named."""
     sources = setup.sources
     if args.last:
-        if args.session is not None:
-            msgs.warn(msgs.LAST_WITH_SESSION)
-            return 2
+        for option, value in (("--session", args.session), ("--session-key", args.session_key)):
+            if value is not None:
+                msgs.warn(msgs.LAST_WITH_SESSION, option=option)
+                return 2
         try:
             last_agent = _invocation_agent(args, sources)
         except ValueError as e:
@@ -880,7 +881,7 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
                 if sys.stdin.isatty():
                     msgs.warn(msgs.STDIN_ATTACHMENT_NOT_PIPED)
                     return 2
-                stdin_attachment = _read_stdin_attachment_if_piped()
+                stdin_attachment = _read_stdin()
             files.append(piece.value)
         # Piped text no piece took goes last, as it follows a -p TEXT.
         if all(piece.value != "-" for piece in pieces) and (stdin_text := _read_stdin_if_piped()).strip():
@@ -892,8 +893,11 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
         if sys.stdin.isatty():
             msgs.warn(msgs.STDIN_ATTACHMENT_NOT_PIPED)
             return 2
-        stdin_attachment = _read_stdin_attachment_if_piped()
+        stdin_attachment = _read_stdin()
         prompt = args.prompt or ""
+        if not stdin_attachment and not prompt.strip():
+            # Nothing was piped: it is no message.
+            files = [name for name in files if name != "-"]
     elif exchanges_only:
         prompt = None
     elif args.prompt in {None, "-"}:

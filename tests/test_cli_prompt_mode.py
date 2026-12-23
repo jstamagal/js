@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
@@ -445,15 +446,8 @@ def test_js_prompt_mode_persists_turn_for_repl_continuity(monkeypatch, tmp_path,
 def test_js_prompt_mode_reads_pipe_without_prompt_flag(monkeypatch):
     calls: list[dict] = []
 
-    class StdinStub:
-        def isatty(self):
-            return False
-
-        def read(self):
-            return "Reply with PIPE_OK"
-
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append({"prompt": prompt, **kwargs}) or 0)
-    monkeypatch.setattr(cli.sys, "stdin", StdinStub())
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"Reply with PIPE_OK")))
 
     assert cli.main([]) == 0
     assert [call["prompt"] for call in calls] == ["Reply with PIPE_OK"]
@@ -463,15 +457,8 @@ def test_js_prompt_mode_reads_pipe_without_prompt_flag(monkeypatch):
 def test_js_prompt_flag_reads_pipe(monkeypatch):
     calls: list[str] = []
 
-    class StdinStub:
-        def isatty(self):
-            return False
-
-        def read(self):
-            return "Reply with PIPE_FLAG_OK"
-
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append(prompt) or 0)
-    monkeypatch.setattr(cli.sys, "stdin", StdinStub())
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"Reply with PIPE_FLAG_OK")))
 
     assert cli.main(["-p"]) == 0
     assert calls == ["Reply with PIPE_FLAG_OK"]
@@ -480,18 +467,48 @@ def test_js_prompt_flag_reads_pipe(monkeypatch):
 def test_prompt_instruction_combines_with_piped_stdin(monkeypatch):
     calls: list[str] = []
 
-    class StdinStub:
-        def isatty(self):
-            return False
-
-        def read(self):
-            return "diff --git a/file b/file\n+changed\n"
-
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append(prompt) or 0)
-    monkeypatch.setattr(cli.sys, "stdin", StdinStub())
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"diff --git a/file b/file\n+changed\n")))
 
     assert cli.main(["-p", "review this patch"]) == 0
     assert calls == ["review this patch\n\ndiff --git a/file b/file\n+changed"]
+
+
+@pytest.mark.parametrize("argv", [["-p", "review"], ["-p"], []])
+def test_piped_bytes_that_are_not_utf8_still_reach_the_model(monkeypatch, argv):
+    calls: list[str] = []
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append(prompt) or 0)
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"caf\xe9 au lait"), encoding="utf-8"))
+    assert cli.main(argv) == 0
+    assert calls == ["\n\n".join([*argv[1:], "caf\N{REPLACEMENT CHARACTER} au lait"])]
+
+
+@pytest.mark.parametrize("source", [".env", "jail"])
+def test_the_url_option_takes_its_model_and_key_from_dotenv(monkeypatch, tmp_path, source):
+    for name in ("JS_MODEL", "JS_API_KEY"):
+        # Set first, so what .env puts there is taken out again.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("JS_MODEL=from-dotenv\nJS_API_KEY=dotenv-key\n")
+    (tmp_path / "work").mkdir()
+    seen = []
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: seen.extend(kwargs["sources"].extras) or 0)
+    jail = ["-C", "work"] if source == "jail" else []
+    assert cli.main([*jail, "-u", "http://127.0.0.1:9/v1", "-n", "-p", "hi"]) == 0
+    assert {"MODEL=from-dotenv", "API_KEY=dotenv-key", "BASE_URL=http://127.0.0.1:9/v1"} <= set(seen)
+
+
+def test_an_error_inside_a_loop_is_not_a_usage_error(monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise OSError("no more processes")
+
+    monkeypatch.setattr(cli.loop_controller, "run", fail)
+    assert cli.main(["--loop", "2", "-p", "hi"]) == 2
+    err = capsys.readouterr().err
+    assert "no more processes" in err and "usage" not in err.lower()
+    with pytest.raises(SystemExit):
+        cli.main(["--loop", "soon", "-p", "hi"])
 
 
 def test_prompt_model_override_is_preserved_in_continue_hint(monkeypatch, tmp_path, capsys):
@@ -643,17 +660,10 @@ NO_SAVE_WARNING = msgs.NOT_SAVED_NO_RESUME.line(colour=False)
 def test_js_pipe_modes_no_save_pass_save_false(monkeypatch, capsys):
     calls: list[dict] = []
 
-    class StdinStub:
-        def isatty(self):
-            return False
-
-        def read(self):
-            return "Reply with PIPE_NO_SAVE_OK"
-
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append({"prompt": prompt, **kwargs}) or 0)
-    monkeypatch.setattr(cli.sys, "stdin", StdinStub())
 
     for argv in (["--no-save"], ["--no-save", "-p"], ["-n", "-p", "hi"]):
+        monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"Reply with PIPE_NO_SAVE_OK")))
         assert cli.main(argv) == 0
         err = capsys.readouterr().err
         assert err.splitlines().count(NO_SAVE_WARNING) == 1
@@ -884,19 +894,12 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
     target.mkdir()
     calls: list[dict] = []
 
-    class StdinStub:
-        def isatty(self):
-            return False
-
-        def read(self):
-            return "mostly docs cleanup\n"
-
     def run_prompt_stub(prompt, **kwargs):
         calls.append({"prompt": prompt, **kwargs})
         return 0
 
     monkeypatch.setattr(prompt_run, "run", run_prompt_stub)
-    monkeypatch.setattr(cli.sys, "stdin", StdinStub())
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"mostly docs cleanup\n")))
 
     actual = cli.main(["--commit", str(target), "-p", "-"])
 

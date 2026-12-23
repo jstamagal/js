@@ -260,6 +260,14 @@ def test_a_numbered_prompt_of_dash_is_stdin_in_its_place(monkeypatch, tmp_path):
     assert seen[0].index("piped words") < seen[0].index("Read the above. Summarize")
 
 
+@pytest.mark.parametrize("prompt", [[], ["-p", ""], ["-p", " "]])
+def test_an_empty_stdin_attachment_is_no_message(monkeypatch, tmp_path, prompt):
+    code, seen = _sent(monkeypatch, tmp_path, [*prompt, "-f", "-"], stdin=b"")
+    assert (code, seen) == (2, [])
+    code, seen = _sent(monkeypatch, tmp_path, ["-p", "read it", "-f", "-"], stdin=b"")
+    assert code == 0 and "read it" in seen[0]
+
+
 def test_piped_text_no_numbered_piece_takes_goes_last(monkeypatch, tmp_path):
     code, seen = _sent(monkeypatch, tmp_path, ["-p0", "Summarize the text below"], stdin=b"the body\n")
     assert code == 0

@@ -512,6 +512,16 @@ def for_model(spec: PromptSpec, cfg) -> PromptSpec:
     return load_configured_prompt_spec(cfg, expand=False)
 
 
+def check_tools_option(cfg) -> None:
+    """Raise ValueError for a --tools entry that names no tool of the registry
+    the run's surface is selected from. An entry may also name an MCP server or
+    its tools, which the run loads through tool_discovery."""
+    registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
+    unmatched = current().unmatched_tools(registry.tools, getattr(cfg, "settings", None))
+    if unmatched:
+        raise ValueError(msgs.TOOLS_ENTRY_MATCHES_NOTHING.text(entry=unmatched[0]))
+
+
 def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
     options = current()
     if options.append_system_prompt:
@@ -524,13 +534,7 @@ def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
     # cycle fails the prompt load with one line instead of a later traceback.
     policy.expand(spec.tool_selectors, policy.load_tools_config(), f"agent {getattr(cfg, 'agent_id', '')!r}")
     if options.tools is not None:
-        # The registry the run's surface is selected from. An entry may also
-        # name an MCP server or its tools, which the run loads through
-        # tool_discovery.
-        registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
-        unmatched = options.unmatched_tools(registry.tools, getattr(cfg, "settings", None))
-        if unmatched:
-            raise ValueError(msgs.TOOLS_ENTRY_MATCHES_NOTHING.text(entry=unmatched[0]))
+        check_tools_option(cfg)
     if expand:
         spec = _expand_spec(spec, cfg)
     return spec

@@ -2,10 +2,20 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
-from . import agent_catalog, listings, paths, run_assembly, setting_layers, settings, skills
+from . import (
+    agent_catalog,
+    listings,
+    paths,
+    persona,
+    run_assembly,
+    setting_layers,
+    settings,
+    skills,
+)
 from .config import validate_agent_id
 from .toolkit import policy
 
@@ -26,8 +36,8 @@ def run_verify(args: argparse.Namespace) -> int:
 def verify(agent: str | None = None) -> list[str]:
     """Every error of the configuration: the config layers (settings files
     and jsrc files), tools.yaml, each agent's problems as the agent catalog
-    finds them (`js.agent_catalog`), and the reachable skills. ``agent``
-    checks that one agent and skips the config layers."""
+    finds them (`js.agent_catalog`), the --tools entries, and the reachable
+    skills. ``agent`` checks that one agent and skips the config layers."""
     errors: list[str] = []
     home = paths.home()
     project = Path.cwd()
@@ -61,10 +71,15 @@ def verify(agent: str | None = None) -> list[str]:
                 check(path, validate_config)
         agent_ids = None
 
-    try:
-        provider = run_assembly.from_env(None, save_session=False).provider_id
-    except Exception:  # noqa: BLE001 - with no settled provider, a pinned model must name one
-        provider = None
+    provider = None
+    # With no settled provider, a pinned model must name one.
+    with contextlib.suppress(Exception):
+        cfg = run_assembly.from_env(None, save_session=False)
+        provider = cfg.provider_id
+        try:
+            persona.check_tools_option(cfg)
+        except ValueError as exc:
+            errors.append(str(exc))
     for entry in agent_catalog.entries(roots, names=agent_ids, provider=provider):
         errors.extend(f'{entry.directory}: {problem.detail}' for problem in entry.problems)
 
