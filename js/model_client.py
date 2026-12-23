@@ -163,7 +163,8 @@ def resolve_model(
     if wire.provider is not None:
         providers.assert_endpoint_configured(wire.provider, provider_base_url)
 
-    headers = _without_framing(provider_headers)
+    # Folds names that differ only in case: the last one is sent.
+    headers = _without_framing(with_extra_headers(None, provider_headers))
     # ai>=0.2.1 flipped the openai SDK's default wire to the Responses API; every
     # chat-completions endpoint js targets through the openai SDK (opencode-go,
     # mimo, ollama, llama.cpp, custom OpenAI-compatible bases) 404s on /responses.
