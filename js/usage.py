@@ -178,10 +178,10 @@ def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | N
     """The `CallUsage` of an SDK usage object (None when the provider sent
     none), priced from the catalog, with the time-of-day factor of the route
     at epoch ``at`` (now by default), the time the call is recorded at."""
-    raw = getattr(usage, "raw", None) if usage is not None else None
+    raw = getattr(usage, "raw", None)
     tokens = {
         "input_tokens": _count(getattr(usage, "input_tokens", 0)),
-        "output_tokens": _count(getattr(usage, "output_tokens", 0) or getattr(usage, "completion_tokens", 0)),
+        "output_tokens": _count(getattr(usage, "output_tokens", 0)),
         "cache_read_tokens": _count(getattr(usage, "cache_read_tokens", 0)),
         "cache_write_tokens": _count(getattr(usage, "cache_write_tokens", 0)),
         "reasoning_tokens": _count(getattr(usage, "reasoning_tokens", 0)),

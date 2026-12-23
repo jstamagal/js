@@ -428,7 +428,7 @@ class ModelCaller:
                               cached_tokens=context.last_cached_tokens)
         out_tokens = 0
         if usage:
-            out_tokens = int(getattr(usage, "output_tokens", 0) or getattr(usage, "completion_tokens", 0) or 0)
+            out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
         context.last_output_tokens = out_tokens
         self._status.settle(out_tokens)
         if self._call_stats is not None:
