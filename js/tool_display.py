@@ -525,6 +525,14 @@ def _program(block: _Block, name: str, args: dict, level: int, preview: int) -> 
         block.note(_hidden(hidden))
 
 
+def _said_rows(name: str, args: dict, colours: Theme) -> list[Text]:
+    """What the call itself said (`Presentation.said`), a row a line."""
+    said = args.get(declared(name).said or "")
+    if not isinstance(said, str) or not said.strip():
+        return []
+    return [Text(line, colours.panel_text) for line in clean(said).strip("\n").split("\n")]
+
+
 def _result_rows(output: ScreenResult, colours: Theme) -> list[Text]:
     return [Text(line, colours.error if output.is_error else colours.warn if err else colours.panel_text)
             for line, err in output.lines]
@@ -555,8 +563,8 @@ def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, 
                     preview: int, malformed: bool, can_unfold: bool) -> None:
     """A finished exchange at TOOLS_DISPLAY 1."""
     colours = block.theme
-    shown = declared(name)
-    command = kind == "command" or shown.result == "command"
+    header = functools.partial(block.header, name, args, malformed=malformed)
+    command = kind == "command" or declared(name).result == "command"
     row = bookkeeping_row(name, args, output) if kind in ("bookkeeping", "agent") and not malformed else None
     show_details = output.bookkeeping is not None and output.bookkeeping.show_details
     if row is not None and (can_unfold or not (output.failed or show_details)):
@@ -565,48 +573,41 @@ def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, 
     if output.answer:
         # It worked and answered no: what the answer means, and the last line it printed.
         last = _last_line(output)
-        block.header(name, args, malformed=malformed,
-                     tail=" · ".join([output.answer, last] if last else [output.answer]), tail_style=colours.warn)
+        header(tail=" · ".join([output.answer, last] if last else [output.answer]), tail_style=colours.warn)
         return
     if output.failed:
         if command:
             parts = [msgs.TOOL_EXIT_CODE.words(exit_code=output.exit_code)] if output.exit_code else []
             last = _last_line(output)
-            block.header(name, args, malformed=malformed,
-                         tail=" · ".join([*parts, last] if last else parts), tail_style=colours.error)
+            header(tail=" · ".join([*parts, last] if last else parts), tail_style=colours.error)
             return
         if kind == "quiet" and len(output.lines) == 1:
-            block.header(name, args, malformed=malformed, tail=output.lines[0][0].strip(),
-                         tail_style=colours.error)
+            header(tail=output.lines[0][0].strip(), tail_style=colours.error)
             return
-        block.header(name, args, malformed=malformed)
-        _capped(block, _result_rows(output, colours), preview, lambda rows: block.panel(rows))
+        header()
+        _capped(block, _result_rows(output, colours), preview, block.panel)
         if output.tries is not None:
             block.note(msgs.TOOL_TRIES_LEFT.body_runs(left=output.tries[0], allowed=output.tries[1]), colours.error)
         return
     if kind == "quiet":
-        block.header(name, args, malformed=malformed)
+        header()
         return
     if command:
-        block.header(name, args, malformed=malformed, tail=_last_line(output))
+        header(tail=_last_line(output))
         return
     diff = _diff_view(output, colours)
     if diff is not None:
         rows, lead = diff
-        block.header(name, args, malformed=malformed, tail=lead)
+        header(tail=lead)
         _capped(block, rows, preview, lambda shown: block.numbered(shown, sign=2))
         return
-    said = args.get(shown.said or "")
-    if isinstance(said, str) and said.strip():
-        block.header(name, args, malformed=malformed, tail=_last_line(output))
-        lines = [Text(line, colours.panel_text) for line in clean(said).strip("\n").split("\n")]
-        _capped(block, lines, preview, lambda rows: block.panel(rows))
+    said = _said_rows(name, args, colours)
+    if said or kind == "diff" or len(output.lines) <= 1:
+        header(tail=_last_line(output))
+        _capped(block, said, preview, block.panel)
         return
-    if kind == "diff" or len(output.lines) <= 1:
-        block.header(name, args, malformed=malformed, tail=_last_line(output))
-        return
-    block.header(name, args, malformed=malformed)
-    _capped(block, _result_rows(output, colours), preview, lambda rows: block.panel(rows))
+    header()
+    _capped(block, _result_rows(output, colours), preview, block.panel)
 
 
 def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, level: int,
@@ -616,11 +617,9 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
     colours = block.theme
     block.header(name, args, malformed=malformed)
     _program(block, name, args, level, preview)
-    said = args.get(declared(name).said or "")
-    if isinstance(said, str) and said.strip():
-        # What the call itself said, which TOOLS_DISPLAY 1 shows in place of the result.
-        lines = [Text(line, colours.panel_text) for line in clean(said).strip("\n").split("\n")]
-        _capped(block, lines, preview if level == 2 else len(lines), lambda rows: block.panel(rows))
+    # TOOLS_DISPLAY 1 shows this in place of the result.
+    said = _said_rows(name, args, colours)
+    _capped(block, said, preview if level == 2 else len(said), block.panel)
     limit = preview if level == 2 else max(len(output.lines), 1)
     note_style = colours.error if output.failed else colours.warn if output.answer else ""
     if not output.lines:
@@ -631,14 +630,14 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
     diff = _diff_view(output, colours)
     if read is not None:
         rows, of = read
-        shown = _capped(block, rows, limit, lambda part: block.numbered(part))
+        shown = _capped(block, rows, limit, block.numbered)
         block.note(metrics(output, shown=shown, lines=len(rows), of=of), note_style)
     elif diff is not None:
         rows, lead = diff
         _capped(block, rows, limit, lambda part: block.numbered(part, sign=2))
         block.note(lead, note_style)
     else:
-        shown = _capped(block, _result_rows(output, colours), limit, lambda part: block.panel(part))
+        shown = _capped(block, _result_rows(output, colours), limit, block.panel)
         block.note(metrics(output, shown=shown), note_style)
 
 

@@ -178,10 +178,10 @@ def test_stats_prints_the_box_the_exit_prints_then_the_cost_then_the_messages(tm
     live = usage.totals(parent)
     assert live.calls == 3
     after = shown.removeprefix(at_exit).splitlines()
-    assert after[0] == msgs.COST_TOTAL.plain(calls="3 calls", cost=msgs.COST_PARTLY_PRICED.text(
+    assert after[0] == msgs.COST_TOTAL.line(colour=False, calls="3 calls", cost=msgs.COST_PARTLY_PRICED.text(
         cost=usage.format_dollars(live.cost), calls="1 call"))
     assert [line.split(":")[0].strip() for line in after[2:-1]] == ["gpt-5", "no-such-model-xyz"]
-    assert after[-1] == msgs.TURNS_COUNT.plain(messages="1 message")
+    assert after[-1] == msgs.TURNS_COUNT.line(colour=False, messages="1 message")
     assert "chat     : repl-2026-12-17-16-01" in shown
     assert "resume   : " + repl.resume_command(cfg, state) in shown
     assert "tools    : 2 calls · 1 ok · 1 failed · 50.0%" in shown
@@ -194,7 +194,7 @@ def test_stats_in_a_session_that_is_not_saved_says_so_and_prints_its_totals(caps
     repl_session_commands.COMMANDS["stats"].run("", state, cfg)
 
     assert capsys.readouterr().out.splitlines() == [
-        msgs.SUMMARY_NOT_SAVED.plain(), msgs.COST_NONE.plain(), msgs.TURNS_COUNT.plain(messages="1 message")]
+        msgs.SUMMARY_NOT_SAVED.line(colour=False), msgs.COST_NONE.line(colour=False), msgs.TURNS_COUNT.line(colour=False, messages="1 message")]
 
 
 def test_the_exit_prints_only_the_resume_line_when_the_run_made_no_call(tmp_path, monkeypatch, capsys):

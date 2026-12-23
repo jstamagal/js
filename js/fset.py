@@ -716,8 +716,3 @@ def to_rich(parts: list[Run], style: str = "") -> Any:
     return text
 
 
-def render(fmt: str, fields: list[Word], *, colour: bool = True) -> str:
-    """`runs` of ``fields`` (`words`) as `to_ansi`, or `to_plain` when
-    ``colour`` is False."""
-    parts = runs(fmt, words(fields))
-    return to_ansi(parts) if colour else to_plain(parts)

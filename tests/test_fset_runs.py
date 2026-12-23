@@ -69,7 +69,7 @@ def test_every_style_js_opens_on_a_speaker_line_is_closed(monkeypatch):
                 fset.set_entry("COLOR_USER_MARK", "$NOT_A_COLOUR")
                 fset.set_entry("COLOR_AGENT_MARK", "$NOT_A_COLOUR")
             for text in (display.user_line("hello"), display.prompt(), display.agent_speaker()[0],
-                         msgs.SAVE_FAILED.line(error="x"), fset.render("%C04a%C b $0", ["c"])):
+                         msgs.SAVE_FAILED.line(error="x"), fset.to_ansi(fset.runs("%C04a%C b $0", fset.words(["c"])))):
                 assert _closed(text), (no_color, mark_colour, repr(text))
 
 

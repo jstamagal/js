@@ -266,17 +266,22 @@ class _Markdown(Markdown):
     drawn bold without its `**`. Italic and strikethrough keep their `*`, `_`
     and `~~` markers inside the style, a backslash escape or an entity is
     drawn as written, and HTML is text, so a shell command written outside a
-    code fence copies off the screen with its glob stars."""
+    code fence copies off the screen with its glob stars. Inline code is a
+    chip: MARKDOWN_INLINE_PADDING each side of it."""
 
     elements = {**Markdown.elements, "table_open": _FoldingTable}
 
-    def __init__(self, markup: str, **options: Any) -> None:
-        super().__init__("", **options)
-        self.markup = markup
-        self.parsed = _SOURCE_PARSER.parse(markup)
-        for token in self.parsed:
+    def __init__(self, tokens: list[Token]) -> None:
+        # Not rich's own, which builds a parser and parses with it.
+        self.parsed = tokens
+        self.code_theme = self.inline_code_theme = fset.code_style()
+        self.inline_code_lexer = self.justify = None
+        self.style = "none"
+        self.hyperlinks = False
+        padding, hard_breaks = setting(None, "MARKDOWN_INLINE_PADDING"), setting(None, "MARKDOWN_HARD_BREAKS")
+        for token in tokens:
             if token.children:
-                token.children = _with_source(token.children)
+                token.children = _with_source(token.children, padding, hard_breaks)
 
 
 # commonmark with HTML off, so a tag is text; text_join off, so an escape or
@@ -288,13 +293,18 @@ _MARKER_OPEN = {"em_open", "s_open"}
 _MARKER_CLOSE = {"em_close", "s_close"}
 
 
-def _with_source(children: list[Token]) -> list[Token]:
+def _with_source(children: list[Token], padding: str, hard_breaks: bool) -> list[Token]:
     """Inline tokens with escapes, entities and the italic and strikethrough
-    markers markdown-it consumed put back as text."""
+    markers markdown-it consumed put back as text, ``padding`` around inline
+    code, and with ``hard_breaks`` each newline a line break."""
     kept: list[Token] = []
     for child in children:
         if child.type == "text_special":
             child.type, child.content = "text", child.markup
+        elif child.type == "code_inline":
+            child.content = f"{padding}{child.content}{padding}"
+        elif child.type == "softbreak" and hard_breaks:
+            child.type = "hardbreak"
         if child.type in _MARKER_CLOSE:
             kept.append(Token("text", "", 0, content=child.markup))
         kept.append(child)
@@ -348,47 +358,42 @@ def _highlighted(code: str, info: str) -> str:
     return drawn[:-1] if drawn.endswith("\n") and not code.endswith("\n") else drawn
 
 
-def render_markdown(source: str, width: int) -> str:
+def render_markdown(source: str, width: int, tokens: list[Token] | None = None) -> str:
     """ANSI rendering of Markdown source at `width` columns: no blank lines
     before or after, ending in one newline. A top-level code block skips rich
-    and goes to `render_code_fence`; the text between goes to rich."""
+    and goes to `render_code_fence`; the text between goes to rich.
+    ``tokens`` is ``source`` parsed, from a caller that has it; they are
+    used up."""
+    if tokens is None:
+        tokens = _SOURCE_PARSER.parse(source)
+    blocks = [token for token in tokens
+              if not token.level and token.type in {"fence", "code_block"} and token.map]
+    if not blocks:
+        return _render_rich(tokens, width) + "\n"
     lines = source.split("\n")
     pieces: list[str] = []
     start = 0
-    for token in _SOURCE_PARSER.parse(source):
-        if token.level or token.type not in {"fence", "code_block"} or not token.map:
-            continue
-        before = "\n".join(lines[start:token.map[0]])
-        if before.strip():
-            pieces.append(_render_rich(before, width))
-        pieces.append(render_code_fence("\n".join(lines[token.map[0]:token.map[1]]), token.info.strip()))
-        start = token.map[1]
-    rest = "\n".join(lines[start:])
-    if rest.strip() or not pieces:
-        pieces.append(_render_rich(rest, width))
+
+    def prose(end: int | None) -> None:
+        text = "\n".join(lines[start:end])
+        if text.strip():
+            pieces.append(_render_rich(_SOURCE_PARSER.parse(text), width))
+
+    for block in blocks:
+        first, after = block.map
+        prose(first)
+        pieces.append(render_code_fence("\n".join(lines[first:after]), block.info.strip()))
+        start = after
+    prose(None)
     return "\n\n".join(pieces) + "\n"
 
 
-def _render_rich(source: str, width: int) -> str:
-    """rich's rendering of Markdown with no top-level code block, no blank
-    lines before or after. Inline code is a chip: its text in COLOR_CODE on
-    COLOR_PANEL, a space of padding each side."""
+def _render_rich(tokens: list[Token], width: int) -> str:
+    """rich's rendering of parsed Markdown with no top-level code block, no
+    blank lines before or after."""
     console = render_console(width, _markdown_styles(theme()))
-    document = _Markdown(source, code_theme=fset.code_style(), hyperlinks=False)
-    for token in document.parsed:
-        for child in token.children or ():
-            if child.type == "code_inline":
-                padding = setting(None, "MARKDOWN_INLINE_PADDING")
-                child.content = f"{padding}{child.content}{padding}"
-            elif child.type == "softbreak" and setting(None, "MARKDOWN_HARD_BREAKS"):
-                child.type = "hardbreak"
-    console.print(document)
+    console.print(_Markdown(tokens))
     return _rendered_text(console, width).strip("\n")
-
-
-def _block_starts(source: str) -> list[int]:
-    """Source line numbers where each top-level Markdown block begins."""
-    return [token.map[0] for token in _SOURCE_PARSER.parse(source) if token.level == 0 and token.map]
 
 
 # --------------------------------------------------------------------------
@@ -455,6 +460,89 @@ class TtyLive:
         self._flush()
 
 
+class _PlainFlow:
+    """Text flowed under a speaker's ``mark`` as it arrives, word-wrapped to
+    the text column ``indent``: a word is held until the space or newline
+    after it shows whether it fits on the row, and a word as wide as a whole
+    row goes out a row at a time as it grows. A tab is spaces to the next stop."""
+
+    def __init__(self, mark: str, indent: int) -> None:
+        self._mark, self._indent = mark, indent
+        self._room = 0  # columns of a row
+        self._used = 0  # columns the row holds
+        self._spaces = 0  # spaces held after them
+        self._word, self._word_cells = "", 0
+        self._row_start = True
+
+    def _measure(self) -> None:
+        self._room = block_width() - self._indent
+
+    def feed(self, text: str) -> str:
+        """What ``text`` adds to the screen."""
+        self._measure()
+        out: list[str] = []
+        for char in text:
+            if char == "\n":
+                out.append(self._place_word() + self._place_spaces() + "\n")
+                self._used, self._row_start = 0, True
+            elif char in " \t":
+                out.append(self._place_word())
+                self._spaces += 1 if char == " " else TAB - (self._used + self._spaces) % TAB
+            else:
+                cell = get_cwidth(char)
+                if self._word_cells + cell > self._room:
+                    # The held word fills a row by itself: it goes out now.
+                    out.append(self._place_word() + self._new_row())
+                self._word += char
+                self._word_cells += cell
+        return "".join(out)
+
+    def end(self) -> str:
+        """The word and the spaces still held."""
+        self._measure()
+        return self._place_word() + self._place_spaces()
+
+    def _new_row(self) -> str:
+        self._used = self._spaces = 0
+        return "\n" + " " * self._indent
+
+    def _place_spaces(self) -> str:
+        """The spaces held after the row's last word, as many as the row has
+        room for, and none held any longer."""
+        spaces = 0 if self._row_start else min(self._spaces, max(self._room - self._used, 0))
+        self._spaces = 0
+        return " " * spaces
+
+    def _place_word(self) -> str:
+        """The held word placed on the current row, or on a new one under
+        the text column when it does not fit."""
+        word, size = self._word, self._word_cells
+        if not word:
+            return ""
+        self._word, self._word_cells = "", 0
+        out = ""
+        if self._row_start:
+            out = self._mark or " " * self._indent
+            self._mark, self._row_start = "", False
+        if self._used + self._spaces + size > self._room and (not out or self._spaces):
+            # It does not fit after what the row holds, its leading spaces
+            # included: those stay on this row, the word starts the next.
+            out += self._place_spaces() + self._new_row()
+        if self._used + self._spaces + size > self._room:
+            # The terminal is narrower than when the word came in, or than one
+            # wide character: the word breaks at the column.
+            start = 0
+            for end in cut_points(word, self._room - self._used - self._spaces, self._room, words=False)[:-1]:
+                out += " " * self._spaces + word[start:end] + self._new_row()
+                start = end
+            word = word[start:]
+            size = cells(word)
+        out += " " * self._spaces + word
+        self._used += self._spaces + size
+        self._spaces = 0
+        return out
+
+
 class Display:
     """One stream of answer text.
 
@@ -494,6 +582,7 @@ class Display:
         self._trailing: asyncio.TimerHandle | None = None
         self._committed_any = False
         self._speaker: tuple[str, int] | None = None
+        self._flow: _PlainFlow | None = None
         self._spoke = False
         self._cleaner = StreamCleaner()
 
@@ -516,8 +605,7 @@ class Display:
         """Hang the stream off `mark`: its first row starts with it and every
         other row starts `indent` columns in."""
         self._speaker, self._spoke = (mark if self._colour else fset.plain(mark), indent), False
-        self._word, self._spaces, self._row_used, self._row_start = "", 0, 0, True
-        self._word_cells = 0
+        self._flow = _PlainFlow(*self._speaker)
 
     def _width(self) -> int:
         assert self.live is not None
@@ -533,78 +621,6 @@ class Display:
             self._spoke = True
         return hung
 
-    def _hang_plain(self, text: str) -> str:
-        """``text`` flowed under the speaker's mark, word-wrapped to the text
-        column: a word is held until the space or newline after it shows
-        whether it fits on the row, and a word as wide as a whole row goes
-        out a row at a time as it grows. A tab is spaces to the next stop."""
-        if self._speaker is None:
-            return text
-        mark, indent = self._speaker
-        room = block_width() - indent
-        out: list[str] = []
-        for char in text:
-            if char == "\n":
-                out.append(self._flush_word())
-                out.append(self._held_spaces() + "\n")
-                self._row_used, self._spaces, self._row_start = 0, 0, True
-            elif char in " \t":
-                out.append(self._flush_word())
-                self._spaces += 1 if char == " " else TAB - (self._row_used + self._spaces) % TAB
-            else:
-                cell = get_cwidth(char)
-                if self._word_cells + cell > room:
-                    # The held word fills a row by itself: it goes out now.
-                    out.append(self._flush_word())
-                    out.append("\n" + " " * indent)
-                    self._row_used, self._spaces = 0, 0
-                self._word += char
-                self._word_cells += cell
-        return "".join(out)
-
-    def _held_spaces(self) -> str:
-        """The spaces held after the row's last word, as many as the row has
-        room for, and none held any longer."""
-        if self._speaker is None:
-            return ""
-        room = block_width() - self._speaker[1]
-        spaces = " " * min(self._spaces, max(room - self._row_used, 0)) if not self._row_start else ""
-        self._spaces = 0
-        return spaces
-
-    def _flush_word(self) -> str:
-        """The held word placed on the current row, or on a new one under
-        the text column when it does not fit."""
-        if not self._word:
-            return ""
-        mark, indent = self._speaker  # type: ignore[misc]
-        room = block_width() - indent
-        out = ""
-        if self._row_start:
-            out = " " * indent if self._spoke else mark
-            self._spoke, self._row_start = True, False
-        word = self._word
-        size = cells(word)
-        if self._row_used + self._spaces + size > room and (not out or self._spaces):
-            # It does not fit after what the row holds, its leading spaces
-            # included: those stay on this row, the word starts the next.
-            out += " " * min(self._spaces, max(room - self._row_used, 0)) + "\n" + " " * indent
-            self._row_used, self._spaces = 0, 0
-        if self._row_used + self._spaces + size > room:
-            # A word wider than the row (a run of wide characters with no
-            # space) breaks at the column, one pass over it.
-            cuts = cut_points(word, room - self._row_used - self._spaces, room, words=False)
-            start = 0
-            for end in cuts[:-1]:
-                out += " " * self._spaces + word[start:end] + "\n" + " " * indent
-                start, self._row_used, self._spaces = end, 0, 0
-            word = word[start:]
-            size = cells(word)
-        out += " " * self._spaces + word
-        self._row_used += self._spaces + size
-        self._spaces, self._word, self._word_cells = 0, "", 0
-        return out
-
     def chunk(self, field: str, text: str) -> None:
         if not text:
             return
@@ -614,9 +630,7 @@ class Display:
         cleaned = self._cleaner.feed(text)
         if self.live is None:
             if cleaned:
-                self._write(self._hang_plain(cleaned))
-                self._last_char = cleaned[-1]
-                self._wrote = True
+                self._write_plain(cleaned)
                 self._flush()
             return
         self._source += cleaned
@@ -627,6 +641,10 @@ class Display:
             self._refreshed = time.monotonic()
         elif self._trailing is None:
             self._hold(wait)
+
+    def _write_plain(self, text: str) -> None:
+        self._write(self._flow.feed(text) if self._flow is not None else text)
+        self._last_char, self._wrote = text[-1], True
 
     def _hold(self, wait: float) -> None:
         """Draw the open block in ``wait`` seconds (`_draw_held_back`)."""
@@ -668,7 +686,8 @@ class Display:
     def _refresh(self) -> None:
         assert self.live is not None
         value = self._source
-        starts = _block_starts(value)
+        tokens: list[Token] | None = _SOURCE_PARSER.parse(value)
+        starts = [token.map[0] for token in tokens if token.level == 0 and token.map]
         if len(starts) > 1:
             # markdown-it numbers lines by "\n" only; splitlines() would also
             # split on U+2028/U+2029, which clean() keeps, and cut mid-block.
@@ -676,10 +695,10 @@ class Display:
             cut = starts[-1]
             self._commit("\n".join(lines[:cut]) + "\n")
             value = "\n".join(lines[cut:])
-            self._source = value
-        self._draw_live(value)
+            self._source, tokens = value, None
+        self._draw_live(value, tokens)
 
-    def _draw_live(self, value: str) -> None:
+    def _draw_live(self, value: str, tokens: list[Token] | None = None) -> None:
         assert self.live is not None
         if not value.strip():
             return
@@ -688,7 +707,7 @@ class Display:
                 self._hold(self.refresh_s)
             return
         separator = "\n" if self._committed_any else ""
-        self.live.update(separator + self._hung(render_markdown(value, self._width()), keep=False))
+        self.live.update(separator + self._hung(render_markdown(value, self._width(), tokens), keep=False))
 
     def finish(self) -> None:
         """Commit whatever is open and end the stream on a fresh line."""
@@ -697,8 +716,7 @@ class Display:
         if held and self.live is not None:
             self._source += held
         elif held:
-            self._write(self._hang_plain(held))
-            self._last_char, self._wrote = held[-1], True
+            self._write_plain(held)
         if self.live is not None:
             value = self._source
             if value.strip():
@@ -706,7 +724,7 @@ class Display:
             self._source = ""
             self._committed_any = False
         elif self._wrote:
-            held = self._flush_word() + self._held_spaces() if self._speaker is not None else ""
+            held = self._flow.end() if self._flow is not None else ""
             if held:
                 self._write(held)
             if self._last_char != "\n":
