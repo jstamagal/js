@@ -96,12 +96,11 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 
 - **Steer** = a user message appended at a tool boundary,
   after a batch's results, when another round follows. The model reads it
-  before its next call. It never interrupts a running call or stream. The REPL,
-  `-p` and swarm mark it `"steered": True`, so `last_user_message_index` does
-  not treat it as the start of a new turn. Subagent steers (window lines, job
-  inbox) carry no such flag.
-- REPL `STEER_MODE` (default `now`): `now` puts lines typed mid-turn in
-  `steer_inbox`, the turn takes them at its next boundary, and leftovers run
+  before its next call. It never interrupts a running call or stream. It is
+  marked `"steered": True`, so `last_user_message_index` does not treat it as
+  the start of a new turn.
+- REPL `STEER_MODE` (default `now`): `now` marks lines typed mid-turn as
+  steering, the turn takes them at its next boundary, and leftovers run
   as one message after the turn. `batch` joins the lines queued behind a turn
   into one message. `one` queues each line as its own turn.
 - `-p` steers with finished background-task notes only (a protocol client
