@@ -107,7 +107,7 @@ def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, mon
 
     notice = snippets.render("prompt-changed")
     users = [m["content"] for m in load_messages(session) if m["role"] == "user"]
-    assert users == ["first", notice, "second", "third"]
+    assert users == ["first", f"second\n\n{notice}", "third"]
     # The session keeps the system prompt it started with.
     assert requests[2][0] == requests[0][0]
 

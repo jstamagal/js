@@ -15,6 +15,7 @@ from . import (
     messages as msgs,
     paths as _paths,
     prompt_run,
+    run_assembly,
     snippets,
 )
 from .config import (
@@ -151,7 +152,7 @@ def run_commit(target: str | None,
         reasoning=reasoning,
         maxout=maxout,
         sources=sources,
-        config_pins=True,
+        mode=run_assembly.COMMIT,
         tool_context=ToolContext(cwd=target_dir),
     )
 

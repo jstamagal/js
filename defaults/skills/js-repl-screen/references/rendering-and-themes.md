@@ -44,7 +44,7 @@
 ### REPL vs `-p`
 
 - **REPL.** `Repl.run` installs three factories: `ScreenLive`, `ScreenReasoningDisplay` and `ScreenExchange` (see `screen-and-windows.md`). The answer width is the terminal's columns − 1, and at least 20.
-- **`-p` without `-d`** (`prompt_run._turns_captured`): stdout is captured.
+- **`-p` without `-d`** (`prompt_run`): stdout is captured.
   - With `TRACE` on, tool exchanges and stats go to stderr.
   - Reasoning goes to stderr through `StderrReasoning`.
   - At the end, `display.print_answer` prints the answer once. On a tty it renders through `TtyLive`, which redraws by moving the cursor up and erasing below.

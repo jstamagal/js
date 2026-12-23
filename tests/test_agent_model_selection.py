@@ -503,10 +503,10 @@ def test_one_shot_invocation_pins_beat_agent_manifest(monkeypatch, tmp_path, arg
     assert seen == expected
 
 
-def test_one_shot_config_pins_keeps_jsrc_model_and_effort(monkeypatch, tmp_path):
+def test_a_commit_run_keeps_the_jsrc_model_and_effort(monkeypatch, tmp_path):
     seen = _one_shot_home(monkeypatch, tmp_path)
 
-    assert prompt_run.run("foo", agent="pinned", save=False, config_pins=True) == 0
+    assert prompt_run.run("foo", agent="pinned", save=False, mode=run_assembly.COMMIT) == 0
 
     assert seen == {"model": "jsrc-model", "effort": "high"}
 

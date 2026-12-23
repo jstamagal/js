@@ -18,7 +18,8 @@ js = "js.entry:main"
 One normal prompt run follows this path:
 
 1. `js.cli.main()` parses flags and hands a `-p` run to `js.prompt_run.run()`.
-2. `js.run_assembly.from_env()` builds `Config`.
+2. `js.run_opening.open_run()` opens the run, as every mode does: it builds
+   `Config`, settles the agent and model, holds the chat and reads its history.
 3. `js.persona.load_prompt_spec()` loads the selected agent from repo
    `defaults/agents/`, global `~/.js/etc/agents/`, and project `.js/etc/agents/`.
 4. `ToolRegistry.select()` filters the default registry by prompt selectors.
@@ -50,6 +51,7 @@ persists each completed turn.
 | `js/shell_completion.py` | `js completions SHELL`: the bash, zsh and fish completion scripts, made by walking every command's argparse parser |
 | `js/complete_values.py` | the values those scripts ask for at Tab (agents, models, logins, sessions, presets): stdlib only, nothing else of js imported, under 20 ms |
 | `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
+| `js/run_opening.py` | `open_run`: how `-p`, the REPL, `--compact` and `--bench` each open a run on a session, with what to tell the owner and the model as data |
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |
 | `js/conversation.py` | a session's history across turns (`Conversation.turn`), as `-p` and swarm agents run them |
 | `js/history_record.py` | the history record of a message, and the SDK message it becomes |

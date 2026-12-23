@@ -44,14 +44,13 @@ from .toolkit.registry import registry_for_roots
 
 
 class RunNotSettled(Exception):
-    """This run cannot be settled. ``cause`` is what failed; ``loading`` is
-    True when the agent's files did not load and False when the model did not
-    route."""
+    """This run cannot be settled. ``cause`` is what failed: its config, its
+    agent's files or its model's route. ``shown`` is what the owner is told."""
 
-    def __init__(self, cause: Exception, *, loading: bool) -> None:
+    def __init__(self, cause: Exception, shown: str | None = None) -> None:
         super().__init__(str(cause))
         self.cause = cause
-        self.loading = loading
+        self.shown = msgs.of_error(cause) if shown is None else shown
 
 
 @dataclass(frozen=True)
@@ -202,7 +201,7 @@ def load_spec(cfg: Any) -> P.PromptSpec:
     try:
         return P.load_configured_prompt_spec(cfg, expand=False)
     except (FileNotFoundError, ValueError) as exc:
-        raise RunNotSettled(exc, loading=True) from exc
+        raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
 
 
 def for_model(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
@@ -211,7 +210,7 @@ def for_model(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
     try:
         return P.for_model(prompt_spec, cfg)
     except (FileNotFoundError, ValueError) as exc:
-        raise RunNotSettled(exc, loading=True) from exc
+        raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
 
 
 def expand(prompt_spec: P.PromptSpec, cfg: Any, *, trace: list | None = None) -> P.PromptSpec:
@@ -276,7 +275,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
         if resumed.literal_model:
             cfg = replace(cfg, literal_model=True)
     except ValueError as exc:
-        raise RunNotSettled(exc, loading=False) from exc
+        raise RunNotSettled(exc) from exc
     prompt_spec = for_model(prompt_spec, cfg)
     try:
         if tools is not None:
@@ -286,7 +285,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
             registry = registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
                                                 subagents=prompt_spec.subagents)
     except policy.ToolPolicyError as exc:
-        raise RunNotSettled(exc, loading=True) from exc
+        raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
     effort = reasoning
     if layered:
         cfg = login_defaults.for_turn(login_defaults.with_agent(cfg, prompt_spec, reasoning=agent_reasoning))
@@ -304,27 +303,29 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
                       resume=resumed, recorded_system=recorded, effort=effort)
 
 
-# The two ways a run starts, as `settle_for` settles them.
-REPL, PROMPT = "repl", "headless"
+# The ways a run starts (`settle_for`).
+REPL, PROMPT, COMMIT, COMPACT, BENCH = "repl", "headless", "commit", "compact", "bench"
 
 
 def settle_for(mode: str, cfg: Any, *, resumed: Resume, reasoning: str | None = None,
-               config_pins: bool = False, expand_prompt: bool = True,
-               trace: list | None = None) -> SettledRun:
-    """The settled run the REPL (``mode`` REPL) or a -p run (PROMPT) starts
-    from, for ``cfg``'s session as `resume` read it.
+               expand_prompt: bool = True, trace: list | None = None) -> SettledRun:
+    """The settled run a start in ``mode`` works from, for ``cfg``'s session
+    as `resume` read it. ``reasoning`` is the run's --reasoning, checked.
 
-    The REPL lets a jsrc `MODEL` keep agent.yaml's out, resolves the agent and
-    login layers every turn, and expands the agent's prompt even when the
-    session sends its recorded one. A -p run takes ``reasoning`` (its
-    --reasoning, checked) and ``config_pins``; agent.yaml's reasoning is one of
-    its layers unless one of those or the session's stamp sets the effort.
+    Every mode but PROMPT and COMPACT lets a jsrc `MODEL` keep agent.yaml's
+    out. The REPL resolves the agent and login layers every turn, and expands
+    the agent's prompt even when the session sends its recorded one. A
+    benchmark expands its prompt where each case runs. In the other modes
+    agent.yaml's reasoning is left out when the session's stamp or --reasoning
+    sets the effort, and always in COMMIT.
     Raises `RunNotSettled`."""
     if mode == REPL:
         return settle(cfg, resumed=resumed, config_pins=True, layered=False, expand_recorded=True,
                       expand_prompt=expand_prompt, trace=trace)
-    return settle(cfg, reasoning=reasoning, resumed=resumed, config_pins=config_pins,
-                  agent_reasoning=not config_pins and resumed.stamp is None and reasoning is None,
+    if mode == BENCH:
+        return settle(cfg, model=resumed.model, reasoning=reasoning, config_pins=True, expand_prompt=False)
+    return settle(cfg, reasoning=reasoning, resumed=resumed, config_pins=mode == COMMIT,
+                  agent_reasoning=mode != COMMIT and resumed.stamp is None and reasoning is None,
                   expand_prompt=expand_prompt, trace=trace)
 
 

@@ -35,7 +35,6 @@ from . import (
     messages as msgs,
     oslock,
     paths,
-    providers,
     session_store,
     session_text,
     usage as usage_mod,
@@ -434,14 +433,13 @@ def activate_saved_session(
     cfg: Config,
     *,
     caller_key: str | None = None,
-    announce_generated: bool = False,
-    model: str | None = None,
 ) -> None:
+    """Hold the chat of ``cfg``'s settled run until the process ends, and
+    record its start."""
     if cfg.session_file == Path(os.devnull):
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
     start = getattr(session_leases, "start", None) or {}
-    provider, bare = _recorded_model(model, cfg)
     options = current()
     lease = acquire_session(cfg.session_file)
     session_leases.items.append(lease)
@@ -451,18 +449,17 @@ def activate_saved_session(
         caller_key=effective_key,
         # A --chat run with no --agent has no persona: its agent is "none".
         agent="none" if options.chat and options.agent is None else cfg.agent_id,
-        model=bare,
-        provider=provider,
+        model=cfg.model,
+        provider=cfg.provider_id,
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
         terminal=start.get("terminal"),
     )
-    if announce_generated:
-        _announce_generated_session(cfg)
 
 
-def _announce_generated_session(cfg: Config) -> None:
+def announce_generated_session(cfg: Config) -> None:
+    """The stderr line that names a chat js named itself, for a program that ran it."""
     payload = {
         "js_session": {
             "agent": cfg.agent_id,
@@ -471,17 +468,3 @@ def _announce_generated_session(cfg: Config) -> None:
         }
     }
     print(json.dumps(payload, separators=(",", ":"), ensure_ascii=False), file=sys.stderr)
-
-
-def _recorded_model(model: str | None, cfg: Config) -> tuple[str | None, str | None]:
-    """(provider, model id) a session start records for the --model value
-    `model`, or for the configured model when there is none. A value without a
-    known provider prefix records no provider: which one it lands on is
-    resolved later."""
-    if not model:
-        return cfg.provider_id, cfg.model
-    try:
-        provider, bare = providers.parse_model_prefix(model)
-    except ValueError:
-        return None, model
-    return provider, bare
