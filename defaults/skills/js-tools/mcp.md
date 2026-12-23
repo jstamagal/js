@@ -130,11 +130,13 @@ The server's `instructions` ride along. The tool is callable from the next model
 - an `env` value whose variable has a credential name
 - a URL query value whose field has a credential name
 - the value of a credential flag: `--api-key=VALUE`, or the argument after a bare `--token`
-- credentials after `Bearer`, `Basic` and similar schemes
+- what follows the first space of a credential, such as the token of `Bearer TOKEN`
+
+Each is masked as written and percent-encoded (`a:b` and `a%3Ab`).
 
 Ordinary settings (`DISPLAY=:77`, `DISABLE_TELEMETRY=true`, paths, package names, `?format=json`) are not secrets and pass through untouched.
 
-**Where it is applied.** Matches are replaced with `[REDACTED]` in descriptions, schemas, results, resources, prompts, errors and notifications. Media bytes are not searched: images, audio and blobs reach the model whole. Only media that is not valid base64 is replaced by a notice.
+**Where it is applied.** Matches are replaced with `[REDACTED]` in descriptions, schemas, results, resources, prompts, errors and notifications. Media that is not valid base64 is replaced by a notice.
 
 ## Events
 

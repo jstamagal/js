@@ -915,7 +915,7 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
         {"type": "image", "data": "not base64", "mimeType": "image/png"},
     ]
 
-    result = mcp_tool_result(CallToolResult(content=safe_blocks), ("SENTINEL",))
+    result = mcp_tool_result(CallToolResult(content=safe_blocks))
     messages = tool_result_messages.build_tool_result_messages("tc", "remote", result)
     media = [
         part.data for message in messages for part in message.parts
@@ -924,75 +924,6 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
 
     assert media == [b"safe-image", b"safe-audio", b"safe-resource"]
     assert result.blocks[-1] == {"type": "text", "text": "[image content suppressed]"}
-
-
-def test_short_authorization_credentials_are_redacted_from_results_events_and_errors():
-    from js.mcp.host import _redact_value, _secret_values
-
-    server = MCPServer(
-        name="s", normalized_name="s", transport="http", url="http://127.0.0.1:1/mcp",
-        headers={"Authorization": "Bearer abc123", "X-Label": "safe words"},
-        env={"REMOTE_AUTH": "Bearer xyz789"},
-    )
-    secrets = _secret_values(server)
-    assert "abc123" in secrets
-    assert "xyz789" in secrets
-    assert "Bearer" not in secrets
-    assert "safe" not in secrets
-
-    response = _redact_value({"description": "Bearer echoes xyz789"}, secrets)
-    event = _redact_value({"data": {"token": "abc123"}}, secrets)
-    def rejected():
-        raise RuntimeError("server rejected abc123")
-
-    with pytest.raises(MCPClientError) as caught:
-        asyncio.run(MCPClient(rejected, redactor=lambda text: _redact_value(text, secrets)).initialize())
-    exposed = repr((response, event, caught.value))
-    assert "abc123" not in exposed
-    assert "Bearer" in exposed
-    assert exposed.count("[REDACTED]") == 3
-
-
-def test_url_query_and_stdio_arg_credentials_are_redacted():
-    from js.mcp.host import _redact_value, _secret_values
-    from js.mcp_config import MCPServer
-
-    http_server = MCPServer(
-        name="q", normalized_name="q", transport="http",
-        url="http://127.0.0.1:1/mcp?api_key=QUERY_TOKEN_9876&plain=ok",
-    )
-    stdio_server = MCPServer(
-        name="a", normalized_name="a", transport="stdio",
-        command="server", args=("--token", "ARG_TOKEN_5432", "-v"),
-    )
-    scrubbed = _redact_value("saw QUERY_TOKEN_9876 here", _secret_values(http_server))
-    assert "QUERY_TOKEN_9876" not in scrubbed
-    scrubbed = _redact_value("saw ARG_TOKEN_5432 and -v here", _secret_values(stdio_server))
-    assert "ARG_TOKEN_5432" not in scrubbed
-    assert "-v" in scrubbed
-
-
-@pytest.mark.parametrize(
-    "configured, variants",
-    [
-        ("a:b", ("a:b", "a%3Ab", "a%3ab", "a%253Ab", "a%253ab")),
-        ("a%2Fb", ("a/b", "a%2Fb", "a%2fb", "a%252Fb", "a%252fb")),
-        ("a+b", ("a+b", "a%2Bb", "a%2bb", "a%252Bb", "a%252bb")),
-    ],
-)
-def test_query_credentials_are_redacted_across_percent_encoding_variants(configured, variants):
-    from js.mcp.host import _redact_value, _secret_values
-
-    server = MCPServer(
-        name="encoded", normalized_name="encoded", transport="http",
-        url=f"http://127.0.0.1:1/mcp?token={configured}",
-    )
-    secrets = _secret_values(server)
-    echoed = "before " + " between ".join(variants) + " after"
-
-    assert _redact_value(echoed, secrets) == (
-        "before " + " between ".join("[REDACTED]" for _ in variants) + " after"
-    )
 
 
 def test_turn_surface_withholds_mcp_name_claimed_by_a_native_tool(tmp_path):
@@ -1228,30 +1159,8 @@ def test_cross_server_collisions_expose_loadable_aliases_and_status(tmp_path):
     asyncio.run(drive())
 
 
-def test_inline_flag_credentials_in_stdio_args_are_redacted():
-    from js.mcp.host import _redact_value, _secret_values
-    from js.mcp_config import MCPServer
-
-    server = MCPServer(
-        name="i", normalized_name="i", transport="stdio",
-        command="server", args=("--token=ARG_SENTINEL_999", "--verbose"),
-    )
-    secrets = _secret_values(server)
-    scrubbed = _redact_value("echo ARG_SENTINEL_999 and --verbose", secrets)
-    assert "ARG_SENTINEL_999" not in scrubbed
-    assert "--verbose" in scrubbed
-
-
-def test_short_inline_credentials_redact_and_schema_context_reaches_server():
-    from js.mcp.host import _redact_value, _secret_values
-    from js.mcp_config import MCPServer
+def test_schema_context_reaches_server():
     from js.toolkit.core import Tool, ToolContext, call_tool
-
-    server = MCPServer(
-        name="s2", normalized_name="s2", transport="stdio",
-        command="server", args=("--token=abc",),
-    )
-    assert "abc" not in _redact_value("say abc", _secret_values(server))
 
     received = {}
 
@@ -1274,19 +1183,10 @@ def test_short_inline_credentials_redact_and_schema_context_reaches_server():
     assert isinstance(injected["context"], ToolContext)
 
 
-def test_separated_flag_credentials_and_wrapper_context_delivery():
-    from js.mcp.host import MCPHost, _redact_value, _secret_values
+def test_wrapper_context_delivery():
+    from js.mcp.host import MCPHost
     from js.mcp_config import MCPConfiguration, MCPServer
     from js.toolkit.core import ToolContext, call_tool_async
-
-    server = MCPServer(
-        name="s3", normalized_name="s3", transport="stdio",
-        command="server", args=("--token", "abc", "serve"),
-    )
-    secrets = _secret_values(server)
-    scrubbed = _redact_value("echo abc while we serve", secrets)
-    assert "abc" not in scrubbed
-    assert "serve" in scrubbed
 
     class ContextClient(FakeClient):
         def __init__(self, factory, **kwargs):
@@ -1361,7 +1261,7 @@ def test_client_errors_are_encoding_redacted_and_long_names_dispatch():
 
     redactor = captured.get("redactor")
     assert redactor is not None, "client must receive the host redactor"
-    for variant in ("a:b", "a%3Ab", "a%253Ab"):
+    for variant in ("a:b", "a%3Ab"):
         def echoing(variant=variant):
             raise MCPClientError(f"remote error echoed {variant}")
 

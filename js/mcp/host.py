@@ -5,13 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import functools
 import hashlib
 import inspect
 import os
 import re
 import shutil
-import urllib.parse
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -23,7 +21,7 @@ from ..toolkit import descriptions
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
 from ..toolkit.discovery import ranked_entries, schema_search_text, search_tokens
 from .client import MCPClient, MCPClientError
-from .redaction import redact_value
+from .redaction import redactor
 from .transports import StdioTransport, StreamableHTTPTransport
 
 _NAME_RE = re.compile(r"[^a-z0-9_]+")
@@ -78,167 +76,6 @@ def transport_factory(server: MCPServer, *, timeout: float = 10.0, context: Call
     )
 
 
-_CREDENTIAL_NAME_PARTS = ("token", "key", "secret", "pass", "pwd", "auth", "credential", "cookie", "signature")
-
-
-def _credential_name(name: str) -> bool:
-    """True when an env var, query field or flag name says it holds a credential.
-
-    Only these values are scrubbed. Ordinary settings such as DISPLAY=:77,
-    XDG_SESSION_TYPE=x11 or a project path must pass through untouched, or
-    every tool result that mentions them is mangled.
-    """
-    folded = urllib.parse.unquote_plus(name).casefold()
-    return any(part in folded for part in _CREDENTIAL_NAME_PARTS)
-
-
-def _query_secret_values(url: str) -> set[str]:
-    """Return wire and recursively decoded values of credential query fields."""
-    values: set[str] = set()
-    query = urllib.parse.urlsplit(url).query
-    for field in query.split("&"):
-        key, separator, raw = field.partition("=")
-        if not separator or not raw or not _credential_name(key):
-            continue
-        pending = [raw]
-        while pending:
-            value = pending.pop()
-            if not value or value in values:
-                continue
-            values.add(value)
-            pending.extend((urllib.parse.unquote(value), urllib.parse.unquote_plus(value)))
-    return values
-
-
-def _secret_values(server: MCPServer) -> tuple[str, ...]:
-    """A server's configured credentials, which results, errors and events
-    carry as [REDACTED]."""
-    values = [value for value in server.headers.values() if value]
-    values.extend(
-        value for name, value in server.env.items() if value and _credential_name(name)
-    )
-    if server.url:
-        # Query credentials may be echoed in their configured wire form, decoded
-        # by a server framework, or re-encoded by server-controlled output.
-        values.extend(_query_secret_values(server.url))
-    # stdio arguments carry tokens behind credential flags (--token abc or
-    # --api-key=abc). Other args are paths, package names and subcommands.
-    credential_flag = False
-    for arg in server.args:
-        if arg.startswith("-"):
-            flag, separator, inline = arg.partition("=")
-            if separator:
-                if inline and _credential_name(flag):
-                    values.append(inline)
-                credential_flag = False
-            else:
-                credential_flag = _credential_name(flag)
-            continue
-        if credential_flag and arg:
-            values.append(arg)
-        credential_flag = False
-    secrets = set(values)
-    authorization_schemes = {
-        "apikey", "basic", "bearer", "digest", "hoba", "mutual", "negotiate", "scram", "vapid",
-    }
-    for value in (*server.env.values(), *server.headers.values()):
-        if not value:
-            continue
-        scheme, separator, credential = value.strip().partition(" ")
-        if separator and credential and scheme.casefold() in authorization_schemes:
-            # Servers commonly echo only the credential. Redact it even when it
-            # is short, but never treat the ordinary auth scheme word as secret.
-            secrets.add(credential)
-    # Longest first so full values redact before their own fragments.
-    return tuple(sorted(secrets, key=len, reverse=True))
-
-
-_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
-
-
-def _decode_percent_layer(value: str, spans: list[tuple[int, int]], *, plus: bool) -> tuple[str, list[tuple[int, int]]]:
-    """Decode one URL-escape layer while retaining each character's source span."""
-    output: list[str] = []
-    mapped: list[tuple[int, int]] = []
-    index = 0
-    while index < len(value):
-        if value[index] == "%" and index + 2 < len(value) and all(
-            char in "0123456789abcdefABCDEF" for char in value[index + 1:index + 3]
-        ):
-            start = index
-            encoded = bytearray()
-            while index + 2 < len(value) and value[index] == "%" and all(
-                char in "0123456789abcdefABCDEF" for char in value[index + 1:index + 3]
-            ):
-                # int(..., 16) deliberately case-folds wire escape hex.
-                encoded.append(int(value[index + 1:index + 3], 16))
-                index += 3
-            decoded = encoded.decode("utf-8", errors="replace")
-            source = (spans[start][0], spans[index - 1][1])
-            output.extend(decoded)
-            mapped.extend(source for _ in decoded)
-            continue
-        output.append(" " if plus and value[index] == "+" else value[index])
-        mapped.append(spans[index])
-        index += 1
-    return "".join(output), mapped
-
-
-def _normalized_candidates(value: str) -> tuple[tuple[str, list[tuple[int, int]]], ...]:
-    """Return percent-decoded candidates mapped back to spans in ``value``."""
-    initial = (value, [(index, index + 1) for index in range(len(value))])
-    pending = [initial]
-    candidates: dict[str, list[tuple[int, int]]] = {}
-    while pending:
-        candidate, spans = pending.pop()
-        if candidate in candidates:
-            continue
-        candidates[candidate] = spans
-        for plus in (False, True):
-            decoded = _decode_percent_layer(candidate, spans, plus=plus)
-            if decoded[0] not in candidates:
-                pending.append(decoded)
-    return tuple(candidates.items())
-
-
-@functools.lru_cache(maxsize=64)
-def _secret_forms(secrets: tuple[str, ...]) -> frozenset[str]:
-    """Every percent-decoded form of each secret, itself included."""
-    return frozenset(form for secret in secrets for form, _spans in _normalized_candidates(secret) if form)
-
-
-def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
-    if not secrets:
-        return value
-    candidates: Iterable[tuple[str, list[tuple[int, int]] | None]]
-    if _ESCAPE.search(value) is None:
-        # With no %XX in it, all that decodes is "+" for a space, one
-        # character for one: every match is at its own place in ``value``.
-        candidates = ((form, None) for form in {value, value.replace("+", " ")})
-    else:
-        candidates = _normalized_candidates(value)
-    redactions: list[tuple[int, int]] = []
-    for candidate, spans in candidates:
-        for secret in _secret_forms(secrets):
-            start = 0
-            while (match := candidate.find(secret, start)) >= 0:
-                start = match + len(secret)
-                if spans is None:
-                    redactions.append((match, start))
-                else:
-                    covered = spans[match:start]
-                    redactions.append((min(span[0] for span in covered), max(span[1] for span in covered)))
-    merged: list[tuple[int, int]] = []
-    for start, end in sorted(set(redactions)):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    for start, end in reversed(merged):
-        value = value[:start] + "[REDACTED]" + value[end:]
-    return value
-
-
 MAX_PUBLIC_TOOL_NAME = 64
 # The controls that list what a server has, and the client call each makes.
 _LIST_CONTROLS = {
@@ -282,9 +119,8 @@ def _collision_public_name(
     return _bounded_public_name(server, f"{component}_{digest}")
 
 
-def _redact_value(value: Any, secrets: tuple[str, ...]) -> Any:
-    """Recursively scrub configured credentials from server-controlled data."""
-    return redact_value(value, lambda text: _redact_text(text, secrets))
+def _as_it_is(value: Any) -> Any:
+    return value
 
 
 def _valid_media_data(data: Any) -> bool:
@@ -296,9 +132,9 @@ def _valid_media_data(data: Any) -> bool:
     return True
 
 
-def _safe_content_block(raw: Any, secrets: tuple[str, ...]) -> dict[str, Any]:
+def _safe_content_block(raw: Any, redact: Callable[[Any], Any]) -> dict[str, Any]:
     """Redact text and replace undecodable media before it can reach model conversion."""
-    item = _redact_value(dict(raw), secrets)
+    item = redact(dict(raw))
     kind = item.get("type")
     if kind in {"image", "audio"} and not _valid_media_data(item.get("data", "")):
         return {"type": "text", "text": f'[{kind} content suppressed]'}
@@ -313,17 +149,17 @@ def _safe_content_block(raw: Any, secrets: tuple[str, ...]) -> dict[str, Any]:
     return item
 
 
-def mcp_tool_result(result: Any, secrets: tuple[str, ...] = ()) -> ToolResult:
-    blocks = [_safe_content_block(item, secrets) for item in result.content]
+def mcp_tool_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> ToolResult:
+    blocks = [_safe_content_block(item, redact) for item in result.content]
     if result.structured_content is not None:
-        blocks.append({"type": "structured", "value": _redact_value(result.structured_content, secrets)})
+        blocks.append({"type": "structured", "value": redact(result.structured_content)})
     return ToolResult(blocks=blocks, is_error=result.is_error)
 
 
-def resource_result(result: Any, secrets: tuple[str, ...] = ()) -> ToolResult:
+def resource_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> ToolResult:
     blocks: list[dict[str, Any]] = []
     for content in result.contents:
-        item = _redact_value(dict(content), secrets)
+        item = redact(dict(content))
         if "text" in item:
             blocks.append({"type": "text", "text": '[{item_get_uri}]\n{item_text}'.format(item_get_uri=item.get('uri', ''), item_text=item['text'])})
         elif "blob" in item:
@@ -341,20 +177,20 @@ def resource_result(result: Any, secrets: tuple[str, ...] = ()) -> ToolResult:
     return ToolResult(blocks=blocks)
 
 
-def prompt_result(result: Any, secrets: tuple[str, ...] = ()) -> ToolResult:
+def prompt_result(result: Any, redact: Callable[[Any], Any] = _as_it_is) -> ToolResult:
     """Preserve prompt media while rendering roles in a deterministic text form."""
     blocks: list[dict[str, Any]] = []
-    description = _redact_value(result.description, secrets)
+    description = redact(result.description)
     if description:
         blocks.append({"type": "text", "text": f'[description]\n{description}'})
     for raw_message in result.messages:
-        message = _redact_value(raw_message, secrets)
+        message = redact(raw_message)
         role = str(message.get("role", "user"))
         content = message.get("content")
         if not isinstance(content, dict):
             blocks.append({"type": "text", "text": f'[{role}]\n{compact_json(content)}'})
             continue
-        item = _safe_content_block(content, secrets)
+        item = _safe_content_block(content, redact)
         if item.get("type") == "text":
             blocks.append({"type": "text", "text": '[{role}]\n{item_get_text}'.format(role=role, item_get_text=item.get('text', ''))})
         else:
@@ -651,7 +487,7 @@ class MCPHost:
             why = " ".join(next((line for line in reversed(raw.splitlines()) if line.strip()), raw).split())
             raw = (f"{_OFF} (js -C {active.root}): it does not start inside the jail, where JAIL_BIND "
                    f"adds the paths it needs. It said: {why}")
-        message = _redact_text(raw, _secret_values(server))
+        message = redactor(server)(raw)
         self._server_errors[server.name] = message
         self._event("mcp_server_error", server=server.name, error=message)
 
@@ -683,20 +519,20 @@ class MCPHost:
             if not self._closed:
                 self._dirty.setdefault(name, set()).add(feature)
 
-        secrets = _secret_values(server)
+        redact = redactor(server)
 
         def resource_updated(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_resource_updated", **{**_redact_value(params, secrets), "server": name})
+            self._event("mcp_resource_updated", **{**redact(params), "server": name})
 
         def log(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_log", **{**_redact_value(params, secrets), "server": name})
+            self._event("mcp_log", **{**redact(params), "server": name})
 
         def progress(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_progress", **{**_redact_value(params, secrets), "server": name})
+            self._event("mcp_progress", **{**redact(params), "server": name})
 
         async def channel(params: dict[str, Any]) -> None:
             if self.channel_sink is not None:
-                result = self.channel_sink(server.name, _redact_value(params, secrets))
+                result = self.channel_sink(server.name, redact(params))
                 if inspect.isawaitable(result):
                     await result
 
@@ -709,10 +545,7 @@ class MCPHost:
             on_channel=channel,
             log_sink=log,
             progress_sink=progress,
-            # The host's encoding-aware scrubber does the client's redaction,
-            # so a server echoing a%3Ab for a:b in a JSON-RPC error cannot
-            # carry the credential out through an exception message.
-            redactor=lambda text: _redact_text(text, secrets),
+            redactor=redact,
         )
         self.clients[server.name] = client
         self._started_under[server.name] = under
@@ -803,12 +636,12 @@ class MCPHost:
         grouped_tools: dict[
             str, list[tuple[str, dict[str, Any], str]]
         ] = {}
-        secrets = _secret_values(server)
+        redact = redactor(server)
         for raw in tools:
             remote = raw.get("name")
             if not isinstance(remote, str):
                 continue
-            safe_raw = _redact_value(dict(raw), secrets)
+            safe_raw = redact(dict(raw))
             component = normalize_tool_name(safe_raw["name"])
             public = _bounded_public_name(server.normalized_name, component)
             if not component:
@@ -993,12 +826,12 @@ class MCPHost:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
-                    reason = _redact_text(str(exc).strip() or type(exc).__name__, _secret_values(server_config))
+                    reason = redactor(server_config)(str(exc).strip() or type(exc).__name__)
                     return ToolResult.text(
                         f"ERROR: MCP server {current[0]!r} tool {current[1]!r} failed: {reason}",
                         is_error=True,
                     )
-                return mcp_tool_result(result, _secret_values(server_config))
+                return mcp_tool_result(result, redactor(server_config))
 
             valid_input_schema = (
                 isinstance(raw.get("inputSchema"), dict)
@@ -1030,14 +863,13 @@ class MCPHost:
     def _control_tool(self, name: str, reach: Any = None) -> Tool:
         description = dict(self.control_tools())[name]
 
-        def secrets(server: str) -> tuple[str, ...]:
-            config = next(item for item in self.config.servers if item.name == server)
-            return _secret_values(config)
+        def redact(server: str) -> Callable[[Any], Any]:
+            return redactor(next(item for item in self.config.servers if item.name == server))
 
         if name in _LIST_CONTROLS:
             async def handler(server: str):
                 value = await getattr(self._server(server, reach), _LIST_CONTROLS[name])(timeout=self.request_timeout)
-                return compact_json(_redact_value(value, secrets(server)))
+                return compact_json(redact(server)(value))
             params = {"server": {"type": "string"}}
             required = ("server",)
         elif name == "mcp_resource_read":
@@ -1046,7 +878,7 @@ class MCPHost:
                     await self._server(server, reach).read_resource(
                         uri, timeout=self.request_timeout
                     ),
-                    secrets(server),
+                    redact(server),
                 )
             params = {"server": {"type": "string"}, "uri": {"type": "string"}}
             required = ("server", "uri")
@@ -1065,7 +897,7 @@ class MCPHost:
                 result = await self._server(server, reach).get_prompt(
                     name, arguments or None, timeout=self.request_timeout
                 )
-                return prompt_result(result, secrets(server))
+                return prompt_result(result, redact(server))
             params = {
                 "server": {"type": "string"}, "name": {"type": "string"},
                 "arguments": {"type": "object", "additionalProperties": {"type": "string"}},
