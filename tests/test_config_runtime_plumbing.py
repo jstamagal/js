@@ -29,7 +29,6 @@ def _config(
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        debug_log=None,
         trace=False,
         history_file=tmp_path / "data" / "sessions" / "test-agent" / ".history",
         sessions_dir=tmp_path / "data" / "sessions" / "test-agent",
@@ -71,7 +70,7 @@ def test_from_env_carries_subagent_worker_limit(monkeypatch, tmp_path):
 def test_config_preserves_positional_constructor(tmp_path):
     cfg = Config(
         "test-agent", tmp_path / "agent", "offline-test-model", "test-provider",
-        "http://localhost", "test-key", "low", tmp_path / "debug.log",
+        "http://localhost", "test-key", "low",
         tmp_path / "history", tmp_path / "sessions", tmp_path / "session.jsonl",
         tmp_path / "prompts",
     )
@@ -79,7 +78,7 @@ def test_config_preserves_positional_constructor(tmp_path):
     assert cfg == Config(
         agent_id="test-agent", agent_dir=tmp_path / "agent", model="offline-test-model",
         provider_id="test-provider", provider_base_url="http://localhost",
-        provider_api_key="test-key", reasoning_effort="low", debug_log=tmp_path / "debug.log",
+        provider_api_key="test-key", reasoning_effort="low",
         history_file=tmp_path / "history", sessions_dir=tmp_path / "sessions",
         session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path / "prompts",
     )

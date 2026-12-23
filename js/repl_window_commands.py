@@ -656,7 +656,7 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
         return refused
     if state.windows is None or state.windows.app is None:
         text, _stage = demo.render(groups, state.settings, keymap=state.keymap)
-        write = getattr(sys.stdout, "write_unlogged", sys.stdout.write)
+        write = sys.stdout.write
         write(msgs.for_stream(text))
         sys.stdout.flush()
         return None

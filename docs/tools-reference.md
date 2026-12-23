@@ -660,7 +660,7 @@ does, not against the kernel's `os.getcwd()`; after an `os.chdir` in a cell, or
 after `/cd` moves js while the kernel keeps its start directory, the two differ.
 
 Each cell call is traced and logged like a direct call: the trace shows the
-exchange whole, and the flight log gets `tool_ok`/`tool_exception` with
+exchange whole, and its telemetry records (`tool_ok`, `tool_exception`) carry
 `"via": "kernel"`. The `on` table of the turn running the `kernel` call
 (`ToolContext.tool_call_hooks`) sees each cell call as it sees a direct one:
 `tool_call` fires first and a refusal comes back to the cell as

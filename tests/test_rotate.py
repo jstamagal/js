@@ -35,6 +35,8 @@ from js.session_catalog import acquire_session
 
 DAY = 86400
 OLD = time.time() - 60 * DAY
+# Files that chats from before this version still hold.
+SCREEN_LOG, DEBUG_LOG = "screen.log", "debug.log"
 
 
 @pytest.fixture(autouse=True)
@@ -257,9 +259,9 @@ def test_a_session_whose_write_lock_is_held_is_not_rotated(project, monkeypatch)
 def test_a_young_chat_and_its_logs_stay_and_an_old_chat_goes_whole(project):
     young = _session(project, "2026-11-27T1200-cd34", "fresh", mtime=None)
     old = _session(project, "2026-09-01T1200-ab12", "stale")
-    young_log = _log(paths.DEBUG_LOG, root=young.parent)
-    old_log = _log(paths.DEBUG_LOG, root=old.parent)
-    screen_log = _log(paths.SCREEN_LOG, root=old.parent)
+    young_log = _log(DEBUG_LOG, root=young.parent)
+    old_log = _log(DEBUG_LOG, root=old.parent)
+    screen_log = _log(SCREEN_LOG, root=old.parent)
     orphan = _log("troop/run-1.log")
     recent_orphan = _log("troop/run-2.log", mtime=time.time())
     packed = _log("archive/earlier.tar.zst")
@@ -271,12 +273,12 @@ def test_a_young_chat_and_its_logs_stay_and_an_old_chat_goes_whole(project):
         assert not gone.exists()
         assert archive.is_archived(gone)
     archived = paths.archive_root() / old.parent.relative_to(paths.var_dir())
-    assert (archived / (paths.SCREEN_LOG + ".xz")).is_file()
+    assert (archived / (SCREEN_LOG + ".xz")).is_file()
 
 
 def test_a_dry_run_changes_nothing(project, capsys):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
-    _log(paths.DEBUG_LOG, root=session.parent)
+    _log(DEBUG_LOG, root=session.parent)
     before = _tree(paths.home())
 
     assert entry.main(["rotate", "--dry-run"]) == 0
@@ -288,7 +290,7 @@ def test_a_dry_run_changes_nothing(project, capsys):
 
 def test_a_dry_run_restore_changes_nothing(project, capsys):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
-    _log(paths.DEBUG_LOG, root=session.parent)
+    _log(DEBUG_LOG, root=session.parent)
     _rotate()
     before = _tree(paths.home())
 
@@ -303,7 +305,7 @@ def test_a_dry_run_restore_changes_nothing(project, capsys):
 def test_restore_puts_one_chat_back_with_its_logs(project):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
     other = _session(project, "2026-09-02T1200-ef56", "also stale")
-    log = _log(paths.DEBUG_LOG, root=session.parent)
+    log = _log(DEBUG_LOG, root=session.parent)
     digest = _digest(log)
     _rotate()
 
@@ -316,7 +318,7 @@ def test_restore_puts_one_chat_back_with_its_logs(project):
 
 def test_restore_puts_everything_back_and_the_tree_matches(project):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
-    _log(paths.DEBUG_LOG, root=session.parent)
+    _log(DEBUG_LOG, root=session.parent)
     _log("troop/run-1.log")
 
     def kept(tree):
@@ -376,7 +378,7 @@ def test_rotation_cannot_remove_a_log_while_restore_is_publishing(project, monke
 
 def test_rotation_retries_sidecars_after_its_record_was_archived(project, monkeypatch):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
-    log = _log(paths.SCREEN_LOG, root=session.parent)
+    log = _log(SCREEN_LOG, root=session.parent)
     original = log.read_bytes()
     archive_file = archive.archive_file
 
@@ -555,28 +557,6 @@ def test_the_command_reads_the_format_and_age_settings(project):
     assert entry.main(["rotate", "--extra", "ROTATE_FORMAT=gz", "--extra", "ROTATE_AGE=2d"]) == 0
 
     assert archive.archive_path(session, "gz").is_file()
-
-
-def test_a_log_sink_opened_on_a_rotated_log_continues_it(project):
-    from js import debug_trace, transcript
-
-    request_log = _log("defaultagent/2026-09-01T1200-ab12.log")
-    screen_log = _log("transcript/defaultagent/2026-09-01T1200-ab12.log")
-    held = {path: path.read_bytes() for path in (request_log, screen_log)}
-    _rotate()
-    assert not request_log.exists() and not screen_log.exists()
-
-    request_sink = transcript.open_log_sink(debug_trace.DebugTraceSink, [request_log])
-    request_sink.write("more\n")
-    request_sink.close()
-    screen_sink = transcript.open_log_sink(transcript.TranscriptLogSink, [screen_log])
-    screen_sink.write_plain("more\n")
-    screen_sink.close()
-
-    for path, before in held.items():
-        after = path.read_bytes()
-        assert after.startswith(before) and len(after) > len(before)
-        assert not archive.archives_of(path)
 
 
 def test_a_chat_rotates_with_its_subagent_runs_and_keeps_its_images(project):

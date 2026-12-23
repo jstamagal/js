@@ -83,7 +83,6 @@ def _cfg(tmp_path, port: int, model: str) -> Config:
         max_bash_output_bytes=100000,
         max_tool_result_bytes=100000,
         fetch_timeout_s=1,
-        debug_log=None,
         trace=False,
         history_file=tmp_path / "history.jsonl",
         sessions_dir=tmp_path,
@@ -116,7 +115,7 @@ def _session_requests(tmp_path, monkeypatch, model: str) -> list[dict]:
     async def turn(history: list[dict], text: str) -> None:
         history.append({"role": "user", "content": text})
         await R.run_turn_async(
-            cfg, "SYSTEM PROMPT", history, R.Telemetry(debug_log=None),
+            cfg, "SYSTEM PROMPT", history, R.Telemetry(),
             tool_registry=registry, tool_context=context, suppress_output=True,
         )
         M.persist_messages(cfg.session_file, history, stamp=M.config_stamp(cfg))

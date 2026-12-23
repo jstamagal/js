@@ -616,7 +616,7 @@ def test_a_turn_cancelled_while_its_kills_wait_keeps_what_each_kill_did(ctx, loo
 
     async def cancelled_turn() -> asyncio.Task:
         job = sup.spawn(runtime.run_turn_async(
-            turn_config(tmp_path), "SYS", turn.messages, runtime.Telemetry(turn.flight),
+            turn_config(tmp_path), "SYS", turn.messages, turn.telemetry,
             trace_override=False, tool_registry=registry, tool_context=ctx, suppress_output=True), kind="turn")
         while slow.stopping < len(handles):
             await asyncio.sleep(0.01)
@@ -710,7 +710,7 @@ def test_a_prompt_run_gives_the_agent_each_background_result_before_it_ends(work
     prepared = types.SimpleNamespace(cfg=cfg, inputs=types.SimpleNamespace(save=False))
     subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
     threading.Timer(0.2, workers.release.set).start()
-    prompt_run._background_turns(prepared, chat, None, None, False, {})
+    prompt_run._background_turns(prepared, chat, None, False, {})
     [turn] = turns
     assert "result of alpha" in turn.messages[-1]["content"]
     assert task_jobs.outstanding(ctx.task_owner) == []
@@ -755,7 +755,7 @@ def test_a_prompt_run_limits_background_results_to_the_models_remaining_room(
     workers.release.set()
     job.future.result(timeout=5)
 
-    prompt_run._background_turns(prepared, chat, None, None, False, {})
+    prompt_run._background_turns(prepared, chat, None, False, {})
 
     [turn] = turns
     sent = turn.messages[-1]["content"]
@@ -1202,9 +1202,9 @@ def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_st
     prepared = types.SimpleNamespace(
         cfg=cfg, messages=chat.messages, user_message=None, control=None, prompt=None, attachments=[],
         inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx, stdin_attachment=None),
-        telemetry=runtime.Telemetry(debug_log=None),
+        telemetry=runtime.Telemetry(),
         settled=types.SimpleNamespace(system="sys", prompt_spec=types.SimpleNamespace(exchanges=[object()])))
-    prompt_run._turns(prepared, chat, None, {})
+    prompt_run._turns(prepared, chat, {})
     [turn] = turns
     assert "result of alpha" in turn.messages[-1]["content"]
 

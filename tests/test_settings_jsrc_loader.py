@@ -48,7 +48,6 @@ def _build_config(
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        debug_log=None,
         trace=False,
         history_file=tmp_path / "data" / "js" / "sessions" / "test-agent" / ".history",
         sessions_dir=tmp_path / "data" / "js" / "sessions" / "test-agent",

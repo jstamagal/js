@@ -499,7 +499,7 @@ class Display:
 
     @classmethod
     def for_stream(cls, stream: Any, *, markdown: bool = True) -> Display:
-        redraw = getattr(stream, "write_unlogged", None) or stream.write
+        redraw = stream.write
         flush = getattr(stream, "flush", None)
         try:
             tty = bool(stream.isatty())
