@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import subprocess
 
-from js import cli, commit_cli, messages as msgs, paths, prompt_run
+from js import cli, commit_cli, messages as msgs, prompt_run
 from js.config import InvocationSources
 
 
@@ -131,94 +131,89 @@ def _init_repo(repo):
     _git(repo, "commit", "-qm", "baseline")
 
 
-def test_commit_snapshot_retention_is_per_repository(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
-    backups = paths.commit_backups_dir()
-    legacy = backups / "20200101T000000000000Z"
-    legacy.mkdir(parents=True)
-    (legacy / "tracked.patch").write_text("legacy recovery data")
-    repo_a = tmp_path / "one" / "same-name"
-    repo_b = tmp_path / "two" / "same-name"
-    for repo in (repo_a, repo_b):
-        repo.parent.mkdir()
-        _init_repo(repo)
-        (repo / "new.txt").write_text("uncommitted\n")
-
-    def buckets() -> set:
-        return {path for path in backups.iterdir() if path != legacy}
-
-    assert commit_cli.run_commit(str(repo_a), save=False) == 0
-    [bucket_a] = buckets()
-    [first_a] = bucket_a.iterdir()
-    assert commit_cli.run_commit(str(repo_b), save=False) == 0
-    [bucket_b] = buckets() - {bucket_a}
-    [first_b] = bucket_b.iterdir()
-    for _ in range(10):
-        assert commit_cli.run_commit(str(repo_b), save=False) == 0
-    assert first_a.exists()
-    assert (legacy / "tracked.patch").read_text() == "legacy recovery data"
-    assert bucket_a != bucket_b
-    assert not first_b.exists()
-    assert len(list(bucket_b.iterdir())) == 10
-    # Resolving an equivalent path must not create another retention bucket.
-    assert commit_cli.run_commit(str(repo_a / ".." / "same-name"), save=False) == 0
-    assert buckets() == {bucket_a, bucket_b}
+def _snapshots(repo) -> list[str]:
+    return _git(repo, "for-each-ref", "--format=%(refname)", "refs/js/snapshots").stdout.split()
 
 
-def test_run_commit_snapshots_tracked_patch_and_untracked_file(tmp_path, monkeypatch):
-    data_home = tmp_path / "data"
-    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
+def _stored(repo, ref, name) -> bytes:
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{ref}:{name}"],
+                          capture_output=True, check=True).stdout
+
+
+def test_a_commit_run_snapshots_all_uncommitted_work_and_changes_nothing(tmp_path, monkeypatch):
     repo = tmp_path / "messy"
     _init_repo(repo)
-    (repo / "f.txt").write_text("changed-line1\n" + "\n".join(f"line{i}" for i in range(2, 31)) + "\n")
-    (repo / "new.txt").write_text("brand new untracked\n")
+    (repo / "gone.txt").write_text("tracked\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "second")
+    contents = {"f.txt": b"changed-line1\n", "staged.txt": b"staged\n", "sub/new.bin": bytes(range(256)),
+                "latin.txt": b"caf\xe9\r\n"}
+    (repo / "sub").mkdir()
+    for name, data in contents.items():
+        (repo / name).write_bytes(data)
+    _git(repo, "add", "staged.txt")
+    (repo / "gone.txt").unlink()
+    (repo / "dangling").symlink_to("nowhere")
+    (repo / "secret").write_text("unreadable")
+    (repo / "secret").chmod(0)
+    before = _git(repo, "status", "--porcelain").stdout, _git(repo, "rev-parse", "HEAD").stdout
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
+    # A run from a directory below the root snapshots the whole worktree.
+    assert commit_cli.run_commit(str(repo / "sub"), save=False) == 0
 
+    [ref] = _snapshots(repo)
+    assert {name: _stored(repo, ref, name) for name in contents} == contents
+    assert _stored(repo, ref, "dangling") == b"nowhere"
+    assert "gone.txt" not in _git(repo, "ls-tree", "--name-only", ref).stdout.split()
+    assert (_git(repo, "status", "--porcelain").stdout, _git(repo, "rev-parse", "HEAD").stdout) == before
+
+
+def test_a_commit_run_snapshots_a_repository_with_no_commits_and_no_identity(tmp_path, monkeypatch):
+    repo = tmp_path / "new"
+    repo.mkdir()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
     assert commit_cli.run_commit(str(repo), save=False) == 0
+    assert _snapshots(repo) == []
 
-    backups = paths.commit_backups_dir()
-    owners = list(backups.iterdir())
-    assert len(owners) == 1
-    snaps = sorted(owners[0].iterdir())
-    assert len(snaps) == 1
-    snap = snaps[0]
-    patch = (snap / "tracked.patch").read_text()
-    assert "changed-line1" in patch
-    assert (snap / "untracked" / "new.txt").read_text() == "brand new untracked\n"
+    (repo / "staged.txt").write_text("staged\n")
+    _git(repo, "add", ".")
+    (repo / "new.txt").write_text("new\n")
+    assert commit_cli.run_commit(str(repo), save=False) == 0
+    [ref] = _snapshots(repo)
+    assert (_stored(repo, ref, "staged.txt"), _stored(repo, ref, "new.txt")) == (b"staged\n", b"new\n")
 
 
 def test_run_commit_makes_no_snapshot_on_clean_tree(tmp_path, monkeypatch):
-    data_home = tmp_path / "data"
-    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
     repo = tmp_path / "clean"
     _init_repo(repo)
-
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
     assert commit_cli.run_commit(str(repo), save=False) == 0
-
-    backups = paths.commit_backups_dir()
-    assert not backups.exists() or not any(backups.iterdir())
+    assert _snapshots(repo) == []
 
 
-def test_run_commit_snapshot_prune_keeps_ten(tmp_path, monkeypatch):
-    data_home = tmp_path / "data"
-    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
+def test_the_last_ten_snapshots_are_kept(tmp_path, monkeypatch):
     repo = tmp_path / "messy"
     _init_repo(repo)
+    old = [f"refs/js/snapshots/20200101T0000{i:02d}000000Z" for i in range(12)]
+    for ref in old:
+        _git(repo, "update-ref", ref, "HEAD")
     (repo / "new.txt").write_text("fresh\n")
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
     assert commit_cli.run_commit(str(repo), save=False) == 0
-    [backups] = paths.commit_backups_dir().iterdir()
-    # Twelve old snapshots belong to this repository's retention bucket.
-    for i in range(12):
-        (backups / f"20200101T0000{i:02d}000000Z").mkdir()
+    *kept, newest = _snapshots(repo)
+    assert kept == old[-9:]
+    assert _stored(repo, newest, "new.txt") == b"fresh\n"
 
+
+def test_a_failed_snapshot_does_not_stop_the_commit_run(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "messy"
+    _init_repo(repo)
+    (repo / "new.txt").write_text("fresh\n")
+    # A file where the snapshots' directory would be.
+    (repo / ".git" / "refs" / "js").write_text("")
+    calls = []
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append(prompt) or 0)
     assert commit_cli.run_commit(str(repo), save=False) == 0
-
-    remaining = sorted(p.name for p in backups.iterdir())
-    assert len(remaining) == 10
-    # The oldest were pruned; the just-written snapshot is the newest kept.
-    assert "20200101T000000000000Z" not in remaining
-    assert "20200101T000002000000Z" not in remaining
-    assert remaining[-1] not in {f"20200101T0000{i:02d}000000Z" for i in range(12)}
+    assert len(calls) == 1
+    assert capsys.readouterr().err
