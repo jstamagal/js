@@ -2,7 +2,7 @@
 
 ## From stream event to terminal
 
-`js/output.py` defines the single output shape, `OutputEvent(name, source, args, fields, text)`. Only `fields` is filled in practice: `source` is `""` and `args` is empty. The module docstring lists every event name and its fields. `sink_of(telemetry)` gives the telemetry's own `sink`, else a `Fanout` holding one `ConsoleSink`.
+`js/output.py` defines the single output shape, `OutputEvent(name, fields)`. The module docstring lists every event name and its fields. `sink_of(telemetry)` gives the telemetry's own `sink`, else a `Fanout` holding one `ConsoleSink`.
 
 | What happens | Who emits it | Event |
 |---|---|---|
