@@ -43,7 +43,7 @@ def test_catalog_is_read_again_when_its_files_change(monkeypatch):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
     providers._dynamic_login_providers()
-    status = model_metadata._status_file_path()
+    status = paths.model_catalog_status_path()
     stamp = os.stat(status)
     os.utime(status, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000))
     providers._dynamic_login_providers()

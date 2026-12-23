@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from modelsdotdev import Cost
 
-from js import model_metadata, usage
+from js import model_catalog, model_metadata, usage
 
 ANTHROPIC_OPUS = Cost(input=5.0, output=25.0, min_context=0)
 ANTHROPIC_OPUS_LONG = Cost(input=10.0, output=50.0, min_context=200_000)
@@ -39,14 +39,9 @@ CATALOG = {
 
 
 def _install(monkeypatch, catalog):
-    rows = tuple(model_metadata._ModelRow(*name.split(":", 1), 200_000, 8_000, None) for name in catalog)
+    rows = tuple(model_catalog.ModelRow(*name.split(":", 1), 200_000, 8_000, None) for name in catalog)
     model_metadata.reset_caches()
-
-    def all_models():
-        return rows
-
-    all_models.cache_clear = lambda: None
-    monkeypatch.setattr(model_metadata, "_all_models", all_models)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
 
     def get_model_by_id(name):
         if name not in catalog:

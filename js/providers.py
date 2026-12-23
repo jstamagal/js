@@ -16,7 +16,7 @@ from typing import Any
 import modelsdotdev
 from ai.providers.base import _PROVIDER_REGISTRY
 
-from . import logins as _logins, messages as msgs
+from . import logins as _logins, messages as msgs, paths
 
 Transport = str
 
@@ -507,10 +507,8 @@ _dynamic: tuple[tuple, float, tuple[ProviderDef, ...]] | None = None
 
 def _catalog_identity() -> tuple:
     """What a change to the catalog or its status file changes."""
-    from . import model_metadata
-
     parts: list[tuple] = []
-    for path in (model_metadata._custom_db_path(), model_metadata._status_file_path()):
+    for path in (paths.model_catalog_db_path(), paths.model_catalog_status_path()):
         try:
             info = os.stat(path)
         except OSError:

@@ -18,9 +18,9 @@
 | `js/auth_cli.py` | `js auth login/logout/models/list` and their short names `js --login` / `--logout` / `--models-edit`: login from flags with no screen, API shapes (`SHAPES`), the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | The login screen's interactive steps: menus, key prompts, model keep-list |
 | `js/listings.py` | `--list-providers`, `--list-logins`, `--list-models`, `--list-sessions` printers |
-| `js/model_metadata.py` | the models.dev catalog mirror and refresh, `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
+| `js/model_metadata.py` | catalog lookups: `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |
-| `js/catalog_refresh.py` | the detached catalog refresher (`python -m js.catalog_refresh`) |
+| `js/model_catalog.py` | the models.dev catalog file: status, staleness, download, `rows`; run as `python -m js.model_catalog`, the detached refresher |
 | `js/served_limits.py` | `SERVED_CONTEXT_KEYS`; finding a window in a server payload |
 | `js/context_window.py` | `resolve_context_window` order, effective window for compaction |
 | `js/config.py` | `vision_enabled_for_model`, the vision name hints, `mark_text_only`, `apply_route`, `Config` |

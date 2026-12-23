@@ -6,20 +6,20 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from js import model_metadata
+from js import model_catalog, paths
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def status(path, when=NOW):
-    return model_metadata.CatalogStatus(path, when, None, None, None, None)
+    return model_catalog.CatalogStatus(path, when, None, None, None, None)
 
 
 def read_status(monkeypatch, tmp_path, path):
     """current_catalog_status with path as the catalog and no status file."""
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: path)
-    monkeypatch.setattr(model_metadata, "_status_file_path", lambda: tmp_path / "absent.json")
-    return model_metadata.current_catalog_status()
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: path)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: tmp_path / "absent.json")
+    return model_catalog.current_catalog_status()
 
 
 def make_db(path, release_table=True):
@@ -33,7 +33,7 @@ def make_db(path, release_table=True):
 
 def test_stale_check_leaves_missing_database_absent(tmp_path):
     path = tmp_path / "missing.db"
-    assert model_metadata.catalog_is_stale(status(path), now=NOW)
+    assert model_catalog.catalog_is_stale(status(path), 8 * 3600, now=NOW)
     assert not path.exists()
 
 
@@ -47,11 +47,11 @@ def test_disappearing_database_is_never_recreated(tmp_path, monkeypatch, metadat
         path.unlink()
         return real_connect(*args, **kwargs)
 
-    monkeypatch.setattr(model_metadata.sqlite3, "connect", connect)
+    monkeypatch.setattr(model_catalog.sqlite3, "connect", connect)
     if metadata:
         assert read_status(monkeypatch, tmp_path, path) is None
     else:
-        assert model_metadata.catalog_is_stale(status(path), now=NOW)
+        assert model_catalog.catalog_is_stale(status(path), 8 * 3600, now=NOW)
     assert not path.exists()
 
 
@@ -59,13 +59,13 @@ def test_disappearing_database_is_never_recreated(tmp_path, monkeypatch, metadat
 def test_read_only_catalog_retains_valid_and_stale_behavior(tmp_path, monkeypatch, name):
     path = tmp_path / name
     make_db(path)
-    assert not model_metadata.catalog_is_stale(status(path), now=NOW)
+    assert not model_catalog.catalog_is_stale(status(path), 8 * 3600, now=NOW)
     current = read_status(monkeypatch, tmp_path, path)
     assert current is not None and current.source == "test"
-    assert model_metadata.catalog_is_stale(status(path, NOW - timedelta(days=365)), now=NOW)
+    assert model_catalog.catalog_is_stale(status(path, NOW - timedelta(days=365)), 8 * 3600, now=NOW)
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("DROP TABLE model_release_dates")
-    assert model_metadata.catalog_is_stale(status(path), now=NOW)
+    assert model_catalog.catalog_is_stale(status(path), 8 * 3600, now=NOW)
 
 
 def test_failed_metadata_query_closes_connection(tmp_path, monkeypatch):
@@ -85,6 +85,6 @@ def test_failed_metadata_query_closes_connection(tmp_path, monkeypatch):
             self.actual.close()
             closed.append(True)
 
-    monkeypatch.setattr(model_metadata.sqlite3, "connect", Connection)
+    monkeypatch.setattr(model_catalog.sqlite3, "connect", Connection)
     assert read_status(monkeypatch, tmp_path, path) is None
     assert closed == [True]

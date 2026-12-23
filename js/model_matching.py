@@ -243,6 +243,13 @@ def _base_names(request: str) -> list[str]:
     return [name for name in names if name]
 
 
+def search_word(request: str) -> str:
+    """The letters a catalog row must have in its id or family for
+    `match_routed` or `match_family` to answer ``request`` with it: the first
+    ones of the model's name, "" for a name that starts with a digit."""
+    return re.match(r"[a-z]*", (_base_names(request) or [name_key(request)])[-1]).group()
+
+
 def _extending_family(stem: str, keys: set[str]) -> str | None:
     """The one catalog name that extends ``stem`` at a `-` boundary, as
     `qwen4-35b-a3b` extends `qwen4-35b`: the shortest such name, when every

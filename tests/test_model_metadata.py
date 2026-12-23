@@ -6,14 +6,13 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from functools import cache
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
-from js import model_metadata
+from js import model_catalog, model_metadata, paths
 
 
 @pytest.mark.parametrize("model_name,expected", [
@@ -24,10 +23,10 @@ from js import model_metadata
     ("gpt-5", True),
 ])
 def test_model_version_is_not_a_wrapper_suffix(monkeypatch, model_name, expected):
-    rows = (model_metadata._ModelRow("openai", "gpt-5", 400_000, 128_000, None),)
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    rows = (model_catalog.ModelRow("openai", "gpt-5", 400_000, 128_000, None),)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _model_id: None)
-    model_metadata.lookup_limits.cache_clear()
+    model_metadata.reset_caches()
     limits = model_metadata.lookup_limits(model_name, "omp")
     assert (limits is not None and limits.model_id == "gpt-5") is expected
 
@@ -58,8 +57,8 @@ def _write_metadata_db(path: Path, *, generated_at: str, source: str = "https://
 
 
 def test_lookup_limits_prefers_exact_provider_match(monkeypatch):
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: ())
-    model_metadata.lookup_limits.cache_clear()
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: ())
+    model_metadata.reset_caches()
 
     def fake_get_model_by_id(model_id: str):
         if model_id == "deepseek:deepseek-v4-flash":
@@ -93,12 +92,12 @@ def test_lookup_limits_pattern_match_rejects_sibling_but_keeps_wrapper(monkeypat
     is not alnum. The fix requires the wrapper boundary to not be '-' either, so
     only a true wrapper suffix like ':cloud' still inherits the base model."""
     rows = (
-        model_metadata._ModelRow("openai", "gpt-5", 400_000, 128_000, None),
-        model_metadata._ModelRow("deepseek", "deepseek-v4-pro", 1_000_000, 384_000, None),
+        model_catalog.ModelRow("openai", "gpt-5", 400_000, 128_000, None),
+        model_catalog.ModelRow("deepseek", "deepseek-v4-pro", 1_000_000, 384_000, None),
     )
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _model_id: None)
-    model_metadata.lookup_limits.cache_clear()
+    model_metadata.reset_caches()
 
     assert model_metadata.lookup_limits("gpt-5-mini-2026", "openai") is None
 
@@ -117,24 +116,24 @@ def _stale_bundle(monkeypatch, tmp_path: Path, new_time: datetime):
     status_path = tmp_path / "status.json"
     _write_metadata_db(bundled, generated_at=(datetime.now(tz=UTC) - timedelta(days=5)).isoformat())
     monkeypatch.delenv("MODELDOTDEV_DATABASE_PATH", raising=False)
-    monkeypatch.setattr(model_metadata, "bundled_db_path", lambda: bundled)
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: custom)
-    monkeypatch.setattr(model_metadata, "_status_file_path", lambda: status_path)
-    monkeypatch.setattr(model_metadata, "_refresh_claim_path", lambda: tmp_path / "refresh.claim")
+    monkeypatch.setattr(model_catalog, "bundled_db_path", lambda: bundled)
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: custom)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
+    monkeypatch.setattr(model_catalog, "_claim_path", lambda: tmp_path / "refresh.claim")
 
-    def fake_generate_database(*, output: Path, source: str = model_metadata.modelsdotdev_sync.API_URL):
+    def fake_generate_database(*, output: Path, source: str = model_catalog.modelsdotdev_sync.API_URL):
         staged = output.with_suffix(".tmp")
         _write_metadata_db(staged, generated_at=new_time.isoformat(), source=source)
         staged.replace(output)
 
-    monkeypatch.setattr(model_metadata, "_generate_database", fake_generate_database)
+    monkeypatch.setattr(model_catalog, "_generate_database", fake_generate_database)
     return bundled, custom, status_path
 
 
 def test_a_stale_catalog_is_used_as_it_is_while_one_refresher_is_started(monkeypatch, tmp_path: Path, capsys):
     bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, datetime.now(tz=UTC))
     started: list[float] = []
-    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
 
     statuses = [model_metadata.ensure_fresh_catalog() for _ in range(3)]
     model_metadata._checked.clear()
@@ -152,10 +151,10 @@ def test_the_refresher_writes_the_catalog_and_lookups_then_read_it(monkeypatch, 
     bundled, custom, status_path = _stale_bundle(monkeypatch, tmp_path, new_time)
     assert model_metadata.ensure_fresh_catalog().db_path == bundled
     dropped: list[bool] = []
-    monkeypatch.setattr(model_metadata.lookup_limits, "cache_clear", lambda: dropped.append(True))
+    monkeypatch.setattr(model_metadata, "reset_caches", lambda: dropped.append(True))
 
-    assert model_metadata.refresh_if_older(8 * 3600) is True
-    assert model_metadata.refresh_if_older(8 * 3600) is False
+    assert model_catalog.refresh_if_older(8 * 3600) is True
+    assert model_catalog.refresh_if_older(8 * 3600) is False
     status = model_metadata.ensure_fresh_catalog()
 
     assert status is not None and status.db_path == custom
@@ -171,14 +170,13 @@ def test_a_cached_lookup_sees_the_new_catalog_on_its_next_call(monkeypatch, tmp_
     _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
     model_metadata.reset_caches()
     started = []
-    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
 
     def using_custom_db():
         return os.environ["MODELDOTDEV_DATABASE_PATH"] == str(custom)
 
-    @cache
-    def rows():
-        return (model_metadata._ModelRow("openai", "test-model", 1000, 100, None,
+    def rows(word):
+        return (model_catalog.ModelRow("openai", "test-model", 1000, 100, None,
                                          image_input=using_custom_db()),)
 
     def exact_model(name):
@@ -186,7 +184,7 @@ def test_a_cached_lookup_sees_the_new_catalog_on_its_next_call(monkeypatch, tmp_
         return SimpleNamespace(cost=[SimpleNamespace(input=2 if using_custom_db() else 1, min_context=0)])
 
     # Simulate the SDK reading whichever database the lookup has activated.
-    monkeypatch.setattr(model_metadata, "_all_models", rows)
+    monkeypatch.setattr(model_catalog, "rows", rows)
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", exact_model)
 
     def lookup():
@@ -209,14 +207,14 @@ def test_the_worker_repairs_a_recent_catalog_without_release_dates(monkeypatch, 
     _write_metadata_db(custom, generated_at=now.isoformat())
     with closing(sqlite3.connect(custom)) as connection, connection:
         connection.execute("DROP TABLE model_release_dates")
-    model_metadata.record_refreshed(custom, refreshed_at=now)
+    model_catalog.record_refreshed(custom, refreshed_at=now)
     started = []
-    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
 
     assert model_metadata.ensure_fresh_catalog().db_path == custom
     assert len(started) == 1
-    assert model_metadata.refresh_if_older(started[0])
-    assert not model_metadata.catalog_is_stale(model_metadata.current_catalog_status())
+    assert model_catalog.refresh_if_older(started[0])
+    assert not model_catalog.catalog_is_stale(model_catalog.current_catalog_status(), 8 * 3600)
 
 
 @pytest.mark.parametrize("lookup_kind", ["image", "price"])
@@ -230,17 +228,16 @@ def test_an_overlapping_lookup_cant_cache_old_data_in_the_new_catalog(monkeypatc
 
     def read_model():
         path = Path(os.environ["MODELDOTDEV_DATABASE_PATH"])
-        new_catalog = model_metadata._status_from_db(path).generated_at == now
+        new_catalog = model_catalog._status_from_db(path).generated_at == now
         if not new_catalog:
             old_read.set()
             assert finish_old_read.wait(5)
         return SimpleNamespace(
-            id="test-model", provider_id="openai",
-            modalities=SimpleNamespace(input=["text", "image"] if new_catalog else ["text"]),
-            cost=[SimpleNamespace(input=2 if new_catalog else 1, min_context=0)],
+            image_input=new_catalog, cost=[SimpleNamespace(input=2 if new_catalog else 1, min_context=0)],
         )
 
-    monkeypatch.setattr(model_metadata.modelsdotdev, "iter_models", lambda: iter([read_model()]))
+    monkeypatch.setattr(model_catalog, "rows", lambda word: (
+        model_catalog.ModelRow("openai", "test-model", 1000, 100, None, image_input=read_model().image_input),))
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _name: read_model())
 
     def lookup():
@@ -269,9 +266,9 @@ def test_an_overlapping_lookup_cant_cache_old_data_in_the_new_catalog(monkeypatc
 
 def test_concurrent_launchers_share_one_refresh_claim(monkeypatch, tmp_path):
     claim = tmp_path / "refresh.claim"
-    monkeypatch.setattr(model_metadata, "_refresh_claim_path", lambda: claim)
+    monkeypatch.setattr(model_catalog, "_claim_path", lambda: claim)
     started = []
-    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
     first_touch, proceed = Event(), Event()
     touch = Path.touch
 
@@ -283,10 +280,10 @@ def test_concurrent_launchers_share_one_refresh_claim(monkeypatch, tmp_path):
 
     monkeypatch.setattr(Path, "touch", paused_touch)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        first = pool.submit(model_metadata.refresh_in_background)
+        first = pool.submit(model_catalog.refresh_in_background, 8 * 3600)
         try:
             assert first_touch.wait(5)
-            assert not model_metadata.refresh_in_background()
+            assert not model_catalog.refresh_in_background(8 * 3600)
         finally:
             proceed.set()
         assert first.result()
@@ -299,7 +296,7 @@ def test_a_refresher_that_finds_another_at_work_leaves_it_to_it(monkeypatch, tmp
     _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, datetime.now(tz=UTC))
     with open(tmp_path / "refresh.claim", "a") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert model_metadata.refresh_if_older(8 * 3600) is False
+        assert model_catalog.refresh_if_older(8 * 3600) is False
     assert not custom.exists()
 
 
@@ -324,9 +321,9 @@ def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch
     )
 
     monkeypatch.delenv("MODELDOTDEV_DATABASE_PATH", raising=False)
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: custom)
-    monkeypatch.setattr(model_metadata, "_status_file_path", lambda: status_path)
-    monkeypatch.setattr(model_metadata, "_generate_database", lambda **_kwargs: (_ for _ in ()).throw(AssertionError("should not refresh")))
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: custom)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
+    monkeypatch.setattr(model_catalog, "_generate_database", lambda **_kwargs: (_ for _ in ()).throw(AssertionError("should not refresh")))
 
     status = model_metadata.ensure_fresh_catalog()
 
@@ -343,9 +340,9 @@ def test_a_failed_download_leaves_the_catalog_in_use_and_a_forced_refresh_raises
     def fail_refresh(**_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr(model_metadata, "_generate_database", fail_refresh)
+    monkeypatch.setattr(model_catalog, "_generate_database", fail_refresh)
     with pytest.raises(OSError):
-        model_metadata.refresh_if_older(8 * 3600)
+        model_catalog.refresh_if_older(8 * 3600)
     with pytest.raises(OSError):
         model_metadata.refresh_catalog()
     assert not custom.exists()
@@ -369,9 +366,9 @@ def test_catalog_refresh_retains_release_dates(monkeypatch, tmp_path):
         },
     }
     path = tmp_path / "catalog.sqlite"
-    monkeypatch.setattr(model_metadata.modelsdotdev_sync, "_load_providers", lambda source: payload)
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: path)
-    monkeypatch.setattr(model_metadata, "_status_file_path", lambda: tmp_path / "status.json")
+    monkeypatch.setattr(model_catalog.modelsdotdev_sync, "_load_providers", lambda source: payload)
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: path)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: tmp_path / "status.json")
     model_metadata.refresh_catalog()
     with sqlite3.connect(path) as connection:
         assert dict(connection.execute("SELECT full_id, release_date FROM model_release_dates")) == {
@@ -381,23 +378,23 @@ def test_catalog_refresh_retains_release_dates(monkeypatch, tmp_path):
 
 
 def test_routed_latest_uses_family_release_date_and_preserves_variants(monkeypatch):
-    from js.model_metadata import _ModelRow
+    from js.model_catalog import ModelRow
 
     rows = (
-        _ModelRow("openai", "gpt-5.6-sol", 1050000, 128000, None, "gpt-sol", "2026-07-09"),
-        _ModelRow("upstage", "solar-pro4", 524288, 32000, None, "solar-pro", "2026-09-01"),
-        _ModelRow("anthropic", "claude-opus-5", 1000000, 128000, None, "claude-opus", "2026-07-24"),
-        _ModelRow("router", "claude-opus-5-fast", 1000000, 128000, None, "claude-opus", "2026-08-01"),
-        _ModelRow("xai", "grok-4-0709", 256000, 32000, None, "grok", "2025-07-09"),
-        _ModelRow("xai", "grok-4.6", 500000, 128000, None, "grok", "2026-08-12"),
-        _ModelRow("minimax", "minimax-m27", 198000, 32000, None, "minimax", "2026-03-18"),
-        _ModelRow("minimax", "minimax-m3", 1048576, 128000, None, "minimax", "2026-06-01"),
-        _ModelRow("alibaba", "qwen3.8-max", 1000000, 32000, None, "qwen", "2026-08-03"),
-        _ModelRow("alibaba", "qwen3.8-flash", 1000000, 32000, None, "qwen", "2026-08-26"),
+        ModelRow("openai", "gpt-5.6-sol", 1050000, 128000, None, "gpt-sol", "2026-07-09"),
+        ModelRow("upstage", "solar-pro4", 524288, 32000, None, "solar-pro", "2026-09-01"),
+        ModelRow("anthropic", "claude-opus-5", 1000000, 128000, None, "claude-opus", "2026-07-24"),
+        ModelRow("router", "claude-opus-5-fast", 1000000, 128000, None, "claude-opus", "2026-08-01"),
+        ModelRow("xai", "grok-4-0709", 256000, 32000, None, "grok", "2025-07-09"),
+        ModelRow("xai", "grok-4.6", 500000, 128000, None, "grok", "2026-08-12"),
+        ModelRow("minimax", "minimax-m27", 198000, 32000, None, "minimax", "2026-03-18"),
+        ModelRow("minimax", "minimax-m3", 1048576, 128000, None, "minimax", "2026-06-01"),
+        ModelRow("alibaba", "qwen3.8-max", 1000000, 32000, None, "qwen", "2026-08-03"),
+        ModelRow("alibaba", "qwen3.8-flash", 1000000, 32000, None, "qwen", "2026-08-26"),
     )
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _: None)
-    model_metadata.lookup_limits.cache_clear()
+    model_metadata.reset_caches()
     expected = {
         "cpa/sol-latest-high": "gpt-5.6-sol",
         "claude-opus-latest-max": "claude-opus-5",
@@ -416,12 +413,12 @@ def test_routed_latest_uses_family_release_date_and_preserves_variants(monkeypat
 
 def test_routed_catalog_prefers_issuer_limits(monkeypatch):
     rows = (
-        model_metadata._ModelRow("router", "gpt-5.6-sol", 128000, 32000, None, "gpt-sol", "2026-07-09"),
-        model_metadata._ModelRow("openai", "gpt-5.6-sol", 1050000, 128000, None, "gpt-sol", "2026-07-09"),
+        model_catalog.ModelRow("router", "gpt-5.6-sol", 128000, 32000, None, "gpt-sol", "2026-07-09"),
+        model_catalog.ModelRow("openai", "gpt-5.6-sol", 1050000, 128000, None, "gpt-sol", "2026-07-09"),
     )
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _: None)
-    model_metadata.lookup_limits.cache_clear()
+    model_metadata.reset_caches()
     result = model_metadata.lookup_limits("omni/gpt-5.6-sol", "cpa")
     assert result.provider_id == "openai"
     assert result.context_window == 1050000
@@ -441,11 +438,11 @@ def test_a_pinned_latest_id_takes_its_own_catalog_row(monkeypatch):
                                    limits=SimpleNamespace(context=128000, output=16384, input=None))
         return None
 
-    rows = (model_metadata._ModelRow("abacus", "gpt-5.2-chat-latest", 400000, 32000, None,
+    rows = (model_catalog.ModelRow("abacus", "gpt-5.2-chat-latest", 400000, 32000, None,
                                      "gpt-5.2-chat-latest", "2026-01-01"),)
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
     monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", by_id)
-    model_metadata.lookup_limits.cache_clear()
+    model_metadata.reset_caches()
     result = model_metadata.lookup_limits("gpt-5.2-chat-latest", "openai")
     assert (result.provider_id, result.context_window) == ("openai", 128000)
     assert "openai:gpt-5.2-chat-latest" in seen
@@ -456,9 +453,9 @@ def test_registered_setting_can_disable_catalog_refresh(monkeypatch):
 
     monkeypatch.setattr(model_metadata, "_policy_settings", ContextVar("test_metadata_policy", default=None), raising=False)
     model_metadata.bind_settings({"MODEL_CATALOG_AUTO_REFRESH": False})
-    current = model_metadata.current_catalog_status()
+    current = model_catalog.current_catalog_status()
     calls = []
-    monkeypatch.setattr(model_metadata, "catalog_is_stale", lambda _status: True)
+    monkeypatch.setattr(model_catalog, "catalog_is_stale", lambda *_: True)
 
     def refresh(**kwargs):
         calls.append(kwargs)
@@ -471,11 +468,11 @@ def test_registered_setting_can_disable_catalog_refresh(monkeypatch):
 
 def test_the_catalog_check_is_reused_until_its_files_change(monkeypatch, tmp_path: Path):
     custom, status_path = tmp_path / "models.db", tmp_path / "status.json"
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: custom)
-    monkeypatch.setattr(model_metadata, "_status_file_path", lambda: status_path)
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: custom)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
     model_metadata.reset_caches()
     checks = []
-    monkeypatch.setattr(model_metadata, "current_catalog_status", lambda: checks.append(1))
+    monkeypatch.setattr(model_catalog, "current_catalog_status", lambda: checks.append(1))
 
     model_metadata.ensure_fresh_catalog()
     model_metadata.ensure_fresh_catalog()
@@ -483,3 +480,21 @@ def test_the_catalog_check_is_reused_until_its_files_change(monkeypatch, tmp_pat
     status_path.write_text("{}")
     model_metadata.ensure_fresh_catalog()
     assert checks == [1, 1]
+
+
+def test_rows_are_read_by_a_word_of_the_id_or_family_with_date_and_image(monkeypatch, tmp_path):
+    def model(name, family, inputs):
+        return {"id": name, "name": name, "family": family, "release_date": "2026-05-01",
+                "attachment": False, "reasoning": True, "tool_call": True, "open_weights": False,
+                "limit": {"context": 1000, "output": 100}, "modalities": {"input": inputs, "output": ["text"]}}
+
+    payload = {"maker": {"id": "maker", "name": "Maker", "npm": "x", "doc": "https://example.test", "env": [],
+                         "models": {name: model(name, *rest) for name, *rest in (
+                             ("Alpha-1", "one", ["text", "image"]), ("beta-2", "alpha", ["text"]), ("gamma", "g", ["text"]))}}}
+    monkeypatch.setattr(model_catalog.modelsdotdev_sync, "_load_providers", lambda source: payload)
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: tmp_path / "catalog.sqlite")
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: tmp_path / "status.json")
+    model_metadata.refresh_catalog()
+    assert [(row.model_id, bool(row.image_input), row.release_date) for row in model_catalog.rows("alpha")] == [
+        ("Alpha-1", True, "2026-05-01"), ("beta-2", False, "2026-05-01")]
+    assert len(model_catalog.rows()) == 3
