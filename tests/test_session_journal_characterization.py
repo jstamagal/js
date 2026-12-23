@@ -2,7 +2,8 @@
 bytes of the history-rewriting marks js writes.
 
 Each `.jsonl` there is a session file; `expected.json` holds, per file, the
-replayed history (`memory.load_replay_messages`) and the stamp of its newest reply
+replayed history (`memory.load_replay_messages`), the messages its transcript
+keeps (`memory.retained_messages`) and the stamp of its newest reply
 (`memory.last_reply_stamp`). The files cover compaction with and without
 reattached files, rollback, reset, orphaned tool calls, epochs written by the
 writer that appended runs twice, unreadable records, and combinations."""
@@ -35,6 +36,7 @@ def test_session_file_replays_as_captured(tmp_path, name):
     expected = EXPECTED[name]
 
     assert list(M.load_replay_messages(path)) == expected["replay"]
+    assert M.retained_messages(path) == expected["retained"]
     assert M.last_reply_stamp(path) == expected["last_reply_stamp"]
     assert path.read_bytes() == before
 

@@ -102,7 +102,6 @@ def _history_records(stream: IO[bytes], start: int, chat: str) -> Iterator[tuple
     """Each message and mark record of the session file open as ``stream``
     from the byte ``start`` on, with the offset it ends at. A tool result names a file
     of the chat by its path in ``chat`` (`_swap_paths`)."""
-    stream.seek(start)
     token = paths.CHAT_TOKEN + "/"
     for end, _, record in session_store.records(stream, start):
         if record is not None and record.get("kind") in ("message", "mark"):
@@ -172,11 +171,17 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     return healed
 
 
+# The key a walk that asks where a message came from tags it under.
+_TAG = "_tag"
+
+
 def _compared(message: dict) -> dict:
     """``message`` as persistence compares it: a final answer without
     ``reasoning_content``, so a history whose answers lack the reasoning text
     appends without replacing the journal's. Signed reasoning is compared, so
     a drop of it is written as a rollback."""
+    if _TAG in message:
+        message = {key: value for key, value in message.items() if key != _TAG}
     if message.get("role") == "assistant" and not message.get("tool_calls") and "reasoning_content" in message:
         return {key: value for key, value in message.items() if key != "reasoning_content"}
     return message
@@ -248,7 +253,7 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     if skipped := sum(not is_current(record) for record in records):
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
                   records=f"{skipped} record{'' if skipped == 1 else 's'}", version=SCHEMA_VERSION)
-    messages = _replay(records)
+    messages, _ = _replay(records)
     return _Snapshot(messages, key, revision, messages)
 
 
@@ -257,7 +262,7 @@ def _message_key(message: dict) -> str:
 
 
 def _carries_tool_ids(message: dict) -> bool:
-    return bool(_tool_call_ids(message)) or (message.get("role") == "tool" and bool(message.get("tool_call_id")))
+    return bool(tool_call_ids(message)) or (message.get("role") == "tool" and bool(message.get("tool_call_id")))
 
 
 class _Reappends:
@@ -274,8 +279,9 @@ class _Reappends:
     mark counts in the list it was written against. Replay uses this only for
     a file that repeats a tool-call id, which no provider takes."""
 
-    def __init__(self, messages: list[dict]) -> None:
+    def __init__(self, messages: list[dict], taken_out: list[dict]) -> None:
         self.messages = messages
+        self.taken_out = taken_out
         self.at: dict[str, list[int]] = {}
         self._index(range(len(messages)))
         # A run in progress: it began at `base`, copying from each of `starts`;
@@ -290,12 +296,16 @@ class _Reappends:
         for position in positions:
             self.at.setdefault(_message_key(self.messages[position]), []).append(position)
 
+    def _drop(self) -> None:
+        self.taken_out += self.messages[self.base:]
+        del self.messages[self.base:]
+
     def finish(self) -> None:
         """End a run in progress: before a mark, and at the end of the file."""
         if not self.starts:
             return
         if self.tools:
-            del self.messages[self.base:]
+            self._drop()
         else:
             self._index(range(self.base, len(self.messages)))
         self.starts = []
@@ -310,7 +320,7 @@ class _Reappends:
                 self.length += 1
                 self.tools = self.tools or _carries_tool_ids(message)
                 if any(start + self.length == self.base for start in alive):
-                    del messages[self.base:]
+                    self._drop()
                     self.starts = []
                 else:
                     self.starts = alive
@@ -322,12 +332,12 @@ class _Reappends:
         if not starts:
             self._index(range(self.base, self.base + 1))
         elif self.base - 1 in starts:
-            del messages[self.base:]
+            self._drop()
         else:
             self.starts, self.length, self.tools = starts, 1, _carries_tool_ids(message)
 
 
-def _tool_call_ids(message: dict) -> list[str]:
+def tool_call_ids(message: dict) -> list[str]:
     if message.get("role") != "assistant":
         return []
     calls = message.get("tool_calls")
@@ -336,8 +346,9 @@ def _tool_call_ids(message: dict) -> list[str]:
     return [cid for cid in (_call_id(call) for call in calls) if cid]
 
 
-def _replay(records: list[dict]) -> list[dict]:
-    """The history a whole file's message and mark ``records`` add up to.
+def _replay(records: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The history a whole file's message and mark ``records`` add up to, and
+    the messages its rollbacks and the undoing of repeated runs took out.
 
     An epoch is the stretch of records between two marks that rewrite the
     history (session_reset, rollback_to:, compaction:). An epoch whose message
@@ -348,7 +359,7 @@ def _replay(records: list[dict]) -> list[dict]:
     flagged: frozenset[int] = frozenset()
     tried: set[frozenset[int]] = set()
     while True:
-        messages, found = _apply(records, [], undo_epochs=flagged)
+        messages, found, taken_out = _apply(records, [], undo_epochs=flagged)
         # Repairing an epoch changes what the next one starts from (a
         # compaction keeps a different tail), so an epoch flagged against the
         # unrepaired history may be clean against the repaired one. Read again
@@ -358,10 +369,35 @@ def _replay(records: list[dict]) -> list[dict]:
             break
         tried.add(flagged)
         if found in tried:
-            messages, _found = _apply(records, [], undo_epochs=frozenset().union(*tried, found))
+            messages, _, taken_out = _apply(records, [], undo_epochs=frozenset().union(*tried, found))
             break
         flagged = found
-    return balance_orphaned_tool_calls(messages)
+    return balance_orphaned_tool_calls(messages), taken_out
+
+
+def retained_messages(memory_file: Path) -> list[dict]:
+    """Every message of the session in file order, as its transcript keeps
+    it: rollbacks and the undoing of runs the old writer appended twice take
+    messages out, as they do from replay, while compaction keeps the history
+    it summarized. The compaction summary and reattached files replay sends
+    in its place are not among them."""
+    chat = _chat_prefix(memory_file)
+    messages, records = [], []
+    with session_store.journal(memory_file) as stream:
+        for _, _, record in session_store.records(stream) if stream is not None else ():
+            if record is None:
+                continue
+            if "kind" not in record and record.get("role") in _ROLES:
+                # A session from before the record envelope: bare messages,
+                # which the transcript shows and replay does not send.
+                messages.append(record)
+            elif replays(record):
+                if record["kind"] == "message":
+                    messages.append(_swap_paths(record["message"], paths.CHAT_TOKEN + "/", chat))
+                    record["message"] = {**messages[-1], _TAG: len(messages) - 1}
+                records.append(record)
+    gone = {message.get(_TAG) for message in _replay(records)[1]}
+    return [message for number, message in enumerate(messages) if number not in gone]
 
 
 def _compaction_keep_from(data: dict) -> int | None:
@@ -423,14 +459,15 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
 
 
 def _apply(records: list[dict], base: list[dict], *,
-           undo_epochs: frozenset[int] = frozenset()) -> tuple[list[dict], frozenset[int]]:
+           undo_epochs: frozenset[int] = frozenset()) -> tuple[list[dict], frozenset[int], list[dict]]:
     """The history the message and mark ``records`` make of the history
-    ``base``, unhealed, and the epochs whose message records repeat a
-    tool-call id. Runs the old writer appended twice are undone in
-    ``undo_epochs`` only."""
+    ``base``, unhealed, the epochs whose message records repeat a tool-call
+    id, and the messages taken out (`_replay`). Runs the old writer appended
+    twice are undone in ``undo_epochs`` only."""
     messages = list(base)
     epoch = 0
-    undo = _Reappends(messages) if epoch in undo_epochs else None
+    taken_out: list[dict] = []
+    undo = _Reappends(messages, taken_out) if epoch in undo_epochs else None
     call_ids: set[str] = set()
     repeated: set[int] = set()
     for record in records:
@@ -439,14 +476,16 @@ def _apply(records: list[dict], base: list[dict], *,
         if record["kind"] == "mark":
             if undo is not None:
                 undo.finish()
-            if rewrite_history(messages, record.get("marker")) is not None:
+            dropped = rewrite_history(messages, record.get("marker"))
+            if dropped is not None:
+                taken_out += dropped
                 epoch += 1
-                undo = _Reappends(messages) if epoch in undo_epochs else None
+                undo = _Reappends(messages, taken_out) if epoch in undo_epochs else None
                 # A tool call the mark kept and appended again is still a repeat.
-                call_ids = {call_id for message in messages for call_id in _tool_call_ids(message)}
+                call_ids = {call_id for message in messages for call_id in tool_call_ids(message)}
             continue
         message = record["message"]
-        for call_id in _tool_call_ids(message):
+        for call_id in tool_call_ids(message):
             if call_id in call_ids:
                 repeated.add(epoch)
             call_ids.add(call_id)
@@ -456,7 +495,7 @@ def _apply(records: list[dict], base: list[dict], *,
             messages.append(message)
     if undo is not None:
         undo.finish()
-    return messages, frozenset(repeated)
+    return messages, frozenset(repeated), taken_out
 
 
 def _append(memory_file: Path, records: list[dict], *, sync: bool = True) -> None:
@@ -575,7 +614,7 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
         records.append(record)
     if not since:
-        return _replay(records)
+        return _replay(records)[0]
     if not records:
         return live.saved
     return balance_orphaned_tool_calls(_apply(records, live.saved)[0])
@@ -655,7 +694,16 @@ def last_reply_stamp(memory_file: Path) -> dict | None:
     """The stamp of the newest assistant message in the replayed history that
     has one, or None: a reply that a rollback, reset or compaction dropped
     does not count."""
-    return session_text.current(memory_file).reply_stamp()
+    transcript = session_text.current(memory_file)
+    if not transcript.repeats:
+        return transcript.reply_stamp()
+    # Only a walk that undoes the repeated runs knows which replies are left.
+    with session_store.journal(memory_file) as stream:
+        records = [] if stream is None else [
+            {**record, "message": {**record["message"], _TAG: record.get("stamp")}} if record["kind"] == "message" else record
+            for _, _, record in session_store.records(stream) if record is not None and replays(record)]
+    stamps = (message.get(_TAG) for message in reversed(_replay(records)[0]) if message["role"] == "assistant")
+    return next((stamp for stamp in stamps if session_text.stamp_model(stamp)), None)
 
 
 def load_system_prompt(memory_file: Path) -> str | None:

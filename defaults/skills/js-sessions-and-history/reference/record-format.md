@@ -167,8 +167,8 @@ records; replay builds them from the compaction mark.
 Two views of one file:
 - **Live view** (`load_replay_messages`): what the next turn sends.
 - **Everything said** (`memory.retained_messages`): every message record minus
-  those a `rollback_to` took out. Compaction and reset remove nothing here. The
-  picker's message screen uses it.
+  those a `rollback_to` took out. Compaction and reset remove nothing here.
+  `session.txt` and the picker's message screen show the same messages.
 
 Old files written before 2026-08-14 may repeat a tool-call id (runs appended
 twice); js repairs those epochs (`memory._Reappends`).

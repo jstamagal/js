@@ -515,12 +515,13 @@ def on_path(record: dict) -> bool:
 
 def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, str, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
-    ``start`` on, where the stream stands: the offset it ends at, its text and
-    its record, None when it holds none. Every reader of a session file goes
-    through here. Only LF ends a line, and bytes that are not UTF-8 (a torn
-    character from a crashed writer) are replaced, so they never make the file
-    unreadable. A last line with no LF is left out unless it holds a record:
-    a writer may still be in it."""
+    ``start`` on: the offset it ends at, its text and its record, None when it
+    holds none. Every reader of a session file goes through here. Only LF ends
+    a line, and bytes that are not UTF-8 (a torn character from a crashed
+    writer) are replaced, so they never make the file unreadable. A last line
+    with no LF is left out unless it holds a record: a writer may still be in
+    it."""
+    stream.seek(start)
     for line in stream:
         start += len(line)
         text = line.decode("utf-8", "replace")

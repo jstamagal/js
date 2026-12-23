@@ -248,6 +248,12 @@ class Row:
         return " ".join(word for word in words if word)
 
 
+def stamp_model(stamp: Any) -> str | None:
+    """The model a reply's ``stamp`` names, None when it is no stamp."""
+    model = stamp.get("model") if isinstance(stamp, dict) else None
+    return model if isinstance(model, str) and model else None
+
+
 @dataclass
 class _Transcript:
     # Where the last line taken in ends in the session file.
@@ -287,13 +293,19 @@ class _Transcript:
     # whole file.
     replay: list[dict] = field(default_factory=list)
     calls: dict[str, _Call] = field(default_factory=dict)
+    # The ids of the tool calls in `replay`, and whether one came a second time.
+    call_ids: set[str] = field(default_factory=set)
+    repeats: bool = False
     # Record id -> message number, for naming a branch point by its number.
     numbers: dict[str, int] = field(default_factory=dict)
 
     def _mark(self, marker: str) -> None:
-        for light in memory.rewrite_history(self.replay, marker) or ():
-            self.entries.pop(light.get("_entry"), None)
-            self.taken_out.add(light.get("_entry"))
+        dropped = memory.rewrite_history(self.replay, marker)
+        if dropped is not None:
+            for light in dropped:
+                self.entries.pop(light.get("_entry"), None)
+                self.taken_out.add(light.get("_entry"))
+            self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
         if not marker.startswith((*memory.REWRITING_MARKS, memory.EVENT_MARK)):
             self.marks.append(marker)
 
@@ -302,7 +314,7 @@ class _Transcript:
         return next((light["_stamp"] for light in reversed(self.replay) if "_stamp" in light), None)
 
     def read(self, stream: IO[bytes]) -> None:
-        """Take in the records of ``stream`` from `offset` on, where it stands."""
+        """Take in the records of ``stream`` from `offset` on."""
         for self.offset, text, record in session_store.records(stream, self.offset):
             if record is None:
                 continue
@@ -414,6 +426,9 @@ class _Transcript:
                 light["tool_calls"] = [
                     {"id": call.get("id"), "function": {"name": call["function"].get("name", "")}}
                     for call in calls]
+                for call_id in memory.tool_call_ids(light):
+                    self.repeats = self.repeats or call_id in self.call_ids
+                    self.call_ids.add(call_id)
             if role == "tool":
                 light["tool_call_id"] = message.get("tool_call_id")
             self.replay.append(light)
@@ -452,8 +467,8 @@ class _Transcript:
             self.entries[number] = Row(number, role, ts, "system", lines, id=record_id)
 
     def _stamp(self, stamp: Any, number: int) -> dict | None:
-        model = stamp.get("model") if isinstance(stamp, dict) else None
-        if not isinstance(model, str) or not model:
+        model = stamp_model(stamp)
+        if model is None:
             return None
         self.last_stamp = dict(stamp)
         if not self.models or self.models[-1][0] != model:
@@ -602,7 +617,6 @@ class _Parsed:
         if info.st_size == self.transcript.offset:
             return
         with open(session_file, "rb") as stream:
-            stream.seek(self.transcript.offset)
             self.transcript.read(stream)
 
 

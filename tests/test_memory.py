@@ -228,6 +228,7 @@ def test_a_result_the_heal_drops_at_a_rollback_is_taken_out_of_retained_messages
     M.append_mark(f, "rollback_to:4")
 
     assert [m["content"] for m in M.load_replay_messages(f) if m["role"] == "tool"] == ["one"]
+    assert [m["content"] for m in M.retained_messages(f) if m["role"] == "tool"] == ["one"]
     assert [row.outcome for row in session_text.parse(f).rows() if row.role == "tool"] == ["3B"]
 
 
