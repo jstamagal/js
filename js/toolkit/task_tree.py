@@ -254,12 +254,10 @@ def listing(jobs: list[TaskJob], *, detail: bool = False) -> str:
     return "\n".join([header(jobs, now), *tree_lines(jobs, expand=False, detail=detail, now=now)])
 
 
-def worker_text(worker: Worker, *, detail: bool = True) -> str:
+def worker_text(worker: Worker) -> str:
     """A poll of one subagent: its line and detail, then the tree beneath it."""
     now = time.monotonic()
-    out = [node_line(worker, now)]
-    if detail:
-        out.extend(_detail(worker, "  "))
+    out = [node_line(worker, now), *_detail(worker, "  ")]
     below = [child for job in list(worker.children) for child in list(job.workers)]
     for n, child in enumerate(below):
         _subtree(child, "", n == len(below) - 1, expand=True, detail=False, now=now, out=out)

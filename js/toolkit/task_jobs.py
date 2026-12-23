@@ -1098,7 +1098,7 @@ def unread(owner: str) -> bool:
     return any(not job.running() for job in outstanding(owner))
 
 
-def wait_any(owner: str, poll_s: float = 0.5, until: Callable[[], bool] | None = None) -> None:
+def wait_any(owner: str, until: Callable[[], bool] | None = None) -> None:
     """Block until one of ``owner``'s outstanding jobs has finished, none is
     left running, or ``until`` says so. Waits in short steps so ^C reaches
     the caller."""
@@ -1106,7 +1106,7 @@ def wait_any(owner: str, poll_s: float = 0.5, until: Callable[[], bool] | None =
         jobs = outstanding(owner)
         if not jobs or any(not job.running() for job in jobs) or (until is not None and until()):
             return
-        concurrent.futures.wait([job.future for job in jobs], timeout=poll_s,
+        concurrent.futures.wait([job.future for job in jobs], timeout=0.5,
                                 return_when=concurrent.futures.FIRST_COMPLETED)
 
 

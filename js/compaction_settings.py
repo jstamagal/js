@@ -6,6 +6,7 @@ from typing import Any
 
 from . import settings as _settings
 from .config import Config
+from .setting_values import parse_bool
 
 # --------------------------------------------------------------------------
 # compact.* settings readers — the one family
@@ -37,12 +38,8 @@ def get_bool(cfg: Config, key: str, default: Any = _JSRC) -> bool:
     value = get(cfg, key, default)
     if isinstance(value, bool):
         return value
-    if isinstance(value, str):
-        lowered = value.strip().lower()
-        if lowered in {"1", "true", "yes", "on"}:
-            return True
-        if lowered in {"0", "false", "no", "off"}:
-            return False
+    if isinstance(value, str) and (parsed := parse_bool(value)) is not None:
+        return parsed
     return default if isinstance(default, bool) else False
 
 
