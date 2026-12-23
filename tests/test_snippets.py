@@ -203,7 +203,7 @@ def test_missing_rehydration_snippet_is_not_a_file_read_failure(monkeypatch, tmp
     context.reads.remember(path, "read")
     real_find = paths.find
     monkeypatch.setattr(paths, "find", lambda relative: (
-        tmp_path / "missing" / relative if str(relative).startswith("snippets/") else real_find(relative)
+        tmp_path / "missing" / relative if "compaction-file-nontext" in str(relative) else real_find(relative)
     ))
     with pytest.raises(snippets.SnippetError, match="compaction-file-nontext"):
         compaction_rehydration(monkeypatch, tmp_path, context)

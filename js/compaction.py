@@ -1,12 +1,10 @@
-"""Context compaction — one module owns the "history is too big" decision and the deed.
+"""Context compaction: the "history is too big" decision and the summary that replaces it.
 
-Three triggers funnel through here so they can never drift on what "full"
-means: the REPL between-turn trigger (``maybe_auto_compact_async``), the in-turn
-budget check (the runtime measures, then calls ``compact_now``), and the
-overflow recovery escalation (``microcompact.recover_overflow``). The compaction_summary.summarize pipeline
-exists only as an async core; ``compact_now_sync`` is one ``asyncio.run``, so
-there is exactly one implementation. This module also owns every read of the
-``compact.*`` settings subtree.
+Three triggers end in ``compact_now``: the between-turn check
+(``maybe_auto_compact_async``), the in-turn budget check, which measures the
+request itself (`turn_budget`), and the escalation of an overflow recovery
+that found no old tool results to clear (`microcompact.recover_overflow`).
+``compact_now_sync`` runs the same coroutine for callers off the event loop.
 """
 
 from __future__ import annotations
@@ -32,7 +30,6 @@ from . import (
     microcompact,
     model_client,
     owning_loop,
-    settings as _settings,
     snippets,
     toolkit as T,
 )
@@ -125,35 +122,24 @@ def record_auto_failure(cfg: Config, context: Any) -> msgs.Said | None:
 # in it, so its next move is to re-read everything it was just working on —
 # one turn wasted, and the summary rarely carries enough detail to edit from.
 # Re-attach the files it touched most recently, newest first, under a budget
-# (compact.rehydrate_*).
+# (COMPACTION_REATTACH_*).
 
 
-def _post_compact_rehydration(
-    context: Any,
-    *,
-    chars_per_token: float = 4.0,
-    max_files: int | None = None,
-    token_budget: int | None = None,
-    per_file_tokens: int | None = None,
-    room: context_window.AttachmentRoom | None = None,
-) -> dict | None:
+def _post_compact_rehydration(cfg: Config, context: Any, *, chars_per_token: float,
+                              room: context_window.AttachmentRoom) -> dict | None:
     """Build one user message re-attaching recently read files, or None.
 
     Reads from disk rather than replaying the pre-compaction text, so the
     content is current — the model may have edited the file since. Files that
     are unavailable, non-text, or exceed a reattachment budget are named with
     omission notices rather than inlined. Jail-denied paths remain omitted.
-    A budget left None is its COMPACTION_REATTACH_* value in defaults/settings.json.
     ``room`` is what the whole message may take in the next request
-    (`context_window.attachment_room`), None for no bound: a file past it is
-    named as over the budget, and a notice past it is left out.
+    (`context_window.attachment_room`): a file past it is named as over the
+    budget, and a notice past it is left out.
     """
-    if max_files is None:
-        max_files = _settings.default_value("COMPACTION_REATTACH_FILES_MAX")
-    if token_budget is None:
-        token_budget = _settings.default_value("COMPACTION_REATTACH_TOKENS_MAX")
-    if per_file_tokens is None:
-        per_file_tokens = _settings.default_value("COMPACTION_REATTACH_FILE_TOKENS_MAX")
+    max_files = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_FILES_MAX")
+    token_budget = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_TOKENS_MAX")
+    per_file_tokens = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_FILE_TOKENS_MAX")
     paths = []
     for path in context.reads.paths():
         try:
@@ -173,20 +159,17 @@ def _post_compact_rehydration(
     sections: list[str] = []
     spent = 0
     ratio = max(1.0, chars_per_token)
-    left: int | None = None
+    left = room.tokens - context_budget.estimate_message_tokens(
+        {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="")},
+        chars_per_token=room.chars_per_token)
 
     def add(section: str) -> bool:
         """Put ``section`` in the message when the room holds it."""
         nonlocal left
-        if room is not None:
-            if left is None:
-                left = room.tokens - context_budget.estimate_message_tokens(
-                    {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="")},
-                    chars_per_token=room.chars_per_token)
-            cost = context_budget.estimate_text_tokens(section, chars_per_token=room.chars_per_token) + 1
-            if cost > left:
-                return False
-            left -= cost
+        cost = context_budget.estimate_text_tokens(section, chars_per_token=room.chars_per_token) + 1
+        if cost > left:
+            return False
+        left -= cost
         sections.append(section)
         return True
 
@@ -226,17 +209,8 @@ def _post_compact_rehydration(
         spent += est
     if not sections:
         return None
-    return {
-        "role": "user",
-        "content": (
-            snippets.render("compaction-rehydrate", FILES="\n\n".join(sections))
-        ),
-    }
+    return {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="\n\n".join(sections))}
 
-
-# --------------------------------------------------------------------------
-# The compaction_summary.summarize pipeline
-# --------------------------------------------------------------------------
 
 # --------------------------------------------------------------------------
 # compact_now — the deed
@@ -250,14 +224,7 @@ def compacted(result: str) -> bool:
 
 def tail_start(messages: list[dict], tail_tokens: int, chars_per_token: float) -> int:
     """Index where a summary with no preserved prefix would keep the history from."""
-    return _safe_tail_start(messages, tail_tokens, chars_per_token)
-
-
-def _safe_tail_start(messages: list[dict], tail_tokens: int, chars_per_token: float = 4.0) -> int:
-    if not messages:
-        return 0
-    ratio = chars_per_token if chars_per_token and chars_per_token > 0 else 4.0
-    budget_chars = int(tail_tokens * ratio)
+    budget_chars = int(tail_tokens * chars_per_token)
     total = 0
     start = len(messages)
     for idx in range(len(messages) - 1, -1, -1):
@@ -279,7 +246,7 @@ def _safe_tail_start(messages: list[dict], tail_tokens: int, chars_per_token: fl
             start -= 1
             continue
         break
-    return max(0, start)
+    return start
 
 
 @dataclass(frozen=True)
@@ -296,13 +263,13 @@ class _SummarySelection:
 
 
 def _summary_selection(cfg: Config, system: str, messages: list[dict], *, context: Any = None,
-                       forced: bool = False, tail_tokens: int | None = None,
-                       preserve_from: int | None = None, window: int | None = None) -> _SummarySelection:
+                       tail_tokens: int | None = None, preserve_from: int | None = None,
+                       window: int | None = None) -> _SummarySelection:
     chars_per_token = context_window.calibrated_chars_per_token(cfg, system, messages, context)
     if tail_tokens is None:
         tail_tokens = compaction_settings.keep_recent_tokens(cfg, window)
     min_savings = compaction_settings.get_int(cfg, "COMPACTION_MIN_SAVINGS_TOKENS")
-    keep_from = _safe_tail_start(messages, tail_tokens, chars_per_token)
+    keep_from = tail_start(messages, tail_tokens, chars_per_token)
     if preserve_from is not None:
         keep_from = min(keep_from, max(0, int(preserve_from)))
     original_est = context_window.estimate_tokens(messages, chars_per_token)
@@ -344,7 +311,8 @@ async def compact_now(
     ``compaction_notice`` event. The flight log goes to ``log_dir``; None
     writes none. A skip in an automatic phase returns at once, with no
     flight log or notice."""
-    selection = _summary_selection(cfg, system, messages, context=context, forced=forced,
+    context = context or T.STOCK_CONTEXT
+    selection = _summary_selection(cfg, system, messages, context=context,
                                    tail_tokens=tail_tokens, preserve_from=preserve_from,
                                    window=(trigger or {}).get("context_window")
                                    or compaction_settings.get_int(cfg, "CONTEXT_SIZE", 0))
@@ -378,9 +346,8 @@ async def compact_now(
         guidance = await asyncio.to_thread(compaction_summary.run_pre_hook, cfg)
         flight.record("summary_input", model=compact_model, guidance=guidance,
                       messages=messages[:keep_from])
-        owner = context or T.STOCK_CONTEXT
         summary = await compaction_summary.summarize(cfg, compact_model, messages[:keep_from], focus, guidance,
-                                                     cached=owner.cached_request, history=messages)
+                                                     cached=context.cached_request, history=messages)
         recorded_trigger = {**(trigger or {"phase": "manual"}), "attempt_id": flight.id,
                             **({"flight_path": str(flight.path)} if flight.path else {})}
         # The re-attached files fill no more than the request holds after the
@@ -388,12 +355,8 @@ async def compact_now(
         _, summarized = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
                                           trigger=recorded_trigger)
         rehydrated = _post_compact_rehydration(
-            context or T.STOCK_CONTEXT,
-            chars_per_token=chars_per_token,
-            max_files=compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_FILES_MAX"),
-            token_budget=compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_TOKENS_MAX"),
-            per_file_tokens=compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_FILE_TOKENS_MAX"),
-            room=context_window.attachment_room(cfg, system, summarized, context=context or T.STOCK_CONTEXT),
+            cfg, context, chars_per_token=chars_per_token,
+            room=context_window.attachment_room(cfg, system, summarized, context=context),
         )
         marker, after = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
                                           trigger=recorded_trigger, rehydrated=rehydrated)
@@ -409,8 +372,7 @@ async def compact_now(
             # summary, or the next turn pays for the same one again, and the
             # next, until the breaker would have stopped it.
             if trigger and trigger.get("phase") == "between-turn":
-                owner = context or T.STOCK_CONTEXT
-                if (paused := record_auto_failure(cfg, owner)) is not None:
+                if (paused := record_auto_failure(cfg, context)) is not None:
                     compaction_flight.notice(paused.message, **paused.fields)
             flight.finish("skipped", system, messages, result=result)
             return result
@@ -418,12 +380,11 @@ async def compact_now(
         M.persist_messages(cfg.session_file, messages, stamp=M.config_stamp(cfg))
         M.append_mark(cfg.session_file, marker)
         messages[:] = after
-        owner = context or T.STOCK_CONTEXT
-        tracker = owner.context_budget_state
+        tracker = context.context_budget_state
         if tracker is not None:
             tracker.reset()
-        owner.summary_failures = 0
-        history_rewritten(owner)
+        context.summary_failures = 0
+        history_rewritten(context)
         result = msgs.COMPACTED.said(keep_from=keep_from, total=original_len, model=compact_model)
         flight.finish("success", system, messages, result=result, keep_from=keep_from)
         if emit is not None:
@@ -432,31 +393,9 @@ async def compact_now(
         return result
 
 
-def compact_now_sync(
-    cfg: Config,
-    system: str,
-    messages: list[dict],
-    *,
-    focus: str = "",
-    forced: bool = False,
-    model: str | None = None,
-    preserve_from: int | None = None,
-    trigger: dict | None = None,
-    flight_data: dict | None = None,
-    context: Any = None,
-    emit: Callable[..., Any] | None = None,
-    log_dir: Path | None = None,
-) -> str:
-    """Sync wrapper over :func:`compact_now` for callers off the event loop.
-
-    The ONLY sync path — there is no second implementation to drift.
-    """
-    coro = compact_now(
-        cfg, system, messages, focus=focus, forced=forced, model=model,
-        preserve_from=preserve_from, trigger=trigger, flight_data=flight_data,
-        context=context, emit=emit, log_dir=log_dir,
-    )
-    return owning_loop.run_owning_loop(coro)
+def compact_now_sync(cfg: Config, system: str, messages: list[dict], **options: Any) -> str:
+    """:func:`compact_now`, with its ``options``, for callers off the event loop."""
+    return owning_loop.run_owning_loop(compact_now(cfg, system, messages, **options))
 
 
 # --------------------------------------------------------------------------
@@ -474,7 +413,6 @@ class AutoCompactState:
 @dataclass
 class AutoCompactOutcome:
     compacted: bool = False
-    forced: bool = False
     result: str | None = None
     notices: list[msgs.Said] = field(default_factory=list)  # for the screen
 
@@ -520,8 +458,7 @@ async def maybe_auto_compact_async(
     window_fullness = (prompt_tokens / window) if window > 0 else 0.0
     notify_at, trigger_at, force_at = context_window.thresholds(cfg)
     # A history with nothing to summarize stays as it is, silently, until it has.
-    if _summary_selection(cfg, system, messages, context=context, forced=fullness >= force_at,
-                          window=window).skipped is not None:
+    if _summary_selection(cfg, system, messages, context=context, window=window).skipped is not None:
         ac.notified = False
         if fullness < trigger_at:
             ac.consecutive = 0
@@ -540,11 +477,17 @@ async def maybe_auto_compact_async(
         return out
     if ac.paused or auto_paused(cfg, context):
         return out
-    out.forced = fullness >= force_at
     try:
-        out.result = await _between_turn_compact(cfg, ac, context, system, messages, out.forced,
-                                                 prompt_tokens, window, effective_window, emit,
-                                                 log_dir)
+        out.result = await compact_now(
+            cfg, system, messages, forced=fullness >= force_at, context=context, emit=emit, log_dir=log_dir,
+            trigger={"phase": "between-turn", "context_tokens": prompt_tokens,
+                     "context_window": window, "effective_input_limit": effective_window},
+            flight_data={"auto_state": dict(vars(ac)), "last_prompt_tokens": context.last_prompt_tokens,
+                         "last_cached_tokens": context.last_cached_tokens,
+                         "last_incomplete_reason": context.last_incomplete_reason,
+                         "usage_anchor": tracker.anchor if tracker is not None else None,
+                         "tools": context.tool_registry.openai_specs() if context.tool_registry else []},
+        )
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed summary leaves the history as it was
@@ -567,24 +510,6 @@ async def maybe_auto_compact_async(
         ac.paused = True
         out.notices.append(msgs.AUTO_COMPACT_PAUSED.said())
     return out
-
-
-async def _between_turn_compact(cfg: Config, ac: AutoCompactState, context: Any, system: str,
-                                messages: list[dict], forced: bool, prompt_tokens: int,
-                                context_window: int, effective_window: int,
-                                emit: Callable[..., Any] | None = None,
-                                log_dir: Path | None = None) -> str:
-    return await compact_now(
-        cfg, system, messages, forced=forced, context=context, emit=emit, log_dir=log_dir,
-        trigger={"phase": "between-turn", "context_tokens": prompt_tokens,
-                 "context_window": context_window, "effective_input_limit": effective_window},
-        flight_data={"auto_state": dict(vars(ac)), "last_prompt_tokens": context.last_prompt_tokens,
-                     "last_cached_tokens": context.last_cached_tokens,
-                     "last_incomplete_reason": context.last_incomplete_reason,
-                     "usage_anchor": context.context_budget_state.anchor
-                         if context.context_budget_state is not None else None,
-                     "tools": context.tool_registry.openai_specs() if context.tool_registry else []},
-    )
 
 
 def compact_hooks(state: ReplState, cfg: Config) -> dict:

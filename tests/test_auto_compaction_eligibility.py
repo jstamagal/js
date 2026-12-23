@@ -85,8 +85,8 @@ def test_armed_fullness_uses_raw_window_while_trigger_uses_input_budget(tmp_path
     outcome = _auto(cfg, compaction.AutoCompactState(), context, messages)
     notice = next(n for n in outcome.notices if "fullness" in n.fields)
     assert notice.fields["fullness"] == pytest.approx(0.8)
-    assert outcome.forced
     assert calls.await_count == 1
+    assert calls.await_args.kwargs["forced"]
 
 
 @pytest.mark.parametrize("prompt_tokens, attempted, notice", [
@@ -124,11 +124,9 @@ def test_successful_compaction_only_reports_the_pause(tmp_path, monkeypatch):
 def test_a_forced_summary_also_needs_the_minimum_savings(tmp_path):
     cfg = cfg_for(tmp_path, COMPACTION_KEEP_RECENT_TOKENS=1, COMPACTION_MIN_SAVINGS_TOKENS=100000)
     messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
-    regular = compaction._summary_selection(cfg, "", messages)
-    forced = compaction._summary_selection(cfg, "", messages, forced=True)
-    assert regular.keep_from == forced.keep_from > 0
-    assert regular.skipped is not None
-    assert forced.skipped is not None
+    for forced in (False, True):
+        result = asyncio.run(compaction.compact_now(cfg, "", list(messages), forced=forced))
+        assert result.message == msgs.COMPACT_SKIPPED_SAVINGS
 
 
 @pytest.mark.parametrize("phase", ["between-turn", "preflight", "midturn"])

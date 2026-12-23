@@ -7,9 +7,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import ai
 import pytest
 from test_cli_prompt_mode import _auto_compact, _auto_state
 from test_config_compaction_layers import _compact_test_cfg
+from turn_driver import reply
 
 from js import compaction, compaction_summary, context_window, runtime
 
@@ -130,7 +132,6 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
 
 
 def test_summary_request_and_response_are_recorded(monkeypatch, tmp_path):
-    from types import SimpleNamespace
     cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1,
                                        "COMPACTION_MIN_SAVINGS_TOKENS": 1})
 
@@ -138,7 +139,7 @@ def test_summary_request_and_response_are_recorded(monkeypatch, tmp_path):
         assert kwargs["trace_request"] is True
         kwargs["trace_sink"].write("provider request trace")
         kwargs["on_text"]("summary chunk")
-        return SimpleNamespace(text="summary", usage={"input_tokens": 20}, finish_reason="stop")
+        return replace(reply(text="summary"), usage=ai.types.usage.Usage(input_tokens=20, output_tokens=3))
 
     monkeypatch.setattr(compaction.model_client, "stream_model_async", stream)
     asyncio.run(compaction.compact_now(cfg, "system", [{"role": "user", "content": "old"},
@@ -148,7 +149,7 @@ def test_summary_request_and_response_are_recorded(monkeypatch, tmp_path):
     assert any(r["event"] == "summary_trace" and r["text"] == "provider request trace" for r in records)
     assert any(r["event"] == "summary_chunk" and r["text"] == "summary chunk" for r in records)
     response = next(r for r in records if r["event"] == "summary_response")
-    assert response["usage"] == {"input_tokens": 20}
+    assert (response["usage"]["input_tokens"], response["usage"]["output_tokens"]) == (20, 3)
     assert response["finish_reason"] == "stop"
     assert response["text"] == "summary"
 
