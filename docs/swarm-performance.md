@@ -31,7 +31,7 @@ same number. The default rows pay each runner's startup (imports, about a CPU
 second each), which is why their CPU is above the one-process rows.
 
 A sleeping swarm of 200 costs 0.05 to 0.08 CPU seconds a second (the inbox
-polls and rollcall threads); that was not worth changing.
+polls, and a thread per agent that has since gone).
 
 ## What was slow
 
