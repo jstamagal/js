@@ -697,7 +697,7 @@ def test_recruit_past_the_spawn_cap_starts_no_agent(tmp_path, monkeypatch):
 
 
 def test_swarm_agent_turn_is_on_disk_before_it_ends(tmp_path, monkeypatch):
-    from js.memory import load_messages
+    from js.memory import load_replay_messages
 
     _agent_dir(tmp_path, monkeypatch)
     room = swarm.Room(tmp_path / "bus")
@@ -709,7 +709,7 @@ def test_swarm_agent_turn_is_on_disk_before_it_ends(tmp_path, monkeypatch):
         messages.append({"role": "tool", "tool_call_id": "read-1", "name": "read", "content": "found"})
         checkpoint()
         # What a kill here would leave behind.
-        on_disk.append([m["role"] for m in load_messages(cfg.session_file)])
+        on_disk.append([m["role"] for m in load_replay_messages(cfg.session_file)])
         messages.append({"role": "assistant", "content": "done"})
         room.send("steer", "*", "enough", kind="stop")
 

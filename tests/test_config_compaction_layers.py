@@ -102,7 +102,7 @@ def test_compaction_mark_rebuilds_summary_and_safe_tail_without_rewriting(tmp_pa
         memory.append_message(session, m)
     before = session.read_text(encoding="utf-8")
     append_compaction_mark(session, summary="Summary", keep_from=1)
-    rebuilt = memory.load_messages(session)
+    rebuilt = memory.load_replay_messages(session)
 
     assert rebuilt[0] == {"role":"user", "content":"<compaction-summary>\nSummary\n</compaction-summary>"}
     assert [m["role"] for m in rebuilt[1:]] == ["assistant", "tool", "assistant"]

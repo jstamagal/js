@@ -26,7 +26,7 @@ from js import (
     settings,
 )
 from js.config import Config
-from js.memory import append_message, load_messages
+from js.memory import append_message, load_replay_messages
 from js.repl_state import ReplState
 from js.toolkit import ToolContext
 
@@ -104,10 +104,10 @@ def test_new_leaves_the_chat_and_continues_in_a_new_one(tmp_path, monkeypatch):
 
     # The REPL ends to start again in the new chat; nothing ran here after it.
     assert turns == []
-    assert load_messages(cfg.session_file) == [{"role": "user", "content": "old"}]
+    assert load_replay_messages(cfg.session_file) == [{"role": "user", "content": "old"}]
     [fresh] = _other_sessions(cfg)
     assert state.switch_session.path == fresh
-    assert load_messages(fresh) == []
+    assert load_replay_messages(fresh) == []
 
 
 def test_unknown_commands_that_share_prefixes_are_refused_not_swallowed(tmp_path, monkeypatch):
@@ -137,7 +137,7 @@ def test_repl_runtime_exception_rolls_back_persisted_user_message(monkeypatch, t
 
     captured = capsys.readouterr()
     assert "RuntimeError: boom" in captured.out
-    assert load_messages(cfg.session_file) == [{"role": "user", "content": "existing"}]
+    assert load_replay_messages(cfg.session_file) == [{"role": "user", "content": "existing"}]
 
 
 def test_repl_cancelled_turn_emits_cancel_event(monkeypatch, tmp_path, capsys):
@@ -162,7 +162,7 @@ def test_repl_cancelled_turn_emits_cancel_event(monkeypatch, tmp_path, capsys):
 
     assert ("input", {"text": "interrupt me", "attachments": []}) in seen
     assert ("cancel", {"reason": "cancelled"}) in seen
-    assert load_messages(cfg.session_file) == [{"role": "user", "content": "existing"}]
+    assert load_replay_messages(cfg.session_file) == [{"role": "user", "content": "existing"}]
 
 
 def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
@@ -196,7 +196,7 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
         turn.cancel()
         with pytest.raises(asyncio.CancelledError):
             await turn
-        assert state.messages == load_messages(cfg.session_file) == []
+        assert state.messages == load_replay_messages(cfg.session_file) == []
 
         keepalive = cache_keepalive.CacheKeepalive(
             context=context, live=lambda: state.settings, busy=lambda: False,

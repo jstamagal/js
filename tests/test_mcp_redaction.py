@@ -1,38 +1,62 @@
-"""Credential redaction must not depend on configured-secret ordering."""
+"""What a server's configuration says is a credential is masked in what the
+server sends back, as written and percent-encoded, and nothing else is."""
 from __future__ import annotations
-
-import asyncio
 
 import pytest
 
-from js.mcp import host
-from js.mcp.client import MCPClient, MCPClientError
-from js.mcp.types import CallToolResult
+from js.mcp.redaction import redactor
+from js.mcp_config import MCPServer
 
 
-@pytest.mark.parametrize("secrets", [("abc", "abcdef"), ("abcdef", "abc")])
-def test_client_redacts_containing_secret_before_its_prefix(secrets):
-    def factory():
-        raise RuntimeError("key=abcdef prefix=abc")
-
-    with pytest.raises(MCPClientError) as caught:
-        asyncio.run(MCPClient(factory, redactor=lambda text: host._redact_text(text, secrets)).initialize())
-    assert str(caught.value) == "key=[REDACTED] prefix=[REDACTED]"
+def redact(value, **fields):
+    return redactor(MCPServer("s", "s", "stdio", **fields))(value)
 
 
-def test_host_without_secrets_does_not_build_per_character_candidates(monkeypatch):
-    def unnecessary_normalization(value):
-        pytest.fail("no-secret output needs no decoding or span allocation")
+def test_env_is_masked_by_name_and_every_header():
+    fields = {"env": {"API_KEY": "k-123", "DISPLAY": ":77", "MODE": "json"},
+              "headers": {"X-Access-Token": "t-456", "X-Label": "safe words"}}
+    shown = redact({"k-123": ["t-456", 7, None], "note": "json on :77, safe words, words"}, **fields)
+    assert shown == {"[REDACTED]": ["[REDACTED]", 7, None], "note": "json on :77, [REDACTED], words"}
 
-    monkeypatch.setattr(host, "_normalized_candidates", unnecessary_normalization)
-    value = "%25" * 100_000
-    result = host.mcp_tool_result(CallToolResult(content=[{"type": "text", "text": value}]), ())
-    assert result.blocks[0]["text"] is value
+
+def test_the_credential_of_an_authorization_value_is_masked_alone():
+    shown = redact("Bearer echoes xyz789 and abc123",
+                   headers={"Authorization": "Bearer abc123"}, env={"REMOTE_AUTH": "Bearer xyz789"})
+    assert shown == "Bearer echoes [REDACTED] and [REDACTED]"
+
+
+@pytest.mark.parametrize("args", [("--token", "abc", "serve", "-v"), ("--token=abc", "serve", "-v")])
+def test_an_argument_behind_a_credential_flag_is_masked(args):
+    assert redact("say abc while we serve -v", args=args) == "say [REDACTED] while we serve -v"
+
+
+def test_a_credential_query_field_is_masked():
+    url = "http://127.0.0.1:1/mcp?api_key=QUERY_TOKEN_9876&plain=ok"
+    assert redact("saw QUERY_TOKEN_9876, ok", url=url) == "saw [REDACTED], ok"
+
+
+@pytest.mark.parametrize("configured, encoded", [
+    ("a:b", "a%3Ab"), ("a/b", "a%2Fb"), ("a+b", "a%2Bb"), ("50% a", "50%25%20a"),
+])
+def test_the_percent_encoded_form_is_masked_too(configured, encoded):
+    assert redact(f"{configured} or ?t={encoded}.", env={"TOKEN": configured}) == "[REDACTED] or ?t=[REDACTED]."
 
 
 @pytest.mark.parametrize("text", [
-    "a+b", "a%2Bb", "a%252Bb", "100% a+b", "a+b and a%2bb", "a b", "x+a+b+y", "50%+a b",
+    "a+b", "a%2Bb", "a%252Bb", "100% a+b", "a+b and a%2bb", "a b", "x+a+b+y", "50%+a b", "a%252bb",
 ])
 def test_a_secret_is_found_with_and_without_an_escape_beside_it(text):
-    assert "a+b" not in host._redact_text(text, ("a+b",))
-    assert "[REDACTED]" in host._redact_text(text, ("a+b",))
+    shown = redact(text, env={"TOKEN": "a+b"})
+    assert "[REDACTED]" in shown
+    assert not any(form in shown for form in ("a+b", "a%2Bb", "a%2bb", "a%252Bb", "a%252bb", "a b"))
+
+
+@pytest.mark.parametrize("first, second", [("abc", "abcdef"), ("abcdef", "abc")])
+def test_a_credential_goes_before_a_shorter_one_inside_it(first, second):
+    env = {"KEY_ONE": first, "KEY_TWO": second}
+    assert redact("key=abcdef prefix=abc", env=env) == "key=[REDACTED] prefix=[REDACTED]"
+
+
+def test_without_credentials_a_result_is_passed_on_as_it_is():
+    value = {"text": "%25" * 100_000}
+    assert redact(value, env={"MODE": "x"}) is value

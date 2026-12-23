@@ -137,17 +137,23 @@ def custom_home() -> bool:
     return home() != (default_home()).resolve(strict=False)
 
 
-def _submodule_marker(marker: Path) -> bool:
-    """A submodule's gitdir sits under `modules/` in the superproject's
-    gitdir, including the per-worktree gitdir of a linked checkout."""
+def gitdir_of(marker: Path) -> Path | None:
+    """The git directory a `.git` file names on its `gitdir:` line; None for
+    a `.git` directory, and for a file that cannot be read or names none."""
     try:
         text = marker.read_text(encoding="utf-8", errors="replace")
     except OSError:
+        return None
+    line = next((row for row in text.splitlines() if row.startswith("gitdir:")), None)
+    return None if line is None else (marker.parent / line.removeprefix("gitdir:").strip()).resolve(strict=False)
+
+
+def _submodule_marker(marker: Path) -> bool:
+    """A submodule's gitdir sits under `modules/` in the superproject's
+    gitdir, including the per-worktree gitdir of a linked checkout."""
+    gitdir = gitdir_of(marker)
+    if gitdir is None:
         return False
-    line = next((row for row in text.splitlines() if row.startswith("gitdir:")), "")
-    if not line:
-        return False
-    gitdir = (marker.parent / line[len("gitdir:"):].strip()).resolve(strict=False)
     parts = gitdir.parts
     under_modules = any(
         part == ".git" and (
@@ -162,16 +168,21 @@ def _submodule_marker(marker: Path) -> bool:
     return under_modules and not (gitdir / "commondir").is_file()
 
 
+def _up(directory: Path) -> list[str]:
+    """``directory`` and every directory above it, nearest first."""
+    parts = str(directory).split("/")
+    return ["/".join(parts[:count]) for count in range(len(parts), 0, -1)]
+
+
 def _git_root(current: Path) -> Path | None:
     found: Path | None = None
-    for directory in (current, *current.parents):
-        marker = directory / ".git"
-        if marker.is_dir() or marker.is_file():
+    for directory in _up(current):
+        marker = directory + "/.git"
+        if os.path.exists(marker):
             if found is None:
-                found = directory
-            if marker.is_file() and _submodule_marker(marker):
-                continue
-            return directory
+                found = Path(directory or "/")
+            if not (os.path.isfile(marker) and _submodule_marker(Path(marker))):
+                return Path(directory or "/")
     return found
 
 
@@ -182,24 +193,23 @@ def worktree_repository(directory: Path) -> Path | None:
     `commondir` names the repository's. For a bare repository that is the
     repository directory itself. None when ``directory`` is not a linked
     worktree, or the repository is no longer where those files say."""
-    marker = Path(directory) / ".git"
+    worktree_git = gitdir_of(Path(directory) / ".git")
+    if worktree_git is None:
+        return None
     try:
-        if not marker.is_file():
-            return None
-        text = marker.read_text(encoding="utf-8", errors="replace")
-        line = next((row for row in text.splitlines() if row.startswith("gitdir:")), "")
-        if not line:
-            return None
-        worktree_git = (marker.parent / line[len("gitdir:"):].strip()).resolve(strict=False)
-        commondir = worktree_git / "commondir"
-        if not commondir.is_file():
-            return None
-        common = (worktree_git / commondir.read_text(encoding="utf-8", errors="replace").strip()).resolve(strict=False)
-        if not (common / "HEAD").is_file():
-            return None
+        named = (worktree_git / "commondir").read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return None
+    common = (worktree_git / named).resolve(strict=False)
+    if not (common / "HEAD").is_file():
+        return None
     return common.parent if common.name == ".git" else common
+
+
+def _here(cwd: Path | None) -> Path:
+    """``cwd`` resolved; the working directory, which the kernel gives
+    resolved, when it is None."""
+    return Path.cwd() if cwd is None else cwd.resolve(strict=False)
 
 
 def project_root(cwd: Path | None = None) -> Path | None:
@@ -207,7 +217,7 @@ def project_root(cwd: Path | None = None) -> Path | None:
     directory at or above it holding a `.git`, lifted out of a submodule to
     the repository that holds it. Outside any repository, an isolation
     border (`isolation`) is a root of its own. None otherwise."""
-    current = (cwd or Path.cwd()).resolve(strict=False)
+    current = _here(cwd)
     root = _git_root(current)
     if root is None:
         found = isolation(current)
@@ -219,7 +229,7 @@ def project_namespace(cwd: Path | None = None) -> Path:
     """The directory that names the project ``cwd`` (default: here) is in:
     its `project_root`, or ``cwd`` itself outside any project. Sessions are
     filed under it, so every directory of one project shares them."""
-    current = (cwd or Path.cwd()).resolve(strict=False)
+    current = _here(cwd)
     root = project_root(current)
     if root == user_home().resolve(strict=False):
         border = isolation(current)
@@ -228,20 +238,15 @@ def project_namespace(cwd: Path | None = None) -> Path:
 
 
 def _chain_from(root: Path, current: Path) -> tuple[Path, ...]:
-    try:
-        rel = current.relative_to(root)
-    except ValueError:
-        return (root,)
-    return (root, *(root.joinpath(*rel.parts[:depth]) for depth in range(1, len(rel.parts) + 1)))
+    """``root`` and each directory below it down to ``current``."""
+    up = (current, *current.parents)
+    return up[up.index(root)::-1]
 
 
 # --isolate (True) / --no-isolate (False) for this run; None follows the markers.
 _ISOLATE: bool | None = None
 
 ISOLATE_MARKER = ".isolate"
-
-# Whether git tracks a marker, by its path: asked once per run.
-_TRACKED: dict[Path, bool] = {}
 
 
 def configure_isolate(value: bool | None) -> None:
@@ -290,49 +295,39 @@ def _home_layers() -> set[Path]:
     return {path.resolve(strict=False) for path in (home(), default_home(), *accounts)}
 
 
+@cache
 def _tracked(marker: Path) -> bool:
-    """Whether git tracks ``marker``: a committed `.isolate` is ignored."""
-    if marker not in _TRACKED:
-        import subprocess
-        try:
-            result = subprocess.run(["git", "-C", str(marker.parent), "ls-files", "--error-unmatch", "--", marker.name],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
-            _TRACKED[marker] = result.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            _TRACKED[marker] = False
-    return _TRACKED[marker]
+    """Whether git tracks ``marker``: a committed `.isolate` is ignored.
+    Asked once per run."""
+    import subprocess
+    try:
+        return subprocess.run(["git", "-C", str(marker.parent), "ls-files", "--error-unmatch", "--", marker.name],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
-def _scanned(current: Path) -> tuple[Path, ...]:
-    """The directories a marker is looked for in, nearest first: ``current``
+def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
+    """The directories that hold one of ``names``, nearest first: ``current``
     and its parents below `$HOME`, or every parent outside `$HOME`. The home
     profile and a directory whose `.js/` is the home are left out, since only
     stock is under the home."""
-    user = user_home().resolve(strict=False)
-    homes = _home_layers()
-    found = []
-    for directory in (current, *current.parents):
-        if directory == user:
-            break
-        # ``directory`` is resolved, so its `.js` resolves elsewhere only as a symlink.
-        layer = directory / ".js"
-        if directory in homes or layer in homes or (layer.is_symlink() and layer.resolve(strict=False) in homes):
-            continue
-        found.append(directory)
-    return tuple(found)
+    found = [Path(directory or "/") for directory in _up(current) for name in names if os.path.exists(f"{directory}/{name}")]
+    if not found:
+        return found
+    user, homes = user_home().resolve(strict=False), _home_layers()
+    outside = not current.is_relative_to(user)
+    return [directory for directory in dict.fromkeys(found) if (outside or user in directory.parents)
+            and directory not in homes and (directory / ".js").resolve(strict=False) not in homes]
 
 
-def _marker_in(directory: Path) -> Path | None:
-    return next((path for path in (directory / ISOLATE_MARKER, directory / ".js" / ISOLATE_MARKER)
-                 if path.exists() and not _tracked(path)), None)
+_MARKERS = (ISOLATE_MARKER, f".js/{ISOLATE_MARKER}")
 
 
 def tracked_markers(cwd: Path | None = None) -> tuple[Path, ...]:
     """The `.isolate` files around ``cwd`` that git tracks, which isolation ignores."""
-    current = (cwd or Path.cwd()).resolve(strict=False)
-    return tuple(path for directory in _scanned(current)
-                 for path in (directory / ISOLATE_MARKER, directory / ".js" / ISOLATE_MARKER)
-                 if path.exists() and _tracked(path))
+    return tuple(path for directory in _dirs_with(_MARKERS, _here(cwd)) for name in _MARKERS
+                 if (path := directory / name).exists() and _tracked(path))
 
 
 def isolation(cwd: Path | None = None) -> Isolation | None:
@@ -346,15 +341,16 @@ def isolation(cwd: Path | None = None) -> Isolation | None:
     and --no-isolate ignores every marker."""
     if _ISOLATE is False:
         return None
-    current = (cwd or Path.cwd()).resolve(strict=False)
-    root = _git_root(current)
-    scanned = _scanned(current)
-    for directory in scanned:
-        marker = _marker_in(directory)
+    current = _here(cwd)
+    for directory in _dirs_with((*_MARKERS, ".js") if _ISOLATE else _MARKERS, current):
+        marker = next((path for name in _MARKERS if (path := directory / name).exists() and not _tracked(path)), None)
+        if marker is None and not _ISOLATE:
+            continue
+        root = _git_root(current)
         inside = root is None or directory.is_relative_to(root)
         if marker is not None:
             return Isolation(directory if inside else root, marker)
-        if _ISOLATE and inside and (directory / ".js").is_dir():
+        if inside and (directory / ".js").is_dir():
             return Isolation(directory, None)
     return None
 
@@ -368,29 +364,24 @@ def project_chain(cwd: Path | None = None) -> tuple[Path, ...]:
     """Every directory from the project root down to ``cwd`` (default: here),
     root first. Under isolation it starts at the border directory. Outside
     any repository it starts at the farthest directory at or above ``cwd``,
-    below `$HOME` (`_scanned`), that holds a project `.js/`, and is empty
+    below `$HOME` (`_dirs_with`), that holds a project `.js/`, and is empty
     when none does."""
-    current = (cwd or Path.cwd()).resolve(strict=False)
+    current = _here(cwd)
     found = isolation(current)
-    if found is not None:
-        return _chain_from(found.directory, current)
-    root = _git_root(current)
-    if root is not None:
-        return _chain_from(root, current)
-    holders = [directory for directory in _scanned(current) if (directory / ".js").is_dir()]
-    return _chain_from(holders[-1], current) if holders else ()
+    root = _git_root(current) if found is None else found.directory
+    if root is None:
+        root = next((directory for directory in reversed(_dirs_with((".js",), current)) if (directory / ".js").is_dir()), None)
+    return () if root is None else _chain_from(root, current)
 
 
 def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each project `.js/` from the root down to ``cwd``, lowest first, that
     exists. A `.js/` that is the home (or, under another profile or another
     $HOME, the operator's `~/.js`) is the global layer, never a project one."""
-    skip = _home_layers()
-    found = []
-    for directory in project_chain(cwd):
-        candidate = directory / ".js"
-        if candidate.is_dir() and candidate.resolve(strict=False) not in skip:
-            found.append(candidate)
+    found = [Path(layer) for directory in project_chain(cwd) if os.path.isdir(layer := f"{directory}/.js")]
+    if found:
+        homes = _home_layers()
+        found = [layer for layer in found if layer.resolve(strict=False) not in homes]
     return tuple(found)
 
 
@@ -447,44 +438,54 @@ def agent_slug(agent_id: str) -> str:
     return agent_id.replace(AGENT_SEP, "__").replace(":", "+")
 
 
-def _holds_agent(directory: Path, ancestors: frozenset[tuple[int, int]] = frozenset(),
-                 network_mounts: set[Path] | None = None) -> bool:
-    """Whether a directory below ``directory`` has agent files: a nested agent.
-    As in `walk_agent_dirs`, nothing on a known network mount is read or
-    counts."""
-    if network_mounts is None:
-        network_mounts = _network_mount_points()
+def _local_file(network_mounts: set[Path], report: Callable[[OSError], None] | None) -> Callable[[Path], bool]:
+    """A test for a file on no known network mount."""
+    def test(path: Path) -> bool:
+        try:
+            return not _network_status(path, network_mounts)[0] and path.is_file()
+        except OSError as exc:
+            if report:
+                report(exc)
+            return False
 
-    def local(path: Path) -> bool:
-        return not _network_status(path, network_mounts)[0]
+    return test
 
-    def local_source(path: Path) -> bool:
-        return local(path) and path.is_file()
 
+def _nested_agents(directory: Path, agent_id: str, network_mounts: set[Path],
+                   report: Callable[[OSError], None] | None = None,
+                   ancestors: frozenset[tuple[int, int]] = frozenset()) -> Iterator[tuple[str, Path]]:
+    """Each nested agent at or below ``directory``, which ``agent_id`` names:
+    a directory with agent files, below a top-level one. Nothing on a known
+    network mount is read. Directory identity prevents cycles on each descent."""
     try:
         status = directory.stat()
         identity = (status.st_dev, status.st_ino)
         if identity in ancestors:
-            return False
-        children = [entry for entry in directory.iterdir()
-                    if _AGENT_COMPONENT.fullmatch(entry.name) and local(entry) and entry.is_dir()]
-    except OSError:
-        return False
-    for child in children:
+            return
+        entries = sorted(directory.iterdir())
+        if AGENT_SEP in agent_id and agent_files.has_agent_source(entries, is_file=_local_file(network_mounts, report)):
+            yield agent_id, directory
+    except OSError as exc:
+        if report:
+            report(exc)
+        return
+    for entry in entries:
         try:
-            if (agent_files.has_agent_source(child.iterdir(), is_file=local_source)
-                    or _holds_agent(child, ancestors | {identity}, network_mounts)):
-                return True
-        except OSError:
-            continue
-    return False
+            if (_AGENT_COMPONENT.fullmatch(entry.name) and not _network_status(entry, network_mounts)[0]
+                    and entry.is_dir()):
+                yield from _nested_agents(entry, f"{agent_id}{AGENT_SEP}{entry.name}", network_mounts, report,
+                                          ancestors | {identity})
+        except OSError as exc:
+            if report:
+                report(exc)
 
 
 def is_namespace_only(directory: Path, entries: Iterable[Path]) -> bool:
     """Whether ``directory``, listed as ``entries``, only groups agents: it has
     no agent file of its own and holds a nested agent. It is a namespace, such
     as `benchmarks` for `benchmarks/web-art`, and not an agent itself."""
-    return not agent_files.has_agent_source(entries) and _holds_agent(directory)
+    return (not agent_files.has_agent_source(entries)
+            and any(True for _ in _nested_agents(directory, directory.name, _network_mount_points())))
 
 
 def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Path, ...]:
@@ -585,60 +586,38 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
     `agent_dirs` applies. Top-level links into known network mounts are
     listed by name. Discovery skips traversal of known network mounts at
     every depth. Other top-level links can be listed before checking their
-    targets. Directory identity prevents cycles on each descent."""
+    targets."""
     network_mounts = _network_mount_points()
-
-    def visit(directory: Path, prefix: str, ancestors: frozenset[tuple[int, int]],
-              report: Callable[[OSError], None] | None) -> Iterator[tuple[str, Path]]:
-        def local_source(path: Path) -> bool:
-            try:
-                network, _ = _network_status(path, network_mounts)
-                return not network and path.is_file()
-            except OSError as exc:
-                if report:
-                    report(exc)
-                return False
-
+    if _network_status(root, network_mounts)[0] or not root.is_dir():
+        return
+    try:
+        status = root.stat()
+        entries = sorted(root.iterdir())
+    except OSError as exc:
+        if on_error:
+            on_error(exc)
+        return
+    top = frozenset({(status.st_dev, status.st_ino)})
+    for entry in entries:
+        name = entry.name
+        if not _AGENT_COMPONENT.fullmatch(name):
+            continue
         try:
-            status = directory.stat()
-            identity = (status.st_dev, status.st_ino)
-            if identity in ancestors:
-                return
-            entries = sorted(directory.iterdir())
-            if AGENT_SEP in prefix and agent_files.has_agent_source(entries, is_file=local_source):
-                yield prefix, directory
+            network, linked = _network_status(entry, network_mounts)
+            if network:
+                if linked:
+                    yield name, entry
+            elif include_unverified_links and entry.is_symlink():
+                yield name, entry
+                yield from _nested_agents(entry, name, network_mounts, None, top)
+            elif entry.is_dir():
+                below = list(_nested_agents(entry, name, network_mounts, on_error, top))
+                if not below or agent_files.has_agent_source(entry.iterdir(), is_file=_local_file(network_mounts, on_error)):
+                    yield name, entry
+                yield from below
         except OSError as exc:
-            if report:
-                report(exc)
-            return
-        ancestors |= {identity}
-        for entry in entries:
-            if not _AGENT_COMPONENT.fullmatch(entry.name):
-                continue
-            agent_id = f"{prefix}{AGENT_SEP}{entry.name}" if prefix else entry.name
-            try:
-                network, linked = _network_status(entry, network_mounts)
-                if network:
-                    if not prefix and linked:
-                        yield agent_id, entry
-                elif not prefix and include_unverified_links and entry.is_symlink():
-                    yield agent_id, entry
-                    yield from visit(entry, agent_id, ancestors, None)
-                elif entry.is_dir():
-                    if prefix:
-                        yield from visit(entry, agent_id, ancestors, on_error)
-                        continue
-                    below = list(visit(entry, agent_id, ancestors, on_error))
-                    if not below or agent_files.has_agent_source(entry.iterdir(), is_file=local_source):
-                        yield agent_id, entry
-                    yield from below
-            except OSError as exc:
-                if on_error:
-                    on_error(exc)
-
-    network, _ = _network_status(root, network_mounts)
-    if not network and root.is_dir():
-        yield from visit(root, "", frozenset(), on_error)
+            if on_error:
+                on_error(exc)
 
 
 def agent_names(roots: tuple[Path, ...] | None = None) -> list[str]:
@@ -654,28 +633,7 @@ def _file_layers(rel: str | Path) -> tuple[Path, ...]:
     if path.parts and path.parts[0] in _PROJECT_SCOPES:
         return layers()
     # Stock setup outside the project scopes is replaced from the home's etc/.
-    return (defaults_dir(), etc_dir()) if _reads_etc() else (defaults_dir(),)
-
-
-# Where a `.isolate` would border each working directory. Messages, colours
-# and tool texts are looked up hundreds of times a start, and finding these
-# paths costs far more than looking whether one of them exists.
-_MARKERS: dict[tuple, tuple[str, ...]] = {}
-
-
-def _reads_etc() -> bool:
-    """`uses_home` here, as it stands now."""
-    if _ISOLATE is not None:
-        return uses_home()
-    key = (os.getcwd(), home(), os.environ.get("HOME"))
-    markers = _MARKERS.get(key)
-    if markers is None:
-        if len(_MARKERS) >= 256:
-            _MARKERS.clear()
-        markers = _MARKERS[key] = tuple(
-            str(path) for directory in _scanned(Path.cwd().resolve(strict=False))
-            for path in (directory / ISOLATE_MARKER, directory / ".js" / ISOLATE_MARKER))
-    return not any(map(os.path.exists, markers)) or uses_home()
+    return (defaults_dir(), etc_dir()) if uses_home() else (defaults_dir(),)
 
 
 def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
@@ -685,52 +643,9 @@ def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
     return ", ".join(str(root / rel) for root in (_file_layers(rel) if roots is None else roots))
 
 
-# `find` of a path outside the project scopes, keyed by the active roots and
-# the modification time of the directory that can hold a home override.
-_FOUND: dict[tuple, Path | None] = {}
-
-
-# What `find` makes of each ``rel`` it was given as a string: its normal
-# spelling, and whether it lies outside the project scopes.
-_RELS: dict[str, tuple[str, bool]] = {}
-
-
-def _rel(rel: str | Path) -> tuple[str, bool]:
-    text = os.fspath(rel)
-    known = _RELS.get(text)
-    if known is None:
-        path = Path(text)
-        known = (str(path), bool(path.parts) and path.parts[0] not in _PROJECT_SCOPES and not path.is_absolute())
-        if len(_RELS) >= 256:
-            _RELS.clear()
-        _RELS[text] = known
-    return known
-
-
 def find(rel: str | Path) -> Path | None:
     """The highest layer's file at ``rel``, including a zero-byte file."""
-    text, outside_project = _rel(rel)
-    if outside_project:
-        path = Path(text)
-        roots = _file_layers(path)
-        changed = None
-        if len(roots) > 1:
-            try:
-                changed = (roots[-1] / path).parent.stat().st_mtime_ns
-            except OSError:
-                pass
-        key = (text, roots, changed)
-        # Read once: another thread may clear the cache between a store and a lookup.
-        try:
-            return _FOUND[key]
-        except KeyError:
-            pass
-        found = next((root / path for root in reversed(roots) if (root / path).is_file()), None)
-        if len(_FOUND) >= 256:
-            _FOUND.clear()
-        _FOUND[key] = found
-        return found
-    return next((root / rel for root in reversed(_file_layers(rel)) if (root / rel).is_file()), None)
+    return next((root / rel for root in reversed(_file_layers(rel)) if os.path.isfile(root / rel)), None)
 
 
 def names(rel_dir: str | Path) -> list[str]:
