@@ -97,11 +97,10 @@ def test_a_chat_run_again_since_is_not_interrupted(tmp_path):
 
 
 def test_resume_restarts_it_in_its_chat_and_kill_drops_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     session = _left_running(tmp_path)
     folder = _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
     context = ToolContext()
-    [worker] = task_records.adopt(session, context.task_owner)
+    [worker] = task_records.adopt(session, context)
     assert "[interrupted]" in task_jobs.list_text(context.task_owner)
 
     seen = {}

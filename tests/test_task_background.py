@@ -79,7 +79,6 @@ class Workers:
 def workers(monkeypatch):
     fake = Workers()
     monkeypatch.setattr(subagents, "_run_one_task_async", fake.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     yield fake
     fake.release.set()
 
@@ -282,12 +281,11 @@ def test_finished_subagent_tasks_do_not_pile_up(workers, ctx, loop_sup):
         handle = _handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=child))
         result_of(_job(handle, child))
     time.sleep(0.05)
-    assert len(task_jobs._JOBS) <= task_jobs.KEEP_FINISHED_JOBS + 1
+    assert len(task_jobs.jobs(child.task_owner)) <= task_jobs.KEEP_FINISHED_JOBS + 1
 
 
 def test_new_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatch, tmp_path):
     loop, _sup = loop_sup
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     cfg = replace(offline_config(tmp_path), session_file=Path(os.devnull))
     registry = ToolRegistry(subagents.tools(), {})
     other = _subagent_ctx()
@@ -343,7 +341,6 @@ def test_new_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatch,
 
 def test_poll_misses_do_not_use_the_tool_retry_budget(ctx, loop_sup, monkeypatch, tmp_path):
     loop, _sup = loop_sup
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     registry = ToolRegistry(subagents.tools(), {})
     calls = [
         (str(i), "task", json.dumps({"action": action, "handle": handle}))
@@ -391,10 +388,9 @@ def _coder_in(root) -> None:
     (root / "subagents" / "coder" / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
 
 
-def test_pruning_reclaims_dead_owners_and_preserves_live_results(ctx, loop_sup, monkeypatch, tmp_path):
+def test_jobs_go_with_their_owner_and_live_owners_keep_their_results(ctx, loop_sup, monkeypatch, tmp_path):
     loop, _sup = loop_sup
     _coder_in(tmp_path)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     registry = ToolRegistry(subagents.tools(), {})
 
     async def worker(idx, total, item, *args, **kwargs):
@@ -406,6 +402,7 @@ def test_pruning_reclaims_dead_owners_and_preserves_live_results(ctx, loop_sup, 
     sync_owner_ref = weakref.ref(sync_owner)
     sync_handle = _handle(subagents.task(tasks=["sync"], agent_id="coder", background=True, context=sync_owner))
     result_of(_job(sync_handle, sync_owner))
+    sync_job = weakref.ref(_job(sync_handle, sync_owner))
     del sync_owner
 
     async def dispatch(context, **args):
@@ -427,15 +424,14 @@ def test_pruning_reclaims_dead_owners_and_preserves_live_results(ctx, loop_sup, 
 
         retired = _ctx()
         owner_ref = weakref.ref(retired)
-        orphaned = await finish(retired, "orphaned")
-        assert _job(orphaned, retired) is not None
+        orphaned = weakref.ref(_job(await finish(retired, "orphaned"), retired))
+        assert orphaned() is not None
         del retired
         gc.collect()
         assert owner_ref() is None and sync_owner_ref() is None
+        assert orphaned() is None and sync_job() is None
 
         await finish(_subagent_ctx(), "unrelated")
-        assert orphaned not in task_jobs._JOBS
-        assert sync_handle not in task_jobs._JOBS
         assert "result of recent" in await dispatch(ctx, action="poll", handle=recent)
         assert pending in {job.id for job in task_jobs.outstanding(ctx.task_owner)}
         assert any("result of pending" in note for note in _notes(ctx))
@@ -591,7 +587,6 @@ def test_a_turn_cancelled_while_its_kills_wait_keeps_what_each_kill_did(ctx, loo
     loop, sup = loop_sup
     slow = SlowToStop(wind_down=0.5)
     monkeypatch.setattr(subagents, "_run_one_task_async", slow.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
 
     async def start() -> str:
         return await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
@@ -822,7 +817,6 @@ class Chatty:
 def chatty(monkeypatch, tmp_path):
     fake = Chatty(tmp_path)
     monkeypatch.setattr(subagents, "_run_one_task_async", fake.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     return fake
 
 
@@ -945,7 +939,6 @@ def _real_turns(monkeypatch, tmp_path, turn) -> ToolContext:
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     _agent(tmp_path)
     main = ToolContext(cwd=tmp_path)

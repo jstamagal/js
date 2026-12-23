@@ -155,7 +155,6 @@ def test_a_child_turn_that_raises_ends_as_an_error(parent_cfg, monkeypatch, tmp_
 
 @pytest.mark.parametrize(("handler", "kind"), [("task", "task"), ("background", "background")])
 def test_the_launch_kind_names_how_the_subagent_was_started(monkeypatch, handler, kind):
-    from js.toolkit import task_jobs
 
     kinds = []
 
@@ -164,7 +163,6 @@ def test_the_launch_kind_names_how_the_subagent_was_started(monkeypatch, handler
         return "ok"
 
     monkeypatch.setattr(subagents, "_run_one_task_async", probe)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     context = ToolContext()
     context.config = from_env(save_session=False)
 

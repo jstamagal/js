@@ -110,7 +110,6 @@ def main(monkeypatch, tmp_path):
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     monkeypatch.setattr(subagent_gate, "GATE", subagent_gate.SubagentGate())
     model = Model()
     monkeypatch.setattr(runtime, "run_turn_async", model.turn)
@@ -177,7 +176,7 @@ def test_retention_ranks_whole_trees_by_last_completion(main, late_descendant):
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
     assert task_jobs.find(descendant.id, owner) is descendant
     assert task_jobs.find(old.id, owner) is None
-    assert task_jobs.find(old_descendant.id, child.task_owner) is None
+    assert task_jobs.find(old_descendant.id, owner) is None
     assert task_jobs.find(other.id, child.task_owner) is other
     assert task_jobs.find(other.id, owner) is None
 
@@ -200,29 +199,23 @@ def test_retention_protects_pending_delivery_even_when_the_last_job_is_old(main)
     [note] = task_jobs.completion_notes(main.task_owner)
     assert "unread root result" in note
     assert task_jobs.find(tree.id, main.task_owner) is None
-    assert task_jobs.find(descendant.id, child.task_owner) is None
+    assert task_jobs.find(descendant.id, main.task_owner) is None
 
 
-def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
+def test_a_dead_owners_jobs_go_with_it(main):
     owner = ToolContext(cwd=main.cwd)
     owner_id = owner.task_owner
-    owner_ref = weakref.ref(owner)
-    unread = _complete(owner, background=True)
-    tree = _open(owner, background=True)
-    descendant = _open(owner, parent=tree.workers[0], depth=1)
-    finish(tree, "parent result")
+    unread = weakref.ref(_complete(owner, background=True))
+    assert task_jobs.unread(owner_id) and unread() is not None
+    owner.seat = None
     del owner
     gc.collect()
-    assert owner_ref() is None
-    _complete(main)
-    assert task_jobs.find(unread.id, owner_id) is None
-    assert task_jobs.find(tree.id, owner_id) is tree
-    assert task_jobs.find(descendant.id, owner_id) is descendant
-    finish(descendant, "last result")
+    assert unread() is None
     assert task_jobs.jobs(owner_id) == []
 
 
-def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(main):
+def test_what_a_subagent_of_a_dropped_tree_starts_lists_the_tree_again(main):
+    # A finished subagent answers in its window long after its tree was let go.
     root = _complete(main)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
@@ -234,18 +227,18 @@ def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(
     grandchild = _complete(child, parent=descendant.workers[0], depth=2)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
-    assert task_jobs.find(descendant.id, owner) is descendant
-    finish(descendant, "late result")
-    assert task_jobs.find(root.id, owner) is None
+    assert task_jobs.find(root.id, owner) is root and root in task_jobs.jobs(owner)
     assert task_jobs.find(descendant.id, owner) is descendant
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
     assert task_jobs.find(grandchild.id, owner) is grandchild
     assert task_jobs.find(descendant.id, "unrelated") is None
+    finish(descendant, "late result")
+    assert task_jobs.find(descendant.id, owner) is descendant
 
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
+    assert task_jobs.find(root.id, owner) is None
     assert task_jobs.find(descendant.id, owner) is None
-    assert task_jobs.find(descendant.id, child.task_owner) is None
     assert task_jobs.find(grandchild.id, owner) is None
 
 

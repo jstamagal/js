@@ -37,13 +37,12 @@ from __future__ import annotations
 import asyncio
 import os
 import secrets
-import threading
 import time
 import weakref
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from operator import add
+from operator import add, itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -64,7 +63,7 @@ from . import subagent_budget, subagent_gate
 from .presentation import BookkeepingText
 
 if TYPE_CHECKING:
-    from .core import ToolContext
+    from .core import OwnedTasks, ToolContext
 
 # Settled trees kept per root owner for later polls.
 KEEP_FINISHED_JOBS = 5
@@ -434,11 +433,9 @@ CURRENT_WORKER: ContextVar[Worker | None] = ContextVar("js_task_worker", default
 
 class TaskJob:
     def __init__(self, job_id: str, agent_id: str, count: int, depth: int, result_path: Path,
-                 owner: str | ToolContext = "", *, parent: Worker | None = None, background: bool = True) -> None:
+                 owner: str = "", *, parent: Worker | None = None, background: bool = True) -> None:
         self.id = job_id
-        self.owner = owner if isinstance(owner, str) else owner.task_owner
-        self._owner_context = None if isinstance(owner, str) else weakref.ref(owner)
-        self._owner_lifetime = None if isinstance(owner, str) else weakref.ref(owner.task_owner_lifetime)
+        self.owner = owner
         self.agent_id = agent_id
         self.count = count
         self.depth = depth
@@ -470,12 +467,9 @@ class TaskJob:
     def running(self) -> bool:
         return not self.adopted and (self.task is None or not self.task.done())
 
-    def owner_alive(self) -> bool:
-        return self._owner_lifetime is None or self._owner_lifetime() is not None
-
     def mark_delivered(self) -> None:
         self.delivered = True
-        _prune()
+        trim(self.root().owner)
 
     def elapsed(self) -> float:
         return (self.finished_at or time.monotonic()) - self.started
@@ -493,15 +487,6 @@ class TaskJob:
         while job.parent is not None:
             job = job.parent.job
         return job
-
-    def reachable_by(self, owner: str) -> bool:
-        """Whether ``owner`` started this job or one of the jobs above it."""
-        job: TaskJob | None = self
-        while job is not None:
-            if job.owner == owner:
-                return True
-            job = job.parent.job if job.parent is not None else None
-        return False
 
     def nodes(self) -> list[Worker]:
         """Its workers and every worker beneath them, depth first."""
@@ -559,8 +544,9 @@ class TaskJob:
             self.task.cancel()
 
 
-_JOBS: dict[str, TaskJob] = {}
-_JOBS_LOCK = threading.Lock()
+# The jobs each owner started, oldest first, by its `ToolContext.task_owner`.
+# Its context holds them, so they go with it.
+_OWNERS: weakref.WeakValueDictionary[str, OwnedTasks] = weakref.WeakValueDictionary()
 _SEQ = 0
 
 # Called with each background job once it has settled, from whichever thread
@@ -568,31 +554,33 @@ _SEQ = 0
 listener: Callable[[TaskJob], None] | None = None
 
 
-def _prune() -> None:
-    """Keep intact trees with running work or results due to a live owner.
-    Rank the remaining trees by their last completion within each root owner."""
-    with _JOBS_LOCK:
-        trees: dict[TaskJob, list[TaskJob]] = {}
-        for job in _JOBS.values():
-            trees.setdefault(job.root(), []).append(job)
-        settled: dict[str, list[tuple[float, list[TaskJob]]]] = {}
-        for root, tree in trees.items():
-            if any(job.running() for job in tree):
-                continue
-            live_jobs = [job for job in tree if job.owner_alive()]
-            # A surviving worker can attach new jobs to an expired root.
-            # Its ancestry still gives the root owner access to those jobs.
-            if not live_jobs:
-                for job in tree:
-                    del _JOBS[job.id]
-            elif not any(_result_due(job) or _waiting_restart(job) for job in live_jobs):
-                completed = max(job.finished_at or 0.0 for job in tree)
-                settled.setdefault(root.owner, []).append((completed, tree))
-        for kept in settled.values():
-            kept.sort(key=lambda entry: entry[0])
-            for _, tree in kept[:-KEEP_FINISHED_JOBS]:
-                for job in tree:
-                    del _JOBS[job.id]
+def _hold(context: ToolContext, job: TaskJob) -> None:
+    """Keep ``job`` with ``context``, its owner. The tree it hangs in is
+    listed again when its own owner had let it go."""
+    _OWNERS[context.task_owner] = context.tasks
+    context.tasks.jobs.append(job)
+    root = job.root()
+    above = _OWNERS.get(root.owner)
+    if above is not None and root not in above.jobs:
+        above.jobs.append(root)
+
+
+def trim(owner: str) -> None:
+    """Drop the trees ``owner`` is done with but the KEEP_FINISHED_JOBS that
+    ended last. One that runs, or has a result an owner has not had, stays;
+    what a subagent started stays while its tree does."""
+    held = _OWNERS.get(owner)
+    if held is None:
+        return
+    done: list[tuple[float, TaskJob]] = []
+    for root in held.jobs:
+        tree = root.subtree_jobs()
+        if root.parent is None and not any(
+                job.running() or _waiting_restart(job) or (_result_due(job) and job.owner in _OWNERS) for job in tree):
+            done.append((max(job.finished_at or 0.0 for job in tree), root))
+    done.sort(key=itemgetter(0))
+    for _, root in done[:-KEEP_FINISHED_JOBS]:
+        held.jobs.remove(root)
 
 
 def _waiting_restart(job: TaskJob) -> bool:
@@ -600,14 +588,13 @@ def _waiting_restart(job: TaskJob) -> bool:
 
 
 def find(handle: str | None, owner: str) -> TaskJob | None:
-    """The job ``handle`` names when ``owner`` can reach it (`TaskJob.reachable_by`);
-    without a handle, ``owner``'s newest running job, else its newest job."""
+    """The job ``handle`` names among those ``owner`` started and the ones
+    beneath them; without a handle, ``owner``'s newest running job, else its
+    newest job."""
+    mine = jobs(owner)
     if handle:
         wanted = str(handle).strip().partition(".")[0]
-        with _JOBS_LOCK:
-            job = _JOBS.get(wanted)
-        return job if job is not None and job.reachable_by(owner) else None
-    mine = jobs(owner)
+        return next((each for job in mine for each in job.subtree_jobs() if each.id == wanted), None)
     running = [job for job in mine if job.running()]
     if running:
         return running[-1]
@@ -629,35 +616,34 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
     return job, job.workers[0] if len(job.workers) == 1 else None
 
 
-def adopt_interrupted(found: list, owner: str) -> list[Worker]:
+def adopt_interrupted(found: list, context: ToolContext) -> list[Worker]:
     """Jobs for the subagents a dead process of this chat left mid-turn
-    (`task_records.interrupted`), owned by ``owner``, so the task tree lists
+    (`task_records.interrupted`), owned by ``context``, so the task tree lists
     them and `task` resume restarts them. Each keeps the handle it had when
-    no job here has it; its result is nobody's to wait for."""
+    no job of its owner has it; its result is nobody's to wait for."""
     global _SEQ
     groups: dict[tuple[int, str], list] = {}
     for item in found:
         groups.setdefault((item.run, item.job_id), []).append(item)
     adopted: list[Worker] = []
-    with _JOBS_LOCK:
-        _SEQ = max([_SEQ, *(int(job_id[1:]) for _, job_id in groups)])
-        for (_, job_id), items in groups.items():
-            if job_id in _JOBS:
-                _SEQ += 1
-                job_id = f"t{_SEQ}"
-            job = TaskJob(job_id, items[0].agent, len(items), 0, Path(os.devnull), owner)
-            job.finished_at = job.started
-            job.adopted = job.delivered = job.noted = True
-            for item in items:
-                worker = Worker(job, int(item.handle.partition(".")[2]), item.task, item.label)
-                worker.agent, worker.fate, worker.interrupted = item.agent, "interrupted", item
-                worker.model, worker.effort = item.model, item.reasoning
-                worker.session_file = item.folder / paths.SESSION_FILE if item.folder is not None else None
-                worker.reading = False
-                worker.ended = time.monotonic()
-                job.workers.append(worker)
-                adopted.append(worker)
-            _JOBS[job.id] = job
+    _SEQ = max([_SEQ, *(int(job_id[1:]) for _, job_id in groups)])
+    for (_, job_id), items in groups.items():
+        if find(job_id, context.task_owner) is not None:
+            _SEQ += 1
+            job_id = f"t{_SEQ}"
+        job = TaskJob(job_id, items[0].agent, len(items), 0, Path(os.devnull), context.task_owner)
+        job.finished_at = job.started
+        job.adopted = job.delivered = job.noted = True
+        for item in items:
+            worker = Worker(job, int(item.handle.partition(".")[2]), item.task, item.label)
+            worker.agent, worker.fate, worker.interrupted = item.agent, "interrupted", item
+            worker.model, worker.effort = item.model, item.reasoning
+            worker.session_file = item.folder / paths.SESSION_FILE if item.folder is not None else None
+            worker.reading = False
+            worker.ended = time.monotonic()
+            job.workers.append(worker)
+            adopted.append(worker)
+        _hold(context, job)
     return adopted
 
 
@@ -671,10 +657,8 @@ def interrupted_workers(owner: str, target: TaskJob | Worker | None = None) -> l
 def forget(owner: str) -> None:
     """Send no completion note for ``owner``'s jobs: the conversation that
     started them is gone."""
-    with _JOBS_LOCK:
-        for job in _JOBS.values():
-            if job.owner == owner:
-                job.noted = True
+    for job in jobs(owner):
+        job.noted = True
 
 
 def _save(job: TaskJob, text: str) -> None:
@@ -695,7 +679,7 @@ def _settled(job: TaskJob, context: ToolContext) -> None:
     context.invalidate_search_cache()
     if job.background and listener is not None:
         listener(job)
-    _prune()
+    trim(job.root().owner)
 
 
 def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agent_id: str, background: bool = True,
@@ -704,38 +688,37 @@ def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agen
     under the subagent whose turn that is (``context.task_worker``), or the
     root of a tree of its own. ``labels`` say what the items are for, in
     order; an item without one is labelled from its prompt (`task_label`).
-    Pruning reclaims the jobs once ``context`` is gone.
+    ``context`` holds it (`_hold`).
 
-    The budget (`subagent_budget.refusal`) is read under the jobs' lock with
-    the tree as it stands; its refusal is raised as `Refused` and opens nothing.
-    Once admitted the new workers are nodes of the tree, so a sibling's
-    check sees them."""
+    The budget (`subagent_budget.refusal`) is read with the tree as it
+    stands; its refusal is raised as `Refused` and opens nothing. Once
+    admitted the new workers are nodes of the tree, so a sibling's check
+    sees them."""
     global _SEQ
     parent = context.task_worker
-    with _JOBS_LOCK:
-        refused = subagent_budget.refusal(context, len(indexed_items))
-        if refused is not None:
-            raise Refused(refused)
-        _SEQ += 1
-        job_id = f"t{_SEQ}"
-        results_dir = paths.tool_results_dir() if context.tool_results_dir is None else context.tool_results_dir
-        job = TaskJob(job_id, agent_id, len(indexed_items), context.task_depth,
-                      results_dir / f"task-{job_id}-{secrets.token_hex(4)}.txt", context,
-                      parent=parent, background=background)
-        job.workers = [Worker(job, idx, str(item), labels[n] if n < len(labels) else "")
-                       for n, (idx, item) in enumerate(indexed_items)]
-        # Each sits on the bus from the start, beside the agent that
-        # started it, so a message reaches it even while it is queued.
-        up = board.seat_of(context)
-        live = _settings.live_bool_setting(
-            getattr(context.config, "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
-        for worker in job.workers:
-            worker.seat = board.join(up, worker.handle, live=live)
-        _JOBS[job.id] = job
-        if parent is None:
-            job.tree_max = subagent_budget.tree_cap(context)
-        else:
-            parent.children.append(job)
+    refused = subagent_budget.refusal(context, len(indexed_items))
+    if refused is not None:
+        raise Refused(refused)
+    _SEQ += 1
+    job_id = f"t{_SEQ}"
+    results_dir = paths.tool_results_dir() if context.tool_results_dir is None else context.tool_results_dir
+    job = TaskJob(job_id, agent_id, len(indexed_items), context.task_depth,
+                  results_dir / f"task-{job_id}-{secrets.token_hex(4)}.txt", context.task_owner,
+                  parent=parent, background=background)
+    job.workers = [Worker(job, idx, str(item), labels[n] if n < len(labels) else "")
+                   for n, (idx, item) in enumerate(indexed_items)]
+    # Each sits on the bus from the start, beside the agent that
+    # started it, so a message reaches it even while it is queued.
+    up = board.seat_of(context)
+    live = _settings.live_bool_setting(
+        getattr(context.config, "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
+    for worker in job.workers:
+        worker.seat = board.join(up, worker.handle, live=live)
+    if parent is None:
+        job.tree_max = subagent_budget.tree_cap(context)
+    else:
+        parent.children.append(job)
+    _hold(context, job)
     if not background:
         # The call that starts it returns its result.
         job.delivered = True
@@ -910,8 +893,8 @@ async def wait_async(target: TaskJob | Worker, timeout: float | None) -> None:
 
 def jobs(owner: str) -> list[TaskJob]:
     """``owner``'s jobs that are still kept, oldest first."""
-    with _JOBS_LOCK:
-        return [job for job in _JOBS.values() if job.owner == owner]
+    held = _OWNERS.get(owner)
+    return [] if held is None else list(held.jobs)
 
 
 def _result_due(job: TaskJob) -> bool:
@@ -924,8 +907,7 @@ def outstanding(owner: str) -> list[TaskJob]:
     model has not had: running, or finished with no note sent yet. Those are
     the main agent's (depth 0), and a subagent's foreground jobs it stopped
     waiting on to answer a message (``cut_short``)."""
-    with _JOBS_LOCK:
-        return [job for job in _JOBS.values() if job.owner == owner and _result_due(job)]
+    return [job for job in jobs(owner) if _result_due(job)]
 
 
 def unread(owner: str) -> bool:
@@ -978,5 +960,5 @@ def completion_notes(
         notes.append(
             snippets.render('background-task-finished', ID=job.id, AGENT=job.agent_id, COUNT=job.count, TASK_LABEL='task' if job.count == 1 else 'tasks', SECONDS=format(job.elapsed(), '.0f'), LOCATION=where, HANDLE=job.id, SUBTREE=task_tree.summary_line(job), RESULT=result)
         )
-    _prune()
+    trim(owner)
     return notes

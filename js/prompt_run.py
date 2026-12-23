@@ -309,8 +309,8 @@ def _load_history(prepared: _PreparedRun) -> bool:
         prepared.cfg = replace(cfg, session_file=Path(os.devnull))
     elif prepared.messages and session_catalog.read_only(cfg.session_file) is None:
         # The subagents of a chat another process holds may still be running there.
-        owner = (prepared.inputs.tool_context or runtime.T.STOCK_CONTEXT).task_owner
-        prepared.interrupted = task_records.adopt(cfg.session_file, owner)
+        prepared.interrupted = task_records.adopt(
+            cfg.session_file, prepared.inputs.tool_context or runtime.T.STOCK_CONTEXT)
         for line in task_records.owner_lines(prepared.interrupted, file=sys.stderr):
             print(line, file=sys.stderr, flush=True)
     return cut_off

@@ -51,7 +51,6 @@ def _worker(tmp_path) -> None:
 
 def test_operator_window_result_outlives_its_launch_context(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     _worker(tmp_path)
 
     async def turn(cfg, system, messages, telemetry, **kwargs):

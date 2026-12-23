@@ -20,7 +20,7 @@ from test_runtime_offline_integration import offline_config
 from turn_driver import reply
 
 from js import board, messages as msgs, runtime
-from js.toolkit import subagents, task_jobs
+from js.toolkit import subagents
 
 # A long answer: several screens of it at 200 columns by 50 rows.
 ANSWER = "\n\n".join(f"{n}. Point number {n} of the answer, a line of prose." for n in range(1, 151))
@@ -90,7 +90,6 @@ def test_a_board_wake_and_a_task_result_leave_a_view_at_the_tail_where_it_is(mon
     calls = _model(monkeypatch)
     worker = _Worker()
     monkeypatch.setattr(subagents, "_run_one_task_async", worker.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     seen = {}
 
     async def script(screen):
@@ -136,7 +135,6 @@ def test_a_scrolled_up_view_stays_put_across_a_wake_a_task_result_and_a_turn(mon
     calls = _model(monkeypatch)
     worker = _Worker()
     monkeypatch.setattr(subagents, "_run_one_task_async", worker.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     seen = {}
 
     async def script(screen):

@@ -963,7 +963,7 @@ def _drop(workers: list[task_jobs.Worker]) -> str:
     """Interrupted subagents the caller gives up on: never restarted."""
     for worker in workers:
         worker.fate = "stopped"
-    task_jobs._prune()
+        task_jobs.trim(worker.job.owner)
     return "\n".join(f"killed {w.handle}: it was interrupted and will not be restarted" for w in workers)
 
 
@@ -987,7 +987,7 @@ def _restart(workers: list[task_jobs.Worker], model: str, reasoning: str, contex
         worker.fate = "restarted"
         # The first line is how a later resume of this chat follows the restart (`task_records`).
         blocks.append(f"restarted {worker.handle} as {started.split(maxsplit=2)[1]}\n{started}")
-    task_jobs._prune()
+    task_jobs.trim(context.task_owner)
     return "\n\n".join(blocks)
 
 

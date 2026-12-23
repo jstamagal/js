@@ -8,6 +8,7 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import sys
 import threading
 from contextlib import closing
 from datetime import UTC, datetime
@@ -268,6 +269,15 @@ def home_model_catalog(fresh_model_catalog):
         patch.setattr(model_metadata, "_status_file_path", paths.model_catalog_status_path)
         model_metadata.record_refreshed(target, refreshed_at=refreshed_at)
     return target
+
+
+@pytest.fixture(autouse=True)
+def no_task_outlives_its_test():
+    """The main agent's context is one object for the whole test process, and
+    holds the tasks started on it."""
+    yield
+    if (toolkit := sys.modules.get("js.toolkit")) is not None:
+        toolkit.STOCK_CONTEXT.tasks.jobs.clear()
 
 
 @pytest.fixture

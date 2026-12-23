@@ -1563,7 +1563,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     session_catalog.activate_saved_session(cfg, caller_key=args.session_key, model=args.model)
     # Held alone now: subagents its records leave unfinished were cut off. The
     # subagents of a chat another process holds may still be running there.
-    interrupted = (task_records.adopt(cfg.session_file, runtime.T.STOCK_CONTEXT.task_owner)
+    interrupted = (task_records.adopt(cfg.session_file, runtime.T.STOCK_CONTEXT)
                    if messages and read_only is None else [])
     if interrupted:
         notices.extend(task_records.owner_lines(interrupted))

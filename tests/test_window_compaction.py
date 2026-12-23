@@ -9,7 +9,6 @@ from test_subagent_windows import _until, _worker
 
 from js import compaction_summary, memory, runtime, supervisor
 from js.config import from_env
-from js.toolkit import task_jobs
 
 
 def _setup(monkeypatch, tmp_path):
@@ -17,7 +16,6 @@ def _setup(monkeypatch, tmp_path):
     monkeypatch.setenv("JS_MODEL", "main-model")
     monkeypatch.setenv("JS_COMPACTION_MIN_SAVINGS_TOKENS", "1")
     monkeypatch.setenv("JS_COMPACTION_KEEP_RECENT_TOKENS", "1")
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     _worker(tmp_path)
     agent = tmp_path / ".js/etc/agents/subagents/worker/agent.yaml"
     agent.write_text("tools: []\nmodel: worker-model\nreasoning: high\n", encoding="utf-8")
