@@ -62,7 +62,7 @@ def _live_settings_overlay(
     manifest_sampling: Sampling,
     environ,
 ) -> dict[str, setcmd.LiveValue]:
-    """Build the per-knob live overlay for `show_lines_effective`.
+    """Build the per-knob live overlay for `setcmd.show_lines`.
 
     Pure: every effective value and its source is passed in, so the display and
     source-detection logic is testable without a Config/login store. Only knobs

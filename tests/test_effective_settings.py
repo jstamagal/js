@@ -106,7 +106,7 @@ def test_a_turn_runs_on_the_live_settings_of_its_start(tmp_path, monkeypatch, st
 # Effective view rendering
 # ---------------------------------------------------------------------------
 
-def test_show_lines_effective_annotates_and_masks():
+def test_show_lines_annotates_and_masks():
     store = settings.seed_defaults()
     settings.set_dotted(store, ("MODEL",), "stored/model")
     settings.set_dotted(store, ("API_KEY",), "private-store-key")
@@ -141,7 +141,7 @@ def test_show_lines_effective_annotates_and_masks():
     assert "stored-provider" in "\n".join(plain.lines)
 
 
-def test_show_lines_effective_unknown_key_errors():
+def test_show_lines_unknown_key_errors():
     result = setcmd.show_lines(settings.seed_defaults(), "nope.nope", {})
     assert result.error == msgs.UNKNOWN_SETTING.text(key="nope.nope")
 

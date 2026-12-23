@@ -451,7 +451,7 @@ def fold_label(name: str, args: dict | None) -> str:
 
 
 def render_fold(name: str, calls: list[dict | None], *, running: int = 0,
-                settings: Any = None, answered: list[bool] | None = None) -> str:
+                answered: list[bool] | None = None) -> str:
     """Finished quiet calls of one tool as one row: `mark [name] N things
     label · label · +K`. `running` of them have not returned. `answered`
     says, call by call, which answered no: their labels are drawn in

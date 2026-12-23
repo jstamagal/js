@@ -229,16 +229,16 @@ def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
     return run_bench(args.bench, model=args.model, reasoning=args.reasoning,
                      maxout=args.max_out, quiet=args.quiet, sources=sources,
                      stats_json=args.stats_json, stats_csv=args.stats_csv,
-                     debug=args.debug, save_session=not args.no_save, session=args.session)
+                     save_session=not args.no_save, session=args.session)
 
 
 def run_agent_bench(agent: str, args: argparse.Namespace, sources: InvocationSources) -> int:
-    """Benchmark `agent` with the model, reasoning, output cap, quiet, stats and
-    debug flags of the command line."""
+    """Benchmark `agent` with the model, reasoning, output cap, quiet and stats
+    flags of the command line."""
     return run_bench(agent, model=args.model, reasoning=args.reasoning,
                      maxout=args.max_out, quiet=args.quiet, sources=sources,
                      stats_json=args.stats_json, stats_csv=args.stats_csv,
-                     debug=args.debug, save_session=not args.no_save)
+                     save_session=not args.no_save)
 
 
 FRESH_DIR_MODES = setting_choices.FRESH_DIR_MODES
@@ -289,7 +289,7 @@ def _recorded_cwd(session_file: Path) -> Path | None:
 def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: str | None,
               maxout: int | None, quiet: bool, sources: InvocationSources,
               stats_json: str | None, stats_csv: str | None,
-              debug: bool = False, save_session: bool = True, prepared: Config | None = None,
+              save_session: bool = True, prepared: Config | None = None,
               session: str | None = None) -> int:
     """Run the NN-benchmark.md turns `selectors` name (module docstring), each
     on a clean slate (fresh context), measuring TTFT / tok-s / turn time. The
