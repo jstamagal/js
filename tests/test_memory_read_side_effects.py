@@ -1,7 +1,19 @@
 """Missing session reads do not create directories, unlike file creation."""
 
+import pytest
 
 from js import memory
+
+
+@pytest.mark.parametrize("reader, expected", [
+    (memory.load_replay_messages, []),
+    (memory.last_prompt_seen, None),
+    (memory.last_reply_stamp, None),
+])
+def test_missing_session_read_leaves_parent_absent(tmp_path, reader, expected):
+    parent = tmp_path / "missing" / "session"
+    assert reader(parent / "conversation.jsonl") == expected
+    assert not (tmp_path / "missing").exists()
 
 
 def test_existing_session_reads_and_append_creation_still_work(tmp_path):
