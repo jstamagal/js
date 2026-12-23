@@ -191,7 +191,7 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
     effort = str(_settings.knob(store, "OBSERVER_EFFORT") or "").strip()
     held = session_catalog.open_read_only(session_file, os.getpid())
     try:
-        cfg = replace(chat.cfg, session_file=held, debug_log=None)
+        cfg = replace(chat.cfg, session_file=held)
         if model:
             cfg = run_assembly.route(cfg, model)
         kwargs: dict[str, Any] = {**kept, "trace_override": False, "suppress_output": True,

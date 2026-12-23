@@ -226,7 +226,7 @@ class _Convo:
 def test_what_js_hands_over_at_a_tool_boundary_is_not_announced_and_a_typed_line_is(monkeypatch):
     said = []
     monkeypatch.setattr(runtime, "_notice", lambda telemetry, message, **fields: said.append(message))
-    convo, telemetry = _Convo(), runtime.Telemetry(debug_log=None)
+    convo, telemetry = _Convo(), runtime.Telemetry()
 
     asyncio.run(runtime._take_steer(lambda: board.handover(["On the board for you: hi"]), convo, telemetry, False))
     assert said == []

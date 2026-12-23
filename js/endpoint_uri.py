@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import messages as msgs, secret_patterns, settings as _settings
 
@@ -191,3 +191,31 @@ def from_env(env: Mapping[str, str], *, settings: dict | None = None) -> Endpoin
     provider = url.provider_id if url.wire or not env_provider else env_provider
     api_key = url.api_key or env_key or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
     return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=provider)
+
+
+_URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s<>\"\\]+", re.IGNORECASE)
+_SENSITIVE_QUERY = frozenset({
+    "key", "apikey", "xapikey", "xgoogapikey", "token", "accesstoken", "refreshtoken",
+    "password", "passwd", "secret", "clientsecret", "auth", "authorization", "signature", "sig",
+})
+
+
+def _masked_url(match: re.Match[str]) -> str:
+    text = match.group()
+    try:
+        parts = urlsplit(text)
+        netloc = "redacted@" + parts.netloc.rsplit("@", 1)[1] if "@" in parts.netloc else parts.netloc
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        masked = [(key, "[redacted]" if re.sub(r"[-_]", "", key.casefold()) in _SENSITIVE_QUERY else value)
+                  for key, value in pairs]
+        if netloc == parts.netloc and masked == pairs:
+            return text
+        return urlunsplit((parts.scheme, netloc, parts.path,
+                           urlencode(masked) if masked != pairs else parts.query, parts.fragment))
+    except ValueError:
+        return "[redacted URL]"
+
+
+def mask_credentials(text: str) -> str:
+    """``text`` with the logins and keys of the URLs in it masked."""
+    return _URL.sub(_masked_url, text) if "://" in text else text
