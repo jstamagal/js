@@ -757,11 +757,6 @@ def migrate_backup_dir() -> Path:
     return var_lib_dir() / "migrate"
 
 
-def legacy_global_config_file() -> Path:
-    """Pre-jsrc TOML config path, kept only for `js --migrate-config`."""
-    return home() / "config.toml"
-
-
 def global_agents_dir() -> Path:
     return home() / AGENTS_REL
 

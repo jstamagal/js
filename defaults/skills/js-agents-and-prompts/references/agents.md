@@ -29,8 +29,7 @@ filename, right-stripped and joined with one blank line, then expanded once
 project chain; not with `--no-agents-md`) go in front of it.
 
 `00-tools.yaml` and YAML frontmatter in a `00*.md` file are the old manifest
-formats; they fail the load with a line pointing at `agent.yaml`.
-`just migrate-agents` (in the js checkout; a dry run, `--apply` writes) converts them. Frontmatter in a
+formats; they fail the load with a line pointing at `agent.yaml`. Frontmatter in a
 `*-benchmark.md` file is still read (`max_tokens`).
 
 ## agent.yaml
@@ -209,7 +208,7 @@ with the full id (example 9).
 | `prompts/<agent>/` in the js repo | `defaults/agents/<agent>/` |
 | `~/.config/js/agents/`, `~/.js/agents/` as a real directory | `~/.js/etc/agents/` (`~/.js/agents` is a link) |
 | project `.js/agents/` | project `.js/etc/agents/` |
-| `00-tools.yaml`, frontmatter `model:` in `00-*.md` | `agent.yaml` (`just migrate-agents`) |
+| `00-tools.yaml`, frontmatter `model:` in `00-*.md` | `agent.yaml` |
 | `N-assistant.md` (a common misnaming) | `N-agent.md`; an `-assistant.md` file is ignored |
 | `%HALT%`, `%LOOP%` | `%%HALT%%`, `%%LOOP%%`, `%%PASS%%` |
 | "tool selector 'X' matched no tool; ignoring", "Tool entry 'X' matched no tool. Ignored." | `Tool entry 'X' in <where> names no tool; ignored.` |

@@ -1,6 +1,5 @@
 """`js --migrate-config`: the settings lines of each jsrc moved into the
-settings.json beside it, a copy kept first; a legacy config.toml into the
-home's settings.json; and the old setting names a jsrc line is renamed from."""
+settings.json beside it, a copy kept first."""
 
 from __future__ import annotations
 
@@ -117,57 +116,6 @@ def test_a_settings_file_js_cannot_use_is_not_written_over(home, capsys):
     assert (home / "settings.json").read_text(encoding="utf-8") == "{ not json"
     assert (home / "jsrc").read_text(encoding="utf-8") == "set MCP_TIMEOUT 300\n"
     assert "not JSON" in capsys.readouterr().err
-
-
-def test_a_legacy_config_toml_becomes_the_home_settings_file(home):
-    (home / "config.toml").write_text('[model]\nid = "cpa/x"\n', encoding="utf-8")
-    assert migrate_config.run_migrate_config() == 0
-    assert settings_file.read(home / "settings.json").settings == {"MODEL": "cpa/x"}
-
-
-# --- a jsrc file is rewritten ---
-
-def _jsrc(text: str):
-    from js.rename import rename_old_names
-
-    return rename_old_names(text)
-
-
-@pytest.mark.parametrize("old, new", [
-    ("SET history.cwd_first on", "SET HISTORY_ORDER cwd"),
-    ("alias hc set history.cwd_first off", "alias hc set HISTORY_ORDER last"),
-    ("set provider.extra.thinking.type enabled", "set EXTRA_PARAMS.thinking.type enabled"),
-    ("set history.cwd_first 'off'", "set HISTORY_ORDER 'last'"),
-    ("set compact.context_window_overrides.openai/gpt-6 128000", "set CONTEXT_SIZE_PER_MODEL.openai/gpt-6 128000"),
-    ("#   example:  set model.id cpa/x", "#   example:  set MODEL cpa/x"),
-])
-def test_a_jsrc_line_changes_only_its_setting_name(old, new):
-    assert _jsrc(old) == (new, [])
-
-
-@pytest.mark.parametrize("line, new", [
-    ("set history.file /tmp/history.file", "set HISTORY_FILE /tmp/history.file"),
-    ("set API_KEY sk-JS_TEMP=x", "set API_KEY sk-JS_TEMP=x"),
-    ('set provider.extra {"meta":"JS_AGENT"}', 'set EXTRA_PARAMS {"meta":"JS_AGENT"}'),
-])
-def test_a_value_holding_an_old_name_is_kept_and_reported(line, new):
-    assert _jsrc(line) == (new, [(1, "")])
-
-
-def test_a_deleted_setting_is_commented_out_and_reported():
-    assert _jsrc("set compact.context_window 4096") == ("#set compact.context_window 4096", [(1, " (setting deleted)")])
-    assert _jsrc("on turn_start set limits.max_bash_output_ceiling 9")[1] == [(1, " (setting deleted)")]
-
-
-# --- any other file is only reported on ---
-
-
-def test_no_old_env_name_is_an_env_name_js_reads_now():
-    from js import settings
-    from js.rename import RENAMED_ENV
-
-    current = {settings.canonical_env_name(spec.key) for spec in settings.REGISTRY}
-    assert sorted(current & set(RENAMED_ENV)) == []
 
 
 # ---------------------------------------------------------------------------

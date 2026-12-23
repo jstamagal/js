@@ -162,7 +162,7 @@ Both files are copied into `~/.js/var/lib/migrate/<time>/` first, and the
 layer is loaded again after the move: if anything would come out different,
 both files are put back and nothing moves. A `load` line stays, and so do
 the settings lines of the file it loads, which still run over the settings
-file. A legacy `config.toml` becomes `~/.js/settings.json` the same way.
+file.
 
 ### /save
 
@@ -460,14 +460,11 @@ through the model loop; recursive event dispatch from inside a handler is
 skipped.
 
 `--migrate-config` moves the settings lines of each jsrc a run here reads
-into the `settings.json` beside it, and a legacy `config.toml` into
-`~/.js/settings.json`, then exits (see [jsrc](#jsrc)).
+into the `settings.json` beside it, then exits (see [jsrc](#jsrc)).
 
 js never rewrites a `jsrc` it loads at start. A line that still uses an old setting
 name (`model.id`, `limits.max_read_lines`) is an unknown setting at load,
 the same as `set model.id x` typed in the REPL or given with `--extra`.
-`scripts/rename-settings.py --write <file>` rewrites such a file to the new
-names when you run it; the rules are `js/rename.py`'s.
 
 `--im-a-pussy` opts OUT of the code-running inline prompt directives for the
 run; they are on by default and compile and run arbitrary code from prompt

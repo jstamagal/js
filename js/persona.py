@@ -148,11 +148,6 @@ _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning"
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
-def _find_yaml_zero_file(prompts_dir: Path) -> Path | None:
-    candidates = sorted(path for path in prompts_dir.glob("00*.yaml") if agent_files.is_zero_file(path))
-    return candidates[0] if candidates else None
-
-
 def _load_yaml_manifest(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8-sig")
     try:

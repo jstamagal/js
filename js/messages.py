@@ -441,9 +441,6 @@ USAGE = Message("Usage: {usage}")
 
 # --- Config migration --------------------------------------------------------
 
-MIGRATE_TARGET_EXISTS = Message("{path} already exists. Remove it first to migrate again.")
-MIGRATE_DELETED = Message("{key}: setting deleted; not carried over.")
-MIGRATE_WROTE = Message("Wrote {path} from {legacy}. Review it, then delete {legacy}.")
 MIGRATE_MOVED = Message("{path}: moved {count} to {target}. Both files as they were are in {backup}.")
 MIGRATE_LOAD_KEPT = Message("{location}: {line} stays; the settings lines of the file it loads stay there.")
 MIGRATE_WOULD_CHANGE = Message("{path}: not moved: {keys} would come out different. Both files are as they were.", banner=False)
@@ -1209,7 +1206,7 @@ OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
-OPT_MIGRATE_CONFIG = Message("One-shot: move the settings lines of each jsrc read here into the settings.json beside it, and a legacy config.toml into ~/.js/settings.json, then exit.")
+OPT_MIGRATE_CONFIG = Message("One-shot: move the settings lines of each jsrc read here into the settings.json beside it, then exit.")
 OPT_LAST = Message("Resume the most recently used session for this agent.")
 OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
@@ -3188,7 +3185,7 @@ AGENT_MANIFEST_DESCRIPTION_MUST_BE_TEXT = "description in {path} must be text"
 AGENT_MANIFEST_UNKNOWN_KIND = "kind {kind!r} in {path} is not one of: {kinds}"
 
 
-AGENT_MANIFEST_MIGRATION_HINT = "move its settings to agent.yaml beside the prompt (just migrate-agents)"
+AGENT_MANIFEST_MIGRATION_HINT = "move its settings to agent.yaml beside the prompt"
 
 SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING = "frontmatter is missing a closing ---"
 

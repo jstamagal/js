@@ -217,7 +217,6 @@ fset FAILED %C04%G%C $0-
 fset CLEARING_FLIGHT_FAILED %C04%G%C Tool-result clearing not run: its flight log could not be opened: $0-
 fset MODELS_NOT_LISTED %C04%G%C Models not listed: $0-
 fset CATALOG_REFRESH_FAILED %C04%G%C Model catalog not refreshed: $0-
-fset MIGRATE_TARGET_EXISTS %C04%G%C $0- already exists. Remove it first to migrate again.
 fset SAVE_FAILED %C04%G%C Not saved: $0-
 fset SAVE_NO_SERVER %C04%G%C Not saved: no saved login for $0-. js --login adds one.
 fset LOAD_UNREADABLE %C04%G%C load: $0 not read: $1-
@@ -288,7 +287,6 @@ fset AUTO_COMPACT_DUE %C07%G%C Context $0- full; auto-compacting.
 fset AUTO_COMPACT_PAUSED %C07%G%C Auto-compaction paused after two compactions in a row. It resumes when context drops below the trigger.
 fset AUTO_COMPACT_BREAKER %C07%G%C Auto-compaction paused after $0- failed summaries in a row. /compact retries it.
 fset SUMMARY_SPLIT %C07%G%C Summary too large. Summarizing both halves, depth $0-.
-fset MIGRATE_DELETED %C07%G%C $0-: setting deleted; not carried over.
 fset MIGRATE_FAILED %C04%G%C Not migrated: $0-
 fset SETTINGS_FILE_SKIPPED %C04%G%C $0-. None of that file's settings are in use.
 fset SETTINGS_FILE_KEPT %C04%G%C $0-. The settings stay as they were until the file is fixed.

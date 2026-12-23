@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The one-shot converters for formats js stopped reading are gone.** `just migrate-agents` (`00-tools.yaml` and `00*.md` frontmatter to `agent.yaml`) is removed, and `js --migrate-config` no longer converts a `config.toml` or knows the setting names from before UPPER_SNAKE. It still moves a jsrc's `set` and `fset` lines into the `settings.json` beside it, as `/save` does. An agent with an old manifest still fails to load with a line naming `agent.yaml`.
+
 - **A line sent right after a command no longer overtakes it.** A prompt sent a moment after `/window 2` could go to the window before the switch, and lines that arrived together (a script, `tmux send-keys`) could be joined into one. Each line is now taken as its Enter is read, and lines are handled one at a time, in order: a prompt sent during `/compact` waits for it. `exit` and `/quit` do not wait behind other lines, and the lines still waiting are dropped.
 
 - **Tab completes `js` in bash, zsh and fish.** `just install` writes the scripts from js's own parsers: commands, options, choices, agents, models, logins, sessions, presets, setting keys, files and directories. `js completions bash|zsh|fish` prints one.

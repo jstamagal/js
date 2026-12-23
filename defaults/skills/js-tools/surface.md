@@ -74,7 +74,6 @@ When you see "matched no tool":
 - Check the spelling against the tool table in SKILL.md.
 - An entry for an MCP server `MCP_SERVERS` does not hold, or for a tool of one, names nothing.
 - An entry naming an agent matches nothing: agents are reached with `task` (the ones under `subagents/`), not as tools.
-- `just migrate-agents` drops entries that match nothing.
 
 ### `--tools`, `--no-tools`, `--pi`, `--no-skills`, `--no-mcp`
 

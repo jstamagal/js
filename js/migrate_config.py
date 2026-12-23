@@ -1,6 +1,5 @@
 """`js --migrate-config`: settings out of the jsrc files and into the
-settings file beside each (`js.settings_file`), and a legacy config.toml
-into the home's settings.json.
+settings file beside each (`js.settings_file`).
 
 A jsrc is for the commands js runs as it starts (`on`, `alias`, `exec`,
 ...). Its `set` and `fset` lines, and a setting's short verb (`model X`),
@@ -17,7 +16,6 @@ setting or /fset entry would come out different both files are put back.
 
 from __future__ import annotations
 
-import json
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -29,7 +27,6 @@ from . import (
     jsrc_line,
     messages as msgs,
     paths as _paths,
-    rename,
     setcmd,
     setting_layers,
     setting_values,
@@ -313,59 +310,10 @@ def say_moved(moved: Moved, backup: Path) -> None:
         msgs.say(msgs.MIGRATE_LOAD_KEPT, location=f"{settings_file.shown(moved.jsrc)}:{lineno}", line=line)
 
 
-def _flatten_toml(data: dict, prefix: str = "") -> list[tuple[str, str]]:
-    """Flatten a nested TOML dict into (dotted_key, scalar_str) set-line pairs.
-    Tables recurse; lists / arrays-of-tables become a JSON value."""
-    out: list[tuple[str, str]] = []
-    for key, value in data.items():
-        dotted = f"{prefix}{key}"
-        if isinstance(value, dict):
-            out.extend(_flatten_toml(value, prefix=f"{dotted}."))
-        elif isinstance(value, bool):
-            out.append((dotted, "on" if value else "off"))
-        elif isinstance(value, (list, tuple)):
-            out.append((dotted, json.dumps(value)))
-        else:
-            out.append((dotted, str(value)))
-    return out
-
-
-def _migrate_toml() -> int | None:
-    """A legacy config.toml into the home's settings.json; None when there
-    is no config.toml."""
-    import tomllib
-
-    legacy = _paths.legacy_global_config_file()
-    target = _paths.global_settings_file()
-    if not legacy.exists():
-        return None
-    if target.exists():
-        msgs.warn(msgs.MIGRATE_TARGET_EXISTS, path=target)
-        return 1
-    with legacy.open("rb") as fp:
-        data = tomllib.load(fp)
-    lines = []
-    deleted = []
-    for key, value in _flatten_toml(data):
-        if rename.is_deleted(key):
-            deleted.append(key)
-            continue
-        new = rename.renamed_key(key) or key
-        verb = "fset" if rename.is_fset(new) else "set"
-        lines.append(f"{verb} {new} {setting_values.jsrc_text(new, rename.renamed_value(key, str(value)))}")
-    parts = split(lines)
-    settings_file.update(target, {**parts.values, **parts.entries})
-    msgs.say(msgs.MIGRATE_WROTE, path=target, legacy=legacy)
-    for key in deleted:
-        msgs.warn(msgs.MIGRATE_DELETED, key=key)
-    return 1 if deleted else 0
-
-
 def run_migrate_config() -> int:
     """One-shot: each jsrc a run here reads has its settings lines moved into
-    its settings file, and a legacy config.toml becomes the home's
-    settings.json; then exit."""
-    status = _migrate_toml() or 0
+    its settings file; then exit."""
+    status = 0
     backup = backup_dir()
     moved_any = False
     for jsrc in jsrc_files():

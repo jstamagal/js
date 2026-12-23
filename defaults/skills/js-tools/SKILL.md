@@ -142,7 +142,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `js/toolkit/tool_descriptions/` (and `stock/`, `slim/`) | `defaults/tool_descriptions/` (one set) |
 | `js/toolkit/hymem.py`, `memory_search`, `todo_read`/`todo_write`, `ast_search` | removed |
 | `js/toolbox.py`, `.js/toolbox/`, `<config>/toolbox/` | `js/toolkit/toolbox.py`; files in `<home>/bin/` and `.js/bin/` |
-| `00-tools.yaml`, `00*.md` frontmatter | `agent.yaml`; convert with `just migrate-agents --apply <agents dir>` (`scripts/migrate_agents.py`, `js/agent_migration.py`) |
+| `00-tools.yaml`, `00*.md` frontmatter | `agent.yaml` |
 | `~/.config/js/agents/…` | `~/.js/etc/agents/…` |
 | `js/tools.yaml`, `js/toolkit/tools.yaml`, `defaults/tools.yaml` | none ship; `~/.js/tools.yaml` or `<project>/.js/tools.yaml` |
 | `js/tool_surface.py`, `js/tool_catalog.py`, `js/tool_policy.py` | `js/turn_surface.py`, `js/toolkit/registry.py`, `js/toolkit/policy.py` |

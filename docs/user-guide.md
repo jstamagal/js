@@ -1177,8 +1177,7 @@ rule line telling the model it is confined.
 defaults in `defaults/settings.json` still apply.
 
 `--migrate-config` moves the `set` and `fset` lines of each jsrc a run here
-reads into the settings.json beside it (and a legacy `config.toml` into
-`~/.js/settings.json`), a copy of each file kept first, and exits; see
+reads into the settings.json beside it, a copy of each file kept first, and exits; see
 [Configuration And Sessions](configuration-and-sessions.md) for the file-level
 details.
 

@@ -397,14 +397,6 @@ check: lint rust-lint deps-fresh
 tool-bytes *args:
     uv run {{ extras }} python -m js.tooldiag "$@"
 
-# move agents from 00-tools.yaml / 00*.md frontmatter to agent.yaml and drop
-# tools entries that match no tool, also from existing agent.yaml files. dry
-# run unless --apply; --show prints each agent.yaml. default root: the global
-# agents dir. just migrate-agents --apply ~/.js/etc/agents .js/etc/agents
-[positional-arguments]
-migrate-agents *args:
-    uv run {{ extras }} python scripts/migrate_agents.py "$@"
-
 # ── build / lockfile / housekeeping ─────────────────────────────────────────
 
 # build sdist + wheel into dist/.

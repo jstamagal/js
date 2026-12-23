@@ -525,9 +525,3 @@ def render_table(decisions: Sequence[Decision], bans: Mapping[str, Sequence[str]
 def schema_flags(config: Any) -> tuple[str, ...]:
     """Schema features allowed by this configuration's tool policy."""
     return () if getattr(config, "lock_subagent_model", False) else ("model_override",)
-
-
-def legacy_entry(raw: Any) -> str:
-    """An old bare selector written out with the modifier it means."""
-    text = str(raw).strip()
-    return text if ":" in text else f"{text}:{DEFAULT_MODIFIER}"

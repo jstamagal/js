@@ -72,14 +72,6 @@ def test_fset_lines_survive_save_and_load(tmp_path):
     assert settings.knob(reloaded, "TOOLS_DISPLAY") == 2
 
 
-def test_an_old_display_setting_line_renames_to_an_fset_line():
-    from js.rename import rename_old_names
-
-    assert rename_old_names("set ui.net 0")[0] == "set NET_DISPLAY 0"
-    assert rename_old_names("set theme.accent #1fb4ff")[0] == "fset COLOR_TOOL #1fb4ff"
-    assert rename_old_names("set model.id x")[0] == "set MODEL x"
-
-
 def _saved_then_reloaded(path, change):
     """Load the layer of jsrc ``path``, run ``change`` on the live settings,
     /save, and load the layer again from scratch. What the save said is set back."""

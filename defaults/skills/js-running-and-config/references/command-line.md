@@ -122,7 +122,7 @@ name for this run).
 | `--no-local-config` | Ignore project `.js/jsrc` and `.js/jsrc.local`. |
 | `--no-global-config` | Ignore the home `jsrc`. |
 | `--isolate` / `--no-isolate` | Border at the nearest project `.js/` / ignore every `.isolate`. |
-| `--migrate-config` | Convert a legacy `<home>/config.toml` to `jsrc` once (refuses when `jsrc` exists). |
+| `--migrate-config` | Move the settings lines of each jsrc read here into the `settings.json` beside it, then exit. |
 
 ### OUTPUT & DEBUG
 | Option | Meaning |
