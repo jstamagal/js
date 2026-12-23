@@ -109,7 +109,7 @@ name for this run).
 | `-s`, `--session NAME` | Resume NAME (this project's sessions first, then all); not found → start a new chat named NAME. A name shaped like a generated one (`prompt-2026-11-29-11-42`) that matches nothing is an error instead. |
 | `-s` (bare) | Session picker. Needs a terminal; a script gets exit 2. |
 | `--session-key KEY` | Stable chat `derived-<sha256(agent, cwd, KEY)>`. |
-| `-n`, `--no-save` | No chat is saved, so it cannot be resumed (agent and transcript logs under `var/log/` are still written). stderr says `Session not saved. Resume unavailable.` |
+| `-n`, `--no-save` | No chat is saved, so it cannot be resumed. stderr says `Session not saved. Resume unavailable.` |
 | `--last` | This agent's most recently started session. |
 | `--list-sessions` | Requires `--json`. |
 
@@ -127,7 +127,7 @@ name for this run).
 | Option | Meaning |
 |---|---|
 | `-d`, `--debug` | Prompt mode: stream the concise trace **and the answer** live to stdout. |
-| `--debug-file PATH` | Also write the full byte-honest request trace to PATH; stdout stays answer-only. |
+| `--debug-file PATH` | Append the full byte-honest request trace to PATH: system prompt, tool schemas, messages, `FLIGHT` telemetry lines, the concise trace and the answer. stdout stays answer-only. js writes no request trace without it. |
 | `-q`, `--quiet` | Drop the `Continue:` line only. |
 | `--stats-json PATH`, `--stats-csv PATH` | Per-turn stats (ttft, tok/s, tokens). |
 | `--json` | One final JSON object on stdout. |

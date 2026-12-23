@@ -700,9 +700,7 @@
       "_COMPACTION_HINT_TIMEOUT": "Seconds the compaction hint command may run before it is killed.",
       "COMPACTION_HINT_TIMEOUT": 30,
       "_COMPACTION_HINT_SHELL_PROGRAM": "Shell that runs the compaction hint command. Empty = $SHELL, else /bin/sh.",
-      "COMPACTION_HINT_SHELL_PROGRAM": "",
-      "_COMPACTION_LOG_DIR": "Directory for each compaction's flight log: the history before and after, and the summary request's trace. Unset = the chat's compactions/.",
-      "COMPACTION_LOG_DIR": null
+      "COMPACTION_HINT_SHELL_PROGRAM": ""
     },
     "overflow": {
       "_comment": "Recovering from a context overflow.",
@@ -821,35 +819,6 @@
       "CLEANUP_GZIP_AGE_MAX": 5184000.0,
       "_CLEANUP_TAR_AGE_MAX": "Seconds unmodified before `js cleanup` tars an archived piece of work into one file. 90 days.",
       "CLEANUP_TAR_AGE_MAX": 7776000.0
-    }
-  },
-  "logs": {
-    "_comment": "What js writes down as it runs.",
-    "logs": {
-      "_comment": "Which logs are written, and where.",
-      "_DEBUG_LOG": "Append per-event records to the chat's events.jsonl; a run that saves no chat appends to ~/.js/var/log/<agent>/events.jsonl.",
-      "DEBUG_LOG": false,
-      "_REQUEST_LOG": "Append the full request trace to the chat's debug.log, or for a run that saves no chat to ~/.js/var/log/<agent>/<agent>-<pid>.log: the unclipped system prompt, tool-schema JSON, and the messages sent each call. This trace never prints to the terminal, only to the file.",
-      "REQUEST_LOG": true,
-      "_REQUEST_LOG_DIR": "Directory for the request trace REQUEST_LOG writes, one <chat>.log per chat; unset = the chat's own directory, as its debug.log.",
-      "REQUEST_LOG_DIR": null,
-      "_TRANSCRIPT_LOG": "Append the visible terminal/TUI transcript to the chat's screen.log, or for a run that saves no chat to ~/.js/var/log/transcript/<agent>/<agent>-<pid>.log: what printed to the user, with IRC-style <USER>/<APE> tags for user/assistant turns.",
-      "TRANSCRIPT_LOG": true,
-      "_TRANSCRIPT_LOG_DIR": "Directory for the visible transcript log, one <chat>.log per chat; unset = the chat's own directory.",
-      "TRANSCRIPT_LOG_DIR": null,
-      "_TRANSCRIPT_DISABLE_ALL_ON_ERROR": "on: a transcript log file that fails to write stops the whole transcript log. off: only that file stops.",
-      "TRANSCRIPT_DISABLE_ALL_ON_ERROR": true
-    },
-    "transcript": {
-      "_comment": "How the transcript log writes each line.",
-      "_TRANSCRIPT_USER_LABEL": "Speaker name the transcript log writes before what you typed.",
-      "TRANSCRIPT_USER_LABEL": "USER",
-      "_TRANSCRIPT_ASSISTANT_LABEL": "Speaker name the transcript log writes before a reply.",
-      "TRANSCRIPT_ASSISTANT_LABEL": "APE",
-      "_TRANSCRIPT_SPEAKER_FORMAT": "What starts each line of a speaker's text in the transcript log; {speaker} is the speaker's name.",
-      "TRANSCRIPT_SPEAKER_FORMAT": "<{speaker}> ",
-      "_TRANSCRIPT_TIMESTAMP_FORMAT": "strftime format of the timestamp that starts each line of the transcript log.",
-      "TRANSCRIPT_TIMESTAMP_FORMAT": "[%H:%M] "
     }
   },
   "system": {

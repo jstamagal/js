@@ -104,9 +104,8 @@ class StderrReasoning:
     def _emit(self, text: str) -> None:
         if self.level == 0:
             return
-        write = getattr(self.stream, "write_unlogged", self.stream.write)
         try:
-            write(text)
+            self.stream.write(text)
             self.stream.flush()
         except (OSError, ValueError):
             # A closed or broken stderr (`js -p ... 2>&1 | head`): reasoning is

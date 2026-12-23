@@ -43,7 +43,8 @@ def test_session_file_replays_as_captured(tmp_path, name):
 
 def _marks(path: Path) -> list[str]:
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    return [record["marker"] for record in records if record.get("kind") == "mark"]
+    return [record["marker"] for record in records
+            if record.get("kind") == "mark" and not record["marker"].startswith("event:")]
 
 
 def test_persist_writes_a_rollback_to_the_common_prefix(tmp_path):

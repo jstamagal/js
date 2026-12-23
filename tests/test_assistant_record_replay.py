@@ -334,7 +334,7 @@ def _observe(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Obse
     monkeypatch.setattr(runtime, "TurnConvo", KeptConvo)
     extras = [f"MODEL={case.model}", f"PROVIDER={case.provider}", "API_KEY=fixture",
               "EFFORT=high", "VISION=off", "CONTEXT_SIZE=200000", "OUTPUT_TOKENS_MAX=32000",
-              "OUTPUT_TOKENS_RETRY_MAX=0", "REQUEST_LOG=off", "TRANSCRIPT_LOG=off", *case.extras]
+              "OUTPUT_TOKENS_RETRY_MAX=0", *case.extras]
     if case.base:
         extras.append(f"BASE_URL={case.base}")
     cfg = from_env(agent_id="replay", session="replay", sources=InvocationSources(extras=tuple(extras)))

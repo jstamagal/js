@@ -5,7 +5,6 @@ in the same way as the window's agent op."""
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import pytest
 from repl_driver import run_async
@@ -44,10 +43,6 @@ def _run(monkeypatch, script, turn=None) -> object:
     return run_async(monkeypatch, from_env(), driver)
 
 
-def _screen_log(tmp_path: Path) -> str:
-    return "".join(log.read_text(encoding="utf-8") for log in tmp_path.rglob("screen.log"))
-
-
 def _usages(lines) -> list[str]:
     """Each op row's usage; a row that carries on a wrapped text has none."""
     return [usage for message, fields in lines
@@ -69,7 +64,6 @@ def test_window_help_lists_every_op_once_said_once(monkeypatch, chat):
         assert sum(row.split()[:1] == [name] for row in rows) == 1, name
     heading = msgs.WINDOW_HELP_HEADING.words()
     assert seen["text"].count(heading) == 1
-    assert _screen_log(chat).count(heading) == 1
 
 
 @pytest.mark.parametrize("word, op", [("agent", "agent"), ("reopen", "reopen"), ("KILL", "kill"), ("help", "help")])
@@ -84,7 +78,6 @@ def test_window_help_op_gives_its_argument_and_example(monkeypatch, chat, word, 
     _run(monkeypatch, script)
 
     assert seen["text"].count(OPS[op].example) == 1
-    assert _screen_log(chat).count(OPS[op].example) == 1
     if OPS[op].arg is not None:
         assert repl_window_commands._ARG_WORDS[OPS[op].arg].words() in seen["text"]
     assert msgs.WINDOW_UNKNOWN_OP.text(op=word) not in seen["text"]

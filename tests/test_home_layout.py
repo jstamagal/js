@@ -125,12 +125,6 @@ def test_a_killed_command_is_logged_under_var_log_by_default(monkeypatch):
     assert paths.kill_log_file() == paths.home() / "var" / "log" / "kill.log"
 
 
-def test_events_of_a_saved_chat_go_into_it(tmp_path):
-    from js import config
-    session = paths.sessions_root() / "-p" / "repl-2026-01-01-00-00" / paths.SESSION_FILE
-    assert config.events_log(session, "a") == session.parent / paths.EVENTS_LOG
-
-
 def test_nothing_is_made_at_the_top_of_the_home_but_the_layout(tmp_path):
     paths.ensure_home()
     assert sorted(entry.name for entry in paths.home().iterdir()) == [

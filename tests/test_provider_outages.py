@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 import ai
 import pytest
+from turn_driver import recorded_events
 
-from js import network_display, output
+from js import memory, network_display, output
 
 
 def failure(message, *, status=503, code=None, provider=None, body=None):
@@ -102,23 +103,21 @@ def test_retry_sequences_are_task_local_and_reset(monkeypatch):
     assert sum("Retrying" in line for line in lines) == 3
 
 
-def test_raw_errors_stay_in_debug_log_even_when_screen_collapses(monkeypatch, tmp_path):
-    import json
-
+def test_raw_errors_stay_in_the_session_even_when_screen_collapses(monkeypatch, tmp_path):
     from js.console import ConsoleSink
     from js.runtime import Telemetry
 
     lines = []
     monkeypatch.setattr(network_display, "always", lambda line: lines.append(str(line)))
-    log = tmp_path / "debug.jsonl"
-    sink = ConsoleSink(Telemetry(debug_log=log))
+    session = tmp_path / "session.jsonl"
+    memory.append_message(session, {"role": "user", "content": "hi"})
+    sink = ConsoleSink(Telemetry(session_file=session))
     raw = '{"error":{"code":"server_is_overloaded","message":"busy"}}'
     error = failure(raw, status=502, provider="codex")
     for n in (1, 2):
         sink.emit(output.event("retry_wait", n=n, attempts=2, delay=0, error=error, label=""))
     sink.emit(output.event("retry_gave_up", n=2, error=error, label=""))
-    records = [json.loads(line) for line in log.read_text().splitlines()]
-    assert [record["error"] for record in records] == [raw, raw, raw]
+    assert [record["error"] for record in recorded_events(session)] == [raw, raw, raw]
     assert all(raw not in line for line in lines)
     assert len(lines) == 2
 

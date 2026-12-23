@@ -149,7 +149,7 @@ def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
 
 
 def to_case(env: Env, case: ToolCase) -> Case:
-    state: dict = {"telemetry": env.js.runtime.Telemetry(debug_log=None)}
+    state: dict = {"telemetry": env.js.runtime.Telemetry()}
     state["registry"] = case.registry(env) if case.registry else env.surface
 
     def new_context():
