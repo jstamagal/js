@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from repl_driver import record_turns, stub_screen, turn_stub, type_into_js
-from turn_driver import js, reply
+from turn_driver import config, js, reply
 
 from js import (
     bench,
@@ -1018,29 +1018,13 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
 
 
 def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
-    return Config(
-        agent_id="auto",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "auto",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "auto",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "auto" / "auto.jsonl",
-        prompts_dir=tmp_path / "prompts",
-        # buffer_tokens 0 keeps these threshold tests on raw-window math, so the
-        # synthetic 100-token window still means "80 tokens == 80% full"; the
-        # reserve/buffer subtraction itself is covered separately below.
-        settings={"COMPACTION_HEADROOM_TOKENS": 0, "COMPACTION_KEEP_RECENT_TOKENS": 1, **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {})},
-    )
+    # Headroom 0 keeps these threshold tests on raw-window math, so the
+    # synthetic 100-token window still means "80 tokens == 80% full"; the
+    # headroom itself is covered separately below.
+    return config(tmp_path, {
+        "COMPACTION_HEADROOM_TOKENS": 0, "COMPACTION_KEEP_RECENT_TOKENS": 1,
+        **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {}),
+    })
 
 
 def _armed(out: str, fullness: float) -> bool:

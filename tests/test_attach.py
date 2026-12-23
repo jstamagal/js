@@ -15,7 +15,7 @@ from prompt_toolkit.application import create_app_session, get_app
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from repl_driver import WAIT_TIMEOUT, record_turns, repl_state, run_async, turn_stub, within
-from turn_driver import js, reply
+from turn_driver import config, js, reply
 
 from js import (
     attach,
@@ -48,27 +48,7 @@ def _cfg(tmp_path: Path, *, model: str = "offline-test-model", vision: bool = Fa
     prompts = tmp_path / "prompts"
     prompts.mkdir(exist_ok=True)
     (prompts / "01.md").write_text("SYSTEM\n", encoding="utf-8")
-    sessions = tmp_path / ".js" / "var" / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=sessions,
-        model=model,
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=sessions,
-        session_file=sessions / "session.jsonl",
-        prompts_dir=prompts,
-        vision_enabled=vision,
-    )
+    return config(tmp_path, model=model, prompts_dir=prompts, vision_enabled=vision)
 
 
 def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, capsys):

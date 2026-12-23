@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from turn_driver import js, reply
+from turn_driver import config, js, reply
 
 from js import conversation, debug_trace, run_assembly, runtime
 from js.config import Config
@@ -25,28 +25,9 @@ def _make_cfg(tmp_path: Path, log_dir: Path, *, trace: bool = False) -> Config:
     prompts = tmp_path / "prompts"
     prompts.mkdir(exist_ok=True)
     (prompts / "01.md").write_text("SYSTEM\n", encoding="utf-8")
-    sessions_dir = tmp_path / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=sessions_dir,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=trace,
-        history_file=tmp_path / ".history",
-        sessions_dir=sessions_dir,
-        session_file=sessions_dir / "sess" / "session.jsonl",
-        prompts_dir=prompts,
-        # Pin the autolog directory so the test does not depend on platformdirs.
-        settings={"REQUEST_LOG_DIR": str(log_dir)},
-    )
+    # Pin the autolog directory so the test does not depend on platformdirs.
+    return config(tmp_path, {"REQUEST_LOG_DIR": str(log_dir)}, model="offline-test-model", trace=trace,
+                  session_file=tmp_path / "sessions" / "sess" / "session.jsonl")
 
 
 def test_debug_autolog_off_disables_path(tmp_path):

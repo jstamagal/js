@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import socket
 
+from turn_driver import config
+
 from js import console, network_display
 from js.output import OutputEvent
 
@@ -69,15 +71,7 @@ def test_custom_sink_receives_retry_and_network_lines_without_using_the_screen(m
 
 
 def _offline_config(tmp_path, *, trace: bool, settings: dict):
-    from js.config import Config
-
-    home = tmp_path / ".js" / "var" / "sessions" / "a"
-    return Config(agent_id="a", agent_dir=home, model="offline-model", provider_id=None,
-                  provider_base_url=None, provider_api_key=None, reasoning_effort=None,
-                  max_output_tokens=None, max_bash_output_bytes=65536,
-                  max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=trace,
-                  history_file=tmp_path / ".history", sessions_dir=home, session_file=home / "s.jsonl",
-                  prompts_dir=tmp_path / "prompts", settings=settings)
+    return config(tmp_path, settings, model="offline-model", trace=trace)
 
 
 def _reply(text="", tool_calls=(), reasoning=""):
