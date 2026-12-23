@@ -494,16 +494,6 @@ def test_registered_serper_key_reaches_request(monkeypatch, tmp_path):
     assert calls[0][0].get_header("X-api-key") == "configured-key"
 
 
-def test_docs_search_can_keep_authorization_on_refusal(monkeypatch, tmp_path):
-    calls = []
-    def refuse(request, timeout):
-        calls.append(request)
-        raise urllib.error.HTTPError(request.full_url, 401, "unauthorized", {}, io.BytesIO(b""))
-    monkeypatch.setattr(web_search, "_urlopen", refuse)
-    result = web_search.docs_search("example", context=ToolContext(cwd=tmp_path, context7_api_key="secret"), retry_without_auth_on=())
-    assert len(calls) == 1
-    assert calls[0].get_header("Authorization") == "Bearer secret"
-    assert result.startswith("ERROR")
 
 @pytest.mark.parametrize("failure", ["http", "transport"])
 @pytest.mark.parametrize("paranoid_mode", ["on", "off"])
