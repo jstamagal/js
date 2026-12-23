@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import io
 import re
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -270,6 +272,36 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
     assert all(f"out {n}" in "".join(opened) for n in range(8)) and opened[-1] == "after"
     scroll.toggle_all()
     assert rows() == shut
+
+
+def test_a_folded_long_result_keeps_no_parsed_copy_of_it(monkeypatch):
+    closed, parsed = [], []
+
+    class Exchange:
+        def open(self, rendered):
+            pass
+
+        def close(self, rendered, expanded=None):
+            closed.append(expanded)
+
+    def parse(*call):
+        screen = tool_screen.tool_output(*call)
+        parsed.append(weakref.ref(screen))
+        return screen
+
+    monkeypatch.setattr(console, "tool_output", parse)
+    telemetry = runtime.Telemetry(None)
+    telemetry.exchange_factory = Exchange
+    context = ToolContext(cwd="/tmp")
+    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    args = {"command": "make"}
+    result = "".join(f"line {n}\n" for n in range(500)) + "[exit 0, 0.1s]"
+    opened = console.trace_call(telemetry, context, "shell", args)
+    console.trace_result(telemetry, context, "shell", result, args=args, exchange=opened)
+    gc.collect()
+
+    assert parsed and all(screen() is None for screen in parsed)
+    assert "line 499" in SGR.sub("", str(closed[0]))
 
 
 def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):

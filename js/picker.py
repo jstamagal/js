@@ -1,13 +1,15 @@
 """prompt_toolkit provider/model picker used inside the js REPL.
 
 The CLI login flow owns credentials and model discovery. This picker only
-chooses from saved provider logins and their cached model lists.
+chooses from saved provider logins and their cached model lists, and the route
+the chat is on when no login has it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -17,6 +19,7 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input import Input, create_input
+from prompt_toolkit.input.typeahead import get_typeahead
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
@@ -199,6 +202,7 @@ class ModelPicker:
         provider_id: str | None = None,
         provider_base_url: str | None = None,
         provider_api_key: str | None = None,
+        provider_headers: dict[str, str] | None = None,
         model: str | None = None,
     ) -> None:
         self.provider_rows = _provider_rows()
@@ -213,10 +217,18 @@ class ModelPicker:
         )
         self._override_base_url = provider_base_url
         self._override_api_key = provider_api_key
+        # The route of a chat that runs on no saved login (`js -u`).
+        self._route: ProviderRow | None = None
         for idx, row in enumerate(self.provider_rows):
             if row.id == self._override_provider_id:
                 self.provider_index = idx
                 break
+        else:
+            if provider_id or provider_base_url:
+                route_id = self._override_provider_id or provider_id or ""
+                self._route = ProviderRow(route_id, provider_base_url or route_id, "route", provider_base_url,
+                                          provider_api_key, dict(provider_headers or {}))
+                self.provider_rows.insert(0, self._route)
         self._load_models()
 
     # -- state -------------------------------------------------------------
@@ -229,6 +241,9 @@ class ModelPicker:
             return
         provider = self.provider_rows[self.provider_index]
         self.model_rows = _model_rows(provider.id)
+        if provider is self._route and self._initial_model and all(
+                row.id != self._initial_model for row in self.model_rows):
+            self.model_rows.insert(0, ModelRow(self._initial_model, provider.id))
         if not self.model_rows:
             self.detail = msgs.PICK_NO_CACHED.text(provider=provider.id)
             return
@@ -275,7 +290,7 @@ class ModelPicker:
         model = self.model_rows[self.model_index]
         base_url, api_key = self._provider_selection_values(provider)
         return {
-            "provider_id": provider.id,
+            "provider_id": provider.id or None,
             "provider_base_url": base_url,
             "provider_api_key": api_key,
             "provider_headers": dict(provider.provider_headers or {}),
@@ -347,21 +362,6 @@ class ModelPicker:
         kb = KeyBindings()
         keymap = MODEL_KEYMAP if keymap is None else keymap
 
-        def _up(event: KeyPressEvent) -> None:
-            self.move(-1)
-
-        def _down(event: KeyPressEvent) -> None:
-            self.move(1)
-
-        def _page_up(event: KeyPressEvent) -> None:
-            self.move(-10)
-
-        def _page_down(event: KeyPressEvent) -> None:
-            self.move(10)
-
-        def _toggle(event: KeyPressEvent) -> None:
-            self.toggle_focus()
-
         def _choose(event: KeyPressEvent) -> None:
             if self.focus == "providers":
                 if self.model_rows:
@@ -383,8 +383,9 @@ class ModelPicker:
 
             event.app.create_background_task(run())
 
-        actions = {"up": _up, "down": _down, "page_up": _page_up, "page_down": _page_down,
-                   "focus": _toggle, "choose": _choose, "quit": _quit, "fetch": _fetch}
+        actions: dict[str, Callable[[KeyPressEvent], None]] = {
+            name: lambda _event, delta=delta: self.move(delta) for name, delta in MOVES.items()}
+        actions |= {"focus": lambda _event: self.toggle_focus(), "choose": _choose, "quit": _quit, "fetch": _fetch}
         if handlers is not None:
             actions.update(handlers)
         for action, sequences in keymap.items():
@@ -420,6 +421,7 @@ def pick_model(
     provider_id: str | None = None,
     provider_base_url: str | None = None,
     provider_api_key: str | None = None,
+    provider_headers: dict[str, str] | None = None,
     model: str | None = None,
     input=None,
     output=None,
@@ -430,6 +432,7 @@ def pick_model(
         provider_id=provider_id,
         provider_base_url=provider_base_url,
         provider_api_key=provider_api_key,
+        provider_headers=provider_headers,
         model=model,
     )
     app = state.application(
@@ -440,29 +443,41 @@ def pick_model(
 
 
 def run_modal(app: Application[Any]) -> Any:
-    """Run a full-screen picker app to its result, blocking.
+    """Run a full-screen picker app to its result, blocking."""
+    return with_terminal(app.run, app.run_async)
+
+
+def with_terminal(alone: Callable[[], Any], nested: Callable[[], Awaitable[Any]]) -> Any:
+    """Run a program that takes the whole terminal to its result, blocking.
 
     Under the REPL this is called from an executor thread while
-    the REPL's own prompt_toolkit app runs on the loop; the picker then runs on
+    the REPL's own prompt_toolkit app runs on the loop; ``nested`` then runs on
     that loop inside ``in_terminal()``, which detaches the REPL's input and
-    redraws it after, so the two apps never read the terminal at once.
+    redraws it after, so the two never read the terminal at once. The keys a
+    nested app read but did not use, prompt_toolkit keeps for the next app on
+    the terminal; the REPL is running already, so they are handed to it here.
+    With no REPL running, ``alone`` is called.
     """
     host = get_app_or_none()
     host_loop = getattr(host, "loop", None) if host is not None and host.is_running else None
     if host_loop is None:
-        return app.run()
+        return alone()
     try:
         on_host_loop = asyncio.get_running_loop() is host_loop
     except RuntimeError:
         on_host_loop = False
     if on_host_loop:
-        raise RuntimeError("run_modal() blocks; call it off the REPL's event loop thread")
+        raise RuntimeError("with_terminal() blocks; call it off the REPL's event loop thread")
 
-    async def nested() -> Any:
-        async with in_terminal():
-            return await app.run_async()
+    async def run() -> Any:
+        try:
+            async with in_terminal():
+                return await nested()
+        finally:
+            host.key_processor.feed_multiple(get_typeahead(host.input))
+            host.key_processor.process_keys()
 
-    return asyncio.run_coroutine_threadsafe(nested(), host_loop).result()
+    return asyncio.run_coroutine_threadsafe(run(), host_loop).result()
 
 
 if __name__ == "__main__":

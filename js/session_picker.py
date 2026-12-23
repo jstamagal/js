@@ -16,13 +16,11 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from prompt_toolkit.application import in_terminal
-from prompt_toolkit.application.current import get_app_or_none
-
 from . import (
     fset,
     messages as msgs,
     paths,
+    picker,
     runtime,
     session_binary,
     session_index,
@@ -58,22 +56,11 @@ def _in_terminal(run):
     """``run()``, on the terminal: under the REPL's running application its
     input and drawing stop while ``run`` has the terminal, and it is redrawn
     after. Called off the REPL's event loop thread."""
-    host = get_app_or_none()
-    host_loop = getattr(host, "loop", None) if host is not None and host.is_running else None
-    if host_loop is None:
-        return run()
-    try:
-        on_host_loop = asyncio.get_running_loop() is host_loop
-    except RuntimeError:
-        on_host_loop = False
-    if on_host_loop:
-        raise RuntimeError("the session picker blocks; open it off the REPL's event loop thread")
 
     async def nested():
-        async with in_terminal():
-            return await asyncio.get_running_loop().run_in_executor(None, run)
+        return await asyncio.get_running_loop().run_in_executor(None, run)
 
-    return asyncio.run_coroutine_threadsafe(nested(), host_loop).result()
+    return picker.with_terminal(run, nested)
 
 
 def picker_args(cwd: str | Path, query: str = "") -> list[str]:

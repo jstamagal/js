@@ -40,7 +40,7 @@ def test_rename_preserves_login_and_cache_metadata(tmp_path):
     assert logins.rename_login("mine", "renamed")
     assert logins.load_logins() == {"renamed": replace(original, provider_id="renamed")}
     assert logins.load_model_cache() == {"renamed": ["model"]}
-    assert logins.load_model_cache_metadata() == {"renamed": metadata}
+    assert logins.cached_metadata("renamed") == metadata
 
 
 @pytest.mark.parametrize("target", ["taken", "TAKEN", "bad/name", "'cpa", "", "openai"])
@@ -66,7 +66,7 @@ def test_rename_repairs_malformed_source_provider():
     assert logins.rename_login("'cpa", "cpa")
     assert logins.load_logins() == {"cpa": replace(original, provider_id="cpa")}
     assert logins.load_model_cache() == {"cpa": ["gpt"]}
-    assert logins.load_model_cache_metadata() == {"cpa": metadata}
+    assert logins.cached_metadata("cpa") == metadata
 
 
 def test_rename_registered_provider_preserves_endpoint_and_transport():
@@ -201,7 +201,7 @@ def test_models_refetch_curates_live_list_and_preserves_metadata(monkeypatch):
     assert js_login(monkeypatch, OPEN + "m" + DRAW + "r" + DRAW + SPACE + DOWN + SPACE + DRAW + ENTER + DRAW
                     + LEAVE) == 0
     assert logins.load_model_cache()["mine"] == ["new"]
-    assert logins.load_model_cache_metadata()["mine"] == metadata
+    assert logins.cached_metadata("mine") == metadata
 
 
 def test_models_refetch_failure_leaves_cache_unchanged(monkeypatch):
