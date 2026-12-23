@@ -108,7 +108,7 @@ Today it is a near-complete REPL. Turn it into an embeddable lib:
    instead of parsing stdout.
 3. irciipy as dispatcher: events → ON hooks → rendered text.
 4. `/window` commands + key bindings — DONE for subagent windows: Ctrl-W N,
-   `/window [N | close [N]]`, `[Act: ...]` on the bar. Binding a window to a
+   `/window [N | kill [N]]`, `[Act: ...]` on the bar. Binding a window to a
    source glob is step 5.
 5. `model!provider@baseurl` identity on every event; window↔source binding.
 6. Fire-and-forget subagents into windows. (The stop flag checked between

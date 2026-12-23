@@ -136,7 +136,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 | 3 | stays open, heading with count | as 1 |
 
 - **Colour:** the body is `COLOR_REASONING` (`reasoning_display.grey`).
-- **Formats:** `REASONING_HEADING`, `REASONING_COUNT` and `REASONING_EXPAND`.
+- **Formats:** `REASONING_HEADING`, `REASONING_COUNT`, and `FOLD_HINT_EXPAND` for the key hint.
 - **Not on screen** means not recorded either: reasoning is display-only and does not go into `screen.log`.
 - **What arrives at all** is decided upstream: `ANTHROPIC_THINKING_DISPLAY` and `CLAUDE_PROXY_INCLUDE_REASONING`.
 

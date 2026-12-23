@@ -3,8 +3,9 @@
 Subagents in `js` are implemented by the `task` tool. They are parallel
 worker turns. The main agent's call starts them and returns their handles at
 once; it lists, polls, kills and sends messages to them through the `task`
-tool, and a finished result comes back to it on its own. It never waits on
-them, so the operator can talk to it while they run.
+tool, and a finished result comes back to it on its own. It does not wait on
+them (except in a `-p` run with `SUBAGENT_WAKE` off), so the operator can
+talk to it while they run.
 
 Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
@@ -114,7 +115,7 @@ What the parent hears: a poll lists, per worker, how many subagents it
 started of its own; a poll, wait or completion note of a job, and the
 `TASK_RESULTS` header of a fan-out that waited, carry one line naming the
 workers that started subagents and what the tree holds
-(`task_jobs.fan_out_line`).
+(`task_tree.summary_line`).
 
 Result order is stable. Output is returned in the order of the input task list.
 
@@ -138,8 +139,9 @@ After `Subagent` comes its name, the same everywhere a subagent shows (its
 lines, its window, the task tree, the agents pane; `task_jobs.agent_name`):
 its handle in the task tree, `t2.1`, which the task tool and `/agents` take,
 then the run's path from the chat, its `agents/` directories left out:
-`defaultagent-02/coder-01` is `coder-01`, started by `defaultagent-02`, which the main conversation started, and its session is
-`<chat>/agents/defaultagent-02/agents/coder-01/`. An unsaved run shows its
+`subagents__planner-02/subagents__coder-01` is `subagents__coder-01`, started
+by `subagents__planner-02`, which the main conversation started, and its session
+is `<chat>/agents/subagents__planner-02/agents/subagents__coder-01/`. An unsaved run shows its
 agent instead. `(1 of 2)` is its place in a task call of more than one. The
 label is what the caller's `labels` gave that task, else the task's first
 line, cut to 48 columns. Model and effort are the child's own, after its

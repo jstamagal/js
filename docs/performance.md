@@ -64,7 +64,7 @@ records, each synced to disk.
   model objects each time, to answer whether one model takes images and what
   its context window is. It is read once, and the rows js matches against
   are kept in the cache directory until the catalog database changes.
-- **Loading `defaults/jsrc` composed a "NAME is now VALUE" line for each of
+- **Loading the shipped defaults composed a "NAME is now VALUE" line for each of
   its 250 settings**, each one resolving the theme from disk, and nothing read
   them. A config load now asks for no confirmation lines.
 - **Each tool call re-checked its tool's schema against the JSON Schema

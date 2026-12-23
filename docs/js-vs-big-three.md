@@ -83,9 +83,9 @@ pi retries once. Codex does not recover inside a normal turn.
 
 **Shell output keeps the head and throws away the tail.** Done in js-1g1.26. `_StreamCapture` now keeps the head and the tail, and the reader writes the raw stream to a file once it passes the cap. The result shows both ends and names the byte range left out and the file, which `read` reaches with `start_byte`. Background job polls work the same way.
 
-**Retry gave up after two attempts and ignored `Retry-After`.** Done in js-1g1.13: a retry waits what `retry-after-ms` or `Retry-After` asks, up to `RETRY_COUNT_MAX` (default 10), and a wait over `RETRY_WAIT_MAX` fails at once. The SDK clients' own retries are off, so the budget is js's alone.
+**Retry gave up after two attempts and ignored `Retry-After`.** Done in js-1g1.13: a retry waits what `retry-after-ms` or `Retry-After` asks, up to `RETRY_COUNT_MAX` (default 3), and a wait over `RETRY_WAIT_MAX` fails at once. The SDK clients' own retries are off, so the budget is js's alone.
 
-**A direct Anthropic provider gets no thinking.** Done in js-1g1.12: every provider on the anthropic SDK now takes `reasoning` as thinking, adaptive with an effort on Claude 4.6 and later and a token budget on the rest (`reasoning.anthropic_thinking`). Before, `steers_via_effort` covered only Codex, OpenAI-SDK and implicit gateway endpoints, and a Claude model on the direct API ran with thinking off whatever `reasoning` said.
+**A direct Anthropic provider gets no thinking.** Done in js-1g1.12: every provider on the anthropic SDK now takes `reasoning` as thinking, adaptive with an effort on Claude 4.6 and later and a token budget on the rest (`reasoning.anthropic_thinking`).
 
 **A turn cut off by max output tokens just ended.** Done in js-1g1.13: the request is sent again once with `OUTPUT_TOKENS_RETRY_MAX` (64k, held to the model's limit), then up to `OUTPUT_RESUMES_MAX` (3) resume nudges, as Claude Code does. The SDK's `length` finish now counts as a cutoff; before, only Codex's did.
 
@@ -140,7 +140,7 @@ pi retries once. Codex does not recover inside a normal turn.
 | Unchanged re-read returns a stub | Claude Code `FileReadTool.ts:528` | done in js-1g1.15: `ReadLedger.shown_by`, kept only while the earlier result is in history |
 | Record ids and parents; branching becomes a pointer move | pi `session-manager.ts:57` | `memory.Record`; `session_catalog.branch_session` |
 | Explicit `-m` beats the stamp; fallback message if the stamped model has no login; `<model_switch>` note | Codex `config_persistence.rs`, `model_switch_instructions.rs` | done in js-1g1.21: `run_assembly.unreachable_stamp`, `conversation.note_model_switch` |
-| Head/tail metadata reads for listing | Claude Code `sessionStorage.ts:4744` | `session_catalog._session_details` |
+| Head/tail metadata reads for listing | Claude Code `sessionStorage.ts:4744` | the `js-sessions` program (`rust/sessions`) |
 | Interrupted-turn note on resume | Claude Code `conversationRecovery.ts` | done in js-1g1.21: `memory.turn_cut_off`, the `turn-cut-off` snippet |
 | Path-scoped rules and skills | Claude Code `claudemd.ts:250` | skills done in js-1g1.24: `paths:` frontmatter, `TurnToolSurface.offer_path_skills`; rules still missing |
 | Drop-in markdown commands with `$1` / `$@` | pi `prompt-templates.ts` | done in js-1g1.23: `prompt_commands.py`, `~/.js/etc/commands/NAME.md` |
@@ -173,7 +173,7 @@ Hot spots over 441 commits in two months:
 3. **The REPL live-state dict** (Worth exploring). It has 165 use sites, and `provider_base_url` is written from 8 of them. Now a typed dataclass, `ReplState` in `js/repl_state.py`.
 4. **Delete the compat shims in `cli.py`** (Strong, cheapest). They existed only so tests could patch old signatures, and one could mask a real `TypeError`. Done in js-1g1.25.
 5. **Move the run modes out of `cli.py`** (Worth exploring). Done: the REPL is `js/repl.py`, and the `-p` run is `js/prompt_run.py`, a short function over named steps.
-6. **One session-file reservation module** (Worth exploring). Done: `session_store.reserve`.
+6. **One session-file reservation module** (Worth exploring). Done: `session_store.claim`.
 7. **Split code search out of `fs.py`** (Speculative). It would help navigation only. Done: the searches are `js/toolkit/file_search.py` and patch is `js/toolkit/patch.py`.
 
 ## Priorities

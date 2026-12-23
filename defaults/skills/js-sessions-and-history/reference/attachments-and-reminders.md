@@ -154,9 +154,7 @@ messages that start with one of those tags.
 
 - `js/memory.py` is **the session journal** (append, replay, marks), not a memory
   feature. The name is historical (`load_replay_messages(memory_file)`).
-- js has **no cross-session memory**: Hy-Memory (`js/hymem*.py`, the
-  `memory_search` tool, `HYMEM_*` settings) was removed in commit `93274701`.
-  Nothing is injected into a first message; there is no memory file under the home
+- js has **no cross-session memory**. Nothing is injected into a first message; there is no memory file under the home
   and no `MEMORY*` setting.
 - What carries over between turns is the replayed history; across sessions, only
   what an agent writes to files (notes, `JS.md`, skills, saved toolbox tools).

@@ -210,8 +210,7 @@ references/jail-and-home.md.
 6. `--json` and looking for the error text: it is on stderr only.
 7. `--list-sessions`, `--list-providers`, `--list-logins` without `--json`
    (refused). No listing takes `--json-stream`.
-8. `js acp`, `js --init`, `js --rotate`, `--blocking`, `--printonly`:
-   these do not exist. Use `js --acp`, `js init`, `js rotate`.
+8. `js acp`, `js --init`, `js --rotate`: these do not exist. Use `js --acp`, `js init`, `js rotate`.
 9. A command after an option: `js -q rotate`. The command must be the first
    word (only `--home` may precede it).
 10. `js -a AGENT -p …` on an agent with `NN-benchmark.md` files benches it
@@ -285,14 +284,3 @@ references/jail-and-home.md.
 | `js/events.py`, `js/hookexec.py`, `js/standalone_hooks.py` | `on` hooks. |
 | `js/install.py`, `justfile` | Install-time prompts; recipes and the launcher. |
 | `defaults/settings.json`, `defaults/fset` | Stock settings with their help and layout, stock look. |
-
-Older names that sessions and notes still mention: `js/jsrc`,
-`defaults/jsrc`, `js/jsrc.template` → `defaults/settings.json`;
-`js/help/set.txt`, `defaults/help/set.txt` → the `_NAME` comments of
-`defaults/settings.json`; `js/jsrc_save.py` → `js/settings_save.py`;
-`config.jsrc_paths` → `config.config_files`; `js/jsrc.py`,
-`js/jsrc_files.py`, `js/live_config.py` → `js/setting_layers.py`,
-`js/jsrc_line.py`, `settings.live_value`;
-`docs/user/project-settings.md` → `docs/configuration-and-sessions.md`;
-`~/.config/js` and top-level `~/.js/{agents,sessions,logs,work,…}` → the
-layout above.

@@ -269,4 +269,4 @@ all · `--isolate` → a/b.
   is on the command line**: missing layout dirs and an empty `jsrc`; copies
   no stock files. `-b` / `-a [DIR]` as above (refused while a chat is held).
 - `js init agent NAME` → `<home>/etc/agents/NAME/{agent.yaml,01-prompt.md}` (prompt empty unless `-p`; `-t/-m/-r/--max-tokens/--secondary-model` or `-j JSON` set agent.yaml keys)
-  (`a:b` nests). Always the home.
+  (`a/b` nests). Always the home.

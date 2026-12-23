@@ -90,7 +90,7 @@ Provider env overrides (always win over the config files):
 
 Official SDK env vars (`AI_GATEWAY_API_KEY`, `OPENAI_API_KEY`,
 `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`) are read directly by `ai-python`
-providers and do not need to be copied into `provider.*` config.
+providers and do not need to be copied into `API_KEY` or `BASE_URL`.
 
 ### Login store and REPL model picker
 
@@ -319,14 +319,15 @@ carries the effort as `output_config.effort` (`js/reasoning.py`):
   Mythos, Claude 5.5 and later) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
   instead, and the run line shows `low`.
 - Every other model gets the effort word as typed and no `thinking`.
-- `THINKING_BUDGET`, when set, makes `thinking`
-  `{"type": "enabled", "budget_tokens": N}` on any model. js never picks a
+- `THINKING_BUDGET`, when set beside an effort, makes `thinking`
+  `{"type": "enabled", "budget_tokens": N}` on any model; on Claude an effort of
+  `off` still turns thinking off. js never picks a
   budget itself; Claude 4.7 and later answer a budget with a 400. While a
   budget is in force js sends no `TEMPERATURE` or
   `TOP_K`: Anthropic rejects either alongside budget thinking.
 - `max_tokens` is required on this wire: `OUTPUT_TOKENS_MAX` when set, else
-  the model's known output limit (server cache, then models.dev), else
-  `ANTHROPIC_OUTPUT_TOKENS_MAX` (default 131072).
+  the model's known output limit (server cache, then models.dev) when it is
+  below the context window, else `ANTHROPIC_OUTPUT_TOKENS_MAX` (default 131072).
 
 A `thinking` object in `EXTRA_PARAMS` replaces the one js builds.
 
@@ -500,7 +501,7 @@ up the underlying model limits.
 js keeps a local writable mirror of the models.dev catalog in
 `~/.js/var/cache/modelsdotdev/`. Lookups use the catalog that is there and never
 wait on models.dev. When it is more than 8 hours old (`MODEL_CATALOG_AGE_MAX`)
-a detached process downloads a new one and says nothing; lookups read it once
+and `MODEL_CATALOG_AUTO_REFRESH` is on (default), a detached process downloads a new one and says nothing; lookups read it once
 it is in place. To refresh it now and see the result:
 
 ```bash
@@ -521,11 +522,9 @@ for providers that need a friendlier first-class login name:
 | Provider id | Notes |
 | --- | --- |
 | `deepseek` | DeepSeek direct API (`sdk=deepseek`), default model `deepseek-flash`. `max_reasoning_tokens` from `DEEPSEEK_REASONING_TOKENS_MAX` (default 32000) for reasoning. |
-| `llama` | Llama API gateway endpoint. |
 | `llama.cpp` / `llamacpp` | Local llama.cpp OpenAI-compatible shortcut at `http://127.0.0.1:8080/v1`. |
 | `opencode-go` | opencode.ai Zen "go" plan over the **OpenAI-compatible** transport (`sdk=openai`, base `https://opencode.ai/zen/go/v1`, key env `OPENCODE_GO_API_KEY`, base env `OPENCODE_GO_BASE_URL`). |
 | `opencode-go-anthropic` | Same Zen "go" plan and API key over the **Anthropic-compatible** transport (`sdk=anthropic`, base `https://opencode.ai/zen/go`, base env `OPENCODE_GO_ANTHROPIC_BASE_URL`). |
-| `opencode` | OpenCode Zen registry provider (distinct from the `opencode-go` plan above). |
 | `ollama` | Local Ollama shortcut; user-facing first-class provider backed by the OpenAI-compatible SDK shape at `http://127.0.0.1:11434/v1`. Key env `OLLAMA_API_KEY` / `OLLAMA_LOCAL_API_KEY`, base env `OLLAMA_BASE_URL` / `OLLAMA_LOCAL_BASE_URL`, model env `OLLAMA_MODEL` / `OLLAMA_LOCAL_MODEL`. No API key required. |
 | `ollama-cloud` | Hosted Ollama route on the `ollama` transport over the OpenAI SDK shape (`sdk=openai`, base `https://ollama.com/v1`). Key env `OLLAMA_CLOUD_API_KEY`, base env `OLLAMA_CLOUD_BASE_URL`, model env `OLLAMA_CLOUD_MODEL`. |
 | `minimax` | MiniMax direct API over the **Anthropic-compatible** transport (`sdk=anthropic`, base `https://api.minimax.io/anthropic/v1`). Key env `MINIMAX_API_KEY`, base env `MINIMAX_BASE_URL`, model env `MINIMAX_MODEL`. |
@@ -534,8 +533,14 @@ for providers that need a friendlier first-class login name:
 | `openai` | Generic OpenAI-compatible endpoint for OpenAI, proxies, and custom compatible servers. |
 | `openrouter` | OpenAI-compatible gateway (`sdk=openai`, base `https://openrouter.ai/api/v1`). Key env `OPENROUTER_API_KEY`, base env `OPENROUTER_BASE_URL`, model env `OPENROUTER_MODEL`. |
 | `anthropic` | Anthropic direct API. |
+| `xai` / `grok` | xAI API (`https://api.x.ai/v1`). Key env `XAI_API_KEY`. |
+| `vllm`, `lmstudio`, `koboldcpp`, `text-generation-webui`, `localai`, `tabbyapi`, `tgi`, `sglang`, `llamafile`, `jan`, `xinference` | Local OpenAI-compatible servers, each at its own default port on `127.0.0.1`. |
+| `openai-completions`, `openai-responses`, `anthropic-custom` | The shapes of a custom login for a server of your own. |
 | `omp` | Oh My Pi gateway over the **OpenAI-compatible** transport (`sdk=openai`, no built-in base URL). Key env `OMP_API_KEY` / `OMP_GATEWAY_API_KEY`, base env `OMP_BASE_URL` / `OMP_GATEWAY_BASE_URL`, model env `OMP_MODEL` / `OMP_GATEWAY_MODEL`. No API key required, but a base URL must be set (see below). |
 | `cliproxyapi` | CLIProxyAPI local proxy on its own `cliproxyapi` transport over the OpenAI SDK shape (`sdk=openai`, no built-in base URL, custom login shape). Key env `CLIPROXYAPI_API_KEY` / `CLIPROXY_API_KEY`, base env `CLIPROXYAPI_BASE_URL` / `CLIPROXY_BASE_URL`, model env `CLIPROXYAPI_MODEL` / `CLIPROXY_MODEL`. A base URL must be set (see below). |
+
+Every models.dev provider, such as `opencode` (OpenCode Zen, distinct
+from the `opencode-go` plan), works under its own id too.
 
 With `OPENROUTER_API_KEY` set, run `js -m openrouter/google/gemini-4-neon`.
 The provider prefix is stripped once, preserving the model ID's slashes and

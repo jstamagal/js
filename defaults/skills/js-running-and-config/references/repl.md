@@ -3,7 +3,7 @@
 `js` with a TTY and nothing to run headless opens the REPL
 (`js/repl.py` `start_repl`, which sets `JS_MODE=repl`). It always keeps the
 input line live: lines typed during a turn are queued or steered, never
-blocked (the old `--blocking` REPL is gone).
+blocked.
 
 ## How a line is handled
 

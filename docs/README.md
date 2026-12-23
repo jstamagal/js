@@ -1,6 +1,6 @@
 # js Documentation
 
-This directory is the complete operator and technical documentation for `js`.
+This directory is the operator and technical documentation for `js`.
 Root `README.md` is only a launch pad.
 
 ## Reading Order
@@ -8,7 +8,7 @@ Root `README.md` is only a launch pad.
 1. [User Guide](user-guide.md): how to run the harness day to day.
 2. [Configuration And Sessions](configuration-and-sessions.md): config files and
    precedence, the full key reference, environment variables, the `~/.js`
-   layout and the move into it, session files, reset marks, `/new`, rollback, and compaction.
+   layout, session files, reset marks, `/new`, rollback, and compaction.
 3. [Inline Directives](inline-directives.md): `{{VAR}}`, `!{sub args}`, and
    ` ```!lang ` fences in system prompts, the subsystems, and the
    `--im-a-pussy` opt-out (code directives run by default).
@@ -24,6 +24,9 @@ Root `README.md` is only a launch pad.
    verification commands.
 10. [Headless JSON Events](headless-json.md): final JSON output and the `js -p --json-stream` event schema.
 
+Also here: [swarm](swarm.md), [prompt text](prompt-text.md), [JS Mark](jsmark.md),
+[performance](performance.md), and `specs/`, designs with their state at the top.
+
 ## What This Project Is
 
 `js` is a single-user terminal LLM harness for a technical power user. It is not
@@ -37,10 +40,10 @@ compatibility. The harness optimizes for:
 - Prompt-directory agents.
 - Parallel subagent delegation.
 - Durable JSONL sessions.
-- Installed wiki agents.
+- Append-only summarizing compaction (`/compact`, `js --compact`) with
+  cache-usage accounting.
 
 ## What This Project Is Not
 
 - It is not a web app.
 - It is not a long-term compatibility layer for old tool names.
-- It has append-only summarizing compaction (`/compact`, `js --compact`) with cache-usage accounting.

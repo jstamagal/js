@@ -69,8 +69,7 @@ Agents").
 
 `--json-stream` requires a run, such as a prompt, agent or benchmark; it cannot
 stream a listing. A command with no requested JSON form exits 2 and names the
-command. Removed flags (`--list`, `--models-json`, `--providers-json`,
-`--logins-json`) are unknown options, with no abbreviation aliases.
+command.
 
 The implementation is `js/headless.py` plus CLI output routing. The separate
 `python -m js.swarm run` interface is documented in [swarm.md](swarm.md).

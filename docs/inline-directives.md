@@ -160,7 +160,7 @@ js exports these variables before it expands a prompt:
 | `JS_HOME` | The resolved profile home; available as `{{JS_HOME}}`, `%%JS_HOME%%` and `$JS_HOME` in shell commands. |
 | `JS_WORK` | The chat's workspace (see above); also `$JS_WORK` in the shell tool's commands. |
 | `JS_SHELL` | The shell the shell tool runs commands in (`SHELL_PROGRAM`, resolved on PATH). |
-| `JS_SECRET_PATTERNS` | The secret-patterns file envctx's scrubber reads: `<home>/secret-patterns` when it exists, else `defaults/secret-patterns` in `JS_ROOT`. |
+| `JS_SECRET_PATTERNS` | The secret-patterns file envctx's scrubber reads: `<home>/etc/secret-patterns` when it exists, else `defaults/secret-patterns` in `JS_ROOT`. |
 
 ### `!{subsystem args}` — inline directive
 
@@ -238,10 +238,12 @@ or `JS_INLINE_CODE_TIMEOUT` to override it. `SHELL_OUTPUT_MAX` caps output.
   reads only what the file tools may, and `{{VAR}}` reads that environment.
   So a jailed agent that edits `AGENTS.md` and starts a subagent has run
   nothing outside its jail.
-- **How often.** The system prompt is expanded each time js loads the agent:
-  every js run, `--session` resumes included. A side effect in a prompt file
-  (making a directory, writing a file, downloading something) happens again on
-  every run, so keep it idempotent: create a fixed path if it is missing
+- **How often.** The system prompt is expanded once per fresh run and each
+  time the REPL opens, a resume included. A resumed session still sends the
+  prompt it recorded, and a `-p` resume does not expand at all unless the run
+  changes the prompt. A side effect in a prompt file (making a directory,
+  writing a file, downloading something) therefore happens again and again, so
+  keep it idempotent: create a fixed path if it is missing
   rather than a fresh temp dir. Message files and benchmark bodies expand once,
   when they are reached, so a `tempfile.mkdtemp()` work dir belongs there.
 
