@@ -147,8 +147,9 @@ print("\n".join(big))
 - `list` prints `name rN [label] model -> model`. A broken file is marked `BROKEN: …`.
 - `history name=X` prints each revision's date, model and note, plus `restorable: r1, r2`.
 - `restore name=X revision=N` writes revision N back as a new revision.
+- Both take the copy this project loads; `scope=global` (or `local`) takes the copy in that scope when the name exists in both.
 
-**Seeding.** With `TOOLBOX_SEED_EXAMPLES` on (the default), the first `list` or `load` copies `js/toolkit/toolbox_examples/word_frequencies.py` to `<home>/bin/` once.
+**Seeding.** With `TOOLBOX_SEED_EXAMPLES` on (the default), the first `list` or `load` copies `js/toolkit/toolbox_examples/word_frequencies.py` to `<home>/bin/` once. `<home>/bin/.seeded` records that it had its turn, so a deleted example stays deleted.
 
 ### A full cycle (real output, abridged)
 

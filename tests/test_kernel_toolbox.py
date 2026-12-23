@@ -340,6 +340,27 @@ def test_the_shipped_example_is_seeded_once_and_an_edited_copy_is_left_alone(ctx
 
     assert path.read_text(encoding="utf-8") == edited
 
+    path.unlink()
+    assert "word_frequencies" not in tbmod.toolbox(action="list", context=ctx)
+    assert not path.exists()
+
+
+def test_history_and_restore_reach_a_global_tool_a_project_copy_hides(ctx):
+    cwd = Path(ctx.cwd)
+    project_toolbox(cwd)
+    save_global(cwd, "bar", "def bar():\n    return 'g1'\n")
+    save_global(cwd, "bar", "def bar():\n    return 'g2'\n")
+    tbmod.write_revision(cwd, "bar", "def bar():\n    return 'p1'\n", scope="local")
+
+    assert "bar r1 [project]" in tbmod.toolbox(action="history", name="bar", context=ctx)
+    history = tbmod.toolbox(action="history", name="bar", scope="global", context=ctx)
+    assert "bar r2 [global]" in history and history.endswith("restorable: r1")
+
+    restored = tbmod.toolbox(action="restore", name="bar", revision=1, scope="global", context=ctx)
+    assert restored.startswith("refined bar r3 [global]")
+    assert "'g1'" in (tbmod.layers(cwd)[0].directory / "bar.py").read_text()
+    assert "'p1'" in (project_toolbox(cwd) / "bar.py").read_text()
+
 
 # ---------------------------------------------------------------------------
 # degradation, capping, verbosity — no kernel needed

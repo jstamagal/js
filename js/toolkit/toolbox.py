@@ -204,23 +204,32 @@ def seed_examples(cwd: Path) -> list[str]:
     A fresh box lists nothing, which reads as a broken tool rather than an empty
     one. The copy lands in the same global directory `save` writes to; after that
     the file belongs to the owner. It is never overwritten — editing it, or
-    deleting it, is not undone by the next run or by a reinstall. A run isolated
-    from the home seeds nothing.
+    deleting it, is not undone by the next run or by a reinstall: `.seeded` there
+    names the examples that had their turn. A run isolated from the home seeds
+    nothing.
     """
-    if not _EXAMPLES.is_dir() or not _paths.uses_home(Path(cwd)):
+    if not _paths.uses_home(Path(cwd)):
         return []
     global_dir = _paths.global_toolbox_dir()
+    record = global_dir / ".seeded"
+    try:
+        done = record.read_text(encoding="utf-8").split()
+    except OSError:
+        done = []
     seeded: list[str] = []
     for path in sorted(_EXAMPLES.glob("*.py")):
-        target = global_dir / path.name
-        if target.exists():
+        if path.stem in done:
             continue
+        target = global_dir / path.name
         try:
             global_dir.mkdir(parents=True, exist_ok=True)
-            target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+            if not target.exists():
+                target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+                seeded.append(path.stem)
+            with record.open("a", encoding="utf-8") as names:
+                names.write(path.stem + "\n")
         except OSError:
             continue
-        seeded.append(path.stem)
     return seeded
 
 
@@ -297,14 +306,15 @@ def _read_record(layer: Layer, path: Path) -> ToolRecord:
     return record
 
 
-def _tool_file(cwd: Path, name: str) -> tuple[Layer, Path] | None:
-    """The file ``cwd`` loads the tool ``name`` from, and its layer."""
-    if _SAFE_NAME.match(name):
-        for layer in reversed(layers(cwd)):
-            path = layer.directory / f"{name}.py"
-            if path.exists():
-                return layer, path
-    return None
+def _tool_file(cwd: Path, name: str, scope: str = "") -> tuple[Layer, Path] | None:
+    """The file ``cwd`` loads the tool ``name`` from, and its layer. With a
+    ``scope``, the copy there when that scope has one: a nearer copy hides it."""
+    if not _SAFE_NAME.match(name):
+        return None
+    found = [(layer, path) for layer in reversed(layers(cwd))
+             if (path := layer.directory / f"{name}.py").exists()]
+    scoped = [copy for copy in found if scope and (copy[0].label == GLOBAL) == (scope == "global")]
+    return next(iter(scoped or found), None)
 
 
 def describe(cwd: Path) -> str:
@@ -406,8 +416,8 @@ def write_revision(
     return f"{verb} {name} r{revision} [{label}] {target}\nauthors: {chain}"
 
 
-def history_of(cwd: Path, name: str) -> str:
-    found = _tool_file(cwd, name)
+def history_of(cwd: Path, name: str, scope: str = "") -> str:
+    found = _tool_file(cwd, name, scope)
     if found is None:
         return f"ERROR: no tool named {name!r}"
     record = _read_record(*found)
@@ -421,9 +431,9 @@ def history_of(cwd: Path, name: str) -> str:
     return "\n".join(lines)
 
 
-def restore(cwd: Path, name: str, revision: int, *, model: str = "") -> str:
+def restore(cwd: Path, name: str, revision: int, *, scope: str = "", model: str = "") -> str:
     """Roll back by writing the archived body as a NEW revision. Append-only."""
-    found = _tool_file(cwd, name)
+    found = _tool_file(cwd, name, scope)
     if found is None:
         return f"ERROR: no tool named {name!r}"
     layer, path = found
@@ -544,12 +554,12 @@ def toolbox(
     if verb == "list":
         return _shown(context, level, describe(cwd), "COLOR_ACCENT")
     if verb == "history":
-        return _shown(context, level, history_of(cwd, name), "COLOR_ACCENT")
+        return _shown(context, level, history_of(cwd, name, scope), "COLOR_ACCENT")
     if verb == "restore":
         target = int_or_default(revision, 0, minimum=1)
         if target == 0:
             return "ERROR: restore needs revision=<n>; call history first to see what exists"
-        return _shown(context, level, restore(cwd, name, target, model=context.model or "unknown"))
+        return _shown(context, level, restore(cwd, name, target, scope=scope, model=context.model or "unknown"))
     if verb == "save":
         return _save(context, level, cwd, name, text_or_default(note), scope, text_or_default(source))
     return _load(context, level, cwd)
