@@ -22,7 +22,6 @@ from . import (
     agent_messages,
     attach,
     board,
-    board_cli,
     command_line,
     context_window,
     conversation,
@@ -53,8 +52,8 @@ from . import (
     session_catalog,
     session_store,
     session_summary,
-    setting_values,
     settings,
+    settings_file,
     snippets,
     standalone_hooks,
     stats,
@@ -66,11 +65,6 @@ from .config import Config, InvocationSources, config_files
 from .conversation import Conversation
 from .repl_state import ReplState
 from .toolkit import ToolContext, task_jobs, task_records
-
-
-def _mute_transcript_tee(sink):
-    mute = getattr(sink, "mute_tee", None)
-    return mute() if callable(mute) else contextlib.nullcontext()
 
 
 def _run_state(cfg: Config, system: str, messages: list[dict],
@@ -210,9 +204,9 @@ def _prompt_run(inputs: PromptInputs, opened: dict) -> int:
     return _finish(prepared)
 
 
-def _asked(inputs: PromptInputs) -> tuple[str | None, list[str], str | None] | int:
-    """The prompt, the files it attaches, and the --reasoning effort checked.
-    An exit code when there is nothing to send or the effort is not one."""
+def _asked(inputs: PromptInputs) -> tuple[str | None, list[str]] | int:
+    """The prompt and the files it attaches; an exit code when there is
+    nothing to send."""
     # A -p prompt is text as given, @ words and all, piped or not: -f
     # attaches, read here before any jail.
     prompt, attachments = inputs.prompt, []
@@ -221,16 +215,10 @@ def _asked(inputs: PromptInputs) -> tuple[str | None, list[str], str | None] | i
         if not prompt.strip() and not attachments:
             msgs.warn(msgs.PROMPT_EMPTY)
             return 2
-    effort = None
-    if inputs.reasoning is not None:
-        effort, effort_error = setting_values.validate_cli_reasoning(inputs.reasoning)
-        if effort_error is not None:
-            msgs.warn(msgs.BAD_REASONING, value=inputs.reasoning, error=effort_error)
-            return 2
-    return prompt, attachments, effort
+    return prompt, attachments
 
 
-def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[str], effort: str | None,
+def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[str],
                   opened: dict) -> _PreparedRun | int:
     """The run's config and what its session's last stamp resumes, the saved
     session made the run's own, the telemetry and transcript, and the
@@ -249,7 +237,7 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
         return 2
     # A resumed session continues on the model, provider and reasoning of its
     # last stamp unless this run names them. Read before this start records its own.
-    resumed = run_assembly.resume(cfg, inputs.model, effort, explicit_endpoint=inputs.sources.explicit_endpoint)
+    resumed = run_assembly.resume(cfg, inputs.model, inputs.reasoning, explicit_endpoint=inputs.sources.explicit_endpoint)
     if inputs.save:
         session_catalog.activate_saved_session(
             cfg,
@@ -266,7 +254,7 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
             msgs.warn(msgs.CHAT_READ_ONLY, pid=read_only.pid, path=session_store.chat_of(read_only.held))
         for warning in cfg.jsrc_warnings:
             msgs.warn(msgs.FAILED_WARN, error=warning)
-    prepared = _PreparedRun(inputs, prompt, attachments, effort, resumed, cfg, telemetry)
+    prepared = _PreparedRun(inputs, prompt, attachments, inputs.reasoning, resumed, cfg, telemetry)
     # A read-only run is in no chat it could be resumed from.
     if inputs.save and inputs.show_continue and read_only is None:
         hint = session_store.session_hint_arg(cfg)
@@ -428,7 +416,8 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
             with transcript_mod.transcript_stdio(telemetry):
                 session_summary.print_run_lines(prepared.cfg.session_file, prepared.started_at)
         opened["summary"] = summary
-    trace_sink = _open_trace_sink(prepared)
+    trace_sink = transcript_mod.open_log_sink(debug_trace.DebugTraceSink, debug_trace.trace_paths(
+        cfg, getattr(cfg, "settings", {}) or {}, inputs.debug_file))
     telemetry.trace_sink = trace_sink
     transcript = transcript_mod.transcript_sink(telemetry)
     chat = Conversation(cfg, prepared.settled.system, registry=prepared.settled.registry,
@@ -524,16 +513,6 @@ def _stop_subagents(chat: Conversation) -> None:
             task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
 
 
-def _open_trace_sink(prepared: _PreparedRun) -> debug_trace.DebugTraceSink | None:
-    """The debug trace: the run's autolog and its --debug-file."""
-    cfg = prepared.cfg
-    autolog = debug_trace.debug_autolog_path(cfg, getattr(cfg, "settings", {}) or {})
-    sink_paths: list[Path] = [p for p in (autolog,) if p is not None]
-    if prepared.inputs.debug_file:
-        sink_paths.append(Path(prepared.inputs.debug_file))
-    return debug_trace.open_debug_trace_sink(sink_paths)
-
-
 def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: dict, cut_off: bool = False) -> None:
     """The agent's startup exchanges when the session has no messages, then
     the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
@@ -598,7 +577,7 @@ def _finished_task_notes(chat: Conversation) -> list[str]:
 def _say_board(telemetry, root: Path) -> None:
     """A `-d` run's line, at its first subagent: how to follow the board."""
     with transcript_mod.transcript_stdio(telemetry):
-        msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=board_cli.shown(board.log_file()))
+        msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
 
 
 def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, echo_user,
@@ -707,11 +686,12 @@ def _finish(prepared: _PreparedRun) -> int:
     # stream was suppressed (non-debug one-shot/pipe).
     with transcript_mod.transcript_stdio(telemetry):
         if answer and not inputs.debug:
-            if (sink := transcript_mod.transcript_sink(telemetry)) is not None:
+            sink = transcript_mod.transcript_sink(telemetry)
+            if sink is not None:
                 sink.emit(output.event("transcript_assistant", text=answer))
             if inputs.events is None:
                 display_mod.blocking_stdio()
-                with _mute_transcript_tee(transcript_mod.transcript_sink(telemetry)):
+                with contextlib.nullcontext() if sink is None else sink.mute_tee():
                     display_mod.print_answer(
                         answer, sys.stdout,
                         markdown=display_mod.markdown_enabled(getattr(cfg, "settings", None)),

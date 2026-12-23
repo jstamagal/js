@@ -221,22 +221,18 @@ SETTING_FLAGS: tuple[tuple[str, str], ...] = (
 
 def _setting_flag_extras(args: argparse.Namespace) -> tuple[list[str], int | None]:
     """The --extra entries for the `SETTING_FLAGS` ``args`` sets, and an exit
-    code when one of them is not a value its setting takes."""
+    code when one of them is not a value its setting takes. ``args`` keeps
+    each value as checked here, once for every mode."""
     extras: list[str] = []
     for attr, key in SETTING_FLAGS:
         value = getattr(args, attr, None)
         if value is None:
             continue
-        if key == "EFFORT":
-            _seed, effort_error = setting_values.validate_cli_reasoning(str(value))
-            if effort_error is not None:
-                msgs.warn(msgs.BAD_REASONING, value=value, error=effort_error)
-                return [], 2
-        else:
-            _value, error = setting_values.coerce_value(settings.SPEC_BY_KEY[key], str(value))
-            if error is not None:
-                msgs.warn(msgs.BAD_FLAG_VALUE, flag="--" + attr.replace("_", "-"), value=value, error=error)
-                return [], 2
+        checked, error = setting_values.coerce_value(settings.SPEC_BY_KEY[key], str(value))
+        if error is not None:
+            msgs.warn(msgs.BAD_FLAG_VALUE, flag="--" + attr.replace("_", "-"), value=value, error=error)
+            return [], 2
+        setattr(args, attr, checked)
         extras.append(f"{key}={value}")
     return extras, None
 

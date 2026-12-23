@@ -52,6 +52,7 @@ from typing import Any
 
 from . import paths, swarm
 from .messages import duration
+from .text_bytes import elide
 
 MAIN = "main"
 OWNER = "owner"
@@ -204,8 +205,7 @@ def ended(seat: swarm.Agent | None, state: str, seconds: float, result: str) -> 
     if seat is None:
         return
     first = next((line.strip() for line in result.splitlines() if line.strip()), "")
-    if len(first) > RESULT_CHARACTERS_MAX:
-        first = first[:RESULT_CHARACTERS_MAX - 1] + "…"
+    first = elide(first, RESULT_CHARACTERS_MAX)
     said = f"{ENDINGS.get(state, state)} after {duration(seconds)}"
     post(seat, f"{said}: {first}" if first else said, RESULT, deliver=False)
 

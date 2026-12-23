@@ -23,7 +23,6 @@ from .login_tui_kit import (
     Line,
     LineEdit,
     View,
-    cut,
     described,
     fit,
     humanize_tokens,
@@ -34,6 +33,7 @@ from .login_tui_kit import (
     rpad,
     search_line,
 )
+from .text_layout import elide
 
 # What the effort row offers: None leaves the effort to the model (or, for
 # the default role, to the stock EFFORT).
@@ -71,10 +71,24 @@ class ModelFacts:
                 self._worker.start()
         return (None, None, None, None)
 
-    def unknown(self, choice: str) -> str:
-        """What a description says with no facts to show: nothing while the
-        lookup runs, then that the catalog has none."""
-        return msgs.LOGIN_FACT_UNKNOWN.text() if choice in self._found else ""
+    def line(self, choice: str, room: int, *, context: int | None = None) -> Line:
+        """``choice``'s facts as a description shows them (``context``: the
+        window its server states): nothing while the lookup runs, then that
+        the catalog has none."""
+        known, output, price, images = self.peek(choice)
+        context = context or known
+        facts: list[str] = []
+        if context:
+            facts.append(msgs.LOGIN_FACT_CONTEXT.text(tokens=humanize_tokens(context)))
+        if output:
+            facts.append(msgs.LOGIN_FACT_OUTPUT.text(tokens=humanize_tokens(output)))
+        if price:
+            facts.append(msgs.LOGIN_FACT_PRICE.text(input=f"{price[0]:g}", output=f"{price[1]:g}"))
+        if images:
+            facts.append(msgs.LOGIN_FACT_IMAGES.text())
+        if not facts and choice in self._found:
+            facts.append(msgs.LOGIN_FACT_UNKNOWN.text())
+        return [("plain", elide(" · ".join(facts), room))]
 
     def _work(self) -> None:
         while True:
@@ -178,13 +192,13 @@ class ModelPicker(View):
         # Only the rows near the cursor ask the catalog.
         near = range(max(0, self.cursor - height), min(len(self.rows), self.cursor + height + 1))
         for index, choice in enumerate(self.rows):
-            clicks[index] = lambda _x, index=index: self._click(index)
+            clicks[index] = self.click(index)
             if self._is_typed(choice):
-                lines.append([("label", "+ "), ("label", cut(msgs.LOGIN_PICK_TYPED.text(model=choice), room - 2))])
+                lines.append([("label", "+ "), ("label", elide(msgs.LOGIN_PICK_TYPED.text(model=choice), room - 2))])
                 continue
             provider_id, _slash, model = choice.partition("/")
             context, _out, price, _images = self.facts.peek(choice) if index in near else (None, None, None, None)
-            name = cut(provider_id + "/" + model, name_w)
+            name = elide(provider_id + "/" + model, name_w)
             head_len = min(len(provider_id) + 1, len(name))
             lines.append([("quiet", name[:head_len]), ("value", name[head_len:]),
                           ("", " " * (name_w - get_cwidth(name))), ("", "  "),
@@ -200,27 +214,11 @@ class ModelPicker(View):
         choice = self.rows[self.cursor]
         if self._is_typed(choice):
             return described(msgs.LOGIN_PICK_TYPED_HELP.text(model=choice), room)
-        context, output, price, images = self.facts.peek(choice)
-        facts: list[str] = []
-        if context:
-            facts.append(msgs.LOGIN_FACT_CONTEXT.text(tokens=humanize_tokens(context)))
-        if output:
-            facts.append(msgs.LOGIN_FACT_OUTPUT.text(tokens=humanize_tokens(output)))
-        if price:
-            facts.append(msgs.LOGIN_FACT_PRICE.text(input=money(price[0]), output=money(price[1])))
-        if images:
-            facts.append(msgs.LOGIN_FACT_IMAGES.text())
-        lines: list[Line] = [[("plain", cut(" · ".join(facts) or self.facts.unknown(choice), room))]]
+        lines: list[Line] = [self.facts.line(choice, room)]
         held = self.roles(choice)
-        lines.append([("quiet", cut(msgs.LOGIN_FACT_ROLES.text(roles=", ".join(held)) if held
+        lines.append([("quiet", elide(msgs.LOGIN_FACT_ROLES.text(roles=", ".join(held)) if held
                                     else msgs.LOGIN_FACT_NO_ROLES.text(), room))])
         return lines
-
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = index
 
     def hints(self) -> str:
         return (msgs.LOGIN_HINT_MODEL_PICK_LOCKED if self.locked else msgs.LOGIN_HINT_MODEL_PICK).text()
@@ -283,7 +281,7 @@ class EffortPicker(View):
         head: list[Line] = [[("label", self.role.upper()), ("quiet", "  →  "), ("value", self.model)]]
         if self.allowed is not None:
             ladder = [stop for stop in EFFORTS[1:] if stop in self.allowed]
-            head.append([("quiet", cut(msgs.LOGIN_EFFORT_TAKES.text(efforts=", ".join(ladder)), room))])
+            head.append([("quiet", elide(msgs.LOGIN_EFFORT_TAKES.text(efforts=", ".join(ladder)), room))])
         head.append([])
         word_w = max(get_cwidth(self._word(effort)) for effort in EFFORTS) + 3
         lines: list[Line] = []
@@ -291,23 +289,17 @@ class EffortPicker(View):
         for index, effort in enumerate(EFFORTS):
             off_ladder = effort not in (None, "off") and self.allowed is not None and effort not in self.allowed
             lines.append([("quiet" if off_ladder else "value", pad(self._word(effort), word_w)),
-                          ("quiet", cut(self._meaning(effort), room - word_w))])
-            clicks[index] = lambda _x, index=index: self._click(index)
+                          ("quiet", elide(self._meaning(effort), room - word_w))])
+            clicks[index] = self.click(index)
         effort = EFFORTS[self.cursor]
         extra: list[Line] = []
         if self.custom:
             extra.append([("quiet", msgs.LOGIN_EFFORT_CUSTOM.text(effort=self.custom))])
         if self.allowed is not None and effort not in (None, "off") and effort not in self.allowed:
             nearest = reasoning.snap_effort(effort, self.allowed) or ""
-            extra.append([("money", cut(msgs.LOGIN_EFFORT_NEAREST.text(effort=effort, nearest=nearest), room))])
+            extra.append([("money", elide(msgs.LOGIN_EFFORT_NEAREST.text(effort=effort, nearest=nearest), room))])
         return Body(lines=lines, cursor=self.cursor, head=head, clicks=clicks,
                     foot=described(self._meaning(effort), room, extra), foot_title=[("value", self._word(effort))])
-
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = index
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_EFFORT.text()

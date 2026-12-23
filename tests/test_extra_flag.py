@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from js import setting_layers, settings
+from js import setcmd, setting_layers, settings
 from js.config import InvocationSources, from_env
 
 
@@ -178,6 +178,24 @@ def test_extra_tools_alias_profiles_rejects_invalid_canonical_names():
 def test_extra_rejects_registered_non_map_subkeys(raw):
     with pytest.raises(ValueError, match=re.escape(raw.split("=", 1)[0])):
         setting_layers.parse_extra_arg(raw)
+
+
+@pytest.mark.parametrize("raw", ["SHELL_ANSWER_EXITS.pytest=3", "SHELL_ANSWER_EXITS.pytest.x=no tests",
+                                 "SHELL_ANSWER_EXITS.pytest.5=3"])
+def test_extra_refuses_a_map_entry_set_refuses(monkeypatch, tmp_path, raw):
+    _env_dirs(monkeypatch, tmp_path)
+    key, _sep, value = raw.partition("=")
+    assert setcmd.apply_set({}, key, value).error is not None
+
+    with pytest.raises(ValueError, match=re.escape(key)):
+        from_env(save_session=False, sources=InvocationSources(extras=(raw,)))
+
+
+def test_extra_reads_a_quoted_map_entry_as_set_does():
+    stored: dict = {}
+    setcmd.apply_set(stored, "EXTRA_PARAMS.organization", '"5"')
+
+    assert setting_layers.apply_cli_extras({}, ['EXTRA_PARAMS.organization="5"']) == stored
 
 
 def test_parse_extra_arg_rejects_missing_eq_and_empty_sides():

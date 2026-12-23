@@ -16,7 +16,7 @@ run banner and the debug trace show.
 - The `task` tool's `reasoning` argument.
 - When nothing sets it: `ProviderDef.default_effort`, which is None for every builtin.
 
-**What a value may be.** Any single word is valid (`setting_values.validate_cli_reasoning`). js does not filter words, on purpose: custom chat templates define their own levels.
+**What a value may be.** Any single word is valid (`setting_values.coerce_value`). js does not filter words, on purpose: custom chat templates define their own levels.
 
 ### Non-Anthropic wires (chat completions, Responses, DeepSeek, models.dev SDKs)
 

@@ -51,30 +51,30 @@ def test_no_two_names_are_one_name_in_two_spellings():
 
 @pytest.mark.parametrize("typed", ["COLOUR_ERROR", "colour_error", "COLOR_ERROR"])
 def test_fset_sets_the_registered_entry_from_either_spelling(typed):
-    result = setcmd.fset_command({}, f"{typed} 07")
+    result = setcmd.fset_command(f"{typed} 07")
     assert result.error is None
     assert fset.overrides() == {"COLOR_ERROR": "07"}
     assert fset.hex_for("COLOR_ERROR") == fset.hex_for("PALETTE_07")
-    assert setcmd.fset_command({}, f"-{typed}").changed
+    assert setcmd.fset_command(f"-{typed}").changed
     assert fset.overrides() == {}
 
 
 def test_a_name_spelled_colour_is_found_from_color_too():
     assert fset.name_for("EXPECTED_COLOR") == "EXPECTED_COLOUR"
-    assert setcmd.fset_command({}, "EXPECTED_COLOR bad colour $0").error is None
+    assert setcmd.fset_command("EXPECTED_COLOR bad colour $0").error is None
     assert fset.overrides() == {"EXPECTED_COLOUR": "bad colour $0"}
 
 
 def test_a_wildcard_or_a_bare_name_lists_in_either_spelling():
-    assert setcmd.fset_command({}, "COLOUR_*").lines == setcmd.fset_command({}, "COLOR_*").lines
-    assert len(setcmd.fset_command({}, "COLOUR_*").lines) == len(fset.ROLES)
-    assert setcmd.fset_command({}, "colour_error").lines == setcmd.fset_command({}, "COLOR_ERROR").lines
-    assert setcmd.fset_command({}, "*_COLOR_VALUE").lines == setcmd.fset_command({}, "EXPECTED_COLOUR_VALUE").lines
+    assert setcmd.fset_command("COLOUR_*").lines == setcmd.fset_command("COLOR_*").lines
+    assert len(setcmd.fset_command("COLOUR_*").lines) == len(fset.ROLES)
+    assert setcmd.fset_command("colour_error").lines == setcmd.fset_command("COLOR_ERROR").lines
+    assert setcmd.fset_command("*_COLOR_VALUE").lines == setcmd.fset_command("EXPECTED_COLOUR_VALUE").lines
 
 
 def test_a_colour_value_names_other_entries_in_either_spelling():
-    assert setcmd.fset_command({}, "HOST_COLOUR #0000aa").error is None
-    assert setcmd.fset_command({}, "COLOUR_AGENT_MARK $HOST_COLOUR|$COLOUR_AGENT").error is None
+    assert setcmd.fset_command("HOST_COLOUR #0000aa").error is None
+    assert setcmd.fset_command("COLOUR_AGENT_MARK $HOST_COLOUR|$COLOUR_AGENT").error is None
     assert fset.overrides()["COLOR_AGENT_MARK"] == "$HOST_COLOR|$COLOR_AGENT"
     assert fset.hex_for("COLOR_AGENT_MARK") == "#0000aa"
 
@@ -104,7 +104,7 @@ def test_save_writes_the_registered_name_of_the_operators_colour(tmp_path, monke
     store = settings.seed_defaults()
     setting_layers.load_config_files([saved, jsrc], store)
     before = fset.overrides()
-    setcmd.fset_command(store, "COLOUR_ERROR 06")
+    setcmd.fset_command("COLOUR_ERROR 06")
     settings_save.save_settings(saved, jsrc, store, keys=[], fset_names=settings_save.changed_fset_names(before))
     assert json.loads(saved.read_text())["look"]["colours"]["COLOR_ERROR"] == "06"
 

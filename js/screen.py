@@ -1167,7 +1167,7 @@ def build_app(
             focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
             if focused is not None:
                 # The pane's keys stand in for the bar while it has the focus.
-                return _cut_cells(focused.keys(columns), columns)
+                return text_layout.elide(focused.keys(columns), columns)
             return ANSI(status_bar.accent_clock(status(columns)))
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
@@ -1353,10 +1353,6 @@ def pane_keys(pane: msgs.Message, table, columns: int) -> str:
     return line([*shown, *kept])
 
 
-def _cut_cells(text: str, columns: int) -> str:
-    if text_layout.cells(text) <= columns:
-        return text
-    return text[:text_layout.cut_points(text, max(columns - 1, 0), words=False)[0]] + "…"
 
 
 def _board_panel(board, style: Callable[[], str]) -> ConditionalContainer:

@@ -40,7 +40,6 @@ from . import (
     setting_values,
     settings as _s,
     settings_file,
-    status_bar,
 )
 from .login_tui_kit import (
     Body,
@@ -51,7 +50,6 @@ from .login_tui_kit import (
     PickItem,
     TextEdit,
     View,
-    cut,
     fit,
     matches,
     pad,
@@ -60,9 +58,9 @@ from .login_tui_kit import (
     typeahead_matches,
     wrap,
 )
+from .text_layout import elide
 
 REMOVE = settings_file.REMOVE
-short = status_bar.home_short
 UI_FILE = "settings_ui.json"
 # The settings a turn takes from layers built when js starts
 # (`js.login_defaults`): a running REPL sees a file's change of one only
@@ -415,7 +413,8 @@ class RowsView(View):
             if isinstance(row, str):
                 lines.append([("heading", row)])
                 continue
-            clicks[index] = lambda _x, index=index: self._click(index)
+            if self.editing is None:
+                clicks[index] = self.click(index)
             changed = self.changed(row)
             if self.editing is not None and index == self.cursor:
                 cell = self.editing.render(value_w, focused=True, hide=self.app.hidden and bool(row.spec and row.spec.secret))
@@ -448,12 +447,6 @@ class RowsView(View):
         lines += self.meta(entry, room)
         title: Line = [("value", entry.label), ("quiet", "  " + entry.name)]
         return title, lines
-
-    def _click(self, index: int) -> None:
-        if index == self.cursor and self.editing is None:
-            self.activate("enter")
-        elif self.editing is None:
-            self.cursor = index
 
     # -- changing a row -----------------------------------------------------------
 
@@ -732,7 +725,7 @@ class SettingsView(RowsView):
         if value is REMOVE and source is None:
             self.app.say(msgs.LOGIN_SETTING_RESET.text(setting=entry.label, value=shown))
         elif source is not None and source != target:
-            self.app.say(msgs.LOGIN_SETTING_SHADOWED.text(setting=entry.label, path=short(source), value=shown),
+            self.app.say(msgs.LOGIN_SETTING_SHADOWED.text(setting=entry.label, path=settings_file.shown(source), value=shown),
                          "bad")
         else:
             self.app.say(msgs.LOGIN_SETTING_SAVED.text(setting=entry.label, value=shown))
@@ -744,7 +737,7 @@ class SettingsView(RowsView):
         if source == "env":
             parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=key_variable(entry) if entry.spec else entry.name))
         elif source is not None:
-            parts.append(msgs.LOGIN_META_SET_IN.text(path=short(source)))
+            parts.append(msgs.LOGIN_META_SET_IN.text(path=settings_file.shown(source)))
         when = _WHEN.get(entry.when)
         if when is not None:
             parts.append(when.text())
@@ -814,7 +807,7 @@ class SettingsView(RowsView):
 
     def title(self) -> Line:
         return [("title", msgs.LOGIN_FRAME_SETTINGS.text()), ("quiet", " · "),
-                ("label", short(self.app.settings_file))]
+                ("label", settings_file.shown(self.app.settings_file))]
 
     def hints(self) -> str:
         if self.editing is not None:
@@ -948,7 +941,7 @@ class DefaultsView(RowsView):
         lines = [[("quiet", line)] for line in wrap(self.scope_help, room)]
         if current is None:
             return lines
-        return [[("quiet", cut(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
+        return [[("quiet", elide(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
                 *lines]
 
     def title(self) -> Line:

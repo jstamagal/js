@@ -34,14 +34,13 @@ from . import (
     setcmd,
     settings_file,
 )
-from .setting_values import coerce_extra_value, coerce_value
+from .setting_values import coerce_map_entry, coerce_value, map_spec
 from .settings import (
     REGISTRY,
     SettingSpec,
     child_key,
     env_names_for,
     package_settings,
-    parent_spec,
     seed_defaults,
     set_dotted,
     spec_for,
@@ -51,15 +50,10 @@ from .settings import (
 # CLI --extra one-shots
 # ---------------------------------------------------------------------------
 
-def _parse_dotted_key(key: str) -> tuple[str, ...]:
-    parts = tuple(p for p in key.split(".") if p)
-    if not parts:
-        raise ValueError(msgs.SETTING_EMPTY_KEY.format(key=key))
-    return parts
-
-
-def parse_extra_arg(arg: str) -> tuple[tuple[str, ...], Any]:
-    """Parse one ``--extra KEY=VALUE`` argument into (path, value)."""
+def parse_extra_arg(arg: str, settings: dict | None = None) -> tuple[tuple[str, ...], Any]:
+    """Parse one ``--extra KEY=VALUE`` argument into (path, value), checked as
+    `set` checks it. An entry of a map (`EXTRA_PARAMS.x`) is checked with the
+    others ``settings`` holds."""
     if "=" not in arg:
         raise ValueError(msgs.EXTRA_NOT_KEY_VALUE.said(arg=arg))
     raw_key, raw_value = arg.split("=", 1)
@@ -75,16 +69,18 @@ def parse_extra_arg(arg: str) -> tuple[tuple[str, ...], Any]:
             raise ValueError(msgs.EXTRA_BAD_VALUE.said(key=spec.key, error=error))
         return spec.path, value
     key = child_key(key)
-    path = _parse_dotted_key(key)
-    prefix_spec = parent_spec(key)
-    if prefix_spec is None or prefix_spec.type != "map":
+    spec = map_spec(key)
+    if spec is None:
         raise ValueError(msgs.EXTRA_UNKNOWN_SETTING.said(key=key))
-    return path, coerce_extra_value(raw_value)
+    value, error = coerce_map_entry(spec, settings or {}, key, raw_value)
+    if error is not None:
+        raise ValueError(msgs.EXTRA_BAD_VALUE.said(key=key, error=error))
+    return tuple(key.split(".")), value
 
 
 def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
     for arg in extras:
-        path, value = parse_extra_arg(arg)
+        path, value = parse_extra_arg(arg, settings)
         set_dotted(settings, path, value)
     return settings
 

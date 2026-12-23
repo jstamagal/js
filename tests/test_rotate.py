@@ -566,10 +566,10 @@ def test_a_log_sink_opened_on_a_rotated_log_continues_it(project):
     _rotate()
     assert not request_log.exists() and not screen_log.exists()
 
-    request_sink = debug_trace.open_debug_trace_sink([request_log])
+    request_sink = transcript.open_log_sink(debug_trace.DebugTraceSink, [request_log])
     request_sink.write("more\n")
     request_sink.close()
-    screen_sink = transcript.open_transcript_sink([screen_log])
+    screen_sink = transcript.open_log_sink(transcript.TranscriptLogSink, [screen_log])
     screen_sink.write_plain("more\n")
     screen_sink.close()
 

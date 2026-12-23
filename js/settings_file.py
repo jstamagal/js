@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from . import atomic, fset, jsrc_line, messages as msgs, settings as _s
+from .text_bytes import elide
 
 FILE_NAME = "settings.json"
 LOCAL_FILE_NAME = "settings.local.json"
@@ -77,7 +78,7 @@ def is_settings_file(path: Path) -> bool:
     return Path(path).suffix == ".json"
 
 
-def shown(path: Path) -> str:
+def shown(path: Path | str) -> str:
     """``path`` as a message names it: under the home directory as `~/…`."""
     text = str(path)
     home = str(Path.home())
@@ -142,8 +143,7 @@ def coerce(spec: _s.SettingSpec, value: Any) -> tuple[Any, str | None]:
 def _brief(value: Any, spec: _s.SettingSpec | None = None) -> str:
     if spec is not None and spec.secret:
         return type(value).__name__
-    text = json.dumps(value, ensure_ascii=False)
-    return text if len(text) <= 40 else text[:39] + "…"
+    return elide(json.dumps(value, ensure_ascii=False), 40)
 
 
 def _entry_value(name: str, value: Any) -> tuple[str | None, str | None]:

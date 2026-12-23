@@ -48,9 +48,7 @@ def _print_trace(telemetry: Any, text: str) -> None:
     """Write `text` to stdout with the transcript tee muted. Caller holds `output.LOCK`."""
     if not text:
         return
-    sink = getattr(telemetry, "transcript_log", None)
-    mute = getattr(sink, "mute_tee", None)
-    with mute() if callable(mute) else contextlib.nullcontext():
+    with _muted_tee(getattr(telemetry, "transcript_log", None)):
         sys.stdout.write(msgs.for_stream(text))
         sys.stdout.flush()
 
@@ -117,18 +115,17 @@ class ToolTrace:
     def _factory(self) -> Callable[[], Any] | None:
         return getattr(self._telemetry, "exchange_factory", None)
 
-    def _fold_text(self, fold: _Fold, settings: Any) -> str:
+    def _fold_text(self, fold: _Fold) -> str:
         if not fold.calls:
             return ""
         return tool_display.render_fold(fold.name, [args for _key, args in fold.calls], running=fold.running,
-                                        settings=settings,
                                         answered=[id(key) in fold.answered for key, _args in fold.calls])
 
-    def _draw(self, fold: _Fold, settings: Any) -> None:
+    def _draw(self, fold: _Fold) -> None:
         factory = self._factory()
         if factory is None:
             return
-        text = self._fold_text(fold, settings)
+        text = self._fold_text(fold)
         if fold.exchange is None:
             fold.exchange = factory()
             fold.exchange.open(text)
@@ -146,17 +143,17 @@ class ToolTrace:
             return None
         return "".join(fold.wholes[id(key)] for key, _args in fold.calls if id(key) in fold.wholes)
 
-    def settle(self, settings: Any = None) -> None:
+    def settle(self) -> None:
         """End the run: the next quiet call starts a new row. Caller holds `output.LOCK`."""
         folds, held = self._folds, self._held
         self._folds, self._held = {}, []
         if self._factory() is not None:
             for fold in folds.values():
                 if fold.exchange is not None and not fold.running:
-                    fold.exchange.close(self._fold_text(fold, settings), self._fold_whole(fold))
+                    fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
             return
         _print_trace(self._telemetry, "".join(
-            [self._fold_text(fold, settings) for fold in folds.values()] + held))
+            [self._fold_text(fold) for fold in folds.values()] + held))
 
     def call(self, tool_context: ToolContext | None, name: str, args: dict | None,
              malformed: bool) -> _OpenCall | None:
@@ -175,9 +172,9 @@ class ToolTrace:
                 fold.calls.append((opened, args))
                 fold.running += 1
                 opened.fold = fold
-                self._draw(fold, settings)
+                self._draw(fold)
                 return opened
-            self.settle(settings)
+            self.settle()
             factory = self._factory()
             if factory is not None:
                 opened.exchange = factory()
@@ -265,7 +262,7 @@ class ToolTrace:
                 fold.wholes[id(key)] = whole if whole is not None else finished
                 if screen.answer:
                     fold.answered.add(id(key))
-                self._draw(fold, settings)
+                self._draw(fold)
                 return
             if fold is not None:
                 fold.running -= 1
@@ -275,10 +272,10 @@ class ToolTrace:
                     fold.wholes[id(opened)] = whole if whole is not None else finished
                     if screen.answer:
                         fold.answered.add(id(opened))
-                self._draw(fold, settings)
+                self._draw(fold)
                 if self._folds.get(fold.name) is not fold and not fold.running and fold.exchange is not None:
                     # Its run ended while this call ran: the row closes now.
-                    fold.exchange.close(self._fold_text(fold, settings), self._fold_whole(fold))
+                    fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
                 if not failed:
                     return
             if fold is not None or (quiet and failed):
@@ -297,7 +294,7 @@ class ToolTrace:
             if opened is not None and opened.exchange is not None:
                 opened.exchange.close(finished, whole)
                 return
-            self.settle(settings)
+            self.settle()
             _print_trace(self._telemetry, finished)
 
 
@@ -349,20 +346,28 @@ def subagent_finished_fields(event: dict) -> dict:
     }
 
 
-def _print_run_line(fields: list[str]) -> None:
+def run_line_rows(fields: list[str]) -> list[str]:
     """The run line through its format, wrapped between two fields."""
     parts = msgs.RUN_LINE.runs(fields="".join(text_layout.FIELD_BREAK + control_sequences.clean(field) for field in fields))
-    for row in text_layout.field_rows(parts, text_layout.block_width()):
-        print(msgs.for_stream(fset.to_ansi(row)), flush=True)
+    return [fset.to_ansi(row) for row in text_layout.field_rows(parts, text_layout.block_width())]
 
 
-def call_stats_visible(label: str, trace: bool | None, suppressed: bool) -> bool:
-    """Whether js's views show the statistics for this call."""
-
-    if trace is None:
-        return True
-    net = network_display.net_level()
-    return bool(net >= 3 and (label or not suppressed)) if net is not None else trace
+def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
+                      first_token_s: float | None, prompt_tokens: int, cached_tokens: int,
+                      trace: bool | None = None, suppressed: bool = False) -> dict | None:
+    """CALL_STATS's holes from a call_stats event's fields; None when js's
+    views do not show this call's statistics."""
+    if trace is not None:
+        net = network_display.net_level()
+        if not (trace if net is None else net >= 3 and (label or not suppressed)):
+            return None
+    return {
+        "label": f"{label}: " if label else "", "ms": int(elapsed_s * 1000), "finish": finish,
+        "tool_calls": tool_calls, "tokens": tokens, "tps": (tokens / elapsed_s) if elapsed_s > 0 else 0.0,
+        "ttft": f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else "",
+        "cache": (f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
+                  if prompt_tokens > 0 and cached_tokens > 0 else ""),
+    }
 
 
 @dataclass
@@ -425,11 +430,11 @@ class ConsoleSink:
             return
         self._run_fields = list(fields)
         with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            _print_run_line(fields)
+            for row in run_line_rows(fields):
+                print(msgs.for_stream(row), flush=True)
 
-    def _on_call_stats(self, *, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
-                       first_token_s: float | None, prompt_tokens: int, cached_tokens: int,
-                       trace: bool | None = None, suppressed: bool = False) -> None:
+    def _on_call_stats(self, **fields: Any) -> None:
+        label = fields["label"]
         repeated = self._retry_repeat.get()
         if repeated is not None and repeated[0][0] == label:
             self._retry_repeat.set(None)
@@ -437,16 +442,10 @@ class ConsoleSink:
                 line = msgs.NET_RETRY_RECOVERED.said(count=repeated[1])
                 with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
                     network_display.always(network_display.LabelledLine(label, line) if label else line)
-        if not call_stats_visible(label, trace, suppressed):
-            return
-        tps = (tokens / elapsed_s) if elapsed_s > 0 else 0.0
-        cache = ""
-        if prompt_tokens > 0 and cached_tokens > 0:
-            cache = f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
-        ttft = f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else ""
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            msgs.say(msgs.CALL_STATS, flush=True, label=f"{label}: " if label else "", ms=int(elapsed_s * 1000),
-                     finish=finish, tool_calls=tool_calls, tokens=tokens, tps=tps, ttft=ttft, cache=cache)
+        said = call_stats_fields(**fields)
+        if said is not None:
+            with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
+                msgs.say(msgs.CALL_STATS, flush=True, **said)
 
     def _on_notice(self, *, message: msgs.Message, fields: dict, stderr: bool, flush: bool) -> None:
         with _muted_tee(getattr(self._telemetry, "transcript_log", None)):

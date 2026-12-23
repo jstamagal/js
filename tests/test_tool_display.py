@@ -6,14 +6,17 @@ import io
 import re
 from types import SimpleNamespace
 
+import pytest
 from turn_driver import ExchangeConsole, config, run
 
 from js import (
     console,
     control_sequences,
+    fset,
     messages as msgs,
     runtime,
     screen_scrollback,
+    text_layout,
     tool_display,
 )
 from js.toolkit import Tool, ToolContext, tool_screen
@@ -27,7 +30,7 @@ RESULT_292 = "\n".join(f"{index}|row {index} of the file" for index in range(1, 
 
 def _plain(text: str) -> list[str]:
     """The rows of `text` without colour or the exchange rail; blank rows dropped."""
-    rows = [row.removeprefix(tool_display.RAIL).removeprefix(" ") for row in SGR.sub("", text).splitlines()]
+    rows = [row.removeprefix(fset.setting_value("EXCHANGE_RAIL")).removeprefix(" ") for row in SGR.sub("", text).splitlines()]
     return [row for row in rows if row.strip()]
 
 
@@ -502,3 +505,20 @@ def test_plain_stdout_keeps_what_tools_display_hides_and_shows_a_subagent_start(
     assert "line 2" in "\n".join(shown) and "line 3" not in "\n".join(shown)
     assert "line 499" in log.getvalue()
     assert any("coder" in row for row in started)
+
+
+@pytest.mark.parametrize("rail", ["▌", "|"])
+def test_a_fold_hint_never_splits_a_header_that_wraps(rail, monkeypatch):
+    monkeypatch.setattr(text_layout, "block_width", lambda: 60)
+    fset.bind_settings({"EXCHANGE_RAIL": rail})
+    try:
+        scroll = screen_scrollback.Scrollback()
+        scroll.toggle_key = "F9"
+        args = {"command": "echo ab " + "c" * 50}
+        span = scroll.exchange_open(tool_display.render_exchange("shell", args, "ok", level=2, width=60))
+        scroll.exchange_close(span, tool_display.render_exchange("shell", args, "ok", level=2, width=60),
+                              tool_display.render_exchange("shell", args, "ok", level=3, width=60))
+        header, following = SGR.sub("", scroll.text).strip("\n").split("\n")[:2]
+    finally:
+        fset.bind_settings(None)
+    assert header.endswith("echo ab") and following.endswith("c" * 50)

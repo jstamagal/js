@@ -1307,7 +1307,6 @@ OPT_TOOLDIAG_SURFACE = Message("Tool entries as js --tools takes them, e.g. \"sh
 
 # --- One-shot and startup ----------------------------------------------------
 
-BAD_REASONING = Message("--reasoning {value}: {error}")
 BAD_FLAG_VALUE = Message("{flag} {value}: {error}")
 PROMPT_EMPTY = Message("Prompt is empty.")
 TURN_INTERRUPTED = Message("Turn interrupted.")
@@ -2978,7 +2977,6 @@ EXPECTED_COMMAND = Message("expected a command", banner=False)
 
 SETTING_NOT_A_HEADER_WANT_NAME_VALUE = "not a header (want 'Name: value'): {entry}"
 
-SETTING_EMPTY_KEY = "empty key: {key!r}"
 
 LOGIN_DEFAULT_NOT_NAME_VALUE_WITH_NAME_ONE_OF = "not NAME=value with NAME one of {value}: {entry}"
 

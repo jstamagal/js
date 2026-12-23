@@ -84,6 +84,7 @@ from . import (
     setcmd,
     setting_values,
     settings,
+    settings_file,
     settings_watch,
     skills,
     snippets,
@@ -177,27 +178,9 @@ def _sync_telemetry_from_live_settings(cfg: Config, state: ReplState, telemetry:
         except OSError:
             pass
     telemetry.debug_log = debug_log
-    _sync_trace_sink(cfg, state.settings, telemetry, state.debug_file)
+    transcript_mod.sync_log_sink(telemetry, "trace_sink", debug_trace.DebugTraceSink,
+                                 debug_trace.trace_paths(cfg, state.settings, state.debug_file))
     transcript_mod.sync_transcript_sink(cfg, state.settings, telemetry)
-
-
-def _sync_trace_sink(cfg: Config, live_settings: dict, telemetry: runtime.Telemetry,
-                     debug_file: Path | None = None) -> None:
-    """Attach/refresh ``telemetry.trace_sink`` for the always-on autolog and any
-    --debug-file. Reopens only when the target path set changes, so a long REPL
-    session keeps one open handle; toggling ``REQUEST_LOG`` off closes the autolog."""
-    desired: list[Path] = []
-    autolog = debug_trace.debug_autolog_path(cfg, live_settings)
-    if autolog is not None:
-        desired.append(autolog)
-    if debug_file is not None:
-        desired.append(debug_file)
-    old = telemetry.trace_sink
-    if isinstance(old, debug_trace.DebugTraceSink) and old.paths == desired:
-        return  # already open on exactly these targets
-    telemetry.trace_sink = debug_trace.open_debug_trace_sink(desired) if desired else None
-    if isinstance(old, debug_trace.DebugTraceSink) and old is not telemetry.trace_sink:
-        old.close()
 
 
 def _sync_provider_delta_from_live_settings(
@@ -205,13 +188,8 @@ def _sync_provider_delta_from_live_settings(
     before: tuple[str | None, str | None, str | None],
     after: tuple[str | None, str | None, str | None],
 ) -> None:
-    changed_keys: list[str] = []
-    if before[0] != after[0]:
-        changed_keys.append("PROVIDER")
-    if before[1] != after[1]:
-        changed_keys.append("BASE_URL")
-    if before[2] != after[2]:
-        changed_keys.append("API_KEY")
+    changed_keys = [key for key, was, now in zip(("PROVIDER", "BASE_URL", "API_KEY"), before, after, strict=True)
+                    if was != now]
     if changed_keys:
         repl_state.sync_provider_from_live_settings(state, changed_keys)
 
@@ -508,9 +486,7 @@ def _new_work(state: ReplState, cfg: Config) -> str:
     the main agent's agent, model, effort and directory."""
     live = state.config_for_turn(cfg)
     effort = live.reasoning_effort or ""
-    cwd, home = str(Path.cwd()), str(Path.home())
-    where = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
-    return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {where}"
+    return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {settings_file.shown(Path.cwd())}"
 
 
 def _wake_message() -> dict:
@@ -556,8 +532,7 @@ def _live_cfg_snapshot(cfg: Config, state: ReplState) -> Config:
         return state.config_for_turn(cfg)
 
 
-async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, loop,
-                   steer=None, notes=()) -> None:
+async def _do_turn(cfg, state, telemetry, user_message, turn_cfg, steer=None, notes=()) -> None:
     """One main turn on the async loop. Runs the turn, syncs live-settings
     deltas, persists new messages, then awaits auto-compaction. Owns cancellation
     ENTIRELY: on ^C the turn Task is cancelled, and this handler — never the
@@ -660,7 +635,7 @@ def _take_queued(queue: asyncio.Queue) -> list[str]:
         queue.task_done()
 
 
-async def _turn_consumer(queue, sup, cfg, state, telemetry, prompt_spec, loop,
+async def _turn_consumer(queue, sup, cfg, state, telemetry,
                          steer_inbox: list[str] | None = None, asked: _Asked | None = None) -> None:
     """Serialize main turns: one at a time, pulled FIFO from the input queue.
     This is what keeps state.messages single-writer while the input line
@@ -703,13 +678,13 @@ async def _turn_consumer(queue, sup, cfg, state, telemetry, prompt_spec, loop,
                     else:
                         lines.append(item)
             for item in lines:
-                await _run_repl_turn(item, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox)
+                await _run_repl_turn(item, sup, cfg, state, telemetry, steer_inbox)
             # The startup exchanges take no steered lines: what was typed
             # while they ran is the next message, like a turn's leftovers.
             while steer_inbox:
                 leftover = "\n".join(steer_inbox)
                 steer_inbox.clear()
-                await _run_repl_turn(leftover, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox)
+                await _run_repl_turn(leftover, sup, cfg, state, telemetry, steer_inbox)
             # A task that finished after the turn's last tool boundary.
             if queue.empty() and _wake_due(state):
                 queue.put_nowait(_WAKE)
@@ -725,12 +700,12 @@ def _draw_turn_rule() -> None:
         sys.stdout.write(rule)
 
 
-async def _run_repl_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox: list[str]) -> None:
+async def _run_repl_turn(line, sup, cfg, state, telemetry, steer_inbox: list[str]) -> None:
     """Run ``line`` as one supervised turn and wait for it to end, then draw
     the turn rule under it. An error that escapes the turn is shown and ends
     it, and the consumer takes the next line; a snippet failure ends the REPL."""
     try:
-        await _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox)
+        await _supervised_turn(line, sup, cfg, state, telemetry, steer_inbox)
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -738,7 +713,7 @@ async def _run_repl_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, st
     _draw_turn_rule()
 
 
-async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox: list[str]) -> None:
+async def _supervised_turn(line, sup, cfg, state, telemetry, steer_inbox: list[str]) -> None:
     """Build ``line``'s user message, start its turn as a supervised job and
     wait for the job to end."""
     external_message = line if isinstance(line, dict) else None
@@ -795,14 +770,11 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
         steer_text, steer_attachments = attach.split_repl_attachments(text)
         repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=steer_attachments)
         try:
-            built = await loop.run_in_executor(
-                None,
-                lambda: attach.build_user_message(
-                    _expand_skill_line(steer_text, state), steer_attachments, turn_cfg,
-                    missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
-                    room=_attachment_room(turn_cfg, state, state.messages),
-                ),
-            )
+            built = await asyncio.to_thread(lambda: attach.build_user_message(
+                _expand_skill_line(steer_text, state), steer_attachments, turn_cfg,
+                missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
+                room=_attachment_room(turn_cfg, state, state.messages),
+            ))
         except snippets.SnippetError:
             raise
         except ValueError as e:
@@ -816,8 +788,7 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
         return _with_notes({**built, "steered": True}, _finished_task_notes(turn_cfg, state, built))
 
     job = sup.spawn(
-        _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, loop,
-                 steer=take_steer, notes=notes),
+        _do_turn(cfg, state, telemetry, user_message, turn_cfg, steer=take_steer, notes=notes),
         kind="turn",
         label=prompt_text[:40],
     )
@@ -1012,7 +983,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         editing=settings.knob(state.settings, "EDITING_MODE"),
         fmt=fmt,
         title=_chat_title(session_file) if top and session_file is not None else None,
-        directory=status_bar.home_short(Path.cwd()) if top else None,
+        directory=settings_file.shown(Path.cwd()) if top else None,
     )
 
 
@@ -1120,20 +1091,16 @@ class Repl:
             bare_words=repl_state.QUIT_WORDS,
         )
 
-    def status(self, width: int) -> str:
+    def status(self, width: int, *, fmt: str | None = None, top: bool = False) -> str:
         """The status bar, `width` columns wide."""
         turn_active = self._sup is not None and self._sup.turn_active()
         keepalive_at = self._keepalive.next_at if self._keepalive is not None else None
-        return _status_bar_line(self.cfg, self.state, turn_active, width, keepalive_at)
+        return _status_bar_line(self.cfg, self.state, turn_active, width, keepalive_at, fmt=fmt, top=top)
 
     def topbar(self, width: int) -> str | None:
         """The top bar, `width` columns wide; None when TOPBAR_FORMAT is none."""
         fmt = status_bar.topbar_format()
-        if fmt is None:
-            return None
-        turn_active = self._sup is not None and self._sup.turn_active()
-        keepalive_at = self._keepalive.next_at if self._keepalive is not None else None
-        return _status_bar_line(self.cfg, self.state, turn_active, width, keepalive_at, fmt=fmt, top=True)
+        return None if fmt is None else self.status(width, fmt=fmt, top=True)
 
     async def idle(self) -> None:
         """Return once every line the running session has taken has had its
@@ -1256,7 +1223,7 @@ class Repl:
             # the scrollback instead of being drawn after the fact.
             queue.put_nowait(functools.partial(_initialize_repl_agent, cfg, state, telemetry, prompt_spec))
         consumer = loop.create_task(
-            _turn_consumer(queue, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox, asked)
+            _turn_consumer(queue, sup, cfg, state, telemetry, steer_inbox, asked)
         )
 
         def queue_idle_compaction() -> None:
@@ -1653,11 +1620,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
 
     live_settings = copy.deepcopy(cfg.settings) if isinstance(cfg.settings, dict) else {}
     if args.reasoning is not None:
-        reasoning_seed, effort_error = setting_values.validate_cli_reasoning(args.reasoning)
-        if effort_error is not None:
-            msgs.warn(msgs.BAD_REASONING, value=args.reasoning, error=effort_error)
-            return 2
-        settings.set_dotted(live_settings, ("EFFORT",), reasoning_seed)
+        settings.set_dotted(live_settings, ("EFFORT",), args.reasoning)
     elif resumed_reasoning is not None:
         settings.set_dotted(live_settings, ("EFFORT",), resumed_reasoning)
     if args.max_out is not None:

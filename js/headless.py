@@ -20,6 +20,7 @@ from . import (
     snippets,
     usage as usage_mod,
 )
+from .text_bytes import elide
 from .toolkit import outcome as _outcome
 from .toolkit.results import result_text
 from .toolkit.tool_screen import outcome_of
@@ -36,15 +37,13 @@ def tool_result_summary(result: Any, name: str, args: Any = None) -> dict[str, A
     text, _failed = result_text(result)
     came_out = outcome_of(name, result, args)
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    if len(first) > SUMMARY_CHARS:
-        first = first[:SUMMARY_CHARS - 1] + "…"
     return {
         "outcome": came_out.state,
         "ok": came_out.state != _outcome.ERROR,
         "answer": came_out.words or None,
         "bytes": len(text.encode("utf-8", errors="replace")),
         "lines": len(text.splitlines()),
-        "summary": first,
+        "summary": elide(first, SUMMARY_CHARS),
     }
 
 

@@ -38,15 +38,14 @@ def test_skill_catalog_indexes_metadata_without_instruction_body(tmp_path):
     )
 
     catalog = _catalog(tmp_path / "project", package, global_dir)
-    metadata = catalog.lookup("DEPLOY")
+    metadata = catalog.get("DEPLOY")
 
     assert metadata is not None
     assert metadata.name == "deploy"
     assert metadata.description == "Ship a release safely"
     assert metadata.tools == ("shell", "read")
     assert sentinel not in repr(catalog.skills)
-    assert catalog.search(sentinel) == ()
-    assert catalog.load("deploy") == f"# ignored\n\n{sentinel}\n"
+    assert load_skill(catalog, "deploy").instructions == f"# ignored\n\n{sentinel}\n"
 
 
 def test_explicit_loader_activates_declared_tools_and_reports_failures_in_manifest_order(
@@ -136,16 +135,16 @@ def test_project_beats_global_beats_package(tmp_path):
 
     catalog = _catalog(project, package, global_dir)
 
-    assert catalog.lookup("same").source == "project"
-    assert catalog.lookup("same").path == winning_path
-    assert catalog.load("same") == "project"
+    assert catalog.get("same").source == "project"
+    assert catalog.get("same").path == winning_path
+    assert load_skill(catalog, "same").instructions == "project"
 
 
 def test_metadata_is_derived_and_bounded(tmp_path):
     package = tmp_path / "package"
     _write(package / "release-helper" / "SKILL.md", "# Release Helper\n\n" + "word " * 200)
 
-    metadata = _catalog(tmp_path / "project", package, tmp_path / "global").lookup(
+    metadata = _catalog(tmp_path / "project", package, tmp_path / "global").get(
         "release-helper"
     )
 
@@ -192,7 +191,7 @@ def test_frontmatter_closing_delimiter_is_found_beyond_metadata_prefix(tmp_path)
     )
     assert path.stat().st_size > 64 * 1024
 
-    metadata = _catalog(tmp_path / "project", package, tmp_path / "global").lookup("big")
+    metadata = _catalog(tmp_path / "project", package, tmp_path / "global").get("big")
 
     assert metadata is not None
     assert metadata.description == "Large valid manifest"
@@ -207,7 +206,7 @@ def test_plain_description_with_colon_is_discovered_and_loadable(tmp_path):
 
     assert catalog.get("charts") is not None
     assert catalog.get("charts").description == description
-    assert catalog.load("charts") == "body\n"
+    assert load_skill(catalog, "charts").instructions == "body\n"
 
 
 def test_comma_separated_tools_are_discovered_and_loaded(tmp_path):
@@ -218,22 +217,17 @@ def test_comma_separated_tools_are_discovered_and_loaded(tmp_path):
 
     assert catalog.get("automation") is not None
     assert catalog.get("automation").tools == ("Read", "Glob", "Grep", "Bash")
-    assert catalog.load("automation") == "body\n"
+    assert load_skill(catalog, "automation").instructions == "body\n"
 
 
-def test_search_is_case_insensitive_term_based_and_deterministic(tmp_path):
+def test_skills_are_listed_by_name_and_found_in_any_case(tmp_path):
     package = tmp_path / "package"
-    _write(package / "zulu" / "SKILL.md", "---\ndescription: Release database safely\n---\nbody")
-    _write(package / "Alpha" / "SKILL.md", "---\ndescription: Database release helper\n---\nbody")
-    _write(
-        package / "beta" / "SKILL.md",
-        "---\ndescription: unrelated\ntools: [DatabaseTool]\n---\nbody",
-    )
+    for name in ("zulu", "Alpha", "beta"):
+        _write(package / name / "SKILL.md", "body")
     catalog = _catalog(tmp_path / "project", package, tmp_path / "global")
 
-    assert [item.name for item in catalog.search("DATABASE release")] == ["Alpha", "zulu"]
-    assert [item.name for item in catalog.search("database")] == ["Alpha", "beta", "zulu"]
-    assert catalog.lookup("aLpHa").name == "Alpha"
+    assert [skill.name for skill in catalog.skills] == ["Alpha", "beta", "zulu"]
+    assert catalog.get("aLpHa").name == "Alpha"
 
 
 _USER_ONLY = "---\ndescription: Only when asked\ndisable-model-invocation: true\n---\nuser-only body\n"
@@ -279,9 +273,8 @@ def test_user_only_skill_is_hidden_from_model_and_unloadable_by_it(tmp_path):
     assert {skill.name for skill in catalog.skills} == {"open", "secret"}
     assert [skill.name for skill in catalog.model_skills] == ["open"]
     assert load_skill(catalog, "secret") is None
-    assert catalog.load("secret") is None
-    assert catalog.load("open") == "open body"
-    assert catalog.load("secret", user=True) == "user-only body\n"
+    assert load_skill(catalog, "open").instructions == "open body"
+    assert load_skill(catalog, "secret", user=True).instructions == "user-only body\n"
 
 
 def test_non_boolean_disable_model_invocation_is_malformed(tmp_path, capsys):
@@ -362,7 +355,7 @@ def test_user_skill_shadows_builtin_of_same_name(tmp_path):
 
     assert catalog.get("js-tools").source == "global"
     assert catalog.get("js-tools").path == mine
-    assert catalog.load("js-tools") == "my js-tools"
+    assert load_skill(catalog, "js-tools").instructions == "my js-tools"
 
 
 def test_each_vendored_skill_names_its_upstream_source():

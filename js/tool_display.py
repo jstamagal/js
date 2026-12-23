@@ -22,6 +22,7 @@ from rich.text import Text
 from . import fset, media_preview, messages as msgs, settings as _settings
 from .control_sequences import SGR, clean
 from .display import Theme, render_console, setting, theme
+from .text_bytes import elide
 from .text_layout import TAB, block_width, cells, cut_points
 from .toolkit import outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
@@ -54,8 +55,7 @@ FAIL = "✗"
 _MARK_OF = {_outcome.OK: OK, _outcome.NO: NO, _outcome.ERROR: FAIL}
 _MARK_SETTING = {MARK: "EXCHANGE_MARK_RUNNING", OK: "EXCHANGE_MARK_OK", NO: "EXCHANGE_MARK_NO",
                  FAIL: "EXCHANGE_MARK_FAILED"}
-# The bar down the left edge of an exchange, in the colour of how it stands.
-RAIL = "▌"
+# Columns the bar down the left edge of an exchange (EXCHANGE_RAIL) takes.
 _RAIL = 2
 # Columns a body sits in from the rail, and a panel's inner padding.
 _INDENT = 1
@@ -447,11 +447,11 @@ def fold_label(name: str, args: dict | None) -> str:
     if declared(name).fold_by_program:
         words = text.split()
         return " ".join(words[:2]) if words[:1] == ["git"] else (words[0] if words else "")
-    return text if len(text) <= 24 else text[:23] + "…"
+    return elide(text, 24)
 
 
 def render_fold(name: str, calls: list[dict | None], *, running: int = 0,
-                settings: Any = None, answered: list[bool] | None = None) -> str:
+                answered: list[bool] | None = None) -> str:
     """Finished quiet calls of one tool as one row: `mark [name] N things
     label · label · +K`. `running` of them have not returned. `answered`
     says, call by call, which answered no: their labels are drawn in

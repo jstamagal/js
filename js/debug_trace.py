@@ -8,7 +8,6 @@ degrades to no logging — the log must never crash a turn."""
 from __future__ import annotations
 
 import contextlib
-import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,7 @@ from typing import Any
 import ai
 from ai.models.core import params as ai_params
 
-from . import archive, output, paths as _paths, session_store, settings, transcript
+from . import output, paths as _paths, settings, transcript
 from .config import Config
 
 
@@ -72,83 +71,32 @@ class DebugTraceSink:
             self._files = []
 
 
-class StdoutTee:
+class StdoutTee(transcript.StreamTee):
     """Write to the real stdout AND a sink — used by `-d` so the concise trace
     lines and the streamed answer show live on the terminal and also land in the
     log. The oversized request trace bypasses this and goes to the sink only."""
 
     def __init__(self, primary, sink: DebugTraceSink) -> None:
-        self._primary = primary
-        self._sink = sink
+        super().__init__(primary)
+        self._trace = sink
 
-    def write(self, text: str) -> None:
-        try:
-            self._primary.write(text)
-        except transcript.READER_GONE:
-            pass
-        self._sink.emit(output.event("debug_text", text=text))
-
-    def write_unlogged(self, text: str) -> None:
-        """Terminal-only material (a live region redrawn in place) skips the log."""
-        try:
-            write = getattr(self._primary, "write_unlogged", self._primary.write)
-            write(text)
-        except transcript.READER_GONE:
-            pass
-
-    def flush(self) -> None:
-        try:
-            self._primary.flush()
-        except transcript.READER_GONE:
-            pass
-        self._sink.flush()
-
-    def isatty(self) -> bool:
-        try:
-            return bool(self._primary.isatty())
-        except Exception:
-            return False
+    def _sink(self) -> DebugTraceSink:
+        return self._trace
 
 
-def chat_log_path(cfg: Config, name: str, override: str | None, unsaved_root: Path) -> Path:
-    """Where a chat's log ``name`` goes: in the chat's directory, or as
-    `<chat>.log` in the directory ``override`` names. A run that saves no
-    chat logs to `<agent>-<pid>.log` in ``override`` or ``unsaved_root``."""
-    session = cfg.session_file
-    if not session or Path(session) == Path(os.devnull):
-        root = Path(override).expanduser() if override else unsaved_root
-        return root / f"{cfg.agent_id}-{os.getpid()}.log"
-    if override:
-        return Path(override).expanduser() / f"{session_store.chat_label(Path(session))}.log"
-    return session_store.chat_of(Path(session)) / name
-
-
-def debug_autolog_path(cfg: Config, live_settings: dict) -> Path | None:
-    """Resolve the per-session autolog path, or None when autolog is off: the
-    chat's `debug.log` (`chat_log_path`)."""
-    if not settings.live_bool_setting(
+def trace_paths(cfg: Config, live_settings: dict, debug_file: str | Path | None) -> list[Path]:
+    """The files the request trace goes to: the autolog, the chat's
+    `debug.log` (`transcript.chat_log_path`) unless REQUEST_LOG is off, and
+    --debug-file's."""
+    found = []
+    if settings.live_bool_setting(
         live_settings, ("REQUEST_LOG",), settings.knob_attr(cfg, "debug_autolog", "REQUEST_LOG")
     ):
-        return None
-    override = settings.live_optional_str_setting(
-        live_settings, ("REQUEST_LOG_DIR",), getattr(cfg, "debug_autolog_dir", None)
-    )
-    return chat_log_path(cfg, _paths.DEBUG_LOG, override, _paths.logs_root() / _paths.agent_slug(cfg.agent_id))
-
-
-def open_debug_trace_sink(paths: list[Path]) -> DebugTraceSink | None:
-    """Open each path for append and return a tee sink, or None if none opened."""
-    files: list = []
-    opened: list[Path] = []
-    for p in paths:
-        try:
-            files.append(archive.open_log(p))
-            opened.append(p)
-        except OSError:
-            pass  # a bad log path degrades to no logging, never a crash
-    if not files:
-        return None
-    return DebugTraceSink(files, opened)
+        override = settings.live_optional_str_setting(
+            live_settings, ("REQUEST_LOG_DIR",), getattr(cfg, "debug_autolog_dir", None))
+        found.append(transcript.chat_log_path(cfg, _paths.DEBUG_LOG, override,
+                                              _paths.logs_root() / _paths.agent_slug(cfg.agent_id)))
+    return [*found, Path(debug_file)] if debug_file else found
 
 
 def _debug_json(value: Any) -> str:

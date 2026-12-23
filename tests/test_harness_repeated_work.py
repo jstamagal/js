@@ -153,10 +153,10 @@ def test_an_edited_skill_file_is_indexed_again(tmp_path):
     skill = tmp_path / "skills" / "tidy" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("---\nname: tidy\ndescription: first words\n---\nbody\n", encoding="utf-8")
-    assert skills._indexed(skill, "project").metadata.description == "first words"
+    assert skills._indexed(skill, "project").description == "first words"
     assert skills._indexed(skill, "project") is skills._indexed(skill, "project")
     skill.write_text("---\nname: tidy\ndescription: other words, longer\n---\nbody\n", encoding="utf-8")
-    assert skills._indexed(skill, "project").metadata.description == "other words, longer"
+    assert skills._indexed(skill, "project").description == "other words, longer"
 
 
 def test_the_screen_redraw_cap_follows_its_setting():

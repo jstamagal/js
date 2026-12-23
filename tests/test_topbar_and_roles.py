@@ -40,21 +40,20 @@ def test_untitled_chat_leaves_no_title():
 
 def test_topbar_format_default_and_none_hides_it():
     with fset.held():
-        settings: dict = {}
         assert status_bar.topbar_format() == status_bar.TOPBAR_DEFAULT_FORMAT
-        assert setcmd.fset_command(settings, "TOPBAR_FORMAT none").error is None
+        assert setcmd.fset_command("TOPBAR_FORMAT none").error is None
         assert status_bar.topbar_format() is None
-        assert setcmd.fset_command(settings, "TOPBAR_FORMAT %T").error is None
+        assert setcmd.fset_command("TOPBAR_FORMAT %T").error is None
         assert status_bar.topbar_format() == "%T"
-        assert setcmd.fset_command(settings, "-TOPBAR_FORMAT").changed
+        assert setcmd.fset_command("-TOPBAR_FORMAT").changed
         assert status_bar.topbar_format() == status_bar.TOPBAR_DEFAULT_FORMAT
 
 
-def test_home_short():
+def test_a_path_under_the_home_directory_shows_as_tilde():
     home = str(Path.home())
-    assert status_bar.home_short(home) == "~"
-    assert status_bar.home_short(home + "/js") == "~/js"
-    assert status_bar.home_short("/srv/x") == "/srv/x"
+    assert settings_file.shown(home) == "~"
+    assert settings_file.shown(home + "/js") == "~/js"
+    assert settings_file.shown("/srv/x") == "/srv/x"
 
 
 # --- roles --------------------------------------------------------------------

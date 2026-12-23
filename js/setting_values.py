@@ -4,6 +4,7 @@ spelled as a jsrc line holds it (`config_value_text`)."""
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -18,7 +19,7 @@ from . import (
     sampling as _sampling,
     setting_choices,
 )
-from .settings import SPEC_BY_KEY, SettingSpec, default_value
+from .settings import SettingSpec, default_value, get_dotted, parent_spec, set_dotted
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
@@ -99,6 +100,28 @@ def coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
         # Both forms: as typed, and as decoded from a quoted JSON string.
         error = _without_value(_without_value(error, _unquoted(spec, raw.strip())), raw)
     return value, error
+
+
+def map_spec(key: str) -> SettingSpec | None:
+    """The map setting ``key`` is an entry of (`EXTRA_PARAMS` for
+    `EXTRA_PARAMS.organization`), or None."""
+    spec = parent_spec(key)
+    return spec if spec is not None and spec.type == "map" and all(key.split(".")) else None
+
+
+def coerce_map_entry(spec: SettingSpec, settings: dict, key: str, raw: str) -> tuple[Any, str | None]:
+    """Coerce ``raw`` for ``key``, an entry of the map setting ``spec``.
+    Returns (value, error). A JSON string literal is the string it spells;
+    anything else is read loosely (`coerce_extra_value`). ``settings``' map
+    with the entry set is checked as a whole value of it would be."""
+    decoded = jsrc_line.from_line_literal(raw.strip())
+    value = decoded if decoded != raw.strip() else coerce_extra_value(raw)
+    current = get_dotted(settings, spec.path, None)
+    merged: dict = {}
+    set_dotted(merged, spec.path, copy.deepcopy(current) if isinstance(current, dict) else {})
+    set_dotted(merged, tuple(key.split(".")), value)
+    _merged, error = coerce_value(spec, json.dumps(get_dotted(merged, spec.path, None), default=str))
+    return (value, None) if error is None else (None, error)
 
 
 def _without_value(error: str, raw: str) -> str:
@@ -334,11 +357,3 @@ def config_value_text(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return json.dumps(value)
     return str(value)
-
-
-def validate_cli_reasoning(reasoning: str) -> tuple[str | None, str | None]:
-    """Check a raw ``--reasoning`` value through the same registry validation as
-    ``set EFFORT`` and ``JS_REASONING``: any one word, kept as typed.
-    Returns (value, error)."""
-    spec = SPEC_BY_KEY["EFFORT"]
-    return coerce_value(spec, reasoning)

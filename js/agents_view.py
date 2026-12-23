@@ -95,16 +95,6 @@ class Row:
     detail: tuple[tuple[str, str, bool], ...] = ()
 
 
-def _cut(text: str, room: int) -> str:
-    """``text`` in at most ``room`` cells, with an ellipsis when it is cut."""
-    if room <= 0:
-        return ""
-    if text_layout.cells(text) <= room:
-        return text
-    head = text[:text_layout.cut_points(text, max(room - 1, 0), words=False)[0]]
-    return head + "…"
-
-
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
@@ -254,7 +244,7 @@ class AgentsView:
             more = len(rows) - LATEST_ROWS
             shown = [_fragments(row) for row in rows[:LATEST_ROWS]]
             if more > 0:
-                shown.append([("", _cut(msgs.AGENTS_LATEST_MORE.words(lines=msgs.plural(more, "line")), width))])
+                shown.append([("", text_layout.elide(msgs.AGENTS_LATEST_MORE.words(lines=msgs.plural(more, "line")), width))])
             if len(self._drawn) > 64:
                 self._drawn.clear()
             self._drawn[key] = shown
@@ -277,13 +267,13 @@ class AgentsView:
                 rows = self._latest(value, room)
             elif label == msgs.AGENTS_FIELD_BOARD.words():
                 # A board line a row: the latest last, each cut to fit.
-                rows = [[("", _cut(line, room))] for line in value.split("\n")]
+                rows = [[("", text_layout.elide(line, room))] for line in value.split("\n")]
             else:
                 plain = text_layout.wrap_words(value, room).split("\n")
                 limit = TASK_ROWS if label == msgs.AGENTS_FIELD_TASK.words() else len(plain)
                 cut = plain[:limit]
                 if len(plain) > limit:
-                    cut[-1] = _cut(cut[-1] + " …", room)
+                    cut[-1] = text_layout.elide(cut[-1] + " …", room)
                 rows = [[("", piece)] for piece in cut]
             for n, pieces in enumerate(rows or [[("", "")]]):
                 lines.append([("", head if n == 0 else " " * lead), *pieces])
@@ -342,9 +332,9 @@ class AgentsView:
             room = width - text_layout.cells(right) - 2
             if room >= want:
                 break
-        left = _cut(left, room)
+        left = text_layout.elide(left, room)
         rest = room - text_layout.cells(left)
-        middle = _cut(f"  {folded}{'  ' if folded else ''}{last}", rest) if rest > 4 else ""
+        middle = text_layout.elide(f"  {folded}{'  ' if folded else ''}{last}", rest) if rest > 4 else ""
         pad = max(1, width - text_layout.cells(left) - text_layout.cells(middle) - text_layout.cells(right))
         return f"{left}{middle}{' ' * pad}{right}"
 
@@ -366,9 +356,9 @@ class AgentsView:
         # rows; the keys line itself is on the status bar while the pane has
         # the focus (`screen._agents_pane`), so nothing sits at its bottom.
         width = max(20, width)
-        head: list[list[tuple[str, str]]] = [[("bold", _cut(self.header(now), width))]]
+        head: list[list[tuple[str, str]]] = [[("bold", text_layout.elide(self.header(now), width))]]
         if self.note:
-            head.append([("", _cut(self.note, width))])
+            head.append([("", text_layout.elide(self.note, width))])
         if self.help:
             head.extend([("", line)] for line in help_lines(width))
         body: list[list[tuple[str, str]]] = []

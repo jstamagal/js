@@ -314,17 +314,6 @@ def topbar_format() -> str | None:
     return None if fmt.strip().lower() == TOPBAR_OFF else fmt
 
 
-def home_short(path: str | os.PathLike | None) -> str:
-    """``path`` with the home directory written `~`."""
-    if not path:
-        return ""
-    text = str(path)
-    home = os.path.expanduser("~")
-    if text == home:
-        return "~"
-    return "~" + text[len(home):] if text.startswith(home + os.sep) else text
-
-
 def status_line(
     width: int,
     *,
@@ -468,7 +457,7 @@ def status_line(
     else:
         # Still too wide: keep the clock, throbber and session, cut the left group.
         room = width - _width(clock_text) - 1 - (_width(centre) + 1 if centre else 0)
-        session_text = _elide(session_text, room)
+        session_text = text_layout.elide(session_text, room)
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
         room = max(_width(clock_text), width - _width(tail) - 1)
@@ -503,13 +492,6 @@ def session_short(session_file) -> str:
 def _cut(text: str, room: int) -> str:
     """The head of plain ``text`` that fits in ``room`` columns."""
     return text[:text_layout.cut_points(text, max(room, 0), words=False)[0]] if room > 0 else ""
-
-
-def _elide(text: str, room: int) -> str:
-    """`text` in at most `room` cells, cut short with an ellipsis."""
-    if _width(text) <= room:
-        return text
-    return _cut(text, room - 1) + "…" if room > 1 else ""
 
 
 async def tick(app: Application, busy: Callable[[], bool]) -> None:

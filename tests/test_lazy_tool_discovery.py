@@ -124,7 +124,7 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
     _skill_file(tmp_path / "assembly-skills", "inspect").write_text(
         "---\ndescription: Inspect assembly files\ntools: [read]\n---\n" + instructions,
     )
-    catalog = skills_mod.SkillCatalog.discover(
+    catalog = skills_mod.discover_skills(
         project, builtin_dir=tmp_path / "builtin-skills",
         global_dir=tmp_path / "assembly-skills",
     )
@@ -443,7 +443,7 @@ def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp
     message an earlier request sent: the provider's cached prefix holds."""
     skills = tmp_path / "skills"
     _skill_file(skills, "inspect").write_text("---\ndescription: Inspect files\ntools: [read]\n---\nRead it.\n")
-    catalog = skills_mod.SkillCatalog.discover(tmp_path, builtin_dir=tmp_path / "none", global_dir=skills)
+    catalog = skills_mod.discover_skills(tmp_path, builtin_dir=tmp_path / "none", global_dir=skills)
     (tmp_path / "note.txt").write_text("hello\n", encoding="utf-8")
     requests: list[tuple[str, list[str]]] = []
     results = iter([

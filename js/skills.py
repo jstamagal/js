@@ -160,37 +160,16 @@ def catalog_block(skills: Iterable[SkillMetadata]) -> str:
     return "<available_skills>\n" + "\n".join(entries) + "\n</available_skills>"
 
 
-@dataclass(frozen=True)
-class _SkillRecord:
-    metadata: SkillMetadata
-
-
 class SkillCatalog:
     """A deterministic metadata index whose instruction bodies stay on disk."""
 
-    def __init__(self, records: Iterable[_SkillRecord] = ()) -> None:
-        ordered = sorted(records, key=lambda record: record.metadata.name.casefold())
-        self._records = {record.metadata.name.casefold(): record for record in ordered}
-
-    @classmethod
-    def discover(
-        cls,
-        project_dir: Path,
-        *,
-        builtin_dir: Path | None = None,
-        global_dir: Path | None = None,
-        disabled: Iterable[str] = (),
-    ) -> SkillCatalog:
-        return discover_skills(
-            project_dir,
-            builtin_dir=builtin_dir,
-            global_dir=global_dir,
-            disabled=disabled,
-        )
+    def __init__(self, skills: Iterable[SkillMetadata] = ()) -> None:
+        self._skills = {skill.name.casefold(): skill
+                        for skill in sorted(skills, key=lambda skill: skill.name.casefold())}
 
     @property
     def skills(self) -> tuple[SkillMetadata, ...]:
-        return tuple(record.metadata for record in self._records.values())
+        return tuple(self._skills.values())
 
     @property
     def model_skills(self) -> tuple[SkillMetadata, ...]:
@@ -198,36 +177,7 @@ class SkillCatalog:
         return tuple(skill for skill in self.skills if skill.model_invocable)
 
     def get(self, name: str) -> SkillMetadata | None:
-        record = self._records.get(name.casefold())
-        return record.metadata if record is not None else None
-
-    lookup = get
-
-    def search(self, query: str = "") -> tuple[SkillMetadata, ...]:
-        terms = tuple(term.casefold() for term in query.split() if term)
-        matches = []
-        for record in self._records.values():
-            metadata = record.metadata
-            haystack = " ".join(
-                (metadata.name, metadata.description, *metadata.tools, metadata.source)
-            ).casefold()
-            if all(term in haystack for term in terms):
-                matches.append(metadata)
-        return tuple(
-            sorted(
-                matches,
-                key=lambda item: (
-                    0 if terms and item.name.casefold() == " ".join(terms) else 1,
-                    item.name.casefold(),
-                    str(item.path),
-                ),
-            )
-        )
-
-    def load(self, name: str, *, user: bool = False) -> str | None:
-        """Load only the instruction body, preserving the original API."""
-        loaded = load_skill(self, name, user=user)
-        return loaded.instructions if loaded is not None else None
+        return self._skills.get(name.casefold())
 
 
 def load_skill(
@@ -242,11 +192,8 @@ def load_skill(
     return ``ToolActivationResult``. Plain registries intentionally remain a
     no-op compatibility path.
     """
-    record = catalog._records.get(name.casefold())
-    if record is None:
-        return None
-    metadata = record.metadata
-    if not metadata.model_invocable and not user:
+    metadata = catalog.get(name)
+    if metadata is None or not (metadata.model_invocable or user):
         return None
     text = metadata.path.read_text(encoding="utf-8", errors="replace")
     _, body, _ = _split_frontmatter(text)
@@ -386,23 +333,23 @@ def discover_skills(
         *(("project", root) for root in paths.project_skill_dirs(project_dir)
           if not _same_file(root, global_root)),
     )
-    selected: dict[str, _SkillRecord] = {}
+    selected: dict[str, SkillMetadata] = {}
     for source, root in layers:
-        layer_records: dict[str, _SkillRecord] = {}
+        in_layer: dict[str, SkillMetadata] = {}
         for path in _skill_paths(root):
             try:
-                record = _indexed(path, source)
+                skill = _indexed(path, source)
             except (ValueError, OSError) as exc:
                 _warn_once(msgs.SKILL_SKIPPED.said(path=path, error=exc))
                 continue
-            key = record.metadata.name.casefold()
-            prior = layer_records.get(key)
+            key = skill.name.casefold()
+            prior = in_layer.get(key)
             if prior is not None:
                 _warn_once(msgs.SKILL_DUPLICATE.said(
-                    path=path, name=record.metadata.name, root=root, prior=prior.metadata.path))
+                    path=path, name=skill.name, root=root, prior=prior.path))
                 continue
-            layer_records[key] = record
-        selected.update(layer_records)
+            in_layer[key] = skill
+        selected.update(in_layer)
     for name in disabled:
         selected.pop(name.casefold(), None)
     return SkillCatalog(selected.values())
@@ -419,12 +366,12 @@ def _skill_paths(root: Path) -> tuple[Path, ...]:
         return ()
 
 
-# A skill file's record by path and source, with the file's size and
+# A skill file's metadata by path and source, with the file's size and
 # modification time when it was read.
-_INDEXED: dict[tuple[str, str], tuple[tuple[int, int], _SkillRecord]] = {}
+_INDEXED: dict[tuple[str, str], tuple[tuple[int, int], SkillMetadata]] = {}
 
 
-def _indexed(path: Path, source: str) -> _SkillRecord:
+def _indexed(path: Path, source: str) -> SkillMetadata:
     """`_index_skill`, read again only when the file has changed."""
     info = path.stat()
     stamp = (info.st_size, info.st_mtime_ns)
@@ -432,12 +379,12 @@ def _indexed(path: Path, source: str) -> _SkillRecord:
     known = _INDEXED.get(key)
     if known is not None and known[0] == stamp:
         return known[1]
-    record = _index_skill(path, source)
-    _INDEXED[key] = (stamp, record)
-    return record
+    skill = _index_skill(path, source)
+    _INDEXED[key] = (stamp, skill)
+    return skill
 
 
-def _index_skill(path: Path, source: str) -> _SkillRecord:
+def _index_skill(path: Path, source: str) -> SkillMetadata:
     text = path.read_text(encoding="utf-8", errors="replace")
     manifest, body, _ = _split_frontmatter(text)
     derived_name = path.parent.name
@@ -453,7 +400,7 @@ def _index_skill(path: Path, source: str) -> _SkillRecord:
     description = " ".join(description.split())[:_MAX_DESCRIPTION]
     tools = _tools_field(manifest)
     user_only = _bool_field(manifest, "disable-model-invocation")
-    metadata = SkillMetadata(
+    return SkillMetadata(
         name=name,
         description=description,
         tools=tools,
@@ -462,7 +409,6 @@ def _index_skill(path: Path, source: str) -> _SkillRecord:
         model_invocable=not user_only,
         paths=_paths_field(manifest),
     )
-    return _SkillRecord(metadata=metadata)
 
 
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str, int]:

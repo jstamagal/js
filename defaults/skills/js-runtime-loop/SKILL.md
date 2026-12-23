@@ -273,6 +273,6 @@ timing. Driving turns from tests and from your own Python:
 | `js/owning_loop.py` | `run_owning_loop`: a coroutine on its own loop, cleanly closed |
 | `js/conversation.py` | `Conversation` (library-level session + turn), mode/model-switch notes, between-turn compaction |
 | `js/run_assembly.py` | `settle`, `SettledRun.turn_kwargs`, `resume`, `route` |
-| `js/debug_trace.py` | `DebugTraceSink`, `StdoutTee`, `debug_autolog_path`, `emit_request_trace` |
+| `js/debug_trace.py` | `DebugTraceSink`, `StdoutTee`, `trace_paths`, `emit_request_trace` |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, `TurnStatus`, `call_tool`, `call_tool_async`, `call_is_read_only` |
 | `js/repl.py` / `js/prompt_run.py` / `js/acp_agent.py` | the callers: queue + steer + ^C (REPL), `-p` run and exit codes, ACP steer-by-cancel |

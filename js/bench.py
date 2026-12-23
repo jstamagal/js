@@ -53,7 +53,6 @@ from . import (
     session_catalog,
     session_store,
     setting_choices,
-    setting_values,
     settings,
     snippets,
     stats,
@@ -306,12 +305,6 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
     `prepared` is the config of a REPL window's agent: that agent's
     benchmarks from its own directories, `selectors` its id."""
     selectors = [selectors] if isinstance(selectors, str) else list(selectors)
-    reasoning_override = None
-    if reasoning is not None:
-        reasoning_override, effort_error = setting_values.validate_cli_reasoning(reasoning)
-        if effort_error is not None:
-            msgs.warn(msgs.BAD_REASONING, value=reasoning, error=effort_error)
-            return 2
     place = _Place()
     try:
         if prepared is None:
@@ -330,7 +323,7 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
     except (FileNotFoundError, ValueError, OSError) as e:
         msgs.warn(msgs.FAILED, error=e)
         return 2
-    run = _Run(selectors, plan, model=model, reasoning=reasoning_override, maxout=maxout, quiet=quiet,
+    run = _Run(selectors, plan, model=model, reasoning=reasoning, maxout=maxout, quiet=quiet,
                sources=sources, stats_json=stats_json, stats_csv=stats_csv, save_session=save_session,
                place=place, prepared=prepared, sessions=sessions, directory=directory)
     try:
@@ -531,8 +524,8 @@ class _Run:
                                                              agent=agent_id, model=cfg.model,
                                                              provider=cfg.provider_id, mode="bench",
                                                              command=start.get("command"))
-                    autolog = debug_trace.debug_autolog_path(self.cfg, live)
-                    self.trace = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
+                    self.trace = transcript_mod.open_log_sink(debug_trace.DebugTraceSink,
+                                                              debug_trace.trace_paths(self.cfg, live, None))
                 # What an earlier run saved of this chat's conversation.
                 self.history = memory.load_replay_messages(self.earlier) if self.earlier is not None else []
 

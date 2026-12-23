@@ -380,7 +380,7 @@ deps-fresh:
     fi
     days=$(( ( $(date +%s) - changed ) / 86400 ))
     if [ "$days" -ge "$limit" ]; then
-        echo "uv.lock has not changed in $days days (limit $limit): run \`just upgrade\` and \`just tools-upgrade\`, then run the suites and bump the version in pyproject.toml." >&2
+        echo "uv.lock has not changed in $days days (limit $limit): run \`just upgrade\` and \`just tools-update\`, then run the suites and bump the version in pyproject.toml." >&2
         exit 1
     fi
     echo "deps fresh (uv.lock changed $days days ago)."

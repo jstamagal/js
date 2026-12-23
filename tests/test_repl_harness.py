@@ -192,7 +192,7 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
 
     async def cancel_then_idle():
         loop = asyncio.get_running_loop()
-        turn = loop.create_task(repl._do_turn(cfg, state, runtime.Telemetry(None), prompt_spec, user, cfg, loop))
+        turn = loop.create_task(repl._do_turn(cfg, state, runtime.Telemetry(None), user, cfg))
         await within(started.wait(), "the provider request to start")
         request = context.cached_request
         assert request is not None

@@ -24,6 +24,7 @@ from typing import Any
 from prompt_toolkit.utils import get_cwidth
 
 from . import fset, messages as msgs
+from .text_layout import elide
 
 Part = tuple[str, str]   # (a palette name, text)
 Line = list[Part]
@@ -90,32 +91,15 @@ def width(parts: Sequence[Part]) -> int:
     return sum(get_cwidth(text) for _name, text in parts)
 
 
-def cut(text: str, room: int) -> str:
-    """``text`` cut to ``room`` cells, with … where it was cut."""
-    if room <= 0:
-        return ""
-    if get_cwidth(text) <= room:
-        return text
-    out: list[str] = []
-    used = 0
-    for char in text:
-        cells = get_cwidth(char)
-        if used + cells > room - 1:
-            break
-        out.append(char)
-        used += cells
-    return "".join(out) + "…"
-
-
 def pad(text: str, cells: int) -> str:
     """``text`` cut or padded with spaces to ``cells`` cells."""
-    text = cut(text, cells)
+    text = elide(text, cells)
     return text + " " * (cells - get_cwidth(text))
 
 
 def rpad(text: str, cells: int) -> str:
     """``text`` cut or right-aligned in ``cells`` cells."""
-    text = cut(text, cells)
+    text = elide(text, cells)
     return " " * (cells - get_cwidth(text)) + text
 
 
@@ -128,7 +112,7 @@ def fit(parts: Sequence[Part], room: int, fill: str = "") -> Line:
         left = room - used
         if left <= 0:
             break
-        piece = cut(text, left) if get_cwidth(text) > left else text
+        piece = elide(text, left) if get_cwidth(text) > left else text
         out.append((name, piece))
         used += get_cwidth(piece)
     if used < room:
@@ -423,6 +407,8 @@ class View:
     # Whether typed characters belong to this view (a text field or search
     # box has the focus), so the tab keys and digits are not the screen's.
     typing = False
+    # The row under the cursor, in a view of rows.
+    cursor = 0
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -441,6 +427,20 @@ class View:
     def key(self, key: str, data: str = "") -> bool:
         """Handle ``key``; whether it did anything."""
         return False
+
+    def press(self) -> None:
+        """A click on the row under the cursor."""
+        self.key("enter")
+
+    def click(self, index: int) -> Callable[[int], None]:
+        """What a click on row ``index`` does (`Body.clicks`): the cursor
+        goes to it, or `press` when it is there."""
+        def clicked(_column: int) -> None:
+            if index == self.cursor:
+                self.press()
+            else:
+                self.cursor = index
+        return clicked
 
     def scroll(self, step: int) -> None:
         """The mouse wheel turned ``step`` rows."""
@@ -467,8 +467,11 @@ class Cursor:
         return probe if 0 <= probe < count else index
 
 
-def page_keys(key: str) -> int | None:
-    """How far a movement key moves a list cursor; None for another key."""
+def page_keys(key: str, *, letters: bool = False) -> int | None:
+    """How far a movement key moves a list cursor, `j` and `k` among them
+    with ``letters``; None for another key."""
+    if letters and key in ("j", "k"):
+        return 1 if key == "j" else -1
     return {"up": -1, "down": 1, "c-p": -1, "c-n": 1, "pageup": -10, "pagedown": 10,
             "home": -10**6, "end": 10**6}.get(key)
 
@@ -628,19 +631,13 @@ class ListPicker(View):
                 lines.append(item.parts)
                 continue
             lines.append(item.parts)
-            clicks[index] = lambda _x, index=index: self._click(index)
+            clicks[index] = self.click(index)
         if not pickable:
             lines.append([("quiet", msgs.LOGIN_PICK_NOTHING.text())])
         chosen = self.rows[self.cursor] if pickable and 0 <= self.cursor < len(self.rows) else None
         foot = described(chosen.help, room) if chosen is not None and chosen.help else []
         return Body(lines=lines, cursor=self.cursor if chosen is not None else None, head=head, foot=foot,
                     foot_title=[("label", self.foot_title)] if foot and self.foot_title else [], clicks=clicks)
-
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = index
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_PICK.text()

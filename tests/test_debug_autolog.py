@@ -35,7 +35,7 @@ def test_debug_autolog_off_disables_path(tmp_path):
     off = dict(cfg.settings)
     off.setdefault("runtime", {})
     off["REQUEST_LOG"] = False
-    assert debug_trace.debug_autolog_path(cfg, off) is None
+    assert debug_trace.trace_paths(cfg, off, None) == []
 
 
 # --- the full request trace goes to the sink, never to stdout --------------

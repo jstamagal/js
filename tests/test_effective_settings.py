@@ -95,7 +95,7 @@ def test_a_turn_runs_on_the_live_settings_of_its_start(tmp_path, monkeypatch, st
 # Effective view rendering
 # ---------------------------------------------------------------------------
 
-def test_show_lines_effective_annotates_and_masks():
+def test_show_lines_annotates_and_masks():
     store = settings.seed_defaults()
     settings.set_dotted(store, ("MODEL",), "stored/model")
     settings.set_dotted(store, ("API_KEY",), "private-store-key")
@@ -103,14 +103,14 @@ def test_show_lines_effective_annotates_and_masks():
     settings.set_dotted(store, ("PARANOID_MODE",), "on")
     overlay = {"MODEL": setcmd.LiveValue("live/model", "--model flag")}
 
-    one = setcmd.show_lines_effective(store, overlay, "MODEL")
+    one = setcmd.show_lines(store, "MODEL", overlay)
     rendered = "\n".join(one.lines)
     assert one.error is None
     assert "live/model" in rendered
     assert "--model flag" in rendered
     assert "stored/model" not in rendered
 
-    full = setcmd.show_lines_effective(store, overlay)
+    full = setcmd.show_lines(store, overlay=overlay)
     rendered = "\n".join(full.lines)
     assert "live/model" in rendered
     assert "--model flag" in rendered
@@ -119,19 +119,19 @@ def test_show_lines_effective_annotates_and_masks():
     assert "stored/model" not in rendered
 
     overlay["API_KEY"] = setcmd.LiveValue("masked-login-fixture", "saved-login-fixture")
-    secret = setcmd.show_lines_effective(store, overlay, "API_KEY")
+    secret = setcmd.show_lines(store, "API_KEY", overlay)
     displayed = "\n".join(secret.lines)
     assert "masked-login-fixture" in displayed
     assert "saved-login-fixture" in displayed
     assert "private-store-key" not in displayed
 
     # Values without an overlay still reflect the explicitly supplied store.
-    plain = setcmd.show_lines_effective(store, overlay, "PROVIDER")
+    plain = setcmd.show_lines(store, "PROVIDER", overlay)
     assert "stored-provider" in "\n".join(plain.lines)
 
 
-def test_show_lines_effective_unknown_key_errors():
-    result = setcmd.show_lines_effective(settings.seed_defaults(), {}, "nope.nope")
+def test_show_lines_unknown_key_errors():
+    result = setcmd.show_lines(settings.seed_defaults(), "nope.nope", {})
     assert result.error == msgs.UNKNOWN_SETTING.text(key="nope.nope")
 
 

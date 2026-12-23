@@ -232,7 +232,7 @@ class CompactionFlight:
         os.fsync(self.stream.fileno())
         if event in _LIFECYCLE:
             settings = getattr(self.cfg, "settings", {}) or {}
-            from .debug_trace import chat_log_path
+            from .transcript import chat_log_path
 
             request_log = chat_log_path(self.cfg, paths.DEBUG_LOG, settings.get("REQUEST_LOG_DIR"),
                                         paths.logs_root() / paths.agent_slug(self.cfg.agent_id))

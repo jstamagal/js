@@ -10,15 +10,10 @@ import sys
 import time
 from pathlib import Path
 
-from . import board, messages as msgs, swarm
+from . import board, messages as msgs, settings_file, swarm
 
 # How often a followed log is looked at again.
 FOLLOW_S = 0.25
-
-
-def shown(path: Path) -> str:
-    text, home = str(path), str(Path.home())
-    return "~" + text[len(home):] if text.startswith(home + "/") else text
 
 
 def parser() -> argparse.ArgumentParser:
@@ -112,7 +107,7 @@ def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
     log = board.log_file()
     if not args.no_follow:
-        msgs.warn(msgs.BOARD_FOLLOWING, log=shown(log))
+        msgs.warn(msgs.BOARD_FOLLOWING, log=settings_file.shown(log))
     return follow(log, args.which, args.lines, not args.no_follow)
 
 

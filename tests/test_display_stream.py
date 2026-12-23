@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from repl_driver import run_async
 
-from js import debug_trace, display, screen_scrollback, text_layout, tool_display, transcript
+from js import control_sequences, debug_trace, display, screen_scrollback, text_layout, tool_display
 from js.config import from_env
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -279,7 +279,7 @@ def test_streaming_reasoning_rewraps_only_its_open_paragraph(monkeypatch):
     for start in range(0, len(text), 10):
         block.append(text[start:start + 10])
     assert sum(wrapped) < 8 * len(text), (sum(wrapped), len(text))
-    assert transcript.strip_ansi(scroll.text).count("paragraph") == 200
+    assert control_sequences.clean(scroll.text).count("paragraph") == 200
 
 
 def test_plain_streaming_shows_each_full_row_of_an_unbroken_run_as_it_arrives(monkeypatch):
