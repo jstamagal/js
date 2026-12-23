@@ -159,7 +159,7 @@ def run_one(n: int, args: argparse.Namespace, work: Path) -> dict:
     model = subprocess.Popen(
         [sys.executable, str(HERE / "fake_llm.py"), "--port", "0", "--tokens-per-second", str(args.tps),
          "--reply-tokens", str(args.reply_tokens), "--steps", str(args.steps), "--fan-out", str(n),
-         "--fan-out-agent", args.agent, "--read-path", str(HERE / "fake_llm.py"), "--log", str(log),
+         "--fan-out-agent", args.agent, "--read-path", str(Path(args.read_path).resolve()), "--log", str(log),
          "--arrivals", str(arrivals)],
         stdout=subprocess.PIPE, text=True)
     port = int(model.stdout.readline())
@@ -211,17 +211,21 @@ def run_one(n: int, args: argparse.Namespace, work: Path) -> dict:
         end = time.monotonic() + args.settle
         while time.monotonic() < end and term.seen_at(keys[-1][2], keys[-1][1]) is None:
             term.pump(0.05)
-        lat, missing = [], 0
+        lat, later, missing = [], [], 0
         for written, offset, needle in keys:
             seen = term.seen_at(needle, offset)
             if seen is None:
                 missing += 1
             else:
                 lat.append(1000 * (seen - written))
+                if written - began >= args.launch:
+                    later.append(lat[-1])
         return {"n": n, "keys": len(keys), "echoed": len(lat), "missing": missing,
                 "p50_ms": round(statistics.median(lat), 1) if lat else None,
                 "p95_ms": round(_pct(lat, 0.95), 1) if lat else None,
                 "max_ms": round(max(lat), 1) if lat else None,
+                "later_p95_ms": round(_pct(later, 0.95), 1) if later else None,
+                "later_max_ms": round(max(later), 1) if later else None,
                 "typing_s": round(keys[-1][0] - began, 1), "workers_running_at_end": running,
                 "load1": round(os.getloadavg()[0], 1)}
     finally:
@@ -241,6 +245,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reply-tokens", type=int, default=400, help="tokens in each worker reply")
     ap.add_argument("--steps", type=int, default=4, help="tool rounds per worker")
     ap.add_argument("--agent", default="reader", help="the agent the workers run")
+    ap.add_argument("--read-path", default=str(HERE / "fake_llm.py"), help="the file the workers read")
+    ap.add_argument("--launch", type=float, default=4.0,
+                    help="the first seconds of typing, while the workers start; the `later` columns leave them out")
     ap.add_argument("--rows", type=int, default=40)
     ap.add_argument("--cols", type=int, default=120)
     ap.add_argument("--js-root", default="", help="run the js in this checkout")
@@ -260,9 +267,10 @@ def main(argv: list[str] | None = None) -> int:
         if not args.work:
             shutil.rmtree(work, ignore_errors=True)
     if not args.json:
-        print(f"{'N':>3}  {'p50 ms':>8}  {'p95 ms':>8}  {'max ms':>8}  {'echoed':>9}  {'load':>5}")
+        print(f"{'N':>3}  {'p50 ms':>8}  {'p95 ms':>8}  {'max ms':>8}  {'later p95':>9}  {'later max':>9}  {'echoed':>9}  {'load':>5}")
         for r in results:
             print(f"{r['n']:>3}  {r['p50_ms']:>8}  {r['p95_ms']:>8}  {r['max_ms']:>8}  "
+                  f"{r['later_p95_ms'] or '-':>9}  {r['later_max_ms'] or '-':>9}  "
                   f"{r['echoed']:>4}/{r['keys']:<4}  {r['load1']:>5}")
         for r in results:
             if r["workers_running_at_end"] is not None and r["workers_running_at_end"] < r["n"]:
