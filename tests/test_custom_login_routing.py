@@ -291,6 +291,20 @@ def test_continue_keeps_the_explicit_url_even_when_it_matches_a_login(monkeypatc
     assert calls == [default_url, explicit_url, explicit_url]
 
 
+def test_continue_names_the_model_asked_for_when_its_login_is_missing(monkeypatch, tmp_path, capsys):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _save_custom_login("testes")
+    monkeypatch.setenv("JS_MODEL", "testes/default-model")
+
+    assert js(monkeypatch, "-m", "anthropic/claude-sonnet-5", "-p", "hi") == 2
+
+    [command] = [line.split("Continue: ", 1)[1] for line in capsys.readouterr().err.splitlines()
+                 if "Continue: " in line]
+    words = shlex.split(command)
+    assert words[words.index("--model") + 1] == "anthropic/claude-sonnet-5"
+
+
 def test_openrouter_without_credentials_requires_login():
     with pytest.raises(ProviderNotLoggedInError):
         resolve_model_route("openrouter/google/gemini-4-neon", env={})

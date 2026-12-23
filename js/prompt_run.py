@@ -260,7 +260,10 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
         hint = session_store.session_hint_arg(cfg)
         # The config and effort are read when the line prints: the settled ones by then.
         opened["say"] = lambda: say_continue(telemetry, hint, resume_prefix=inputs.resume_prefix,
-                                             agent=inputs.agent, model=resumed.model, cfg=prepared.cfg,
+                                             agent=inputs.agent, cfg=prepared.cfg,
+                                             # Until the run settles, its config holds the
+                                             # default model, not the one asked for.
+                                             model=resumed.model if prepared.settled is None else None,
                                              reasoning=prepared.effort,
                                              explicit_endpoint=inputs.sources.explicit_endpoint)
     return prepared
@@ -756,6 +759,8 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
         provider = providers.get_provider(cfg.provider_id)
         if explicit_endpoint and cfg.provider_base_url:
             words += ["-u", run_assembly.endpoint_resume_url(cfg)]
+        elif model:
+            words += ["--model", model]
         elif (routing.has_prefix_env_key(provider, os.environ)
                 and providers.provider_base_url(provider, None, os.environ) == cfg.provider_base_url):
             # The session stamp retains this provider's identity and dedicated key route.
