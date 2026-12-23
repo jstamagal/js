@@ -19,7 +19,7 @@ from test_agent_messages import _agent, _model
 from turn_driver import js, reply
 
 from js import compaction, messages as msgs, run_opening, runtime, session_store, settings, snippets
-from js.memory import load_messages
+from js.memory import load_replay_messages
 
 CONTINUE = msgs.CONTINUE_HINT.text(command="")
 
@@ -62,7 +62,7 @@ def test_an_attachment_that_is_not_there_exits_2_before_any_request(tmp_path, mo
     assert js(monkeypatch, "--session", "kept", "-f", str(tmp_path / "missing.txt"), "-p", "look") == 2
 
     assert requests == []
-    assert [m for m in load_messages(_session(tmp_path, "kept")) if m["role"] == "user"] == []
+    assert [m for m in load_replay_messages(_session(tmp_path, "kept")) if m["role"] == "user"] == []
     assert CONTINUE in capsys.readouterr().err
 
 
@@ -114,7 +114,7 @@ def test_a_run_whose_reader_has_gone_finishes_and_saves_its_chat(tmp_path, monke
     monkeypatch.setattr(sys, "stderr", Gone())
     assert js(monkeypatch, "--session", "kept", "-p", "look") == 0
 
-    assert [m["content"] for m in load_messages(_session(tmp_path, "kept"))] == ["look", "one\ntwo"]
+    assert [m["content"] for m in load_replay_messages(_session(tmp_path, "kept"))] == ["look", "one\ntwo"]
 
 
 def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, monkeypatch):
@@ -128,7 +128,7 @@ def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, mon
     assert js(monkeypatch, "--session", "kept", "-p", "third") == 0
 
     notice = snippets.render("prompt-changed")
-    users = [m["content"] for m in load_messages(session) if m["role"] == "user"]
+    users = [m["content"] for m in load_replay_messages(session) if m["role"] == "user"]
     assert users == ["first", f"second\n\n{notice}", "third"]
     # The session keeps the system prompt it started with.
     assert requests[2][0] == requests[0][0]

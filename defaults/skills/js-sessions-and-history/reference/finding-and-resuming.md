@@ -137,7 +137,8 @@ js --list-sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mt
   - `name`: the display name to pass to `--session`.
   - `agent cwd caller_key job_id model mode`: from the **last** start record.
     `model` is that launch's model, not the resume model.
-  - `user_turns`: user message records in the file, marks not applied.
+  - `user_turns`: user messages in the file that opened a turn (not steered, not
+    a resume nudge, not js's own reminder), marks not applied.
   - `in_flight`: a process holds the chat now.
   - `title`: newest `/name`, else null.
 
@@ -155,7 +156,7 @@ counts as damage; busy is retried). Deleting it is safe.
   `rowid = sessions.id`: one row per session; the text is the title plus each
   user/assistant row and each tool row's label and call line. **Tool output is
   not indexed.**
-- Updated on each write (with `session.txt`), and before each listing
+- Updated when a turn is saved, on `/name` and `/model`, and before each listing
   (`js-sessions stale` names files whose size or `mtime_ns` changed);
   rows for gone files are forgotten.
 

@@ -11,7 +11,7 @@ from repl_driver import run_async, stub_screen, turn_stub
 
 from js import cli, logins
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 
 
 def _reply(cfg, system, messages, *a, **k):
@@ -121,7 +121,7 @@ def test_last_refuses_to_fight_an_explicit_session(monkeypatch, tmp_path):
 def test_quit_with_a_note_records_it_for_the_next_turn(monkeypatch, tmp_path):
     _session(monkeypatch, tmp_path, ["/quit back in an hour"])
 
-    messages = load_messages(_only_session(tmp_path))
+    messages = load_replay_messages(_only_session(tmp_path))
     assert [m["role"] for m in messages] == ["user"]
     assert "back in an hour" in messages[0]["content"]
     assert "js-reminder" in messages[0]["content"]
@@ -131,7 +131,7 @@ def test_a_closing_note_never_leaves_two_user_messages_in_a_row(monkeypatch, tmp
     # Strict-alternation providers reject back-to-back user turns outright.
     _session(monkeypatch, tmp_path, ["a question", "/quit heading out"])
 
-    messages = load_messages(_only_session(tmp_path))
+    messages = load_replay_messages(_only_session(tmp_path))
     roles = [m["role"] for m in messages]
     assert not any(a == b == "user" for a, b in zip(roles, roles[1:]))
     assert "heading out" in messages[-1]["content"]
@@ -140,5 +140,5 @@ def test_a_closing_note_never_leaves_two_user_messages_in_a_row(monkeypatch, tmp
 def test_bare_quit_leaves_no_note(monkeypatch, tmp_path):
     _session(monkeypatch, tmp_path, ["a question", "/quit"])
 
-    messages = load_messages(_only_session(tmp_path))
+    messages = load_replay_messages(_only_session(tmp_path))
     assert "js-reminder" not in json.dumps(messages)

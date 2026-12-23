@@ -24,7 +24,7 @@ from js import (
     snippets,
 )
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.session_catalog import first_metadata, last_stamp
 
 
@@ -248,7 +248,7 @@ def test_a_repl_resume_after_a_cut_off_turn_carries_the_note_once(monkeypatch):
     turns = _repl(monkeypatch, ["--session", "cut"], ["go on", "and then"])
 
     assert turns.users == [f"go on\n\n{snippets.render('turn-cut-off')}", "and then"]
-    assert load_messages(path)[3]["content"] == f"go on\n\n{snippets.render('turn-cut-off')}"
+    assert load_replay_messages(path)[3]["content"] == f"go on\n\n{snippets.render('turn-cut-off')}"
 
 
 def test_a_resume_after_a_finished_turn_carries_no_note(monkeypatch):
@@ -276,7 +276,7 @@ def test_a_repl_cut_off_note_survives_a_first_turn_that_was_discarded(monkeypatc
     assert cli.main(["--session", "cut"]) == 0
 
     assert users[1:] == [f"again\n\n{snippets.render('turn-cut-off')}", "more"]
-    assert f"again\n\n{snippets.render('turn-cut-off')}" in [m.get("content") for m in load_messages(path)]
+    assert f"again\n\n{snippets.render('turn-cut-off')}" in [m.get("content") for m in load_replay_messages(path)]
 
 
 # --- the stamp the model-switch note compares with ------------------------------------
@@ -371,7 +371,7 @@ def test_a_changed_agent_prompt_is_told_once_in_the_next_message(monkeypatch, mo
 
     assert run("two").users == [f"two\n\n{snippets.render('prompt-changed')}"]
     assert run("three").users == ["three"]
-    roles = [message["role"] for message in load_messages(path)]
+    roles = [message["role"] for message in load_replay_messages(path)]
     assert not any(a == b == "user" for a, b in zip(roles, roles[1:], strict=False))
 
 

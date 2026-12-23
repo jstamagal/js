@@ -139,7 +139,6 @@ has no lock files. Holding is per open file description.
 | chat hold | the chat **directory** | shared, for the run | first tries non-blocking; if an exclusive holder exists prints `Waiting for {chat}: another process holds it alone.` and blocks |
 | worker hold | a subagent run / swarm member directory | exclusive, non-blocking | `ValueError("worker session is already running: …")` |
 | journal | `session.jsonl` | exclusive per append (readers shared) | blocks; reopens up to 3× if a rotation swapped the inode |
-| home hold | `var/sessions/` directory | shared, whole process | `js init -b/-a` takes it exclusive: "Not moving the home: a js process holds it." |
 | index rebuild | `var/cache/` directory | exclusive | blocks |
 | prompt history | `history.jsonl` | exclusive per append | blocks |
 

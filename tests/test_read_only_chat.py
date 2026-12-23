@@ -133,10 +133,10 @@ def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(m
     assert any("Remember PELICAN." in message for message in calls[0])
     # The turn, its spilled result and its logs are in the copy.
     [copy] = _copies()
-    assert [m["content"] for m in memory.load_messages(copy)][-1] == "PELICAN"
+    assert [m["content"] for m in memory.load_replay_messages(copy)][-1] == "PELICAN"
     assert list((copy.parent / paths.TOOL_RESULTS_DIR).iterdir())
     assert not (chat / paths.TOOL_RESULTS_DIR).exists()
-    assert [m["content"] for m in memory.load_messages(session)] == ["Remember PELICAN.", "ok"]
+    assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
 
     # A resume once nothing holds the chat sends the model the same history.
     resumed = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
@@ -166,8 +166,8 @@ def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monke
     assert not final.get("session_id") and str(chat) not in out
     assert any("Remember PELICAN." in message for message in calls[0])
     [copy] = _copies()
-    assert [m["content"] for m in memory.load_messages(copy)][-1] == "PELICAN"
-    assert [m["content"] for m in memory.load_messages(session)] == ["Remember PELICAN.", "ok"]
+    assert [m["content"] for m in memory.load_replay_messages(copy)][-1] == "PELICAN"
+    assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
 
 
 def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
@@ -199,7 +199,7 @@ def test_a_chat_no_other_process_holds_resumes_in_place(monkeypatch, tmp_path, c
     assert js(monkeypatch, "--session", "held", "-p", "Once more.") == 0
     assert "read-only" not in capsys.readouterr().err
     assert _copies() == []
-    assert [m["content"] for m in memory.load_messages(session)][-1] == "again"
+    assert [m["content"] for m in memory.load_replay_messages(session)][-1] == "again"
 
 
 def test_a_read_only_copy_carries_what_a_resume_reads(tmp_path):

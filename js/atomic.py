@@ -12,9 +12,11 @@ def write(path: Path, data: bytes, *, mode: int | None = None) -> None:
     there is none. ``mode`` is the new file's; None is what the umask gives.
     A write that fails leaves ``path`` as it was and no temporary file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    staged = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    # A long name is cut, or the staged one would be longer than a name may be.
+    staged = path.with_name(f".{path.name[:48]}.{secrets.token_hex(6)}.tmp")
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600)
     try:
-        with open(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600), "wb") as file:
+        with open(descriptor, "wb") as file:
             if mode is not None:
                 os.fchmod(file.fileno(), mode)
             file.write(data)

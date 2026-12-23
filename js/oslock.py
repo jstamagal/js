@@ -1,13 +1,11 @@
 """Locks js takes from the kernel: `flock` on a file or directory that already
 exists and that the lock protects. There are no lock files.
 
-- A chat's directory: a process in the chat holds it shared (`hold_chat`), a
+- A chat's directory: a process in the chat holds it shared (`ChatHold`), a
   process that must be alone in it (a subagent or swarm worker, a rotation)
   holds it exclusive. A chat is live while its directory is locked (`locked`).
-- A chat's `session.jsonl`: the journal. Writers hold it exclusive.
-- The home's `var/sessions/` directory (`home_lock_target`): every process that
-  starts or opens a chat holds it shared for as long as it runs
-  (`hold_home`).
+- A chat's `session.jsonl`: the journal. Its readers and writers hold it
+  exclusive (`js.session_store.journal`).
 
 flock belongs to an open file description: two opens of one file in one
 process exclude each other as two processes do.
@@ -97,124 +95,31 @@ def holds_chat(chat: Path) -> bool:
         return _chats.get(_key(chat), 0) > 0
 
 
-@contextlib.contextmanager
-def hold_chat(chat: Path, mode: int = SHARED, *, wait: bool = True) -> Iterator[int]:
-    """Hold the chat directory ``chat`` (`take`), counted in `holds_chat`."""
-    fd = take(chat, mode, wait=wait)
-    key = _key(chat)
-    with _chats_guard:
-        _chats[key] = _chats.get(key, 0) + 1
-    try:
-        yield fd
-    finally:
-        with _chats_guard:
-            _chats[key] -= 1
-            if not _chats[key]:
-                del _chats[key]
-        os.close(fd)
-
-
 class ChatHold:
-    """A held chat directory released by `release`, for a hold that outlives
-    the block that took it."""
+    """The chat directory ``chat`` held (`take`), counted in `holds_chat`,
+    until `release` or the end of the ``with`` block it opens."""
 
     def __init__(self, chat: Path, mode: int = SHARED, *, wait: bool = True) -> None:
-        self._context = hold_chat(chat, mode, wait=wait)
-        self._context.__enter__()
+        self._fd: int | None = take(chat, mode, wait=wait)
+        self._chat = _key(chat)
+        with _chats_guard:
+            _chats[self._chat] = _chats.get(self._chat, 0) + 1
 
     def release(self) -> None:
-        if self._context is not None:
-            context, self._context = self._context, None
-            context.__exit__(None, None, None)
-
-
-# --- the home ------------------------------------------------------------------
-
-_homes: dict[str, int] = {}
-_homes_guard = threading.Lock()
-
-
-def home_lock_target(home: Path) -> Path:
-    """What the home-level hold is taken on: the home's `var/sessions/`,
-    which moves with the home and is no other lock's."""
-    return Path(home) / "var" / "sessions"
-
-
-def hold_home(home: Path) -> None:
-    """Hold ``home`` shared for the rest of this process, once
-    (`home_lock_target`). A home that was moved while this waited is let go
-    and the one now at that path is held instead."""
-    key = str(home)
-    with _homes_guard:
-        if key in _homes:
-            return
-        target = home_lock_target(home)
-        for _ in range(100):
-            # `js init -b` may be between moving the home and making the new one.
-            target.mkdir(parents=True, exist_ok=True)
-            try:
-                fd = take(target, SHARED)
-            except FileNotFoundError:
-                continue
-            try:
-                same = os.fstat(fd).st_ino == os.stat(target).st_ino
-            except FileNotFoundError:
-                same = False
-            if same:
-                _homes[key] = fd
+        with _chats_guard:
+            fd, self._fd = self._fd, None
+            if fd is None:
                 return
-            os.close(fd)
-        raise FileNotFoundError(errno.ENOENT, "the home kept moving", str(home))
-
-
-def release_home(home: Path) -> None:
-    """Let go of this process's hold on ``home``."""
-    with _homes_guard:
-        fd = _homes.pop(str(home), None)
-    if fd is not None:
+            _chats[self._chat] -= 1
+            if not _chats[self._chat]:
+                del _chats[self._chat]
         os.close(fd)
 
+    def __enter__(self) -> ChatHold:
+        return self
 
-# --- the journal ---------------------------------------------------------------
-
-# Each thread's exclusive journal holds: resolved session file -> depth.
-_journals = threading.local()
-
-
-def _journal_depths() -> dict[str, int]:
-    depths = getattr(_journals, "depths", None)
-    if depths is None:
-        depths = _journals.depths = {}
-    return depths
-
-
-def holds_journal(session_file: Path) -> bool:
-    """Whether this thread holds ``session_file`` exclusive (`hold_journal`):
-    what it opens of that file under the hold takes no lock of its own."""
-    return _journal_depths().get(_key(session_file), 0) > 0
-
-
-@contextlib.contextmanager
-def hold_journal(session_file: Path, opened: Iterator | None = None) -> Iterator[None]:
-    """Hold ``session_file`` exclusive for this thread, reentrantly.
-    ``opened`` is a context manager yielding a descriptor already locked."""
-    depths = _journal_depths()
-    key = _key(session_file)
-    if depths.get(key, 0):
-        if opened is not None:
-            opened.__exit__(None, None, None)
-        depths[key] += 1
-        try:
-            yield
-        finally:
-            depths[key] -= 1
-        return
-    with opened if opened is not None else held(session_file, EXCLUSIVE):
-        depths[key] = 1
-        try:
-            yield
-        finally:
-            del depths[key]
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
 
 
 # --- who has a path open ---------------------------------------------------------

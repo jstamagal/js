@@ -14,7 +14,6 @@ def test_a_session_gone_between_the_walk_and_its_parse_leaves_its_neighbours(tmp
     for path in made:
         session_catalog.record_session_start(path, cwd=tmp_path, agent="agent")
         memory.append_message(path, {"role": "user", "content": path.parent.name})
-    session_index.reset()
     victim = made[1]
     real_run = session_binary.run_json
 

@@ -11,10 +11,10 @@ from js.mcp_config import MCPConfiguration, MCPServer
 
 
 def configuration():
-    return MCPConfiguration((MCPServer("fixture", "fixture", "stdio", command="fixture"),))
+    return MCPConfiguration((MCPServer("fixture", "fixture", "stdio", command="fixture", load="eager"),))
 
 
-@pytest.mark.parametrize("operation", ["discover", "refresh", "before_model_call", "ensure_server"])
+@pytest.mark.parametrize("operation", ["discover", "refresh", "connect_eager"])
 def test_terminal_closed_host_never_reconnects(operation):
     async def scenario():
         clients = []
@@ -28,12 +28,9 @@ def test_terminal_closed_host_never_reconnects(operation):
         await host.discover()
         await host.close()
         before = len(clients)
-        host._dirty["fixture"] = {"tools"}
+        clients[0].notify("tools/list_changed")
         with pytest.raises(MCPClientError):
-            if operation == "ensure_server":
-                await host._ensure_server(host.config.servers[0])
-            else:
-                await getattr(host, operation)()
+            await getattr(host, operation)()
         await host.close()
         assert len(clients) == before
         assert all(client.closed for client in clients)
@@ -42,7 +39,7 @@ def test_terminal_closed_host_never_reconnects(operation):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("operation", ["ensure_server", "discover"])
+@pytest.mark.parametrize("operation", ["connect_eager", "discover"])
 def test_client_finishing_initialization_after_close_is_closed_again(operation):
     async def scenario():
         started = asyncio.Event()
@@ -62,9 +59,7 @@ def test_client_finishing_initialization_after_close_is_closed_again(operation):
             return client
 
         host = MCPHost(configuration(), client_factory=factory)
-        opening = asyncio.create_task(
-            host._ensure_server(host.config.servers[0]) if operation == "ensure_server" else host.discover()
-        )
+        opening = asyncio.create_task(getattr(host, operation)())
         try:
             await asyncio.wait_for(started.wait(), 1)
             await host.close()
@@ -73,8 +68,7 @@ def test_client_finishing_initialization_after_close_is_closed_again(operation):
                 await opening
             assert clients[0].closed
             assert host.clients == {}
-            assert host._dirty == {}
-            assert host._server_errors == {}
+            assert [error for _name, _load, error in host.server_loads()] == [""]
         finally:
             release.set()
             await asyncio.gather(opening, return_exceptions=True)
@@ -95,8 +89,7 @@ def test_closed_host_does_not_publish_completed_tool_refresh():
                 return self.tools
 
         host = MCPHost(configuration(), client_factory=DelayedClient)
-        await host._ensure_server(host.config.servers[0])
-        refreshing = asyncio.create_task(host.refresh())
+        refreshing = asyncio.create_task(host.discover())
         try:
             await asyncio.wait_for(started.wait(), 1)
             await host.close()

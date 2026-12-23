@@ -81,18 +81,6 @@ def _pairs_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _json_object(raw: str, setting: str) -> dict[str, Any]:
-    try:
-        value = json.loads(raw, object_pairs_hook=_pairs_object)
-    except MCPConfigError:
-        raise
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise MCPConfigError(msgs.MCP_CONFIG_MUST_BE_A_JSON_OBJECT.format(setting=setting)) from exc
-    if not isinstance(value, dict):
-        raise MCPConfigError(msgs.MCP_CONFIG_MUST_BE_A_JSON_OBJECT.format(setting=setting))
-    return value
-
-
 def _string_map(value: Any, field: str) -> Mapping[str, str]:
     if not isinstance(value, dict) or any(
         not isinstance(key, str) or not isinstance(item, str) for key, item in value.items()
@@ -135,56 +123,47 @@ def parse_servers(value: Mapping[str, Any]) -> tuple[MCPServer, ...]:
         load = entry.get("load", DEFAULT_LOAD)
         if load not in LOAD_MODES:
             raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_LOAD_MUST_BE.format(name=name))
-        has_command = "command" in entry
-        has_url = "url" in entry
-        if has_command == has_url:
-            raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_REQUIRES_EXACTLY_ONE_OF_COMMAND.format(name=name))
-        if has_command:
-            command = entry["command"]
-            if not isinstance(command, str) or not command:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_COMMAND_MUST_BE_A_NON.format(name=name))
-            if "headers" in entry:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_HEADERS_IS_ONLY_VALID_WITH.format(name=name))
-            args = _string_list(entry.get("args", []), f"mcp server {name!r}.args")
-            env = _string_map(entry.get("env", {}), f"mcp server {name!r}.env")
-            server = MCPServer(
-                name=name,
-                normalized_name=normalized_name,
-                transport="stdio",
-                command=command,
-                args=args,
-                env=env,
-                load=load,
-            )
-        else:
-            url = entry["url"]
-            if not isinstance(url, str) or not url:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_MUST_BE_A_NON.format(name=name))
-            try:
-                parsed = urlsplit(url)
-            except ValueError as exc:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_IS_INVALID.format(name=name)) from exc
-            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_MUST_USE_HTTP_OR.format(name=name))
-            if parsed.username is not None or parsed.password is not None:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_MUST_NOT_CONTAIN_USERINFO.format(name=name))
-            if "args" in entry or "env" in entry:
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_STDIO_FIELDS_REQUIRE_COMMAND.format(name=name))
-            headers = _string_map(entry.get("headers", {}), f"mcp server {name!r}.headers")
-            server = MCPServer(
-                name=name,
-                normalized_name=normalized_name,
-                transport="streamable-http",
-                url=url,
-                headers=headers,
-                load=load,
-            )
-        servers.append(server)
+        servers.append(MCPServer(name, normalized_name, load=load, **_transport(name, entry)))
     return tuple(servers)
 
 
+def _transport(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """What server ``name``'s ``entry`` says of how it is reached, as `MCPServer` fields."""
+    if ("command" in entry) == ("url" in entry):
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_REQUIRES_EXACTLY_ONE_OF_COMMAND.format(name=name))
+    if "command" in entry:
+        command = entry["command"]
+        if not isinstance(command, str) or not command:
+            raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_COMMAND_MUST_BE_A_NON.format(name=name))
+        if "headers" in entry:
+            raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_HEADERS_IS_ONLY_VALID_WITH.format(name=name))
+        return {"transport": "stdio", "command": command,
+                "args": _string_list(entry.get("args", []), f"mcp server {name!r}.args"),
+                "env": _string_map(entry.get("env", {}), f"mcp server {name!r}.env")}
+    url = entry["url"]
+    if not isinstance(url, str) or not url:
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_MUST_BE_A_NON.format(name=name))
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_IS_INVALID.format(name=name)) from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_MUST_USE_HTTP_OR.format(name=name))
+    if parsed.username is not None or parsed.password is not None:
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_URL_MUST_NOT_CONTAIN_USERINFO.format(name=name))
+    if "args" in entry or "env" in entry:
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_STDIO_FIELDS_REQUIRE_COMMAND.format(name=name))
+    return {"transport": "streamable-http", "url": url,
+            "headers": _string_map(entry.get("headers", {}), f"mcp server {name!r}.headers")}
+
+
 def parse_servers_json(raw: str) -> dict[str, Any]:
-    value = _json_object(raw, "MCP_SERVERS")
+    try:
+        value = json.loads(raw, object_pairs_hook=_pairs_object)
+    except MCPConfigError:
+        raise
+    except ValueError as exc:
+        raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVERS_MUST_BE_A_JSON_OBJECT.format()) from exc
     parse_servers(value)
     return value
 

@@ -1,6 +1,6 @@
 # MCP in js
 
-Code: `js/mcp_config.py` (settings parse, normalization, `load`), `js/mcp/host.py` (catalog, naming, controls, redaction, events), `js/mcp/client.py` (session, retries, paging), `js/mcp/transports.py` (stdio, streamable HTTP), `js/mcp/protocol.py` (JSON-RPC peer), `js/mcp/types.py`, `js/mcp/redaction.py`. Contracts: `defaults/tool_descriptions/mcp_*.md`.
+Code: `js/mcp_config.py` (settings parse, normalization, `load`), `js/mcp/host.py` (each server's state, catalog, naming, controls, events), `js/mcp/client.py` (JSON-RPC, session, retries, paging), `js/mcp/transports.py` (stdio, streamable HTTP), `js/mcp/redaction.py` (what is masked). Contracts: `defaults/tool_descriptions/mcp_*.md`.
 
 ## Configuration
 
@@ -44,10 +44,10 @@ set MCP_TIMEOUT 20
 - The server is spawned directly, with no shell, in its own session. Its environment is js's environment plus `env`.
 - Messages are newline-delimited JSON. stderr is drained; its last 4 KiB is kept, redacted, and put in every error the server causes (exit, start failure, timeout).
 - Lines on stdout that are not JSON-RPC (banners, log lines) are skipped and kept the same way.
-- On close: stdin is closed, then SIGTERM, then SIGKILL.
+- On close: stdin is closed, then SIGTERM. Whatever is left of its session a second later is killed, the processes it started included; one that made a session of its own stays.
 
 **streamable HTTP**
-- Uses the standard library.
+- Uses `httpx2`, the HTTP client the `ai` SDK brings, with a new connection for each request.
 - POSTs accept JSON or SSE, and carry the `Mcp-Session-Id` and `MCP-Protocol-Version` headers. A background GET stream resumes with `Last-Event-ID`.
 - Redirects are followed only to the same origin. Responses are capped at 8 MiB. A DELETE ends the session on close.
 
@@ -105,7 +105,7 @@ The server's `instructions` ride along. The tool is callable from the next model
 - An `isError` result reaches the model as an error.
 - `structuredContent` is passed through as a structured block.
 - The remote `inputSchema` is used as-is when it is `type: object`.
-- `list_changed` notifications refresh the server's catalog before the next model call.
+- A `tools/list_changed` notification refreshes the server's tools before the next model call. A listing that fails keeps the old tools, and is tried again when the server says so again or a discovery reaches it.
 
 ## Controls
 
@@ -119,6 +119,7 @@ The server's `instructions` ride along. The tool is callable from the next model
 | `mcp_prompt_get` | `server`, `name`, `arguments` (string→string) |
 
 - `server` must be the **exact configured name**, as shown in the `mcp:server:` row. The normalized name fails with `MCP server '…' is not initialized`, even though discovery's `source=` accepts either form.
+- A control connects a server that a discovery reached but that did not start then, or has dropped since.
 - Copy URIs and prompt names from a list call.
 
 **Push notifications.** A `notifications/claude/channel` push in the REPL becomes a queued user message, `External MCP channel "<server>"`.
@@ -130,11 +131,13 @@ The server's `instructions` ride along. The tool is callable from the next model
 - an `env` value whose variable has a credential name
 - a URL query value whose field has a credential name
 - the value of a credential flag: `--api-key=VALUE`, or the argument after a bare `--token`
-- credentials after `Bearer`, `Basic` and similar schemes
+- what follows the first space of a credential, such as the token of `Bearer TOKEN`
+
+Each is masked as written and percent-encoded (`a:b` and `a%3Ab`).
 
 Ordinary settings (`DISPLAY=:77`, `DISABLE_TELEMETRY=true`, paths, package names, `?format=json`) are not secrets and pass through untouched.
 
-**Where it is applied.** Matches are replaced with `[REDACTED]` in descriptions, schemas, results, resources, prompts, errors and notifications. Media bytes are not searched: images, audio and blobs reach the model whole. Only media that is not valid base64 is replaced by a notice.
+**Where it is applied.** Matches are replaced with `[REDACTED]` in descriptions, schemas, results, resources, prompts, errors and notifications. Media that is not valid base64 is replaced by a notice.
 
 ## Events
 

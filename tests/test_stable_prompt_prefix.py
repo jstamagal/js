@@ -8,7 +8,7 @@ from __future__ import annotations
 from repl_driver import stub_screen, turn_stub
 
 from js import cli, memory, snippets
-from js.memory import append_system_prompt, load_messages, load_system_prompt
+from js.memory import append_system_prompt, load_replay_messages, load_system_prompt
 
 
 def test_recorded_system_prompt_round_trips(tmp_path):
@@ -80,7 +80,7 @@ def test_a_resumed_session_sends_the_prompt_it_started_with(monkeypatch, tmp_pat
 
 def _notices(session_file):
     return [
-        m for m in load_messages(session_file)
+        m for m in load_replay_messages(session_file)
         if m.get("role") == "user" and snippets.render("prompt-changed") in str(m.get("content", ""))
     ]
 
