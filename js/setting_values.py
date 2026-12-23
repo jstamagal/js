@@ -19,7 +19,7 @@ from . import (
     sampling as _sampling,
     setting_choices,
 )
-from .settings import SPEC_BY_KEY, SettingSpec, default_value, get_dotted, parent_spec, set_dotted
+from .settings import SettingSpec, default_value, get_dotted, parent_spec, set_dotted
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
@@ -357,11 +357,3 @@ def config_value_text(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return json.dumps(value)
     return str(value)
-
-
-def validate_cli_reasoning(reasoning: str) -> tuple[str | None, str | None]:
-    """Check a raw ``--reasoning`` value through the same registry validation as
-    ``set EFFORT`` and ``JS_REASONING``: any one word, kept as typed.
-    Returns (value, error)."""
-    spec = SPEC_BY_KEY["EFFORT"]
-    return coerce_value(spec, reasoning)

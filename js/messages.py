@@ -1308,7 +1308,6 @@ OPT_TOOLDIAG_SURFACE = Message("Tool entries as js --tools takes them, e.g. \"sh
 
 # --- One-shot and startup ----------------------------------------------------
 
-BAD_REASONING = Message("--reasoning {value}: {error}")
 BAD_FLAG_VALUE = Message("{flag} {value}: {error}")
 PROMPT_EMPTY = Message("Prompt is empty.")
 TURN_INTERRUPTED = Message("Turn interrupted.")
