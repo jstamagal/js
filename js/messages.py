@@ -3217,8 +3217,6 @@ JAIL_SETTING_C_PRIVATE_DIRECTORY_IS_GONE = "-C: the jail's private directory is 
 
 MCP_CONFIG_DUPLICATE_OBJECT_KEY = "duplicate object key: {key!r}"
 
-MCP_CONFIG_MUST_BE_A_JSON_OBJECT = "{setting} must be a JSON object"
-
 MCP_CONFIG_MUST_BE_AN_OBJECT_OF_STRING_VALUES = "{field} must be an object of string values"
 
 MCP_CONFIG_MUST_BE_A_LIST_OF_NON_EMPTY = "{field} must be a list of non-empty strings"
