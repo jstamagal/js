@@ -228,8 +228,9 @@ from different threads):
 ## 9. Cancellation inside a batch
 
 - `sync_calls` catches CancelledError: it sets `progress.stopped`, calls
-  `_interrupt_inflight`, then keeps waiting on the shielded future (re-signalling
-  the shell every 50 ms) until the worker returns, and re-raises.
+  `context.stops.stop()` (see `ToolContext.stoppable`), then waits on the
+  shielded future until the worker returns, and re-raises. Quitting ends that
+  wait too (`abandon_stuck_calls`).
 - The outer `except BaseException` in `dispatch_batch` cancels fan-out jobs and
   drains them (`gather(..., return_exceptions=True)` under shield).
 - Child turns of a cancelled fan-out call get CancelledError and run their own

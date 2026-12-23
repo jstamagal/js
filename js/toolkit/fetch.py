@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,7 @@ from .fs import detect_visual_mime, image_marker
 from .presentation import Presentation
 from .results import spill_oversized_result
 from .sanitize import text_or_default
-from .web_search import absolutize
+from .web_search import Connections, absolutize, connections, urlopen
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _ANCHOR_RE = re.compile(r"(?is)<a\b(?P<attrs>[^>]*)>(?P<label>.*?)</a\s*>")
@@ -302,11 +302,12 @@ def _saved_content_type(
     target: Path,
     headers: dict[str, str],
     timeout_s: float,
+    opened: Connections,
 ) -> str:
     """Preserve the saved-response media type without making a second byte transfer."""
     request = urllib.request.Request(url, headers=headers, method="HEAD")
     try:
-        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+        with urlopen(request, timeout_s, opened) as response:
             content_type = _header_value(response.headers, "content-type")
             if content_type:
                 return content_type
@@ -327,6 +328,7 @@ def _aria_payload(
     raw: bool | None,
     context: ToolContext,
     deadline: float,
+    opened: Connections,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="js-fetch-", dir=paths.tmp_dir()) as raw_temp:
         destination = Path(raw_temp) / "response"
@@ -340,6 +342,7 @@ def _aria_payload(
             timeout_s=remaining,
             headers=headers,
             max_bytes=_DOWNLOAD_MAX_BYTES,
+            stopped=lambda: opened.stopped,
         )
         payload = destination.read_bytes()
     return _format_payload(
@@ -539,6 +542,16 @@ def fetch(
 ) -> str:
     if context is None:
         return "ERROR: missing ToolContext"
+    with connections(context) as opened:
+        result = _fetch(url, raw, method, headers, body, json_body, save, context, opened,
+                        resolve_binary if download_resolver is None else download_resolver)
+        return "ERROR: cancelled" if opened.stopped and result.startswith("ERROR: ") else result
+
+
+def _fetch(
+    url: str, raw: bool | None, method: str | None, headers: Any, body: str | None, json_body: Any,
+    save: str | None, context: ToolContext, opened: Connections, resolver: Callable[[str], str | None],
+) -> str:
     try:
         method_name = (text_or_default(method, "GET") or "GET").upper()
         normalized_headers = _normalize_headers(headers, context.user_agent)
@@ -558,7 +571,6 @@ def fetch(
             return _fetch_file_url(url, raw=raw, save_target=save_target, context=context)
 
         aria_eligible = _aria_eligible(method_name, data, parsed.scheme)
-        resolver = resolve_binary if download_resolver is None else download_resolver
         aria2c = resolver(ARIA2_EXECUTABLE) if aria_eligible else None
         if save_target is not None and aria2c is not None:
             download_started = time.monotonic()
@@ -570,6 +582,7 @@ def fetch(
                 headers=normalized_headers,
                 max_bytes=_download_limit(context),
                 before_publish=lambda: context.changed(save_target),
+                stopped=lambda: opened.stopped,
             )
             remaining = context.download_timeout_s - (time.monotonic() - download_started)
             if remaining > 0:
@@ -578,6 +591,7 @@ def fetch(
                     save_target,
                     normalized_headers,
                     min(context.fetch_timeout_s, remaining),
+                    opened,
                 )
             else:
                 with save_target.open("rb") as stream:
@@ -600,7 +614,7 @@ def fetch(
         # latency; sharing fetch_timeout_s silently demanded ~2 MB/s to move anything large.
         timeout_s = context.download_timeout_s if save_target else context.fetch_timeout_s
         request_deadline = time.monotonic() + timeout_s if save_target is None else None
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with urlopen(req, timeout_s, opened) as resp:
             content_type = _header_value(resp.headers, "content-type")
             if save_target is not None:
                 # Stream: a save must not be bounded by what fits in memory.
@@ -650,6 +664,7 @@ def fetch(
                 raw=raw,
                 context=context,
                 deadline=request_deadline,
+                opened=opened,
             )
         return _format_payload(
             data=payload,

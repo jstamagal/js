@@ -59,7 +59,7 @@ from .. import (
 )
 from ..text_bytes import byte_prefix, byte_size, byte_suffix
 from . import python_kernel_bridge
-from .core import Tool, ToolContext, ToolOutput, current_observer, current_registry
+from .core import StopScope, Tool, ToolContext, ToolOutput, current_observer, current_registry
 from .descriptions import load_description
 from .presentation import Presentation
 from .results import spill_oversized_result, truncate
@@ -287,6 +287,9 @@ class KernelSession:
     # Why this kernel replaced an earlier one in the same context: "died",
     # "jail" (the jail settings changed), or "" for the first kernel.
     replaced: str = ""
+    # Where the running call's waits are kept (`ToolContext.stops`): a
+    # cancelled turn SIGINTs the cell its call waits on.
+    stops: StopScope = field(default_factory=StopScope, repr=False)
 
     @property
     def log_path(self) -> Path:
@@ -482,6 +485,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
     session = getattr(context, "kernel_session", None)
     if session is not None and session.alive() and jail.shape(session) == jail.shape(context):
         if session.launch_env == _jailed_environment(session):
+            session.stops = context.stops
             _attach_tools(session, context)
             return session, "", False
     replaced = ""
@@ -500,7 +504,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
                             env_allow=tuple(getattr(context, "shell_env_allow", ()) or ()),
                             paranoid_mode=paranoid.read(getattr(context, "paranoid_mode", None)),
                             board_env=board.tool_env(getattr(context, "seat", None)),
-                            replaced=replaced)
+                            replaced=replaced, stops=context.stops)
     try:
         session.start()
     except Exception as exc:  # noqa: BLE001 - a dead start is a tool result, not a crash
@@ -554,21 +558,23 @@ def collect_until(session: KernelSession, handle: CellHandle, deadline: float) -
 
     One quiet slice is not the end of a cell: a CPU-bound C extension only
     checks signals periodically, so a poll that comes back empty keeps polling
-    to the deadline instead of treating silence as an answer.
+    to the deadline instead of treating silence as an answer. A turn cancelled
+    meanwhile SIGINTs the cell, so the kernel is idle for what comes next.
     """
-    while not handle.finished:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return
-        resignal_if_still_running(session, handle)
-        try:
-            msg = session.client.get_iopub_msg(timeout=min(POLL_SLICE, max(0.01, remaining)))
-        except queue.Empty:
-            if not session.alive():
-                handle.died = True
+    with session.stops.stoppable(lambda: signal_cell(session, handle)):
+        while not handle.finished:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return
-            continue
-        session.record(msg)
+            resignal_if_still_running(session, handle)
+            try:
+                msg = session.client.get_iopub_msg(timeout=min(POLL_SLICE, max(0.01, remaining)))
+            except queue.Empty:
+                if not session.alive():
+                    handle.died = True
+                    return
+                continue
+            session.record(msg)
 
 
 def pump(session: KernelSession, deadline: float) -> None:
@@ -634,24 +640,6 @@ def pick_handle(session: KernelSession, target: str) -> CellHandle | None:
         return live
     last = getattr(session, "last", "")
     return handles.get(last) if last else None
-
-
-def interrupt_inflight(context: Any) -> bool:
-    """SIGINT a cell whose turn was cancelled out from under the tool.
-
-    The runtime cannot cancel the worker thread running a tool, so a `kernel`
-    call abandoned by a cancelled turn would leave its cell executing behind the
-    next call. The runtime calls this before it drains that worker; the signal
-    makes the cell stop so the kernel is idle for what comes next.
-    """
-    session = getattr(context, "kernel_session", None)
-    if session is None or not session.alive():
-        return False
-    handle = busy_handle(session)
-    if handle is None:
-        return False
-    signal_cell(session, handle)
-    return True
 
 
 @dataclass

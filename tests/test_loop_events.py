@@ -88,7 +88,7 @@ def test_fetch_fallback_warning_is_an_event(monkeypatch, tmp_path, capsys):
     def unavailable(*args, **kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", unavailable)
+    monkeypatch.setattr(fetch, "urlopen", unavailable)
     events = []
     with output.using_sink(SimpleNamespace(emit=events.append)):
         fetch.fetch("https://example.invalid/file", save="file", context=ToolContext(cwd=tmp_path))

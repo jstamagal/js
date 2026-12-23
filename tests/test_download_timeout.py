@@ -33,11 +33,11 @@ class _FakeResponse:
 def seen(monkeypatch):
     box: dict[str, object] = {}
 
-    def fake_urlopen(_req, timeout=None):
+    def fake_urlopen(_req, timeout=None, _opened=None):
         box["timeout"] = timeout
         return _FakeResponse()
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     monkeypatch.setattr(fetch, "resolve_binary", lambda _name: None)
     return box
 

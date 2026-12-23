@@ -11,7 +11,8 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -498,13 +499,16 @@ def run_capped(
     cwd: str | None,
     env: dict[str, str] | None = None,
     cap: int,
+    stoppable: Callable[[Callable[[], None]], AbstractContextManager] = contextlib.nullcontext,
 ) -> CappedProcessResult:
     """Run ``argv`` to completion. Raises ``CappedProcessTimeout`` like
     ``subprocess.run``, with the whole process tree killed and whatever was
-    captured attached."""
+    captured attached. ``stoppable`` is a tool call's `ToolContext.stoppable`:
+    a cancelled turn then kills the command."""
     job = start_capped(argv, cwd=cwd, env=env, cap=cap)
     try:
-        result = job.wait(timeout)
+        with stoppable(job.send_kill):
+            result = job.wait(timeout)
     except BaseException:
         job.kill()
         raise

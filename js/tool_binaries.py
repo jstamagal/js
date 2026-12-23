@@ -159,9 +159,13 @@ def _wait_for_aria2(
     timeout_s: float,
     max_bytes: int | None,
     started: float,
+    stopped: Callable[[], bool],
 ) -> None:
-    """Wait for aria2c to exit, stopping it on the size limit or the deadline."""
+    """Wait for aria2c to exit, stopping it on the size limit, the deadline or a cancel."""
     while process.poll() is None:
+        if stopped():
+            _stop_process(process)
+            raise DownloadError("cancelled")
         if max_bytes is not None and partial.exists() and partial.stat().st_size > max_bytes:
             _stop_process(process)
             partial.unlink(missing_ok=True)
@@ -198,8 +202,10 @@ def download_with_aria2(
     headers: dict[str, str] | None = None,
     max_bytes: int | None = None,
     before_publish: Callable[[], None] | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> None:
-    """Download to a resumable hidden partial and atomically publish on success."""
+    """Download to a resumable hidden partial and atomically publish on success.
+    It is given up, the partial kept, once ``stopped()`` is true."""
     started = time.monotonic()
     destination.parent.mkdir(parents=True, exist_ok=True)
     # The lock is on the directory the download is published into: it covers
@@ -211,6 +217,8 @@ def download_with_aria2(
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if stopped():
+                    raise DownloadError("cancelled") from None
                 remaining = timeout_s - (time.monotonic() - started)
                 if remaining <= 0:
                     raise DownloadError(
@@ -218,7 +226,7 @@ def download_with_aria2(
                     ) from None
                 time.sleep(min(0.05, remaining))
         _download_with_aria2(binary, url, destination, timeout_s=timeout_s, headers=headers,
-                             max_bytes=max_bytes, before_publish=before_publish, started=started)
+                             max_bytes=max_bytes, before_publish=before_publish, started=started, stopped=stopped)
     finally:
         os.close(lock)
 
@@ -233,6 +241,7 @@ def _download_with_aria2(
     max_bytes: int | None,
     before_publish: Callable[[], None] | None,
     started: float,
+    stopped: Callable[[], bool],
 ) -> None:
     partial = _partial_download_path(destination)
     control = Path(f"{partial}.aria2")
@@ -262,7 +271,7 @@ def _download_with_aria2(
             raise DownloadError(f"could not start aria2c for {url}: {exc}") from exc
         try:
             _wait_for_aria2(process, partial, control, metadata, url=url, timeout_s=timeout_s,
-                            max_bytes=max_bytes, started=started)
+                            max_bytes=max_bytes, started=started, stopped=stopped)
         except BaseException:
             # Ctrl-C, a cancelled task, an OSError from stat racing aria2's
             # rename: the caller gave up, so aria2c must not keep writing.

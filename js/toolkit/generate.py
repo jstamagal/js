@@ -7,7 +7,6 @@ and run as the command runs it, prompt writers (the agents under
 from __future__ import annotations
 
 import json
-import threading
 from typing import Any
 
 from .core import Tool, ToolContext
@@ -74,28 +73,6 @@ PARAMETERS: dict[str, tuple[str, str, str]] = {
     "instrumental": ("--instrumental", "boolean", "switch"),
     "loop": ("--loop", "boolean", "switch"),
 }
-
-
-# The network of each generate call running now (`generate_files.Network`),
-# keyed by id() of the ToolContext that made it; a cancelled turn aborts them
-# (see interrupt_inflight).
-_RUNNING: dict[int, list[Any]] = {}
-_RUNNING_LOCK = threading.Lock()
-
-
-def interrupt_inflight(context: Any) -> int:
-    """Abort the HTTP requests of the generate calls running on ``context``.
-
-    The runtime calls this on the event loop when the turn running the call is
-    cancelled. The worker thread cannot be cancelled; shutting the call's
-    connections down makes its request fail now, so the turn ends at once
-    instead of when the provider answers. Returns how many calls were aborted.
-    """
-    with _RUNNING_LOCK:
-        networks = list(_RUNNING.get(id(context), ()))
-    for network in networks:
-        network.abort()
-    return len(networks)
 
 
 def _local(value: str, context: ToolContext, *, write: bool = False) -> str:
@@ -165,7 +142,6 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
     from .. import config, generate_cli, generate_files
 
     a = None
-    key = id(context)
     try:
         p, allowed = generate_cli.parser()
         p.on_error = _refuse
@@ -176,9 +152,8 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         a.base, a.say = context.resolve_path("."), lambda _line: None
         a.writable = lambda path: context.resolve_path(path, write=True)
         values = getattr(context.config, "settings", None) or config.run_settings(context.cwd)
-        with _RUNNING_LOCK:
-            _RUNNING.setdefault(key, []).append(a.network)
-        return _report(generate_cli.run(a, values))
+        with context.stoppable(a.network.abort):
+            return _report(generate_cli.run(a, values))
     except Exception as exc:  # noqa: BLE001 - any failure of the run is the call's error, as js generate reports it
         if a is None:
             return f"ERROR: {exc}"
@@ -187,13 +162,6 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         cost = "" if isinstance(exc, generate_files.Charged) else generate_cli.cost_line(a.cost_ticks)
         known = [f"job {a.job} (resume={a.job} fetches it)"] if a.job and not a.submit_only else []
         return "\n".join([f"ERROR: {error}", *known, *([cost] if cost else [])])
-    finally:
-        with _RUNNING_LOCK:
-            running = _RUNNING.get(key, [])
-            if a is not None and a.network in running:
-                running.remove(a.network)
-            if not running:
-                _RUNNING.pop(key, None)
 
 
 def _schema(name: str, kind: str) -> dict[str, Any]:

@@ -66,7 +66,7 @@ def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path, cancel_fir
     if ready.exists():
         with pytest.raises(ProcessLookupError):
             os.kill(int(ready.read_text()), 0)
-    assert file_search.interrupt_inflight(context) == 0
+    assert context.stops.waiting_on() == []
 
 
 def test_search_interrupt_is_scoped_and_reaps_descendants(tmp_path):
@@ -87,13 +87,13 @@ def test_search_interrupt_is_scoped_and_reaps_descendants(tmp_path):
         while not ready.exists():
             assert time.monotonic() < deadline
             time.sleep(0.01)
-        assert file_search.interrupt_inflight(other) == 0
+        other.stops.stop()
         assert not future.done()
-        assert file_search.interrupt_inflight(context) == 1
+        context.stops.stop()
         _lines, code, _stderr, timed_out = future.result(timeout=1)
     assert code == -9
     assert not timed_out
-    assert file_search.interrupt_inflight(context) == 0
+    assert context.stops.waiting_on() == []
     # SIGKILL lands asynchronously: the killed descendant is briefly still
     # exiting, then an init-owned zombie until init reaps it, then gone.
     # Either end state means it can no longer compute or hold a pipe open.
@@ -143,7 +143,7 @@ def test_search_keyboard_interrupt_reaps_child(monkeypatch, tmp_path):
                 want=100, timeout=3, context=context,
             )
         assert spawned[0].poll() is not None
-        assert file_search.interrupt_inflight(context) == 0
+        assert context.stops.waiting_on() == []
     finally:
         if spawned and spawned[0].poll() is None:
             os.killpg(spawned[0].pid, signal.SIGKILL)
@@ -153,7 +153,7 @@ def test_search_keyboard_interrupt_reaps_child(monkeypatch, tmp_path):
 def test_search_deadline_survives_closed_stdout():
     lines, code, _stderr, timed_out = file_search._rg_stream(
         [sys.executable, "-c", "import os, time; os.close(1); time.sleep(60)"],
-        want=100, timeout=0.2,
+        want=100, timeout=0.2, context=ToolContext(),
     )
     assert lines == []
     assert code == -9

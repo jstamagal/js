@@ -20,7 +20,7 @@ def test_wrapped_file_url_uses_jail_checks(tmp_path, monkeypatch, wrapper, schem
     context = ToolContext(cwd=root)
     urlopen = Mock(side_effect=AssertionError("file URL reached network backend"))
     resolver = Mock(side_effect=AssertionError("file URL reached downloader"))
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(fetch, "urlopen", urlopen)
     url = wrapper.format(outside.as_uri().replace("file:", scheme + ":", 1))
 
     result = fetch.fetch(url, context=context, download_resolver=resolver)
@@ -36,7 +36,7 @@ def test_wrapped_file_url_can_read_visible_regular_file(tmp_path, monkeypatch, w
     source = tmp_path / "visible.txt"
     source.write_text("visible sentinel")
     urlopen = Mock(side_effect=AssertionError("file URL reached network backend"))
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(fetch, "urlopen", urlopen)
 
     result = fetch.fetch(wrapper.format(source.as_uri()), context=ToolContext(cwd=tmp_path))
 
@@ -52,7 +52,7 @@ def test_wrapped_file_url_can_read_visible_regular_file(tmp_path, monkeypatch, w
 def test_unsupported_scheme_never_reaches_backends(tmp_path, monkeypatch, url, save):
     urlopen = Mock(side_effect=AssertionError("unsupported scheme reached network backend"))
     resolver = Mock(side_effect=AssertionError("unsupported scheme reached downloader"))
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(fetch, "urlopen", urlopen)
 
     result = fetch.fetch(url, save=save, context=ToolContext(cwd=tmp_path), download_resolver=resolver)
 

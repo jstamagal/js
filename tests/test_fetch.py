@@ -157,8 +157,8 @@ def test_fetched_image_over_the_result_cap_is_sent_fitted(monkeypatch, tmp_path)
     image = tmp_path / "wide.png"
     image.write_bytes(data)
     context = ToolContext(cwd=tmp_path, vision_enabled=True, max_tool_result_bytes=1024)
-    monkeypatch.setattr(fetch.urllib.request, "urlopen",
-                        lambda req, timeout: FakeResponse(data, {"Content-Type": "image/png"}))
+    monkeypatch.setattr(fetch, "urlopen",
+                        lambda req, timeout, _opened: FakeResponse(data, {"Content-Type": "image/png"}))
 
     for url in (image.as_uri(), "https://example.com/wide.png"):
         prefix, sent_path, mime, stub = fetch.fetch(url, context=context).split("\t", 3)
@@ -172,12 +172,12 @@ def test_fetched_image_over_the_result_cap_is_sent_fitted(monkeypatch, tmp_path)
 def test_http_request_builds_method_headers_and_json_body(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         seen["req"] = req
         seen["timeout"] = timeout
         return FakeResponse(b'{"ok":true}', {"Content-Type": "application/json"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path, fetch_timeout_s=7)
 
     result = fetch.fetch(
@@ -201,11 +201,11 @@ def test_http_request_builds_method_headers_and_json_body(monkeypatch, tmp_path)
 def test_http_request_accepts_header_list_and_raw_body(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         seen["req"] = req
         return FakeResponse(b"accepted", {"Content-Type": "text/plain"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
 
     result = fetch.fetch(
         "https://example.test/patch",
@@ -237,7 +237,7 @@ def test_http_html_preserves_actionable_markdown_links_and_plain_pages(monkeypat
             ),
         ]
     )
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda _req, timeout: next(pages))
+    monkeypatch.setattr(fetch, "urlopen", lambda _req, timeout, _opened: next(pages))
     context = ToolContext(cwd=tmp_path)
 
     linked = fetch.fetch("https://example.test/guides/chapter/", context=context)
@@ -256,9 +256,9 @@ def test_http_text_over_cap_spills_full_response_using_standard_convention(
     body = "line of recoverable content\n" * 200
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(
-        fetch.urllib.request,
+        fetch,
         "urlopen",
-        lambda _req, timeout: FakeResponse(body.encode(), {"Content-Type": "text/plain"}),
+        lambda _req, timeout, _opened: FakeResponse(body.encode(), {"Content-Type": "text/plain"}),
     )
     context = ToolContext(cwd=tmp_path, max_tool_result_bytes=1024)
 
@@ -275,10 +275,10 @@ def test_http_text_over_cap_spills_full_response_using_standard_convention(
 
 
 def test_http_binary_response_returns_descriptor(monkeypatch, tmp_path):
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         return FakeResponse(b"\x00BIN", {"Content-Type": "application/octet-stream"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
 
     result = fetch.fetch("https://example.test/blob", context=ToolContext(cwd=tmp_path))
 
@@ -286,10 +286,10 @@ def test_http_binary_response_returns_descriptor(monkeypatch, tmp_path):
 
 
 def test_http_text_response_truncates_at_tool_result_limit(monkeypatch, tmp_path):
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         return FakeResponse(b"abcdef", {"Content-Type": "text/plain"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     monkeypatch.setenv("HOME", str(tmp_path))
     context = ToolContext(cwd=tmp_path, max_tool_result_bytes=4)
 
@@ -302,10 +302,10 @@ def test_http_text_response_truncates_at_tool_result_limit(monkeypatch, tmp_path
 
 
 def test_fetch_errors_return_error_strings_without_raising(monkeypatch, tmp_path):
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path)
 
     assert fetch.fetch("https://example.test/fail", context=context) == "ERROR: RuntimeError: boom"
@@ -455,7 +455,7 @@ def test_an_http_save_streams_to_disk_instead_of_reading_the_body(monkeypatch, t
     body = b"w" * (2 * 1024 * 1024)
     response = StreamingResponse(body, {"Content-Type": "application/octet-stream"})
     monkeypatch.setattr(
-        fetch.urllib.request, "urlopen", lambda _req, timeout: response
+        fetch, "urlopen", lambda _req, timeout, _opened: response
     )
     context = ToolContext(cwd=tmp_path)
 
@@ -496,7 +496,7 @@ def test_short_download_preserves_existing_target(tmp_path, monkeypatch):
         def read(self, size=-1):
             return self.stream.read(size)
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda *a, **kw: ShortResponse())
+    monkeypatch.setattr(fetch, "urlopen", lambda *a, **kw: ShortResponse())
     target = tmp_path / "out.bin"
     target.write_bytes(b"previous complete download")
     result = fetch.fetch("https://example.test/short", save="out.bin", context=ToolContext(cwd=tmp_path))

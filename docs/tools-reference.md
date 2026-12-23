@@ -607,9 +607,8 @@ truncation marker.
 
 Ctrl-C on a turn that has a kernel cell in flight interrupts that cell before the
 runtime abandons the worker running the tool call, so the next call does not
-queue behind a cell nobody is watching. The interrupt-on-cancel hook is
-`interrupt_inflight(context)` in `js/toolkit/python_kernel.py`, called from the
-runtime's cancel path (`js/turn_dispatch.py`).
+queue behind a cell nobody is watching. A cell an earlier call left running is
+not touched while the turn waits on something else.
 
 Cells run in the interpreter running js, never in a venv of their own: the
 `python3` kernelspec's `python` argv is replaced with `sys.executable`, so the

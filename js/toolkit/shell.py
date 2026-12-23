@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import atexit
-import contextlib
 import os
 import re
 import secrets
 import shlex
 import shutil
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -83,11 +83,6 @@ KEEP_FINISHED_JOBS = 5
 # Handles of finished jobs dropped from _JOBS, and the owner that ran each, so a
 # later poll on one is told it ended instead of that it never existed.
 _DROPPED: dict[str, str] = {}
-# Jobs a shell call is blocked waiting on right now, keyed by id() of the
-# ToolContext that made the call. A cancelled turn kills these (see
-# interrupt_inflight); a job whose call already returned a handle is not here.
-_BLOCKING: dict[int, list[tuple[str, CappedProcess]]] = {}
-
 
 class _ShellJob:
     def __init__(self, job_id: str, command: str, process: CappedProcess,
@@ -146,52 +141,18 @@ def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
         return mine[-1] if mine else None
 
 
-@contextlib.contextmanager
-def blocking_command(context: ToolContext | None, command: str, process: CappedProcess):
-    job = (command, process)
-    key = id(context)
-    with _JOBS_LOCK:
-        _BLOCKING.setdefault(key, []).append(job)
-    try:
-        yield
-    finally:
-        with _JOBS_LOCK:
-            jobs = _BLOCKING.get(key, [])
-            if job in jobs:
-                jobs.remove(job)
-            if not jobs:
-                _BLOCKING.pop(key, None)
-
-
-def live_tail(context: Any, command: Any, lines: int) -> tuple[list[str], float] | None:
+def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
     """The last ``lines`` lines a shell call on ``context`` has printed so far
     and how long it has run; None when no call running ``command`` is blocked
     there or it has printed nothing."""
-    with _JOBS_LOCK:
-        jobs = [process for cmd, process in _BLOCKING.get(id(context), ()) if cmd == command]
-    if not jobs:
+    waits = [what for what in context.stops.waiting_on() if what is not None and what[0] == command]
+    if not waits:
         return None
-    process = jobs[-1]
+    process = waits[-1][1]
     stream = process.stream("stdout")
     text = stream.read(stream.total - 8192, stream.total)
     shown = [line for line in text.decode("utf-8", errors="replace").splitlines() if line.strip()]
     return (shown[-lines:], process.elapsed()) if shown else None
-
-
-def interrupt_inflight(context: Any) -> int:
-    """Kill the commands a shell call on ``context`` is blocked waiting on.
-
-    The runtime calls this on the event loop when the turn running that call
-    is cancelled. The worker thread cannot be cancelled; killing the process
-    tree makes its wait return, so the turn ends now instead of at the call's
-    wait deadline. It only signals: the worker collects the output.
-    Returns how many jobs were signalled.
-    """
-    with _JOBS_LOCK:
-        jobs = list(_BLOCKING.get(id(context), ()))
-    for _, process in jobs:
-        process.send_kill()
-    return len(jobs)
 
 
 @atexit.register
@@ -310,13 +271,15 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
     return text if whole is None else ToolOutput(text, _framed(lead, whole, last))
 
 
-def _wait(job: _ShellJob, seconds: int, context: ToolContext, *, since_last: bool) -> str | ToolOutput:
+def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[], None], *,
+          since_last: bool) -> str | ToolOutput:
     """Wait for ``job`` and report on it (`_report`). One that outlives the
     wait is NOT killed unless SHELL_KILL_UNFINISHED says so: a long build or
     test run finishing on its own beats one killed at an arbitrary deadline,
     and the model gets a handle to come back to it instead of the operator
-    sitting through the wait. A poll waits 0 seconds and never kills."""
-    with blocking_command(context, job.command, job.process):
+    sitting through the wait. A poll waits 0 seconds and never kills. ``stop``
+    is what a cancelled turn does about it."""
+    with context.stoppable(stop, (job.command, job.process)):
         result = job.process.wait(seconds)
     if result is None and seconds and context.shell_kill_unfinished:
         result = job.process.kill()
@@ -404,7 +367,7 @@ def shell(
         return f"ERROR: {exc}"
     job = _ShellJob(job_id, command, process, keep_ansi, cap, context.task_owner, allowed, safe_env)
     _register_job(job)
-    return _wait(job, wait_s, context, since_last=False)
+    return _wait(job, wait_s, context, process.send_kill, since_last=False)
 
 
 def _shell_job_action(action: str, handle: str | None, timeout: int | None,
@@ -423,7 +386,8 @@ def _shell_job_action(action: str, handle: str | None, timeout: int | None,
                    else f"handle {job.id} had already exited")
         return _report(job, result, context, since_last=True, preface=preface)
     wait_s = 0 if action == "poll" else int_or_default(timeout, int(context.shell_wait_seconds), minimum=1)
-    return _wait(job, wait_s, context, since_last=True)
+    # ^C ends the wait; a job the model left running goes on.
+    return _wait(job, wait_s, context, job.process.stop_waiting, since_last=True)
 
 
 def tools() -> tuple[Tool, ...]:

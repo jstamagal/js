@@ -244,7 +244,7 @@ def test_the_output_of_a_command_still_running_can_be_read():
             time.sleep(0.05)
         assert tail is not None and tail[0] == ["first-line"]
     finally:
-        shell.interrupt_inflight(context)
+        context.stops.stop()
         worker.join(10)
     assert shell.live_tail(context, command, 6) is None
 
