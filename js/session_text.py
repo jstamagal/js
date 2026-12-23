@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from . import archive, memory, session_index, session_store, settings
-from .text_bytes import well_formed
+from .text_bytes import elide, well_formed
 from .toolkit import outcome as _outcomes
 
 USER = "you"
@@ -149,7 +149,7 @@ def _call_line(arguments: Any) -> str:
     command = arguments.get("command")
     if isinstance(command, str) and command.strip():
         line = "$ " + _lines(command)[0]
-        return line if len(line) <= _ARG_WIDTH else line[:_ARG_WIDTH - 1] + "…"
+        return elide(line, _ARG_WIDTH)
     pairs = []
     for key, value in arguments.items():
         if isinstance(value, (str, int, float, bool)) and str(value).strip():
@@ -157,7 +157,7 @@ def _call_line(arguments: Any) -> str:
         elif isinstance(value, list) and value and isinstance(value[0], str):
             pairs.append(f"{key}={(_lines(value[0]) or [''])[0]}")
     line = " ".join(pairs)
-    return line if len(line) <= _ARG_WIDTH else line[:_ARG_WIDTH - 1] + "…"
+    return elide(line, _ARG_WIDTH)
 
 
 def _outcome(name: str, content: Any, script: str = "") -> str:

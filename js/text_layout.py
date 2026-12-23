@@ -130,6 +130,16 @@ def cells(text: str) -> int:
     return sum(get_cwidth(char) for char in fset.plain(text).expandtabs(TAB))
 
 
+def elide(text: str, columns: int) -> str:
+    """``text`` in at most ``columns`` columns, ending in … when it is cut."""
+    if columns <= 0:
+        return ""
+    if cells(text) <= columns:
+        return text
+    head = text[:cut_points(text, columns - 1, words=False)[0]]
+    return (head if cells(head) < columns else "") + "…"
+
+
 def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = True) -> list[int]:
     """Where ``plain`` (one line, no newline) breaks into rows: the end of
     each row, the last one ``len(plain)``. The first row holds ``room``

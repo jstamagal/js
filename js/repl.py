@@ -84,6 +84,7 @@ from . import (
     setcmd,
     setting_values,
     settings,
+    settings_file,
     settings_watch,
     skills,
     snippets,
@@ -508,9 +509,7 @@ def _new_work(state: ReplState, cfg: Config) -> str:
     the main agent's agent, model, effort and directory."""
     live = state.config_for_turn(cfg)
     effort = live.reasoning_effort or ""
-    cwd, home = str(Path.cwd()), str(Path.home())
-    where = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
-    return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {where}"
+    return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {settings_file.shown(Path.cwd())}"
 
 
 def _wake_message() -> dict:
@@ -1012,7 +1011,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         editing=settings.knob(state.settings, "EDITING_MODE"),
         fmt=fmt,
         title=_chat_title(session_file) if top and session_file is not None else None,
-        directory=status_bar.home_short(Path.cwd()) if top else None,
+        directory=settings_file.shown(Path.cwd()) if top else None,
     )
 
 

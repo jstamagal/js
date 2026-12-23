@@ -10,7 +10,7 @@ import random
 
 import pytest
 
-from js import fset, messages as msgs, setcmd, status_bar
+from js import fset, messages as msgs, setcmd, status_bar, text_layout
 
 # The bar as js drew it before STATUS_FORMAT: `status_bar.status_line` and the
 # screen's `accent_clock`, as they were, the oracle the default format must match.
@@ -138,7 +138,7 @@ def _status_line_before(
     else:
         # Still too wide: keep the clock, throbber and session, cut the left group.
         room = width - status_bar._width(clock_text) - 1 - (status_bar._width(centre) + 1 if centre else 0)
-        session_text = status_bar._elide(session_text, room)
+        session_text = text_layout.elide(session_text, room)
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
         room = max(status_bar._width(clock_text), width - status_bar._width(tail) - 1)

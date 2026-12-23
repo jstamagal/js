@@ -30,8 +30,10 @@ from . import (
     promptexpand,
     run_assembly,
     session_store,
+    settings_file,
 )
 from .cli_options import invocation
+from .text_bytes import elide
 
 # A traced directive's source is shown on one line, cut to this many characters.
 _SOURCE_WIDTH = 60
@@ -310,19 +312,13 @@ def _first_line(origin: str, text: str) -> int:
     return raw.count("\n", 0, at) + 1 if at > 0 else 1
 
 
-def _shown(origin: str) -> str:
-    home = str(Path.home())
-    return "~" + origin[len(home):] if origin.startswith(home + os.sep) else origin
-
-
 def _seconds(value: float) -> str:
     return f"{value * 1000:.1f}ms" if value < 1 else f"{value:.2f}s"
 
 
 def _one_line(source: str) -> str:
     first, _sep, rest = source.partition("\n")
-    text = first + (" …" if rest else "")
-    return text if len(text) <= _SOURCE_WIDTH else text[:_SOURCE_WIDTH - 1] + "…"
+    return elide(first + (" …" if rest else ""), _SOURCE_WIDTH)
 
 
 def _detail(d: promptexpand.Directive) -> str:
@@ -348,7 +344,7 @@ def _print_plain(agent: str, system: str | None, sections: list[Section]) -> Non
     its role and origin."""
     out = sys.stdout
     pieces = [("system", agent, system)] if system is not None else []
-    pieces += [(section.role, _shown(section.origin), section.text)
+    pieces += [(section.role, settings_file.shown(section.origin), section.text)
                for section in sections if section.role != "system" and section.sent]
     if len(pieces) == 1:
         text = pieces[0][2]
@@ -365,7 +361,7 @@ def _print_trace(sections: list[Section]) -> None:
     out = sys.stdout
     count, seconds = 0, 0.0
     for section in sections:
-        out.write(msgs.EXPAND_SECTION.text(role=section.role, origin=_shown(section.origin)) + "\n")
+        out.write(msgs.EXPAND_SECTION.text(role=section.role, origin=settings_file.shown(section.origin)) + "\n")
         text = section.text
         out.write(text if text.endswith("\n") or not text else text + "\n")
         if section.directives:

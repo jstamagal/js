@@ -74,7 +74,6 @@ from .login_tui_kit import (
     Line,
     PromptView,
     View,
-    cut,
     described,
     fade_rule,
     fit,
@@ -94,6 +93,7 @@ from .login_tui_providers import (
     open_models,
 )
 from .login_tui_settings import Collected, SettingsView, collect, entries
+from .text_layout import elide
 
 TABS = ("providers", "keys", "roles", "settings")
 _TAB_NAMES = (msgs.LOGIN_TAB_PROVIDERS, msgs.LOGIN_TAB_KEYS, msgs.LOGIN_TAB_ROLES, msgs.LOGIN_TAB_SETTINGS)
@@ -380,14 +380,14 @@ class RolesView(View):
         extra: list[Line] = []
         chain = model_roles.chain(row.name)[1:]
         if chain:
-            extra.append([("quiet", cut(msgs.LOGIN_ROLE_FALLS_BACK.text(chain=" → ".join(chain)), room))])
+            extra.append([("quiet", elide(msgs.LOGIN_ROLE_FALLS_BACK.text(chain=" → ".join(chain)), room))])
         if known is not None and not known.wired:
-            extra.append([("money", cut(msgs.LOGIN_ROLE_NOT_WIRED.text(), room))])
+            extra.append([("money", elide(msgs.LOGIN_ROLE_NOT_WIRED.text(), room))])
         if row.name == model_roles.DEFAULT:
             for key in ("MODEL", "EFFORT"):
                 source = self.app.collected.sources.get(key)
                 if source is not None and source != self.app.settings_file:
-                    extra.append([("money", cut(msgs.LOGIN_ROLE_DEFAULT_FROM.text(setting=key, path=settings_file.shown(source)),
+                    extra.append([("money", elide(msgs.LOGIN_ROLE_DEFAULT_FROM.text(setting=key, path=settings_file.shown(source)),
                                                 room))])
         return [("value", row.name.upper())], described(text, room, extra)
 

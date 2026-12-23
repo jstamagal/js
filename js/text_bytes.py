@@ -1,10 +1,17 @@
-from __future__ import annotations
-
-"""UTF-8 accounting for model-facing text budgets.
+"""UTF-8 accounting for model-facing text budgets, and a cut to a number of
+characters (`elide`).
 
 A lone surrogate (from `json.loads('"\\ud800"')` or a surrogateescape read)
 has no UTF-8 form; it counts and cuts as the `?` that `errors="replace"`
 writes, so a budget check never raises."""
+
+from __future__ import annotations
+
+
+def elide(text: str, limit: int) -> str:
+    """``text`` in at most ``limit`` characters, ending in … when it is cut.
+    `text_layout.elide` counts terminal cells."""
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def _utf8(text: str) -> bytes:

@@ -353,15 +353,6 @@ def _table(message: msgs.Message, field: str, rows: list[tuple[str, str]], width
     return lines
 
 
-def _elide(text: str, room: int) -> str:
-    """``text`` in at most ``room`` cells, cut short with an ellipsis."""
-    if text_layout.cells(text) <= room:
-        return text
-    if room <= 1:
-        return ""
-    return text[:text_layout.cut_points(text, room - 1, words=False)[0]] + "…"
-
-
 # The cells each level of the tree takes.
 _TREE_LEVEL = 3
 
@@ -398,13 +389,13 @@ def _row_lines(rows: list[dict], *, marks: bool = True) -> list[Line]:
                  else msgs.WINDOW_MARK_ACTIVE.words() if row["active"] else " ") if marks else "")
         tree = _tree(row.get("last", ()))
         room = max(1, who_width - text_layout.cells(tree))
-        who = _pad(_elide(_who(row), room), room)
+        who = _pad(text_layout.elide(_who(row), room), room)
         doing = row["doing"] + "  " if row["doing"] else ""
         if doing or row["task"]:
             state = _pad(state, state_width)
         number = str(row["number"]).rjust(number_width)
         used = text_layout.cells(f"{number}{mark} {tree}{who}  {state}  {doing}")
-        task = _elide(row["task"], width - used) if row["task"] else ""
+        task = text_layout.elide(row["task"], width - used) if row["task"] else ""
         lines.append((msgs.WINDOW_ROW, {"number": number, "mark": mark, "tree": tree, "who": who,
                                         "state": state, "doing": doing, "task": task}))
     return lines

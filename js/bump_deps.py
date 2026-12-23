@@ -43,6 +43,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import config, messages as msgs, paths, settings
+from .text_bytes import elide
 
 PROJECT = "js"
 BRANCH_PREFIX = "bump-deps-"
@@ -127,7 +128,7 @@ def error_of(output: str) -> str:
     start = next((i for i, line in enumerate(lines) if re.match(r"(error|fatal)\b|×", line, re.I)),
                  len(lines) - 1)
     text = " ".join(line.strip(" │╰─▶×") for line in lines[start:start + 6])
-    return text if len(text) <= 400 else text[:399] + "…"
+    return elide(text, 400)
 
 
 # --- the lock file and pyproject.toml -------------------------------------

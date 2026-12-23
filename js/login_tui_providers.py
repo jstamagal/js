@@ -51,7 +51,6 @@ from .login_tui_kit import (
     PickItem,
     PromptView,
     View,
-    cut,
     described,
     fit,
     humanize_tokens,
@@ -65,6 +64,7 @@ from .login_tui_kit import (
     wrap,
 )
 from .login_tui_settings import DefaultsView
+from .text_layout import elide
 
 _NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
@@ -236,15 +236,15 @@ def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
              msgs.LOGIN_FACT_HEADERS.text(headers=shown_headers(login.provider_headers) or msgs.NONE_VALUE.text())]
     lines: list[Line] = [[("plain", line)] for line in wrap(" · ".join(facts), room)]
     defaults = login_defaults.render(login.defaults)
-    lines.append([("quiet", cut(msgs.LOGIN_FACT_DEFAULTS.text(defaults=defaults or msgs.NONE_VALUE.text()), room))])
+    lines.append([("quiet", elide(msgs.LOGIN_FACT_DEFAULTS.text(defaults=defaults or msgs.NONE_VALUE.text()), room))])
     status = provider_status(login, count)
     if status == "money":
-        lines.append([("money", cut(msgs.LOGIN_NO_MODELS_CACHED.text(), room))])
+        lines.append([("money", elide(msgs.LOGIN_NO_MODELS_CACHED.text(), room))])
     elif status == "bad":
-        lines.append([("bad", cut(msgs.LOGIN_NEEDS_KEY.text(), room))])
+        lines.append([("bad", elide(msgs.LOGIN_NEEDS_KEY.text(), room))])
     model = str(app.collected.settings.get("MODEL") or "")
     if model.startswith(login.provider_id + "/"):
-        lines.append([("good", cut(msgs.LOGIN_MAIN_MODEL_HERE.text(model=model), room))])
+        lines.append([("good", elide(msgs.LOGIN_MAIN_MODEL_HERE.text(model=model), room))])
     return lines
 
 
@@ -658,7 +658,7 @@ class ProviderForm(View):
                 cursor_line = len(lines) - 1
             clicks[len(lines) - 1] = lambda _x, index=index: self._focus(index)
             if f.error:
-                lines.append([("", " " * label_w), ("bad", cut(f.error, value_w))])
+                lines.append([("", " " * label_w), ("bad", elide(f.error, value_w))])
         if buttons:
             lines.append(buttons)
             if self.cursor in button_lines:
@@ -1019,7 +1019,7 @@ class ModelChecklist(View):
                 line += [("quiet", "   "), ("good", msgs.LOGIN_MODELS_NEW.text(count=len(self.new)))]
             head.append(line)
         if self.problem:
-            head.append([("bad", cut(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=self.problem), room))])
+            head.append([("bad", elide(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=self.problem), room))])
         head.append([])
         ctx_w = 6
         defaults_w = max(0, min(30, room // 3))
@@ -1045,7 +1045,7 @@ class ModelChecklist(View):
             defaults = login_defaults.render(self.draft.model_defaults.get(model))
             lines.append([(box[1], box[0] + " "), ("value" if model in self.kept else "plain", pad(model, name_w)),
                           ("", " "), ("quiet", rpad(humanize_tokens(context), ctx_w)), ("", "  "),
-                          (tag_style, pad(tag, 10)), ("", " "), ("label", cut(defaults, defaults_w))])
+                          (tag_style, pad(tag, 10)), ("", " "), ("label", elide(defaults, defaults_w))])
             clicks[index] = self.click(index)
         lines.append([])
         lines.append([("label", msgs.LOGIN_ADD_MODEL_ID.text())])
@@ -1063,14 +1063,14 @@ class ModelChecklist(View):
         if model in self.new:
             lines.append([("good", msgs.LOGIN_MODEL_IS_NEW.text())])
         if model in self.gone:
-            lines.append([("money", cut(msgs.LOGIN_MODEL_IS_GONE.text(), room))])
+            lines.append([("money", elide(msgs.LOGIN_MODEL_IS_GONE.text(), room))])
         if self.tags.get(model) not in (None, "", "openai"):
-            lines.append([("quiet", cut(msgs.LOGIN_MODEL_DIALECT.text(dialect=self.tags[model]), room))])
+            lines.append([("quiet", elide(msgs.LOGIN_MODEL_DIALECT.text(dialect=self.tags[model]), room))])
         defaults = login_defaults.render(self.draft.model_defaults.get(model))
-        lines.append([("quiet", cut(msgs.LOGIN_MODEL_DEFAULTS.text(defaults=defaults or msgs.NONE_VALUE.text()), room))])
+        lines.append([("quiet", elide(msgs.LOGIN_MODEL_DEFAULTS.text(defaults=defaults or msgs.NONE_VALUE.text()), room))])
         provider = providers.get_provider(self.pid)
         if provider is not None and not provider.models_list_validates_auth:
-            lines.append([("money", cut(msgs.LOGIN_LISTING_NOT_PROOF.text(), room))])
+            lines.append([("money", elide(msgs.LOGIN_LISTING_NOT_PROOF.text(), room))])
         return lines
 
     def press(self) -> None:

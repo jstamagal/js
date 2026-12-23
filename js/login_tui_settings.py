@@ -50,7 +50,6 @@ from .login_tui_kit import (
     PickItem,
     TextEdit,
     View,
-    cut,
     fit,
     matches,
     pad,
@@ -59,6 +58,7 @@ from .login_tui_kit import (
     typeahead_matches,
     wrap,
 )
+from .text_layout import elide
 
 REMOVE = settings_file.REMOVE
 UI_FILE = "settings_ui.json"
@@ -941,7 +941,7 @@ class DefaultsView(RowsView):
         lines = [[("quiet", line)] for line in wrap(self.scope_help, room)]
         if current is None:
             return lines
-        return [[("quiet", cut(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
+        return [[("quiet", elide(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
                 *lines]
 
     def title(self) -> Line:

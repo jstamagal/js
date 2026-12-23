@@ -13,6 +13,7 @@ import httpx
 import httpx2
 
 from . import fset, messages as msgs, output, provider_errors, routing
+from .text_bytes import elide
 
 
 @dataclass(frozen=True)
@@ -202,8 +203,7 @@ def _one_line(err: BaseException) -> str:
 
 
 def _capped(text: str) -> str:
-    line = " ".join(text.split())
-    return line if len(line) <= _DETAIL_WIDTH else line[:_DETAIL_WIDTH - 1] + "…"
+    return elide(" ".join(text.split()), _DETAIL_WIDTH)
 
 
 def _failure(kind: msgs.Message, detail: str) -> msgs.Said:

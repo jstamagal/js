@@ -129,6 +129,29 @@ def test_a_typed_model_id_leads_when_nothing_cached_holds_it():
     assert "two words" not in picker.rows
 
 
+def test_a_click_moves_the_cursor_and_a_second_one_opens_the_row():
+    for name in ("one", "two"):
+        logins.save_login(logins.Login(name, provider_api_key="k"))
+    logins.cache_models("two", ["m1", "m2"])
+    screen = login_tui.LoginScreen("providers")
+
+    def click(row: int) -> None:
+        screen.top().body(80, 20).clicks[row](0)
+
+    click(1)
+    assert screen.top().cursor == 1 and isinstance(screen.top(), login_tui_providers.ProvidersView)
+    click(1)
+    assert isinstance(screen.top(), login_tui_providers.ProviderDetail) and screen.top().pid == "two"
+
+    screen.pop()
+    login_tui_providers.open_models(screen, "two")
+    checklist = screen.top()
+    click(1)
+    assert checklist.kept == {"m1", "m2"}
+    click(1)  # in the checklist a click on the cursor's row is space, not Enter
+    assert checklist.kept == {"m1"} and screen.top() is checklist
+
+
 def test_every_line_fits_the_screen():
     logins.save_login(logins.Login("a-provider-with-a-very-long-name", provider_api_key="k",
                                    provider_base_url="http://" + "x" * 120))

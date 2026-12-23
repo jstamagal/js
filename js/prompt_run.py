@@ -22,7 +22,6 @@ from . import (
     agent_messages,
     attach,
     board,
-    board_cli,
     command_line,
     context_window,
     conversation,
@@ -55,6 +54,7 @@ from . import (
     session_summary,
     setting_values,
     settings,
+    settings_file,
     snippets,
     standalone_hooks,
     stats,
@@ -598,7 +598,7 @@ def _finished_task_notes(chat: Conversation) -> list[str]:
 def _say_board(telemetry, root: Path) -> None:
     """A `-d` run's line, at its first subagent: how to follow the board."""
     with transcript_mod.transcript_stdio(telemetry):
-        msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=board_cli.shown(board.log_file()))
+        msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
 
 
 def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, echo_user,

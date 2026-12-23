@@ -22,6 +22,7 @@ from rich.text import Text
 from . import fset, media_preview, messages as msgs, settings as _settings
 from .control_sequences import SGR, clean
 from .display import Theme, render_console, setting, theme
+from .text_bytes import elide
 from .text_layout import TAB, block_width, cells, cut_points
 from .toolkit import outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
@@ -446,7 +447,7 @@ def fold_label(name: str, args: dict | None) -> str:
     if declared(name).fold_by_program:
         words = text.split()
         return " ".join(words[:2]) if words[:1] == ["git"] else (words[0] if words else "")
-    return text if len(text) <= 24 else text[:23] + "…"
+    return elide(text, 24)
 
 
 def render_fold(name: str, calls: list[dict | None], *, running: int = 0,

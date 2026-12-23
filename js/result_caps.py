@@ -10,7 +10,7 @@ from typing import Any
 
 from . import imagefit, tool_result_messages, toolkit as T
 from .media import IMAGE_RESULT_PREFIX
-from .text_bytes import byte_size, cap_text, well_formed
+from .text_bytes import byte_size, cap_text, elide, well_formed
 from .toolkit.core import Output, ToolContext, ToolResult
 from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
 
@@ -89,10 +89,6 @@ _MEDIA_NOTICE = object()
 _MEDIA_NOTICE_MAX = 240
 
 
-def _clip_name(text: str) -> str:
-    return text if len(text) <= 48 else text[:47] + "…"
-
-
 def _is_media_notice(block: dict) -> bool:
     return block.get("media_notice") is _MEDIA_NOTICE
 
@@ -107,7 +103,7 @@ def _without_notice_marks(result: ToolResult) -> ToolResult:
 
 def _media_notice(kind: str, mime: str, reason: str) -> str:
     """js's one notice for a media block it did not send."""
-    notice = f'[{_clip_name(str(kind))} {_clip_name(str(mime))} dropped: {reason}]'
+    notice = f'[{elide(str(kind), 48)} {elide(str(mime), 48)} dropped: {reason}]'
     return cap_text(notice, _MEDIA_NOTICE_MAX, "]")
 
 
@@ -124,10 +120,10 @@ def _with_short_names(block: dict) -> dict:
     metadata line stays small."""
     out = dict(block)
     if "mimeType" in out:
-        out["mimeType"] = _clip_name(str(out["mimeType"]))
+        out["mimeType"] = elide(str(out["mimeType"]), 48)
     resource = out.get("resource")
     if isinstance(resource, dict):
-        out["resource"] = {**resource, **{key: _clip_name(str(resource[key]))
+        out["resource"] = {**resource, **{key: elide(str(resource[key]), 48)
                                           for key in ("uri", "mimeType", "name") if key in resource}}
     return out
 

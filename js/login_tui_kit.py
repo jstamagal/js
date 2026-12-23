@@ -24,6 +24,7 @@ from typing import Any
 from prompt_toolkit.utils import get_cwidth
 
 from . import fset, messages as msgs
+from .text_layout import elide
 
 Part = tuple[str, str]   # (a palette name, text)
 Line = list[Part]
@@ -90,32 +91,15 @@ def width(parts: Sequence[Part]) -> int:
     return sum(get_cwidth(text) for _name, text in parts)
 
 
-def cut(text: str, room: int) -> str:
-    """``text`` cut to ``room`` cells, with … where it was cut."""
-    if room <= 0:
-        return ""
-    if get_cwidth(text) <= room:
-        return text
-    out: list[str] = []
-    used = 0
-    for char in text:
-        cells = get_cwidth(char)
-        if used + cells > room - 1:
-            break
-        out.append(char)
-        used += cells
-    return "".join(out) + "…"
-
-
 def pad(text: str, cells: int) -> str:
     """``text`` cut or padded with spaces to ``cells`` cells."""
-    text = cut(text, cells)
+    text = elide(text, cells)
     return text + " " * (cells - get_cwidth(text))
 
 
 def rpad(text: str, cells: int) -> str:
     """``text`` cut or right-aligned in ``cells`` cells."""
-    text = cut(text, cells)
+    text = elide(text, cells)
     return " " * (cells - get_cwidth(text)) + text
 
 
@@ -128,7 +112,7 @@ def fit(parts: Sequence[Part], room: int, fill: str = "") -> Line:
         left = room - used
         if left <= 0:
             break
-        piece = cut(text, left) if get_cwidth(text) > left else text
+        piece = elide(text, left) if get_cwidth(text) > left else text
         out.append((name, piece))
         used += get_cwidth(piece)
     if used < room:

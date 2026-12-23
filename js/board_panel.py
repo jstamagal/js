@@ -27,12 +27,10 @@ def line(msg: swarm.Msg, columns: int) -> str:
     fields = {"seat": msg.sender, "kind": msg.kind, "text": text}
     over = text_layout.cells(msgs.BOARD_PANEL_LINE.plain(**fields)) - columns
     if over > 0 and text:
-        room = text_layout.cells(text) - over - 1
-        fields["text"] = text[:text_layout.cut_points(text, room, words=False)[0]] + "…" if room > 0 else "…"
+        fields["text"] = text_layout.elide(text, max(text_layout.cells(text) - over, 1))
     shown = msgs.BOARD_PANEL_LINE.line(**fields)
     if text_layout.cells(shown) > columns:
-        plain = fset.plain(shown)
-        shown = plain[:text_layout.cut_points(plain, max(columns - 1, 0), words=False)[0]] + "…"
+        shown = text_layout.elide(fset.plain(shown), columns)
     return shown
 
 

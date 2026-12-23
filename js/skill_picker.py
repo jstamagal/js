@@ -21,6 +21,7 @@ from prompt_toolkit.styles import Style
 
 from . import fset, keys, messages as msgs, picker, skills
 from .skills import SkillMetadata
+from .text_bytes import elide
 
 _MOVES = picker.MOVES
 SKILL_KEYMAPS: dict[str, keys.Keymap] = {
@@ -166,7 +167,7 @@ class SkillPicker:
             selected = index == self.cursor
             off = skill.name.casefold() in self.off
             mark = msgs.SKILLS_OFF if off else msgs.SKILLS_ON
-            name = skill.name if len(skill.name) <= name_width else skill.name[:name_width - 1] + "…"
+            name = elide(skill.name, name_width)
             text = (f"{'>' if selected else ' '} {mark.words()} {name:<{name_width}}  "
                     f"{skill.source:<{source_width}}  {skill.description}")
             style = "class:selected" if selected else "class:off" if off else ""
