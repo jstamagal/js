@@ -24,20 +24,14 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 _CHARS_PER_LINE = 200
 
 
-class NotebookError(Exception):
-    """The file is not a notebook js can show. The message is one line."""
-
-
-def _load(data: bytes) -> dict:
+def _load(data: bytes) -> dict | None:
+    """The notebook ``data`` holds, None when it is not one js can show."""
     try:
         notebook = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise NotebookError(f"not valid notebook JSON: {exc}") from exc
-    if not isinstance(notebook, dict) or not isinstance(notebook.get("cells"), list):
-        raise NotebookError("not a notebook: no cells list")
-    if not all(isinstance(cell, dict) for cell in notebook["cells"]):
-        raise NotebookError("not a notebook: a cell is not an object")
-    return notebook
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    cells = notebook.get("cells") if isinstance(notebook, dict) else None
+    return notebook if isinstance(cells, list) and all(isinstance(cell, dict) for cell in cells) else None
 
 
 def _text(value: Any) -> str:
@@ -148,9 +142,8 @@ def read_view(target: Path, context: ToolContext) -> str | None:
         data = read_regular_bytes(target)
     except OSError as exc:
         return f"ERROR: {exc}"
-    try:
-        notebook = _load(data)
-    except NotebookError:
+    notebook = _load(data)
+    if notebook is None:
         return None
     content_hash = hash_bytes(data)
     context.reads.remember(target, content_hash, whole_file=False)
