@@ -31,7 +31,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import home as home_mod, messages as msgs, oslock, paths, settings_file
+from . import home as home_mod, messages as msgs, paths, settings_file
 
 
 @dataclass
@@ -146,8 +146,6 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
     had_schedule_logs = False
     try:
         if backup:
-            # This process's own hold on the home would follow it into the rename.
-            oslock.release_home(home)
             moved = backup_name(home, archive)
             # A scheduled job appends to a log here; without the directory its line fails.
             had_schedule_logs = paths.schedule_logs_dir(home).is_dir()

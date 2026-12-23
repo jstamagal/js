@@ -576,15 +576,9 @@ file (the path under the home) so a resume gets the same one.
 There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
-while its directory is held); its `session.jsonl`, held alone by a writer;
-and the home's `var/sessions/`,
-held shared by every process that starts a chat, for as long as it runs.
+while its directory is held); and its `session.jsonl`, held alone by a
+reader or writer of the history.
 Deleting `var/cache/` at any time loses only what js rebuilds.
-
-`js init -b` and `-a` hold `var/sessions/` alone through the check and the move,
-and refuse while any chat in the home is held, any process holds the home, or
-another process has a file in it open (a js of the layout before, which
-holds no lock).
 
 The per-agent `var/cache/agents/<agent>/` directory is created when something
 is written there. The agent id is validated (`^[A-Za-z0-9_-]+$`) *before* any
@@ -903,7 +897,7 @@ them from its kept tail on load.
 `/name <text>` appends a `title` record; `/name` alone prints the title. The
 newest title is the session's name in `--list-sessions --json`.
 
-`load_replay_messages()` (and `load_messages()`, which reads through it) ignores:
+`load_replay_messages()` ignores:
 
 - malformed JSON lines
 - unknown versions

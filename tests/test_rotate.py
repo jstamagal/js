@@ -135,7 +135,7 @@ def test_a_rotated_session_keeps_its_bytes_and_its_place_in_the_mirror(project):
 
 def test_a_rotated_session_is_listed_searched_and_read(project):
     session = _session(project, "2026-09-01T1200-ab12", "the zebra crossing")
-    rows_before = [row.lines for row in session_text.rows(session)]
+    rows_before = [row.lines for row in session_text.parse(session).rows()]
 
     _rotate()
 
@@ -145,7 +145,7 @@ def test_a_rotated_session_is_listed_searched_and_read(project):
     [listed] = [record for record in listing if record["path"] == str(session)]
     assert listed["user_turns"] == 1
     assert listed["archived"] is True
-    assert [row.lines for row in session_text.rows(session)] == rows_before
+    assert [row.lines for row in session_text.parse(session).rows()] == rows_before
     name = session.parent.name
     assert session_store.find(name, Path(name), session.parent.parent) == session
     assert not session.exists()
@@ -160,7 +160,7 @@ def test_resolving_a_rotated_session_restores_it_and_says_so(project, capsys):
 
     assert found == session
     assert _digest(session) == digest
-    assert len(memory.load_messages(session)) == 2
+    assert len(memory.load_replay_messages(session)) == 2
     assert "kept" in capsys.readouterr().err
 
 
@@ -170,7 +170,7 @@ def test_appending_to_a_rotated_session_continues_it(project):
 
     memory.append_message(session, {"role": "user", "content": "more words"})
 
-    assert [m["content"] for m in memory.load_messages(session)] == ["first words", "noted", "more words"]
+    assert [m["content"] for m in memory.load_replay_messages(session)] == ["first words", "noted", "more words"]
     assert not archive.archives_of(session)
 
 
@@ -474,7 +474,7 @@ def test_a_rotation_stopped_before_the_original_was_removed_reads_and_rotates_ag
     os.utime(session, (OLD, OLD))
     assert copy.is_file() and session.is_file()
 
-    assert memory.load_messages(session)[0]["content"] == "stale"
+    assert memory.load_replay_messages(session)[0]["content"] == "stale"
     _rotate()
 
     assert not session.exists()
@@ -542,7 +542,7 @@ def test_gz_round_trips(project):
     assert archive.archive_path(session, "gz").is_file()
     assert not session.exists()
     # Loading the conversation puts it back.
-    assert memory.load_messages(session)[0]["content"] == "stale"
+    assert memory.load_replay_messages(session)[0]["content"] == "stale"
     assert _digest(session) == digest
     assert not archive.archives_of(session)
 

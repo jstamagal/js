@@ -91,7 +91,7 @@ def test_display_is_separate_from_answer_transcript_and_session(monkeypatch, tmp
     assert messages[-1]["reasoning_content"] == THOUGHT
     memory.persist_messages(cfg.session_file, messages)
     saved = cfg.session_file.read_bytes()
-    reloaded = memory.load_messages(cfg.session_file, preserve_reasoning=True)
+    reloaded = memory.load_replay_messages(cfg.session_file)
     assert reloaded[-1]["reasoning_content"] == THOUGHT
     assert history_record.history_to_ai_messages("system", reloaded, provider_id="openai")[-1].reasoning == THOUGHT
     memory.persist_messages(cfg.session_file, reloaded)
@@ -115,7 +115,7 @@ def test_cancel_during_reasoning_retains_partial_history(monkeypatch, tmp_path):
     assert messages[-1]["reasoning_content"] == THOUGHT
     assert messages[-1]["incomplete_reason"] == "cancelled"
     memory.persist_messages(cfg.session_file, messages)
-    assert memory.load_messages(cfg.session_file, preserve_reasoning=True)[-1] == messages[-1]
+    assert memory.load_replay_messages(cfg.session_file)[-1] == messages[-1]
 
 
 @pytest.mark.parametrize("level", [1, 2, 3])
@@ -325,7 +325,7 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
             assert THOUGHT not in control_sequences.clean(scroll.text)
             assert "answer" in control_sequences.clean(scroll.text)
             memory.persist_messages(cfg.session_file, messages)
-            assert memory.load_messages(cfg.session_file, preserve_reasoning=True)[-1]["reasoning_content"] == THOUGHT
+            assert memory.load_replay_messages(cfg.session_file)[-1]["reasoning_content"] == THOUGHT
             scroll.toggle_all()
             assert THOUGHT in control_sequences.clean(scroll.text)
     asyncio.run(drive())
@@ -348,7 +348,7 @@ def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, 
     displayed = capsys.readouterr()
     assert (THOUGHT in control_sequences.clean(displayed.err)) is (level > 0)
     assert THOUGHT not in displayed.out
-    messages = memory.load_messages(cfg.session_file, preserve_reasoning=True)
+    messages = memory.load_replay_messages(cfg.session_file)
     assert messages[-1]["reasoning_content"] == THOUGHT
     if cancel:
         assert messages[-1]["incomplete_reason"] == "cancelled"

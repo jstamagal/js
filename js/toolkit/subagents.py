@@ -321,22 +321,17 @@ def _reserve_worker_session(agent_dir: Path, parent_chat: Path, agent: str) -> P
 @contextmanager
 def worker_session(session_file: Path):
     """Hold one worker's conversation through replay, execution and
-    persistence: its chat's directory, held alone (`oslock.hold_chat`)."""
+    persistence: its chat's directory, held alone (`oslock.ChatHold`)."""
     if session_file == Path(os.devnull):
         yield
         return
     chat = session_store.chat_of(session_file.resolve())
-    if chat.is_relative_to(paths.home()):
-        oslock.hold_home(paths.home())
     try:
-        hold = oslock.hold_chat(chat, oslock.EXCLUSIVE, wait=False)
-        hold.__enter__()
+        hold = oslock.ChatHold(chat, oslock.EXCLUSIVE, wait=False)
     except oslock.Busy as exc:
         raise ValueError(f"worker session is already running: {session_file}") from exc
-    try:
+    with hold:
         yield
-    finally:
-        hold.__exit__(None, None, None)
 
 
 def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None) -> Any:

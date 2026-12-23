@@ -110,7 +110,7 @@ def test_a_rotation_skips_a_chat_another_process_is_in(tmp_path):
 def test_a_chat_opened_during_a_rotation_waits_for_it(tmp_path):
     chat = _chat()
     session_store.append(chat, {"kind": "mark", "marker": "x"})
-    with oslock.hold_chat(chat.parent, oslock.EXCLUSIVE):
+    with oslock.ChatHold(chat.parent, oslock.EXCLUSIVE):
         archive.archive_file(chat, "xz")
         child = subprocess.Popen([sys.executable, "-c", textwrap.dedent(f"""
             from pathlib import Path

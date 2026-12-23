@@ -16,7 +16,7 @@ from test_agent_messages import _agent
 from turn_driver import js, reply
 
 from js import messages as msgs, run_cap, runtime, session_store, status_bar, usage as usage_mod
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.run_cap import Caps, Limit, RunCap
 
 
@@ -162,7 +162,7 @@ def test_a_token_cap_stops_a_p_run_as_c_does_and_exits_124(tmp_path, monkeypatch
         assert msgs.CAP_LEFT.text(left=left) in err
     assert msgs.CAP_RAN_OUT_TOKENS.text(cap="1k", spent="1,230") in err
     assert msgs.TURN_INTERRUPTED.text() not in err
-    roles = [m["role"] for m in load_messages(_session(tmp_path, "kept"))]
+    roles = [m["role"] for m in load_replay_messages(_session(tmp_path, "kept"))]
     assert roles[:1] == ["user"] and "assistant" in roles
 
 

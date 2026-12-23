@@ -113,7 +113,6 @@ persists each completed turn.
 | `js/session_index.py` | the index `var/cache/sessions.sqlite`: stored after every write (`store`), caught up before a listing (`catch_up`), rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
 | `js/session_picker.py` | `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
-| `js/session_query.py` | the picker's kinds, query grammar, filters and default order in Python: the reference the binary is checked against (`tests/test_session_query_parity.py`) |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |

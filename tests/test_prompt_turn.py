@@ -11,7 +11,7 @@ from test_agent_messages import _agent, _model
 from turn_driver import js, reply
 
 from js import cli, memory, messages as msgs, runtime, session_store
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.model_client import ModelStreamResult
 
 
@@ -30,7 +30,7 @@ def test_the_prompt_is_in_the_session_before_the_model_is_called(tmp_path, monke
     on_disk: list[list[dict]] = []
 
     def stream(**kwargs):
-        on_disk.append(load_messages(session))
+        on_disk.append(load_replay_messages(session))
         return _answer(kwargs, "done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)

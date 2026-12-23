@@ -18,7 +18,7 @@ from turn_driver import reply
 
 from js import runtime
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 
 ANSWER = "Hello from the fake model"
 
@@ -39,6 +39,6 @@ def test_a_typed_line_gets_a_streamed_answer_on_screen(monkeypatch, tmp_path, ca
     assert len(calls) == 1 and "say hi" in str(calls[0][-1])
     assert ANSWER in capsys.readouterr().out  # the stub screen mirrors the scrollback to stdout
     [session] = (tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl")
-    assert [m["role"] for m in load_messages(session)] == ["user", "assistant"]
+    assert [m["role"] for m in load_replay_messages(session)] == ["user", "assistant"]
     log = (session.parent / "screen.log").read_text(encoding="utf-8")
     assert "say hi" in log and ANSWER in log

@@ -197,7 +197,7 @@ twice); js repairs those epochs (`memory._Reappends`).
 ## `session.txt`
 
 A derived transcript for people and `rg`. Regenerated after each write while
-`SESSION_TEXT_AUTO_REFRESH` is on (default); `session_text.render(path)` builds it
+`SESSION_TEXT_AUTO_REFRESH` is on (default); `session_text.parse(path).text()` builds it
 from scratch.
 
 ```

@@ -242,7 +242,6 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/conversation.py` | `Conversation`: replay → turn → save, used by `-p`, subagents, swarm and library callers (`ask()` adds between-turn compaction; swarm and `-p` use it, subagent runs do not); mode/model-switch notes; idle compaction |
 | `js/session_text.py` | `session.txt` rendering and refresh; the index summary, preview and message rows |
 | `js/session_index.py` | `var/cache/sessions.sqlite` (summaries, message rows, FTS5); `catch_up` |
-| `js/session_query.py` | search grammar and hidden kinds in Python (the binary's test reference) |
 | `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `--list-sessions` |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
 | `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /compact /stats /copy /view /quit`, `/cd /jail` |

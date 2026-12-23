@@ -38,7 +38,7 @@ from js import (
     text_layout,
 )
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.toolkit import ToolContext, subagents, task_jobs, task_tree
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -455,7 +455,7 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
                 ]
 
                 for owner, prompt in ((typed, "typed work"), (worker, "model work")):
-                    records = load_messages(Path(owner.launch["session_file"]))
+                    records = load_replay_messages(Path(owner.launch["session_file"]))
                     assert [row["content"] for row in records if row.get("role") == "user"] == [prompt]
                 log = Path(cfg.session_file).with_name("screen.log").read_text()
                 assert counts(log, worker.who()) == (1, 1)

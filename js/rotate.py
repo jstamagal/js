@@ -291,7 +291,7 @@ def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple
             for record in records:
                 chat = session_store.chat_of(record)
                 if chat.is_dir():
-                    held.enter_context(oslock.hold_chat(chat, oslock.EXCLUSIVE, wait=False))
+                    held.enter_context(oslock.ChatHold(chat, oslock.EXCLUSIVE, wait=False))
             streams = {record: held.enter_context(open(record, "rb")) for record in records if record.is_file()}
             for stream in streams.values():
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

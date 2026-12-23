@@ -92,7 +92,7 @@ def test_surface_marks_survive_compaction_but_not_reset(tmp_path):
     memory.append_tool_surface(path, snapshot)
     memory.append_mark(path, 'compaction:' + json.dumps({'summary': 'summary', 'keep_from': 0}))
     assert memory.load_tool_surface(path) == snapshot
-    assert memory.load_messages(path) == [{'role': 'user', 'content': '<compaction-summary>\nsummary\n</compaction-summary>'}]
+    assert memory.load_replay_messages(path) == [{'role': 'user', 'content': '<compaction-summary>\nsummary\n</compaction-summary>'}]
     memory.append_mark(path, 'session_reset')
     assert memory.load_tool_surface(path) is None
 
