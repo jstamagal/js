@@ -583,7 +583,7 @@ def test_save_server_writes_the_session_model_settings_into_the_login(monkeypatc
 
     run_async(monkeypatch, cfg, ["/set TEMPERATURE 0.7", "/set CONTEXT_SIZE 65536", "/save server"])
 
-    saved = logins.load_logins_fresh()["testes"].model_defaults["served"]
+    saved = logins.load_logins()["testes"].model_defaults["served"]
     assert saved["TEMPERATURE"] == 0.7
     assert saved["CONTEXT_SIZE"] == 65536
 
@@ -636,7 +636,7 @@ def test_save_server_after_a_switch_writes_the_switched_models_values(monkeypatc
 
     run_async(monkeypatch, cfg, ["/save server"], model="testes/b")
 
-    assert logins.load_logins_fresh()["testes"].model_defaults["b"] == {"CONTEXT_SIZE": 32768}
+    assert logins.load_logins()["testes"].model_defaults["b"] == {"CONTEXT_SIZE": 32768}
 
 
 def test_a_model_without_defaults_falls_back_to_the_jsrc_values(monkeypatch, tmp_path):

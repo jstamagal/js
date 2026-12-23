@@ -133,10 +133,10 @@ def test_stock_agents_stay_underneath(mono):
 
 def test_tools_yaml_from_the_home_is_cut_off(mono, monkeypatch):
     root, package = mono
-    _write(paths.tools_config_file(), "tags: {}\n")
+    _write((paths.home() / "tools.yaml"), "tags: {}\n")
     _write(root / ".isolate")
     monkeypatch.chdir(package)
-    assert paths.find("tools.yaml") != paths.tools_config_file()
+    assert paths.find("tools.yaml") != (paths.home() / "tools.yaml")
 
 
 @pytest.mark.parametrize("where", ["home", "user"])

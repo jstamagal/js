@@ -31,7 +31,7 @@ def _count_calls(monkeypatch, module, name):
 
 
 def test_catalog_is_read_once_while_unchanged(monkeypatch):
-    providers.reset_catalog_cache()
+    monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
     first = providers._dynamic_login_providers()
     assert providers._dynamic_login_providers() is first
@@ -40,7 +40,7 @@ def test_catalog_is_read_once_while_unchanged(monkeypatch):
 
 
 def test_catalog_is_read_again_when_its_files_change(monkeypatch):
-    providers.reset_catalog_cache()
+    monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
     providers._dynamic_login_providers()
     status = model_metadata._status_file_path()
@@ -51,7 +51,7 @@ def test_catalog_is_read_again_when_its_files_change(monkeypatch):
 
 
 def test_catalog_is_rechecked_after_the_recheck_interval(monkeypatch):
-    providers.reset_catalog_cache()
+    monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
     providers._dynamic_login_providers()
     later = time.monotonic() + 3600
@@ -112,7 +112,7 @@ def test_catalog_failure_degrades_to_no_dynamic_providers_and_retries(monkeypatc
     """Offline fresh install: no catalog and the refresh fails. Builtins and
     unknown ids still resolve instead of raising, nothing is cached, and the
     next lookup tries the catalog again."""
-    providers.reset_catalog_cache()
+    monkeypatch.setattr(providers, "_dynamic", None)
     calls = []
 
     def offline(*_args, **_kwargs):
@@ -131,7 +131,7 @@ def test_catalog_failure_degrades_to_no_dynamic_providers_and_retries(monkeypatc
 def test_catalog_alias_rows_are_not_listed_twice(monkeypatch):
     """models.dev `xiaomi` is the builtin mimo's alias; it must not appear as a
     second login row that silently becomes mimo."""
-    providers.reset_catalog_cache()
+    monkeypatch.setattr(providers, "_dynamic", None)
     ids = {provider.id.lower() for provider in providers._dynamic_login_providers()}
     assert not ids & set(providers._ALIAS)
 

@@ -94,7 +94,7 @@ def test_explicit_loader_keeps_legacy_body_byte_for_byte_with_plain_registry(tmp
     _write(package / "legacy" / "SKILL.md", body)
     catalog = _catalog(tmp_path / "project", package, tmp_path / "global")
 
-    loaded = catalog.load_exact("legacy", tool_registry=object())
+    loaded = load_skill(catalog, "legacy", tool_registry=object())
 
     assert loaded is not None
     assert loaded.instructions == body

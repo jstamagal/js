@@ -19,6 +19,7 @@ from js import (
     turn_call,
     turn_dispatch,
 )
+from js.settings import default_value
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
@@ -119,7 +120,7 @@ def test_runtime_recovers_through_real_boundary(monkeypatch, tmp_path, kind, per
         assert len(attempts) == (1 if kind == "fatal" else budget + 1 if persistent else 2)
         assert all(m["content"] == "x" * 1000 for m in messages if m["role"] == "tool")
     else:
-        assert len(attempts) <= microcompact.MAX_OVERFLOW_ROUNDS + 1
+        assert len(attempts) <= default_value("COMPACTION_OVERFLOW_ROUNDS_MAX") + 1
         assert any(m["content"] == microcompact.MICROCOMPACT_CLEARED_MESSAGE for m in messages)
 
 

@@ -49,7 +49,6 @@ _METADATA_KIND = session_store.START_KIND
 _METADATA_VERSION = 3
 _TITLE_KIND = "title"
 _MODEL_SWITCH_KIND = "model_switch"
-_LIVENESS_VERSION = 1
 
 
 class SessionLease:
@@ -186,11 +185,6 @@ def read_only(session_file: Path) -> ReadOnly | None:
     """What *session_file* is a read-only copy of (`open_read_only`), or None
     when it is a chat of its own."""
     return _read_only.get(Path(session_file))
-
-
-def release_session(lease: SessionLease) -> None:
-    """Release exactly one acquired open, preserving concurrent opens."""
-    lease.release()
 
 
 def session_in_flight(session_file: Path) -> bool | None:
@@ -408,15 +402,6 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                          chat=bool((first_metadata(parent_file) or {}).get("chat")),
                          branched_from={"session": session_store.link_name(parent_file), "message": message})
     return branch
-
-
-def last_session_model(session_file: Path) -> str | None:
-    """The model of the session's last stamp, or None when unknown.
-
-    Sessions written before models were recorded, and those whose metadata is
-    unreadable, resolve to None so the caller falls back to its own default."""
-    stamp = last_stamp(Path(session_file))
-    return stamp.get("model") if stamp else None
 
 
 session_leases = threading.local()

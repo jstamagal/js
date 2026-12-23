@@ -209,23 +209,6 @@ def files_under(live_root: Path, pattern: str) -> list[Path]:
     return sorted(found)
 
 
-def files_in(live_dir: Path, pattern: str) -> list[Path]:
-    """`files_under` for one directory, not its subdirectories."""
-    live_dir = Path(live_dir)
-    found: set[Path] = set()
-    with contextlib.suppress(OSError):
-        found.update(path for path in live_dir.glob(pattern)
-                     if not path.name.startswith(".") and path.is_file())
-    base = archive_base(live_dir)
-    if base is not None and base.is_dir():
-        for suffix in FORMATS.values():
-            with contextlib.suppress(OSError):
-                found.update(live_dir / archived.with_suffix("").name
-                             for archived in base.glob(pattern + suffix)
-                             if not archived.name.startswith(".") and archived.is_file())
-    return sorted(found)
-
-
 # --- moving bytes ------------------------------------------------------------
 
 

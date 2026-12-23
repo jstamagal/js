@@ -509,11 +509,6 @@ def _resolved_logins(store: _Store) -> dict[str, Login]:
     return loaded
 
 
-def load_logins_fresh() -> dict[str, Login]:
-    """load_logins() that always re-reads the file."""
-    return _resolved_logins(_read_store())
-
-
 def load_logins() -> dict[str, Login]:
     """Return map provider_id -> Login.
 

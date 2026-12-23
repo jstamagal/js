@@ -48,7 +48,7 @@ def test_registered_tools_and_description_files_match():
     descriptions.reset_cache()
     registry = build_default_registry()
     registered = {tool.name for tool in registry.tools}
-    files = {path.stem for path in descriptions.description_dir().glob("*.md")}
+    files = {path.stem for path in (paths.defaults_dir() / "tool_descriptions").glob("*.md")}
     from js.mcp_config import CONTROL_TOOLS
     turn_scoped_tools = {"tool_discovery", *CONTROL_TOOLS}
 

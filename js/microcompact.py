@@ -17,7 +17,6 @@ from . import (
     memory as M,
     messages as msgs,
     provider_errors,
-    settings as _settings,
 )
 from .compaction_flight import ACTIVE_FLIGHT, CompactionFlight
 from .config import Config
@@ -26,7 +25,6 @@ from .config import Config
 # rejects the request for size. One was never enough: the first compaction
 # targets whatever window we *believe* we have, and if that belief is wrong
 # the retry lands on the wall again.
-MAX_OVERFLOW_ROUNDS = _settings.default_value("COMPACTION_OVERFLOW_ROUNDS_MAX")
 
 
 MICROCOMPACT_CLEARED_MESSAGE = '[old tool result cleared]'

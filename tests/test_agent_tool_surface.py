@@ -240,7 +240,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
 
     one_turn(
         cfg(tmp_path, prompts),
-        persona.load_prompt(prompts),
+        persona.load_prompt_spec(prompts).system,
         messages,
         runtime.Telemetry(None),
         tool_registry=select([]),

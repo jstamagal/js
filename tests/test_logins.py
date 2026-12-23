@@ -97,12 +97,12 @@ def test_key_link_survives_store_edits_and_reports_each_failure_once(tmp_logins_
     logins.save_login(logins.Login("other", provider_api_key="plain"))
     logins.update_login("box", lambda login: replace(login, provider_base_url="http://box/v1"))
     assert logins.rename_login("box", "mine")
-    assert logins.load_logins_fresh()["mine"].provider_api_key == "secret"
+    assert logins.load_logins()["mine"].provider_api_key == "secret"
     path.unlink()
     notices = []
     monkeypatch.setattr(output, "notice", lambda message, **fields: notices.append((message, fields)))
-    for load in (logins.load_logins, logins.load_logins_fresh):
-        saved = load()
+    for _read in range(2):
+        saved = logins.load_logins()
         assert saved["other"].provider_api_key == "plain"
         assert saved["mine"].provider_api_key is None
         assert saved["mine"].provider_api_key_link == link

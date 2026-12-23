@@ -690,9 +690,6 @@ def _expand_spec(spec: PromptSpec, cfg, *, trace: list | None = None) -> PromptS
         return spec
     return replace(spec, system=system, source=spec.source)
 
-def load_prompt(prompts_dir: Path) -> str:
-    return load_prompt_spec(prompts_dir).system
-
 
 def format_prompt_load_error(cfg, exc: Exception) -> str:
     """Turn a persona-load failure into an operator-legible line. A missing prompt

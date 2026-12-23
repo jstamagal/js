@@ -249,12 +249,6 @@ class ReadLedger:
             return None
         return cached
 
-    def rehash(self, path: Path, content_hash: str) -> None:
-        """Record that ``path`` now holds the content ``content_hash`` names,
-        leaving the lines counted as seen as they are."""
-        with self._lock:
-            self._file_hashes[path] = content_hash
-
     def replace(
         self,
         path: Path,

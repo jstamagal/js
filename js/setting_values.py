@@ -1,6 +1,6 @@
 """What a setting's value can be: text read into a value for a setting
 (`coerce_value`), shared by `set`, the env layer and `--extra`, and a value
-spelled as a jsrc line holds it (`config_value_text`, `jsrc_text`)."""
+spelled as a jsrc line holds it (`config_value_text`)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import shlex
 from typing import Any
 
 from . import (
-    fset,
     jail,
     jsrc_line,
     mcp_config,
@@ -335,17 +334,6 @@ def config_value_text(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return json.dumps(value)
     return str(value)
-
-
-def jsrc_text(name: str, text: str) -> str:
-    """``text`` as the value on a jsrc line for setting or /fset entry
-    ``name``, so the line loads back to ``text`` (`jsrc_line.line_literal`): a `$` is
-    written `$$`, since a jsrc line's `$NAME`s expand when it loads, except
-    in a format or colour, which keeps its `$NAME`s for when it is drawn."""
-
-    text = jsrc_line.line_literal(text)
-    return text if fset.read_when_drawn(name) else text.replace("$", "$$")
-
 
 
 def validate_cli_reasoning(reasoning: str) -> tuple[str | None, str | None]:

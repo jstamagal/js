@@ -77,7 +77,7 @@ pi retries once. Codex does not recover inside a normal turn.
 
 **One check for config.** A setting's value is read the same way from `settings.json`, from `/set` and from `--extra`. Settings are one JSON file per layer in tabs and sections, picked up live as you edit it; `/save` writes the settings you changed into it in place, and `set -key` reverts a setting. The others keep their file format and their runtime settings separate.
 
-**`JS.md` rather than a global `AGENTS.md`**, so repo-shaped instructions don't leak into every project (`paths.global_instruction_files`). **Single-pass prompt directives**, so a directive's output is never re-scanned (`promptexpand.py`). **Agents are prompt directories** with ordered fragments and a manifest, which is a richer unit than Claude Code's single file or pi's `SYSTEM.md`.
+**`JS.md` rather than a global `AGENTS.md`**, so repo-shaped instructions don't leak into every project. **Single-pass prompt directives**, so a directive's output is never re-scanned (`promptexpand.py`). **Agents are prompt directories** with ordered fragments and a manifest, which is a richer unit than Claude Code's single file or pi's `SYSTEM.md`.
 
 ## Where bucking the norm looks wrong
 

@@ -326,13 +326,10 @@ async def between_turn():
     ac = C.AutoCompactState()
 
     async def call_policy():
-        if hasattr(C, "maybe_auto_compact_async"):
-            with patch.object(C, "compact_now", AsyncMock(side_effect=compact)):
-                return await C.maybe_auto_compact_async(
-                    cfg, ac, context, "", messages, lambda: 10000
-                )
-        with patch.object(C, "compact_now_sync", compact):
-            return C.maybe_auto_compact(cfg, ac, context, "", messages, lambda: 10000)
+        with patch.object(C, "compact_now", AsyncMock(side_effect=compact)):
+            return await C.maybe_auto_compact_async(
+                cfg, ac, context, "", messages, lambda: 10000
+            )
 
     out = await call_policy()
     observed(

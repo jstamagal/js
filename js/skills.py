@@ -229,10 +229,6 @@ class SkillCatalog:
         loaded = load_skill(self, name, user=user)
         return loaded.instructions if loaded is not None else None
 
-    def load_exact(self, name: str, tool_registry: Any = None) -> LoadedSkill | None:
-        """Load an exact catalog match and request its declared tool surface."""
-        return load_skill(self, name, tool_registry=tool_registry)
-
 
 def load_skill(
     catalog: SkillCatalog, name: str, tool_registry: Any = None, *, user: bool = False

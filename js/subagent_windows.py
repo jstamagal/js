@@ -722,14 +722,3 @@ class SubagentWindows:
         for view in under.get(None, []):
             walk(view, ())
         return rows
-
-
-@contextlib.contextmanager
-def opening(windows: SubagentWindows):
-    """Give the subagents this context launches windows from ``windows``."""
-
-    token = subagents.window_opener.set(windows.open)
-    try:
-        yield windows
-    finally:
-        subagents.window_opener.reset(token)

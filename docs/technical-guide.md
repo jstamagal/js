@@ -74,7 +74,7 @@ persists each completed turn.
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
 | `js/config.py` | environment parsing, session reservation, model/provider caps, vision heuristic |
 | `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/settings.json layer (`default_value`, `knob`) and its layout of tabs and sections (`SettingSpec.tab`, `.section`, `.doc`, `in_layout_order`), the live settings store (`live_value`), the operator's store display settings are drawn from (`display_value`) and how a `/set` reaches running agents (`reach`) |
-| `js/setting_values.py` | what a setting's value can be: text checked and read into a value (`coerce_value`), and a value spelled as a jsrc line holds it (`config_value_text`, `jsrc_text`) |
+| `js/setting_values.py` | what a setting's value can be: text checked and read into a value (`coerce_value`), and a value spelled as a jsrc line holds it (`config_value_text`) |
 | `js/jsrc_line.py` | how one jsrc line reads: its words and verb (`first_word`, `split_command`) and a string value spelled on it (`line_literal`, `from_line_literal`) |
 | `js/setting_layers.py` | the config layers over defaults/settings.json (settings files, jsrc files, env vars, `--extra`) and their collection (`collect_settings`) |
 | `js/settings_file.py` | a settings.json: read whole and checked as `set` checks each value, one line for a file js cannot use (`read`, `SettingsFileError`); edited in place, a new setting in its stock tab and section with its help (`update`) |

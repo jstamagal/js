@@ -795,10 +795,6 @@ def make_layer_links(layer: Path) -> list[str]:
     return made
 
 
-def tools_config_file() -> Path:
-    return home() / "tools.yaml"
-
-
 def etc_dir() -> Path:
     """Configuration: `agents/`, `commands/`, `auth/`, `themes/`, the key
     bindings file, `custom/`, and the home's replacements of stock files (`find`)."""
@@ -814,19 +810,6 @@ def global_env_file() -> Path:
     return auth_dir() / ".env"
 
 
-def global_instruction_files() -> tuple[Path, Path]:
-    """js's own always-on operator context, loaded whatever directory js runs in.
-
-    Named JS.md, deliberately NOT AGENTS.md. AGENTS.md is the per-repo convention a
-    dozen other tools also read, so a global one would silently apply repo-shaped
-    instructions everywhere. ~/.js/AGENTS.md loads only the way any other
-    directory's does: by running js from inside ~/.js, where it is the project
-    file for that directory.
-    """
-    root = home()
-    return root / "JS.md", root / "JS.local.md"
-
-
 def login_store_dir() -> Path:
     """Where `logins.toml` lives."""
     return auth_dir()
@@ -840,11 +823,6 @@ def models_cache_file() -> Path:
 def keybindings_file() -> Path:
     """The key bindings file (`js.keys`)."""
     return etc_dir() / "keybindings"
-
-
-def custom_dir() -> Path:
-    """The stock agents' add-in files, each embedded by a `!{file ...}` line."""
-    return etc_dir() / "custom"
 
 
 def var_dir() -> Path:
@@ -1058,12 +1036,6 @@ def subagent_dir(parent_chat: Path, agent: str, number: int) -> Path:
     """Where the ``number``-th run of subagent ``agent`` started by the chat in
     ``parent_chat`` lives, named by `agent_slug`."""
     return Path(parent_chat) / AGENTS_DIR / f"{agent_slug(agent)}-{number:02d}"
-
-
-def swarm_member_dir(swarm_chat: Path, session: str) -> Path:
-    """Where the swarm member whose session is named ``session`` lives, in the
-    swarm run's own directory ``swarm_chat``."""
-    return Path(swarm_chat) / session
 
 
 def undo_relative(file: Path | str) -> Path:

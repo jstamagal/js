@@ -69,9 +69,6 @@ class Sampling:
                     break
         return cls.from_mapping(values)
 
-    def is_empty(self) -> bool:
-        return not self.as_dict_nonnull()
-
     def as_dict_nonnull(self) -> dict[str, Any]:
         return {
             key: value

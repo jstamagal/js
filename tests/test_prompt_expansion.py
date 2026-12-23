@@ -378,14 +378,6 @@ def test_repo_agents_md_expands_to_itself(capsys):
 
 # --- global instruction files ---------------------------------------------------
 
-def test_global_instruction_files_are_js_md_only(tmp_path, monkeypatch):
-    """Global context is JS.md. A global AGENTS.md must NOT be loaded everywhere."""
-    from js import paths
-
-    monkeypatch.setattr(paths, "home", lambda: tmp_path)
-
-    assert [p.name for p in paths.global_instruction_files()] == ["JS.md", "JS.local.md"]
-
 
 # --- the stock agent's environment block -----------------------------------------
 

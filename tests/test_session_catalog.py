@@ -12,7 +12,6 @@ from js.session_catalog import (
     acquire_session,
     last_stamp,
     record_session_start,
-    release_session,
     session_in_flight,
 )
 
@@ -127,7 +126,7 @@ def test_liveness_tracks_acquire_release_and_concurrent_opens(tmp_path):
     second = acquire_session(session)
     assert session_in_flight(session) is True
 
-    release_session(first)
+    first.release()
     assert session_in_flight(session) is True
 
     second.release()

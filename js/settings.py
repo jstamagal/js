@@ -105,11 +105,6 @@ def read_help(path: Path) -> dict[str, str]:
     return _help_cache[path]
 
 
-def setting_help() -> dict[str, str]:
-    """NAME -> help text: each setting's `_NAME` comment in `defaults/settings.json`."""
-    return _stock().help
-
-
 # Every setting. `/set` lists them in the order of `defaults/settings.json` (`in_layout_order`).
 REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("UNDO_SNAPSHOT_BYTES_MAX", "int"),

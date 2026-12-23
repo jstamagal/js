@@ -22,7 +22,6 @@ from prompt_toolkit.styles import Style
 from . import fset, keys, messages as msgs, picker, skills
 from .skills import SkillMetadata
 
-_PAGE = picker.PAGE
 _MOVES = picker.MOVES
 SKILL_KEYMAPS: dict[str, keys.Keymap] = {
     "list": {"interrupt": (("c-c",),), "up": (("up",), ("k",)), "down": (("down",), ("j",)),

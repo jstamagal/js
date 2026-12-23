@@ -9,7 +9,7 @@ import pytest
 from repl_driver import stub_screen, turn_stub
 
 from js import cli, logins, picker
-from js.session_catalog import last_session_model, record_session_start
+from js.session_catalog import last_stamp, record_session_start
 
 
 def _metadata(session_file):
@@ -32,35 +32,35 @@ def test_session_start_records_agent_and_model(tmp_path):
     )
 
     assert _metadata(session_file)[0]["agent"] == "defaultagent"
-    assert last_session_model(session_file) == "cliapiproxy/claude-opus-5"
+    assert last_stamp(session_file)["model"] == "cliapiproxy/claude-opus-5"
 
 
-def test_last_session_model_is_the_most_recent_one(tmp_path):
+def test_last_stamp_model_is_the_most_recent_one(tmp_path):
     session_file = tmp_path / "session.jsonl"
 
     record_session_start(session_file, cwd=tmp_path, model="first/model")
     record_session_start(session_file, cwd=tmp_path, model="second/model")
 
-    assert last_session_model(session_file) == "second/model"
+    assert last_stamp(session_file)["model"] == "second/model"
 
 
 @pytest.mark.parametrize("model", [None, ""])
-def test_last_session_model_is_none_when_never_recorded(tmp_path, model):
+def test_last_stamp_model_is_none_when_never_recorded(tmp_path, model):
     session_file = tmp_path / "session.jsonl"
 
     record_session_start(session_file, cwd=tmp_path, model=model)
 
-    assert last_session_model(session_file) is None
+    assert not (last_stamp(session_file) or {}).get("model")
 
 
-def test_last_session_model_survives_a_session_with_no_metadata(tmp_path):
+def test_last_stamp_model_survives_a_session_with_no_metadata(tmp_path):
     session_file = tmp_path / "session.jsonl"
     session_file.write_text(
         json.dumps({"kind": "message", "message": {"role": "user", "content": "hi"}}) + "\n",
         encoding="utf-8",
     )
 
-    assert last_session_model(session_file) is None
+    assert not (last_stamp(session_file) or {}).get("model")
 
 
 def _repl(monkeypatch, tmp_path, argv, lines=()):

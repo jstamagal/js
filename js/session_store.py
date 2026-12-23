@@ -46,7 +46,6 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -154,13 +153,6 @@ def is_subagent(session_file: Path) -> bool:
 def is_task(name: str) -> bool:
     """Whether a chat name is a subagent run's with no parent chat (kind `task`)."""
     return is_generated(name) and name.startswith("task-")
-
-
-def is_named(session_file: Path) -> bool:
-    """Whether the chat of `session_file` has a name someone gave it
-    (`--session NAME`): neither a generated name nor a subagent run's."""
-    name = chat_label(session_file)
-    return bool(name) and not is_generated(name) and not is_subagent(session_file)
 
 
 def chat_kind(name: str) -> str | None:
@@ -723,61 +715,6 @@ def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
                 chain.leaf = linked["id"]
             chain.offset = os.fstat(fd).st_size
     return linked
-
-
-def link_lines(lines: Iterable[str]) -> tuple[list[str], int]:
-    """`lines` of a session file with an id and a parent given to every record
-    that has none, and how many were given one. A line that is not a JSON
-    object is kept as it is."""
-    taken: set[str] = set()
-    records: list[tuple[str, dict | None]] = []
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            record = None
-        record = record if isinstance(record, dict) else None
-        if record is not None and isinstance(record.get("id"), str):
-            taken.add(record["id"])
-        records.append((line, record))
-    out: list[str] = []
-    leaf: str | None = None
-    given = 0
-    for line, record in records:
-        if record is None:
-            out.append(line if line.endswith("\n") else line + "\n")
-            continue
-        if isinstance(record.get("id"), str):
-            out.append(line if line.endswith("\n") else line + "\n")
-        else:
-            record = _linked(record, new_id(taken), leaf)
-            taken.add(record["id"])
-            given += 1
-            out.append(_encode(record).decode("utf-8"))
-        if on_path(record):
-            leaf = record["id"]
-    return out, given
-
-
-def link_file(session_file: Path) -> int:
-    """Rewrite `session_file` once with an id and a parent on every record that
-    has none, keeping its modification time. Returns how many records were
-    given one; with none to give, the file is left untouched."""
-    session_file = Path(session_file)
-    with _open_locked(session_file, "r+", encoding="utf-8", errors="surrogateescape") as stream:
-        info = os.fstat(stream.fileno())
-        lines, given = link_lines(stream)
-        if not given:
-            return 0
-        staging = session_file.with_name(f".{session_file.name}.{secrets.token_hex(4)}.tmp")
-        with open(staging, "w", encoding="utf-8", errors="surrogateescape") as out:
-            out.writelines(lines)
-            out.flush()
-            os.fsync(out.fileno())
-        os.chmod(staging, info.st_mode & 0o7777)
-        os.utime(staging, ns=(info.st_atime_ns, info.st_mtime_ns))
-        os.replace(staging, session_file)
-    return given
 
 
 def work_dir(agent_id: str, session_file: Path | None) -> Path:

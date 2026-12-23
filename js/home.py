@@ -25,9 +25,6 @@ from pathlib import Path
 
 from . import messages as msgs, paths, settings as _settings
 
-# `tmp/` entries untouched for this long are removed at startup.
-TMP_MAX_AGE_SECONDS = _settings.default_value("TMP_AGE_MAX")
-
 
 def sweep_tmp(now: float | None = None, *, settings: dict | None = None) -> list[Path]:
     """Remove top-level `tmp/` entries not modified for TMP_AGE_MAX seconds."""

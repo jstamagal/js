@@ -16,13 +16,13 @@ from js import (
     config,
     media,
     messages as msgs,
-    microcompact,
     model_client,
     provider_errors,
     retry,
     turn_call,
 )
 from js.model_client import ModelStreamResult, ModelToolCall
+from js.settings import default_value
 from js.toolkit import ToolContext
 from js.toolkit.core import TurnStatus
 from js.turn_budget import TurnConvo
@@ -208,13 +208,16 @@ def test_an_overflow_is_recovered_and_the_request_sent_again(tmp_path, monkeypat
     assert len(turn.calls) == 3
 
 
+_ROUNDS_MAX = default_value("COMPACTION_OVERFLOW_ROUNDS_MAX")
+
+
 def test_overflow_rounds_are_counted_across_the_turns_calls(tmp_path, monkeypatch):
-    replies = [_overflow()] * microcompact.MAX_OVERFLOW_ROUNDS + [_done(), _overflow()]
+    replies = [_overflow()] * _ROUNDS_MAX + [_done(), _overflow()]
     turn = _Turn(tmp_path, monkeypatch, replies)
     turn.call()
     with pytest.raises(ai.ProviderAPIError):
         turn.call()
-    assert len(turn.budget.recoveries) == microcompact.MAX_OVERFLOW_ROUNDS
+    assert len(turn.budget.recoveries) == _ROUNDS_MAX
 
 
 def test_an_overflow_nothing_can_shed_ends_the_turn(tmp_path, monkeypatch):

@@ -72,7 +72,7 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
         assert calls[-1][:2] == ("second", "model-b")
         assert "second/model-b" in confirmation and "2" in confirmation
         assert "second/model-b" in fresh_status
-        assert session_catalog.last_session_model(cfg.session_file) == "model-a"
+        assert session_catalog.last_stamp(cfg.session_file)["model"] == "model-a"
         path = child.context.config.session_file
         assert memory.last_reply_stamp(path)["model"] == "model-b"
 
@@ -100,7 +100,7 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
         assert memory.last_reply_stamp(path)["provider"] == "third"
         assert memory.last_reply_stamp(path)["model"] == "model-c"
         assert sibling_path.read_bytes() == sibling_before
-        assert session_catalog.last_session_model(cfg.session_file) == "model-a"
+        assert session_catalog.last_stamp(cfg.session_file)["model"] == "model-a"
         await enter("/window 1")
         assert "first/model-a" in status(120)
         await enter("main follow-up")

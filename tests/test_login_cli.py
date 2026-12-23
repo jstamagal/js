@@ -354,7 +354,7 @@ def test_login_defaults_survive_a_save_and_load(tmp_path: Path):
             model_defaults={"org/model-a": {"TEMPERATURE": 0.6}},
         ))
         logins.set_config_dir(tmp_path)  # drop any cached parse
-        login = logins.load_logins_fresh()["vllm"]
+        login = logins.load_logins()["vllm"]
         assert login.defaults == {"CONTEXT_SIZE": 32768, "VISION": True}
         assert login.model_defaults == {"org/model-a": {"TEMPERATURE": 0.6}}
     finally:

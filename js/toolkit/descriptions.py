@@ -108,10 +108,6 @@ def generation() -> int:
     return _GENERATION
 
 
-def description_dir() -> Path:
-    return paths.defaults_dir() / "tool_descriptions"
-
-
 def load_description(name: str, flags: tuple[str, ...] = ("model_override",)) -> str:
     """Load a non-empty markdown description, keeping only the build-time flag
     blocks whose flag is in ``flags``. Co-present-tool-name blocks

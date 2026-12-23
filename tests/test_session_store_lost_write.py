@@ -1,10 +1,10 @@
 """A writer must land on the inode the path names, not the one it opened.
 
 Append opened ("a+b") before flocking, so
-a link_file that replaced the file between the open and the lock left the
+a writer that replaced the file between the open and the lock left the
 appender writing into the unlinked inode — the record vanished with a
-successful return. Both writers now revalidate (dev, ino) after the lock
-and reopen when they differ.
+successful return. `_open_locked` revalidates (dev, ino) after the lock and
+reopens when they differ.
 """
 
 import builtins
@@ -22,8 +22,17 @@ import js.session_store as ss
 builtins_open = builtins.open
 
 
+def _replace_whole(path: Path) -> None:
+    """The file at ``path`` replaced by a new one of the same content, under
+    the writers' lock."""
+    with ss._open_locked(path, "r+", encoding="utf-8") as stream:
+        staging = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
+        staging.write_text(stream.read(), encoding="utf-8")
+        ss.os.replace(staging, path)
 
-def test_append_record_survives_link_file_replace(tmp_path):
+
+
+def test_append_record_survives_a_replace(tmp_path):
     path = tmp_path / "s.jsonl"
     path.write_text(json.dumps({"role": "user", "content": "old"}) + "\n")
 
@@ -51,19 +60,18 @@ def test_append_record_survives_link_file_replace(tmp_path):
 
     ss.os.replace = slow_replace
     try:
-        given = ss.link_file(path)
+        _replace_whole(path)
     finally:
         ss.os.replace = real_replace
     assert done.wait(5)
     appender_thread.join(5)
 
     text = path.read_text()
-    assert given >= 1
     assert not errors, errors
     assert "NEW" in text, "LOST WRITE: append()'s record is gone"
 
 
-def test_two_link_files_do_not_lose_a_record(tmp_path):
+def test_two_replaces_do_not_lose_a_record(tmp_path):
     path = tmp_path / "journal.jsonl"
     path.write_text(json.dumps({"role": "user", "content": "old"}) + "\n")
 
@@ -91,7 +99,7 @@ def test_two_link_files_do_not_lose_a_record(tmp_path):
 
     def link(path):
         try:
-            ss.link_file(path)
+            _replace_whole(path)
         except BaseException as exc:  # noqa: BLE001
             errors.append(repr(exc))
 
@@ -206,7 +214,7 @@ def test_reopened_append_still_writes_at_the_end(tmp_path):
 
     ss.os.replace = slow_replace
     try:
-        ss.link_file(path)
+        _replace_whole(path)
     finally:
         ss.os.replace = real_replace
     assert done.wait(5)
