@@ -53,7 +53,7 @@ class Problem:
     detail: str
 
 
-@dataclass(frozen=True)
+@dataclass
 class Entry:
     name: str
     directory: Path
@@ -65,8 +65,8 @@ class Entry:
     model: str = ""
     tools: tuple[str, ...] = ()
     benchmarks: int = 0
-    problems: tuple[Problem, ...] = ()
-    notes: tuple[str, ...] = ()
+    problems: list[Problem] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def namespace(self) -> str:
@@ -159,32 +159,6 @@ class _Models:
         return None, None
 
 
-@dataclass
-class _Draft:
-    """An entry while it is being checked."""
-    name: str
-    directory: Path
-    layer: str
-    shadows: tuple[Path, ...]
-    # What a run of it loads: its directory, or for a name no layer has,
-    # every directory searched.
-    sources: tuple[Path, ...] = ()
-    description: str = ""
-    kind: str = ""
-    kind_declared: bool = False
-    model: str = ""
-    tools: tuple[str, ...] = ()
-    benchmarks: int = 0
-    rules: tuple = ()
-    problems: list[Problem] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-
-    def entry(self) -> Entry:
-        return Entry(self.name, self.directory, self.layer, self.shadows, self.description, self.kind,
-                     self.kind_declared, self.model, self.tools, self.benchmarks, tuple(self.problems),
-                     tuple(self.notes))
-
-
 def _link_target(path: Path) -> str:
     try:
         return os.readlink(path)
@@ -201,70 +175,70 @@ def _has_text(path: Path) -> bool:
         return True
 
 
-def _check_files(draft: _Draft) -> bool:
+def _check_files(entry: Entry) -> bool:
     """The directory's own problems; False when it cannot be read further."""
-    directory = draft.directory
+    directory = entry.directory
     if directory.is_symlink() and not directory.exists():
-        draft.problems.append(Problem("link", msgs.CATALOG_LINK_MISSING.format(
+        entry.problems.append(Problem("link", msgs.CATALOG_LINK_MISSING.format(
             name=directory.name, target=_link_target(directory))))
         return False
     try:
         files = sorted(directory.iterdir())
     except OSError as exc:
-        draft.problems.append(Problem("unreadable", msgs.CATALOG_UNREADABLE.format(error=exc.strerror or exc)))
+        entry.problems.append(Problem("unreadable", msgs.CATALOG_UNREADABLE.format(error=exc.strerror or exc)))
         return False
     if not files:
-        draft.problems.append(Problem("empty", msgs.CATALOG_EMPTY))
+        entry.problems.append(Problem("empty", msgs.CATALOG_EMPTY))
         return False
     for path in files:
         if path.is_symlink() and not path.exists():
-            draft.problems.append(Problem("link", msgs.CATALOG_LINK_MISSING.format(
+            entry.problems.append(Problem("link", msgs.CATALOG_LINK_MISSING.format(
                 name=path.name, target=_link_target(path))))
     markdown = [path for path in files if path.suffix == ".md" and path.is_file()]
     prompts = [path for path in markdown if agent_files.system_kind(path) == agent_files.PROMPT_KIND]
     if prompts and not any(_has_text(path) for path in prompts):
-        draft.problems.append(Problem("no-prompt", msgs.CATALOG_PROMPT_EMPTY.format(
+        entry.problems.append(Problem("no-prompt", msgs.CATALOG_PROMPT_EMPTY.format(
             files=", ".join(path.name for path in prompts))))
     elif not prompts:
         unread = [path.name for path in markdown if agent_files.system_kind(path) is None
                   and not agent_files.is_message_file(path) and not agent_files.is_benchmark_file(path)]
-        draft.problems.append(Problem("no-prompt", msgs.CATALOG_NO_PROMPT_UNREAD.format(files=", ".join(unread))
+        entry.problems.append(Problem("no-prompt", msgs.CATALOG_NO_PROMPT_UNREAD.format(files=", ".join(unread))
                                       if unread else msgs.CATALOG_NO_PROMPT))
     return True
 
 
-def _check_load(draft: _Draft, models: _Models, tools, tools_config) -> None:
+def _check_load(entry: Entry, sources: tuple[Path, ...], models: _Models, tools, tools_config) -> None:
     """What loading the agent as a run does: its prompt files and agent.yaml,
-    its benchmarks, its pinned model and its tool entries."""
-    sources = draft.sources or (draft.directory,)
+    its benchmarks, its pinned model and its tool entries. ``sources`` are
+    the directories the run loads it from."""
     try:
-        spec = persona.load_prompt_spec(sources, agent_id=draft.name)
-        draft.benchmarks = len(persona.load_benchmarks(sources))
+        spec = persona.load_prompt_spec(sources, agent_id=entry.name)
+        entry.benchmarks = len(persona.load_benchmarks(sources))
     except (OSError, ValueError) as exc:
-        draft.problems.append(Problem("load", str(exc)))
-        draft.description, draft.kind = about(draft.directory)
-        draft.kind_declared = bool(draft.kind)
+        entry.problems.append(Problem("load", str(exc)))
+        entry.description, entry.kind = about(entry.directory)
+        entry.kind_declared = bool(entry.kind)
         return
-    draft.description, draft.model, draft.tools = spec.description, spec.model, spec.tool_selectors
-    draft.kind, draft.kind_declared = spec.kind, bool(spec.kind)
-    if not spec.kind and draft.benchmarks:
-        draft.kind = "benchmark"
-    if spec.kind == "benchmark" and not draft.benchmarks:
-        draft.problems.append(Problem("kind", msgs.CATALOG_KIND_WITHOUT_BENCHMARKS))
+    entry.description, entry.model, entry.tools = spec.description, spec.model, spec.tool_selectors
+    entry.kind, entry.kind_declared = spec.kind, bool(spec.kind)
+    if not spec.kind and entry.benchmarks:
+        entry.kind = "benchmark"
+    if spec.kind == "benchmark" and not entry.benchmarks:
+        entry.problems.append(Problem("kind", msgs.CATALOG_KIND_WITHOUT_BENCHMARKS))
     if spec.model:
         problem, note = models.check(spec.model)
-        draft.problems.extend([problem] if problem else [])
-        draft.notes.extend([note] if note else [])
-    where = str(draft.directory / agent_files.AGENT_MANIFEST)
+        entry.problems.extend([problem] if problem else [])
+        entry.notes.extend([note] if note else [])
+    where = str(entry.directory / agent_files.AGENT_MANIFEST)
     try:
-        draft.rules = policy.expand(spec.tool_selectors, tools_config, where)
+        rules = policy.expand(spec.tool_selectors, tools_config, where)
         for profile in spec.models:
             policy.expand(profile.tools or (), tools_config, f"{where} models")
     except ValueError as exc:
-        draft.problems.append(Problem("tool", str(exc)))
+        entry.problems.append(Problem("tool", str(exc)))
         return
-    for rule in policy.unmatched(tools, draft.rules) if tools is not None else ():
-        draft.problems.append(Problem("tool", msgs.CATALOG_TOOL_UNMATCHED.format(entry=rule.label)))
+    for rule in policy.unmatched(tools, rules) if tools is not None else ():
+        entry.problems.append(Problem("tool", msgs.CATALOG_TOOL_UNMATCHED.format(entry=rule.label)))
 
 
 def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None = None,
@@ -276,18 +250,20 @@ def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None 
     roots = tuple(paths.agent_roots() if roots is None else roots)
     found = _found(roots)
     wanted = sorted(found) if names is None else list(dict.fromkeys(names))
-    drafts: dict[str, _Draft] = {}
+    catalog: dict[str, Entry] = {}
+    # What a run of a name no layer has loads: every directory searched.
+    searched: dict[str, tuple[Path, ...]] = {}
     for name in wanted:
         layers = found.get(name)
         if layers:
             root, directory = layers[-1]
-            drafts[name] = _Draft(name, directory, layer_of(root), tuple(path for _, path in layers[:-1]))
+            catalog[name] = Entry(name, directory, layer_of(root), tuple(path for _, path in layers[:-1]))
             continue
-        draft = drafts[name] = _Draft(name, roots[-1] / paths.agent_path(name), layer_of(roots[-1]), ())
+        entry = catalog[name] = Entry(name, roots[-1] / paths.agent_path(name), layer_of(roots[-1]))
         try:
-            draft.sources = paths.agent_dirs(name, roots)
+            searched[name] = paths.agent_dirs(name, roots)
         except ValueError as exc:
-            draft.problems.append(Problem("load", str(exc)))
+            entry.problems.append(Problem("load", str(exc)))
     models = _Models(provider)
     try:
         tools = registry_for_roots(roots).tools
@@ -297,19 +273,16 @@ def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None 
         tools_config = policy.load_tools_config()
     except ValueError:
         tools_config = policy.ToolsConfig()
-    for draft in drafts.values():
-        directory = draft.directory
-        if draft.problems:
+    for entry in catalog.values():
+        directory = entry.directory
+        if entry.problems:
             continue
         if directory.is_symlink() and paths.links_into_network_mount(directory):
-            draft.notes.append(msgs.CATALOG_NETWORK_MOUNT)
+            entry.notes.append(msgs.CATALOG_NETWORK_MOUNT)
             continue
-        if draft.sources:
-            _check_load(draft, models, tools, tools_config)
-            continue
-        if _check_files(draft):
-            _check_load(draft, models, tools, tools_config)
-    return [drafts[name].entry() for name in sorted(drafts)]
+        if entry.name in searched or _check_files(entry):
+            _check_load(entry, searched.get(entry.name, (directory,)), models, tools, tools_config)
+    return [catalog[name] for name in sorted(catalog)]
 
 
 def matches(entry: Entry, terms: Sequence[str]) -> bool:

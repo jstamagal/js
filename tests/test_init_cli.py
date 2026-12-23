@@ -159,7 +159,7 @@ def test_the_skeleton_adds_no_agent_command_skill_or_tool(project):
     def seen():
         catalog = skills.discover_skills(project)
         return (paths.agent_names(), sorted(prompt_commands.discover(project)),
-                sorted(toolbox.discover(project)), sorted(record.metadata.name for record in catalog._records.values()))
+                sorted(toolbox.discover(project)), sorted(skill.name for skill in catalog.skills))
 
     before = seen()
     assert init_cli.run_init(full=False) == 0

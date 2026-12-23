@@ -121,7 +121,7 @@ def test_an_empty_directory_is_still_listed_as_an_agent_with_its_problem(home):
 def test_a_complete_agent_is_healthy(home):
     _agent(home, "worker", manifest="description: Does work.\nkind: subagent\ntools: [read:eager, shell:eager]\n")
     entry = _entries()["worker"]
-    assert entry.healthy and entry.problems == () and entry.notes == ()
+    assert entry.healthy and entry.problems == [] and entry.notes == []
     assert (entry.description, entry.kind, entry.kind_declared, entry.layer) == (
         "Does work.", "subagent", True, agent_catalog.HOME)
 
