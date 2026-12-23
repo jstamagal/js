@@ -893,9 +893,7 @@ def _echoes(line: str, state: ReplState) -> bool:
 
 def _quits(line: str, state: ReplState) -> bool:
     """Whether a typed line ends the session: a quit word, or /quit or an
-    alias of it. The screen hands it over without waiting for the lines sent
-    before it: a second `exit` is what stops the first one's wait on a tool
-    call nothing can interrupt."""
+    alias of it."""
     if line in repl_state.QUIT_WORDS:
         return True
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
