@@ -108,14 +108,8 @@ class JSONRPCPeer:
     def add_request_handler(self, method: str, handler: RequestHandler) -> None:
         self._request_handlers[method] = handler
 
-    def on_request(self, method: str, handler: RequestHandler) -> None:
-        self.add_request_handler(method, handler)
-
     def add_notification_handler(self, method: str, handler: NotificationHandler) -> None:
         self._notification_handlers.setdefault(method, []).append(handler)
-
-    def on_notification(self, method: str, handler: NotificationHandler) -> None:
-        self.add_notification_handler(method, handler)
 
     async def request(
         self, method: str, params: Mapping[str, Any] | None = None, *, timeout: float | None = None
@@ -194,13 +188,6 @@ class JSONRPCPeer:
                 if reader is not None and reader is not asyncio.current_task():
                     with contextlib.suppress(asyncio.CancelledError):
                         await reader
-
-    async def __aenter__(self) -> JSONRPCPeer:
-        self.start()
-        return self
-
-    async def __aexit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        await self.close()
 
     def _ensure_running(self) -> None:
         if self._closed:

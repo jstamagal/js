@@ -174,11 +174,13 @@ def stock_context_as_it_was():
     """Each test ends with the main agent's stock context as it found it: a
     turn run with no context of its own (`runtime.run_turn_async`) leaves its
     config, tool surface and counts on it, which the next test's REPL, on the
-    same context, would take as its own."""
+    same context, would take as its own. The read ledger is filled in place,
+    so each test gets one of its own."""
     from js import toolkit
 
     context = toolkit.STOCK_CONTEXT
     saved = dict(vars(context))
+    context.reads = type(context.reads)()
     yield
     vars(context).clear()
     vars(context).update(saved)

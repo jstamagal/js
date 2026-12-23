@@ -86,13 +86,12 @@ def provider_choices() -> list[ProviderChoice]:
     return rows + env_rows + registry_rows
 
 
-def env_key(provider: providers.ProviderDef, env=None) -> tuple[str, str] | None:
+def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
     """The first of ``provider``'s key variables the environment sets, and
     its value."""
-    source = os.environ if env is None else env
     for name in provider.api_key_env:
-        if source.get(name):
-            return name, source[name]
+        if os.environ.get(name):
+            return name, os.environ[name]
     return None
 
 
@@ -148,7 +147,6 @@ def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lamb
     provider_id = login.shape_provider_id or login.provider_id
     if providers.get_provider(provider_id) is None:
         provider_id = login.sdk_provider_id or provider_id
-    provider = providers.provider_for_login(provider_id)
     chunks: list[str] = []
 
     def text(chunk: str) -> None:
@@ -164,7 +162,7 @@ def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lamb
         messages=[ai.user_message(TEST_PROMPT)],
         tools=None,
         max_output_tokens=None,
-        reasoning_effort=provider.default_effort(settings),
+        reasoning_effort=None,
         on_text=text,
         retry_budget=retry.Budget.from_settings(None),
         stream_limits=retry.StreamLimits.from_settings(None),

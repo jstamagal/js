@@ -219,4 +219,3 @@ def test_picker_switching_provider_does_not_leak_prior_base_or_key(tmp_path: Pat
 def test_provider_registry_shapes_for_picker_shortcuts():
     assert providers.provider_for_login("ollama").effective_sdk_provider_id == "openai"
     assert providers.provider_for_login("llama.cpp").default_base_url == "http://127.0.0.1:8080/v1"
-    assert providers.provider_for_login("mimo-token-plan").append_only is True

@@ -94,7 +94,7 @@ to the same room, measured on the compacted history.
 
 ## What a summary keeps
 
-- **Tail**: `_safe_tail_start` walks back from the end within the token budget,
+- **Tail**: `tail_start` walks back from the end within the token budget,
   then backs up so an assistant `tool_calls` message keeps its results.
 - **Re-attached files**: files in the read ledger, newest mtime first, re-read from
   disk: up to `COMPACTION_REATTACH_FILES_MAX` (5), ≤

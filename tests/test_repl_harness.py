@@ -194,8 +194,9 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
         loop = asyncio.get_running_loop()
         turn = loop.create_task(repl._do_turn(cfg, state, runtime.Telemetry(None), user, cfg))
         await within(started.wait(), "the provider request to start")
-        request = context.cached_request
-        assert request is not None
+        cached = context.cached_request
+        assert cached is not None
+        request = cached.request
         turn.cancel()
         with pytest.raises(asyncio.CancelledError):
             await turn
@@ -205,7 +206,7 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
             context=context, live=lambda: state.settings, busy=lambda: False,
             route=lambda: (request.model, request.provider_id, request.base_url, request.api_key, request.headers or {}),
             compact=lambda: pytest.fail("compaction before the idle deadline"),
-            clock=lambda: request.sent_at + 270,
+            clock=lambda: cached.sent_at + 270,
         )
         await keepalive.step()
 
@@ -590,7 +591,7 @@ def test_repl_set_provider_extra_reaches_model_params(monkeypatch, tmp_path):
     class FakeModel:
         provider = FakeProvider()
 
-    async def stream_async_stub(*, model, messages, tools, params, on_text):
+    async def stream_async_stub(*, params, **_kwargs):
         params_seen.append(params)
         return cli.runtime.model_client.ModelStreamResult(
             text="ok",
@@ -675,12 +676,12 @@ def test_model_list_lists_the_providers_models(monkeypatch, tmp_path, capsys, li
                    provider_base_url="http://localhost:11434/v1", provider_api_key="ollama")
     turns = record_turns(monkeypatch)
 
-    async def fake_list_models():
-        return [f"model-{n:02d}" for n in range(1, 61)]
-
     class FakeProvider:
         async def list_models(self):
-            return await fake_list_models()
+            return [f"model-{n:02d}" for n in range(1, 61)]
+
+        async def aclose(self):
+            pass
 
     monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: FakeProvider())
 

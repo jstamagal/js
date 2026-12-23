@@ -6,8 +6,8 @@ while the small dataclasses give callers stable validated views of initializatio
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, NotRequired, TypedDict
+from dataclasses import dataclass
+from typing import Any
 
 LATEST_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({
@@ -19,22 +19,6 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset({
 JSONRPCId = int | str
 
 
-class ImplementationDict(TypedDict):
-    name: str
-    version: str
-    title: NotRequired[str]
-
-
-class ClientCapabilitiesDict(TypedDict):
-    experimental: NotRequired[dict[str, Any]]
-    roots: NotRequired[dict[str, bool]]
-    sampling: NotRequired[dict[str, Any]]
-    elicitation: NotRequired[dict[str, Any]]
-
-
-ProgressToken = str | int
-
-
 @dataclass(frozen=True)
 class CallToolResult:
     """A tool result without lossy conversion of its MCP content blocks."""
@@ -42,7 +26,6 @@ class CallToolResult:
     content: list[dict[str, Any]]
     structured_content: Any = None
     is_error: bool = False
-    meta: dict[str, Any] | None = None
 
     @classmethod
     def from_wire(cls, value: object) -> CallToolResult:
@@ -51,34 +34,23 @@ class CallToolResult:
         is_error = result.get("isError", False)
         if not isinstance(is_error, bool):
             raise ValueError("tools/call isError must be a boolean")
-        meta = _optional_object(result.get("_meta"), "tools/call _meta")
-        return cls(
-            content=content,
-            structured_content=result.get("structuredContent"),
-            is_error=is_error,
-            meta=meta,
-        )
+        return cls(content=content, structured_content=result.get("structuredContent"), is_error=is_error)
 
 
 @dataclass(frozen=True)
 class ReadResourceResult:
     contents: list[dict[str, Any]]
-    meta: dict[str, Any] | None = None
 
     @classmethod
     def from_wire(cls, value: object) -> ReadResourceResult:
         result = _object(value, "resources/read result")
-        return cls(
-            contents=_object_list(result.get("contents"), "resources/read contents"),
-            meta=_optional_object(result.get("_meta"), "resources/read _meta"),
-        )
+        return cls(contents=_object_list(result.get("contents"), "resources/read contents"))
 
 
 @dataclass(frozen=True)
 class GetPromptResult:
     messages: list[dict[str, Any]]
     description: str | None = None
-    meta: dict[str, Any] | None = None
 
     @classmethod
     def from_wire(cls, value: object) -> GetPromptResult:
@@ -89,7 +61,6 @@ class GetPromptResult:
         return cls(
             messages=_object_list(result.get("messages"), "prompts/get messages"),
             description=description,
-            meta=_optional_object(result.get("_meta"), "prompts/get _meta"),
         )
 
 
@@ -97,12 +68,6 @@ def _object(value: object, label: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise ValueError(f"{label} must be an object")
     return value
-
-
-def _optional_object(value: object, label: str) -> dict[str, Any] | None:
-    if value is None:
-        return None
-    return dict(_object(value, label))
 
 
 def _object_list(value: object, label: str) -> list[dict[str, Any]]:
@@ -115,13 +80,6 @@ def _object_list(value: object, label: str) -> list[dict[str, Any]]:
 class Implementation:
     name: str
     version: str
-    title: str | None = None
-
-    def to_wire(self) -> ImplementationDict:
-        value: ImplementationDict = {"name": self.name, "version": self.version}
-        if self.title is not None:
-            value["title"] = self.title
-        return value
 
     @classmethod
     def from_wire(cls, value: object) -> Implementation:
@@ -129,38 +87,9 @@ class Implementation:
             raise ValueError("implementation must be an object")
         name = value.get("name")
         version = value.get("version")
-        title = value.get("title")
         if not isinstance(name, str) or not isinstance(version, str):
             raise ValueError("implementation name and version must be strings")
-        if title is not None and not isinstance(title, str):
-            raise ValueError("implementation title must be a string")
-        return cls(name=name, version=version, title=title)
-
-
-@dataclass(frozen=True)
-class ClientCapabilities:
-    """Capabilities this client actually implements.
-
-    Empty capabilities are intentional for the base client.  Future integration can
-    opt into request handlers and advertise the matching capability at construction.
-    """
-
-    roots_list_changed: bool | None = None
-    sampling: bool = False
-    elicitation: bool = False
-    experimental: dict[str, Any] = field(default_factory=dict)
-
-    def to_wire(self) -> ClientCapabilitiesDict:
-        value: ClientCapabilitiesDict = {}
-        if self.experimental:
-            value["experimental"] = dict(self.experimental)
-        if self.roots_list_changed is not None:
-            value["roots"] = {"listChanged": self.roots_list_changed}
-        if self.sampling:
-            value["sampling"] = {}
-        if self.elicitation:
-            value["elicitation"] = {}
-        return value
+        return cls(name=name, version=version)
 
 
 @dataclass(frozen=True)

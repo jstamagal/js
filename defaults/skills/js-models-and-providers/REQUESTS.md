@@ -14,7 +14,7 @@ run banner and the debug trace show.
 - `-r/--reasoning WORD`; env `JS_EFFORT`, then `JS_REASONING`; `/set EFFORT`.
 - agent.yaml `reasoning:` and `models:` profiles `reasoning:`; the login `defaults`/`model_defaults` key `EFFORT`.
 - The `task` tool's `reasoning` argument.
-- When nothing sets it: `ProviderDef.default_effort`, which is None for every builtin.
+- When nothing sets it, none is sent.
 
 **What a value may be.** Any single word is valid (`setting_values.coerce_value`). js does not filter words, on purpose: custom chat templates define their own levels.
 

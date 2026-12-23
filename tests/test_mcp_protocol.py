@@ -48,7 +48,7 @@ def test_initialize_orders_handshake_and_advertises_only_implemented_capabilitie
         client = MCPClient(lambda: transport, name="test-js", version="7")
 
         with pytest.raises(NotInitializedError):
-            await client.request("tools/list")
+            await client.list_tools()
 
         task = asyncio.create_task(client.initialize())
         initialize = await transport.next_sent()
@@ -270,7 +270,7 @@ def test_notifications_and_remote_errors_preserve_wire_data():
             seen.append(params)
             delivered.set()
 
-        peer.on_notification("notifications/message", record)
+        peer.add_notification_handler("notifications/message", record)
         await transport.server_send(
             {"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info"}}
         )
@@ -316,7 +316,7 @@ def test_notification_handlers_can_request_without_blocking_reader_and_stay_orde
                 raise RuntimeError("callback broke")
             completed.set()
 
-        peer.on_notification("notifications/tools/list_changed", refresh)
+        peer.add_notification_handler("notifications/tools/list_changed", refresh)
         for sequence in (1, 2):
             await transport.server_send(
                 {
@@ -346,10 +346,10 @@ def test_close_from_incoming_handler_does_not_await_itself(kind):
             closed.set()
 
         if kind == "notification":
-            peer.on_notification("notifications/close", close_peer)
+            peer.add_notification_handler("notifications/close", close_peer)
             message = {"jsonrpc": "2.0", "method": "notifications/close"}
         else:
-            peer.on_request("close", close_peer)
+            peer.add_request_handler("close", close_peer)
             message = {"jsonrpc": "2.0", "id": "close-1", "method": "close"}
         await transport.server_send(message)
 
@@ -401,7 +401,7 @@ def test_peer_originated_cancellation_stops_server_to_client_request():
             finally:
                 cancelled.set()
 
-        peer.on_request("sampling/createMessage", sample)
+        peer.add_request_handler("sampling/createMessage", sample)
         await transport.server_send(
             {
                 "jsonrpc": "2.0",

@@ -34,21 +34,24 @@ changes the thinking the request asks for, and with it what the cache holds.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import (
     messages as msgs,
     model_client,
     request_params,
+    retry,
     routing,
     settings as _settings,
     stream_transport,
     usage as usage_mod,
 )
+
+if TYPE_CHECKING:
+    from .turn_call import ModelRequest
 
 # How often the idle loop looks at the clock, in seconds.
 POLL_S = 5.0
@@ -64,47 +67,30 @@ _OUTPUT_CAPS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
 @dataclass(frozen=True)
 class CachedRequest:
-    """One main-conversation model request as it went out: everything
-    `model_client.stream_model_async` was given but its callbacks and output
-    cap. ``sent_at`` is when it was sent; ``meter`` the usage meter it was
-    charged under. ``history`` holds the history records ``messages`` were
-    built from, and ``render`` builds the SDK messages of records added after
-    them, so a compaction summary can extend this request
-    (`compaction_summary.replay_messages`)."""
+    """One main-conversation model request as it went out. ``sent_at`` is when
+    it was sent; ``meter`` the usage meter it was charged under. ``history``
+    holds the history records ``messages`` were built from, and ``render``
+    builds the SDK messages of records added after them, so a compaction
+    summary can extend this request (`compaction_summary.replay_messages`)."""
 
-    model: str
-    provider_id: str | None
-    base_url: str | None
-    api_key: str | None
-    effort: Any
-    thinking_budget: int | None
-    headers: Any
-    extra: Any
-    sampling: Any
-    cache_key: str | None
-    settings: dict | None
-    stream_limits: Any
+    request: ModelRequest
+    stream_limits: retry.StreamLimits | None
     messages: tuple
     tools: tuple | None
     sent_at: float
-    meter: usage_mod.Meter | None = None
-    history: tuple = ()
-    render: Callable[[list[dict]], list] | None = None
+    meter: usage_mod.Meter | None
+    history: tuple
+    render: Callable[[list[dict]], list]
 
 
-def remember(context: Any, request: Any, *, messages: list, tools: list | None,
-             stream_limits: Any, now: float | None = None, history: list[dict] | None = None,
-             render: Callable[[list[dict]], list] | None = None) -> None:
-    """Record on ``context`` the request a turn is about to send. ``request``
-    is the turn's `turn_call.ModelRequest`."""
+def remember(context: Any, request: ModelRequest, *, messages: list, tools: list | None,
+             stream_limits: retry.StreamLimits, history: list[dict],
+             render: Callable[[list[dict]], list]) -> None:
+    """Record on ``context`` the request a turn is about to send."""
     context.cached_request = CachedRequest(
-        model=request.model, provider_id=request.provider_id, base_url=request.base_url,
-        api_key=request.api_key, effort=request.effort, thinking_budget=request.thinking_budget,
-        headers=request.headers, extra=request.extra, sampling=request.sampling,
-        cache_key=request.cache_key, settings=request.settings, stream_limits=stream_limits,
-        messages=tuple(messages), tools=tuple(tools) if tools else None,
-        sent_at=time.time() if now is None else now, meter=usage_mod.current_meter(),
-        history=tuple(history or ()), render=render,
+        request=request, stream_limits=stream_limits, messages=tuple(messages),
+        tools=tuple(tools) if tools else None, sent_at=time.time(), meter=usage_mod.current_meter(),
+        history=tuple(history), render=render,
     )
 
 
@@ -113,7 +99,7 @@ def forget(context: Any) -> None:
     context.cached_request = None
 
 
-def not_replayable(request: CachedRequest) -> str | None:
+def not_replayable(request: ModelRequest) -> str | None:
     """Why ``request`` is not refreshed, or None when it is."""
     if "claude" not in request.model.lower():
         return msgs.KEEPALIVE_WHY_NOT_CLAUDE.words(model=request.model)
@@ -134,23 +120,20 @@ def refresh_delay(ttl: int) -> float | None:
     return min(ttl * REFRESH_FRACTION, ttl - REFRESH_MARGIN_S)
 
 
-async def replay(request: CachedRequest) -> model_client.ModelStreamResult:
-    """Send ``request`` again with a one-token output cap."""
-    extra = request.extra
+async def replay(cached: CachedRequest) -> model_client.ModelStreamResult:
+    """Send ``cached`` again with a one-token output cap."""
+    call = cached.request.call_arguments()
+    extra = call["provider_extra"]
     if extra is not None:
         extra = {key: value for key, value in extra.items() if key not in _OUTPUT_CAPS}
         nested = extra.get("extra_body")
         if isinstance(nested, dict):
             extra["extra_body"] = {key: value for key, value in nested.items() if key not in _OUTPUT_CAPS}
-    pending = model_client.stream_model_async(
-        model_id=request.model, provider_id=request.provider_id, provider_base_url=request.base_url,
-        provider_api_key=request.api_key, messages=list(request.messages),
-        tools=list(request.tools) if request.tools else None, max_output_tokens=1,
-        reasoning_effort=request.effort, on_text=lambda _chunk: None, thinking_budget=request.thinking_budget,
-        provider_headers=request.headers, provider_extra=extra, sampling=request.sampling,
-        cache_key=request.cache_key, settings=request.settings, stream_limits=request.stream_limits,
-    )
-    return await pending if inspect.isawaitable(pending) else pending
+    return await model_client.stream_model_async(**{
+        **call, "provider_extra": extra, "messages": list(cached.messages),
+        "tools": list(cached.tools) if cached.tools else None, "max_output_tokens": 1,
+        "on_text": lambda _chunk: None, "stream_limits": cached.stream_limits,
+    })
 
 
 class CacheKeepalive:
@@ -179,7 +162,7 @@ class CacheKeepalive:
         self._clock = clock
         self._send = send
         self._telemetry = telemetry
-        self._request: CachedRequest | None = None
+        self._cached: CachedRequest | None = None
         self._read_at = 0.0
         self._stopped = True
         self._expired = False
@@ -210,16 +193,16 @@ class CacheKeepalive:
         """One look at the clock: start tracking a new request, refresh the
         cache when it is due, or end the idle stretch."""
         live = self._live()
-        request = getattr(self._context, "cached_request", None)
-        if not _settings.knob(live, "CACHE_KEEPALIVE") or request is None or self._busy():
+        cached = self._context.cached_request
+        if not _settings.knob(live, "CACHE_KEEPALIVE") or cached is None or self._busy():
             self.next_at = None
             return
-        if request is not self._request:
-            self._request = request
-            self._read_at = request.sent_at
+        if cached is not self._cached:
+            self._cached = cached
+            self._read_at = cached.sent_at
             self._expired = False
             self.refreshes = 0
-            reason = not_replayable(request)
+            reason = not_replayable(cached.request)
             self._stopped = reason is not None
             if reason is not None:
                 self._event("cache_keepalive_skip", reason=reason)
@@ -234,26 +217,26 @@ class CacheKeepalive:
         if idle_max <= 0:
             self._stop()
             return
-        idle_deadline = request.sent_at + idle_max
+        idle_deadline = cached.sent_at + idle_max
         if now < idle_deadline and (self.next_at is None or now < self.next_at):
             return
+        request = cached.request
         if self._route() != (request.model, request.provider_id, request.base_url, request.api_key, request.headers or {}):
             self._stop()
             return
         if now >= idle_deadline:
-            self._end_idle(live, request, now)
+            self._end_idle(live, cached, now)
             return
         if now >= self._read_at + ttl:
             self._expired = True
             self.next_at = None
             self._report_stop(msgs.KEEPALIVE_WHY_EXPIRED.words(seconds=int(now - self._read_at)))
             return
-        await self._refresh(request, now)
+        await self._refresh(cached, now)
 
-    def _end_idle(self, live: dict, request: CachedRequest, now: float) -> None:
-        idle = msgs.duration(now - request.sent_at)
-        tokens = int(getattr(self._context, "last_prompt_tokens", 0) or 0) + int(
-            getattr(self._context, "last_output_tokens", 0) or 0)
+    def _end_idle(self, live: dict, cached: CachedRequest, now: float) -> None:
+        idle = msgs.duration(now - cached.sent_at)
+        tokens = self._context.last_prompt_tokens + self._context.last_output_tokens
         compacting = (bool(_settings.knob(live, "CACHE_KEEPALIVE_COMPACTION"))
                       and tokens >= int(_settings.knob(live, "CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN") or 0))
         self._stop(msgs.KEEPALIVE_WHY_IDLE.words(idle=idle, refreshes=self.refreshes))
@@ -261,21 +244,21 @@ class CacheKeepalive:
             self._event("cache_keepalive_compact", context_tokens=tokens)
             self._compact()
 
-    async def _refresh(self, request: CachedRequest, now: float) -> None:
+    async def _refresh(self, cached: CachedRequest, now: float) -> None:
         # Charged to the sessions the request itself was charged to.
-        meter_token = usage_mod.start(usage_mod.Meter(request.meter.sessions)) if request.meter else None
+        meter_token = usage_mod.start(usage_mod.Meter(cached.meter.sessions)) if cached.meter else None
         try:
             try:
                 with stream_transport.net_role(msgs.KEEPALIVE_ROLE.words()):
-                    result = await self._send(request)
+                    result = await self._send(cached)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a failed refresh ends the refreshing, never the REPL
                 self._stop(msgs.KEEPALIVE_WHY_FAILED.words(error=msgs.of_error(exc)))
                 return
-            usage = result.usage
+            request, usage = cached.request, result.usage
             call = (usage_mod.record(usage, model=request.model, provider_id=request.provider_id,
-                                     seconds=getattr(result, "elapsed_s", None))
+                                     seconds=result.elapsed_s)
                     or usage_mod.call_usage(usage, model=request.model, provider_id=request.provider_id))
         finally:
             if meter_token is not None:
@@ -284,7 +267,7 @@ class CacheKeepalive:
         read = call.cache_read_tokens
         self._event("cache_keepalive", model=request.model, prompt_tokens=prompt, cached_tokens=read,
                     output_tokens=call.output_tokens, cost=call.cost)
-        if getattr(self._context, "cached_request", None) is not request:
+        if self._context.cached_request is not cached:
             # A turn started while the refresh was out; it owns the cache now.
             return
         if prompt <= 0 or read < prompt * HIT_SHARE:

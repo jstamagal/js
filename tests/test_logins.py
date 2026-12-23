@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import replace
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from js import context_window, logins, messages as msgs, model_metadata, output, paths
@@ -194,27 +195,20 @@ def test_test_login_uses_effective_provider_id(monkeypatch, tmp_logins_dir):
     }
 
 
-def test_test_login_with_metadata_uses_shape_for_unsaved_custom_provider(monkeypatch, tmp_logins_dir):
-    captured = {}
+def test_test_login_with_metadata_reads_ids_and_limits_from_one_listing(monkeypatch, tmp_logins_dir):
+    requests = []
 
-    class Provider:
-        async def list_models(self):
-            return ["served-model"]
+    def respond(request):
+        requests.append(request)
+        return httpx2.Response(200, json={"object": "list", "data": [
+            {"id": "served-model", "object": "model", "max_model_len": 32768,
+             "meta": {"n_ctx_train": 262144}},
+            {"id": "plain-model", "object": "model"},
+        ]})
 
-        async def aclose(self):
-            captured["closed"] = True
-
-    def fake_get_provider(provider_id, **kwargs):
-        captured["provider_id"] = provider_id
-        captured.update(kwargs)
-        return Provider()
-
-    async def fake_metadata(_login, provider_def):
-        captured["metadata_provider_id"] = provider_def.id
-        return {"served-model": logins.ModelCacheMetadata(context_window=32768)}
-
-    monkeypatch.setattr(logins.ai, "get_provider", fake_get_provider)
-    monkeypatch.setattr(logins, "_fetch_openai_model_metadata", fake_metadata)
+    get_provider = logins.ai.get_provider
+    monkeypatch.setattr(logins.ai, "get_provider", lambda *args, **kwargs: get_provider(
+        *args, **kwargs, client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))))
 
     models, metadata = logins.test_login_with_metadata(
         logins.Login(
@@ -226,11 +220,12 @@ def test_test_login_with_metadata_uses_shape_for_unsaved_custom_provider(monkeyp
         )
     )
 
-    assert models == ["served-model"]
-    assert metadata["served-model"].context_window == 32768
-    assert captured["provider_id"] == "openai"
-    assert captured["metadata_provider_id"] == "openai-completions"
-    assert captured["closed"] is True
+    assert models == ["plain-model", "served-model"]
+    assert metadata == {"served-model": logins.ModelCacheMetadata(
+        context_window=32768, training_context_window=262144)}
+    [request] = requests
+    assert str(request.url) == "http://proxy.test/v1/models"
+    assert request.headers["authorization"] == "Bearer sk-proxy"
 
 
 def test_remove_login(tmp_logins_dir):

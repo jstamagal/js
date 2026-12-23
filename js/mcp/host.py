@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import inspect
 import os
@@ -110,6 +111,8 @@ def _query_secret_values(url: str) -> set[str]:
 
 
 def _secret_values(server: MCPServer) -> tuple[str, ...]:
+    """A server's configured credentials, which results, errors and events
+    carry as [REDACTED]."""
     values = [value for value in server.headers.values() if value]
     values.extend(
         value for name, value in server.env.items() if value and _credential_name(name)
@@ -148,6 +151,9 @@ def _secret_values(server: MCPServer) -> tuple[str, ...]:
             secrets.add(credential)
     # Longest first so full values redact before their own fragments.
     return tuple(sorted(secrets, key=len, reverse=True))
+
+
+_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
 
 
 def _decode_percent_layer(value: str, spans: list[tuple[int, int]], *, plus: bool) -> tuple[str, list[tuple[int, int]]]:
@@ -195,23 +201,33 @@ def _normalized_candidates(value: str) -> tuple[tuple[str, list[tuple[int, int]]
     return tuple(candidates.items())
 
 
+@functools.lru_cache(maxsize=64)
+def _secret_forms(secrets: tuple[str, ...]) -> frozenset[str]:
+    """Every percent-decoded form of each secret, itself included."""
+    return frozenset(form for secret in secrets for form, _spans in _normalized_candidates(secret) if form)
+
+
 def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
     if not secrets:
         return value
-    normalized_secrets = {
-        candidate
-        for secret in secrets
-        for candidate, _spans in _normalized_candidates(secret)
-        if candidate
-    }
+    candidates: Iterable[tuple[str, list[tuple[int, int]] | None]]
+    if _ESCAPE.search(value) is None:
+        # With no %XX in it, all that decodes is "+" for a space, one
+        # character for one: every match is at its own place in ``value``.
+        candidates = ((form, None) for form in {value, value.replace("+", " ")})
+    else:
+        candidates = _normalized_candidates(value)
     redactions: list[tuple[int, int]] = []
-    for candidate, spans in _normalized_candidates(value):
-        for secret in normalized_secrets:
+    for candidate, spans in candidates:
+        for secret in _secret_forms(secrets):
             start = 0
             while (match := candidate.find(secret, start)) >= 0:
-                covered = spans[match:match + len(secret)]
-                redactions.append((min(span[0] for span in covered), max(span[1] for span in covered)))
                 start = match + len(secret)
+                if spans is None:
+                    redactions.append((match, start))
+                else:
+                    covered = spans[match:start]
+                    redactions.append((min(span[0] for span in covered), max(span[1] for span in covered)))
     merged: list[tuple[int, int]] = []
     for start, end in sorted(set(redactions)):
         if merged and start <= merged[-1][1]:
@@ -224,6 +240,12 @@ def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
 
 
 MAX_PUBLIC_TOOL_NAME = 64
+# The controls that list what a server has, and the client call each makes.
+_LIST_CONTROLS = {
+    "mcp_resource_list": "list_resources",
+    "mcp_resource_templates": "list_resource_templates",
+    "mcp_prompt_list": "list_prompts",
+}
 # How the line for a server that is off under `js -C` starts.
 _OFF = "off in this jailed run"
 
@@ -397,11 +419,6 @@ class MCPHost:
         self._closed = False
         # `control_tools`: the descriptions' generation it was read at, and it.
         self._controls: tuple[int, tuple[tuple[str, str], ...]] | None = None
-
-    def _secrets(self, server: MCPServer) -> tuple[str, ...]:
-        """A server's configured credentials, which results, errors and
-        events carry as [REDACTED]."""
-        return _secret_values(server)
 
     def reserve_public_names(self, names: set[str]) -> None:
         """Withhold MCP names already claimed by the turn's native surface."""
@@ -634,12 +651,9 @@ class MCPHost:
             why = " ".join(next((line for line in reversed(raw.splitlines()) if line.strip()), raw).split())
             raw = (f"{_OFF} (js -C {active.root}): it does not start inside the jail, where JAIL_BIND "
                    f"adds the paths it needs. It said: {why}")
-        message = _redact_text(raw, self._secrets(server))
+        message = _redact_text(raw, _secret_values(server))
         self._server_errors[server.name] = message
         self._event("mcp_server_error", server=server.name, error=message)
-
-    def _forget_server_error(self, name: str) -> None:
-        self._server_errors.pop(name, None)
 
     def _require_open(self) -> None:
         """A closed host stays closed: nothing connects, refreshes or calls again."""
@@ -661,7 +675,7 @@ class MCPHost:
             if not client.initialized:
                 await client.initialize(timeout=self.request_timeout)
                 await self._close_if_closed(client)
-                self._forget_server_error(server.name)
+                self._server_errors.pop(server.name, None)
                 self._mark_metadata_dirty(server, client)
             return client
 
@@ -669,21 +683,20 @@ class MCPHost:
             if not self._closed:
                 self._dirty.setdefault(name, set()).add(feature)
 
-        def secrets() -> tuple[str, ...]:
-            return self._secrets(server)
+        secrets = _secret_values(server)
 
         def resource_updated(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_resource_updated", **{**_redact_value(params, secrets()), "server": name})
+            self._event("mcp_resource_updated", **{**_redact_value(params, secrets), "server": name})
 
         def log(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_log", **{**_redact_value(params, secrets()), "server": name})
+            self._event("mcp_log", **{**_redact_value(params, secrets), "server": name})
 
         def progress(params: dict[str, Any], name: str = server.name) -> None:
-            self._event("mcp_progress", **{**_redact_value(params, secrets()), "server": name})
+            self._event("mcp_progress", **{**_redact_value(params, secrets), "server": name})
 
         async def channel(params: dict[str, Any]) -> None:
             if self.channel_sink is not None:
-                result = self.channel_sink(server.name, _redact_value(params, secrets()))
+                result = self.channel_sink(server.name, _redact_value(params, secrets))
                 if inspect.isawaitable(result):
                     await result
 
@@ -699,13 +712,13 @@ class MCPHost:
             # The host's encoding-aware scrubber does the client's redaction,
             # so a server echoing a%3Ab for a:b in a JSON-RPC error cannot
             # carry the credential out through an exception message.
-            redactor=(lambda text: _redact_text(text, secrets())),
+            redactor=lambda text: _redact_text(text, secrets),
         )
         self.clients[server.name] = client
         self._started_under[server.name] = under
         await client.initialize(timeout=self.request_timeout)
         await self._close_if_closed(client)
-        self._forget_server_error(server.name)
+        self._server_errors.pop(server.name, None)
         self._mark_metadata_dirty(server, client)
         return client
 
@@ -780,7 +793,7 @@ class MCPHost:
                 continue
             self._require_open()
             self._index_server_tools(server, tools)
-            self._forget_server_error(server_name)
+            self._server_errors.pop(server_name, None)
         self._regroup_tools()
 
     def _index_server_tools(self, server: MCPServer, tools: list[dict[str, Any]]) -> None:
@@ -790,7 +803,7 @@ class MCPHost:
         grouped_tools: dict[
             str, list[tuple[str, dict[str, Any], str]]
         ] = {}
-        secrets = self._secrets(server)
+        secrets = _secret_values(server)
         for raw in tools:
             remote = raw.get("name")
             if not isinstance(remote, str):
@@ -844,7 +857,6 @@ class MCPHost:
                 ))
         self._server_collisions[server_name] = tuple(collision_entries)
         self._server_tools[server_name] = replacement
-
 
     def _regroup_tools(self) -> None:
         """Build the public tool table from every server's index."""
@@ -915,6 +927,7 @@ class MCPHost:
                     loadable=False,
                 ))
         self._cross_server_collisions = tuple(cross_server_collisions)
+
     async def before_model_call(self) -> None:
         self._require_open()
         if self._dirty:
@@ -980,12 +993,12 @@ class MCPHost:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
-                    reason = _redact_text(str(exc).strip() or type(exc).__name__, self._secrets(server_config))
+                    reason = _redact_text(str(exc).strip() or type(exc).__name__, _secret_values(server_config))
                     return ToolResult.text(
                         f"ERROR: MCP server {current[0]!r} tool {current[1]!r} failed: {reason}",
                         is_error=True,
                     )
-                return mcp_tool_result(result, self._secrets(server_config))
+                return mcp_tool_result(result, _secret_values(server_config))
 
             valid_input_schema = (
                 isinstance(raw.get("inputSchema"), dict)
@@ -1019,26 +1032,16 @@ class MCPHost:
 
         def secrets(server: str) -> tuple[str, ...]:
             config = next(item for item in self.config.servers if item.name == server)
-            return self._secrets(config)
+            return _secret_values(config)
 
-        if name == "mcp_resource_list":
-            async def handler(server: str, context=None):
-                value = await self._server(server, reach).list_resources(
-                    timeout=self.request_timeout
-                )
-                return compact_json(_redact_value(value, secrets(server)))
-            params = {"server": {"type": "string"}}
-            required = ("server",)
-        elif name == "mcp_resource_templates":
-            async def handler(server: str, context=None):
-                value = await self._server(server, reach).list_resource_templates(
-                    timeout=self.request_timeout
-                )
+        if name in _LIST_CONTROLS:
+            async def handler(server: str):
+                value = await getattr(self._server(server, reach), _LIST_CONTROLS[name])(timeout=self.request_timeout)
                 return compact_json(_redact_value(value, secrets(server)))
             params = {"server": {"type": "string"}}
             required = ("server",)
         elif name == "mcp_resource_read":
-            async def handler(server: str, uri: str, context=None):
+            async def handler(server: str, uri: str):
                 return resource_result(
                     await self._server(server, reach).read_resource(
                         uri, timeout=self.request_timeout
@@ -1048,23 +1051,17 @@ class MCPHost:
             params = {"server": {"type": "string"}, "uri": {"type": "string"}}
             required = ("server", "uri")
         elif name in {"mcp_resource_subscribe", "mcp_resource_unsubscribe"}:
-            async def handler(server: str, uri: str, context=None):
+            subscribe = name == "mcp_resource_subscribe"
+
+            async def handler(server: str, uri: str):
                 client = self._server(server, reach)
-                method = client.subscribe_resource if name.endswith("subscribe") and not name.endswith("unsubscribe") else client.unsubscribe_resource
-                await method(uri, timeout=self.request_timeout)
-                return compact_json({"server": server, "uri": uri, "subscribed": method == client.subscribe_resource})
+                await (client.subscribe_resource if subscribe else client.unsubscribe_resource)(
+                    uri, timeout=self.request_timeout)
+                return compact_json({"server": server, "uri": uri, "subscribed": subscribe})
             params = {"server": {"type": "string"}, "uri": {"type": "string"}}
             required = ("server", "uri")
-        elif name == "mcp_prompt_list":
-            async def handler(server: str, context=None):
-                value = await self._server(server, reach).list_prompts(
-                    timeout=self.request_timeout
-                )
-                return compact_json(_redact_value(value, secrets(server)))
-            params = {"server": {"type": "string"}}
-            required = ("server",)
         else:
-            async def handler(server: str, name: str, arguments: dict | None = None, context=None):
+            async def handler(server: str, name: str, arguments: dict | None = None):
                 result = await self._server(server, reach).get_prompt(
                     name, arguments or None, timeout=self.request_timeout
                 )

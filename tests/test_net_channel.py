@@ -243,7 +243,7 @@ def test_roles_label_subagent_and_compaction_lines(sink):
         call = stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
     with stream_transport.net_role("Compacting"):
         stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
-    call.first_token()
+    call.connected()
 
     plain = [_plain(line) for line in lines]
     assert "Subagent 2" in plain[0] and "summarizer" in plain[0] and "api.deepseek.com" in plain[0]

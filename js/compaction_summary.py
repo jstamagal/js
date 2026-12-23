@@ -14,7 +14,7 @@ import os
 import re
 from collections.abc import Sequence
 from itertools import pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import ai
 from markdown_it import MarkdownIt
@@ -33,9 +33,13 @@ from . import (
     snippets,
     usage as usage_mod,
 )
-from .capped_process import CappedProcessResult, run_capped, truncation_marker
+from .capped_process import run_capped, truncation_marker
 from .compaction_flight import ACTIVE_FLIGHT
 from .config import Config
+
+if TYPE_CHECKING:
+    from .cache_keepalive import CachedRequest
+    from .turn_call import ModelRequest
 
 
 def _pre_hook_command(cfg: Config) -> str:
@@ -55,6 +59,7 @@ _COMPACTION_HEADINGS = (
     'Errors and fixes',
     'Pending and next step',
 )
+_HEADING_LINES = "\n".join(f'## {heading}' for heading in _COMPACTION_HEADINGS)
 
 
 # Bound recursive partitions when the summary request itself overflows.
@@ -74,15 +79,13 @@ def run_pre_hook(cfg: Config) -> str:
         result = run_capped(
             [shell_path, "-c", hook],
             timeout=compaction_settings.get_int(cfg, "COMPACTION_HINT_TIMEOUT"),
-            cwd=str(getattr(cfg, "project_dir", os.getcwd())),
+            cwd=str(cfg.project_dir),
             env=None,
             cap=cap,
         )
     except Exception as exc:  # noqa: BLE001
         compaction_flight.notice(msgs.FAILED_WARN, error=f"COMPACTION_HINT_COMMAND failed: {type(exc).__name__}: {exc}")
         return ""
-    if not isinstance(result, CappedProcessResult):
-        result = CappedProcessResult(result[0], result[1], result[2])
     stdout = result.stdout.decode("utf-8", errors="replace")
     stderr = result.stderr.decode("utf-8", errors="replace")
     if result.stdout_truncated:
@@ -97,8 +100,6 @@ def run_pre_hook(cfg: Config) -> str:
 
 
 _SUMMARY_OPEN = "<compaction-summary>"
-
-
 _FILES_OPEN = "<post-compaction-files>"
 
 
@@ -117,7 +118,7 @@ def _part_text(part: Any) -> str:
     if isinstance(text, str):
         return text
     kind = part.get("type") if isinstance(part, dict) else type(part).__name__
-    return '[{kind_or_non_text} part]'.format(kind_or_non_text=kind or 'non-text')
+    return f"[{kind or 'non-text'} part]"
 
 
 def _content_text(content: Any) -> str:
@@ -153,13 +154,14 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
             calls = []
             for call in message.get("tool_calls") or []:
                 fn = call.get("function") or {}
-                calls.append('{fn_get_name}({value_1})'.format(fn_get_name=fn.get('name', ''), value_1=_clip(str(fn.get('arguments', '')), tool_result_chars)))
+                arguments = _clip(str(fn.get("arguments", "")), tool_result_chars)
+                calls.append(f"{fn.get('name', '')}({arguments})")
             if calls:
                 parts.append('[Assistant tool calls]: ' + "; ".join(calls))
         elif role == "tool":
             if text.startswith(media.IMAGE_RESULT_PREFIX):
                 text = '[image result]'
-            parts.append('[Tool result {message_get_name}]: {clip_text_tool_result_chars}'.format(message_get_name=message.get('name', ''), clip_text_tool_result_chars=_clip(text, tool_result_chars)))
+            parts.append(f"[Tool result {message.get('name', '')}]: {_clip(text, tool_result_chars)}")
         elif role == "system" and text:
             parts.append(f'[System]: {text}')
     return "\n\n".join(parts)
@@ -179,35 +181,22 @@ def _split_previous_summary(messages: list[dict]) -> tuple[str, list[dict]]:
     return "\n\n".join(previous), rest
 
 
-def _summary_prompt(conversation: str, previous: str, focus: str, guidance: str, *,
-                    tool_result_chars: int) -> str:
-    headings = "\n".join(f'## {h}' for h in _COMPACTION_HEADINGS)
+def _summary_prompt(conversation: str, previous: str, extra: str, *, tool_result_chars: int) -> str:
     body = f'<conversation>\n{conversation}\n</conversation>\n'
     if previous:
         body += f'\n<previous-summary>\n{previous}\n</previous-summary>\n'
-        task = (
-            snippets.render('compaction-update')
-        )
+        task = snippets.render('compaction-update')
     else:
         task = snippets.render('compaction-start')
     clipped = (snippets.render('compaction-clipping', CHARACTERS=tool_result_chars) if tool_result_chars > 0 else "")
-    extra = ""
-    if focus:
-        extra += f'\nFocus: {focus.strip()}\n'
-    if guidance:
-        extra += f'\nPre-hook guidance/stdout:\n{guidance}\n'
-    return (
-        snippets.render('compaction-summary', CLIPPED=clipped, BODY=body, TASK=task, HEADINGS=headings, EXTRA=extra)
-    )
+    return snippets.render('compaction-summary', CLIPPED=clipped, BODY=body, TASK=task,
+                           HEADINGS=_HEADING_LINES, EXTRA=extra)
 
 
-def replay_messages(cached: Any, history: Sequence[dict]) -> list | None:
-    """The SDK messages of ``cached`` (a `cache_keepalive.CachedRequest`)
-    followed by those of the records ``history`` has added since, or None
-    when ``history`` no longer starts with the records that request was built
-    from."""
-    if cached is None or cached.render is None:
-        return None
+def replay_messages(cached: CachedRequest, history: Sequence[dict]) -> list | None:
+    """The SDK messages of ``cached`` followed by those of the records
+    ``history`` has added since, or None when ``history`` no longer starts
+    with the records that request was built from."""
     sent = cached.history
     if len(history) < len(sent) or any(a != b for a, b in zip(sent, history, strict=False)):
         return None
@@ -215,46 +204,39 @@ def replay_messages(cached: Any, history: Sequence[dict]) -> list | None:
     return [*cached.messages, *(cached.render(added) if added else [])]
 
 
-def _replay_prompt(history: Sequence[dict], focus: str, guidance: str) -> str:
-    headings = "\n".join(f'## {h}' for h in _COMPACTION_HEADINGS)
+def _replay_prompt(history: Sequence[dict], extra: str) -> str:
     has_previous = any(
         m.get("role") == "user" and isinstance(m.get("content"), str) and m["content"].startswith(_SUMMARY_OPEN)
         for m in history
     )
     task = snippets.render('compaction-replay-update' if has_previous else 'compaction-start')
-    extra = ""
-    if focus:
-        extra += f'\nFocus: {focus.strip()}\n'
-    if guidance:
-        extra += f'\nPre-hook guidance/stdout:\n{guidance}\n'
-    return snippets.render('compaction-replay', TASK=task, HEADINGS=headings, EXTRA=extra)
+    return snippets.render('compaction-replay', TASK=task, HEADINGS=_HEADING_LINES, EXTRA=extra)
 
 
-def _summary_text(result: Any, *, allow_incomplete_fallback: bool = False) -> str | None:
+def _summary_text(result: model_client.ModelStreamResult, *, allow_incomplete_fallback: bool = False) -> str | None:
     """The summary in ``result``, or None when the reply is empty or calls a
     tool. A cut-short reply raises ValueError unless the caller can fall back."""
-    incomplete = (getattr(result, "incomplete_reason", None)
-                  or provider_errors.incomplete_reason_from_metadata(getattr(result, "provider_metadata", None)))
-    finish = str(getattr(result, "finish_reason", ""))
+    incomplete = (result.incomplete_reason
+                  or provider_errors.incomplete_reason_from_metadata(result.provider_metadata))
+    finish = result.finish_reason
     if incomplete or finish.startswith("incomplete") or provider_errors.is_max_output_incomplete(finish):
         if allow_incomplete_fallback:
             return None
         raise ValueError(msgs.SUMMARY_RESPONSE_INCOMPLETE.words(value=incomplete or finish))
     text = result.text.strip()
-    if not text or getattr(result, "tool_calls", None):
+    if not text or result.tool_calls:
         return None
     return text
 
 
-def _record_response(result: Any, *, model: str, provider_id: str | None, cfg: Config) -> None:
-    usage_mod.record(getattr(result, "usage", None), model=model, provider_id=provider_id,
-                     session_file=getattr(cfg, "session_file", None), seconds=getattr(result, "elapsed_s", None))
+def _record_response(result: model_client.ModelStreamResult, *, model: str, provider_id: str | None, cfg: Config) -> None:
+    usage_mod.record(result.usage, model=model, provider_id=provider_id,
+                     session_file=cfg.session_file, seconds=result.elapsed_s)
     if (flight := ACTIVE_FLIGHT.get()) is not None:
         flight.record("summary_response", text=result.text,
-                      usage=getattr(result, "usage", None),
-                      finish_reason=getattr(result, "finish_reason", None),
-                      incomplete_reason=getattr(result, "incomplete_reason", None),
-                      provider_metadata=getattr(result, "provider_metadata", None))
+                      usage=result.usage.model_dump(exclude_none=True) if result.usage else None,
+                      finish_reason=result.finish_reason, incomplete_reason=result.incomplete_reason,
+                      provider_metadata=result.provider_metadata)
 
 
 def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
@@ -287,35 +269,26 @@ def _is_checkpoint(text: str) -> bool:
     return tuple(headings) == _COMPACTION_HEADINGS and has_body
 
 
-async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history: Sequence[dict],
-                              focus: str, guidance: str) -> str | None:
+async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list, history: Sequence[dict],
+                              extra: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
     went out but for its output cap; None when the provider refuses the
     request or its reply is not a checkpoint under the checkpoint headings."""
-    prompt = _replay_prompt(history, focus, guidance)
+    request = cached.request
+    prompt = _replay_prompt(history, extra)
     if (flight := ACTIVE_FLIGHT.get()) is not None:
-        flight.record("summary_replay", model=cached.model, replayed_messages=len(replayed), prompt=prompt)
+        flight.record("summary_replay", model=request.model, replayed_messages=len(replayed), prompt=prompt)
     try:
         result = await retry.call(lambda: model_client.stream_model_async(
-            model_id=cached.model,
-            provider_id=cached.provider_id,
-            provider_base_url=cached.base_url,
-            provider_api_key=cached.api_key,
+            **request.call_arguments(),
             messages=[*replayed, ai.user_message(prompt)],
             tools=list(cached.tools) if cached.tools else None,
-            max_output_tokens=_max_output(cfg, cached.model, cached.provider_id),
-            reasoning_effort=cached.effort,
-            thinking_budget=cached.thinking_budget,
+            max_output_tokens=_max_output(cfg, request.model, request.provider_id),
             on_text=lambda text: ACTIVE_FLIGHT.get().record("summary_chunk", text=text) if ACTIVE_FLIGHT.get() else None,
-            provider_headers=cached.headers,
-            provider_extra=cached.extra,
-            sampling=cached.sampling,
-            cache_key=cached.cache_key,
-            settings=cached.settings,
             trace_request=ACTIVE_FLIGHT.get() is not None,
             trace_sink=ACTIVE_FLIGHT.get(),
             stream_limits=cached.stream_limits,
-        ), retry.Budget.from_settings(getattr(cfg, "settings", None)))
+        ), retry.Budget.from_settings(cfg.settings))
     except ai.ProviderAPIError as exc:
         # Too long, or a shape this endpoint does not take (two user messages
         # in a row): the transcript request is one user message.
@@ -323,7 +296,7 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
             flight.record("summary_replay_refused", error=str(exc),
                           overflow=provider_errors.is_context_overflow_error(exc))
         return None
-    _record_response(result, model=cached.model, provider_id=cached.provider_id, cfg=cfg)
+    _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
     text = _summary_text(result, allow_incomplete_fallback=True)
     if text is None or not _is_checkpoint(text):
         # The conversation's own system prompt is in force here, so a reply
@@ -332,29 +305,28 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
     return text
 
 
-def _replayable(cfg: Config, cached: Any, route: Any) -> bool:
-    """Whether ``cached`` can carry the summary: reuse is on, the summarizer
+def _replayable(cfg: Config, request: ModelRequest, route: Any) -> bool:
+    """Whether ``request`` can carry the summary: reuse is on, the summarizer
     is the model the request went to, at the same provider, endpoint and
     key and under the same headers, and the output cap leaves room above a
     fixed thinking budget."""
-    if cached is None or not compaction_settings.get_bool(cfg, "COMPACTION_REUSE_CACHE"):
+    if not compaction_settings.get_bool(cfg, "COMPACTION_REUSE_CACHE"):
         return False
     if ((route.model, route.provider_id, route.base_url, route.api_key)
-            != (cached.model, cached.provider_id, cached.base_url, cached.api_key)):
+            != (request.model, request.provider_id, request.base_url, request.api_key)):
         return False
-    if model_client.turn_headers(route.headers, cfg) != dict(cached.headers or {}):
+    if model_client.turn_headers(route.headers, cfg) != dict(request.headers or {}):
         return False
-    return (cached.thinking_budget is None
-            or _max_output(cfg, cached.model, cached.provider_id) > cached.thinking_budget)
+    return (request.thinking_budget is None
+            or _max_output(cfg, request.model, request.provider_id) > request.thinking_budget)
 
 
 async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, guidance: str, *,
-                    cached: Any = None, history: Sequence[dict] | None = None) -> str:
+                    cached: CachedRequest | None = None, history: Sequence[dict] = ()) -> str:
     """The summary of ``messages``, the history before the kept tail.
 
-    ``cached`` is the conversation's last request
-    (`cache_keepalive.CachedRequest`) and ``history`` the whole current
-    history; with both, and `replay_messages` able to extend that request to
+    ``cached`` is the conversation's last request and ``history`` the whole
+    current history. When `replay_messages` can extend that request to
     ``history``, the summary request replays it."""
 
     route = routing.resolve_model_route(
@@ -362,24 +334,28 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
         configured_provider_id=cfg.provider_id,
         configured_base_url=cfg.provider_base_url,
         configured_api_key=cfg.provider_api_key,
-        configured_headers=getattr(cfg, "provider_headers", None),
+        configured_headers=cfg.provider_headers,
         explicit_model=True,
     )
-    if history is not None and _replayable(cfg, cached, route):
+    extra = ""
+    if focus:
+        extra += f'\nFocus: {focus.strip()}\n'
+    if guidance:
+        extra += f'\nPre-hook guidance/stdout:\n{guidance}\n'
+    if cached is not None and _replayable(cfg, cached.request, route):
         replayed = replay_messages(cached, history)
         if replayed is not None:
-            summary = await _summarize_replayed(cfg, cached, replayed, history, focus, guidance)
+            summary = await _summarize_replayed(cfg, cached, replayed, history, extra)
             if summary is not None:
                 return summary
     previous, rest = _split_previous_summary(list(messages))
     tool_result_chars = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_SUMMARY_RESULT_CHARS_MAX")
-    settings = getattr(cfg, "settings", None)
-    limits = retry.StreamLimits.from_settings(settings)
-    budget = retry.Budget.from_settings(settings)
+    limits = retry.StreamLimits.from_settings(cfg.settings)
+    budget = retry.Budget.from_settings(cfg.settings)
 
     async def summarize_chunk(head: list[dict], depth: int, previous: str) -> str:
         prompt = _summary_prompt(serialize_conversation(head, tool_result_chars=tool_result_chars),
-                                 previous, focus, guidance, tool_result_chars=tool_result_chars)
+                                 previous, extra, tool_result_chars=tool_result_chars)
         try:
             result = await retry.call(lambda: model_client.stream_model_async(
                 model_id=route.model,
@@ -396,7 +372,7 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
                 trace_request=ACTIVE_FLIGHT.get() is not None,
                 trace_sink=ACTIVE_FLIGHT.get(),
                 stream_limits=limits,
-                settings=settings,
+                settings=cfg.settings,
             ), budget)
         except ai.ProviderAPIError as exc:
             if not provider_errors.is_context_overflow_error(exc) or depth >= _SUMMARY_SPLIT_DEPTH or len(head) < 2:

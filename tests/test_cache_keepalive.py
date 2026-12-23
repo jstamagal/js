@@ -16,17 +16,21 @@ from js import cache_keepalive, compaction, messages as msgs, model_client, sett
 from js.cache_keepalive import CachedRequest, CacheKeepalive
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
+from js.turn_call import ModelRequest
 
 TTL = 300
 DELAY = 270  # 90% of TTL
 
 
 def _request(*, model="claude-opus-5-5", provider_id="cliproxyapi", thinking_budget=None,
-             settings_=None, sent_at=1000.0) -> CachedRequest:
+             settings_=None, sent_at=1000.0, **fields) -> CachedRequest:
     return CachedRequest(
-        model=model, provider_id=provider_id, base_url="http://box:8999/v1", api_key=None, effort="high",
-        thinking_budget=thinking_budget, headers=None, extra=None, sampling=None, cache_key=None,
-        settings=settings_, stream_limits=None, messages=(ai.user_message("hi"),), tools=None, sent_at=sent_at,
+        request=ModelRequest(**{
+            "model": model, "provider_id": provider_id, "base_url": "http://box:8999/v1", "api_key": None,
+            "effort": "high", "max_out": 4096, "thinking_budget": thinking_budget, "settings": settings_, **fields,
+        }),
+        stream_limits=None, messages=(ai.user_message("hi"),), tools=None, sent_at=sent_at,
+        meter=None, history=(), render=lambda _added: [],
     )
 
 
@@ -93,15 +97,15 @@ def test_a_refresh_is_due_at_ninety_percent_and_ten_seconds_before_the_end(ttl, 
 
 
 def test_claude_routes_are_refreshed_and_others_are_not():
-    assert cache_keepalive.not_replayable(_request()) is None
-    assert cache_keepalive.not_replayable(_request(model="claude-sonnet-5-5", provider_id="anthropic")) is None
-    assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="cliproxyapi")) is not None
-    assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="openai")) is not None
-    assert cache_keepalive.not_replayable(_request(model="MiniMax-M2.7", provider_id="minimax")) is not None
+    assert cache_keepalive.not_replayable(_request().request) is None
+    assert cache_keepalive.not_replayable(_request(model="claude-sonnet-5-5", provider_id="anthropic").request) is None
+    assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="cliproxyapi").request) is not None
+    assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="openai").request) is not None
+    assert cache_keepalive.not_replayable(_request(model="MiniMax-M2.7", provider_id="minimax").request) is not None
 
 
 def test_a_request_whose_thinking_a_one_token_cap_would_change_is_not_refreshed():
-    assert cache_keepalive.not_replayable(_request(thinking_budget=8000)) is not None
+    assert cache_keepalive.not_replayable(_request(thinking_budget=8000).request) is not None
 
 
 _ENABLED_THINKING = {"type": "enabled", "budget_tokens": 2048}
@@ -121,16 +125,15 @@ def test_idle_eligibility_uses_the_effective_raw_thinking_a_regular_turn_sends(m
     assert normal["max_tokens"] == 4096
     assert normal["thinking"] == effective
 
-    request = replace(_request(model=model, provider_id="anthropic"), extra=extra)
-    idle = _Idle(request=request)
-    idle.route = (request.model, request.provider_id, request.base_url, request.api_key, {})
+    idle = _Idle(request=_request(model=model, provider_id="anthropic", extra=extra))
+    idle.route = (model, "anthropic", *idle.route[2:])
     idle.at(DELAY)
     assert bool(idle.sent) == (effective["type"] == "disabled")
 
 
 def test_the_anthropic_wire_with_caching_off_is_not_refreshed():
     request = _request(model="claude-opus-5-5", provider_id="anthropic", settings_={"ANTHROPIC_PROMPT_CACHE": False})
-    assert cache_keepalive.not_replayable(request) is not None
+    assert cache_keepalive.not_replayable(request.request) is not None
 
 
 def test_nothing_goes_out_before_the_refresh_is_due():
@@ -333,8 +336,8 @@ def test_the_sdk_serializes_the_idle_cap_even_with_raw_output_overrides(monkeypa
 
     wire = _Wire(model)
     wire.install(monkeypatch)
-    request = replace(_request(model=model, provider_id="anthropic"), base_url="http://claude.test",
-                      api_key="fixture", extra=extra)
+    request = _request(model=model, provider_id="anthropic", base_url="http://claude.test",
+                       api_key="fixture", extra=extra)
     asyncio.run(cache_keepalive.replay(request))
     assert wire.bodies[0]["max_tokens"] == 1
     assert wire.bodies[0]["metadata"] == normal["metadata"]

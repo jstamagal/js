@@ -163,8 +163,7 @@ def resolve_model(
     if wire.provider is not None:
         providers.assert_endpoint_configured(wire.provider, provider_base_url)
 
-    headers = with_extra_headers(wire.provider.headers if wire.provider is not None else None, provider_headers)
-    headers = _without_framing(headers)
+    headers = _without_framing(provider_headers)
     # ai>=0.2.1 flipped the openai SDK's default wire to the Responses API; every
     # chat-completions endpoint js targets through the openai SDK (opencode-go,
     # mimo, ollama, llama.cpp, custom OpenAI-compatible bases) 404s on /responses.
@@ -319,6 +318,7 @@ async def _open_stream(
     on_request: Callable[[], None] | None = None,
     on_bytes: Callable[[], None] | None = None,
     connect_timeout: float | None = None,
+    call: stream_transport.NetCall | None = None,
 ) -> AsyncIterator[ai.models.Stream]:
     """Open an SDK stream through one js-owned, patchable boundary.
 
@@ -330,6 +330,7 @@ async def _open_stream(
     each response body chunk the transport reads. Each request's handshake is bounded by
     ``connect_timeout`` (None: no limit) and its reads by nothing: the
     first-byte and idle clocks of `_stream_async` bound those silences.
+    ``call`` hears of the handshake and the response bytes.
     The OpenAI and Anthropic SDK clients retry nothing themselves: every retry
     runs under js's budget (js/retry.py).
     """
@@ -348,7 +349,7 @@ async def _open_stream(
         if http_client is not None:
             headers = dict(getattr(model.provider, "headers", None) or {})
             await cleanup.enter_async_context(stream_transport.own_responses(
-                http_client, stream_transport.current_call(),
+                http_client, call,
                 on_request=on_request, on_bytes=on_bytes,
                 timeout={"connect": connect_timeout, "read": None},
                 request_hooks=(_lay_headers(sdk_client, headers),) if headers else (),
@@ -356,39 +357,6 @@ async def _open_stream(
         async with ai.stream(model=model, messages=messages, tools=tools, params=params) as stream:
             yield stream
 
-
-def _usage_from_stream(stream: ai.models.Stream) -> ai.types.usage.Usage | None:
-    usage = stream.usage
-    if usage is None:
-        return None
-    if isinstance(usage, ai.types.usage.Usage):
-        return usage
-    # Defensive: the SDK always returns Usage, but tolerate dict-like passthrough.
-    try:
-        return ai.types.usage.Usage(
-            input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
-            output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
-            reasoning_tokens=getattr(usage, "reasoning_tokens", None),
-            cache_read_tokens=getattr(usage, "cache_read_tokens", None),
-            cache_write_tokens=getattr(usage, "cache_write_tokens", None),
-            raw=getattr(usage, "raw", None),
-        )
-    except Exception:
-        return None
-
-
-# The reasoning callback of the `stream_model_async` call running in this
-# context. `stream_model_async` sets it around its `_stream_async` call and
-# `_stream_async` routes each `ReasoningDelta` chunk to it; concurrent streams
-# run in separate asyncio tasks, so each sees its own value.
-_reasoning_sink: contextvars.ContextVar[Callable[[str], None] | None] = contextvars.ContextVar(
-    "js_reasoning_sink", default=None,
-)
-
-# The clocks of the `stream_model_async` call running in this context.
-_limits: contextvars.ContextVar[retry.StreamLimits] = contextvars.ContextVar(
-    "js_stream_limits", default=retry.StreamLimits(),
-)
 
 # The response events that carry model output.
 _OUTPUT_EVENTS = (ai.events.TextDelta, ai.events.ReasoningDelta, ai.events.ToolDelta)
@@ -400,20 +368,14 @@ async def _stream_async(
     tools: list[ai.types.tools.Tool] | None,
     params: ai_params.InferenceRequestParams | None,
     on_text: Callable[[str], None],
+    on_reasoning: Callable[[str], None] | None,
+    limits: retry.StreamLimits,
+    call: stream_transport.NetCall | None,
 ) -> ModelStreamResult:
-    on_reasoning = _reasoning_sink.get()
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "tools": tools,
-    }
-    if params is not None:
-        kwargs["params"] = params
     start = time.perf_counter()
     first_token_s: float | None = None
     stream_provider_metadata: dict[str, Any] | None = None
     finish_reason: str | None = None
-    limits = _limits.get()
     provider = getattr(model.provider, "name", None)
     loop = asyncio.get_running_loop()
     # Two clocks share one deadline. From the request being sent to the first
@@ -448,13 +410,18 @@ async def _stream_async(
         async with deadline:
             if not sees_request:
                 sent()
-            async with _open_stream(**kwargs, on_request=sent, on_bytes=alive,
-                                    connect_timeout=limits.connect) as stream:
+            async with _open_stream(model=model, messages=messages, tools=tools, params=params,
+                                    on_request=sent, on_bytes=alive, connect_timeout=limits.connect,
+                                    call=call) as stream:
                 async for event in stream:
                     # A transport js sees marks the first byte itself; an
                     # event before it (a stream start on the headers) is not one.
-                    if first_byte or not sees_request or isinstance(event, _OUTPUT_EVENTS):
+                    output_event = isinstance(event, _OUTPUT_EVENTS)
+                    if first_byte or not sees_request or output_event:
                         alive()
+                    if output_event and call is not None:
+                        # For a transport that cannot report its handshake.
+                        call.connected()
                     event_metadata = getattr(event, "provider_metadata", None)
                     if isinstance(event_metadata, dict):
                         stream_provider_metadata = event_metadata
@@ -483,11 +450,9 @@ async def _stream_async(
 
     text = stream.text
     reasoning = stream.message.reasoning
-    usage = _usage_from_stream(stream)
     provider_metadata = (
         getattr(stream.message, "provider_metadata", None)
         or stream_provider_metadata
-        or getattr(stream, "provider_metadata", None)
     )
     incomplete_reason = provider_errors.incomplete_reason_from_metadata(provider_metadata)
     if incomplete_reason is None and finish_reason == provider_errors.OUTPUT_CAP_FINISH:
@@ -507,7 +472,7 @@ async def _stream_async(
         text=text,
         tool_calls=tool_calls,
         reasoning=reasoning,
-        usage=usage,
+        usage=stream.usage,
         finish_reason=finish,
         assistant_message=stream.message,
         first_token_s=first_token_s,
@@ -660,10 +625,6 @@ async def _stream_with_model(
         wire=wire,
     )
 
-    # DeepSeek, MiMo, and Anthropic-like providers are append-only in the sense
-    # that we never rewrite prior assistant/tool messages to satisfy a transport.
-    # History cleanup happens before send; the provider registry owns the policy.
-
     # The OpenAI chat-completions wire re-serializes replayed reasoning as a
     # non-standard ``message.reasoning`` field that some backends (glm) reject,
     # which otherwise breaks resume and mid-conversation model switches. Strip it
@@ -685,28 +646,11 @@ async def _stream_with_model(
             dump_from=trace_request_from,
         )
 
-    # The request goes out here: open its network-channel record, and let the
-    # first reasoning or text chunk stand in for "connected" when the transport
-    # cannot report its handshake.
+    # The request goes out here: open its network-channel record.
     net_call = stream_transport.begin_call(
         str(getattr(model.provider, "base_url", None) or provider_base_url or provider_id or "ai-gateway"),
         "/".join(filter(None, (provider_id, model_id))),
     )
-    net_token = stream_transport.set_call(net_call)
-    if net_call is not None:
-        _on_text, _on_reasoning = on_text, on_reasoning
-
-        def on_text(chunk: str) -> None:
-            net_call.first_token()
-            _on_text(chunk)
-
-        if _on_reasoning is not None:
-            def on_reasoning(chunk: str) -> None:
-                net_call.first_token()
-                _on_reasoning(chunk)
-
-    reasoning_token = _reasoning_sink.set(on_reasoning)
-    limits_token = _limits.set(stream_limits or retry.StreamLimits())
     collected = stream_protocols.ReasoningBlocks()
     blocks_token = stream_protocols.reasoning_blocks_sink.set(collected)
     try:
@@ -716,6 +660,9 @@ async def _stream_with_model(
             tools=tools,
             params=params,
             on_text=on_text,
+            on_reasoning=on_reasoning,
+            limits=stream_limits or retry.StreamLimits(),
+            call=net_call,
         )
         blocks = collected.blocks()
         if blocks is None:
@@ -733,9 +680,6 @@ async def _stream_with_model(
         raise
     finally:
         stream_protocols.reasoning_blocks_sink.reset(blocks_token)
-        _limits.reset(limits_token)
-        _reasoning_sink.reset(reasoning_token)
-        stream_transport.reset_call(net_token)
 
 
 def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> ModelStreamResult:

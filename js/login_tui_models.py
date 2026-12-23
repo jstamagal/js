@@ -114,7 +114,7 @@ class ModelFacts:
             tiers = model_metadata.model_prices(model, provider_id)
             if tiers:
                 price = (float(tiers[0].input or 0), float(tiers[0].output or 0))
-            images = model_metadata.accepts_image_input(model, refresh=lambda: None)
+            images = model_metadata.accepts_image_input(model)
         except Exception:  # noqa: BLE001 - the catalog only decorates the list
             pass
         self._found[choice] = (context, output, price, images)

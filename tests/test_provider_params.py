@@ -6,7 +6,7 @@ import ai
 import pytest
 from turn_driver import reply
 
-from js import history_record, model_client, providers
+from js import history_record, model_client
 from js.model_client import ModelStreamResult
 from js.sampling import Sampling
 
@@ -202,13 +202,12 @@ def test_openai_compatible_wire_keeps_reasoning_and_vllm_sampling(monkeypatch):
         ("mimo-token-plan", "mimo-v2.5", {"max_tokens": 64}),
     ],
 )
-def test_append_only_providers_replay_history_without_rewriting_messages(
+def test_deepseek_and_mimo_replay_history_without_rewriting_messages(
     monkeypatch,
     provider_id: str,
     model_id: str,
     expected_params: dict[str, Any],
 ):
-    assert providers.provider_for_login(provider_id).append_only is True
     messages = history_record.history_to_ai_messages(
         "system",
         [

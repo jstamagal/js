@@ -140,6 +140,17 @@ class ModelRequest:
     cache_key: str | None = None
     settings: dict | None = None
 
+    def call_arguments(self) -> dict[str, Any]:
+        """The `model_client.stream_model_async` arguments these fields are;
+        the output cap is the caller's."""
+        return {
+            "model_id": self.model, "provider_id": self.provider_id, "provider_base_url": self.base_url,
+            "provider_api_key": self.api_key, "reasoning_effort": self.effort,
+            "thinking_budget": self.thinking_budget, "provider_headers": self.headers,
+            "provider_extra": self.extra, "sampling": self.sampling, "cache_key": self.cache_key,
+            "settings": self.settings,
+        }
+
 
 @dataclass
 class ModelReply:
@@ -359,26 +370,16 @@ class ModelCaller:
                                  stream_limits=self._limits.stream, history=convo.messages,
                                  render=convo.render)
         pending = model_client.stream_model_async(
-            model_id=request.model,
-            provider_id=request.provider_id,
-            provider_base_url=request.base_url,
-            provider_api_key=request.api_key,
+            **request.call_arguments(),
             messages=convo.ai,
             tools=ai_tools,
             max_output_tokens=max_out,
-            reasoning_effort=request.effort,
             on_text=self._sink.text,
             on_reasoning=self._sink.reasoning,
-            thinking_budget=request.thinking_budget,
-            provider_headers=request.headers,
-            provider_extra=request.extra,
-            sampling=request.sampling,
             trace_request=self._trace_sink is not None,
             trace_sink=self._trace_sink,
             trace_request_schemas=convo.schemas,
             trace_request_from=convo.sent,
-            cache_key=request.cache_key,
-            settings=request.settings,
             stream_limits=self._limits.stream,
         )
         if self._trace_sink is not None:
@@ -426,7 +427,7 @@ class ModelCaller:
                               cached_tokens=context.last_cached_tokens)
         out_tokens = 0
         if usage:
-            out_tokens = int(getattr(usage, "output_tokens", 0) or getattr(usage, "completion_tokens", 0) or 0)
+            out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
         context.last_output_tokens = out_tokens
         self._status.settle(out_tokens)
         if self._call_stats is not None:

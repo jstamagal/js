@@ -352,8 +352,6 @@ def test_text_attachment_room_is_what_the_configured_window_holds(monkeypatch, t
 def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     monkeypatch, tmp_path, max_files, reattached,
 ):
-    from types import SimpleNamespace
-
     from js import compaction
 
     project = _isolated_home(monkeypatch, tmp_path)
@@ -369,7 +367,7 @@ def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     context.reads.remember(source, "read")
 
     async def stream_stub(**_kwargs):
-        return SimpleNamespace(text="Summary")
+        return reply(text="Summary")
 
     monkeypatch.setattr(compaction.model_client, "stream_model_async", stream_stub)
     messages = [

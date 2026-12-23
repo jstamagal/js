@@ -112,7 +112,7 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 
 | id (aliases) | transport / sdk | default base | key env | base env / model env | notes |
 | --- | --- | --- | --- | --- | --- |
-| `deepseek` | deepseek / deepseek | https://api.deepseek.com | DEEPSEEK_API_KEY | DEEPSEEK_BASE_URL / DEEPSEEK_MODEL | default model deepseek-flash; append-only |
+| `deepseek` | deepseek / deepseek | https://api.deepseek.com | DEEPSEEK_API_KEY | DEEPSEEK_BASE_URL / DEEPSEEK_MODEL | default model deepseek-flash |
 | `ollama` (ollama-local) | ollama / openai | http://127.0.0.1:11434/v1 | OLLAMA_API_KEY, OLLAMA_LOCAL_API_KEY | OLLAMA_BASE_URL, OLLAMA_LOCAL_BASE_URL / OLLAMA_MODEL, OLLAMA_LOCAL_MODEL | local, key `ollama`, no key required |
 | `ollama-cloud` | ollama / openai | https://ollama.com/v1 | OLLAMA_CLOUD_API_KEY | OLLAMA_CLOUD_BASE_URL / OLLAMA_CLOUD_MODEL | |
 | `llama.cpp` (llamacpp, llama-cpp) | llama.cpp / openai | http://127.0.0.1:8080/v1 | LLAMACPP_API_KEY, LLAMA_CPP_API_KEY | LLAMACPP_BASE_URL, LLAMA_CPP_BASE_URL / LLAMACPP_MODEL, LLAMA_CPP_MODEL | local, key `x` |
@@ -317,7 +317,7 @@ with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
    - `sdk` (`openai` or `anthropic` for borrowed shapes), `base`, `key_env`, `base_env`, `model_env`, `aliases`;
    - `local=True` for a self-hosted server whose address varies by box;
    - `established=False` for operator-run endpoints;
-   - `requires_api_key=False` when keyless; `models_list_validates_auth=False` if `/models` answers without auth; `append_only=True` if history must never be rewritten;
+   - `requires_api_key=False` when keyless; `models_list_validates_auth=False` if `/models` answers without auth;
    - `env_key_routes_prefix=True` only for a gateway whose env key alone should route its prefix.
 2. If the vendor needs request quirks, add them in `js/request_params.py` (gate on `wire.provider_name`, never the model name alone; see `Wire.deepseek`). Effort families go in `reasoning._FAMILY_EFFORTS`.
 3. Regenerate `tests/fixtures/provider_routes.json` (`UPDATE_SNAPSHOTS=1 ... tests/test_provider_routes.py`) and run `just test-file tests/test_provider_routes.py`, `tests/test_custom_login_routing.py`, `tests/test_provider_params.py`.

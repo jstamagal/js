@@ -16,8 +16,6 @@ def test_empty_sse_data_is_ignored_but_resume_fields_are_retained(frame):
     async def scenario(state, url):
         transport = await open_get_stream(url)
         await finish_get_stream(transport, state)
-        if b"id:" in frame:
-            assert transport.last_event_id == "prime"
 
     with scripted(frame) as (state, url):
         asyncio.run(scenario(state, url))
@@ -35,7 +33,6 @@ def test_empty_priming_then_multiline_message_is_delivered():
         transport = await open_get_stream(url)
         assert await asyncio.wait_for(transport.receive(), 1) == {"jsonrpc": "2.0", "method": "ping"}
         await finish_get_stream(transport, state)
-        assert transport.last_event_id == "next"
 
     with scripted(stream) as (state, url):
         asyncio.run(scenario(state, url))
@@ -56,7 +53,7 @@ def test_nonempty_invalid_sse_data_remains_protocol_error(frame):
         asyncio.run(scenario(url))
 
 
-def test_empty_post_event_retains_id_without_changing_get_resume():
+def test_a_post_streams_event_id_does_not_change_get_resume():
     get_may_end = threading.Event()
 
     async def scenario(state, url):
@@ -64,7 +61,6 @@ def test_empty_post_event_retains_id_without_changing_get_resume():
         await transport.send(request("test/sse-script"))
         # The reply follows the empty event on the same stream.
         assert (await asyncio.wait_for(transport.receive(), 1))["result"] == {"ok": "script"}
-        assert transport.last_event_id == "post"
         get_may_end.set()
         # A POST stream's retry of 30s would hold the reconnect past this wait.
         await finish_get_stream(transport, state)

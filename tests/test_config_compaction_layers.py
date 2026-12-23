@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 from session_marks import append_compaction_mark
-from turn_driver import config
+from turn_driver import config, reply
 
 from js import (
     compaction,
@@ -137,7 +135,7 @@ def test_summarize_invalid_summary_max_tokens_falls_back(monkeypatch, tmp_path):
 
     async def stream_stub(**kwargs):
         captured.append(kwargs["max_output_tokens"])
-        return SimpleNamespace(text="Summary")
+        return reply(text="Summary")
 
     monkeypatch.setattr(compaction.model_client, "stream_model_async", stream_stub)
     cfg = config(tmp_path, {"COMPACTION_SUMMARY_TOKENS_MAX": "bad-max"})

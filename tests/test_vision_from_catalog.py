@@ -34,7 +34,7 @@ def test_the_makers_modalities_beat_a_resellers(monkeypatch):
     )
     monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
 
-    assert model_metadata.accepts_image_input("cpa/glm-9-high", refresh=lambda: None) is False
+    assert model_metadata.accepts_image_input("cpa/glm-9-high") is False
 
 
 def test_env_override_still_wins(monkeypatch):
@@ -72,12 +72,12 @@ def test_a_finetune_or_a_short_name_answers_as_its_family(monkeypatch):
     monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
 
     for name in ("qwen4-35b", "qwen4-35b-unbound", "Qwen4-35B-A3B", "qwen/qwen4-35b-a3b"):
-        assert model_metadata.accepts_image_input(name, refresh=lambda: None) is True
+        assert model_metadata.accepts_image_input(name) is True
         assert vision_enabled_for_model(name, {}) is True
     # A name the catalog has answers for itself.
-    assert model_metadata.accepts_image_input("qwen/qwen4-35b-a3b-abliterated", refresh=lambda: None) is False
+    assert model_metadata.accepts_image_input("qwen/qwen4-35b-a3b-abliterated") is False
     # Two families: no answer from the catalog.
-    assert model_metadata.accepts_image_input("llama-4", refresh=lambda: None) is None
+    assert model_metadata.accepts_image_input("llama-4") is None
 
 
 def test_a_reseller_row_is_outvoted_by_any_row_that_takes_image(monkeypatch):
@@ -92,6 +92,6 @@ def test_a_reseller_row_is_outvoted_by_any_row_that_takes_image(monkeypatch):
     )
     monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
 
-    assert model_metadata.accepts_image_input("gemma-4-12b-it", refresh=lambda: None) is True
-    assert model_metadata.accepts_image_input("gemma-4-12b", refresh=lambda: None) is True
-    assert model_metadata.accepts_image_input("text-9", refresh=lambda: None) is False
+    assert model_metadata.accepts_image_input("gemma-4-12b-it") is True
+    assert model_metadata.accepts_image_input("gemma-4-12b") is True
+    assert model_metadata.accepts_image_input("text-9") is False
