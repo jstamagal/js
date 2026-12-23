@@ -86,13 +86,12 @@ def provider_choices() -> list[ProviderChoice]:
     return rows + env_rows + registry_rows
 
 
-def env_key(provider: providers.ProviderDef, env=None) -> tuple[str, str] | None:
+def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
     """The first of ``provider``'s key variables the environment sets, and
     its value."""
-    source = os.environ if env is None else env
     for name in provider.api_key_env:
-        if source.get(name):
-            return name, source[name]
+        if os.environ.get(name):
+            return name, os.environ[name]
     return None
 
 

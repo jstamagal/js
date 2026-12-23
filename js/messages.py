@@ -3001,8 +3001,6 @@ LOGIN_STORE_DEFAULTS_MUST_BE_A_TABLE = "defaults must be a table"
 
 LOGIN_STORE_MODEL_DEFAULTS_MUST_BE_A_TABLE_OF = "model_defaults must be a table of tables"
 
-LOGIN_STORE_ = "{path}: {exc}"
-
 LOGIN_STORE__911 = "{value}: {exc}"
 
 LOGIN_SHAPE_CHAT_COMPLETIONS = "OpenAI-compatible chat completions"

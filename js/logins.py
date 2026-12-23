@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import Any
 
 import ai
-import httpx
 import tomli_w
+from ai.providers.openai import errors as openai_errors
+from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import login_defaults, messages as msgs, output, paths, providers, served_limits
 
@@ -279,20 +280,10 @@ _MAX_OUTPUT_KEYS = {
     "max_tokens",
 }
 _MAX_INPUT_KEYS = {"max_input_tokens", "input_token_limit"}
-_OPENAI_MODEL_METADATA_TRANSPORTS = {
-    "deepseek",
-    "openai",
-    "openai_compatible",
-    "custom_openai",
-    "custom_responses",
-    "ollama",
-    "llama.cpp",
-    "cliproxyapi",
-}
-
 
 def _ensure_config_dir() -> None:
     _config_dir().mkdir(parents=True, exist_ok=True)
+
 
 def _write_logins_toml(data: dict[str, dict[str, Any]]) -> None:
     """Write logins.toml atomically: temp file in the same dir, then rename.
@@ -316,24 +307,6 @@ def _write_logins_toml(data: dict[str, dict[str, Any]]) -> None:
         except OSError:
             pass
         raise
-
-
-def _refuse_if_corrupt() -> None:
-    """Raise LoginsCorruptError if logins.toml exists but fails to parse.
-
-    Called by save_login/remove_login before they load-then-rewrite, so a
-    corrupt file is never silently replaced by whatever this one call knows.
-    """
-    path = _logins_path()
-    if not path.exists():
-        return
-    try:
-        with path.open("rb") as f:
-            tomllib.load(f)
-    except Exception as exc:
-        raise LoginsCorruptError(
-            msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)
-        ) from exc
 
 
 _STR_FIELDS = (
@@ -449,8 +422,8 @@ def _file_ident(path: Path) -> tuple | None:
 def _read_store(*, strict: bool = False) -> _Store:
     """Parse logins.toml now, bypassing the identity cache, and cache the
     result. An empty store when the file is missing, unreadable or not
-    TOML. Writers use ``strict`` to propagate read failures and refuse
-    malformed TOML."""
+    TOML. Writers use ``strict``, which raises instead: rewriting a file
+    that could not be read would drop every login in it."""
     global _loaded
     path = _logins_path()
     try:
@@ -469,9 +442,8 @@ def _read_store(*, strict: bool = False) -> _Store:
     except Exception as exc:  # noqa: BLE001
         _loaded = _EMPTY_STORE
         if strict:
-            if isinstance(exc, OSError):
-                raise
-            raise LoginsCorruptError(msgs.LOGIN_STORE_.format(path=path, exc=exc)) from exc
+            raise LoginsCorruptError(
+                msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)) from exc
         return _loaded
     _loaded = _parse_store(ident, data)
     return _loaded
@@ -513,9 +485,8 @@ def load_logins() -> dict[str, Login]:
     """Return map provider_id -> Login.
 
     A malformed file degrades to {} here — this runs on every routing/picker
-    call and must never crash a turn. The write path (save_login/
-    remove_login) calls _refuse_if_corrupt() first instead, since silently
-    treating a corrupt file as empty there would truncate every stored login.
+    call and must never crash a turn; the write path raises instead
+    (`_read_store`).
     A single section with wrong-typed values (valid TOML, bad shape) is
     skipped with one warning and quarantined: the other logins load, and a
     later save writes the bad section back untouched.
@@ -558,24 +529,23 @@ def save_login(login: Login) -> None:
 
     Load-modify-write under the store lock, so two processes saving at once
     cannot drop each other's change. Raises LoginsCorruptError instead of
-    proceeding if the existing file fails to parse (see _refuse_if_corrupt).
+    proceeding if the existing file fails to parse.
     """
-    _ensure_config_dir()
-    canonical_id = providers.normalize_provider_id(login.provider_id) or login.provider_id
-    login = replace(login, provider_id=canonical_id)
     with hold_login_lock():
-        _refuse_if_corrupt()
-        store = _read_store(strict=True)
-        loaded = dict(store.logins)
-        previous = loaded.get(canonical_id)
+        _save_into(_read_store(strict=True), login)
+
+
+def _save_into(store: _Store, login: Login) -> None:
+    """Write ``store`` back with ``login`` in it, under the caller's store lock."""
+    login = replace(login, provider_id=_normalize_provider_id(login.provider_id))
+    previous = store.logins.get(login.provider_id)
+    if previous is not None:
         login = replace(
             login,
-            defaults=login.defaults if login.defaults is not None else dict(getattr(previous, "defaults", None) or {}),
-            model_defaults=(login.model_defaults if login.model_defaults is not None
-                            else dict(getattr(previous, "model_defaults", None) or {})),
+            defaults=previous.defaults if login.defaults is None else login.defaults,
+            model_defaults=previous.model_defaults if login.model_defaults is None else login.model_defaults,
         )
-        loaded[canonical_id] = login
-        _write_logins_toml(_serialize(store, loaded))
+    _write_logins_toml(_serialize(store, {**store.logins, login.provider_id: login}))
 
 
 # What CLIProxyAPI's root route answers (its internal/api/server_routes.go).
@@ -603,12 +573,12 @@ def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
 def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | None:
     """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():
-        _refuse_if_corrupt()
-        current = get_login(provider_id)
+        store = _read_store(strict=True)
+        current = store.logins.get(_normalize_provider_id(provider_id))
         if current is None:
             return None
         updated = update(current)
-        save_login(updated)
+        _save_into(store, updated)
         return updated
 
 
@@ -625,7 +595,7 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
     new_provider_id = _normalize_provider_id(new_provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
-        login = get_login(provider_id)
+        login = store.logins.get(provider_id)
         if login is None:
             return False
         if provider_id == new_provider_id:
@@ -648,14 +618,13 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
         data[new_provider_id] = row
         # Publish credentials before moving cache: a failed cache write can roll
         # back the login file without removing the source cache.
-        original = _serialize(store, store.logins)
         _write_logins_toml(data)
         try:
             if provider_id in cache:
                 cache[new_provider_id] = cache.pop(provider_id)
                 _write_raw_model_cache(cache)
         except BaseException:
-            _write_logins_toml(original)
+            _write_logins_toml(_serialize(store, store.logins))
             raise
     return True
 
@@ -664,17 +633,15 @@ def remove_login(provider_id: str) -> bool:
     """Remove a provider login. Returns True if it existed.
 
     Raises LoginsCorruptError instead of proceeding if the existing file
-    fails to parse (see _refuse_if_corrupt).
+    fails to parse.
     """
     provider_id = _normalize_provider_id(provider_id)
     with hold_login_lock():
-        _refuse_if_corrupt()
         store = _read_store(strict=True)
         loaded = dict(store.logins)
         existed = provider_id in loaded
         if existed:
             del loaded[provider_id]
-            _ensure_config_dir()
             _write_logins_toml(_serialize(store, loaded))
         # Also drop its cached models.
         cache = load_model_cache()
@@ -684,34 +651,26 @@ def remove_login(provider_id: str) -> bool:
     return existed
 
 
-_positive_int = served_limits.positive_int
-_find_positive_int = served_limits.find_positive_int
-
-
 def _coerce_metadata(raw: Any) -> ModelCacheMetadata | None:
     if not isinstance(raw, dict):
         return None
     metadata = ModelCacheMetadata(
-        context_window=_positive_int(raw.get("context_window")),
-        max_output_tokens=_positive_int(raw.get("max_output_tokens")),
-        max_input_tokens=_positive_int(raw.get("max_input_tokens")),
-        training_context_window=_positive_int(raw.get("training_context_window")),
+        context_window=served_limits.positive_int(raw.get("context_window")),
+        max_output_tokens=served_limits.positive_int(raw.get("max_output_tokens")),
+        max_input_tokens=served_limits.positive_int(raw.get("max_input_tokens")),
+        training_context_window=served_limits.positive_int(raw.get("training_context_window")),
     )
     return metadata if any(asdict(metadata).values()) else None
-
-
-def _metadata_payload(metadata: ModelCacheMetadata) -> dict[str, int]:
-    return {k: v for k, v in asdict(metadata).items() if isinstance(v, int) and v > 0}
 
 
 def _metadata_from_model_payload(entry: Any) -> ModelCacheMetadata | None:
     if not isinstance(entry, dict):
         return None
     metadata = ModelCacheMetadata(
-        context_window=_find_positive_int(entry, served_limits.SERVED_CONTEXT_KEYS),
-        max_output_tokens=_find_positive_int(entry, _MAX_OUTPUT_KEYS),
-        max_input_tokens=_find_positive_int(entry, _MAX_INPUT_KEYS),
-        training_context_window=_find_positive_int(entry, _TRAINING_CONTEXT_KEYS),
+        context_window=served_limits.find_positive_int(entry, served_limits.SERVED_CONTEXT_KEYS),
+        max_output_tokens=served_limits.find_positive_int(entry, _MAX_OUTPUT_KEYS),
+        max_input_tokens=served_limits.find_positive_int(entry, _MAX_INPUT_KEYS),
+        training_context_window=served_limits.find_positive_int(entry, _TRAINING_CONTEXT_KEYS),
     )
     return metadata if any(asdict(metadata).values()) else None
 
@@ -791,22 +750,15 @@ def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
     the next writer persisted only its own provider: every other cached
     model list gone.
     """
-    _ensure_config_dir()
     payload: dict[str, Any] = {}
     for provider_id, record in records.items():
-        models = [str(model_id) for model_id in record.get("models", []) if str(model_id)]
-        model_set = set(models)
-        metadata_raw = record.get("metadata")
-        metadata = metadata_raw if isinstance(metadata_raw, dict) else {}
-        filtered_metadata = {
-            str(model_id): _metadata_payload(item)
-            for model_id, item in metadata.items()
-            if str(model_id) in model_set and isinstance(item, ModelCacheMetadata)
+        models = [model_id for model_id in record["models"] if model_id]
+        listed = set(models)
+        metadata = {
+            model_id: {name: value for name, value in asdict(item).items() if value}
+            for model_id, item in record["metadata"].items() if model_id in listed
         }
-        if filtered_metadata:
-            payload[provider_id] = {"models": models, "metadata": filtered_metadata}
-        else:
-            payload[provider_id] = models
+        payload[provider_id] = {"models": models, "metadata": metadata} if metadata else models
     _write_raw_model_cache(payload)
 
 
@@ -828,22 +780,11 @@ def _write_raw_model_cache(payload: dict[str, Any]) -> None:
 
 
 def load_model_cache() -> dict[str, list[str]]:
-    records = _load_model_cache_records()
-    return {provider_id: list(record["models"]) for provider_id, record in records.items()}
+    return {provider_id: record["models"] for provider_id, record in _load_model_cache_records().items()}
 
 
 def load_model_cache_metadata() -> dict[str, dict[str, ModelCacheMetadata]]:
-    records = _load_model_cache_records()
-    out: dict[str, dict[str, ModelCacheMetadata]] = {}
-    for provider_id, record in records.items():
-        metadata = record.get("metadata")
-        if isinstance(metadata, dict):
-            out[provider_id] = {
-                str(model_id): item
-                for model_id, item in metadata.items()
-                if isinstance(item, ModelCacheMetadata)
-            }
-    return out
+    return {provider_id: record["metadata"] for provider_id, record in _load_model_cache_records().items()}
 
 
 def save_model_cache(cache: dict[str, list[str]]) -> None:
@@ -855,11 +796,10 @@ def save_model_cache(cache: dict[str, list[str]]) -> None:
     """
     with hold_login_lock():
         current = _read_model_cache_records()
-        records: dict[str, dict[str, Any]] = {}
-        for provider_id, models in cache.items():
-            metadata = current.get(provider_id, {}).get("metadata", {})
-            records[provider_id] = {"models": [str(m) for m in models], "metadata": metadata}
-        _write_model_cache_records(records)
+        _write_model_cache_records({
+            provider_id: {"models": models, "metadata": current.get(provider_id, {}).get("metadata", {})}
+            for provider_id, models in cache.items()
+        })
 
 
 def cache_models(
@@ -869,54 +809,14 @@ def cache_models(
 ) -> None:
     with hold_login_lock():
         records = _read_model_cache_records()
-        current_metadata = records.get(provider_id, {}).get("metadata", {})
-        merged_metadata = dict(current_metadata) if isinstance(current_metadata, dict) else {}
-        if metadata:
-            merged_metadata.update(metadata)
-        records[provider_id] = {"models": [str(m) for m in models], "metadata": merged_metadata}
+        known = records.get(provider_id, {}).get("metadata", {})
+        records[provider_id] = {"models": models, "metadata": {**known, **(metadata or {})}}
         _write_model_cache_records(records)
 
 
-def _models_url(base_url: str) -> str:
-    return f"{base_url.rstrip('/')}/models"
-
-
-def _is_openai_models_metadata_candidate(provider_def: providers.ProviderDef | None, login: Login) -> bool:
-    if provider_def is None:
-        return False
-    base_url = login.provider_base_url or provider_def.default_base_url
-    if not base_url:
-        return False
-    return (
-        provider_def.transport in _OPENAI_MODEL_METADATA_TRANSPORTS
-        or provider_def.effective_sdk_provider_id == "openai"
-    )
-
-
-async def _fetch_openai_model_metadata(
-    login: Login,
-    provider_def: providers.ProviderDef | None,
-) -> dict[str, ModelCacheMetadata]:
-    if not _is_openai_models_metadata_candidate(provider_def, login):
-        return {}
-    assert provider_def is not None
-    base_url = login.provider_base_url or provider_def.default_base_url
-    if not base_url:
-        return {}
-    headers = dict(login.provider_headers or {})
-    if login.provider_api_key and not any(key.lower() == "authorization" for key in headers):
-        headers["Authorization"] = f"Bearer {login.provider_api_key}"
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(_models_url(base_url), headers=headers or None)
-            response.raise_for_status()
-            payload = response.json()
-    except Exception:  # noqa: BLE001 - metadata is best-effort; model listing already succeeded
-        return {}
-    return metadata_from_openai_models_payload(payload)
-
-
-async def _fetch_model_ids(login: Login) -> list[str]:
+async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCacheMetadata]]:
+    """Fetch model ids from a provider, with the per-model limits an
+    OpenAI-shaped listing states; raises on failure."""
     provider_def = providers.get_provider(login.provider_id)
     shape_provider_def = providers.get_provider(login.shape_provider_id) if login.shape_provider_id else None
     endpoint_provider_def = provider_def or shape_provider_def
@@ -932,36 +832,35 @@ async def _fetch_model_ids(login: Login) -> list[str]:
         api_key=api_key,
         headers=login.provider_headers or None,
     )
-    try:
-        omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else {}
-        if omissions:
-            page = await provider.sdk_client.models.list(extra_headers=omissions)
-            model_ids = sorted(model.id for model in page.data)
-        else:
-            model_ids = await provider.list_models()
-    finally:
-        aclose = getattr(provider, "aclose", None)
-        if callable(aclose):
-            await aclose()
+    metadata: dict[str, ModelCacheMetadata] = {}
     # No client-side allowlist: the live API list is the source of truth, so the
     # login picker shows exactly what the endpoint serves (e.g. opencode-go's
     # glm-5.2) instead of a curated tuple that goes stale the moment a model ships.
-    return [str(mid) for mid in model_ids]
+    try:
+        omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else None
+        if isinstance(provider, OpenAICompatibleProvider):
+            from openai import OpenAIError
+
+            try:
+                page = await provider.sdk_client.models.list(extra_headers=omissions)
+            except OpenAIError as exc:
+                raise openai_errors.map_error(exc, provider=provider.name) from exc
+            model_ids = sorted(str(model.id) for model in page.data)
+            metadata = metadata_from_openai_models_payload(page.to_dict(warnings=False))
+        elif omissions:
+            page = await provider.sdk_client.models.list(extra_headers=omissions)
+            model_ids = sorted(str(model.id) for model in page.data)
+        else:
+            model_ids = await provider.list_models()
+    finally:
+        await provider.aclose()
+    return model_ids, metadata
 
 
 async def fetch_models(login: Login) -> list[str]:
     """Fetch model ids from a provider; raises on failure."""
-    return await _fetch_model_ids(login)
-
-
-async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCacheMetadata]]:
-    """Fetch model ids plus best-effort server-advertised per-model limits."""
-    models = await _fetch_model_ids(login)
-    provider_def = providers.get_provider(login.provider_id)
-    shape_provider_def = providers.get_provider(login.shape_provider_id) if login.shape_provider_id else None
-    metadata_provider_def = provider_def or shape_provider_def
-    metadata = await _fetch_openai_model_metadata(login, metadata_provider_def)
-    return models, metadata
+    models, _metadata = await fetch_models_with_metadata(login)
+    return models
 
 
 def test_login(login: Login) -> list[str]:

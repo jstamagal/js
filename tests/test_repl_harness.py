@@ -676,12 +676,12 @@ def test_model_list_lists_the_providers_models(monkeypatch, tmp_path, capsys, li
                    provider_base_url="http://localhost:11434/v1", provider_api_key="ollama")
     turns = record_turns(monkeypatch)
 
-    async def fake_list_models():
-        return [f"model-{n:02d}" for n in range(1, 61)]
-
     class FakeProvider:
         async def list_models(self):
-            return await fake_list_models()
+            return [f"model-{n:02d}" for n in range(1, 61)]
+
+        async def aclose(self):
+            pass
 
     monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: FakeProvider())
 
