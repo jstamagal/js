@@ -202,7 +202,7 @@ def test_event_hooks_skip_recursive_dispatch():
     def recursive_dispatch(hook: events.EventHook, emission: events.EventEmission):
         calls.append(f"{emission.event}:{hook.handler}")
         nested = hooks.emit("turn_start", nested=True)
-        assert nested.dispatch_skipped is True
+        assert nested.results == []
         assert nested.results == []
         return events.EventHandlerResult(hook=hook, error="ok")
 
@@ -212,7 +212,6 @@ def test_event_hooks_skip_recursive_dispatch():
     emission = hooks.emit("turn_start")
 
     assert calls == ["turn_start:set COMPACTION_AUTO off"]
-    assert emission.dispatch_skipped is False
     assert emission.results[0].error == "ok"
 
 

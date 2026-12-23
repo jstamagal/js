@@ -20,8 +20,6 @@ from .repl_state import Command, Outcome, ReplState
 
 
 def _cmd_on(arg: str, state: ReplState, cfg: Config) -> str | None:
-    if state.events is None:
-        state.events = events.EventHooks()
     result = setcmd.on_command(state.events, arg)
     for out in result.lines:
         print(out)

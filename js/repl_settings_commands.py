@@ -36,9 +36,6 @@ from .toolkit import subagents
 # Effective /set view — annotate knobs whose live value bypasses the store
 # ---------------------------------------------------------------------------
 
-_SAMPLING_FIELDS: tuple[str, ...] = sampling_mod.SAMPLING_FIELDS
-
-
 def _sampling_env_var(field: str, environ) -> str:
     """The env var actually setting ``field``, or ''."""
     for name in sampling_mod._ENV_KEYS.get(field, ()):
@@ -106,7 +103,7 @@ def _live_settings_overlay(
 
     # Sampling — js/sampling.py reads JS_TEMPERATURE/JS_TOP_K/... itself, and
     # the agent manifest is off-store too.
-    for field in _SAMPLING_FIELDS:
+    for field in sampling_mod.SAMPLING_FIELDS:
         eff = getattr(eff_sampling, field)
         if eff is None:
             continue
@@ -178,9 +175,7 @@ def _live_settings_overlay_for_state(cfg: Config, state: ReplState) -> dict[str,
 
 def _rc_lines(state: ReplState) -> list[str]:
     """The session's `on` and `alias` lines, as a jsrc writes them."""
-    hooks = state.events
-    lines = setcmd.event_lines(hooks) if hooks is not None else []
-    return lines + [f"alias {name} {body}" for name, body in state.aliases.items()]
+    return setcmd.event_lines(state.events) + [f"alias {name} {body}" for name, body in state.aliases.items()]
 
 
 def mark_saved(state: ReplState) -> None:
@@ -195,22 +190,10 @@ def mark_saved(state: ReplState) -> None:
     }
 
 
-def _changed_model_key(keys: list[str]) -> bool:
-    return "MODEL" in keys
-
-
-def _changed_provider_key(keys: list[str]) -> bool:
-    return any(key in {"PROVIDER", "BASE_URL", "API_KEY"} for key in keys)
-
-
-def _changed_registry_key(keys: list[str]) -> bool:
-    return "SUBAGENT_MODEL_LOCK" in keys
-
-
 def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> str | None:
     """Print a settings verb's output and carry changed keys into live state."""
     keys = result.changed_keys
-    if _changed_model_key(keys):
+    if "MODEL" in keys:
         session = getattr(cfg, "session_file", None)
         recorded = session is not None and session != Path(os.devnull)
         previous = repl_model_commands.live_stamp(cfg, state) if recorded else None
@@ -219,9 +202,9 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
             stamp = repl_model_commands.live_stamp(cfg, state)
             if stamp != previous:
                 record_model_switch(session, stamp=stamp, previous=previous)
-    if _changed_provider_key(keys):
+    if not {"PROVIDER", "BASE_URL", "API_KEY"}.isdisjoint(keys):
         repl_state.sync_provider_from_live_settings(state, keys)
-    if _changed_registry_key(keys):
+    if "SUBAGENT_MODEL_LOCK" in keys:
         repl_state.sync_tool_registry_from_live_settings(cfg, state)
     if "BANNER" in keys:
         msgs.set_banner(str(settings.knob(state.settings, "BANNER")))

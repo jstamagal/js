@@ -89,18 +89,10 @@ def browse_order(entries: Iterable[Entry], cwd: str, *, cwd_first: bool) -> list
     """The texts of ``entries`` (oldest first) as Up offers them: newest
     first, those typed in ``cwd`` ahead of the rest when ``cwd_first``, each
     text once."""
-    # Of two entries with one ts, the later one in the file is the newer.
-    newest = sorted(entries, key=lambda entry: entry.ts)[::-1]
+    newest = list(entries)[::-1]
     if cwd_first:
-        newest = ([entry for entry in newest if entry.cwd == cwd]
-                  + [entry for entry in newest if entry.cwd != cwd])
-    seen: set[str] = set()
-    texts: list[str] = []
-    for entry in newest:
-        if entry.text not in seen:
-            seen.add(entry.text)
-            texts.append(entry.text)
-    return texts
+        newest.sort(key=lambda entry: entry.cwd != cwd)
+    return list(dict.fromkeys(entry.text for entry in newest))
 
 
 def _line(entry: Entry) -> bytes:

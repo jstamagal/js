@@ -298,7 +298,6 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     if tool_registry is None:
         tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
                                                               subagents=prompt_spec.subagents)
-    event_hooks = events.EventHooks()
     state = ReplState(
         messages=messages,
         system=system,
@@ -315,11 +314,10 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
         provider_headers=dict(getattr(cfg, "provider_headers", {}) or {}),
         settings=live_settings,
         prompt_spec=prompt_spec,
-        events=event_hooks,
         tool_registry=tool_registry,
         tool_selectors=prompt_spec.tool_selectors,
     )
-    event_hooks.set_dispatcher(_event_dispatcher(state, cfg))
+    state.events.set_dispatcher(_event_dispatcher(state, cfg))
     return state
 
 

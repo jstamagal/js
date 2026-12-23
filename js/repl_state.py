@@ -71,7 +71,7 @@ class ReplState:
     prompt_spec: PromptSpec | None = None
     tool_selectors: tuple[str, ...] = ()
     tool_registry: ToolRegistry | None = None
-    events: events.EventHooks | None = None
+    events: events.EventHooks = field(default_factory=events.EventHooks)
     aliases: dict[str, str] = field(default_factory=dict)
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
@@ -300,10 +300,7 @@ def emit_repl_event(
     event: str,
     **payload,
 ) -> events.EventEmission:
-    hook_table = state.events
-    if hook_table is None:
-        return events.EventEmission(event=event, payload=dict(payload), hooks=[])
-    emission = hook_table.emit(event, **payload)
+    emission = state.events.emit(event, **payload)
     for result in emission.results:
         if result.error:
             telemetry.event(
