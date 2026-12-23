@@ -85,7 +85,6 @@ def _rg_stream(
     argv: list[str],
     want: int,
     timeout: int,
-    input_text: str | None = None,
     cwd: str | None = None,
     context: ToolContext | None = None,
 ) -> tuple[list[str], int | None, str, bool]:
@@ -108,8 +107,7 @@ def _rg_stream(
     hang the watchdog exists to prevent."""
     try:
         proc = subprocess.Popen(
-            argv, stdin=subprocess.PIPE if input_text is not None else None,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=_rg_env(),
             start_new_session=True,
             cwd=cwd,
@@ -122,12 +120,9 @@ def _rg_stream(
     stopped_early = False
     expired = threading.Event()
 
-    def _kill_group() -> None:
-        _kill_search_process(proc)
-
     def _expire() -> None:
         expired.set()
-        _kill_group()
+        _kill_search_process(proc)
 
     watchdog = threading.Timer(timeout, _expire)
     watchdog.daemon = True
@@ -140,19 +135,6 @@ def _rg_stream(
 
     reader = threading.Thread(target=read_stderr, daemon=True, name="search-stderr")
     reader.start()
-    writer: threading.Thread | None = None
-    if input_text is not None:
-        assert proc.stdin is not None
-
-        def write_stdin() -> None:
-            try:
-                proc.stdin.write(input_text.encode("utf-8"))
-                proc.stdin.close()
-            except (BrokenPipeError, OSError):
-                pass
-
-        writer = threading.Thread(target=write_stdin, daemon=True, name="search-stdin")
-        writer.start()
     assert proc.stdout is not None
     try:
         # Split the raw bytes on b"\n" only. Text-mode universal newlines would
@@ -166,18 +148,15 @@ def _rg_stream(
                 stopped_early = True
                 break
         if stopped_early:
-            _kill_group()
+            _kill_search_process(proc)
         proc.wait()
         reader.join()
     finally:
-        _kill_group()
+        _kill_search_process(proc)
         proc.wait()
         reader.join()
-        if writer is not None:
-            writer.join()
-        for stream in (proc.stdout, proc.stderr, proc.stdin):
-            if stream is not None:
-                stream.close()
+        proc.stdout.close()
+        proc.stderr.close()
         watchdog.cancel()
         with _SEARCH_PROCESSES_LOCK:
             processes = _SEARCH_PROCESSES.get(id(context), set())
