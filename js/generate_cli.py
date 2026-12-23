@@ -204,8 +204,9 @@ class Generated:
 
 def run(a, values=None):
     """Run ``a`` (`read_args`) on settings ``values`` (default the
-    invocation's). A run that fails leaves the cost the provider reported
-    in ``a.cost_ticks``."""
+    invocation's). ``a.fmt`` becomes the output's format and ``a.route`` the
+    media model's route (none for a Space). A run that fails leaves the cost
+    the provider reported in ``a.cost_ticks``."""
     if values is None:
         values = config.run_settings(sources=config.InvocationSources())
     model = a.model or values.get(a.kind.upper() + "_MODEL") or ""
