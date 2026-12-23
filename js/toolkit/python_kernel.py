@@ -322,8 +322,8 @@ class KernelSession:
             launch["env"] = self.launch_env
         elif self.board_env:
             launch["env"] = {**os.environ, **self.board_env}
-        self.manager.start_kernel(cwd=str(self.cwd), stdout=self.log_handle,
-                                  stderr=self.log_handle, **launch)
+        jail.start(self.manager.start_kernel, cwd=str(self.cwd), stdout=self.log_handle,
+                   stderr=self.log_handle, **launch)
         self.client = self.manager.blocking_client()
         self.client.start_channels()
         self.client.wait_for_ready(timeout=60)
@@ -385,7 +385,7 @@ class KernelSession:
         if self.manager is None:
             self.start()
             return
-        self.manager.restart_kernel(now=True)
+        jail.start(self.manager.restart_kernel, now=True)
         if self.client is not None:
             self.client.stop_channels()
         self.client = self.manager.blocking_client()

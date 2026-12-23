@@ -14,8 +14,7 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths, settings as _settings
-from .jail import _IGNORE_SIGINT
+from . import jail, paths, settings as _settings
 
 # After the process exits, how long its reader threads get to drain the pipes
 # before a reader still blocked (a grandchild holding the pipe) is stopped.
@@ -313,7 +312,8 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     args = proc.args if isinstance(proc.args, (list, tuple)) else [str(proc.args)]
     args = [str(a) for a in args]
 
-    wrapped = args[len(_IGNORE_SIGINT):] if args[:len(_IGNORE_SIGINT)] == _IGNORE_SIGINT else args
+    ignoring = jail._IGNORE_SIGINT
+    wrapped = args[len(ignoring):] if args[:len(ignoring)] == ignoring else args
     if (wrapped and Path(wrapped[0]).name == "bwrap"
             and wrapped[1:5] == ["--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"]
             and "--" in wrapped):
@@ -506,8 +506,8 @@ def start_capped(
     line reads; a child holding it (ssh, an interactive shell) would consume
     the operator's keystrokes for as long as it runs.
     """
-    proc = subprocess.Popen(
-        argv,
+    proc = jail.start(
+        subprocess.Popen, argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,

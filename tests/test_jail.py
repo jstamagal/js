@@ -33,7 +33,9 @@ from js import (
     runtime,
     setting_values,
     settings,
+    tool_calls,
     tool_errors,
+    turn_dispatch,
     turn_settings,
 )
 from js.toolkit import ToolContext, call_tool, outcome, python_kernel, shell, terminal
@@ -768,6 +770,42 @@ def test_kernel_runs_in_the_jail_and_survives_an_interrupt(jailed):
     assert ".zshrc" not in listing
     assert "KeyboardInterrupt" in stopped
     assert "still-here" in after
+
+
+@needs_bwrap
+@needs_kernel
+def test_a_kernel_and_a_background_command_outlive_the_call_that_started_them(jailed):
+    """Each batch of calls runs on a thread of its own, which ends with it;
+    bwrap's --die-with-parent follows the thread that started bwrap."""
+    jailed.kernel_wait_seconds = 30
+    registry = build_default_registry()
+
+    async def call(name: str, **args) -> str:
+        [(_call, _args, result)] = await turn_dispatch.dispatch_batch(
+            [tool_calls.PendingToolCall("1", name, [json.dumps(args)])], runtime.Telemetry(debug_log=None),
+            0, False, tool_errors.ToolErrorTracker(), registry, jailed, asyncio.get_running_loop())
+        return str(result)
+
+    async def drive() -> list[str]:
+        return [
+            await call("kernel", code="x = 'kept'"),
+            await call("kernel", code="print(x)"),
+            await call("kernel", restart=True, code="y = 'restarted'"),
+            await call("kernel", code="print(y)"),
+            await call("shell", command="for i in 1 2 3 4; do echo tick $i; sleep 0.5; done", timeout=1),
+            await call("shell", action="wait", timeout=30),
+        ]
+
+    try:
+        _, kept, _, restarted, started, waited = asyncio.run(drive())
+    finally:
+        if jailed.kernel_session is not None:
+            jailed.kernel_session.shutdown()
+
+    assert "kept" in kept
+    assert "restarted" in restarted
+    assert "still running" in started
+    assert "tick 4" in waited and "[exit 0, " in waited
 
 
 @needs_bwrap
