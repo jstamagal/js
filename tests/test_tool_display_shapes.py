@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from js import tool_display
+from js import fset, tool_display
 from js.toolkit import tool_screen
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -27,7 +27,7 @@ def _rows(name: str, args: dict | None, result, level: int, **options) -> list[s
     """The exchange's rows without colour, rail or blank rows."""
     text = tool_display.render_exchange(name, args, result, level=level, width=200,
                                         settings=options.pop("settings", NOTHING_QUIET), **options)
-    rows = [SGR.sub("", row).removeprefix(tool_display.RAIL).strip() for row in text.splitlines()]
+    rows = [SGR.sub("", row).removeprefix(fset.setting_value("EXCHANGE_RAIL")).strip() for row in text.splitlines()]
     return [row for row in rows if row]
 
 

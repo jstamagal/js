@@ -15,7 +15,7 @@ import pytest
 from repl_driver import run_async
 from test_runtime_offline_integration import model_text_result, model_tool_call_result
 
-from js import cli, runtime, settings, swarm, tool_display
+from js import cli, fset, runtime, settings, swarm, tool_display
 from js.config import from_env
 from js.console import ToolTrace
 from js.control_sequences import SGR
@@ -173,7 +173,7 @@ def test_stdout_trace_keeps_bookkeeping_error(capsys):
     ToolTrace(runtime.Telemetry(None)).result(ctx, "task", result, args=args, malformed=False, opened=None)
 
     trace = SGR.sub("", capsys.readouterr().out)
-    assert "a finished task's result reaches you" in " ".join(trace.replace(tool_display.RAIL, "").split())
+    assert "a finished task's result reaches you" in " ".join(trace.replace(fset.setting_value("EXCHANGE_RAIL"), "").split())
     assert "The caller can continue in a new turn." in trace
 
 

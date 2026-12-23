@@ -28,7 +28,7 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples, to_formatted_text
 from prompt_toolkit.layout.controls import UIContent, UIControl
 
-from . import control_sequences, fset, keys, messages as msgs, text_layout, tool_display
+from . import control_sequences, fset, keys, messages as msgs, text_layout
 from .reasoning_display import grey, settled_rows
 
 # Variation selectors: prompt_toolkit folds one into the cell before it and
@@ -842,7 +842,7 @@ def _goes_on(first: str, rest: str, width: int) -> bool:
     """Whether the row after ``first`` may be ``first`` word-wrapped onto it:
     its first word would not have fit on ``first``, so a wrap could have put
     it there."""
-    following = fset.plain(rest.partition("\n")[0]).removeprefix(tool_display.RAIL).split()
+    following = fset.plain(rest.partition("\n")[0]).removeprefix(fset.setting_value("EXCHANGE_RAIL")).split()
     if not following:
         return False
     return text_layout.cells(first.rstrip(" ")) + 1 + text_layout.cells(following[0]) > width

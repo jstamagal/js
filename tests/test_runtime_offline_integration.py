@@ -24,6 +24,7 @@ from js import (
     compaction,
     compaction_summary,
     events,
+    fset,
     history_record,
     runtime,
     settings,
@@ -1451,7 +1452,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 def _trace_lines(capsys) -> list[str]:
     """What was printed, without colour or the exchange rail."""
-    return [ANSI_RE.sub("", line).removeprefix(tool_display.RAIL).removeprefix(" ")
+    return [ANSI_RE.sub("", line).removeprefix(fset.setting_value("EXCHANGE_RAIL")).removeprefix(" ")
             for line in capsys.readouterr().out.splitlines()]
 
 

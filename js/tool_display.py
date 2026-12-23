@@ -54,8 +54,7 @@ FAIL = "✗"
 _MARK_OF = {_outcome.OK: OK, _outcome.NO: NO, _outcome.ERROR: FAIL}
 _MARK_SETTING = {MARK: "EXCHANGE_MARK_RUNNING", OK: "EXCHANGE_MARK_OK", NO: "EXCHANGE_MARK_NO",
                  FAIL: "EXCHANGE_MARK_FAILED"}
-# The bar down the left edge of an exchange, in the colour of how it stands.
-RAIL = "▌"
+# Columns the bar down the left edge of an exchange (EXCHANGE_RAIL) takes.
 _RAIL = 2
 # Columns a body sits in from the rail, and a panel's inner padding.
 _INDENT = 1

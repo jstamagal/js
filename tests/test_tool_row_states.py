@@ -13,6 +13,7 @@ import pytest
 
 from js import (
     console,
+    fset,
     runtime,
     screen_scrollback,
     session_text,
@@ -382,7 +383,7 @@ def test_transcript_uses_the_call_name_to_classify_shell_results(content):
 
 
 def _header(rendered: str) -> str:
-    return SGR.sub("", rendered).splitlines()[0].removeprefix(tool_display.RAIL).strip()
+    return SGR.sub("", rendered).splitlines()[0].removeprefix(fset.setting_value("EXCHANGE_RAIL")).strip()
 
 
 def test_each_state_has_its_own_mark_and_red_is_only_the_error():
