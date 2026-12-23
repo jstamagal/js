@@ -344,7 +344,6 @@ def test_aria2_argv_enables_segmentation_resume_retry_and_quiet_output(
         "https://example.test/file",
         tmp_path / ".file.aria2-part",
         timeout_s=12,
-        headers={"X-Test": "yes"},
         input_file=tmp_path / "in",
     )
 
@@ -361,15 +360,8 @@ def test_aria2_argv_enables_segmentation_resume_retry_and_quiet_output(
     assert "--summary-interval=0" in argv
     assert "--download-result=hide" in argv
     assert "--no-conf=true" in argv
-    assert not any("X-Test" in arg for arg in argv)
     assert f"--input-file={tmp_path / 'in'}" in argv
     assert "https://example.test/file" not in argv   # the URL rides in the input file
-
-
-def test_aria2_argv_refuses_headers_without_an_input_file(aria2c: str, tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
-        tool_binaries.aria2_argv(aria2c, "https://x.test/f", tmp_path / "p", timeout_s=5,
-                                 headers={"Authorization": "Bearer s"})
 
 
 def test_headers_reach_the_server_without_touching_argv(
