@@ -43,18 +43,6 @@ def _ages(live: dict) -> cleanup.Ages:
 # --- the jail of the agent's run ------------------------------------------
 
 
-def _gitdir(dot_git: Path) -> Path | None:
-    """The administrative directory a `.git` file names, absolute."""
-    try:
-        first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
-    except OSError:
-        return None
-    if not first or not first[0].startswith("gitdir:"):
-        return None
-    named = Path(first[0].removeprefix("gitdir:").strip())
-    return jail.real_path(named if named.is_absolute() else dot_git.parent / named)
-
-
 def worktree_binds(directories: list[Path], workspace: Path) -> list[str]:
     """`JAIL_BIND` entries that let git work in the linked worktrees under
     ``directories`` whose repository is outside ``workspace``: the
@@ -68,7 +56,7 @@ def worktree_binds(directories: list[Path], workspace: Path) -> list[str]:
             dirs[:] = [name for name in dirs if name != ".git"]
             if ".git" not in files:
                 continue
-            gitdir = _gitdir(Path(current) / ".git")
+            gitdir = _paths.gitdir_of(Path(current) / ".git")
             if gitdir is None or not gitdir.is_dir() or gitdir.is_relative_to(root):
                 continue
             try:
