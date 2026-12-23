@@ -2,17 +2,18 @@
 
 ## How a slash command is dispatched
 
-- **The row type** is `repl_state.Command(run, usage, doc, complete=None, turn_state=False, stands_alone=False)`.
-  - `run(arg, state, cfg)` returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`.
+- **The row type** is `repl_state.Command(run, usage, doc, complete=None, turn_state=False, stands_alone=False, in_window=False)`.
+  - `run(arg, state, cfg)` runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over.
   - `doc` is a `msgs.Message` (`CMD_*` in `js/messages.py`).
   - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo` or `None`.
   - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through).
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
+  - `in_window=True` means the command acts on the chat of the window it is typed in: there it is called as `run(arg, state, cfg, window)`.
 - **The table.** Each `js/repl_<area>_commands.py` exports `COMMANDS`. `repl_commands._ROWS` merges them with `help`, `load` and `alias`. `repl_commands.HELP_GROUPS` sorts the verbs under /help's plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically; `repl_commands.COMMANDS` is `_ROWS` in that order, and a row no group names is listed under "Other commands". A group verb with no row raises `KeyError` at import. Each verb has its own /help row.
 - **`repl_commands.handle_command(line, state, cfg)`**:
   1. A quit word (`exit`, `quit`, `:q`, written without a slash) sets `state.running = False`.
   2. A line that does not start with `/`, or is `/skill <name> …`, returns False, so the line becomes a turn.
-  3. Otherwise `run_command` runs under `LIVE_STATE_LOCK`. `jsrc_line.split_command` strips one `/` and lowercases the verb. The command table is checked first, then aliases.
+  3. Otherwise `run_command` runs it; a slow command's coroutine is returned, for `Turns.run_command`. `jsrc_line.split_command` strips one `/` and lowercases the verb. The command table is checked first, then aliases.
   4. If nothing handled it and the first word looks like a command (`/[A-Za-z][A-Za-z0-9_-]*`) but is not a markdown command, js prints "Unknown command" and does not send the line.
 - **One dispatcher for every source.** The same path runs typed lines, jsrc lines at startup (`run_rc_commands`), `/load` files, `on` handlers (`repl._event_dispatcher`) and ex-line commands.
 - **The order of precedence** is: `/skill <name>`, then table commands, then aliases, then markdown commands. A markdown command that has the name of a table command can never run, and /help hides it. An alias cannot take a command's name.
@@ -36,12 +37,12 @@
 | `/stats` | `stats` | this run's summary box, then the chat's tokens and cost, total and per model, then the message count in context; outside the REPL the cost alone | `repl_session_commands._cmd_stats` |
 | `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11) | `repl_session_commands._cmd_copy` |
 | `/view` | `view [N]` | Nth-last answer in a temporary file under the home's `tmp/`, opened in the editor (`exline.editor_argv`) with the screen suspended; nothing is sent or saved, the file is removed after | `repl_session_commands._cmd_view` |
-| `/compact` | `compact [-m model] [focus] \| auto on\|off` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it; `auto on\|off` sets `COMPACTION_AUTO`, in any window and mid-turn | `repl_session_commands._cmd_compact`, `compact_window` |
+| `/compact` | `compact [-m model] [focus] \| auto on\|off` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it; `auto on\|off` sets `COMPACTION_AUTO`, in any window and mid-turn | `repl_session_commands._cmd_compact`, `SubagentWindow.compact` |
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
 | `/tools` | `tools [session ENTRY... \| show NAME \| edit NAME \| reset \| rules]` | bare: the verbs and the model's tools now; `session` changes this chat's tools with agent.yaml's entries (`NAME`, `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, commas and/or spaces), applied in order over the tools now, a later entry winning (`*:ban, shell` keeps only shell), printing what was removed, added and made lazy, journaled and told to the model; `show` what the model is sent for a tool; `edit` the home copy of its description; `reset` the agent's own set; `rules` each tool's state and the rule that decided it | `repl_agent_commands._cmd_tools` |
 | `/skill` | `skill [name [request]]` | bare opens the skill picker, where Enter sets `SKILLS_DISABLED`; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
-| `/cancel` | `cancel [id \| queued]` | cancel job `id`; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`ReplState.drop_pending`, run on the loop) | `repl_job_commands._cmd_cancel` |
+| `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
 | `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options); `prompt`: the system prompt (first 2048 characters) | `repl_window_commands._cmd_agent` |
 | `/agents` | `agents [op [handle [text]]]` | the agents pane, or an action on a subagent by handle | `repl_job_commands._cmd_agents` |
@@ -53,6 +54,7 @@
 Flags on the rows:
 - `turn_state`: new, session, compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
 - `stands_alone`: exec, name, stats.
+- `in_window`: model, stats, copy, view, compact.
 - `/jobs`, `/cancel` and `/window` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:

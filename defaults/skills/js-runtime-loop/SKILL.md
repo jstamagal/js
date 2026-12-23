@@ -26,7 +26,7 @@ Paths below are relative to the js checkout. Line numbers drift, but names don't
 | # | Step | Where |
 |---|------|-------|
 | 1 | Settle the run once: Config + agent + model → `SettledRun` (system prompt, registry, `turn_kwargs()`) | `run_assembly.settle` |
-| 2 | Append the user message, run the turn, save in `finally` | `Conversation.turn` (`-p`, swarm, subagents); `repl._do_turn` (REPL) |
+| 2 | Append the user message, run the turn, save in `finally` | `Conversation.turn` (every front end) |
 | 3 | Apply login defaults and overrides, build the frozen `ModelRequest` | `login_defaults.for_turn`, `runtime._turn_request` |
 | 4 | Narrow the registry (`tool_ceiling`, alias profile), build `TurnConvo`, start an MCP host if the turn owns one, then `runnable` and `lazy_surface` | `run_turn_async` |
 | 5 | Copy this turn's settings onto the ToolContext | `runtime._prepare_turn_context` → `turn_settings.install` |
@@ -185,7 +185,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 | `%%PASS%%`/`%%LOOP%%`/`%%HALT%%` | `js/agent_messages.py` `control_word`, `initialize` |
 | `--loop`, exit codes 75/76 | `js/loop_controller.py` |
 | Request dump format (`--debug-file`) | `js/debug_trace.py`; `FLIGHT` lines and recorded events in `runtime.Telemetry.event` |
-| REPL queue, STEER_MODE, ^C handler | `js/repl.py` `_turn_consumer`, `_supervised_turn`, `_on_line`, `_do_turn` |
+| REPL queue, STEER_MODE, ^C handler | `js/repl.py` `Turns`, `Repl._on_line` |
 | Subagent turn setup | `js/toolkit/subagents.py` `_child_context`, `dispatch_fan_out_async` |
 
 ## Mistakes agents make here
