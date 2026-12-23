@@ -656,7 +656,28 @@ def _file_layers(rel: str | Path) -> tuple[Path, ...]:
     if path.parts and path.parts[0] in _PROJECT_SCOPES:
         return layers()
     # Stock setup outside the project scopes is replaced from the home's etc/.
-    return (defaults_dir(), etc_dir()) if uses_home() else (defaults_dir(),)
+    return (defaults_dir(), etc_dir()) if _reads_etc() else (defaults_dir(),)
+
+
+# Where a `.isolate` would border each working directory. Messages, colours
+# and tool texts are looked up hundreds of times a start, and finding these
+# paths costs far more than looking whether one of them exists.
+_MARKERS: dict[tuple, tuple[str, ...]] = {}
+
+
+def _reads_etc() -> bool:
+    """`uses_home` here, as it stands now."""
+    if _ISOLATE is not None:
+        return uses_home()
+    key = (os.getcwd(), home(), os.environ.get("HOME"))
+    markers = _MARKERS.get(key)
+    if markers is None:
+        if len(_MARKERS) >= 256:
+            _MARKERS.clear()
+        markers = _MARKERS[key] = tuple(
+            str(path) for directory in _scanned(Path.cwd().resolve(strict=False))
+            for path in (directory / ISOLATE_MARKER, directory / ".js" / ISOLATE_MARKER))
+    return not any(map(os.path.exists, markers)) or uses_home()
 
 
 def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
