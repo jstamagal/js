@@ -686,17 +686,12 @@ class Windows:
 
         def label(view: View) -> Window:
             if view.label_window is None:
-                @watched
-                def text() -> str:
-                    try:
-                        return self.label(view)
-                    except Exception:  # noqa: BLE001 - a label must never take the screen down
-                        return f"[{view.number}]"
+                text = watched(lambda: self.label(view), f"[{view.number}]")
                 view.label_window = Window(FormattedTextControl(lambda: ANSI(text())), height=1, style="class:status")
             return view.label_window
 
         def current() -> HSplit | screen_scrollback.ScrollbackWindow:
-            views = [self._views[n] for n in self.visible if n in self._views] or [self.main]
+            views = [self._views[n] for n in self.visible]
             if len(views) == 1:
                 return pane(views[0], split=False)
             rows = get_app().output.get_size().rows
@@ -990,23 +985,9 @@ def build_app(
         key = msgs.describe_keys(sequences[0]) if sequences else ""
         return ANSI(msgs.EXIT_ARMED.body(key=key))
 
-    def _fold(act: Callable[[], bool]):
-        def handler(event) -> None:
-            if act():
-                event.app.invalidate()
-        return handler
-
-    def _switch(number: int):
-        def handler(event) -> None:
-            if windows.switch(number):
-                event.app.invalidate()
-        return handler
-
-    def _window(act: Callable[[], object]):
-        def handler(event) -> None:
-            act()
-            event.app.invalidate()
-        return handler
+    def _act(act: Callable[..., object], *args) -> Callable:
+        # A frame follows every key's handler: prompt_toolkit asks for it.
+        return lambda event: act(*args)
 
     def _window_command(line: str):
         async def handler(event) -> None:
@@ -1022,10 +1003,14 @@ def build_app(
         event.app.layout.focus(input_buffer)
         event.app.vi_state.input_mode = InputMode.INSERT
 
-    def _window_active() -> None:
+    def _window_active(event) -> None:
         number = windows.next_active()
         if number is not None:
             windows.switch(number)
+
+    def _window_back(event) -> None:
+        if windows.previous is not None:
+            windows.switch(windows.previous)
 
     def _tab(event) -> None:
         # The first Tab fills in what every match shares and lists them all;
@@ -1051,26 +1036,26 @@ def build_app(
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
-        "fold_toggle": Handler(_fold(windows.fold_toggle)),
-        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1))),
-        "fold_next": Handler(_fold(lambda: windows.fold_step(1))),
-        "fold_all": Handler(_fold(windows.fold_all)),
+        "fold_toggle": Handler(_act(windows.fold_toggle)),
+        "fold_previous": Handler(_act(windows.fold_step, -1)),
+        "fold_next": Handler(_act(windows.fold_step, 1)),
+        "fold_all": Handler(_act(windows.fold_all)),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
         "scroll_up": Handler(lambda event: windows.scroll(-windows.page())),
         "scroll_down": Handler(lambda event: windows.scroll(windows.page())),
         "complete": Handler(_tab),
-        **{f"window_{n}": Handler(_switch(n)) for n in range(1, Windows.KEYED + 1)},
-        "window_focus_next": Handler(_window(windows.focus_next), Condition(lambda: len(windows.visible) > 1)),
-        "window_next": Handler(_window(lambda: windows.cycle(1))),
-        "window_previous": Handler(_window(lambda: windows.cycle(-1))),
-        "window_back": Handler(_window(lambda: windows.previous is not None and windows.switch(windows.previous))),
-        "window_active": Handler(_window(_window_active)),
-        "window_up": Handler(_window(windows.up)),
+        **{f"window_{n}": Handler(_act(windows.switch, n)) for n in range(1, Windows.KEYED + 1)},
+        "window_focus_next": Handler(_act(windows.focus_next), Condition(lambda: len(windows.visible) > 1)),
+        "window_next": Handler(_act(windows.cycle, 1)),
+        "window_previous": Handler(_act(windows.cycle, -1)),
+        "window_back": Handler(_window_back),
+        "window_active": Handler(_window_active),
+        "window_up": Handler(_act(windows.up)),
         "window_goto": Handler(_window_goto),
         "window_list": Handler(_window_command("/window")),
         "window_keys": Handler(_window_command("/window keys")),
-        "window_hide": Handler(_window(windows.hide)),
-        "window_kill": Handler(_window(lambda: windows.kill(windows.current))),
+        "window_hide": Handler(_act(windows.hide)),
+        "window_kill": Handler(lambda event: windows.kill(windows.current)),
         # Without an agents pane the agents key does nothing.
         "agents": Handler(lambda event: None),
     }
@@ -1078,9 +1063,15 @@ def build_app(
     # read when the last frame drew it.
     drawn: dict[Callable[[], object], object] = {}
 
-    def _watched(text: Callable[[], object]) -> Callable[[], object]:
+    def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
+        def read() -> object:
+            try:
+                return text()
+            except Exception:  # noqa: BLE001 - a line of its own must never take the screen down
+                return broken
+
         def draw() -> object:
-            drawn[text] = value = text()
+            drawn[read] = value = read()
             return value
         return draw
 
@@ -1089,51 +1080,38 @@ def build_app(
         if any(text() != value for text, value in list(drawn.items())):
             windows.invalidate()
 
-    agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, lambda: frame["pane"])
+    agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     scrollback.toggle_key, scrollback.choose_keys = screen_scrollback.fold_key_names(keymap)
 
     @_watched
     def _status_text() -> str:
-        try:
-            columns = _screen_size().columns
-            focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
-            if focused is not None:
-                # The pane's keys stand in for the bar while it has the focus.
-                return text_layout.elide(focused.keys(columns), columns)
-            return status_bar.accent_clock(status(columns))
-        except Exception:  # noqa: BLE001 — the bar must never take the screen down
-            return " "
+        columns = _screen_size().columns
+        focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
+        if focused is not None:
+            # The pane's keys stand in for the bar while it has the focus.
+            return text_layout.elide(focused.keys(columns), columns)
+        return status_bar.accent_clock(status(columns))
 
     @_watched
     def _topbar_text() -> str:
-        try:
-            line = topbar(_screen_size().columns) if topbar is not None else None
-            return status_bar.accent_clock(line) if line else " "
-        except Exception:  # noqa: BLE001 — the bar must never take the screen down
-            return " "
+        line = topbar(_screen_size().columns) if topbar is not None else None
+        return status_bar.accent_clock(line) if line else " "
 
-    # What the settings say of a frame: its styles, whether it has a top bar,
-    # the editing mode and the redraw cap.
+    # What the settings say of a frame: its style sheet, whether it has a top
+    # bar, the editing mode and the redraw cap.
     frame: dict = {}
 
-    @_watched
-    def _frame_settings() -> dict:
-        try:
-            colours = status_bar.status_style()
-        except Exception:  # noqa: BLE001
-            colours = ""
-        try:
-            shown = topbar is not None and status_bar.topbar_format() is not None
-        except Exception:  # noqa: BLE001
-            shown = False
+    def _settings() -> dict:
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
-        return {"sheet": status_bar.status_style_sheet(colours), "screen": status_bar.screen_style(),
-                "pane": status_bar.pane_style(), "board": status_bar.board_style(), "topbar": shown,
+        return {"sheet": status_bar.status_style_sheet(status_bar.status_style()),
+                "topbar": topbar is not None and status_bar.topbar_format() is not None,
                 "editing": EditingMode.VI if editing_mode() == "vi" else EditingMode.EMACS,
                 "interval": 1.0 / cap if cap > 0 else None}
 
+    # Settings it cannot read leave the frame as it was.
+    _frame_settings = _watched(_settings, {})
     frame.update(_frame_settings())
 
     def _input_height() -> Dimension:
@@ -1154,7 +1132,7 @@ def build_app(
                     Window(FormattedTextControl(lambda: ANSI(_topbar_text())), height=1, style="class:status"),
                     filter=Condition(lambda: frame["topbar"]),
                 ),
-                *([_board_panel(board, _watched, lambda: frame["board"])] if board is not None else []),
+                *([_board_panel(board, _watched, _watched(status_bar.board_style))] if board is not None else []),
                 windows.container(_watched),
                 *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(lambda: ANSI(_status_text())), height=1, style="class:status"),
@@ -1174,7 +1152,7 @@ def build_app(
                     filter=has_focus(ex_buffer),
                 ),
                 search_toolbar,
-            ], style=lambda: frame["screen"]),
+            ], style=_watched(status_bar.screen_style)),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
                           content=MultiColumnCompletionsMenu())],
         ),
@@ -1189,10 +1167,7 @@ def build_app(
         app.editing_mode, app.min_redraw_interval = frame["editing"], frame["interval"]
         if board is not None:
             # The board panel grew or shrank: what the window shows stays on its rows.
-            try:
-                rows = board.rows(app.output.get_size().rows)
-            except Exception:  # noqa: BLE001 - the panel must never take the screen down
-                rows = 0
+            rows = board.rows(app.output.get_size().rows)
             moved, frame["board_rows"] = rows - frame.get("board_rows", 0), rows
             if moved:
                 windows.keep_bottom(moved)
@@ -1285,24 +1260,18 @@ def _screen_size() -> Size:
     return get_app().output.get_size()
 
 
-def _board_panel(board, watched: Callable[[Callable], Callable], style: Callable[[], str]) -> ConditionalContainer:
+def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
     """The board panel at the top of the screen: ``board``'s rows on
     ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
     one row a message; hidden while it has none to show."""
 
     def _rows() -> int:
-        try:
-            return board.rows(_screen_size().rows)
-        except Exception:  # noqa: BLE001 - the panel must never take the screen down
-            return 0
+        return board.rows(_screen_size().rows)
 
     @watched
     def _text() -> str:
         size = _screen_size()
-        try:
-            return "\n".join(board.lines(size.columns, size.rows))
-        except Exception:  # noqa: BLE001
-            return " "
+        return "\n".join(board.lines(size.columns, size.rows))
 
     panel = Window(FormattedTextControl(lambda: ANSI(_text())), height=lambda: Dimension.exact(max(1, _rows())),
                    dont_extend_height=True, wrap_lines=False, style=style)
@@ -1310,7 +1279,7 @@ def _board_panel(board, watched: Callable[[Callable], Callable], style: Callable
 
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
-                 watched: Callable[[Callable], Callable], style: Callable[[], str]) -> ConditionalContainer:
+                 watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
     """The agents pane: a title rule over ``agents`` rendered to fit, half
     the screen at most, or all but a few rows of it while its keys' help or
     an opened row needs them, every row of it on ``style`` (COLOR_PANE_BG), with
@@ -1326,10 +1295,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     @watched
     def _text():
         size = _screen_size()
-        try:
-            return agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows))
-        except Exception:  # noqa: BLE001 - the pane must never take the screen down
-            return [("", " ")]
+        return agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows))
 
     def _title():
         # A rule across the pane's top naming it, as a window's label names
