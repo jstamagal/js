@@ -229,13 +229,11 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
     for exchange in exchanges:
         if exchange.user is not None:
             trace: list | None = [] if traced else None
-            variable_spans = {}
-            text = agent_messages.expand_user(exchange, cfg, prompt, trace=trace, variable_spans=variable_spans)
-            prompt_spans = variable_spans.get("PROMPT", [])
+            text = agent_messages.expand_user(exchange, cfg, prompt, trace=trace)
             section = _sections("user", exchange.user, (P.PromptPart(str(exchange.user_file), exchange.user),),
                                 trace, text)[0]
             sections.append(section)
-            word = agent_messages.control_word(text, prompt_spans)
+            word = agent_messages.control_word(exchange.user, text, prompt)
             if word is not None:
                 section.sent = False
             if word == agent_messages.PASS:
@@ -244,7 +242,7 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
             if word is not None:
                 section.note = msgs.EXPAND_TURN_ENDS.text(word=word)
                 return sections
-            prompt_in_history = prompt_in_history or bool(prompt_spans)
+            prompt_in_history = prompt_in_history or agent_messages.names_prompt(exchange.user)
             if exchange.agent is None:
                 took_prompt = prompt_in_history
                 section.note = msgs.EXPAND_TURN_ANSWERED.text()

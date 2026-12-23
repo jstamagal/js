@@ -36,9 +36,10 @@ fresh (`persona._load_exchanges`, `agent_messages.initialize`):
   one more turn after the last exchange. When any user file names
   `%%PROMPT%%` (not right after a backslash or a backtick), the text goes
   there and no extra turn is sent, unless the run attaches files (`-f`,
-  `@path`), which ride on a final turn of their own. The check is a raw text
-  match on the files: it does not know whether that file will run or sits in
-  a longer code span.
+  `@path`), which ride on a final turn of their own. The check reads the
+  file as written: a command that is given `%%PROMPT%%` takes the text whether
+  or not it prints it. In a code span, or in a file that ends in a control
+  word, it does not count.
 
 Fabricated pairs are the strongest way to set an output format or a persona's
 voice: the model sees itself having answered that way already (example 2).

@@ -623,7 +623,6 @@ def _confinement(text: str, parts, cfg, environ: dict[str, str]) -> Confinement 
 
 
 def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
-                      variable_spans: dict[str, list[tuple[int, int]]] | None = None,
                       trace: list | None = None, parts=()) -> str:
     """Expand agent text with this session's built-ins and code policy.
     ``variables`` adds built-ins only this text sees, such as PROMPT.
@@ -652,13 +651,11 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         text,
         allow_code=allow_code,
         env=environ,
-        code_env=environ,
+        variables=session_variables(cfg) | (variables or {}) if "%%" in text else None,
         timeout_s=timeout_s,
         max_output_bytes=max_output_bytes,
-        variable_spans=variable_spans,
+        trace=trace,
         confinement=_confinement(text, parts, cfg, given),
-        **({"trace": trace} if trace is not None else {}),
-        **({"variables": session_variables(cfg) | (variables or {})} if "%%" in text else {}),
     )
 
 

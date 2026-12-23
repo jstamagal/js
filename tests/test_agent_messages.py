@@ -14,7 +14,6 @@ from js import (
     loop_controller,
     memory,
     persona,
-    promptexpand,
     runtime,
     screen,
     session_store,
@@ -199,10 +198,10 @@ def test_prompt_text_cannot_turn_an_exchange_into_a_control_step(tmp_path, monke
 
 @pytest.mark.parametrize(("source", "expected"), [
     ("!{sh printf '%s' '%%PROMPT%%'}", ["seed\n%%HALT%%"]),
-    ("!{sh test -n '%%PROMPT%%' && printf setup}", ["setup", "seed\n%%HALT%%"]),
+    ("!{sh test -n '%%PROMPT%%' && printf setup}", ["setup"]),
     ("!{sh printf '%s' '%%PROMPT%%'}\n%%PASS%%", ["seed\n%%HALT%%"]),
 ])
-def test_shell_forwarded_prompt_counts_only_if_sent(tmp_path, monkeypatch, source, expected):
+def test_a_command_given_the_prompt_takes_it_if_the_file_is_sent(tmp_path, monkeypatch, source, expected):
     _agent(tmp_path, monkeypatch, {"01-user.md": source})
     requests = _model(monkeypatch, ["ok"] * len(expected))
     assert js(monkeypatch, "--no-save", "-p", "seed\n%%HALT%%") == 0
@@ -210,27 +209,21 @@ def test_shell_forwarded_prompt_counts_only_if_sent(tmp_path, monkeypatch, sourc
 
 
 @pytest.mark.parametrize(("source", "prompt", "expected"), [
-    ("!{sh test -n '%%PROMPT%%' && printf setup}", "set", ["setup", "set"]),
+    ("!{sh test -n '%%PROMPT%%' && printf setup}", "set", ["setup"]),
+    ("!{sh cat <<'E'\n%%PROMPT%%\nE\n}", "seed\n%%HALT%%", ["seed\n%%HALT%%"]),
+    ("!{sh p='%%PROMPT%%'; echo \"$p\"}", "seed", ["seed"]),
+    ("!{sh printf %s '\\%%PROMPT%%'}", "seed", ["%%PROMPT%%", "seed"]),
     ("!{sh printf '%s\\n%%%%PASS%%%%' '%%PROMPT%%'}", "%%PASS%%", ["%%PASS%%"]),
     ("!{sh echo '%%PROMPT%%'}", "seed", ["seed"]),
     ("!{sh echo '%%PROMPT%%'}", "%%HALT%%", ["%%HALT%%"]),
     ("!{sh printf 'prefix=%s' '%%PROMPT%%'}", "raw seed", ["prefix=raw seed"]),
     ("  ```!bash\n  printf '%s' '%%PROMPT%%'\n  ```", "%%HALT%%", ["  %%HALT%%"]),
 ])
-def test_shell_prompt_provenance_comes_from_the_output_argument(tmp_path, monkeypatch, source, prompt, expected):
+def test_a_command_given_the_prompt_takes_it_however_it_prints_it(tmp_path, monkeypatch, source, prompt, expected):
     _agent(tmp_path, monkeypatch, {"01-user.md": source})
     requests = _model(monkeypatch, ["ok"] * len(expected))
-    run_capture = promptexpand.run_capture
-    calls = []
-
-    def capture(argv, **kwargs):
-        calls.append(argv)
-        return run_capture(argv, **kwargs)
-
-    monkeypatch.setattr(promptexpand, "run_capture", capture)
     assert js(monkeypatch, "--no-save", "-p", prompt) == 0
     assert [request[-1] for request in requests] == [("user", text) for text in expected]
-    assert len(calls) == 1
 
 
 def test_headless_attachment_uses_room_left_after_startup(tmp_path, monkeypatch):

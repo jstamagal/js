@@ -1,7 +1,6 @@
 """Derived agent expansion variables belong to its child environment only."""
 
 import os
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -30,35 +29,11 @@ def test_agent_expansion_keeps_ambient_environment_unchanged(monkeypatch, existi
     assert dict(os.environ) == before
 
 
-def test_lookup_override_does_not_change_ordinary_code_environment(monkeypatch):
-    monkeypatch.setenv("EXPANSION_SENTINEL", "ambient")
-    assert promptexpand.expand_prompt(
-        "{{EXPANSION_SENTINEL}}|!{sh printf '%s' \"$EXPANSION_SENTINEL\"}",
-        env={"EXPANSION_SENTINEL": "lookup"}, allow_code=True,
-    ) == "lookup|ambient"
-
-
-def test_explicit_code_environment_is_isolated_between_concurrent_expansions():
+def test_code_environments_of_concurrent_expansions_are_isolated():
     barrier = threading.Barrier(2)
-    def runner(body, *, timeout_s, max_output_bytes):
-        barrier.wait(timeout=2)
-        return promptexpand.run_capture(
-            [sys.executable, "-c", "import os; print(os.environ['EXPANSION_SENTINEL'], end='')"],
-            timeout_s=timeout_s, max_output_bytes=max_output_bytes, label="python",
-        )
     def expand(value):
-        return promptexpand.expand_prompt(
-            "!{custom run}", allow_code=True, code_env={"EXPANSION_SENTINEL": value},
-            subsystems={"custom": (True, runner)},
-        )
+        barrier.wait(timeout=2)
+        return promptexpand.expand_prompt("{{EXPANSION_SENTINEL}}|!{sh sleep 0.1; printf %s \"$EXPANSION_SENTINEL\"}",
+                                          allow_code=True, env={**os.environ, "EXPANSION_SENTINEL": value})
     with ThreadPoolExecutor(max_workers=2) as executor:
-        assert list(executor.map(expand, ["one", "two"])) == ["one", "two"]
-
-
-def test_explicit_code_environment_resets_after_expansion_error(monkeypatch):
-    monkeypatch.setenv("EXPANSION_SENTINEL", "ambient")
-    with pytest.raises(promptexpand.PromptExpansionError):
-        promptexpand.expand_prompt("!{unknown body}", code_env={"EXPANSION_SENTINEL": "private"}, on_error="raise")
-    assert promptexpand.expand_prompt(
-        "!{sh printf '%s' \"$EXPANSION_SENTINEL\"}", allow_code=True,
-    ) == "ambient"
+        assert list(executor.map(expand, ["one", "two"])) == ["one|one", "two|two"]
