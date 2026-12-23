@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import socket
 from dataclasses import replace
 
 import pytest
@@ -269,8 +270,6 @@ def bridge():
 
 
 def raw_request(bridge, payload: bytes) -> dict:
-    import socket
-
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(10)
         conn.connect(str(bridge.socket_path))
@@ -301,7 +300,7 @@ def test_a_request_the_bridge_cannot_parse_gets_an_error_and_serving_goes_on(bri
 def test_a_stopped_bridge_serves_again_on_the_same_socket_and_token(bridge, tmp_path):
     bridge.attach(build_default_registry(), ToolContext(cwd=tmp_path))
     token = bridge.token
-    bridge._server.close()
+    bridge._server.shutdown(socket.SHUT_RDWR)
     bridge._thread.join(timeout=5)
     assert not bridge.serving()
 

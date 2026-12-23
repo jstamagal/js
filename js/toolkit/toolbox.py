@@ -64,9 +64,10 @@ from typing import Any
 
 from .. import jail as _jail, messages as msgs, paths as _paths
 from . import python_kernel
-from .core import Tool, ToolContext
+from .core import Tool, ToolContext, ToolOutput
 from .descriptions import load_description
 from .presentation import Presentation
+from .python_kernel_bridge import ask
 from .python_kernel_client import external_names
 from .sanitize import int_or_default, text_or_default
 
@@ -77,165 +78,6 @@ _REVISION_SUFFIX = re.compile(r"\.r(\d+)\.py$")
 ACTIONS = ("list", "save", "load", "history", "restore")
 
 _BUILTIN_NAMES = frozenset(dir(builtins))
-
-# Recovers a definition's source from the KERNEL process, where it lives, AND
-# works out what it needs from the surrounding namespace to still run tomorrow.
-#
-# The second half is not a nicety. A function saved bare is a function that
-# NameErrors on load: `summarise` used `statistics.fmean`, `statistics` was
-# imported in a different cell, the saved file had no import, and the tool was
-# broken the moment the session that wrote it ended. So the probe resolves every
-# free name against the live namespace: importable objects become lines prepended to
-# the saved body. Whatever stays unbound in that body is what `save` refuses on
-# (see `unbound_names`), because a name the file does not carry is a NameError
-# waiting for the next session that loads it.
-#
-# `inspect.getsource` covers cells IPython registered with linecache and files a
-# previous `load` exec'd. For interactive classes the kernel records the cell
-# and source span when the class statement runs.
-_SOURCE_PROBE = """
-def __js_src(target_name):
-    import ast, builtins, inspect, json, sys, textwrap
-    from js_tools import external_names
-
-    def _body():
-        target = globals().get(target_name)
-        if target_name in globals():
-            kernel_client = sys.modules.get('js_tools')
-            if inspect.isclass(target) and kernel_client is not None:
-                source = kernel_client.class_sources.source(target)
-                if source:
-                    return source
-            def owns_definition(wrapper):
-                if not inspect.isfunction(wrapper):
-                    return False
-                # A raw exec can borrow an older definition's __wrapped__.
-                inspect.findsource(wrapper.__code__)
-                # A top-level definition stays authoritative when rebound.
-                return wrapper.__code__.co_qualname == wrapper.__code__.co_name
-            try:
-                definition = inspect.unwrap(target, stop=owns_definition)
-                subject = definition.__code__ if inspect.isfunction(definition) else definition
-                return textwrap.dedent(inspect.getsource(subject))
-            except (OSError, TypeError, ValueError):
-                return ''
-        history = globals().get('In')
-        if isinstance(history, list):
-            wanted = ('def ' + target_name, 'class ' + target_name)
-            for cell in reversed(history):
-                if not isinstance(cell, str) or not any(w in cell for w in wanted):
-                    continue
-                try:
-                    tree = ast.parse(cell)
-                except SyntaxError:
-                    continue
-                for node in tree.body:
-                    kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-                    if isinstance(node, kinds) and node.name == target_name:
-                        start = min([node.lineno] + [d.lineno for d in node.decorator_list])
-                        return ''.join(cell.splitlines(keepends=True)[start - 1:node.end_lineno])
-        return ''
-
-    def _from_imports(names):
-        # A public re-export can live under a different name in its defining module.
-        found = {}
-        history = globals().get('In')
-        if not isinstance(history, list):
-            return found
-        for cell in reversed(history):
-            if not names:
-                break
-            if not isinstance(cell, str) or 'import' not in cell:
-                continue
-            try:
-                statements = ast.parse(cell).body
-            except SyntaxError:
-                continue
-            for node in reversed(statements):
-                if not isinstance(node, ast.ImportFrom) or node.level or node.module == '__main__':
-                    continue
-                owner = sys.modules.get(node.module)
-                if owner is None:
-                    continue
-                for alias in node.names:
-                    name = alias.asname or alias.name
-                    if name in names and vars(owner).get(alias.name, missing) is globals()[name]:
-                        found[name] = 'from ' + node.module + ' import ' + ast.unparse(alias)
-                        names.remove(name)
-        return found
-
-    source = _body()
-    missing = object()
-    names = [name for name in external_names(source) if name in globals()
-             and globals()[name] is not vars(builtins).get(name, missing)]
-    recorded = _from_imports(set(names))
-    imports = []
-    for name in names:
-        if name in recorded:
-            imports.append(recorded[name])
-            continue
-        value = globals()[name]
-        if inspect.ismodule(value):
-            exported = value.__name__
-            statement = 'import ' + exported
-        elif inspect.isclass(value) or inspect.isroutine(value):
-            module = getattr(value, '__module__', None)
-            exported = getattr(value, '__name__', '')
-            owner = sys.modules.get(module)
-            if module == '__main__' or owner is None or vars(owner).get(exported) is not value:
-                continue
-            # A loaded tool's imports are outside In. Prefer the public package
-            # re-export when it carries the same object as the defining module.
-            parent = module.rpartition('.')[0]
-            while parent:
-                package = sys.modules.get(parent)
-                if package is not None and vars(package).get(exported) is value:
-                    module = parent
-                parent = parent.rpartition('.')[0]
-            statement = 'from ' + module + ' import ' + exported
-        else:
-            continue
-        imports.append(statement + ('' if exported == name else ' as ' + name))
-    return json.dumps({'source': source, 'imports': imports})
-print('__JS_SRC__' + __js_src(%(name)r))
-del __js_src
-"""
-
-# One round trip, per-file isolation preserved: the loop lives in the kernel so
-# a tool whose module-level code raises costs exactly that tool.
-# Every file execs into the same globals, so a tool may call a sibling. A file
-# whose module level needs one that has not loaded yet fails with NameError on
-# the first pass and is retried once the rest are in — the tool's own name never
-# decides whether it loads.
-_LOAD_PROBE = """
-def __js_load(payload):
-    import json
-    from js_tools import class_sources
-    loaded, problems = [], []
-    remaining = list(json.loads(payload))
-    while remaining:
-        failed = []
-        for item_name, item_path, item_source in remaining:
-            try:
-                exec(class_sources.compile(item_source, item_path), globals())
-            except NameError as exc:
-                failed.append((item_name, item_path, item_source, str(exc)))
-                continue
-            except BaseException as exc:
-                problems.append(item_name + ': ' + type(exc).__name__ + ': ' + str(exc))
-                continue
-            loaded.append(item_name)
-        if len(failed) == len(remaining):
-            # A whole round with nothing loaded: no sibling is coming, so these
-            # NameErrors are the tool's own.
-            for item_name, item_path, item_source, message in failed:
-                problems.append(item_name + ': NameError: ' + message)
-            break
-        remaining = [(name, path, source) for name, path, source, _ in failed]
-    return json.dumps({'loaded': loaded, 'problems': problems})
-print('__JS_LOAD__' + __js_load(%(payload)r))
-del __js_load
-"""
 
 
 # Labels a listing shows: a tool flat in the home `bin/`, one on this project's
@@ -332,9 +174,9 @@ def save_layer(cwd: Path, scope: str = "", name: str = "") -> Layer | str:
 
 def _save_layer(cwd: Path, scope: str, name: str) -> Layer | str:
     if not scope:
-        record = discover(cwd).get(name) if name else None
-        if record is not None:
-            return Layer(record.scope, record.path.parent)
+        found = _tool_file(cwd, name)
+        if found is not None:
+            return found[0]
         scope = "local"
     home_read = _paths.uses_home(cwd)
     if scope == "global":
@@ -394,6 +236,7 @@ class ToolRecord:
     scope: str                      # GLOBAL, SHELF, PROJECT or JAIL
     revision: int = 1
     history: list[dict] = field(default_factory=list)
+    text: str = ""                  # the whole file
     error: str = ""
 
     @property
@@ -411,15 +254,16 @@ class ToolRecord:
         return line + (f"  BROKEN: {self.error}" if self.error else "")
 
 
-def _parse_header(text: str) -> dict:
+def _parse_header(text: str) -> tuple[int, list[dict]]:
+    """The revision and the history a tool file's header records."""
     match = _HEADER.search(text)
-    if not match:
-        return {}
     try:
-        loaded = json.loads(match.group(1))
+        meta = json.loads(match.group(1)) if match else {}
     except json.JSONDecodeError:
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
+        meta = {}
+    history = meta.get("history")
+    return (int_or_default(meta.get("revision"), 1, minimum=1),
+            [entry for entry in history if isinstance(entry, dict)] if isinstance(history, list) else [])
 
 
 def _render_header(meta: dict) -> str:
@@ -432,35 +276,35 @@ def discover(cwd: Path) -> dict[str, ToolRecord]:
 
 
 def _discover_layers(visible: tuple[Layer, ...]) -> dict[str, ToolRecord]:
-    found: dict[str, ToolRecord] = {}
-    for layer in visible:
-        directory, scope = layer.directory, layer.label
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.glob("*.py")):
-            name = path.stem
-            if not _SAFE_NAME.match(name):
-                continue
-            record = ToolRecord(name=name, path=path, scope=scope)
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                record.error = f"unreadable: {exc}"
-                found[name] = record
-                continue
-            meta = _parse_header(text)
-            record.revision = int_or_default(meta.get("revision"), 1, minimum=1)
-            raw_history = meta.get("history")
-            record.history = (
-                [entry for entry in raw_history if isinstance(entry, dict)]
-                if isinstance(raw_history, list) else []
-            )
-            try:
-                ast.parse(text, filename=str(path))
-            except SyntaxError as exc:
-                record.error = f"syntax error line {exc.lineno}: {exc.msg}"
-            found[name] = record       # a nearer layer overwrites by ordering
-    return found
+    # A nearer layer overwrites by ordering.
+    return {path.stem: _read_record(layer, path)
+            for layer in visible
+            for path in sorted(layer.directory.glob("*.py")) if _SAFE_NAME.match(path.stem)}
+
+
+def _read_record(layer: Layer, path: Path) -> ToolRecord:
+    record = ToolRecord(path.stem, path, layer.label)
+    try:
+        record.text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        record.error = f"unreadable: {exc}"
+        return record
+    record.revision, record.history = _parse_header(record.text)
+    try:
+        ast.parse(record.text, filename=str(path))
+    except SyntaxError as exc:
+        record.error = f"syntax error line {exc.lineno}: {exc.msg}"
+    return record
+
+
+def _tool_file(cwd: Path, name: str) -> tuple[Layer, Path] | None:
+    """The file ``cwd`` loads the tool ``name`` from, and its layer."""
+    if _SAFE_NAME.match(name):
+        for layer in reversed(layers(cwd)):
+            path = layer.directory / f"{name}.py"
+            if path.exists():
+                return layer, path
+    return None
 
 
 def describe(cwd: Path) -> str:
@@ -472,14 +316,12 @@ def describe(cwd: Path) -> str:
     return "TOOLBOX\n" + "\n".join(lines)
 
 
-def _archived_revisions(record: ToolRecord) -> list[int]:
-    history_dir = record.path.parent / ".history"
-    if not history_dir.is_dir():
-        return []
+def _archived_revisions(path: Path) -> list[int]:
+    """The revisions of the tool at ``path`` kept in its directory's .history."""
     return sorted(
         int(match.group(1))
-        for path in history_dir.glob(f"{record.name}.r*.py")
-        if (match := _REVISION_SUFFIX.search(path.name))
+        for kept in (path.parent / ".history").glob(f"{path.stem}.r*.py")
+        if (match := _REVISION_SUFFIX.search(kept.name))
     )
 
 
@@ -530,7 +372,7 @@ def write_revision(
     # its own revisions and .history; a `scope=local` save of a global tool's name starts
     # a local copy that shadows it in this project, and a global save over a
     # shadowed name refines the global file.
-    archived = _archived_revisions(ToolRecord(name, target, label))
+    archived = _archived_revisions(target)
     revision = max(archived, default=0) + 1
     history: list[dict] = []
     previous = ""
@@ -540,14 +382,8 @@ def write_revision(
         except OSError as exc:
             return f"ERROR: could not read {target}: {exc}"
     if previous:
-        prior_meta = _parse_header(previous)
-        prior = int_or_default(prior_meta.get("revision"), 1, minimum=1)
-        raw_history = prior_meta.get("history")
+        prior, history = _parse_header(previous)
         revision = max(revision, prior + 1)
-        history = (
-            [entry for entry in raw_history if isinstance(entry, dict)]
-            if isinstance(raw_history, list) else []
-        )
         archive = directory / ".history" / f"{name}.r{prior}.py"
         try:
             archive.parent.mkdir(parents=True, exist_ok=True)
@@ -571,31 +407,32 @@ def write_revision(
 
 
 def history_of(cwd: Path, name: str) -> str:
-    record = discover(cwd).get(name)
-    if record is None:
+    found = _tool_file(cwd, name)
+    if found is None:
         return f"ERROR: no tool named {name!r}"
+    record = _read_record(*found)
     lines = [f"{record.name} r{record.revision} [{record.scope}] {record.path}"]
     for entry in record.history:
         note = entry.get("note") or "(no note)"
         lines.append(f"  r{entry.get('revision', '?')} {entry.get('date', '?')} "
                      f"{entry.get('model', 'unknown')}: {note}")
-    archived = _archived_revisions(record)
+    archived = _archived_revisions(record.path)
     lines.append("  restorable: " + (", ".join(f"r{n}" for n in archived) or "none"))
     return "\n".join(lines)
 
 
 def restore(cwd: Path, name: str, revision: int, *, model: str = "") -> str:
     """Roll back by writing the archived body as a NEW revision. Append-only."""
-    record = discover(cwd).get(name)
-    if record is None:
+    found = _tool_file(cwd, name)
+    if found is None:
         return f"ERROR: no tool named {name!r}"
-    layer = Layer(record.scope, record.path.parent)
+    layer, path = found
     if not _jail_writes(layer):
-        return (f"ERROR: {name} [{record.scope}] lives outside the jail (js -C {_jail.active().root}), "
+        return (f"ERROR: {name} [{layer.label}] lives outside the jail (js -C {_jail.active().root}), "
                 "so this run cannot change it; a save of that name makes the jail's own copy")
-    archive = record.path.parent / ".history" / f"{name}.r{revision}.py"
+    archive = path.parent / ".history" / f"{name}.r{revision}.py"
     if not archive.is_file():
-        available = _archived_revisions(record)
+        available = _archived_revisions(path)
         have = ", ".join(f"r{n}" for n in available) or "none"
         return f"ERROR: no revision {revision} of {name!r}; restorable: {have}"
     try:
@@ -605,21 +442,6 @@ def restore(cwd: Path, name: str, revision: int, *, model: str = "") -> str:
     body = _HEADER.sub("", text).strip()
     return write_revision(cwd, name, body, model=model or "restore",
                           note=f"rolled back to r{revision}", layer=layer)
-
-
-@dataclass
-class Extracted:
-    """A definition lifted out of the kernel, plus the imports it needs to run alone."""
-
-    source: str = ""
-    imports: list[str] = field(default_factory=list)
-
-    def body(self) -> str:
-        """The self-contained file body: hoisted imports, then the definition."""
-        if not self.source.strip():
-            return ""
-        prefix = "\n".join(self.imports) + "\n\n" if self.imports else ""
-        return prefix + self.source.strip()
 
 
 def unbound_names(source: str) -> list[str]:
@@ -636,49 +458,26 @@ def unbound_names(source: str) -> list[str]:
     return [name for name in external_names(source) if name not in _BUILTIN_NAMES]
 
 
-def source_from_kernel(session: Any, name: str) -> Extracted:
-    probe = _SOURCE_PROBE % {"name": name}
-    result = python_kernel.run_cell(session, probe, timeout=30,
-                              store_history=False, marker="__JS_SRC__")
-    if not result.marker:
-        return Extracted()
-    try:
-        value = json.loads(result.marker)
-    except json.JSONDecodeError:
-        return Extracted()
-    if not isinstance(value, dict):
-        return Extracted()
-    return Extracted(
-        source=str(value.get("source") or ""),
-        imports=[str(item) for item in value.get("imports", [])],
-    )
+def source_from_kernel(session: Any, name: str) -> tuple[str, list[str]]:
+    """The live definition ``name`` and the imports it needs to run alone, from
+    the KERNEL process where it lives (`python_kernel_client.export`)."""
+    found = python_kernel.run_cell(session, "", timeout=30, store_history=False,
+                                   ask=ask("export", name)).answer
+    return (found["source"].strip(), found["imports"]) if found else ("", [])
 
 
-def load_into_kernel(session: Any, cwd: Path) -> tuple[list[str], list[str]]:
-    """Exec every healthy tool file into the kernel. (loaded names, problem lines)."""
-    payload: list[list[str]] = []
-    problems: list[str] = []
-    for name, record in sorted(discover(cwd).items()):
-        if record.error:
-            problems.append(f"{name}: {record.error}")
-            continue
-        try:
-            payload.append([name, str(record.path), record.path.read_text(encoding="utf-8")])
-        except OSError as exc:
-            problems.append(f"{name}: unreadable: {exc}")
-    if not payload:
+def load_into_kernel(session: Any, records: dict[str, ToolRecord]) -> tuple[list[str], list[str]]:
+    """Exec every healthy tool file into the kernel in one round trip
+    (`python_kernel_client.load`). (loaded names, problem lines)."""
+    problems = [f"{name}: {record.error}" for name, record in sorted(records.items()) if record.error]
+    files = [(name, str(record.path), record.text)
+             for name, record in sorted(records.items()) if not record.error]
+    if not files:
         return [], problems
-    probe = _LOAD_PROBE % {"payload": json.dumps(payload)}
-    result = python_kernel.run_cell(session, probe, timeout=120,
-                              store_history=False, marker="__JS_LOAD__")
-    if not result.marker:
-        detail = (result.error or result.stderr).strip() or "no report from the kernel"
-        return [], [*problems, f"load failed: {detail}"]
-    try:
-        report = json.loads(result.marker)
-    except json.JSONDecodeError:
-        return [], [*problems, "load failed: unparseable report from the kernel"]
-    return list(report.get("loaded", [])), [*problems, *report.get("problems", [])]
+    result = python_kernel.run_cell(session, "", timeout=120, store_history=False, ask=ask("load", files))
+    if result.answer is None:
+        return [], [*problems, f"load failed: {result.error.strip() or 'no report from the kernel'}"]
+    return result.answer["loaded"], problems + result.answer["problems"]
 
 
 # --------------------------------------------------------------------------
@@ -693,7 +492,8 @@ def _busy_refusal(session: Any, verb: str) -> str:
     cell, and on its timeout the interrupt would stop the agent's cell instead."""
     live = python_kernel.busy_handle(session)
     if live is not None:
-        python_kernel.collect_until(session, live, time.monotonic() + python_kernel.DRAIN_SLICE)
+        # It may have ended since the last call read its output.
+        python_kernel.collect_until(session, live, time.monotonic() + 0.02)
         live = python_kernel.busy_handle(session)
     if live is None:
         return ""
@@ -701,6 +501,13 @@ def _busy_refusal(session: Any, verb: str) -> str:
             f"toolbox {verb} runs in the kernel and needs it idle. Wait for that cell "
             "or interrupt it with the kernel tool, then call again.\n"
             f"HANDLE {live.id} RUNNING")
+
+
+def _shown(context: ToolContext, level: str, report: str, style: str = "") -> str | ToolOutput:
+    """``report`` drawn for the operator, and as the model gets it."""
+    python_kernel.render_event(context, level, report,
+                               style=style or ("COLOR_ERROR" if report.startswith("ERROR") else "COLOR_OK"))
+    return python_kernel.cap_for_model(report, context)
 
 
 def toolbox(
@@ -712,7 +519,7 @@ def toolbox(
     source: str = "",
     verbosity: str = "",
     context: ToolContext | None = None,
-) -> str:
+) -> str | ToolOutput:
     if context is None:
         return "ERROR: missing ToolContext"
     verb = text_or_default(action, "list").strip().lower()
@@ -721,12 +528,13 @@ def toolbox(
     # The call's own verbosity; each render resolves it as it is drawn.
     level = text_or_default(verbosity)
     cwd = Path(context.cwd)
-    model = context.model or "unknown"
 
     if verb not in ACTIONS:
         return f"ERROR: action must be one of {', '.join(ACTIONS)}"
     if scope and scope not in SCOPES:
         return f"ERROR: scope must be one of {', '.join(SCOPES)}"
+    if verb in ("save", "history", "restore") and not name:
+        return f"ERROR: {verb} needs a tool name"
 
     # Both actions that show the box seed it first, so a fresh install lists the
     # shipped example instead of nothing.
@@ -734,105 +542,84 @@ def toolbox(
         seed_examples(cwd)
 
     if verb == "list":
-        listing = describe(cwd)
-        python_kernel.render_event(context, level, listing)
-        return python_kernel.cap_for_model(listing, context)
-
+        return _shown(context, level, describe(cwd), "COLOR_ACCENT")
     if verb == "history":
-        if not name:
-            return "ERROR: history needs a tool name"
-        report = history_of(cwd, name)
-        python_kernel.render_event(context, level, report)
-        return python_kernel.cap_for_model(report, context)
-
+        return _shown(context, level, history_of(cwd, name), "COLOR_ACCENT")
     if verb == "restore":
-        if not name:
-            return "ERROR: restore needs a tool name"
         target = int_or_default(revision, 0, minimum=1)
         if target == 0:
             return "ERROR: restore needs revision=<n>; call history first to see what exists"
-        report = restore(cwd, name, target, model=model)
-        python_kernel.render_event(context, level, report,
-                             style="COLOR_ERROR" if report.startswith("ERROR") else "COLOR_OK")
-        return python_kernel.cap_for_model(report, context)
-
+        return _shown(context, level, restore(cwd, name, target, model=context.model or "unknown"))
     if verb == "save":
-        if not name:
-            return "ERROR: save needs a tool name"
-        body = text_or_default(source)
-        warnings: list[str] = []
-        if not body.strip():
-            session, problem, started = python_kernel.get_session(context)
-            if session is None:
-                return (f'{problem}\nWithout a kernel, save needs the definition passed explicitly in `source`.')
-            if started and session.replaced:
-                return (f'ERROR: no source found for {name!r}. {python_kernel.started_note(session)}. '
-                        'Define it in the kernel first, or pass the definition in `source`.')
-            busy = _busy_refusal(session, verb)
-            if busy:
-                python_kernel.render_event(context, level, busy, style="COLOR_ERROR")
-                return busy
-            extracted = source_from_kernel(session, name)
-            body = extracted.body()
-            if extracted.imports:
-                warnings.append('hoisted into the file: ' + "; ".join(extracted.imports))
-        if not body.strip():
+        return _save(context, level, cwd, name, text_or_default(note), scope, text_or_default(source))
+    return _load(context, level, cwd)
+
+
+def _save(context: ToolContext, level: str, cwd: Path, name: str, note: str, scope: str,
+          body: str) -> str | ToolOutput:
+    """Save ``body``, or with none the definition ``name`` in the live kernel."""
+    hoisted = ""
+    if not body.strip():
+        session, problem, started = python_kernel.get_session(context)
+        if session is None:
+            return (f'{problem}\nWithout a kernel, save needs the definition passed explicitly in `source`.')
+        if started and session.replaced:
+            return (f'ERROR: no source found for {name!r}. {python_kernel.started_note(session)}. '
+                    'Define it in the kernel first, or pass the definition in `source`.')
+        busy = _busy_refusal(session, "save")
+        if busy:
+            return _shown(context, level, busy)
+        body, imports = source_from_kernel(session, name)
+        if not body:
             return (f'ERROR: no source found for {name!r}. Define it in the kernel first, or pass the definition in `source`.')
+        if imports:
+            body = "\n".join(imports) + "\n\n" + body
+            hoisted = "\nhoisted into the file: " + "; ".join(imports)
+    destination = save_layer(cwd, scope, name)
+    if isinstance(destination, str):
+        return _shown(context, level, destination)
+    missing = unbound_names(body) if context.toolbox_require_bound_names else []
+    if missing:
         # A saved sibling is carried: load execs every tool file into one
         # namespace and retries a file whose module level needs one not yet
         # loaded, so a call to another tool resolves there. `tools`, the js
         # tool bridge, is bound in every kernel that namespace lives in.
-        destination = save_layer(cwd, scope, name)
-        if isinstance(destination, str):
-            python_kernel.render_event(context, level, destination, style="COLOR_ERROR")
-            return destination
         # A tool can load from the directory that owns its layer, where
         # narrower layers from the caller's directory may be absent.
         visible = layers(cwd)
         destination_layers = visible[:visible.index(destination) + 1] if destination in visible else ()
         reachable = _discover_layers(destination_layers)
         provided = {key for key, record in reachable.items() if key != name and not record.error}
-        provided.add("tools")
-        missing = [free for free in unbound_names(body) if free not in provided]
-        if missing and context.toolbox_require_bound_names:
-            message = (
-                f'ERROR: {name!r} uses ' + ", ".join(missing)
-                + ', which the file would not carry: a later session that loads it would NameError. Save them as their own tools, inline them into this definition, or pass the whole definition in `source`.'
-            )
-            python_kernel.render_event(context, level, message, style="COLOR_ERROR")
-            return python_kernel.cap_for_model(message, context)
-        report = "\n".join([write_revision(cwd, name, body, model=model,
-                                           note=text_or_default(note), layer=destination),
-                            *warnings])
-        python_kernel.render_event(context, level, report,
-                             style="COLOR_ERROR" if report.startswith("ERROR") else "COLOR_OK")
-        return python_kernel.cap_for_model(report, context)
+        missing = [free for free in missing if free != "tools" and free not in provided]
+    if missing:
+        return _shown(context, level, (
+            f'ERROR: {name!r} uses ' + ", ".join(missing)
+            + ', which the file would not carry: a later session that loads it would NameError. Save them as their own tools, inline them into this definition, or pass the whole definition in `source`.'
+        ))
+    report = write_revision(cwd, name, body, model=context.model or "unknown", note=note, layer=destination)
+    return _shown(context, level, report + hoisted)
 
-    # load
+
+def _load(context: ToolContext, level: str, cwd: Path) -> str | ToolOutput:
     session, problem, started_now = python_kernel.get_session(context)
     if session is None:
-        python_kernel.render_event(context, level, problem, style="COLOR_ERROR")
-        return problem
+        return _shown(context, level, problem)
     if started_now:
         python_kernel.render_entry(context, level, msgs.KERNEL_STARTED.body_runs(cwd=session.cwd),
                              verbose_only=True)
-    busy = _busy_refusal(session, verb)
+    busy = _busy_refusal(session, "load")
     if busy:
-        python_kernel.render_event(context, level, busy, style="COLOR_ERROR")
-        return busy
-    loaded, problems = load_into_kernel(session, cwd)
+        return _shown(context, level, busy)
+    records = discover(cwd)
+    loaded, problems = load_into_kernel(session, records)
     if loaded:
         python_kernel.refresh_namespace(session)
-    records = discover(cwd)
     lines: list[str] = [python_kernel.started_note(session)] if started_now else []
     if loaded:
-        lines.append("TOOLBOX loaded " + ", ".join(
-            records[item].summary() if item in records else item for item in loaded))
+        lines.append("TOOLBOX loaded " + ", ".join(records[item].summary() for item in loaded))
     else:
-        lines.append("TOOLBOX loaded nothing" + (" (the toolbox is empty)"
-                                                 if not records else ""))
-    for problem_line in problems:
-        lines.append(f"TOOLBOX BROKEN {problem_line}")
+        lines.append("TOOLBOX loaded nothing" + (" (the toolbox is empty)" if not records else ""))
+    lines.extend(f"TOOLBOX BROKEN {problem}" for problem in problems)
     if session.namespace:
         lines.append("NAMESPACE " + ", ".join(sorted(session.namespace)))
     for line in lines:

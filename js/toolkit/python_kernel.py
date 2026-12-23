@@ -71,47 +71,15 @@ MISSING_DEPS = (
     "ERROR: the kernel tool cannot run: the {missing} package{plural} {verb} not installed in js's environment; `just sync` in the js checkout installs the `kernel` extra. Every other tool works."
 )
 
-# Names IPython and js put in the user namespace themselves (`tools` is the js
-# tool bridge). Reporting these as things the agent built would bury the two
-# functions it actually wrote under a dozen REPL artifacts.
-_IPYTHON_NOISE = frozenset({
-    "In", "Out", "get_ipython", "exit", "quit", "open", "tools",
-})
-
-# Probes run with store_history=False so they never land in `In` and never
-# become part of what the agent sees. Each one deletes its own helper.
-_NAMESPACE_PROBE = """
-def __js_probe():
-    import inspect, json
-    noise = %(noise)r
-    callables = {}
-    names = []
-    for name, value in list(globals().items()):
-        if name.startswith('_') or name in noise:
-            continue
-        names.append(name)
-        if not (inspect.isfunction(value) or inspect.isclass(value)):
-            continue
-        if getattr(value, '__module__', None) not in (None, '__main__'):
-            continue
-        try:
-            callables[name] = name + str(inspect.signature(value))
-        except (ValueError, TypeError):
-            callables[name] = name + '(...)'
-    return json.dumps({'callables': callables, 'names': sorted(names)}, sort_keys=True)
-print('__JS_NS__' + __js_probe())
-del __js_probe
-"""
-
 VERBOSITY_LEVELS = setting_choices.KERNEL_VERBOSITIES
 # One read of the iopub queue, in seconds. Short enough that a poll that finds
 # nothing feels immediate, long enough not to spin the CPU.
 POLL_SLICE = 0.25
-# How long a drain of the shell socket waits for one more reply. A cell's
-# reply is sent before the kernel reports idle, so it is normally queued by
-# the time the cell is finished; one that arrives later is drained by the
-# next call instead of held up for.
-DRAIN_SLICE = 0.02
+# How long a finished cell's reply is waited for. The kernel sends it before it
+# reports idle, so it is normally here by the time the cell is finished.
+REPLY_WAIT = 1.0
+# How long a kernel process may take to start answering.
+READY_TIMEOUT = 60.0
 # After SIGINT, how long to keep reading for the KeyboardInterrupt. A CPU-bound
 # C extension only checks signals between chunks, so the first polls after the
 # signal routinely return nothing.
@@ -154,7 +122,7 @@ def resolve_verbosity(context: Any, override: str = "") -> str:
     chosen = str(override or "").strip().lower()
     if chosen in VERBOSITY_LEVELS:
         return chosen
-    agent_settings = getattr(getattr(context, "config", None), "settings", None)
+    agent_settings = getattr(context.config, "settings", None)
     configured = str(_settings.display_value(agent_settings if isinstance(agent_settings, dict) else None,
                                              "KERNEL_VERBOSITY") or "").strip().lower()
     if configured in VERBOSITY_LEVELS:
@@ -186,13 +154,6 @@ def render_entry(context: Any, level: str, runs: list, *, style: str = "COLOR_AC
                              content=runs, style=style, verbose_only=verbose_only))
 
 
-def render_note(context: Any, level: str, lines: list, *, style: str = "COLOR_ACCENT",
-                verbose_only: bool = False) -> None:
-    """Emit a note's lines of colour runs."""
-    output.emit(output.event("kernel_note", context=context, kind="note", level=resolve_verbosity(context, level),
-                             content=lines, style=style, verbose_only=verbose_only))
-
-
 # --------------------------------------------------------------------------
 # Kernel session
 # --------------------------------------------------------------------------
@@ -215,7 +176,6 @@ class CellHandle:
     delivered: int = 0
     finished: bool = False
     died: bool = False
-    timed_out: bool = False
     elapsed: float = 0.0
     # `running` turns true on the cell's execute_input, which the kernel publishes
     # after it has armed its SIGINT handler. A SIGINT sent before that is ignored
@@ -293,7 +253,9 @@ class KernelSession:
         return self.artifacts / "kernel.log"
 
     def start(self) -> None:
+        from jupyter_client.kernelspec import KernelSpecManager
         from jupyter_client.manager import KernelManager
+        from jupyter_core.paths import jupyter_path
 
         self.artifacts.mkdir(parents=True, exist_ok=True)
         # The kernel process writes its own chatter to stderr. Inherited, that
@@ -312,6 +274,9 @@ class KernelSession:
         self.bridge = python_kernel_bridge.ToolBridge(self.socket_dir / "tools.sock")
         self.manager = KernelManager(
             kernel_name="python3",
+            # The directories it would search by itself end with one in IPython's own
+            # folder, and finding that imports all of IPython into js.
+            kernel_spec_manager=KernelSpecManager(kernel_dirs=jupyter_path("kernels")),
             transport="ipc",
             connection_file=str(self.socket_dir / "kernel.json"),
         )
@@ -324,11 +289,29 @@ class KernelSession:
             launch["env"] = {**os.environ, **self.board_env}
         self.manager.start_kernel(cwd=str(self.cwd), stdout=self.log_handle,
                                   stderr=self.log_handle, **launch)
-        self.client = self.manager.blocking_client()
-        self.client.start_channels()
-        self.client.wait_for_ready(timeout=60)
+        self._connect()
         _LIVE_SESSIONS.add(self)
         self.install_tools()
+
+    def _connect(self) -> None:
+        """Open the two channels cells use and wait until the kernel answers.
+
+        A subscription that is not live yet misses what the kernel publishes, so
+        the kernel is asked again until something arrives on iopub."""
+        self.client = self.manager.blocking_client()
+        self.client.start_channels(stdin=False, hb=False, control=False)
+        deadline = time.monotonic() + READY_TIMEOUT
+        while True:
+            self.client.kernel_info()
+            try:
+                self.client.get_iopub_msg(timeout=POLL_SLICE)
+                return
+            except queue.Empty:
+                pass
+            if not self.alive():
+                raise RuntimeError("the kernel died before it answered")
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the kernel did not answer in {READY_TIMEOUT:g} seconds")
 
     def install_tools(self) -> None:
         """Bind `tools` in the kernel's namespace, pointed at this session's bridge.
@@ -388,9 +371,7 @@ class KernelSession:
         self.manager.restart_kernel(now=True)
         if self.client is not None:
             self.client.stop_channels()
-        self.client = self.manager.blocking_client()
-        self.client.start_channels()
-        self.client.wait_for_ready(timeout=60)
+        self._connect()
         self.namespace = {}
         self.visible_names = set()
         self.handles = {}
@@ -403,9 +384,14 @@ class KernelSession:
             self.bridge.revive()
         self.install_tools()
 
-    def submit(self, code: str, *, store_history: bool = True, label: str = "") -> CellHandle:
-        """Send one cell and return its handle. Does not wait for the cell."""
-        msg_id = self.client.execute(code, store_history=store_history, allow_stdin=False)
+    def submit(self, code: str, *, store_history: bool = True, label: str = "",
+               ask: str = "") -> CellHandle:
+        """Send one cell and return its handle. Does not wait for the cell.
+
+        ``ask`` is an expression the kernel evaluates once the cell has run
+        without an error; the cell's reply carries the answer (`_read_answer`)."""
+        msg_id = self.client.execute(code, store_history=store_history, allow_stdin=False,
+                                     user_expressions={"js": ask} if ask else {})
         self.sequence += 1
         handle = CellHandle(id=label or f"p{self.sequence}", msg_id=msg_id, code=code,
                             started=time.monotonic())
@@ -476,30 +462,31 @@ def missing_dependencies() -> str:
 
 def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
     """(session, error, started_now). Never raises; a failure comes back as text."""
-    problem = missing_dependencies()
-    if problem:
-        return None, problem, False
-    session = getattr(context, "kernel_session", None)
-    if session is not None and session.alive() and jail.shape(session) == jail.shape(context):
-        if session.launch_env == _jailed_environment(session):
-            _attach_tools(session, context)
-            return session, "", False
+    session = context.kernel_session
     replaced = ""
     if session is not None:
-        replaced = "died" if not session.alive() else "jail"
+        alive = session.alive()
+        if (alive and jail.shape(session) == jail.shape(context)
+                and session.launch_env == _jailed_environment(session)):
+            _attach_tools(session, context)
+            return session, "", False
+        replaced = "jail" if alive else "died"
         # Release the old kernel's bridge, sockets and log before starting
         # a kernel with the current jail and environment.
         session.shutdown()
         context.kernel_session = None
-    artifacts = paths.kernel_dir(getattr(context, "chat_dir", None)) / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    problem = missing_dependencies()
+    if problem:
+        return None, problem, False
+    artifacts = paths.kernel_dir(context.chat_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
     session = KernelSession(cwd=Path(context.cwd), artifacts=artifacts,
-                            jail_bind=tuple(getattr(context, "jail_bind", ()) or ()),
-                            jail_hide=getattr(context, "jail_hide", None),
-                            jail_env=tuple(getattr(context, "jail_env", ()) or ()),
+                            jail_bind=tuple(context.jail_bind or ()),
+                            jail_hide=context.jail_hide,
+                            jail_env=tuple(context.jail_env or ()),
                             jail_root=jail.root_view(context),
-                            env_allow=tuple(getattr(context, "shell_env_allow", ()) or ()),
-                            paranoid_mode=paranoid.read(getattr(context, "paranoid_mode", None)),
-                            board_env=board.tool_env(getattr(context, "seat", None)),
+                            env_allow=tuple(context.shell_env_allow or ()),
+                            paranoid_mode=paranoid.read(context.paranoid_mode),
+                            board_env=board.tool_env(context.seat),
                             replaced=replaced)
     try:
         session.start()
@@ -525,10 +512,8 @@ def started_note(session: KernelSession) -> str:
 def _attach_tools(session: KernelSession, context: Any) -> None:
     """Point the session's tool bridge at the registry and context of the
     running call, so cells call tools as the agent running them."""
-    bridge = getattr(session, "bridge", None)
-    if bridge is not None:
-        bridge.revive()
-        bridge.attach(current_registry(), context, current_observer())
+    session.bridge.revive()
+    session.bridge.attach(current_registry(), context, current_observer())
 
 
 # --------------------------------------------------------------------------
@@ -536,17 +521,20 @@ def _attach_tools(session: KernelSession, context: Any) -> None:
 # --------------------------------------------------------------------------
 
 
-def _drain_shell(session: KernelSession, deadline: float) -> None:
-    """Read the shell replies nothing else is waiting for.
+def _read_answer(session: KernelSession, handle: CellHandle) -> Any:
+    """What the kernel answered to the ``ask`` of a finished cell, None when the
+    cell raised or the expression did.
 
-    Executing a cell leaves a shell reply queued behind the iopub messages. Left
-    there, it is the next call's problem; draining it keeps the sockets empty.
-    """
-    while time.monotonic() < deadline:
-        try:
-            session.client.get_shell_msg(timeout=min(DRAIN_SLICE, deadline - time.monotonic()))
-        except queue.Empty:
-            return
+    The replies of earlier cells nobody read are queued ahead of this one's."""
+    try:
+        while True:
+            reply = session.client.get_shell_msg(timeout=REPLY_WAIT)
+            if reply["parent_header"].get("msg_id") == handle.msg_id:
+                break
+    except queue.Empty:
+        return None
+    answer = reply["content"].get("user_expressions", {}).get("js", {})
+    return json.loads(answer["data"]["text/plain"]) if answer.get("status") == "ok" else None
 
 
 def collect_until(session: KernelSession, handle: CellHandle, deadline: float) -> None:
@@ -566,21 +554,6 @@ def collect_until(session: KernelSession, handle: CellHandle, deadline: float) -
         except queue.Empty:
             if not session.alive():
                 handle.died = True
-                return
-            continue
-        session.record(msg)
-
-
-def pump(session: KernelSession, deadline: float) -> None:
-    """File every iopub message that arrives before the deadline, for whoever it belongs to."""
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return
-        try:
-            msg = session.client.get_iopub_msg(timeout=min(POLL_SLICE, max(0.01, remaining)))
-        except queue.Empty:
-            if not session.alive():
                 return
             continue
         session.record(msg)
@@ -619,21 +592,15 @@ def resignal_if_still_running(session: Any, handle: CellHandle) -> None:
 
 def busy_handle(session: KernelSession) -> CellHandle | None:
     """The cell the kernel is still executing, if any."""
-    current = getattr(session, "current", "")
-    handle = getattr(session, "handles", {}).get(current) if current else None
+    handle = session.handles.get(session.current)
     return handle if handle is not None and not handle.finished else None
 
 
 def pick_handle(session: KernelSession, target: str) -> CellHandle | None:
     """The handle a poll/interrupt/wait names, defaulting to the live one."""
-    handles = getattr(session, "handles", {})
     if target:
-        return handles.get(target)
-    live = busy_handle(session)
-    if live is not None:
-        return live
-    last = getattr(session, "last", "")
-    return handles.get(last) if last else None
+        return session.handles.get(target)
+    return busy_handle(session) or session.handles.get(session.last)
 
 
 def interrupt_inflight(context: Any) -> bool:
@@ -644,7 +611,7 @@ def interrupt_inflight(context: Any) -> bool:
     next call. The runtime calls this before it drains that worker; the signal
     makes the cell stop so the kernel is idle for what comes next.
     """
-    session = getattr(context, "kernel_session", None)
+    session = context.kernel_session
     if session is None or not session.alive():
         return False
     handle = busy_handle(session)
@@ -660,7 +627,7 @@ class CellOutput:
     stderr: str = ""
     display: str = ""
     error: str = ""
-    marker: str = ""
+    answer: Any = None    # to the cell's `ask`
     images: list[Path] = field(default_factory=list)
     timed_out: bool = False
     died: bool = False
@@ -686,26 +653,17 @@ def _save_image(session: KernelSession, mime: str, payload: str) -> Path | None:
     return target
 
 
-def _render_messages(session: KernelSession, messages: list[dict], marker: str) -> CellOutput:
-    """Split kernel output by stream, pull out any probe marker, save images."""
+def _render_messages(session: KernelSession, messages: list[dict]) -> CellOutput:
+    """Split kernel output by stream and save images."""
     result = CellOutput()
     for msg in messages:
         kind = msg["header"]["msg_type"]
         content = msg["content"]
         if kind == "stream":
-            text = content.get("text", "")
-            if marker:
-                at = text.find(marker)
-                if at != -1:
-                    end = text.find("\n", at)
-                    result.marker = text[at + len(marker):end if end != -1 else None]
-                    text = text[:at] + (text[end + 1:] if end != -1 else "")
-            if not text:
-                continue
             if content.get("name") == "stderr":
-                result.stderr += text
+                result.stderr += content.get("text", "")
             else:
-                result.stdout += text
+                result.stdout += content.get("text", "")
         elif kind in ("execute_result", "display_data"):
             data = content.get("data", {})
             for mime in ("image/png", "image/jpeg", "image/gif", "image/webp"):
@@ -728,30 +686,30 @@ def _render_messages(session: KernelSession, messages: list[dict], marker: str) 
 
 
 def run_cell(session: KernelSession, code: str, timeout: int, *,
-             store_history: bool = True, marker: str = "") -> CellOutput:
-    """Submit a cell and block for the whole answer: the internal probe path.
+             store_history: bool = True, ask: str = "") -> CellOutput:
+    """Submit a cell and block for the whole answer: the internal path.
 
     Model-facing calls go through `submit_cell`, which hands back a handle when
     the wait elapses. This one is for the round trips the tool makes on its own
-    account — the namespace probe, the toolbox probes — where there is nothing
-    for the agent to poll and half an answer is no answer. On timeout the cell
-    is interrupted, never restarted.
+    account — an `ask` with no cell of its own, the cell that binds `tools` —
+    where there is nothing for the agent to poll and half an answer is no answer.
+    On timeout the cell is interrupted, never restarted.
     """
     started = time.monotonic()
     last = session.last
-    handle = session.submit(code, store_history=store_history)
+    handle = session.submit(code, store_history=store_history, ask=ask)
     session.last = last
     collect_until(session, handle, started + timeout)
-    if not handle.finished and not handle.died:
-        handle.timed_out = True
+    timed_out = not handle.finished and not handle.died
+    if timed_out:
         interrupt_and_collect(session, handle)
-    result = _render_messages(session, handle.messages, marker)
+    result = _render_messages(session, handle.messages)
     handle.delivered = len(handle.messages)
     if handle.finished or handle.died:
         session.forget(handle)
-    if not handle.died:
-        _drain_shell(session, time.monotonic() + 1)
-    result.timed_out = handle.timed_out
+    if handle.finished:
+        result.answer = _read_answer(session, handle)
+    result.timed_out = timed_out
     result.died = handle.died
     result.elapsed = time.monotonic() - started
     return result
@@ -764,66 +722,48 @@ def submit_cell(session: KernelSession, code: str, wait: float, *,
     Returns the handle and the output produced so far. The cell keeps running
     when the wait elapses; the handle is how the agent follows it.
     """
-    handle = session.submit(code, label=label)
+    handle = session.submit(code, label=label, ask=_NAMES)
     session.prune()
     collect_until(session, handle, time.monotonic() + wait)
-    output = _render_messages(session, handle.messages, "")
+    output = _render_messages(session, handle.messages)
     handle.delivered = len(handle.messages)
     if handle.finished:
-        _drain_shell(session, time.monotonic() + 1)
+        output.answer = _read_answer(session, handle)
     return handle, output
 
 
 def poll_cell(session: KernelSession, handle: CellHandle) -> CellOutput:
     """Collect whatever arrived since the last read of `handle`."""
-    pump(session, time.monotonic() + POLL_SLICE)
-    output = _render_messages(session, handle.messages[handle.delivered:], "")
+    collect_until(session, handle, time.monotonic() + POLL_SLICE)
+    output = _render_messages(session, handle.messages[handle.delivered:])
     handle.delivered = len(handle.messages)
-    if handle.finished:
-        _drain_shell(session, time.monotonic() + 1)
     return output
 
 
-def wait_cell(session: KernelSession, handle: CellHandle, timeout: float) -> CellOutput:
-    """Block up to `timeout` for a submitted cell, interrupting it if the wait expires."""
-    collect_until(session, handle, time.monotonic() + timeout)
-    if not handle.finished and not handle.died:
-        handle.timed_out = True
-        interrupt_and_collect(session, handle)
-    return poll_cell(session, handle)
+# Asks the kernel for the live namespace: the names, and the callables' signatures.
+_NAMES = python_kernel_bridge.ask("names")
 
 
-def refresh_namespace(session: KernelSession) -> tuple[list[str], list[str]]:
-    """Re-derive the live namespace FROM THE KERNEL. Returns (added, removed).
+def refresh_namespace(session: KernelSession, listing: dict | None = None) -> tuple[list[str], list[str]]:
+    """Take the live namespace FROM THE KERNEL. Returns (added, removed).
 
-    The listing is never accumulated across calls. Whatever the kernel says now
-    is the whole truth: a name the agent deleted stops being advertised, and a
-    name it defined appears without anything having to record the definition.
-    `session.namespace` holds the callables and their signatures; `added` and
-    `removed` cover every visible name, so an import or a plain value is
-    reported as defined even though it is not callable. While a cell runs,
-    the last completed listing stays intact.
+    ``listing`` is what the cell that just ran answered; without one the kernel
+    is asked now. The listing is never accumulated across calls. Whatever the
+    kernel says now is the whole truth: a name the agent deleted stops being
+    advertised, and a name it defined appears without anything having to record
+    the definition. `session.namespace` holds the callables and their
+    signatures; `added` and `removed` cover every visible name, so an import or
+    a plain value is reported as defined even though it is not callable. While a
+    cell runs, the last completed listing stays intact.
     """
-    if busy_handle(session) is not None:
+    if listing is None and busy_handle(session) is None:
+        listing = run_cell(session, "", timeout=20, store_history=False, ask=_NAMES).answer
+    if listing is None:
         return [], []
-    probe = _NAMESPACE_PROBE % {"noise": set(_IPYTHON_NOISE)}
-    result = run_cell(session, probe, timeout=20, store_history=False, marker="__JS_NS__")
-    if result.timed_out or result.died or not result.marker:
-        return [], []
-    try:
-        payload = json.loads(result.marker)
-    except json.JSONDecodeError:
-        return [], []
-    if not isinstance(payload, dict):
-        return [], []
-    callables = payload.get("callables")
-    names = payload.get("names")
-    if not isinstance(callables, dict) or not isinstance(names, list):
-        return [], []
-    visible = set(names)
+    visible = set(listing["names"])
     added = sorted(visible - session.visible_names)
     removed = sorted(session.visible_names - visible)
-    session.namespace = callables
+    session.namespace = listing["callables"]
     session.visible_names = visible
     return added, removed
 
@@ -853,8 +793,7 @@ def _positive_seconds(raw: Any, default: float) -> float:
 
 def wait_seconds(context: Any) -> float:
     """How long a submitted cell is waited for before the call returns a handle."""
-    return _positive_seconds(getattr(context, "kernel_wait_seconds", None),
-                             float(_settings.default_value("PYTHON_KERNEL_WAIT")))
+    return _positive_seconds(context.kernel_wait_seconds, float(_settings.default_value("PYTHON_KERNEL_WAIT")))
 
 
 def _body(output: CellOutput) -> str:
@@ -880,14 +819,14 @@ def compose(context: Any, head: list[str], output: CellOutput,
     body, tail = _body(output), _tail(output)
     whole = "\n".join(part for part in [*head, body, *tail, *footer] if part)
     budget = int(_settings.knob_attr(context, "max_tool_result_bytes", "TOOL_RESULT_MAX") or 0)
-    inline = int(getattr(context, "max_tool_result_inline_bytes", 0) or 0)
+    inline = int(context.max_tool_result_inline_bytes or 0)
     size = byte_size(whole)
     if 0 < inline < size:
         # Leave room for the spill notice under both the inline and hard caps.
         reserve = max(0, inline - budget) if budget > 0 else 0
         model = spill_oversized_result(
-            whole, inline, registry=current_registry() or getattr(context, "tool_registry", None),
-            spill_dir=getattr(context, "tool_results_dir", None),
+            whole, inline, registry=current_registry() or context.tool_registry,
+            spill_dir=context.tool_results_dir,
             preview=lambda room: _preview(head, body, tail, footer, max(0, room - reserve)),
         )
         if model is not whole:
@@ -947,22 +886,29 @@ def _busy(context: ToolContext, session: KernelSession, level: str, notes: list[
     return cap_for_model("\n".join([*notes, message, hint, f"HANDLE {live.id} RUNNING"]), context)
 
 
-def _report(context: ToolContext, session: KernelSession, level: str, notes: list[str],
-            handle: CellHandle, output: CellOutput, *, status: str = "",
-            timed_out_note: str = "") -> str:
-    """Render a cell that may or may not have finished into the model-facing string."""
-    if handle.died or not session.alive():
-        return _died(context, session, level, notes, handle.id)
-    head: list[str] = list(notes)
-    if timed_out_note:
-        head.append(timed_out_note)
-    if status:
-        head.append(status)
-    if handle.finished:
-        footer = _namespace_footer(session, *refresh_namespace(session))
+def _follow(context: ToolContext, session: KernelSession, level: str, notes: list[str],
+            live: CellHandle, mode: str, limit: float) -> str | ToolOutput:
+    """`poll`, `interrupt` or `wait` on a cell a call left running."""
+    already_finished = live.finished
+    if mode == "wait":
+        collect_until(session, live, time.monotonic() + limit)
+        if not live.finished and not live.died:
+            interrupt_and_collect(session, live)
+            notes.append(f'INTERRUPTED after {limit:g}s. The cell was stopped with a KeyboardInterrupt; the namespace and everything defined in it are intact.')
+    elif mode == "interrupt" and not already_finished:
+        interrupt_and_collect(session, live)
+    output = poll_cell(session, live)
+    if live.died or not session.alive():
+        return _died(context, session, level, notes, live.id)
+    if mode != "interrupt":
+        status = f'cell {live.id} {"finished" if live.finished else "is still running"}'
+    elif already_finished:
+        status = f'cell {live.id} had already finished'
     else:
-        footer = [f"HANDLE {handle.id} RUNNING"]
-    return compose(context, head, output, footer)
+        status = f'interrupt sent to cell {live.id}; it {"stopped" if live.finished else "is still running"}'
+    footer = (_namespace_footer(session, *refresh_namespace(session)) if live.finished
+              else [f"HANDLE {live.id} RUNNING"])
+    return compose(context, [*notes, f"{status} ({live.age():.1f}s)."], output, footer)
 
 
 def kernel(
@@ -1006,38 +952,13 @@ def kernel(
         if mode == "run" and not code.strip():
             return "\n".join([*notes, "NAMESPACE (none)"])
 
-    if mode in ("poll", "interrupt", "wait"):
+    if mode != "run":
         live = pick_handle(session, target)
         if live is None:
-            message = ('ERROR: no cell {value_0}; nothing to poll, interrupt, or wait for'.format(value_0='handle ' + target if target else 'is running'))
+            message = f'ERROR: no cell {f"handle {target}" if target else "is running"}; nothing to poll, interrupt, or wait for'
             render_event(context, level, message, style="COLOR_ERROR")
             return cap_for_model("\n".join([*notes, message]), context)
-        if mode == "poll":
-            output = poll_cell(session, live)
-            status = (f'cell {live.id} finished ({live.age():.1f}s).' if live.finished
-                      else f'cell {live.id} is still running ({live.age():.1f}s).')
-            return _report(context, session, level, notes, live, output, status=status)
-        if mode == "interrupt":
-            already_finished = live.finished
-            if not already_finished:
-                interrupt_and_collect(session, live)
-            output = poll_cell(session, live)
-            if already_finished:
-                status = f'cell {live.id} had already finished ({live.age():.1f}s).'
-            elif live.finished:
-                status = f'interrupt sent to cell {live.id}; it stopped ({live.age():.1f}s).'
-            else:
-                status = (f'interrupt sent to cell {live.id}; it is still running ({live.age():.1f}s).')
-            return _report(context, session, level, notes, live, output, status=status)
-        output = wait_cell(session, live, limit)
-        status = (f'cell {live.id} finished ({live.age():.1f}s).' if live.finished
-                  else f'cell {live.id} is still running ({live.age():.1f}s).')
-        return _report(
-            context, session, level, notes, live, output, status=status,
-            timed_out_note=(
-                f'INTERRUPTED after {limit:g}s. The cell was stopped with a KeyboardInterrupt; the namespace and everything defined in it are intact.'
-                if live.timed_out else ""),
-        )
+        return _follow(context, session, level, notes, live, mode, limit)
 
     live = busy_handle(session)
     if live is not None:
@@ -1067,7 +988,7 @@ def kernel(
         return _died(context, session, level, notes, live.id)
 
     if live.finished:
-        added, removed = refresh_namespace(session)
+        added, removed = refresh_namespace(session, output.answer)
     else:
         added, removed = [], []
     render_execution(

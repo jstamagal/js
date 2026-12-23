@@ -31,6 +31,7 @@ One request is served at a time, in the order they arrive.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import itertools
 import json
@@ -50,8 +51,6 @@ from .core import Output, ToolContext, ToolResult, as_output, call_scope, call_t
 # The client sends its whole request before it waits, so this bounds only a
 # client that died mid-send.
 REQUEST_TIMEOUT = 30.0
-# How often the accept loop wakes to see whether the bridge was closed.
-ACCEPT_SLICE = 0.25
 
 # Told about every call a cell makes: (tool name, arguments, result, seconds,
 # failure text or None), and refused=True for a call an `on tool_call` handler
@@ -63,22 +62,29 @@ Observer = Callable[..., None]
 _OWN_KERNEL = "it runs cells in this same kernel, which is busy running the calling cell"
 _REFUSED_TOOLS = {"kernel": _OWN_KERNEL, "toolbox": _OWN_KERNEL}
 
+# The builtin that python_kernel_client's module is in the kernel, so what js
+# asks for reaches it whatever a cell rebinds.
+KERNEL_MODULE = "__js_tools__"
 
-def client_source() -> str:
-    """The source of the module the kernel builds `tools` from."""
-    return (Path(__file__).with_name("python_kernel_client.py")).read_text(encoding="utf-8")
+
+def ask(call: str, *arguments: Any) -> str:
+    """The expression that calls python_kernel_client's ``call`` in the kernel
+    on ``arguments`` and the cells' namespace."""
+    return f"{KERNEL_MODULE}.{call}({''.join(f'{argument!r}, ' for argument in arguments)}globals())"
 
 
 def install_cell(socket_path: Path, token: str) -> str:
     """The cell that binds `tools` in the kernel's namespace."""
+    client = Path(__file__).with_name("python_kernel_client.py").read_text(encoding="utf-8")
     return (
         "def __js_install_tools():\n"
         "    import builtins, sys, types\n"
         "    module = types.ModuleType('js_tools')\n"
-        f"    exec(compile({client_source()!r}, 'js_tools', 'exec'), module.__dict__)\n"
+        f"    exec(compile({client!r}, 'js_tools', 'exec'), module.__dict__)\n"
         "    sys.modules['js_tools'] = module\n"
         "    get_ipython().ast_transformers.append(module.class_sources)\n"
         "    setattr(builtins, module.CLASS_RECORDER, module.class_sources.record)\n"
+        f"    builtins.{KERNEL_MODULE} = module\n"
         f"    globals()['tools'] = module.Tools({str(socket_path)!r}, {token!r})\n"
         "__js_install_tools()\n"
         "del __js_install_tools\n"
@@ -119,6 +125,8 @@ def _plain(value: Any) -> Any:
     string form of anything JSON has no type for."""
     if isinstance(value, ToolResult):
         return value.dehydrated()
+    if isinstance(value, str):
+        return value
     try:
         json.dumps(value)
     except (TypeError, ValueError):
@@ -147,8 +155,6 @@ class ToolBridge:
         self.observer: Observer | None = None
         self._calls = itertools.count(1)
         self._closed = threading.Event()
-        self._server: socket.socket | None = None
-        self._thread: threading.Thread | None = None
         self._listen()
 
     def _listen(self) -> None:
@@ -156,24 +162,19 @@ class ToolBridge:
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.socket_path))
         server.listen(8)
-        server.settimeout(ACCEPT_SLICE)
         self._server = server
         self._thread = threading.Thread(target=self._serve, args=(server,),
                                         name="js-kernel-tools", daemon=True)
         self._thread.start()
 
     def serving(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        return self._thread.is_alive()
 
     def revive(self) -> None:
         """Serve again if the serving thread has stopped and the bridge is open."""
         if self._closed.is_set() or self.serving():
             return
-        if self._server is not None:
-            try:
-                self._server.close()
-            except OSError:
-                pass
+        self._server.close()
         self._listen()
 
     def attach(self, registry: Any, context: ToolContext,
@@ -184,21 +185,16 @@ class ToolBridge:
 
     def close(self) -> None:
         self._closed.set()
-        if self._server is not None:
-            try:
-                self._server.close()
-            except OSError:
-                pass
-        thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=5)
+        # Closing a socket does not end an accept() on it; a connection does.
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wake, contextlib.suppress(OSError):
+            wake.connect(str(self.socket_path))
+        self._thread.join(timeout=5)
+        self._server.close()
 
     def _serve(self, server: socket.socket) -> None:
         while not self._closed.is_set():
             try:
                 conn, _ = server.accept()
-            except TimeoutError:
-                continue
             except OSError:
                 return
             try:
@@ -270,23 +266,18 @@ class ToolBridge:
             if key in arguments:
                 return {"error": f"ERROR: {tool.name} got {key!r} both by position and by name"}
             arguments[key] = value
-        schema = tool.openai_spec()["function"]["parameters"]
-        if tool.prepare_args is not None:
-            arguments = tool.prepare_args(arguments)
-        arguments = tool_args.coerce_to_schema(arguments, schema)
-        problem = tool_args.schema_error(arguments, schema)
-        if problem is not None:
-            return {"error": f"ERROR: invalid arguments for {tool.name}: {problem}"}
-        banned = registry.argument_refusal(tool.name, arguments)
-        if banned is not None:
-            return {"error": banned}
+        arguments, refusal = _checked(tool, arguments, registry, "ERROR: invalid arguments for {name}: {problem}")
+        if refusal is not None:
+            return {"error": refusal}
         observer = self.observer
         call_id = f"kernel-tools-{next(self._calls)}"
         with call_scope(call_id, for_model=False):
             hooks = context.tool_call_hooks
             refusal, rewrite = _hook_decision(hooks, call_id, tool.name, arguments)
             if refusal is None and rewrite is not None:
-                arguments, refusal = _rewritten_arguments(tool, rewrite, schema, registry)
+                arguments, refusal = _checked(
+                    tool, json.loads(rewrite), registry,
+                    "ERROR: an on tool_call handler rewrote {name} to invalid arguments: {problem}")
             approval = context.tool_approval
             if refusal is None and approval is not None:
                 refusal = approval.refusal_from_thread(
@@ -310,7 +301,7 @@ class ToolBridge:
             result = output.shown()
             if observer is not None:
                 # The trace shows the operator everything the call produced.
-                observer(tool.name, arguments, output.shown(), time.monotonic() - started, None)
+                observer(tool.name, arguments, result, time.monotonic() - started, None)
             _emit(hooks, "tool_result", id=call_id, name=tool.name, result=result)
             if isinstance(result, ToolResult) and result.is_error:
                 return {"error": result.dehydrated()}
@@ -343,14 +334,14 @@ def _hook_decision(hooks: Any, call_id: str, name: str, arguments: dict) -> tupl
     return events.refusal_of(emission), events.arguments_of(emission)
 
 
-def _rewritten_arguments(tool: Any, rewrite: str, schema: dict, registry: Any) -> tuple[dict, str | None]:
-    """The arguments a handler rewrote a kernel call to, held to the schema
-    and argument bans the cell's own arguments met; the refusal when they fail."""
-    arguments = json.loads(rewrite)
+def _checked(tool: Any, arguments: dict, registry: Any, invalid: str) -> tuple[dict, str | None]:
+    """``arguments`` held to the tool's schema and the argument bans, and the
+    refusal when they fail: ``invalid`` filled in, or the ban's own."""
+    schema = tool.openai_spec()["function"]["parameters"]
     if tool.prepare_args is not None:
         arguments = tool.prepare_args(arguments)
     arguments = tool_args.coerce_to_schema(arguments, schema)
     problem = tool_args.schema_error(arguments, schema)
     if problem is not None:
-        return arguments, f"ERROR: an on tool_call handler rewrote {tool.name} to invalid arguments: {problem}"
+        return arguments, invalid.format(name=tool.name, problem=problem)
     return arguments, registry.argument_refusal(tool.name, arguments)
