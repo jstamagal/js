@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from session_marks import append_compaction_mark
+from turn_driver import config
 
 from js import (
     compaction,
@@ -110,38 +111,12 @@ def test_compaction_mark_rebuilds_summary_and_safe_tail_without_rewriting(tmp_pa
     assert session.read_text(encoding="utf-8").startswith(before)
 
 
-def _compact_test_cfg(tmp_path, compact: dict) -> Config:
-    return Config(
-        agent_id="compact",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "compact",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "compact",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "compact" / "s.jsonl",
-        prompts_dir=tmp_path / "prompts",
-        settings=dict(compact),
-    )
-
-
 def test_compact_messages_invalid_numeric_settings_fall_back(monkeypatch, tmp_path):
-    cfg = _compact_test_cfg(
-        tmp_path,
-        {
+    cfg = config(tmp_path, {
             "COMPACTION_CHARS_PER_TOKEN": "bad-ratio",
             "COMPACTION_KEEP_RECENT_TOKENS": "bad-tail",
             "COMPACTION_MIN_SAVINGS_TOKENS": "bad-min",
-        },
-    )
+        })
     messages = [
         {"role": "user", "content": "old " * 20000},
         {"role": "assistant", "content": "done"},
@@ -165,7 +140,7 @@ def test_summarize_invalid_summary_max_tokens_falls_back(monkeypatch, tmp_path):
         return SimpleNamespace(text="Summary")
 
     monkeypatch.setattr(compaction.model_client, "stream_model_async", stream_stub)
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_SUMMARY_TOKENS_MAX": "bad-max"})
+    cfg = config(tmp_path, {"COMPACTION_SUMMARY_TOKENS_MAX": "bad-max"})
     messages = [
         {"role": "user", "content": "old " * 20000},
         {"role": "assistant", "content": "done"},
@@ -180,7 +155,7 @@ def test_summarize_invalid_summary_max_tokens_falls_back(monkeypatch, tmp_path):
 def test_compact_pre_hook_ignores_malformed_and_blank_values(tmp_path):
     marker = tmp_path / "ran"
     for raw in ([f"touch {marker}"], {"cmd": f"touch {marker}"}, 123, "   "):
-        cfg = _compact_test_cfg(tmp_path, {"COMPACTION_HINT_COMMAND": raw})
+        cfg = config(tmp_path, {"COMPACTION_HINT_COMMAND": raw})
         assert compaction_summary.run_pre_hook(cfg) == ""
 
     assert not marker.exists(), "pre_hook ran for a malformed value"
@@ -197,7 +172,7 @@ def _recording_shell(tmp_path):
 
 def test_compact_pre_hook_trims_valid_command(tmp_path):
     shell, recorded = _recording_shell(tmp_path)
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_HINT_COMMAND": "  echo 'hook guidance'  ",
+    cfg = config(tmp_path, {"COMPACTION_HINT_COMMAND": "  echo 'hook guidance'  ",
                                        "COMPACTION_HINT_SHELL_PROGRAM": str(shell)})
 
     assert compaction_summary.run_pre_hook(cfg) == "hook guidance"
@@ -205,14 +180,14 @@ def test_compact_pre_hook_trims_valid_command(tmp_path):
 
 
 def test_compact_pre_hook_is_stopped_at_its_timeout(tmp_path):
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_HINT_COMMAND": "echo early; exec sleep 60",
+    cfg = config(tmp_path, {"COMPACTION_HINT_COMMAND": "echo early; exec sleep 60",
                                        "COMPACTION_HINT_TIMEOUT": 1})
 
     assert compaction_summary.run_pre_hook(cfg) == ""
 
 
 def test_compact_pre_hook_output_is_capped_and_marked(tmp_path):
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_HINT_COMMAND": "head -c 1000 /dev/zero | tr '\\0' x"})
+    cfg = config(tmp_path, {"COMPACTION_HINT_COMMAND": "head -c 1000 /dev/zero | tr '\\0' x"})
     cfg = Config(**{**cfg.__dict__, "max_bash_output_bytes": 128})
 
     actual = compaction_summary.run_pre_hook(cfg)
@@ -231,12 +206,12 @@ def test_compact_model_same_is_normalized_and_malformed_values_fall_back(monkeyp
     monkeypatch.setattr(compaction_summary, "summarize", summarize_stub)
 
     for raw in (" SAME ", "same", 123):
-        cfg = _compact_test_cfg(tmp_path, {"COMPACTION_EXTERNAL_MODEL": raw})
+        cfg = config(tmp_path, {"COMPACTION_EXTERNAL_MODEL": raw})
         messages = [{"role": "user", "content": "old " * 20000},
                     {"role": "assistant", "content": "latest answer"}]
         compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True)
 
-    assert seen_models == ["offline-test-model", "offline-test-model", "offline-test-model"]
+    assert seen_models == ["offline-test", "offline-test", "offline-test"]
 
 
 def test_compact_now_model_argument_overrides_the_configured_summary_model(monkeypatch, tmp_path):
@@ -248,7 +223,7 @@ def test_compact_now_model_argument_overrides_the_configured_summary_model(monke
 
     monkeypatch.setattr(compaction_summary, "summarize", summarize_stub)
 
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_EXTERNAL_MODEL": "configured-summarizer"})
+    cfg = config(tmp_path, {"COMPACTION_EXTERNAL_MODEL": "configured-summarizer"})
     messages = [{"role": "user", "content": "old " * 20000},
                 {"role": "assistant", "content": "latest answer"}]
     result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, model="flag-summarizer")
@@ -258,7 +233,7 @@ def test_compact_now_model_argument_overrides_the_configured_summary_model(monke
 
 
 def test_configured_window_tracks_live_setting_and_catalog(tmp_path):
-    cfg = _compact_test_cfg(tmp_path, {})
+    cfg = config(tmp_path, {})
     assert context_window.configured_context_window(cfg, lambda: None) == 1000000
     assert context_window.configured_context_window(cfg, lambda: 500000) == 500000
     cfg.settings["CONTEXT_SIZE"] = 750000
@@ -269,7 +244,7 @@ def test_configured_window_tracks_live_setting_and_catalog(tmp_path):
 
 def test_get_bool_always_returns_a_bool(tmp_path):
     """Garbage returned a non-bool default unchanged."""
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_AUTO": "maybe"})
+    cfg = config(tmp_path, {"COMPACTION_AUTO": "maybe"})
     assert compaction_settings.get_bool(cfg, "COMPACTION_AUTO", "not-a-bool") is False
     assert compaction_settings.get_bool(cfg, "COMPACTION_AUTO", True) is True
-    assert compaction_settings.get_bool(_compact_test_cfg(tmp_path, {"COMPACTION_AUTO": "yes"}), "COMPACTION_AUTO", None) is True
+    assert compaction_settings.get_bool(config(tmp_path, {"COMPACTION_AUTO": "yes"}), "COMPACTION_AUTO", None) is True

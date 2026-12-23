@@ -32,7 +32,7 @@ moving; the references hold the detail:
 | [references/control-flow.md](references/control-flow.md) | exchanges, control words, `--loop`, nested js runs, task fan-out, handles; named patterns and mistakes |
 | [references/examples.md](references/examples.md) | ten complete agents, from one inline to a supervisor and a three-model relay, each run, with what happened |
 | [references/subagents.md](references/subagents.md) | the `task` tool contract, model/effort precedence, inheritance, results, handles, worker chats, windows, swarm |
-| [references/agents.md](references/agents.md) | files that count, agent.yaml keys, layers, `foo:bar`, tool entries, flags, old names |
+| [references/agents.md](references/agents.md) | files that count, agent.yaml keys, layers, `foo/bar`, tool entries, flags |
 | [references/bench.md](references/bench.md) | `--bench`: selectors, setup exchange, cases, saved runs and resume, stats files |
 
 ## An agent in one screen
@@ -87,7 +87,7 @@ message with the facts already in it.
    `~/.js/agents`) < each project `.js/etc/agents/` from the repo root down
    to the start directory. Files are never merged across layers. Project
    layers need a git repository (or an `.isolate` marker).
-3. **`foo:bar` is the directory `foo/bar/`** under a root; a nested one must
+3. **The agent `foo/bar` is the directory `foo/bar/`** under a root; a nested one must
    contain agent files; `foo/` can be an agent and a namespace at once.
 4. **Expansion is one pass, left to right.** Output is never re-scanned, so
    one directive cannot generate another, and output containing directive
@@ -141,11 +141,11 @@ message with the facts already in it.
     tool that starts subagents. A tree (one main-agent call and all below
     it) holds `SUBAGENT_TREE_MAX` (12) subagents. Nested `js` processes
     started from inline code are new top-level runs.
-14. **To continue a finished worker, `run` with `session_id: "<name>-NN"`.**
-    `send` reaches running workers; `send` to a finished one currently fails
-    with `Not a session name: 'session.jsonl'`.
+14. **To continue a finished worker, `send` to its handle**, or `run` with
+    `session_id: "<name>-NN"`. `send` to a running worker reaches it at its
+    next tool call.
 15. **Worker chats live in the parent's chat**:
-    `var/sessions/<project>/<chat>/agents/<agent-id with : as ->-NN/`, nested
+    `var/sessions/<project>/<chat>/agents/<agent-id with / as __>-NN/`, nested
     the same way; `%%CURRENT_SESSION%%` of a worker contains `/`.
 16. **Inline code is not jailed.** Under `-C DIR` it runs on the host with
     DIR as its working directory; the bubblewrap jail wraps tool commands
@@ -213,7 +213,7 @@ checkout), `JS_SHELL` and the full process environment.
 | `js/prompt_run.py` | the `-p` run: exchanges, the prompt turn, control exits, draining delivered task results |
 | `js/cli.py`, `js/command_line.py` | flags; implicit bench; exchanges as the prompt |
 | `js/run_assembly.py` | settling a run: agent model, route, tool surface, prompt expansion, resume |
-| `js/paths.py` | `agent_roots`, `agent_dirs`, `agent_path` (`foo:bar`), `walk_agent_dirs`, project chain, isolation, chat and workspace paths |
+| `js/paths.py` | `agent_roots`, `agent_dirs`, `agent_path` (`foo/bar`), `walk_agent_dirs`, project chain, isolation, chat and workspace paths |
 | `js/bench.py` | `--bench`: setup, cases, fresh dirs, stats |
 | `js/toolkit/subagents.py` | `task`, `callable_agent` (only `subagents/`), worker runs, model/effort choice, results, `session_id` |
 | `js/toolkit/task_jobs.py` | background jobs, handles, poll/wait/send/kill, reminders, result files |
@@ -224,16 +224,3 @@ checkout), `JS_SHELL` and the full process environment.
 | `defaults/tool_descriptions/task.md` | what the model is told about `task` |
 | `defaults/agents/` | stock agents (`defaultagent`, `slim`, `commit`, media agents) |
 | `defaults/settings.json` | defaults of `INLINE_CODE*`, `SUBAGENT_*`, `LOOP_*`, `BENCH_FRESH_DIR`, `SHELL_WAIT` |
-
-The code outranks `docs/`. Pages that disagree with the code today:
-`docs/technical-guide.md` shows `!{python3 extract.py ...}`
-(no such subsystem); `docs/inline-directives.md` says Python runs with
-`python3` (it is js's own interpreter), that the system prompt is expanded
-on every resume (a `-p` resume does not expand it, and an ordinary resume
-sends the recorded text), and puts the secret-patterns override at
-`<home>/secret-patterns` (it is `<home>/etc/secret-patterns`);
-`docs/technical-guide.md` also says files such as `01-troop.md` "continue
-to supply system text" (only `*-prompt`/`*-env` stems do; the loader skips
-the rest); `docs/subagents.md` says the main agent never waits on its workers (with
-`SUBAGENT_WAKE` off a `-p` main agent does) and that `send` resumes a
-finished worker (it currently fails; rule 14).

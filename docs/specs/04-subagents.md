@@ -2,24 +2,19 @@
 
 ## A. A namespace of real subagents
 
-**State:** six written by hand on 2026-11-29 in `~/.js/agents/subagents/`. One prompt each. Not split by model family.
+**State:** built. Fifteen stock agents live in `defaults/agents/subagents/`, each with `kind: subagent` and a `description:`. `task` runs only agents under `subagents/`, and an agent's `subagents:` list says which ones it may start.
 
-`subagents/reader`, `subagents/coder`, `subagents/reviewer`, `subagents/research`, `subagents/triage`, `subagents/writer`. Each prompt is addressed to a parent agent and ends with what to hand back. None has the `task` tool, so none can spawn. All pin `model: cpa/claude-opus-5-5` (the owner said to leave the pin; it should become `model: opus` once short names exist).
+Why a namespace: `--list-agents` gave 150 bare names, the main agent picked `defaultagent` (a large personal persona) for sixteen workers, and they copied it for their helpers.
 
-Why a namespace: `--list-agents` gave 150 bare names, the main agent picked `defaultagent` (a large personal persona) for sixteen workers, and they copied it for their helpers. Also found: the agent 22 others list as the tool `research` is a persona that talks to the human; the real research subagent was `research2`.
-
-Still to do:
-- per-family prompts from each vendor's guidance (`02-prompts-per-model-family.md`);
-- `kind: subagent` and a `description:` on each (keys added by branch `agent-catalog`);
-- the branch `subagent-defaults` adds a stock lean agent `worker` as the default for a `task` call that names no agent; decide how the six sit beside it.
+Still to do: per-family prompts from each vendor's guidance (`02-prompts-per-model-family.md`).
 
 ## B. Subagents outlive the REPL
 
-**State:** specified, not built. Full text: `subagents-outlive-the-repl.md` in this directory.
+**State:** specified in `subagents-outlive-the-repl.md`; the plan, and how far it is built, is `subagent-processes.md`.
 
 A subagent runs inside the js process that started it, so a restart kills it. On 2026-11-29 finished fixes could not be installed for hours because coders were still running. Goal: each subagent is its own process, survives its parent quitting or crashing, and a restarted chat finds its subagents, shows their true state, delivers results once, and can still poll, steer and stop them.
 
-## C. Built today, on branches (see `09-go-live.md`)
+## C. Built
 
 - every subagent at any depth is a tracked job with a handle; the task tool shows the live tree; kill cascades and reports; pause and resume;
 - the `/agents` pane for the human (Ctrl-W a);

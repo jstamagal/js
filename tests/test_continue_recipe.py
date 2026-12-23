@@ -2,11 +2,10 @@
 
 import shlex
 
-import ai
 import pytest
+from turn_driver import reply
 
 from js import cli, logins, prompt_run, runtime
-from js.model_client import ModelStreamResult
 
 
 class Terminal:
@@ -22,9 +21,7 @@ def _command(err):
 
 def _requests(monkeypatch):
     monkeypatch.setattr(cli.sys, "stdin", Terminal())
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: ModelStreamResult(
-        text="answer", tool_calls=[], reasoning="", usage=None, finish_reason="stop",
-        assistant_message=ai.assistant_message("answer")))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: reply(text="answer"))
     requests = []
     original = runtime.run_turn_async
     async def run(cfg, system, messages, telemetry, **kw):

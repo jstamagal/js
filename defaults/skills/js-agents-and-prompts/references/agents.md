@@ -119,11 +119,11 @@ to its superproject) and each `.js/` from it down is a layer. Outside any
 repository each `.js/` from the start directory up to, not including,
 `$HOME` is a layer; an untracked `.isolate` still borders.
 
-## Names, `-a`, `foo:bar`
+## Names, `-a`, `foo/bar`
 
 `js -a NAME` / `--agent NAME` picks the agent; without it the
-`DEFAULT_AGENT` setting (`defaultagent`) does. Each `:`-separated part must
-match `[A-Za-z0-9_-]+`, and `foo:bar:baz` means the directory
+`DEFAULT_AGENT` setting (`defaultagent`) does. Each `/`-separated part must
+match `[A-Za-z0-9_-]+`, and `foo/bar/baz` means the directory
 `foo/bar/baz/` under a root. Resolution (`paths.agent_dirs`):
 
 - For each root, lowest first, `root/foo/bar/` is a candidate; the highest
@@ -134,23 +134,22 @@ match `[A-Za-z0-9_-]+`, and `foo:bar:baz` means the directory
   file): a plain folder of other material is not an agent, and does not
   hide a lower layer's agent of that name.
 - A directory can be both an agent and a namespace: `fanout/` with its own
-  prompt is `js -a fanout`, and `fanout/writer/` is `js -a fanout:writer`.
+  prompt is `js -a fanout`, and `fanout/writer/` is `js -a fanout/writer`.
   The prompt loader reads only files, so the children never leak into the
   parent's prompt.
 - A miss lists every place looked:
-  `unknown agent 'nope:thing'; searched <stock>/nope/thing, <home>/etc/agents/nope/thing, <repo>/.js/etc/agents/nope/thing`.
+  `unknown agent 'nope/thing'; searched <stock>/nope/thing, <home>/etc/agents/nope/thing, <repo>/.js/etc/agents/nope/thing`.
 
 `description:` and `kind:` say what an agent is for. The `task` tool's
 description lists the agents with a `description:` for delegated work, and
 the agent catalog (`js/agent_catalog.py`) reads both for `--list-agents`
 and `--verify`, with each agent's problems (no prompt, a `model:` no
 `--list-models` lists, a `tools:` entry that selects nothing, a
-`kind: benchmark` with nothing to run, a `tools:` entry naming an agent of
-another kind than `subagent`, ...). An agent with benchmark files and no
+`kind: benchmark` with nothing to run, ...). An agent with benchmark files and no
 `kind:` is a benchmark by its files.
 
 `js --list-agents [FILTER]` prints the catalog as a table grouped by
-namespace (`fanout`, `fanout:judge`, `fanout:writer`, ...): name, kind,
+namespace (`fanout`, `fanout/judge`, `fanout/writer`, ...): name, kind,
 description, and each unhealthy agent's problems under it. FILTER takes
 kinds and health words (`subagent,healthy` keeps the agents written to be
 delegated to that work); one no agent matches warns and exits 1.
@@ -200,23 +199,3 @@ For a family of agents, make a namespace directory (`.js/etc/agents/review/`
 holding `review/lead/`, `review/critic/`), give each member its own
 `agent.yaml` model and effort, and have them call each other through `task`
 with the full id (example 9).
-
-## Old names you will meet
-
-| In older sessions and docs | Today |
-|---|---|
-| `prompts/<agent>/` in the js repo | `defaults/agents/<agent>/` |
-| `~/.config/js/agents/`, `~/.js/agents/` as a real directory | `~/.js/etc/agents/` (`~/.js/agents` is a link) |
-| project `.js/agents/` | project `.js/etc/agents/` |
-| `00-tools.yaml`, frontmatter `model:` in `00-*.md` | `agent.yaml` |
-| `N-assistant.md` (a common misnaming) | `N-agent.md`; an `-assistant.md` file is ignored |
-| `%HALT%`, `%LOOP%` | `%%HALT%%`, `%%LOOP%%`, `%%PASS%%` |
-| "tool selector 'X' matched no tool; ignoring", "Tool entry 'X' matched no tool. Ignored." | `Tool entry 'X' in <where> names no tool; ignored.` |
-| `js/toolkit/tool_descriptions/task.md` | `defaults/tool_descriptions/task.md` (moved with the stock setup) |
-
-Some paths agents have opened in past sessions never existed in js's git
-history (guesses, or unmerged branches). The code they were after:
-`js/bench_mode.py` → `js/bench.py`; `js/inline_code.py` →
-`js/promptexpand.py`; `js/swarm_cli.py` → `python -m js.swarm`
-(`js/swarm.py`); `js/toolkit/swarm.py` → `js/toolkit/bus_tools.py`;
-`docs/user/subagents.md` → `docs/subagents.md`.

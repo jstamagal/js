@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 from test_compaction_flight import _flight_cfg
-from test_config_compaction_layers import _compact_test_cfg
 from test_turn_budget import _Setup, _tool_history
+from turn_driver import config
 
 from js import compaction, compaction_flight, compaction_summary, microcompact
 
@@ -137,7 +137,7 @@ def test_flight_programming_and_control_errors_still_propagate(tmp_path, monkeyp
 
 
 def test_required_session_write_failure_still_raises(tmp_path, monkeypatch):
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 1})
+    cfg = config(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 1})
     messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
     before = list(messages)
 

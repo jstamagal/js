@@ -4,15 +4,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import ai
-import ai.types.usage
 import pytest
 from repl_driver import output_of, record_turns, run_async
-from turn_driver import one_turn
+from turn_driver import config, one_turn, reply
 
 from js import context_window, persona, repl_state, runtime
 from js.config import Config
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.repl_state import ReplState
 from js.toolkit import ToolContext, policy
 from js.toolkit.registry import build_default_registry
@@ -182,47 +179,7 @@ def test_a_tool_the_chain_does_not_name_is_not_in_the_discovery_catalog(tmp_path
 
 
 def _cfg(tmp_path: Path) -> Config:
-    return Config(
-        agent_id="policy-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "policy-agent",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "policy-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "policy-agent" / "s.jsonl",
-        prompts_dir=tmp_path / "prompts" / "policy-agent",
-    )
-
-
-def _tool_call(name: str, args: dict) -> ModelStreamResult:
-    return ModelStreamResult(
-        text="",
-        tool_calls=[ModelToolCall(id="call_1", name=name, arguments=json.dumps(args))],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=1),
-        finish_reason="tool_calls",
-        assistant_message=ai.assistant_message(""),
-    )
-
-
-def _stop(text: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=1),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
+    return config(tmp_path, agent_id="policy-agent")
 
 
 def _tool_results(messages: list[dict]) -> list[str]:
@@ -239,7 +196,7 @@ def offline_model(monkeypatch):
 def test_an_eager_tool_is_published_on_the_first_call_and_runs(monkeypatch, tmp_path, offline_model):
     (tmp_path / "note.txt").write_text("EAGER CONTENT\n", encoding="utf-8")
     published: list[set[str]] = []
-    replies = iter([_tool_call("read", {"file_path": "note.txt"}), _stop("done")])
+    replies = iter([reply(("call_1", "read", json.dumps({"file_path": "note.txt"}))), reply(text="done")])
 
     def stream(**kwargs):
         published.append({tool.name for tool in kwargs.get("tools") or ()})
@@ -285,7 +242,7 @@ def test_tools_command_prints_each_tool_with_its_deciding_entry(tmp_path, monkey
 def _run_shell_rm(monkeypatch, tmp_path, registry) -> tuple[Path, list[str]]:
     victim = tmp_path / "x"
     victim.mkdir()
-    replies = iter([_tool_call("shell", {"command": f"rm -rf {victim}"}), _stop("done")])
+    replies = iter([reply(("call_1", "shell", json.dumps({"command": f"rm -rf {victim}"}))), reply(text="done")])
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(replies))
     messages = [{"role": "user", "content": "clean up"}]
     one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),

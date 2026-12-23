@@ -5,11 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import ai
-import ai.types.usage
 import pytest
 from repl_driver import run_async
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import (
     cli,
@@ -23,7 +21,6 @@ from js import (
     supervisor,
 )
 from js.config import from_env
-from js.model_client import ModelStreamResult
 from js.session_catalog import last_stamp
 from js.toolkit import ToolContext
 from js.toolkit.subagents import task
@@ -57,11 +54,7 @@ def _model(monkeypatch, answers):
         if isinstance(answer, Exception):
             raise answer
         kwargs["on_text"](answer)
-        return ModelStreamResult(
-            text=answer, tool_calls=[], reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=0, output_tokens=1),
-            finish_reason="stop", assistant_message=ai.assistant_message(answer),
-        )
+        return reply(text=answer)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     return requests

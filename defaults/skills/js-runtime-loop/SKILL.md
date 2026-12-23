@@ -199,8 +199,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   (`N-user.md`), so `!{sh ...}` can print them. Only `-p` turns them into exit
   codes (75 / 76). The REPL, subagents, swarm and `--bench` stop the exchanges
   there and carry on.
-- **Looking for `run_turn` (sync), `--blocking`, `js/turn_events.py`,
-  `js/turn_status.py`, `tests/test_runtime.py`.** None exist. Use
+- **Looking for a sync `run_turn`.** There is none: use
   `owning_loop.run_owning_loop(runtime.run_turn_async(...))` from sync code.
   Events are `turn_stream.TurnEvents`, status is `toolkit.core.TurnStatus`,
   and the tests are `tests/test_runtime_*.py` + `tests/test_turn_*.py`.

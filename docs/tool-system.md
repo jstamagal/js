@@ -46,7 +46,6 @@ guards, task parallelism, and provider-specific name handling at the boundary.
 6. wiki tools (`wiki/`)
 7. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
 8. swarm bus tools (`bus_tools.py`)
-9. generated agent tools from layered prompt roots
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.
 
@@ -286,8 +285,7 @@ defaults/tool_descriptions/<tool>.md
 Descriptions are cut to what the model can act on; `just tool-bytes` shows
 what each costs.
 
-The filename must match the registered tool name for core/wiki tools.
-Generated agent tools build descriptions at runtime.
+The filename must match the registered tool name.
 
 These descriptions are not comments. They are model-facing contract text,
 explicit about ambiguity and failure modes: when to read first, what the line-number gutter means, how to patch, when to
@@ -462,9 +460,9 @@ Edit operations snapshot prior state for `undo`:
 - nonexistence before creating a file
 - directory trees before removing a directory
 
-Snapshots are kept in memory and, for a saved session, in a bounded store on
-disk (`<state>/<agent>/undo/`, in `js/toolkit/undo.py`), so js restarted on
-the session can still `undo`.
+Snapshots are kept in memory and, for a saved session, as copies in the
+chat's `undo/` (`js/toolkit/undo.py`), so js restarted on the session can
+still `undo`. Nothing there is pruned.
 
 ## Search
 
@@ -535,25 +533,6 @@ select them.
 
 Defaultagent does not select `wiki_*` by default. To let a normal prompt or
 subagent use those tools, add entries to that agent's `agent.yaml`.
-
-## Generated Agent Tools
-
-js generates direct tools for agents in stock `defaults/agents/`, global
-`~/.js/etc/agents/` and project `.js/etc/agents/`. A nested agent such as
-`meta:workflow-creator` has the tool name `meta__workflow-creator`.
-Built-in tools and top-level agents keep their names in a collision. The
-nearest layer defining the full agent ID supplies its whole directory.
-
-Direct generated tools take `tasks` (required), and optional `model` and
-`reasoning`:
-
-```json
-{"tasks":["task text"]}
-```
-
-They call the same underlying `task` implementation with the agent id fixed
-(`named_agent_tool` in `js/toolkit/subagents.py`; the description is
-`defaults/tool_descriptions/named_agent.md`).
 
 ## Porting Rules
 

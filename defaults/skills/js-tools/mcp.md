@@ -30,7 +30,7 @@ set MCP_TIMEOUT 20
 - The tool's own entry, its server's, or a glob over that server's tools alone sets its load for this agent over the server's `load`: `notebooklm:eager` (or a bare `notebooklm`), `ptyd__term_start:eager`, `ptyd:lazy`, `ptyd__*:lazy`. `mcp` and broader globs (`mcp:lazy`, `*:eager`) only ban or let through and leave each server's `load` (`McpReach.mode`, `js/toolkit/policy.py`).
 - js connects only to the servers the list does not ban, and a control works only on those.
 - An empty list (`tools: []`) is an agent with no tools: no MCP either.
-- The list is the one per-agent say over MCP; `MCP_AGENT_POLICY`, which did it from jsrc by agent id, is gone.
+- The list is the one per-agent say over MCP.
 
 **Where MCP is off:** `--no-mcp` (the run and its subagents), `--no-tools`/`--chat`/`--you-are` without `--tools`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
 
@@ -51,7 +51,7 @@ set MCP_TIMEOUT 20
 - POSTs accept JSON or SSE, and carry the `Mcp-Session-Id` and `MCP-Protocol-Version` headers. A background GET stream resumes with `Last-Event-ID`.
 - Redirects are followed only to the same origin. Responses are capped at 8 MiB. A DELETE ends the session on close.
 
-**Not supported:** the legacy HTTP+SSE transport, OAuth, sampling, roots and elicitation. Authentication is static `headers`, or `env` for stdio.
+**Not supported:** the legacy HTTP+SSE transport, OAuth, sampling, roots and elicitation. js is an MCP client only, never a server. Authentication is static `headers`, or `env` for stdio.
 
 **Protocol versions:** js offers 2025-06-18 and accepts 2024-11-05 and 2025-03-26.
 

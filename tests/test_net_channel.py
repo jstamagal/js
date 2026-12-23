@@ -17,6 +17,7 @@ import ai
 import httpx2
 import pytest
 from test_status_bar import _cfg
+from turn_driver import reply
 
 from js import model_client, network_display, output, runtime, stream_transport, turn_call
 from js.model_client import ModelStreamResult
@@ -280,11 +281,7 @@ def _flaky_model(monkeypatch, failures: list[Exception]) -> list[int]:
         if failures:
             raise failures.pop(0)
         on_text("OK")
-        return ModelStreamResult(
-            text="OK", tool_calls=[], reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
-            finish_reason="stop", assistant_message=ai.assistant_message("OK"),
-        )
+        return reply(text="OK")
 
     monkeypatch.setattr(model_client, "resolve_model", lambda *a, **k: _FakeModel())
     monkeypatch.setattr(model_client, "_stream_async", fake_stream_async)

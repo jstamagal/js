@@ -244,15 +244,3 @@ What exists:
 - **Live list ≠ file**: healed silently with `rollback_to:N` + re-append.
 - **Rotation conflict**: an archive that is not a byte-prefix of the live file;
   `js rotate` leaves both alone.
-
-## Old module names
-
-| looked for | lives in |
-|---|---|
-| `js/sessions.py` | `js/session_store.py` (locations, names, lookup) + `js/session_catalog.py` (start records, titles, branches, listing) |
-| `js/session_leases.py` | `session_catalog.SessionLease` / `acquire_session` / `session_scope`: a shared `flock` on the chat directory |
-| `js/session_liveness.py` | `session_catalog.session_in_flight` → `oslock.locked(chat dir)` |
-| `js/session_tags.py` | removed; old `tags` records are skipped; the picker shows last lines instead |
-| `js/turn_history.py` | `js/conversation.py` (history across turns), `memory.load_replay_messages`, `js/history_record.py` |
-| `js/hymem*.py` | removed (Hy-Memory); nothing replaces it |
-| `js/catalog_refresh.py` | not sessions: it refreshes the models.dev catalog |

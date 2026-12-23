@@ -5,13 +5,12 @@ import json
 import os
 from pathlib import Path
 
-import ai
 import pytest
 from repl_driver import stub_screen
+from turn_driver import reply
 
 from js import cli, runtime, session_catalog, session_picker, session_store
 from js.cli_options import current
-from js.model_client import ModelStreamResult
 
 
 class Terminal(io.StringIO):
@@ -23,9 +22,7 @@ def _capture(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.sys, "stdin", Terminal())
     (tmp_path / "AGENTS.md").write_text("PROJECT_AGENT_SECRET_MARKER")
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: ModelStreamResult(
-        text="answer", tool_calls=[], reasoning="", usage=None, finish_reason="stop",
-        assistant_message=ai.assistant_message("answer")))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: reply(text="answer"))
     requests = []
     original = runtime.run_turn_async
     async def turn(cfg, system, messages, telemetry, **kw):

@@ -13,9 +13,8 @@ import json
 import stat
 
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
 from tool_loading import defined_tools
-from turn_driver import one_turn
+from turn_driver import config, one_turn, reply
 
 from js import (
     memory,
@@ -41,7 +40,7 @@ def chat(tmp_path, monkeypatch):
     """A REPL state on an agent with shell, read and fs_search, fetch lazy;
     `chat.run(line)` runs a command and returns what it said, by entry."""
     monkeypatch.setattr(runtime.T.STOCK_CONTEXT, "cwd", tmp_path)
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     said: list[tuple[msgs.Message, dict]] = []
     real_say = msgs.say
@@ -70,7 +69,7 @@ def chat(tmp_path, monkeypatch):
         def sent_tools(self, *replies):
             """The tools each model call of one turn is sent, by name; the
             tools each call's messages define are in `defined`."""
-            seen, script = [], [*replies, _result(text="ok")]
+            seen, script = [], [*replies, reply(text="ok")]
             self.defined = []
 
             def stream(**kwargs):
@@ -90,7 +89,7 @@ def chat(tmp_path, monkeypatch):
 
             def stream(**kwargs):
                 seen.append([tool.name for tool in kwargs["tools"] or ()])
-                return _result(text="ok")
+                return reply(text="ok")
 
             monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
             one_turn(cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None, sink=sink),
@@ -287,7 +286,7 @@ def test_a_resumed_chat_has_the_changed_tools(chat):
 def test_the_model_loading_a_tool_keeps_the_change(chat):
     chat.run("/tools session shell:ban")
 
-    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
+    calls = chat.sent_tools(reply(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
     assert calls[1] == calls[0] and "shell" not in calls[1]
     assert chat.defined == [set(), {"fetch"}]
 
@@ -302,7 +301,7 @@ def test_a_banned_lazy_tool_cannot_be_loaded(chat):
     assert names_of(said, msgs.TOOLS_NOT_LOADABLE) == {"fetch"}
     assert names_of(said, msgs.TOOLS_REMOVED) == set()
 
-    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
+    calls = chat.sent_tools(reply(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
     assert "fetch" not in calls[1]
 
 
@@ -331,7 +330,7 @@ def test_lazy_takes_a_tool_off_the_surface_into_the_catalog(chat):
     [note] = chat.state.pending_notes
     assert note_parts(note) == {"Tools now": {"read", "fs_search", "tool_discovery"}, "Removed": {"shell"}}
 
-    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:shell"}))))
+    calls = chat.sent_tools(reply(("c1", "tool_discovery", json.dumps({"load": "native:shell"}))))
     assert "shell" not in calls[0] and calls[1] == calls[0]
     assert chat.defined == [set(), {"shell"}]
     # The load is journaled; a resumed chat has shell loaded, still lazy.
@@ -347,7 +346,7 @@ def test_lazy_offers_a_tool_the_agent_does_not_have(chat):
     said = chat.run("/tools session *:ban generate:lazy")
 
     assert names_of(said, msgs.TOOLS_LAZY) == {"generate"}
-    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:generate"}))))
+    calls = chat.sent_tools(reply(("c1", "tool_discovery", json.dumps({"load": "native:generate"}))))
     assert calls == [["tool_discovery"], ["tool_discovery"]]
     assert chat.defined == [set(), {"generate"}]
 
@@ -435,7 +434,7 @@ def test_edit_changes_the_description_the_model_gets(chat, tmp_path, monkeypatch
 
     def stream(**kwargs):
         descriptions.append({t.name: t.spec.description for t in kwargs["tools"]})
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     one_turn(chat.cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),

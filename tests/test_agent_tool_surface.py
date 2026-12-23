@@ -2,51 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import ai
-import ai.types.usage
 import pytest
-from turn_driver import one_turn, run
+from turn_driver import config, one_turn, reply, run
 
 from js import persona, runtime
 from js.config import Config
-from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry, select
 
 
-def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
-
-
-
 def cfg(tmp_path: Path, prompts: Path) -> Config:
-    return Config(
-        agent_id="surface-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "surface-agent" / "surface.jsonl",
-        prompts_dir=prompts,
-    )
+    return config(tmp_path, agent_id="surface-agent", prompts_dir=prompts)
 
 
 def write_prompt_dir(
@@ -233,7 +199,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
 
     def stream_stub(**kwargs):
         calls.append(kwargs)
-        return _fake_stream_result("NO_TOOLS_OK")
+        return reply(text="NO_TOOLS_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     messages = [{"role": "user", "content": "hi"}]

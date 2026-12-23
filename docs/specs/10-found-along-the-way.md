@@ -6,18 +6,13 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 
 - **One test uses every core.** `pyproject.toml` adds `-n logical` to every pytest run, so a single test starts 32 workers. Pass `-n0` for focused runs.
 - **`--list-logins --json` prints raw API keys** under the default `PARANOID_MODE off`.
-- **`send` to a finished subagent was observed to fail** with
-  `Not a session name: 'session.jsonl'`. The current worker-handle path
-  attempts to start a new task from the saved session. The observed workaround
-  was `run` with `session_id`.
 - **`--last` can resume a subagent run**; every worker run updates its agent's latest-session record.
 - **A session file with the same assistant message saved 25 times** (`defaultagent-15` of this chat).
 - **A failed `-m anthropic/...` run prints a Continue line with the default model**, not the one asked for.
 - **envctx:** scrubbing turns `/home/u2/x` into `~2/x`; all checkouts share one built binary, rebuilt only when the source is newer.
-- **`/persona` cuts the prompt at a hardcoded 2048 characters.**
-- **Subagent session numbers restart inside each parent**, so `defaultagent-01` names many runs (addressed by the run path on `integration`).
+- **`/agent prompt` cuts the prompt at a hardcoded 2048 characters** (`_print_system_prompt`).
+- **Subagent session numbers restart inside each parent**, so `defaultagent-01` names many runs (the run path tells them apart).
 - **A subagent cannot outlive its REPL** (see `04-subagents.md`).
-- **Docs that contradict the code:** long lists per area are in the reports of the eight skill workers, in this chat's `tool-results/task-t4-*.txt` and `task-t5-*.txt` under `~/.js/sessions/-home-ronald-rump-js/repl-2026-11-29-11-19/`.
 
 ## The owner's agents (from the catalog run on a copy: 157 agents, 64 unhealthy)
 

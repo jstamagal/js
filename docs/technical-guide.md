@@ -329,8 +329,9 @@ can inspect the preceding exchange through `%%CURRENT_SESSION_FULLPATH%%`.
 They remain ordinary session history on resume; initialization is only applied
 to conversations without prior messages. Interrupted setup retains its recorded
 prefix as history. This applies to the REPL, `-p`, pipe
-runs, and task agents. Other filenames, such as `01-troop.md`, `02-ape.md` and
-`03-env.md`, including symlinks, continue to supply system text.
+runs, and task agents. System text comes only from `prompt.md`, `env.md` and
+files whose names end in `-prompt`, `_prompt`, `-env` or `_env` before `.md`,
+symlinks included; any other filename, such as `01-notes.md`, is skipped.
 
 ### Benchmark mode
 
@@ -779,10 +780,6 @@ carries a paren aside or one of `error:`, `warning:`, `js:`, `note:`, `(no `,
 This project intentionally does not preserve old tool aliases. The canonical
 surface is the contract: the tools `build_default_registry()` assembles, each
 with its model-facing text in `defaults/tool_descriptions/<name>.md`.
-
-`multi_patch`, `sem_search`, `followup` and the `artifact` suite were removed
-outright; `multi_patch`'s batch form now lives in `patch` as its `edits`
-parameter.
 
 Tests should protect current behavior, not old names.
 

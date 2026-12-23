@@ -11,10 +11,9 @@ from types import SimpleNamespace
 
 import ai
 import pytest
-from turn_driver import one_turn
+from turn_driver import config, one_turn, reply
 
 from js import debug_trace, history_record, model_client as MC, result_caps, runtime, turn_call
-from js.config import Config
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
@@ -22,36 +21,8 @@ from js.toolkit.registry import build_default_registry
 
 def _cfg(tmp_path, agent="a"):
     base = tmp_path / "s" / agent
-    return Config(
-        agent_id=agent,
-        agent_dir=base,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=base / ".history",
-        sessions_dir=base,
-        session_file=base / "auto.jsonl",
-        prompts_dir=tmp_path / "p" / agent,
-    )
-
-
-def _result(text="ok"):
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
+    return config(tmp_path, agent_id=agent, agent_dir=base, model="offline-test-model", sessions_dir=base,
+                  session_file=base / "auto.jsonl")
 
 
 class _Recorder:
@@ -72,7 +43,7 @@ def test_reused_context_clears_subagent_hooks_when_turn_has_none(tmp_path, monke
 
     def stream(**kwargs):
         inherited.append(context.tool_call_hooks)
-        return _result()
+        return reply(text="ok")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     for current_hooks in (hooks, None):
@@ -186,7 +157,7 @@ def test_partial_text_closed_before_retry(tmp_path, monkeypatch, capsys):
             on_text("PARTIAL")  # tokens already reached stdout, line left open
             raise ai.ProviderAPIError("boom", provider="test", is_retryable=True)
         on_text("FINAL")
-        return _result("FINAL")
+        return reply(text="FINAL")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
     monkeypatch.setattr(turn_call, "_backoff", lambda *_: 0.0)
@@ -313,7 +284,7 @@ def test_normal_stop_stays_normal_with_no_incomplete_metadata(tmp_path, monkeypa
     calls: list[dict] = []
 
     def stub(**kwargs):
-        return _result("done")
+        return reply(text="done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
     cfg = _cfg(tmp_path)

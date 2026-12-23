@@ -6,11 +6,10 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-import ai
 import pytest
+from turn_driver import reply
 
 from js import cli, paths, persona, promptexpand, runtime, session_catalog, skills
-from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext, shell
 
 
@@ -69,8 +68,7 @@ def test_full_prompt_turn_does_not_touch_default_profile(tmp_path, monkeypatch, 
 
     def stream(**kwargs):
         requests.append(kwargs)
-        return ModelStreamResult(text='complete', tool_calls=[], reasoning='', usage=None,
-            finish_reason='stop', assistant_message=ai.assistant_message('complete'))
+        return reply(text='complete')
 
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)
     assert cli.main(argv) == 0
@@ -132,9 +130,7 @@ def test_home_preprocessor_preserves_dispatch_and_literal_arguments(tmp_path):
 
 def test_continue_hint_carries_the_selected_home(tmp_path, monkeypatch, capsys):
     selected = paths.configure_home(tmp_path / 'selected profile')
-    monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kwargs:
-        ModelStreamResult(text='complete', tool_calls=[], reasoning='', usage=None,
-            finish_reason='stop', assistant_message=ai.assistant_message('complete')))
+    monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kwargs: reply(text='complete'))
     monkeypatch.chdir(tmp_path)
     assert cli.main(['-p', 'hello']) == 0
     import shlex

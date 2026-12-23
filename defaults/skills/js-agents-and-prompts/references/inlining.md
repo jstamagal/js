@@ -128,7 +128,7 @@ directive failed: the prompt is simply missing that piece. Design for it
 | `CURRENT_PROJECT` | the project's name: the last component of its root |
 | `CURRENT_PROJECT_ROOT` | the project root: nearest `.git` (lifted out of submodules), or an isolation border, else the start directory |
 | `CURRENT_AGENT_DIR` | the agent's prompt directory that loaded |
-| `CURRENT_SESSION` | the chat's name as `--session` takes it, e.g. `prompt-2026-11-29-12-02`; for a subagent `prompt-.../agents/route-table-01` (contains `/`); `""` when unsaved |
+| `CURRENT_SESSION` | the chat's name as `--session` takes it, e.g. `prompt-2026-11-29-12-02`; for a subagent `prompt-.../agents/subagents__route__table-01` (contains `/`); `""` when unsaved |
 | `CURRENT_SESSION_FULLPATH` | the chat's `session.jsonl`; `/dev/null` when unsaved |
 | `CURRENT_SESSION_AGENT` | the agent id |
 | `CURRENT_SESSION_MODEL` | the model id the run settled on |

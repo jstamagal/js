@@ -11,10 +11,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import ai
-import ai.types.usage
 import pytest
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import (
     config,
@@ -26,7 +24,6 @@ from js import (
     session_store,
     session_text,
 )
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.swarm_run import AgentSpec, _member_session, swarm_chat
 from js.toolkit import ToolContext, fs
 from js.toolkit.subagents import worker_session
@@ -50,18 +47,9 @@ def _scripted_model(monkeypatch, replies):
 
     def stream(**kwargs):
         calls, text = next(replies)
-        tool_calls = [ModelToolCall(id=f"c{i}", name=name, arguments=json.dumps(args))
-                      for i, (name, args) in enumerate(calls)]
-        parts = [ai.types.messages.ToolCallPart(tool_call_id=call.id, tool_name=call.name, tool_args=call.arguments)
-                 for call in tool_calls] or [ai.types.messages.TextPart(text=text)]
         if text:
             kwargs["on_text"](text)
-        return ModelStreamResult(
-            text=text, tool_calls=tool_calls, reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
-            finish_reason="tool_calls" if tool_calls else "stop",
-            assistant_message=ai.messages.Message(role="assistant", parts=parts),
-        )
+        return reply(*((f"c{i}", name, json.dumps(args)) for i, (name, args) in enumerate(calls)), text=text)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
 

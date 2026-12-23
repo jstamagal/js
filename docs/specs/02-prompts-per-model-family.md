@@ -41,7 +41,7 @@ coder/
   @gpt/01-prompt.md        replaces slot 01 for the gpt family
 ```
 
-The same shape wherever js reads text: `tool_descriptions/@gpt/shell.md`, `@claude/JS.md`. The `@` keeps a family layer from being read as a child agent (`foo:bar`).
+The same shape wherever js reads text: `tool_descriptions/@gpt/shell.md`, `@claude/JS.md`. The `@` keeps a family layer from being read as a child agent (`foo/bar`).
 
 Likely answer: both. Conditionals for small differences, a family directory when the whole file differs.
 

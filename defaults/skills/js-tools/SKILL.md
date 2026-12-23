@@ -28,7 +28,7 @@ Deeper references sit beside this file:
 
 ## The tools js ships
 
-A stock home registers 58 tools: 43 built-in tools in suites, plus one generated tool per agent directory. `tool_discovery` and the MCP controls are built per turn and are not in the registry. To list the tools yourself:
+A stock home registers 44 tools, all built in and grouped in suites. `tool_discovery` and the MCP controls are built per turn and are not in the registry. To list the tools yourself:
 
 ```sh
 cd ~/js && JS_HOME=/tmp/probe .venv/bin/python -c "
@@ -131,22 +131,6 @@ A matching call is refused before it runs: `ERROR: shell call refused before run
 
 Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` still works. `Bash`, `Edit`, `Grep` and `Glob` do not resolve unless an alias maps them: an `aliases:` block in agent.yaml or the `TOOL_ALIASES` setting. `--pi` publishes `pi_*` as `read`/`write`/`edit`/`bash`. See surface.md.
 
-## Old file names → where the code is now
-
-| Old path | Now |
-|---|---|
-| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (task); `skill.py` |
-| `js/toolkit/process_net.py` → `shell_fetch.py` | `js/toolkit/shell.py` (shell) and `js/toolkit/fetch.py` (fetch) |
-| `js/toolkit/kernel.py`, `kernel_bridge.py`, `kernel_client.py` | `js/toolkit/python_kernel.py`, `python_kernel_bridge.py`, `python_kernel_client.py` |
-| `js/toolkit/search.py` | `js/toolkit/web_search.py` |
-| `js/toolkit/tool_descriptions/` (and `stock/`, `slim/`) | `defaults/tool_descriptions/` (one set) |
-| `js/toolkit/hymem.py`, `memory_search`, `todo_read`/`todo_write`, `ast_search` | removed |
-| `js/toolbox.py`, `.js/toolbox/`, `<config>/toolbox/` | `js/toolkit/toolbox.py`; files in `<home>/bin/` and `.js/bin/` |
-| `00-tools.yaml`, `00*.md` frontmatter | `agent.yaml` |
-| `~/.config/js/agents/…` | `~/.js/etc/agents/…` |
-| `js/tools.yaml`, `js/toolkit/tools.yaml`, `defaults/tools.yaml` | none ship; `~/.js/tools.yaml` or `<project>/.js/tools.yaml` |
-| `js/tool_surface.py`, `js/tool_catalog.py`, `js/tool_policy.py` | `js/turn_surface.py`, `js/toolkit/registry.py`, `js/toolkit/policy.py` |
-
 ## Source map
 
 | File | Holds |
@@ -176,14 +160,5 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `tools/envctx.c`, `defaults/agents/*/02-env.md` | environment reminder |
 | `defaults/tool_descriptions/*.md` | every model-facing contract |
 | `js/tooldiag.py` | `just tool-bytes` |
-
-## Stale docs
-
-These `docs/` pages describe older behaviour in places:
-- The same pages put the undo store at `<state>/<agent>/undo/` and call it bounded. It is in `<chat>/undo/`, and nothing is pruned.
-- `docs/tools-reference.md` puts the toolbox at `<config dir>/toolbox/`. It is `<home>/bin/`.
-- The same page says a patch fails when `old_string == new_string`. That is a no-op, not an error.
-- `docs/mcp-plan.md` (past its banner) is superseded.
-- `docs/skills-implementation.md` lists project skill roots only at the cwd. In code they run from the repository root down.
 
 The tool descriptions in `defaults/tool_descriptions/` are kept closest to the code. Read them before docs/.

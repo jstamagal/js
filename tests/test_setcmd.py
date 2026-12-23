@@ -312,9 +312,9 @@ def test_editing_mode_accepts_emacs_or_vi_only():
 def test_a_config_refuses_a_settings_key_that_is_not_a_setting(tmp_path):
     from dataclasses import replace
 
-    from test_lazy_tool_discovery import _cfg
+    from turn_driver import config
 
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     assert replace(cfg, settings={"RETRY_COUNT_MAX": 3}).settings == {"RETRY_COUNT_MAX": 3}
     with pytest.raises(ValueError, match="retry_attempts"):
         replace(cfg, settings={"retry_attempts": 3})
@@ -323,7 +323,7 @@ def test_a_config_refuses_a_settings_key_that_is_not_a_setting(tmp_path):
 def test_a_config_takes_a_display_setting_and_map_contents(tmp_path):
     from dataclasses import replace
 
-    from test_lazy_tool_discovery import _cfg
+    from turn_driver import config
 
     store = {"TRACE": True, "EXTRA_PARAMS": {"a": {"b": 1}}, "CONTEXT_SIZE_PER_MODEL": {"x/y": 9}}
-    assert replace(_cfg(tmp_path), settings=store).settings == store
+    assert replace(config(tmp_path), settings=store).settings == store

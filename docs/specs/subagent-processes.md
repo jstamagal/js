@@ -1,13 +1,12 @@
 # Plan: run each subagent as its own OS process, with the REPL only showing them and talking to them
 
-Nothing is built and no files were changed. Code refs are against `~/js` main at `725d1a4a`. That branch moved while I read it (two commits landed), so treat the function names as stable and the line numbers as approximate.
+**State:** S0 to S3 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, the child bootstrap and codecs, and the wire, hub and worker entry. Nothing uses the hub yet: every subagent still runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
 
-Verified this run:
-- Three suites pass at HEAD: `uv run --extra test pytest -q -n0 tests/test_subagent_windows.py tests/test_task_background.py tests/test_fan_out.py` → 65 passed in 11.35 s.
+Measured before S0, on 2026-12-19:
 - Importing `js.runtime`, `conversation`, `subagents`, `registry` and `run_assembly` takes 0.59 s and 73 MB max RSS.
 - Live `python -m js -p` processes in `ps` sit at 88–130 MB RSS.
 
-The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with only 45 samples, so the shares below are rough:
+A py-spy profile of the owner's REPL, with only 45 samples, so the shares are rough:
 
 | Where the REPL loop spent its samples | Samples |
 |---|---|
@@ -16,7 +15,7 @@ The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with onl
 | Subagent markdown refresh on the loop | 5 |
 | Filesystem `stat` calls (`registry.dispatch_registry` → MCP `control_tools` → `load_description` → `paths.find`) | 5 |
 
-*Inferred*: moving workers out removes their streaming, markdown parsing, tool threads and GIL contention from the REPL, but not the cost of drawing the windows on screen. Step 0 measures whether that is enough.
+*Inferred*: moving workers out removes their streaming, markdown parsing, tool threads and GIL contention from the REPL, but not the cost of drawing the windows on screen. The S0 benchmark measures whether that is enough.
 
 ---
 
@@ -24,59 +23,30 @@ The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with onl
 
 **The `task` tool and one worker's run**: `js/toolkit/subagents.py`
 - `ToolContext.subagent_worker` is the seam that runs one subagent. The default is `_run_one_task_async`; tests set their own.
-- `window_opener` ContextVar (92); process-wide `_running` count (98–118), read by `/set` in `repl_settings_commands.py:342` (`_say_reach`).
-- `_child_context` (292): per-turn settings come from `turn_settings.inherit`, plus depth, tool ceiling and assembly.
-- `worker_session` (334): the exclusive `oslock.hold_chat` on the worker's chat.
-- `_agent_cfg` (354): child config and session reservation (`claim_subagent`, the latest pointer).
-- `_run_one_task_async` (396–702) does all of this, in one process:
-  - **Settle** (412–479): `load_spec`, `choose_model`, `route`, `_agent_cfg`, effort layering.
-  - **Setup**: `task_jobs.claim_worker()` (481); session lock (482); prompt `expand` (runs `!{sh}`); registry select; place note from tree budget numbers (495); `usage_chain` (504); `record_session_start(..., job_id=handle)` (513); `kept_system_prompt` (518, the prompt-cache guarantee for resumed chats).
-  - **Window**: opened via `window_opener` (529); `job_worker.messages/context/...` set (543); `subagent_start` emitted (550); `board.opening`, `board_watch.watch` (552); window telemetry (557).
-  - **Steers** joined (596): window lines, worker inbox and pause, and `board_steer`, which gets completion notes and tool pickups.
-  - **Turns**: first turn (607); the after-answer loop (614–626) uses `hold`, `finished()` (`task_jobs.completion_notes(owner)`), `_waited_on(owner)`, `subagent_gate.lend_slot`, `take_inbox(last=...)`.
-  - **End**: `subagent_end` (639); `window.finished(resume)` with an in-process resume closure (650–659); `observer.observe` (663); result share and cap (680–702).
-- `_fan_out`: every worker is a "subagent" job on the REPL's loop.
-- `_prepare_fan_out` (854): picks the worker seam (921), builds the full registry (934); `_gated` (940) takes the gate (945).
-- `_handle_action` (1230), `task_async` (1386), `_until_done_or_told` (1480, cut-short via `board.until_message`), `dispatch_fan_out_async` (1522).
+- `_run_one_task_async` is `plan_child` (settle agent, model, route, effort, and reserve the chat) followed by `run_child` (lock, prompt, registry, turns, result), over a `LocalParent` and a `LocalWindow`.
+- `ParentLink` is what a run asks of its tree, `WindowLink` what it asks of its window. These are the two seams the remote halves plug into.
+- `_prepare_fan_out` picks the worker seam and builds the full registry; its `_gated` takes the gate. Every worker is a "subagent" job on the REPL's loop.
+- `_handle_action` runs the other actions; `_until_done_or_told` cuts a wait short through `board.until_message`; `dispatch_fan_out_async` is the tool's entry.
 
 **The tree**: `js/toolkit/task_jobs.py`
-- `Worker`: `send` (254, a board file); `take_inbox` (263, under `_inbox_lock`, flips `reading`); `steer` (276); `hold` (288, pause, lends its gate slot); `stop` (304, cancels its asyncio task); `track_usage` (332, reads in-memory `usage.totals`); `run` (407); `_finish` (448).
-- `CURRENT_WORKER` / `claim_worker`; `listener` (610, the REPL's wake hook); `adopt_interrupted` (678); `_settle` (741).
-- `open_job` (773; seats joined at 815); `start` (859; `sup.spawn` 902, daemon-thread loop without a supervisor 935); `kill_tree` (968); `pause_tree` (1004); `completion_notes` (1133).
-- Related files: `task_tree.py:95–130` reads `worker.context.turn_status`, `asking`, `paused`/`held`; `subagent_budget.py` (tree cap, `admit` under the jobs lock); `subagent_gate.py` (`GATE`, `Slot`, the `SLOT` ContextVar, `lend_slot`, all in-process); `task_records.py:276 adopt` (interrupted workers rebuilt from chat records); `observer.py:90 pending`, `104 observe` (an in-process thread and counter).
+- `Worker`: `send` (a board file); `take_inbox` (under a lock, flips `reading`); `steer`; `hold` (pause, lends its gate slot); `stop` (cancels its asyncio task); `track_usage` (reads in-memory `usage.totals`); `run`; `_finish`.
+- `CURRENT_WORKER` / `claim_worker`; `listener`, the REPL's wake hook; `adopt_interrupted`; `_settle`.
+- `open_job` (joins the seats); `start` (`Supervisor.spawn`, or a daemon-thread loop without a supervisor); `kill_tree`; `pause_tree`; `completion_notes`.
+- Related files: `task_tree.py` reads `worker.context.turn_status`, `asking`, `paused`/`held`; `subagent_budget.py` (tree cap, `admit` under the jobs lock); `subagent_gate.py` (`GATE`, `Slot`, the `SLOT` ContextVar, `lend_slot`, all in-process); `task_records.adopt` (interrupted workers rebuilt from chat records); `observer.pending` and `observe` (an in-process thread and counter).
 
 **Scheduling and screen**
 - `js/supervisor.py`: one asyncio loop and a registry of tasks.
-- `js/repl.py` (`Repl.run`):
-  - Thread pool of 32 (`ThreadPoolExecutor(max_workers=32)`).
-  - `window_parent_context` / `OwnerSeat` (1151); `AgentsView(task_jobs.jobs(...))` (1156); `wake` (1164) and `task_settled`/`listener` (1168–1173, SUBAGENT_WAKE); `board.open_main` (1177).
-  - `wind_down` (1344); backstop cancel of every job on exit (1496); `task_records.adopt` at start (1577).
-  - `_status_bar_line` reads the shown window's `context.turn_status`, `last_prompt_tokens` and `context_tokens`.
-- `js/subagent_windows.py`: `SubagentWindow` (103):
+- `js/repl.py` (`Repl.run`): a thread pool of 32; the `OwnerSeat` of window contexts; the `AgentsView`; `wake` and `task_settled` (SUBAGENT_WAKE); `board.open_main`; `wind_down` and the backstop that cancels every job on exit; `task_records.adopt` at start. `_status_bar_line` reads the shown window's `context.turn_status`, `last_prompt_tokens` and `context_tokens`.
+- `js/subagent_windows.py`, `SubagentWindow`: `telemetry` (`screen.drawing_into`), `writing` (aims prints at the window), `steer` (lines typed there), `finished` (keeps the in-process resume closure and `chat`), `chat_config`, `set_model_config` (mutates `chat.cfg`), `start_compact` (in-process compaction), `send`, `_launch` (`/window new`), `_turns`, `cancel` (cancels the task). `SubagentWindows` has `open` and `window_of`.
+- `js/screen.py`: the writer seam is `ScreenReasoningDisplay`, `ScreenLive`, `reply_display`, `ScreenExchange`, `_ScreenStdout`, `drawing_into`. Each method marshals a call with string arguments onto the loop, and that is all a window ever receives. `Display._refresh` already skips when its window is hidden.
 
-  | Method | Line | What it does |
-  |---|---|---|
-  | `telemetry` | 165 | `screen.drawing_into` |
-  | `writing` | 172 | aims prints at the window |
-  | `steer` | 196 | lines typed in the window |
-  | `finished` | 204 | keeps the in-process resume closure and `chat` |
-  | `chat_config` | 223 | |
-  | `set_model_config` | 234 | mutates `chat.cfg` |
-  | `start_compact` | 251 | in-process compaction |
-  | `send` | 283 | |
-  | `_launch` | 302 | `/window new` |
-  | `_turns` | 334 | |
-  | `cancel` | 354 | cancels the task |
-
-  `SubagentWindows.open` is at 396 and `window_of` at 583.
-- `js/screen.py`: the writer seam is `ScreenReasoningDisplay` (647), `ScreenLive` (670), `reply_display` (696), `ScreenExchange` (709), `_ScreenStdout` (745), `drawing_into` (786). Each method marshals a call with string arguments onto the loop, and that is all a window ever receives. `Display._refresh` already skips when its window is hidden (`display.py:649/686`).
-
-**Cross-process pieces that already exist**
-- `js/board.py` and `js/swarm.py`: seats, inboxes and the log are files, so `send`, `post` and `ask` already work across processes. `open_main` (93) names the room with the pid; `join` (142); `notes` (226); `ask` (234); `until_message` (248); `digest` (315). `swarm.Agent()` joins and starts a pulse thread, so a second `Agent` object for the same seat in another process is fine; swarm runners do exactly that.
-- `js/swarm_run.py`: swarm agents do run as processes, but up to 16 agents share one runner process (`AGENTS_PER_PROCESS`), events are JSON lines on stdout (`AgentEvents`, 184), there is a control pipe, and the REPL never shows them. Reusable patterns: `Runner.run_agent` (499: context, Conversation, `kept_system_prompt`, session lock, `close_child_tools`), turn cancel (`act`, 438), `_end_runners` (677).
-- `js/repl_benchmark.py`: the closest precedent. It runs a child process for a window: `_payload` (40) ships sources, options, live settings, the jail workspace, endpoint env and isolate over stdin; `_work` (133) rebuilds config, fset and jail in the child; `_stop` (110) sends SIGINT to the group, then SIGKILL to the group and its descendants.
-- `js/usage.py`: `charge` (282) adds to in-memory `_TOTALS` and appends a `usage` record to every session in the chain, including the parent's `session.jsonl`.
-- `js/jail.py`: the jail is per Python process, not an OS namespace. `enter` (1253) makes a new private /tmp for each pid, runs a bwrap self-test and registers an atexit cleanup (1292).
+**Cross-process pieces**
+- `js/board.py` and `js/swarm.py`: seats, inboxes and the log are files, so `send`, `post` and `ask` already work across processes. `open_main` names the room with the pid. `swarm.Agent()` joins and starts a pulse thread, so a second `Agent` object for the same seat in another process is fine; swarm runners do exactly that.
+- `js/swarm_run.py`: swarm agents do run as processes, but up to 16 share one runner process (`AGENTS_PER_PROCESS`), events are JSON lines on stdout (`AgentEvents`), there is a control pipe, and the REPL never shows them. Reusable patterns: `Runner.run_agent`, turn cancel (`act`), `_end_runners`.
+- `js/repl_benchmark.py`: runs a child process for a window through `child_run.payload` and `rebuild`; `_stop` sends SIGINT to the group, then SIGKILL to the group and its descendants.
+- `js/worker_wire.py`, `js/worker_hub.py`, `js/worker_main.py`: S3, described below.
+- `js/usage.py`: `charge` adds to in-memory `_TOTALS` and appends a `usage` record to every session in the chain, including the parent's `session.jsonl`.
+- `js/jail.py`: the jail is per Python process, not an OS namespace. `enter` makes a new private /tmp for each pid, runs a bwrap self-test and registers an atexit cleanup; `adopt` takes the parent's over instead.
 
 ---
 
@@ -136,9 +106,9 @@ Why a socket and not the alternatives:
 
 **Hub → worker**: `welcome` {proto, columns, shown} or `refused` {why} then close (the answer to `hello`), `size`, `shown`, `line` (a line typed in its window), `pause` {on}, `cancel`, `charge` {call} (usage forwarded to the session this process owns), `invalidate_search`, `notice` {a subagent_start/end of its own child, drawn in its own stream}, `set_route` (`/model` in its window), `display` (fset changes), `reply`, `reload`.
 
-### 2.4 Splitting `_run_one_task_async`
-- **Hub half `plan_child(...) -> ChildPlan`** (412–479): spec load, model choice, route, `_agent_cfg` (reserves the chat, so `Worker.session_file` and the log path are known before the spawn), effort layering. Errors such as "could not load agent" stay synchronous and cheap.
-- **Worker half `run_child(plan, parent: ParentLink, windows: WindowLink)`** (481–702): lock, expand (`!{sh}` stays out of the REPL), registry select (from `build_default_registry(prompt_roots, flags=())`, as hub line 934), place note, `kept_system_prompt`, Conversation, turns, board posts, observer, result assembly.
+### 2.4 Splitting `_run_one_task_async` (built, apart from the remote halves)
+- **Hub half `plan_child`**, which returns a `ChildPlan`: spec load, model choice, route, `_agent_cfg` (reserves the chat, so `Worker.session_file` and the log path are known before the spawn), effort layering. Errors such as "could not load agent" stay synchronous and cheap.
+- **Worker half `run_child`**, given the plan, a `ParentLink` and a `WindowLink`: lock, expand (`!{sh}` stays out of the REPL), registry select (from `build_default_registry(prompt_roots, flags=())`, as `_prepare_fan_out` does), place note, `kept_system_prompt`, Conversation, turns, board posts, observer, result assembly.
 - **`ParentLink`** is what the run asks of its tree: `handle`, `seat`, `owner`, `hold`, `steer`, `take_inbox(last)`, `notes`, `waited_on`, `unread`, `lend_slot`, `started`, `ended`, `record`, `usage`, `observe`. It has two implementations:
   - `LocalParent` wraps today's `Worker` and module functions, so in-process behaviour is unchanged.
   - `RemoteParent` turns each call into a message or RPC.
@@ -191,7 +161,7 @@ Why a socket and not the alternatives:
 - **Tree limits.** Enforced only in the hub (`subagent_budget.admit` under the jobs lock, `_depth_cap`). Place-note numbers ship in the plan.
 
 ### 2.8 Exit, crash, reload
-- **REPL exit** (recommended default; question Q1): send `cancel` to all workers in parallel, wait once for `KILL_GRACE_S`, then SIGTERM and SIGKILL the rest. Sessions are saved, and the next resume lists them as interrupted. This matches today's backstop at `repl.py:1496` and is bounded.
+- **REPL exit** (recommended default; question Q1): send `cancel` to all workers in parallel, wait once for `KILL_GRACE_S`, then SIGTERM and SIGKILL the rest. Sessions are saved, and the next resume lists them as interrupted. This matches today's backstop in `Repl.run` and is bounded.
 - **REPL crash (kill -9).** Workers see EOF and try to reconnect for `SUBAGENT_RECONNECT_WAIT` (new setting, default 60 s). They then cancel, save and exit, ending as interrupted. No orphan keeps spending money.
 - **`/reload`** (a new turn-state command, refused while the main turn runs):
   1. The hub writes `hub-state.json`: room and socket paths, the main `task_owner`, `_SEQ`, the job and worker skeleton (ids, owners, parents, labels, agents, result paths, delivered/noted flags, plans of still-queued workers, tokens, pids), windows and closed windows, observer counts, the jail private dir.
@@ -213,22 +183,22 @@ Why a socket and not the alternatives:
 
 Each step lands on its own worktree branch. Each ends with `just lint`, the focused tests below (`uv run --extra test pytest -q -n0 …`) and `just test`. The REPL stays on the in-process path until step 8 flips the default, so it is usable after every step.
 
-**S0. Lag benchmark.** Can run in parallel with everything.
+**S0. Lag benchmark (built).** Can run in parallel with everything.
 - Files: `bench/swarm/fake_llm.py` gets a `--fan-out N` mode: when it is offered `task` in a main-agent request, it answers with one `task` call of N tasks, and subagent requests stream long replies with tool rounds. New `bench/swarm/repl_lag.py` drives a real `js` REPL in a pty (pattern: `defaults/skills/js-repl-screen/examples/drive_repl_pty.py`) pointed at the fake endpoint, types a character every 100 ms, and reports p50/p95/max keystroke-to-echo latency for N = 0, 8, 16.
 - Done: run it with `SUBAGENT_PROCESS` off and record the baseline in `bench/swarm/README.md`. No GPU.
 
-**S1. Split the worker body behind seams, no behaviour change.** Parallel with S2 and S3.
+**S1. Split the worker body behind seams, no behaviour change (built).** Parallel with S2 and S3.
 - Files: `js/toolkit/subagents.py`: `ChildPlan` (JSON-able dataclass), `plan_child`, `run_child`, `ParentLink`/`LocalParent`, `WindowLink`/`LocalWindow`; `_run_one_task_async` becomes `plan_child` followed by `run_child(..., LocalParent, LocalWindow)`. `js/toolkit/subagent_gate.py`: `lend_slot` delegates to a slot object that has its own `lend`.
 - Tests: every existing suite passes untouched: `tests/test_fan_out.py test_task_background.py test_task_tree.py test_task_kill_finished.py test_task_wait_zero.py test_subagent_windows.py test_window_*.py test_observer.py test_board.py test_task_records.py test_subagent_*.py test_subagents_*.py`. New `tests/test_child_plan.py`: a plan from `plan_child` survives `json.dumps`/`loads` unchanged.
 
-**S2. Child bootstrap and codecs.** Parallel with S1.
+**S2. Child bootstrap and codecs (built).** Parallel with S1.
 - Files: new `js/child_run.py` (`payload()`/`rebuild()`, extracted from `repl_benchmark._payload/_work`; repl_benchmark switches to it); new `js/config_wire.py` (`encode`/`decode` of `Config`: Path, tuple, int-keyed dict and read-only mapping tagging; `mcp` sent whole, not re-resolved, since a run can drop its servers (exact tool surface) or add an ACP client's, which its settings do not say); `js/jail.py` `adopt(workspace)`.
 - Tests:
   - `tests/test_repl_benchmark_window.py` passes.
   - New `tests/test_config_wire.py`: field-by-field equality, `compare=False` fields included, for a `from_env` config with a `/set` layer, a routed model with headers, `prompt_roots` and a devnull session.
   - `tests/test_jail.py::test_adopt_shares_private_tmp` (skip without bwrap): a file the parent jail writes to `/tmp` is visible to a shell run by a child process that adopted the jail; no self-test or cleanup runs in the child.
 
-**S3. Wire protocol, hub and worker entry skeleton.** Needs S2; parallel with S1.
+**S3. Wire protocol, hub and worker entry skeleton (built).** Needs S2; parallel with S1.
 - Files: new `js/worker_wire.py` (framing, version, `Channel` with request ids, size cap); new `js/worker_hub.py` (`Hub`: unix server, spawn with injectable `argv`, token map, per-worker reader, cancel, TERM and KILL with descendants, log file, path fallback); new `js/worker_main.py` (payload → bootstrap → connect → mode dispatch); new `tests/fake_worker_entry.py` (patches `model_client.stream_model_async` from a script file named in the payload, then calls `worker_main.main`).
 - Tests:
   - `tests/test_worker_wire.py`: partial lines, oversized line refused, unknown type ignored.
@@ -314,5 +284,5 @@ Order: S0 runs alongside everything. S1 ∥ S2, then S3, then S4. After S4, S5 �
 - **Q7. Should live `/set` and `/fset` changes reach running workers?** Today a running subagent keeps its per-turn settings but sees display and fset changes at once. *Recommend forwarding display and fset changes only*, which matches today.
 
 **Noticed**:
-- On every assistant reply, `registry.dispatch_registry` → `mcp/host.py:350 control_tools` → `toolkit/descriptions.py:101 load_description` → `paths.find` does filesystem `stat`s on the event loop. It shows in `/tmp/ape-lag.txt` (5 of 45 samples) and stays on the REPL loop for the main agent after this change. Caching the descriptions is a separate, cheap fix.
+- On every assistant reply, `registry.dispatch_registry` → `control_tools` (`mcp/host.py`) → `load_description` (`toolkit/descriptions.py`) → `paths.find` does filesystem `stat`s on the event loop. It shows in the profile above (5 of 45 samples) and stays on the REPL loop for the main agent after this change. Caching the descriptions is a separate, cheap fix.
 - `js-repl-screen` SKILL.md and `docs/subagents.md` say every subagent runs on the REPL's loop; S8 must update them.

@@ -13,7 +13,7 @@ import ai
 import ai.types.usage
 import pytest
 from repl_driver import run_async
-from test_lazy_tool_discovery import _cfg
+from turn_driver import config, reply
 
 from js import (
     compaction,
@@ -22,7 +22,6 @@ from js import (
     status_bar,
     usage,
 )
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import build_default_registry
 
@@ -39,16 +38,7 @@ def _usage(input_tokens=0, output_tokens=0, cache_read=None, cache_write=None, r
 
 
 def _reply(text="", calls=(), use=None):
-    tool_calls = [ModelToolCall(id=call_id, name=name, arguments=args) for call_id, name, args in calls]
-    parts: list = [ai.types.messages.ToolCallPart(tool_call_id=c.id, tool_name=c.name, tool_args=c.arguments)
-                   for c in tool_calls]
-    if text or not parts:
-        parts.append(ai.types.messages.TextPart(text=text))
-    return ModelStreamResult(
-        text=text, tool_calls=tool_calls, reasoning="", usage=use,
-        finish_reason="tool_calls" if tool_calls else "stop",
-        assistant_message=ai.messages.Message(role="assistant", parts=parts),
-    )
+    return reply(*calls, text=text, usage=use)
 
 
 def _run(cfg, monkeypatch, replies, context=None):
@@ -63,7 +53,7 @@ def _run(cfg, monkeypatch, replies, context=None):
 
 
 def _priced_cfg(tmp_path):
-    cfg = replace(_cfg(tmp_path), model="gpt-5", provider_id="openai")
+    cfg = replace(config(tmp_path), model="gpt-5", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     return cfg
 
@@ -223,7 +213,7 @@ def test_stats_prints_the_totals(tmp_path, monkeypatch, capsys):
 
 
 def test_stats_shows_tokens_only_for_an_unpriced_model(tmp_path, monkeypatch, capsys):
-    cfg = replace(_cfg(tmp_path), model="no-such-model-anywhere", provider_id="openai")
+    cfg = replace(config(tmp_path), model="no-such-model-anywhere", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(4_321, 99))])
 
@@ -245,7 +235,7 @@ def test_status_bar_shows_the_session_cost(tmp_path, monkeypatch):
 
 
 def test_status_bar_shows_tokens_when_no_call_was_priced(tmp_path, monkeypatch):
-    cfg = replace(_cfg(tmp_path), model="no-such-model-anywhere", provider_id="openai")
+    cfg = replace(config(tmp_path), model="no-such-model-anywhere", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(40_000, 2_000))])
 

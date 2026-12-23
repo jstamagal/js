@@ -606,11 +606,11 @@ def test_signed_thinking_after_a_cleared_tool_result_is_not_replayed(monkeypatch
 
 
 def test_a_keep_tail_compaction_drops_the_signed_thinking_it_keeps(monkeypatch, tmp_path):
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
     from js import compaction
 
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1})
+    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1})
 
     async def summarize(*_a, **_kw):
         return "summary"

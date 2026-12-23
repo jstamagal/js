@@ -8,7 +8,7 @@ import ai
 import ai.types.usage
 from repl_driver import turn_stub
 from test_agent_messages import _agent, _model
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import cli, memory, messages as msgs, runtime, session_store
 from js.memory import load_messages
@@ -17,11 +17,7 @@ from js.model_client import ModelStreamResult
 
 def _answer(kwargs: dict, text: str, prompt_tokens: int = 0) -> ModelStreamResult:
     kwargs["on_text"](text)
-    return ModelStreamResult(
-        text=text, tool_calls=[], reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=prompt_tokens, output_tokens=1),
-        finish_reason="stop", assistant_message=ai.assistant_message(text),
-    )
+    return reply(text=text, usage=ai.types.usage.Usage(input_tokens=prompt_tokens, output_tokens=1))
 
 
 def _session(tmp_path, name: str):

@@ -13,54 +13,21 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from turn_driver import js
+from turn_driver import config, js, reply
 
 from js import conversation, debug_trace, run_assembly, runtime
 from js.config import Config
-from js.model_client import ModelStreamResult
 
 REQUEST_MARKER = "━━ REQUEST (model_client) ━━"
-
-
-def _fake_stream_result(text: str = "ok"):
-    import ai.types.usage
-
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
 
 
 def _make_cfg(tmp_path: Path, log_dir: Path, *, trace: bool = False) -> Config:
     prompts = tmp_path / "prompts"
     prompts.mkdir(exist_ok=True)
     (prompts / "01.md").write_text("SYSTEM\n", encoding="utf-8")
-    sessions_dir = tmp_path / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=sessions_dir,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=trace,
-        history_file=tmp_path / ".history",
-        sessions_dir=sessions_dir,
-        session_file=sessions_dir / "sess" / "session.jsonl",
-        prompts_dir=prompts,
-        # Pin the autolog directory so the test does not depend on platformdirs.
-        settings={"REQUEST_LOG_DIR": str(log_dir)},
-    )
+    # Pin the autolog directory so the test does not depend on platformdirs.
+    return config(tmp_path, {"REQUEST_LOG_DIR": str(log_dir)}, model="offline-test-model", trace=trace,
+                  session_file=tmp_path / "sessions" / "sess" / "session.jsonl")
 
 
 def test_debug_autolog_off_disables_path(tmp_path):
@@ -135,7 +102,7 @@ def test_plain_prompt_run_keeps_trace_off_stdout(monkeypatch, tmp_path, capsys):
         seen.append(kwargs)
         # Stream a token so the redirected stdout (the autolog sink) captures it.
         kwargs["on_text"]("streamed-token ")
-        return _fake_stream_result("final answer")
+        return reply(text="final answer")
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
@@ -167,7 +134,7 @@ def test_debug_flag_prints_concise_form(monkeypatch, tmp_path, capsys):
     cfg = _make_cfg(tmp_path, log_dir)
 
     def stub(**kwargs):
-        return _fake_stream_result("hello")
+        return reply(text="hello")
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)

@@ -100,7 +100,7 @@ SECRET_SAMPLES = {
 def test_every_secret_setting_is_masked_everywhere_settings_are_shown(tmp_path):
     from dataclasses import replace
 
-    from test_config_compaction_layers import _compact_test_cfg
+    from turn_driver import config
 
     from js import compaction_flight, setcmd, settings
 
@@ -116,7 +116,7 @@ def test_every_secret_setting_is_masked_everywhere_settings_are_shown(tmp_path):
                    *setcmd.show_lines_effective(store).lines]
         assert not any(SENTINEL in line for line in printed), key
 
-        cfg = replace(_compact_test_cfg(tmp_path / key, {"COMPACTION_LOG_DIR": str(tmp_path / key / "f")}),
+        cfg = replace(config(tmp_path / key, {"COMPACTION_LOG_DIR": str(tmp_path / key / "f")}),
                       paranoid_mode="on")
         cfg.settings.update(store)
         flight = compaction_flight.CompactionFlight(

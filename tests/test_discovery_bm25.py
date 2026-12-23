@@ -5,9 +5,8 @@ import json
 import re
 
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
 from tool_loading import callable_names
-from turn_driver import one_turn
+from turn_driver import config, one_turn, reply
 
 from js import runtime
 from js.toolkit import ToolContext
@@ -137,10 +136,10 @@ def test_unloaded_tool_error_names_the_load_call_that_fixes_it(tmp_path, monkeyp
         return re.search(r'tool_discovery (\{.*?\})', error).group(1)
 
     steps = iter([
-        lambda: _result(('first', called, '{"command":"printf hi"}')),
-        lambda: _result(('load', 'tool_discovery', load_call_from_last_error())),
-        lambda: _result(('again', called, '{"command":"printf hi"}')),
-        lambda: _result(text='done'),
+        lambda: reply(('first', called, '{"command":"printf hi"}')),
+        lambda: reply(('load', 'tool_discovery', load_call_from_last_error())),
+        lambda: reply(('again', called, '{"command":"printf hi"}')),
+        lambda: reply(text='done'),
     ])
 
     def stream(**kwargs):
@@ -151,7 +150,7 @@ def test_unloaded_tool_error_names_the_load_call_that_fixes_it(tmp_path, monkeyp
     registry = build_default_registry().select(['shell:lazy'])
     if called == 'Run':
         registry = registry.aliased({'shell': 'Run'})
-    one_turn(_cfg(tmp_path), 'system', messages, runtime.Telemetry(None),
+    one_turn(config(tmp_path), 'system', messages, runtime.Telemetry(None),
                      tool_registry=registry, tool_context=ToolContext(cwd=tmp_path))
     results = {m['tool_call_id']: m['content'] for m in messages if m.get('role') == 'tool'}
     assert json.loads(results['load'])['id'] == 'native:shell'

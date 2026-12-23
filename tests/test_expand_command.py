@@ -8,11 +8,11 @@ import json
 import shutil
 import sys
 
-import ai
 import pytest
 from repl_driver import stub_screen, turn_stub
+from turn_driver import reply
 
-from js import cli, entry, model_client, paths, runtime
+from js import cli, entry, paths, runtime
 
 # The settings `-u openai+http://model@local.test/v1` gives a run.
 ROUTE = ["--extra", "MODEL=model", "--extra", "PROVIDER=openai-completions",
@@ -68,8 +68,7 @@ def _capture(monkeypatch) -> list[list]:
 
     async def stream(**kw):
         calls.append(list(kw["messages"]))
-        return model_client.ModelStreamResult(text="ok", tool_calls=[], reasoning="", usage=None,
-                                             finish_reason="stop", assistant_message=ai.assistant_message("ok"))
+        return reply(text="ok")
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     return calls
 

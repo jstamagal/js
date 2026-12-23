@@ -9,13 +9,12 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-import ai
 import pytest
+from turn_driver import reply
 
 from js import cli, context_window, memory as M, paths, persona, runtime, session_store
 from js.config import from_env
 from js.memory import load_messages
-from js.model_client import ModelStreamResult
 from js.session_catalog import first_metadata, record_session_start
 
 
@@ -26,11 +25,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     for name in ("JS_DEFAULT_AGENT", "JS_SESSION", "JS_MODEL"):
         monkeypatch.delenv(name, raising=False)
-    result = ModelStreamResult(
-        text="OK", tool_calls=[], reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=2),
-        finish_reason="stop", assistant_message=ai.assistant_message("OK"),
-    )
+    result = reply(text="OK")
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: result)
 
 

@@ -13,9 +13,7 @@ js talks to models through the Vercel AI Python SDK (`ai`). A **route** is
 five things: model id, js provider id, base URL, API key, headers. Everything
 in this skill is about how js builds that route and what it sends on it.
 
-The code is the authority. `docs/models-and-providers.md` and
-`docs/generate-media.md` lag behind it in places; see `SOURCE-MAP.md` for the
-known contradictions.
+The code is the authority; `docs/models-and-providers.md` is the long page.
 
 Reference files beside this one:
 
@@ -25,7 +23,7 @@ Reference files beside this one:
 | `REQUESTS.md` | Effort/reasoning per wire, sampling precedence and wire names, output cap, context window, models.dev matching and fallbacks, vision, prompt caching, parallel tool calls, headers |
 | `ERRORS.md` | Retry budget, error classes and what js does for each, the "no answer" paths, the full troubleshooting table |
 | `GENERATE.md` | `js generate` in brief: operations, `*_MODEL` settings, endpoints, `--enhance` |
-| `SOURCE-MAP.md` | Which file holds what, old file names and where that code lives now, docs that contradict code |
+| `SOURCE-MAP.md` | Which file holds what |
 
 ## The model string, in one screen
 
@@ -92,9 +90,7 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
 - `js --login`, `js --logout`, `js --models-edit` are the same commands under short names and take the
   same flags; with no flags `js --login [id]` opens the login screen, which needs a TTY.
 - Custom API shapes: `openai-completions`, `openai-responses`, `anthropic-custom`, `cliproxyapi`.
-- **There is no OAuth login of any kind.** `openai-codex`, `xai-oauth`,
-  `codex_provider.py`, `codex_auth.py`, `xai_auth.py` and `oauth_loopback.py`
-  were removed on 2026-11-16 (commit 74d43ddd). Plain `xai` with `XAI_API_KEY` remains.
+- **There is no OAuth login of any kind.** `xai` takes `XAI_API_KEY`.
 - **`js rotate` does not rotate keys.** It archives old chats and logs into
   `var/archive/`. To change a key: `js auth login <id> --api-key-env VAR --offline`.
 - The REPL has no login or logout command. Deleting a saved login takes `js auth logout <id>`.
@@ -171,7 +167,7 @@ appended after the `--extra` entries. Settings in general:
 | Expecting `ANTHROPIC_API_KEY` in env to make `anthropic/claude-...` work | `js auth login anthropic --api-key-env ANTHROPIC_API_KEY`, or `JS_PROVIDER=anthropic` with a bare id |
 | `-u http://model@box:8080` for llama-server | `-u http://model@box:8080/v1`, or `openai+http://...` |
 | `-u http://model:x@box/v1` expecting key `x` | `x` is not a secret, so it stays in the model (`model:x`). Use a real-looking key, or `JS_API_KEY=x` |
-| Looking for `codex_provider.py` / OAuth refresh | Removed. Codex-style models come through CLIProxyAPI (`cpa` login, `cliproxyapi` shape) |
+| Looking for an OAuth login or token refresh | There is none. Codex-style models come through CLIProxyAPI (`cpa` login, `cliproxyapi` shape) |
 | `js rotate` to rotate a key | `js auth login <id> --api-key-env VAR` |
 | `js --list-logins` / `--list-providers` without `--json` | Both require `--json` |
 | Setting `parallel_tool_calls` somewhere in js | js never sends it. Add `EXTRA_PARAMS {"parallel_tool_calls": false}`. `PARALLEL_TOOLS_MAX` (8) is how many js *runs* at once |

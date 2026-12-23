@@ -187,8 +187,8 @@ restored; older snapshots without modes restore content only.
 Successful restoration consumes one entry; a filesystem error retains the
 snapshot for retry. Unusable entries (including failed captures) are discarded
 one at a time with an error, without changing the path. Retry to reach older
-history. Saved sessions persist snapshots across restarts, subject to the
-bounded store's retention and size limits.
+history. Saved sessions persist snapshots across restarts, in the chat's
+`undo/`.
 
 ### `fs_search`
 
@@ -814,7 +814,7 @@ so history is append-only and nothing is ever lost.
 
 One example tool ships with js, `word_frequencies` under
 `js/toolkit/toolbox_examples/`. The first `list` or `load` copies it into the
-global toolbox (`<config dir>/toolbox/word_frequencies.py`), so a fresh box has
+global toolbox (`<home>/bin/word_frequencies.py`), so a fresh box has
 something to read; from then on it is the owner's file, and neither a later run
 nor a reinstall overwrites it.
 

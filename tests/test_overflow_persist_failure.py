@@ -5,8 +5,8 @@ import errno
 from copy import deepcopy
 
 import pytest
-from test_lazy_tool_discovery import _cfg
 from test_turn_budget import _overflow, _Setup, _tool_history
+from turn_driver import config
 
 from js import compaction_summary, microcompact, model_client, runtime
 from js.toolkit import ToolContext
@@ -74,7 +74,7 @@ def test_turn_recovery_does_not_rebuild_or_summarize_after_required_persist_fail
 
 
 def test_model_turn_retains_original_provider_error_when_required_recovery_write_fails(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     error = _overflow()
     attempts = []
     messages = signed_history()

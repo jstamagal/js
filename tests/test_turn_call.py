@@ -11,6 +11,7 @@ import ai
 import ai.types.usage
 import httpx
 import pytest
+from turn_driver import reply
 
 from js import (
     config,
@@ -37,11 +38,7 @@ def no_waiting(monkeypatch):
 
 
 def _done(text: str = "done", *, input_tokens: int = 10, output_tokens: int = 5) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text, tool_calls=[], reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=input_tokens, output_tokens=output_tokens),
-        finish_reason="stop", assistant_message=ai.assistant_message(text),
-    )
+    return reply(text=text, usage=ai.types.usage.Usage(input_tokens=input_tokens, output_tokens=output_tokens))
 
 
 def _cut(text: str, calls: list[ModelToolCall] | None = None, *, input_tokens: int = 10) -> ModelStreamResult:

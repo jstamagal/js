@@ -4,7 +4,7 @@ import io
 from types import SimpleNamespace
 
 import pytest
-from test_config_compaction_layers import _compact_test_cfg
+from turn_driver import config
 
 from js import cli, compaction_settings, paths, run_assembly
 
@@ -16,7 +16,7 @@ from js import cli, compaction_settings, paths, run_assembly
     ([], "ignored pipe", ""),
 ])
 def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path, arguments, stdin, expected):
-    cfg = _compact_test_cfg(tmp_path, {})
+    cfg = config(tmp_path, {})
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     cfg.session_file.touch()
     sessions, calls = [], []
@@ -47,7 +47,7 @@ def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path
     (None, None, True),
 ])
 def test_compact_only_deduplicates_already_published_skip(monkeypatch, tmp_path, route, stage, detail, done_expected):
-    cfg = _compact_test_cfg(tmp_path, {})
+    cfg = config(tmp_path, {})
     observed, done = [], []
     result = "no prefix available"
 
@@ -87,7 +87,7 @@ def _run_compact_route(monkeypatch, cfg, route):
 
 @pytest.mark.parametrize("route", ["manual", "offline"])
 def test_real_empty_compaction_publishes_skip_once(monkeypatch, tmp_path, capsys, route):
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
+    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
     details = []
     printing = cli.compaction.printing
 
@@ -123,7 +123,7 @@ def test_missing_compact_session_does_not_create_file_or_run_work(monkeypatch, t
 
 
 def test_compact_session_removed_after_resolution_fails_before_prompt(monkeypatch, tmp_path, capsys):
-    cfg = _compact_test_cfg(tmp_path, {})
+    cfg = config(tmp_path, {})
     assert not cfg.session_file.exists()
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: pytest.fail("loaded prompt after session vanished"))
@@ -136,7 +136,7 @@ def test_compact_session_removed_after_resolution_fails_before_prompt(monkeypatc
 @pytest.mark.parametrize("external", ["configured-summarizer", "same", ""])
 @pytest.mark.parametrize("explicit", ["operator-summarizer", None])
 def test_offline_compaction_explicit_model_wins_without_rewriting_config(monkeypatch, tmp_path, external, explicit):
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_EXTERNAL_MODEL": external})
+    cfg = config(tmp_path, {"COMPACTION_EXTERNAL_MODEL": external})
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     cfg.session_file.touch()
     observed = []

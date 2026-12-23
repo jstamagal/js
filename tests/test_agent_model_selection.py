@@ -4,15 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import ai
-import ai.types.usage
 import pytest
 from repl_driver import turn_stub
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import cli, conversation, logins, model_metadata, persona, prompt_run, run_assembly, runtime
 from js.config import Config
-from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.subagents import task
 
@@ -41,17 +38,6 @@ def _save_login(provider_id: str, **kw) -> None:
     """Authorize routing to ``provider_id`` — a `provider/model` prefix routes only
     when the operator has logged in (an env key alone never creates a route)."""
     logins.save_login(logins.Login(provider_id=provider_id, **kw))
-
-
-def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
 
 
 def _write_agent_dir(
@@ -121,7 +107,7 @@ def _capture_single_task_route(
 
     def stream_stub(**kwargs):
         seen.update(kwargs)
-        return _fake_stream_result("CHILD_OK")
+        return reply(text="CHILD_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     monkeypatch.setattr(model_metadata, "resolve_max_output", lambda _model, _provider_id: None)

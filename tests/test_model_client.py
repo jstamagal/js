@@ -847,7 +847,7 @@ def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
 
 def test_a_turn_stores_the_reply_blocks_on_its_assistant_message(monkeypatch, tmp_path):
     import ai.types.usage
-    from test_lazy_tool_discovery import _cfg
+    from turn_driver import config
 
     from js import runtime
 
@@ -863,7 +863,7 @@ def test_a_turn_stores_the_reply_blocks_on_its_assistant_message(monkeypatch, tm
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", fake_stream)
     messages = [{"role": "user", "content": "go"}]
-    one_turn(_cfg(tmp_path), "sys", messages, runtime.Telemetry(None), suppress_output=True)
+    one_turn(config(tmp_path), "sys", messages, runtime.Telemetry(None), suppress_output=True)
     assert messages[-1]["reasoning_blocks"] == blocks
 
 
@@ -911,7 +911,7 @@ def test_reasoning_blocks_count_in_both_token_estimates():
 
 def test_blocks_go_back_only_to_the_model_that_wrote_them(monkeypatch, tmp_path):
     import ai.types.usage
-    from test_lazy_tool_discovery import _cfg
+    from turn_driver import config
 
     from js import runtime
 
@@ -926,7 +926,7 @@ def test_blocks_go_back_only_to_the_model_that_wrote_them(monkeypatch, tmp_path)
         )
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", fake_stream)
-    cfg = _cfg(tmp_path)
+    cfg = config(tmp_path)
     messages = [{"role": "user", "content": "go"}]
     one_turn(cfg, "sys", messages, runtime.Telemetry(None), suppress_output=True)
 

@@ -172,8 +172,7 @@ Each has its own parser and `--help`. Modules are imported only when run.
 | `js completions` | Print the script that completes `js` at Tab, made from js's own parsers (`js/shell_completion.py`); `just install` writes all three. | `js completions bash\|zsh\|fish`. |
 
 Not commands (common mistakes): `js acp` (it is `js --acp`), `js --init`
-(it is `js init`), `js --rotate`, `js --blocking` (removed; the REPL is
-always non-blocking), `--printonly` (removed).
+(it is `js init`), `js --rotate`.
 
 ## Wiki
 

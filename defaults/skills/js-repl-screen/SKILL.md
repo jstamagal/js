@@ -11,10 +11,9 @@ paths:
 # js REPL and screen
 
 The REPL is one prompt_toolkit full-screen `Application` running on one asyncio
-loop. That loop also runs the main turn and every subagent. There is one REPL;
-the old `--tui` / `--blocking` split is gone, and `js --tui` is an unknown
-argument. Everything below comes from the code. Where `docs/` disagrees, the
-code is right.
+loop. That loop also runs the main turn and every subagent. There is one REPL.
+Everything below comes from the code. Where `docs/` disagrees, the code is
+right.
 
 Detail lives in four reference files next to this one:
 
@@ -87,13 +86,6 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js --login` app) | |
 | MOTD, resume replay | `js/motd.py`, `js/resume_view.py` | |
 | Transcript / `screen.log` | `js/transcript.py` | `TranscriptLogSink`, `TranscriptSink` |
-
-**Old names you will meet in notes and old sessions:** `js/tui.py` is gone; the
-only REPL screen is `js/screen.py`. `js/colors.py` is gone; colour is `js/fset.py`
-(`fg`, `strong`, `hex_for`) over `defaults/fset`. `js/presentation.py` is now
-`js/toolkit/presentation.py`. `defaults/config/themes` is now `defaults/themes`.
-`tests/repl_harness.py` is now `tests/repl_driver.py`, and its tests are in
-`tests/test_repl_harness.py`. `--blocking` and `--tui` no longer exist.
 
 ## Input loop, turn queue, steering
 

@@ -223,7 +223,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
   `js.memory` as the reader.
 - `reference/finding-and-resuming.md`: session flags and lookup, the picker and
   its search grammar, the SQLite index, `--list-sessions` fields, what a resume
-  restores, slash commands, prompt history, branches, old module names.
+  restores, slash commands, prompt history, branches.
 - `reference/compaction-and-context.md`: triggers, window math, what is kept, the
   summary request, breakers, flight logs, cache keys and keepalive, all settings.
 - `reference/attachments-and-reminders.md`: `@path`, `-f`, pastes, images, every

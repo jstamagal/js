@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from repl_driver import record_turns, stub_screen, turn_stub, type_into_js
-from turn_driver import js
+from turn_driver import config, js, reply
 
 from js import (
     bench,
@@ -35,7 +35,6 @@ from js import (
 )
 from js.config import Config, InvocationSources
 from js.memory import load_messages
-from js.model_client import ModelStreamResult
 from js.repl_state import ReplState
 
 
@@ -46,40 +45,11 @@ def fresh_tool_context(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
 
 
-def _fake_stream_result(text: str = "ok"):
-    """Return a ModelStreamResult with text, no tool calls, no reasoning."""
-    import ai.types.usage
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
 def _prompt_cfg(tmp_path: Path, prompts: Path, session_stem: str) -> Config:
     """A test-agent Config whose session file is sessions/test-agent/<session_stem>/session.jsonl."""
     agent_dir = tmp_path / ".js" / "var" / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=agent_dir,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=agent_dir,
-        session_file=agent_dir / session_stem / "session.jsonl",
-        prompts_dir=prompts,
-    )
+    return config(tmp_path, agent_id="test-agent", agent_dir=agent_dir, model="offline-test-model", sessions_dir=agent_dir,
+                  session_file=agent_dir / session_stem / "session.jsonl", prompts_dir=prompts)
 
 
 def _continue_args(err: str) -> list[str]:
@@ -457,7 +427,7 @@ def test_js_prompt_mode_persists_turn_for_repl_continuity(monkeypatch, tmp_path,
 
     def completion_stub(**kwargs):
         calls.append(kwargs)
-        return _fake_stream_result("I can write that scraper.")
+        return reply(text="I can write that scraper.")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
@@ -539,7 +509,7 @@ def test_prompt_model_override_is_preserved_in_continue_hint(monkeypatch, tmp_pa
     monkeypatch.delenv("JS_SESSION", raising=False)
 
     def completion_stub(**kwargs):
-        return _fake_stream_result("MODEL_HINT_OK")
+        return reply(text="MODEL_HINT_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
@@ -570,7 +540,7 @@ def test_resumed_prompt_uses_js_model_over_me_model_and_config(monkeypatch, tmp_
 
     def completion_stub(**kwargs):
         seen.append(kwargs.get("model_id"))
-        return _fake_stream_result("ENV_MODEL_OK")
+        return reply(text="ENV_MODEL_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
@@ -589,7 +559,7 @@ def test_js_prompt_mode_generated_session_prints_usable_continue_hint(monkeypatc
     monkeypatch.delenv("JS_SESSION", raising=False)
 
     def completion_stub(**kwargs):
-        return _fake_stream_result("GENERATED_OK")
+        return reply(text="GENERATED_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
@@ -615,7 +585,7 @@ def test_the_continue_hint_goes_to_stderr_and_stdout_keeps_only_the_answer(monke
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: _fake_stream_result("HINT_OK"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: reply(text="HINT_OK"))
 
     assert js(monkeypatch, "--session", "hinted", "-p", "Reply with HINT_OK") == 0
 
@@ -629,7 +599,7 @@ def test_runtime_trace_shows_the_trace_on_stderr_in_prompt_mode(monkeypatch, tmp
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: _fake_stream_result("TRACE_OK"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: reply(text="TRACE_OK"))
     run_line = msgs.RUN_LINE.text(fields="")
 
     for value, shown in (("on", True), ("off", False)):
@@ -647,7 +617,7 @@ def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_pat
     monkeypatch.delenv("JS_SESSION", raising=False)
 
     def completion_stub(**kwargs):
-        return _fake_stream_result("NO_SAVE_OK")
+        return reply(text="NO_SAVE_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
@@ -662,7 +632,7 @@ def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_pat
 
 def test_empty_one_shot_reply_records_failed_statistics(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result(""))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: reply())
     path = tmp_path / "stats.json"
 
     assert js(monkeypatch, "--no-save", "--stats-json", str(path), "-p", "question") == 1
@@ -806,7 +776,7 @@ def test_prompt_mode_reasoning_off_and_maxout_forward_explicit_overrides(monkeyp
     def completion_stub(**kwargs):
         seen["reasoning_effort_present"] = "reasoning_effort" in kwargs
         seen["max_output_tokens"] = kwargs["max_output_tokens"]
-        return _fake_stream_result("KNOBS_OK")
+        return reply(text="KNOBS_OK")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
@@ -1005,7 +975,7 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
     agent_dir.mkdir(parents=True)
 
     def completion_stub(**kwargs):
-        return _fake_stream_result("SCOPED_SESSION_OK")
+        return reply(text="SCOPED_SESSION_OK")
 
     def load_prompt_spec_stub(prompts_dir, **_):
         loaded_prompt_dirs.append(prompts_dir)
@@ -1031,29 +1001,13 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
 
 
 def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
-    return Config(
-        agent_id="auto",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "auto",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "auto",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "auto" / "auto.jsonl",
-        prompts_dir=tmp_path / "prompts",
-        # buffer_tokens 0 keeps these threshold tests on raw-window math, so the
-        # synthetic 100-token window still means "80 tokens == 80% full"; the
-        # reserve/buffer subtraction itself is covered separately below.
-        settings={"COMPACTION_HEADROOM_TOKENS": 0, "COMPACTION_KEEP_RECENT_TOKENS": 1, **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {})},
-    )
+    # Headroom 0 keeps these threshold tests on raw-window math, so the
+    # synthetic 100-token window still means "80 tokens == 80% full"; the
+    # headroom itself is covered separately below.
+    return config(tmp_path, {
+        "COMPACTION_HEADROOM_TOKENS": 0, "COMPACTION_KEEP_RECENT_TOKENS": 1,
+        **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {}),
+    })
 
 
 def _armed(out: str, fullness: float) -> bool:
@@ -1390,7 +1344,7 @@ def test_named_sessions_append_stably(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: _fake_stream_result("OK"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply(text="OK"))
 
     assert js(monkeypatch, "--session", "caller-nested", "--quiet", "-p", "first") == 0
     assert js(monkeypatch, "--session", "caller-nested", "--quiet", "-p", "second") == 0
@@ -1402,7 +1356,7 @@ def test_generated_prompt_emits_machine_session_metadata_even_when_quiet(monkeyp
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: _fake_stream_result("ANSWER"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply(text="ANSWER"))
 
     assert js(monkeypatch, "--quiet", "-p", "hello") == 0
 
@@ -1689,7 +1643,7 @@ def test_a_chat_session_records_chat_and_its_persona(monkeypatch, tmp_path, agen
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result("ok"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: reply(text="ok"))
 
     agent_flag = ["--agent", agent] if agent else []
     assert js(monkeypatch, "--chat", *agent_flag, "--session", "chatty", "-p", "hi") == 0
@@ -1704,7 +1658,7 @@ def test_a_tools_session_records_no_chat(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result("ok"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: reply(text="ok"))
 
     assert js(monkeypatch, "--session", "tooly", "-p", "hi") == 0
 
@@ -1720,7 +1674,7 @@ def test_a_tools_entry_naming_no_tool_exits_2_before_any_request(monkeypatch, tm
     monkeypatch.delenv("JS_SESSION", raising=False)
     requests = []
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+                        lambda **kwargs: requests.append(kwargs) or reply(text="ok"))
 
     assert cli.main([*extra, "--tools", "read,nosuchtool", "-n", "-p", "hi"]) == 2
     assert requests == []
@@ -1738,7 +1692,7 @@ def test_tools_replaces_the_agents_tools_in_the_policy_grammar(monkeypatch, tmp_
     monkeypatch.delenv("JS_SESSION", raising=False)
     requests = []
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+                        lambda **kwargs: requests.append(kwargs) or reply(text="ok"))
 
     assert cli.main(["--tools", selection, "--no-mcp", "-n", "-p", "hi"]) == 0
     assert {tool.name for tool in requests[0]["tools"]} == sent
@@ -1766,7 +1720,7 @@ def test_tools_bans_the_mcp_tools_it_does_not_want(monkeypatch, tmp_path, select
     monkeypatch.setenv("JS_MCP_SERVERS", '{"files": {"command": "never-started"}}')
     requests = []
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+                        lambda **kwargs: requests.append(kwargs) or reply(text="ok"))
 
     assert cli.main(["--tools", selection, "-n", "-p", "hi"]) == 0
     assert {tool.name for tool in requests[0]["tools"]} == sent
@@ -1780,7 +1734,7 @@ def test_tools_refuses_an_mcp_entry_that_names_no_configured_server(monkeypatch,
     monkeypatch.setenv("JS_MCP_SERVERS", '{"files": {"command": "never-started"}}')
     requests = []
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+                        lambda **kwargs: requests.append(kwargs) or reply(text="ok"))
 
     assert cli.main(["--tools", selection, "-n", "-p", "hi"]) == 2
     assert requests == []
@@ -1794,7 +1748,7 @@ def test_the_stock_agent_has_the_mcp_servers(monkeypatch, tmp_path):
     monkeypatch.setenv("JS_MCP_SERVERS", '{"files": {"command": "never-started"}}')
     requests = []
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+                        lambda **kwargs: requests.append(kwargs) or reply(text="ok"))
 
     assert cli.main(["--no-skills", "-n", "-p", "hi"]) == 0
     assert "tool_discovery" in {tool.name for tool in requests[0]["tools"]}
@@ -1806,7 +1760,7 @@ def test_named_no_save_keeps_chat_logs_intact(monkeypatch, tmp_path, interactive
     monkeypatch.setenv("JS_DEBUG_LOG", "on")
     monkeypatch.setenv("JS_TRANSCRIPT_LOG", "on")
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: _fake_stream_result("answer"))
+                        lambda **kwargs: reply(text="answer"))
     assert js(monkeypatch, "--session", "saved", "-p", "original question") == 0
     home = tmp_path / ".js"
     session, = (home / "var" / "sessions").rglob("session.jsonl")
@@ -1834,7 +1788,7 @@ def test_reports_settings_load_diagnostics_once(monkeypatch, tmp_path, capsys, i
     home.mkdir()
     (home / "jsrc").write_text("load missing-settings.rc\n", encoding="utf-8")
     monkeypatch.setattr(runtime.model_client, "stream_model_async",
-                        lambda **kwargs: _fake_stream_result("answer"))
+                        lambda **kwargs: reply(text="answer"))
 
     if interactive:
         assert type_into_js(monkeypatch, [], "--no-save") == 0

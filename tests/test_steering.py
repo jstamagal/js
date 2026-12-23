@@ -11,46 +11,17 @@ from __future__ import annotations
 import asyncio
 import threading
 
-import ai
-import ai.types.usage
 import pytest
 from ai.providers import history_utils
 from repl_driver import run_async, thread_event, within
-from turn_driver import one_turn
+from turn_driver import config, one_turn, reply
 
 from js import cli, repl_state, runtime, turn_budget
-from js.config import Config, from_env
+from js.config import from_env
 from js.memory import load_messages
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
-
-
-def _text(text: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
-
-def _call(name: str, call_id: str) -> ModelStreamResult:
-    message = ai.types.messages.Message(
-        role="assistant",
-        parts=[ai.types.messages.ToolCallPart(tool_call_id=call_id, tool_name=name, tool_args="{}")],
-    )
-    return ModelStreamResult(
-        text="",
-        tool_calls=[ModelToolCall(id=call_id, name=name, arguments="{}")],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
-        finish_reason="tool_calls",
-        assistant_message=message,
-    )
 
 
 def _user_texts(convo) -> list[str]:
@@ -59,29 +30,6 @@ def _user_texts(convo) -> list[str]:
         for message in convo
         if message.role == "user"
     ]
-
-
-def _cfg(tmp_path):
-    base = tmp_path / "s" / "a"
-    return Config(
-        agent_id="a",
-        agent_dir=base,
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=base / ".history",
-        sessions_dir=base,
-        session_file=base / "auto.jsonl",
-        prompts_dir=tmp_path / "p" / "a",
-    )
 
 
 # --------------------------------------------------------------------------
@@ -95,7 +43,7 @@ def test_steered_message_follows_the_tool_results_and_precedes_the_next_call(mon
         convo = kwargs["messages"]
         history_utils.validate(convo)
         seen.append(list(convo))
-        return _call("probe", "call_1") if len(seen) == 1 else _text("done")
+        return reply(("call_1", "probe", "{}")) if len(seen) == 1 else reply(text="done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     registry = ToolRegistry(tools=(Tool("probe", "Probe.", lambda: "probed", {}),), aliases={})
@@ -103,7 +51,7 @@ def test_steered_message_follows_the_tool_results_and_precedes_the_next_call(mon
     messages = [{"role": "user", "content": "go"}]
 
     one_turn(
-        _cfg(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+        config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
         tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         steer=lambda: offered.pop() if offered else None,
     )
@@ -163,12 +111,12 @@ class _Harness:
             self.calls.append(list(convo))
             if len(self.calls) == 1:
                 if self._first_call_uses_tool:
-                    return _call("hold", "call_hold")
+                    return reply(("call_hold", "hold", "{}"))
                 self.text_gate_entered.set()
                 await self.text_gate.wait()
                 if first_call_error is not None:
                     raise first_call_error
-            return _text(f"reply {len(self.calls)}")
+            return reply(text=f"reply {len(self.calls)}")
 
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)

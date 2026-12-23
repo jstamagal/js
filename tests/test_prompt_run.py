@@ -13,11 +13,10 @@ import ai.types.usage
 import pytest
 from repl_driver import turn_stub
 from test_agent_messages import _agent, _model
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import compaction, messages as msgs, runtime, session_store, snippets
 from js.memory import load_messages
-from js.model_client import ModelStreamResult
 
 CONTINUE = msgs.CONTINUE_HINT.text(command="")
 
@@ -154,11 +153,7 @@ def test_a_run_that_saves_nothing_does_not_compact(tmp_path, monkeypatch):
 
     def stream(**kwargs):
         kwargs["on_text"]("done")
-        return ModelStreamResult(
-            text="done", tool_calls=[], reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=180_000, output_tokens=1),
-            finish_reason="stop", assistant_message=ai.assistant_message("done"),
-        )
+        return reply(text="done", usage=ai.types.usage.Usage(input_tokens=180_000, output_tokens=1))
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     compact = AsyncMock(return_value=msgs.COMPACTED.said(keep_from=1, total=2, model="fixture"))

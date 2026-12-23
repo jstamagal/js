@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import ai
 import pytest
 from ai.types.usage import Usage
-from test_lazy_tool_discovery import _cfg, _result
+from turn_driver import config, reply
 
 from js import (
     compaction,
@@ -45,7 +45,7 @@ def net_lines():
 
 
 def _config(tmp_path, compact: dict | None = None):
-    return replace(_cfg(tmp_path), provider_id="openai", provider_api_key="offline",
+    return replace(config(tmp_path), provider_id="openai", provider_api_key="offline",
                    provider_base_url="http://127.0.0.1:1/v1", max_output_tokens=500,
                    settings=dict(compact or {}))
 
@@ -94,7 +94,7 @@ def test_three_failed_summaries_pause_in_turn_compaction_with_one_line(monkeypat
     attempts = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def failing_summary(*args, **kwargs):
         attempts.append(args)
@@ -117,7 +117,7 @@ def test_breaker_limit_is_the_setting(monkeypatch, tmp_path):
     attempts = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def failing_summary(*args, **kwargs):
         attempts.append(args)
@@ -173,7 +173,7 @@ def _capture_summary_requests(monkeypatch, replies):
 
     async def sdk(**kwargs):
         requests.append(kwargs["messages"][0].parts[0].text)
-        return _result(text=replies[len(requests) - 1])
+        return reply(text=replies[len(requests) - 1])
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     return requests
@@ -238,7 +238,7 @@ def test_split_summary_folds_the_older_half_into_the_newer(monkeypatch, tmp_path
         requests.append(kwargs["messages"][0].parts[0].text)
         if len(requests) == 1:
             raise overflow
-        return _result(text=f"part {len(requests)}")
+        return reply(text=f"part {len(requests)}")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     messages = [memory.compaction_summary_message("OLD_SUMMARY"),
@@ -260,7 +260,7 @@ def test_a_newer_half_too_long_beside_the_older_summary_is_summarized_alone(monk
         # Both entries together are too long, and so is the second beside a summary.
         if ("entry 0" in text and "entry 1" in text) or ("entry 1" in text and "<previous-summary>" in text):
             raise overflow
-        return _result(text=f"part {len(requests)}")
+        return reply(text=f"part {len(requests)}")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     messages = [{"role": "user", "content": f"entry {i}"} for i in range(2)]
@@ -279,7 +279,7 @@ def test_budget_clears_tool_results_once_the_cache_expired(monkeypatch, tmp_path
     summaries = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def summary(*args, **kwargs):
         summaries.append(args)
@@ -300,7 +300,7 @@ def test_budget_summarizes_instead_of_clearing_while_the_cache_is_warm(monkeypat
     summaries = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def summary(*args, **kwargs):
         summaries.append(args)
@@ -330,7 +330,7 @@ def test_paused_summaries_still_clear_while_the_cache_is_warm(monkeypatch, tmp_p
     summaries = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def summary(*args, **kwargs):
         summaries.append(args)
@@ -351,7 +351,7 @@ def test_warm_cache_clears_the_current_turn_before_summarizing_it(monkeypatch, t
     summaries = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def summary(*args, **kwargs):
         summaries.append(args)
@@ -371,7 +371,7 @@ def test_one_budget_check_counts_one_failed_summary(monkeypatch, tmp_path):
     attempts = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def failing_summary(*args, **kwargs):
         attempts.append(args)
@@ -394,7 +394,7 @@ def test_provider_overflow_clears_even_while_the_cache_is_warm(monkeypatch, tmp_
         calls.append(kwargs)
         if len(calls) == 1:
             raise ai.ProviderAPIError("context_length_exceeded", provider="openai")
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     messages = _tool_heavy_history(n=22)
@@ -455,7 +455,7 @@ def _cached_turns(monkeypatch, tmp_path, cache_reads):
     reads = iter(cache_reads)
 
     async def sdk(**kwargs):
-        return replace(_result(text="ok"), usage=Usage(input_tokens=120_000, cache_read_tokens=next(reads),
+        return replace(reply(text="ok"), usage=Usage(input_tokens=120_000, cache_read_tokens=next(reads),
                                                         output_tokens=1))
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)

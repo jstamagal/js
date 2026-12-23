@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import ai
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
+from turn_driver import config, reply
 
 from js import (
     compaction,
@@ -56,7 +56,7 @@ def _tool_history(n: int) -> list[dict]:
 
 
 def test_overflow_cleared_resends_the_rebuilt_conversation_from_the_top(monkeypatch, tmp_path):
-    cfg = replace(_cfg(tmp_path), provider_id="openai", provider_api_key="offline",
+    cfg = replace(config(tmp_path), provider_id="openai", provider_api_key="offline",
                   provider_base_url="http://127.0.0.1:1/v1")
     calls = []
 
@@ -64,7 +64,7 @@ def test_overflow_cleared_resends_the_rebuilt_conversation_from_the_top(monkeypa
         calls.append(kwargs)
         if len(calls) == 1:
             raise _overflow()
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "stream_model_async", stream)
     messages = _tool_history(22)
@@ -138,7 +138,7 @@ class _Setup:
 
     def __init__(self, tmp_path, messages, *, window=8000, warm=False, compact=None):
         settings = {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), **(compact or {})}
-        self.cfg = _cfg(tmp_path, settings)
+        self.cfg = config(tmp_path, settings)
         self.messages = messages
         self.convo = TurnConvo("SYSTEM", messages, provider_id=None, model="offline-test")
         self.tokens = context_budget.TokenState(chars_per_token=4.0)

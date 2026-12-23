@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from test_cli_prompt_mode import _auto_compact, _auto_state
-from test_config_compaction_layers import _compact_test_cfg
+from turn_driver import config
 
 from js import compaction, compaction_summary, context_window, runtime
 
@@ -22,7 +22,7 @@ def read_flight(cfg):
 
 @pytest.mark.parametrize("failure", [None, RuntimeError("summary failed"), asyncio.CancelledError()])
 def test_flight_persists_before_after_and_terminal_outcome(monkeypatch, tmp_path, capsys, failure):
-    cfg = replace(_compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"),
+    cfg = replace(config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"),
                                                "COMPACTION_KEEP_RECENT_TOKENS": 1,
                                                "COMPACTION_MIN_SAVINGS_TOKENS": 1}), paranoid_mode="off")
     cfg.settings["API_KEY"] = "private-key"
@@ -71,7 +71,7 @@ def test_telemetry_writes_autolog_when_optional_debug_log_is_disabled():
 
 
 def test_between_turn_uses_changed_live_window(monkeypatch, tmp_path):
-    cfg = _compact_test_cfg(tmp_path, {"CONTEXT_SIZE": 1000000})
+    cfg = config(tmp_path, {"CONTEXT_SIZE": 1000000})
     state = _auto_state(cfg)
     state.settings = {"CONTEXT_SIZE": 128000}
     captured = []
@@ -87,13 +87,13 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
     from dataclasses import replace
 
     from repl_driver import output_of, run_async, within
-    from test_lazy_tool_discovery import _result
+    from turn_driver import reply
 
     from js import settings, supervisor
 
     monkeypatch.chdir(tmp_path)
     debug_log = tmp_path / "debug.log"
-    cfg = _compact_test_cfg(tmp_path, {})
+    cfg = config(tmp_path, {})
     cfg = replace(cfg, trace=True, max_output_tokens=128, provider_id="openai", debug_log=debug_log,
                   provider_api_key="offline", provider_base_url="http://127.0.0.1:1/v1")
     cfg.prompts_dir.mkdir(parents=True)
@@ -107,7 +107,7 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
 
     async def sdk(**kwargs):
         answered.set()
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(runtime.model_client, "_stream_async", sdk)
     immediate: list[str] = []
@@ -131,7 +131,7 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
 
 def test_summary_request_and_response_are_recorded(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1,
+    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1,
                                        "COMPACTION_MIN_SAVINGS_TOKENS": 1})
 
     async def stream(**kwargs):

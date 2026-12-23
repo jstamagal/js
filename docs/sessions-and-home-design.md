@@ -220,7 +220,7 @@ own: how a turn ends belongs in the operator's prompt files.
 
 ## 4. Shell tool
 
-- New setting `SHELL_PROGRAM`, default `bash` in `defaults/jsrc`. Before it the tool
+- New setting `SHELL_PROGRAM`, default `bash`. Before it the tool
   ran `$SHELL` with no setting; models write bash, and zsh broke a model's
   `echo ===` separator on 2026-09-29.
 - The `environment=filtered allowed=… are unset` preamble is added to a

@@ -7,8 +7,7 @@ import signal
 from pathlib import Path
 
 from repl_driver import turn_stub
-from test_steering import _call, _cfg, _text
-from turn_driver import js, one_turn
+from turn_driver import config, js, one_turn, reply
 
 from js import runtime, session_store
 from js.memory import load_messages
@@ -30,7 +29,7 @@ def test_checkpoint_runs_after_each_tool_batch_with_its_results(monkeypatch, tmp
     async def model(**kwargs):
         nonlocal calls
         calls += 1
-        return _call("probe", f"call_{calls}") if calls < 3 else _text("done")
+        return reply((f"call_{calls}", "probe", "{}")) if calls < 3 else reply(text="done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     registry = ToolRegistry(tools=(Tool("probe", "Probe.", lambda: "probed", {}),), aliases={})
@@ -38,7 +37,7 @@ def test_checkpoint_runs_after_each_tool_batch_with_its_results(monkeypatch, tmp
     seen: list[list[str]] = []
 
     one_turn(
-        _cfg(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+        config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
         tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         checkpoint=lambda: seen.append([m["role"] for m in messages]),
     )

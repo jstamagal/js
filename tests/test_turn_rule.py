@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 
-import ai
 import pytest
 from repl_driver import run_async
+from turn_driver import reply
 
-from js import cli, fset, model_client, runtime
+from js import cli, fset, runtime
 from js.config import from_env
 from js.control_sequences import SGR
 
@@ -96,8 +96,7 @@ def test_a_turn_that_fails_or_is_cancelled_ends_with_the_rule(monkeypatch, tmp_p
 
 def _answering_model(monkeypatch):
     def stream(**kwargs):
-        return model_client.ModelStreamResult(text="ok", tool_calls=[], reasoning="", usage=None,
-                                             finish_reason="stop", assistant_message=ai.assistant_message("ok"))
+        return reply(text="ok")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
 

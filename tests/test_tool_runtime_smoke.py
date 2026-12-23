@@ -9,7 +9,7 @@ import shutil
 import ai
 import pytest
 from tool_loading import after_loading
-from turn_driver import config as turn_config, one_turn, registry as turn_registry, run as run_turn
+from turn_driver import config, one_turn, registry as turn_registry, reply, run as run_turn
 
 from js import (
     capped_process,
@@ -23,7 +23,6 @@ from js import (
     tool_result_messages,
     toolkit as runtime_tools,
 )
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import (
     Tool,
     ToolContext,
@@ -662,7 +661,7 @@ def test_dispatch_uses_canonical_name_and_repairs_args(tmp_path, monkeypatch):
         [("write", "write", '{"file_path":"created.txt","content":"ok",}')],
         [("missing", "missing_tool", "{}")],
         [("read", "read", '{"file_path":"does-not-exist.txt"}')],
-    ], cfg=turn_config(tmp_path, settings={"TOOL_ERRORS_MAX": 2}), context=context)
+    ], cfg=config(tmp_path, settings={"TOOL_ERRORS_MAX": 2}), context=context)
 
     results = turn.results()
     assert json.loads(turn.calls()[0][2]) == {"file_path": "created.txt", "content": "ok"}
@@ -688,8 +687,8 @@ def _spill_to(tmp_path, monkeypatch) -> None:
 def _clipping_config(tmp_path, read_lines: int):
     """Reads of up to ``read_lines`` lines whose results spill past 2000 bytes,
     with the read-before-edit guard on."""
-    return turn_config(tmp_path, file_require_read=True, max_read_lines=read_lines, max_read_bytes=0,
-                       max_tool_result_inline_bytes=2000, max_tool_result_bytes=0)
+    return config(tmp_path, file_require_read=True, max_read_lines=read_lines, max_read_bytes=0,
+                  max_tool_result_inline_bytes=2000, max_tool_result_bytes=0)
 
 
 def test_a_read_clipped_by_the_inline_cap_does_not_authorize_unseen_edits(tmp_path, monkeypatch):
@@ -1090,8 +1089,6 @@ def test_vision_enabled_for_model_detects_families(monkeypatch):
 def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkeypatch):
     import json
 
-    from js import config as js_config
-
     monkeypatch.delenv("JS_VISION", raising=False)
     monkeypatch.delenv("JS_IMAGE_RESULT_SHAPE", raising=False)
     image = tmp_path / "pixel.png"
@@ -1107,55 +1104,12 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
         msgs = kw["messages"]
         call_messages.append(list(msgs))
         if len(call_messages) == 1:
-            return ModelStreamResult(
-                text="",
-                tool_calls=[ModelToolCall(id="c1", name="read", arguments='{"file_path":"pixel.png"}')],
-                reasoning="",
-                usage=None,
-                finish_reason="tool_calls",
-                assistant_message=ai.messages.Message(
-                    role="assistant",
-                    parts=[ai.types.messages.ToolCallPart(
-                        tool_call_id="c1", tool_name="read", tool_args='{"file_path":"pixel.png"}'
-                    )],
-                ),
-            )
-        return ModelStreamResult(
-            text="I can see the image.",
-            tool_calls=[],
-            reasoning="",
-            usage=None,
-            finish_reason="stop",
-            assistant_message=ai.messages.Message(
-                role="assistant",
-                parts=[ai.types.messages.TextPart(text="I can see the image.")],
-            ),
-        )
+            return reply(("c1", "read", '{"file_path":"pixel.png"}'))
+        return reply(text="I can see the image.")
 
     monkeypatch.setattr(model_client, "stream_model_async", after_loading(stream_model_stub, "read"))
 
-    prompts_dir = tmp_path / "prompts"
-    prompts_dir.mkdir()
-    agent_dir = tmp_path / ".js" / "var" / "sessions" / "test"
-    cfg = js_config.Config(
-        agent_id="test",
-        agent_dir=agent_dir,
-        model="vision-test-gemma4",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=64,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=256 * 1024,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=agent_dir,
-        session_file=agent_dir / "session.jsonl",
-        prompts_dir=prompts_dir,
-    )
+    cfg = config(tmp_path, model="vision-test-gemma4", max_output_tokens=64, max_tool_result_bytes=256 * 1024)
 
     class _Tel:
         def event(self, *args, **kwargs):
@@ -1182,8 +1136,6 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
 
 
 def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch):
-    from js import config as js_config
-
     monkeypatch.delenv("JS_VISION", raising=False)
     monkeypatch.delenv("JS_IMAGE_RESULT_SHAPE", raising=False)
     for name in ("one.png", "two.png"):
@@ -1198,63 +1150,12 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
         call_messages.append(list(kw["messages"]))
         if len(call_messages) == 1:
             images = [("c1", "one.png"), ("c2", "two.png")]
-            return ModelStreamResult(
-                text="",
-                tool_calls=[
-                    ModelToolCall(id=cid, name="read", arguments=json.dumps({"file_path": name}))
-                    for cid, name in images
-                ],
-                reasoning="",
-                usage=None,
-                finish_reason="tool_calls",
-                assistant_message=ai.messages.Message(
-                    role="assistant",
-                    parts=[
-                        ai.types.messages.ToolCallPart(
-                            tool_call_id=cid,
-                            tool_name="read",
-                            tool_args=json.dumps({"file_path": name}),
-                        )
-                        for cid, name in images
-                    ],
-                ),
-            )
-        return ModelStreamResult(
-            text="two images.",
-            tool_calls=[],
-            reasoning="",
-            usage=None,
-            finish_reason="stop",
-            assistant_message=ai.messages.Message(
-                role="assistant",
-                parts=[ai.types.messages.TextPart(text="two images.")],
-            ),
-        )
+            return reply(*((cid, "read", json.dumps({"file_path": name})) for cid, name in images))
+        return reply(text="two images.")
 
     monkeypatch.setattr(model_client, "stream_model_async", after_loading(stream_model_stub, "read"))
 
-    prompts_dir = tmp_path / "prompts"
-    prompts_dir.mkdir()
-    agent_dir = tmp_path / ".js" / "var" / "sessions" / "test"
-    cfg = js_config.Config(
-        agent_id="test",
-        agent_dir=agent_dir,
-        model="vision-test-gemma4",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=64,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=256 * 1024,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=agent_dir,
-        session_file=agent_dir / "session.jsonl",
-        prompts_dir=prompts_dir,
-    )
+    cfg = config(tmp_path, model="vision-test-gemma4", max_output_tokens=64, max_tool_result_bytes=256 * 1024)
 
     class _Tel:
         def event(self, *args, **kwargs):

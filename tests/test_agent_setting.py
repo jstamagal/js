@@ -9,14 +9,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import ai.types.usage
 import pytest
 from repl_driver import stub_screen, turn_stub
+from turn_driver import reply
 
 from js import cli, runtime, session_store, settings
 from js.config import InvocationSources, derive_session_name, from_env
 from js.memory import load_messages
-from js.model_client import ModelStreamResult
 from js.session_catalog import first_metadata
 
 AGENTS = ("fromjsrc", "fromenv", "fromflag")
@@ -67,17 +66,6 @@ def _agent_flag(argv: list[str]) -> str | None:
 
 def _sessions(tmp_path: Path) -> list[Path]:
     return sorted((tmp_path / "home" / ".js" / "var" / "sessions").rglob("session.jsonl"))
-
-
-def _fake_stream_result(text: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
 
 
 @pytest.mark.parametrize(("js_agent", "argv", "expected"), LAYERS)
@@ -133,7 +121,7 @@ def test_last_resumes_the_session_of_the_resolved_agent(monkeypatch, tmp_path, j
 @pytest.mark.parametrize(("js_agent", "argv", "expected"), LAYERS)
 def test_session_key_derives_from_the_resolved_agent(monkeypatch, tmp_path, js_agent, argv, expected):
     project = _home(monkeypatch, tmp_path, js_agent)
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: _fake_stream_result("OK"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply(text="OK"))
 
     assert cli.main(["--session-key", "job-7", *argv, "-p", "hello"]) == 0
 

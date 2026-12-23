@@ -9,12 +9,12 @@
 
 ## Code blocks
 
-Drawn by the `rich` library as a full-width panel with a blank padded line above and below (`js/display.py`). `CODE_STYLE` only changes colours. Wanted, not built: only as wide as its longest line, no background fill, no padding lines, each a setting.
+Built: `render_code_fence` (`js/display.py`) draws the code with no indent, padding or background. `CODE_STYLE` changes its colours.
 
 ## Folding (Ctrl-O)
 
 - Was 1.3 s per press in a one-hour chat, 30 s later the same day, because every fold recounted every block. Built: branch `long-chat` (about 6 ms at any length).
-- Ctrl-O flips every foldable block in the window. Wrong: it should open the one being looked at. In progress: branch `fold-one`.
+- Ctrl-O flips every foldable block in the window. Wrong: it should open the one being looked at. Built: branch `fold-one`.
 
 ## Reading back
 
@@ -22,9 +22,9 @@ PageUp moves a whole screen, so a reply that straddles two pages cannot be put w
 
 ## What the owner should not see
 
-An agent's own bookkeeping (`task` list, poll and the like) printed in full, and drawn more than once. He needs to see that a call was made, nothing more. In progress: branch `quiet-bookkeeping`.
+An agent's own bookkeeping (`task` list, poll and the like) printed in full, and drawn more than once. He needs to see that a call was made, nothing more. Built: branch `quiet-bookkeeping`.
 
-## Subagents on screen (built, on `integration`)
+## Subagents on screen (built)
 
 Kernel output stays in the subagent's window; notices name the parent and the task; notices wait for a streaming reply to finish; windows close when their agent ends; cap 100; `/window` shows a tree; `/window help OP`; display settings changed with `/set` reach agents already running.
 

@@ -6,7 +6,7 @@ import copy
 from pathlib import Path
 
 import pytest
-from turn_driver import one_turn
+from turn_driver import one_turn, reply
 
 from js import messages as msgs, runtime, session_store, setting_layers, settings, settings_save
 from js.config import Config, InvocationSources, from_env
@@ -284,28 +284,12 @@ def test_js_provider_base_and_key_env_names(monkeypatch, tmp_path):
     assert cfg.provider_api_key == "sk-proxy"
 
 
-def _fake_stream_result(text: str = "ok"):
-    import ai
-    import ai.types.usage
-
-    from js.model_client import ModelStreamResult
-
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
-
 def test_provider_config_reaches_stream_model(monkeypatch, tmp_path):
     captured_kwargs: dict = {}
 
     def stream_stub(**kwargs):
         captured_kwargs.update(kwargs)
-        return _fake_stream_result("ok")
+        return reply(text="ok")
 
     monkeypatch.setattr("js.runtime.model_client.stream_model_async", stream_stub)
     cfg = _build_config(

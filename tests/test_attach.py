@@ -15,7 +15,7 @@ from prompt_toolkit.application import create_app_session, get_app
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from repl_driver import WAIT_TIMEOUT, record_turns, repl_state, run_async, turn_stub, within
-from turn_driver import js
+from turn_driver import config, js, reply
 
 from js import (
     attach,
@@ -37,7 +37,6 @@ from js import (
 )
 from js.config import Config
 from js.memory import append_message, load_messages
-from js.model_client import ModelStreamResult
 from js.repl_state import ReplState
 
 _TINY_PNG = base64.b64decode(
@@ -49,41 +48,7 @@ def _cfg(tmp_path: Path, *, model: str = "offline-test-model", vision: bool = Fa
     prompts = tmp_path / "prompts"
     prompts.mkdir(exist_ok=True)
     (prompts / "01.md").write_text("SYSTEM\n", encoding="utf-8")
-    sessions = tmp_path / ".js" / "var" / "sessions" / "test-agent"
-    return Config(
-        agent_id="test-agent",
-        agent_dir=sessions,
-        model=model,
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=sessions,
-        session_file=sessions / "session.jsonl",
-        prompts_dir=prompts,
-        vision_enabled=vision,
-    )
-
-
-def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=None,
-        finish_reason="stop",
-        assistant_message=ai.messages.Message(
-            role="assistant",
-            parts=[ai.types.messages.TextPart(text=text)],
-        ),
-    )
+    return config(tmp_path, model=model, prompts_dir=prompts, vision_enabled=vision)
 
 
 def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, capsys):
@@ -94,7 +59,7 @@ def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, caps
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1].parts[0].text)
-        return _fake_stream_result("TEXT_OK")
+        return reply(text="TEXT_OK")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
@@ -123,7 +88,7 @@ def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path,
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1].parts[0].text)
-        return _fake_stream_result()
+        return reply(text="ok")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
@@ -152,7 +117,7 @@ def test_a_chat_past_the_compaction_line_gets_a_file_that_fits_whole(monkeypatch
 
     def stream_model_stub(**kwargs):
         seen.append(list(kwargs["messages"]))
-        return _fake_stream_result()
+        return reply(text="ok")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
@@ -193,7 +158,7 @@ def test_a_prompt_runs_at_words_are_text_and_attach_nothing(monkeypatch, tmp_pat
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1].parts[0].text)
-        return _fake_stream_result("AT_OK")
+        return reply(text="AT_OK")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
@@ -259,7 +224,7 @@ def _sent(monkeypatch, tmp_path, argv: list[str], stdin: bytes | None = None) ->
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1].parts[0].text)
-        return _fake_stream_result("OK")
+        return reply(text="OK")
 
     class PipedStdin:
         buffer = io.BytesIO(stdin or b"")
@@ -346,7 +311,7 @@ def test_prompt_stdin_attachment_reaches_the_model(monkeypatch, tmp_path, capsys
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1].parts[0].text)
-        return _fake_stream_result("STDIN_FILE_OK")
+        return reply(text="STDIN_FILE_OK")
 
     class PipedStdin:
         buffer = io.BytesIO(b"pasted attachment\n")
@@ -390,7 +355,7 @@ def test_prompt_file_image_attachment_sends_file_part_and_persists_stub(monkeypa
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1])
-        return _fake_stream_result("IMAGE_OK")
+        return reply(text="IMAGE_OK")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
@@ -424,7 +389,7 @@ def test_prompt_file_image_vision_off_falls_back_to_text(monkeypatch, tmp_path, 
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1])
-        return _fake_stream_result("NO_VISION_OK")
+        return reply(text="NO_VISION_OK")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
@@ -468,7 +433,7 @@ def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, ca
 
     def stream_model_stub(**kwargs):
         seen.append(kwargs["messages"][-1].parts[0].text)
-        return _fake_stream_result("BINARY_OK")
+        return reply(text="BINARY_OK")
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)

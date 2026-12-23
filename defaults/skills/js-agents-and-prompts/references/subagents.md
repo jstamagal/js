@@ -169,13 +169,9 @@ Handles count up per process (`t1`, `t2`, ...) and belong to the agent that
 started them. An omitted `handle` means the newest running job, else the
 newest finished one.
 
-To continue a worker that has **finished**, use a `run` with `session_id`
-set to its chat name (shown in the start line, e.g. `census-01`) and one
-task; it resumes with its whole history. A `send` to a finished worker is
-meant to do the same, but in the current code it fails: the new job's
-result is `ERROR ValueError: Not a session name: 'session.jsonl':
-session.jsonl is a chat's record, not a chat` (it passes the session file
-where a chat directory is expected).
+To continue a worker that has **finished**, `send` to its handle, or use a
+`run` with `session_id` set to its chat name (`subagents__census-01`) and one
+task; it resumes with its whole history.
 
 ## Recursion
 
@@ -198,12 +194,12 @@ A saved parent's workers are chats inside the parent's chat directory:
 var/sessions/<project>/<chat>/
   session.jsonl  session.txt  screen.log  debug.log  tool-results/ ...
   agents/
-    route-table-01/      session.jsonl  session.txt  reads.json  undo.jsonl  workspace
-    relay-critic-01/
-      agents/relay-fact-01/
+    subagents__route__table-01/      session.jsonl  session.txt  reads.json  undo.jsonl  workspace
+    subagents__relay__critic-01/
+      agents/subagents__relay__fact-01/
 ```
 
-The directory is `<agent id with : as ->-NN`, the first free number,
+The directory is `<agent id with / as __>-NN`, the first free number,
 independent of handle numbers. Workers of an unsaved parent are unsaved.
 `session_id` accepts that name or an absolute path to a chat inside the
 parent's `agents/`; a worker chat that is already running is refused

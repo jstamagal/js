@@ -120,8 +120,8 @@ Inline code can run js itself. A nested run inherits `JS_HOME`, so it sees
 the same home, agents and logins:
 
 ```sh
-answer=$(js -a fanout:writer -n -q -p "$prompt" 2>>"$OUT/js.err")
-result=$(js -a fanout:judge -n --json -p "$prompt" 2>/dev/null | jq -r .answer)
+answer=$(js -a fanout/writer -n -q -p "$prompt" 2>>"$OUT/js.err")
+result=$(js -a fanout/judge -n --json -p "$prompt" 2>/dev/null | jq -r .answer)
 ```
 
 - `-n` (`--no-save`) keeps throwaway calls out of the session list; leave it
@@ -163,10 +163,6 @@ subagents.md; the parts that shape control flow:
   output, run with `JS_SUBAGENT_WAKE=off` (or `"SUBAGENT_WAKE": false` in the
   project's `.js/settings.json`): then a plain `task` call waits, and the next file
   expands after the workers are done.
-- Every agent in the roots is also a direct tool named after it (`foo:bar`
-  becomes `foo__bar`) when that name is free of collisions, selectable in
-  `tools:` like any tool (`census:eager`); it takes `tasks`, `model`,
-  `reasoning`, `background`.
 
 ## 7. Background handles
 
@@ -188,7 +184,7 @@ Handle numbers count up per process.
 
 ## 8. Nesting and namespaces
 
-`foo:bar` names `foo/bar/` under an agents root, any depth (`a:b:c`). A
+`foo/bar` names `foo/bar/` under an agents root, any depth (`a/b/c`). A
 directory can be an agent and a namespace at once (`fanout/` with its own
 files, and `fanout/writer/`). Namespaced agents call each other through
 `task` with the full id. Workers can start workers down to

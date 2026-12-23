@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from turn_driver import config
 
 from js.config import Config
 from js.toolkit import ToolContext, subagent_gate
@@ -21,12 +22,8 @@ def _cfg(tmp_path: Path) -> Config:
     sessions = tmp_path / ".js" / "var" / "sessions" / "parent"
     session_file = sessions / "auto" / "session.jsonl"
     session_file.parent.mkdir(parents=True)
-    return Config(
-        agent_id="parent", agent_dir=sessions, model="offline-test-model", provider_id=None,
-        provider_base_url=None, provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
-        max_bash_output_bytes=65536, max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None,
-        trace=False, history_file=sessions / ".history", sessions_dir=sessions, session_file=session_file,
-        prompts_dir=tmp_path / "prompts" / "parent")
+    return config(tmp_path, agent_id="parent", agent_dir=sessions, sessions_dir=sessions, session_file=session_file,
+                  prompts_dir=tmp_path / "prompts" / "parent")
 
 
 def _agent(tmp_path: Path, manifest: str) -> None:

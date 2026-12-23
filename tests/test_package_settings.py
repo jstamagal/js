@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from repl_driver import output_of, record_turns, type_into_js
-from turn_driver import one_turn
+from turn_driver import one_turn, reply
 
 from js import cli, setcmd, setting_layers, settings, settings_file, settings_save
 from js.config import Config, from_env
@@ -241,11 +241,8 @@ def test_save_writes_each_setting_where_the_stock_file_has_it_with_its_help(tmp_
 
 
 def test_jsrc_tool_knobs_reach_the_turn_tool_context(monkeypatch, tmp_path):
-    import ai.types.messages
-    import ai.types.usage
 
     from js import runtime
-    from js.model_client import ModelStreamResult
     from js.toolkit.registry import build_default_registry
 
     project = _isolated_home(monkeypatch, tmp_path)
@@ -257,12 +254,7 @@ def test_jsrc_tool_knobs_reach_the_turn_tool_context(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     cfg = from_env(save_session=False, cwd=project)
-    reply = ModelStreamResult(
-        text="ok", tool_calls=[], reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1), finish_reason="stop",
-        assistant_message=ai.types.messages.Message(role="assistant", parts=[ai.types.messages.TextPart(text="ok")]),
-    )
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: reply(text="ok"))
     context = ToolContext(cwd=tmp_path)
 
     one_turn(

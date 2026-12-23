@@ -399,12 +399,12 @@ user file, then the `-p go` text as a separate final turn.
 ## 5. fanout: fan out, judge, retry only the failures (all in one inline)
 
 The whole control flow is shell in one fenced block: every round starts one
-`js -a fanout:writer` process per river in parallel, checks each summary
+`js -a fanout/writer` process per river in parallel, checks each summary
 deterministically (three `- ` lines of at most ten words), asks
-`js -a fanout:judge` (another model) about content, and retries only what
+`js -a fanout/judge` (another model) about content, and retries only what
 failed, feeding the failure reason into the retry prompt. The lead model
 never orchestrates; it reads the log and reports. `fanout` is both an agent
-(its own files) and the namespace of `fanout:writer` and `fanout:judge`.
+(its own files) and the namespace of `fanout/writer` and `fanout/judge`.
 
 ```text
 .js/etc/agents/fanout/01-prompt.md
@@ -468,12 +468,12 @@ $(cat "$src")"
 Your previous summary was rejected: $(cat "$OUT/$name.why")
 Write it again and fix that."
   fi
-  ask fanout:writer "$prompt" > "$OUT/$name.txt"
+  ask fanout/writer "$prompt" > "$OUT/$name.txt"
   if ! form_ok "$OUT/$name.txt"; then
     echo "form: need exactly 3 lines, each starting '- ', each at most 10 words" > "$OUT/$name.why"
     return
   fi
-  verdict=$(ask fanout:judge "SOURCE:
+  verdict=$(ask fanout/judge "SOURCE:
 $(cat "$src")
 
 SUMMARY:
@@ -770,8 +770,8 @@ user file 2: PASS
 ```
 
 Each worker got the task text verbatim as its user message, with no
-wrapper. Their chats are `agents/route-code-01/`, `agents/route-prose-01/`
-and `agents/route-table-01/` inside the lead's chat directory. This model
+wrapper. Their chats are `agents/subagents__route__code-01/`, `agents/subagents__route__prose-01/`
+and `agents/subagents__route__table-01/` inside the lead's chat directory. This model
 made the three `task` calls one per step rather than together in one turn;
 the prompt asks for one turn, but the model decides.
 
@@ -1196,7 +1196,7 @@ What happened:
 ```
 
 The chats nest the same way the calls did:
-`<chat>/agents/relay-critic-01/agents/relay-fact-01/`.
+`<chat>/agents/subagents__relay__critic-01/agents/subagents__relay__fact-01/`.
 
 The depth limit, probed with an agent that calls itself:
 

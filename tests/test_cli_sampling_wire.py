@@ -2,10 +2,10 @@
 
 import json
 
-import ai
 import pytest
+from turn_driver import reply
 
-from js import cli, model_client, request_params, runtime, sampling
+from js import cli, request_params, runtime, sampling
 
 VALUES = {
     "temperature": 0.7, "top_p": 0.9, "top_k": 50, "min_p": 0.05,
@@ -31,8 +31,7 @@ def _capture(monkeypatch):
                 if value is not None:
                     sent[key] = value
         requests.append(sent)
-        return model_client.ModelStreamResult(text="ok", tool_calls=[], reasoning="", usage=None,
-                                             finish_reason="stop", assistant_message=ai.assistant_message("ok"))
+        return reply(text="ok")
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     return requests
 

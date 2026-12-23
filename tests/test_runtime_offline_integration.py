@@ -14,7 +14,7 @@ import pytest
 from tool_loading import after_loading, callable_names
 from turn_driver import (
     ExchangeConsole,
-    config as turn_config,
+    config,
     one_turn,
     registry as scripted_registry,
     run as run_scripted_turn,
@@ -139,26 +139,7 @@ def model_parallel_tool_calls_result(
 
 
 def offline_config(tmp_path, model: str = "offline-test-model", settings: dict | None = None) -> Config:
-    return Config(
-        agent_id="test-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
-        model=model,
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "test-agent" / "runtime.jsonl",
-        prompts_dir=tmp_path / "prompts",
-        settings=settings or {},
-    )
+    return config(tmp_path, settings, model=model)
 
 
 def _budget_config(tmp_path, *, context_window: int, buffer_tokens: int = 0) -> Config:
@@ -1018,7 +999,7 @@ def test_tool_batch_aliases_and_json_formatting_deduplicate(monkeypatch, tmp_pat
         required=("path",),
         aliases=("Write",),
     )
-    cfg = turn_config(tmp_path, {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"write": "Write"}}]})
+    cfg = config(tmp_path, {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"write": "Write"}}]})
 
     turn = run_scripted_turn(tmp_path, monkeypatch, ToolRegistry(tools=(tool,), aliases={"write": "write"}), [[
         ("first", "Write", '{"path":"a"}'),
@@ -1198,25 +1179,7 @@ def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeyp
         return model_text_result("FOUND")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "read"))
-    cfg = Config(
-        agent_id="test-agent",
-        agent_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
-        model="offline-test-model",
-        provider_id=None,
-        provider_base_url=None,
-        provider_api_key=None,
-        reasoning_effort=None,
-        max_output_tokens=None,
-        max_bash_output_bytes=65536,
-        max_tool_result_bytes=65536,
-        fetch_timeout_s=5,
-        debug_log=None,
-        trace=False,
-        history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
-        session_file=tmp_path / ".js" / "var" / "sessions" / "test-agent" / "runtime.jsonl",
-        prompts_dir=tmp_path / "prompts",
-    )
+    cfg = config(tmp_path)
     messages = [{"role": "user", "content": "Find task backend."}]
 
     one_turn(cfg, "system", messages, runtime.Telemetry(None), trace_override=False)
@@ -1486,7 +1449,7 @@ def _marker_lines(lines: list[str]) -> list[str]:
 def _traced_turn(tmp_path, monkeypatch, registry: ToolRegistry, batch: list[tuple[str, str, str]],
                  level: int) -> None:
     """Run one turn of ``batch`` with the exchanges drawn on stdout at TOOLS_DISPLAY ``level``."""
-    cfg = turn_config(tmp_path, {"TOOLS_DISPLAY": level, "TOOLS_PREVIEW_LINES": 3})
+    cfg = config(tmp_path, {"TOOLS_DISPLAY": level, "TOOLS_PREVIEW_LINES": 3})
     run_scripted_turn(tmp_path, monkeypatch, registry, [batch], cfg=cfg, sink=ExchangeConsole(), trace=True)
 
 

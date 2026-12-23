@@ -7,15 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_config_compaction_layers import _compact_test_cfg
 from test_turn_budget import _Setup
+from turn_driver import config
 
 from js import compaction, compaction_settings, media, messages as msgs, microcompact
 from js.toolkit import ToolContext
 
 
 def cfg_for(tmp_path, **settings):
-    return replace(_compact_test_cfg(tmp_path, {
+    return replace(config(tmp_path, {
         "CONTEXT_SIZE": 20000, "COMPACTION_KEEP_RECENT_TOKENS": 100,
         "COMPACTION_HEADROOM_TOKENS": 10000, "COMPACTION_MIN_SAVINGS_TOKENS": 1,
         **settings,

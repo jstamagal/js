@@ -8,7 +8,7 @@ import asyncio
 import json
 from dataclasses import replace
 
-from test_lazy_tool_discovery import _cfg, _result
+from turn_driver import config, reply
 
 from js import microcompact, runtime
 from js.toolkit import ToolContext, fs
@@ -28,7 +28,7 @@ def _run(tmp_path, monkeypatch, steps, *, context=None, between=None, **cfg_chan
     stops. ``between(messages, n)`` runs before model call ``n``."""
     messages = [{"role": "user", "content": "go"}]
     context = context or ToolContext(cwd=tmp_path)
-    results = iter([*(_result(*calls) for calls in steps), _result(text="done")])
+    results = iter([*(reply(*calls) for calls in steps), reply(text="done")])
     calls = {"n": 0}
 
     def model(**_kw):
@@ -38,7 +38,7 @@ def _run(tmp_path, monkeypatch, steps, *, context=None, between=None, **cfg_chan
         return next(results)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
-    cfg = replace(_cfg(tmp_path), **cfg_changes)
+    cfg = replace(config(tmp_path), **cfg_changes)
     asyncio.run(runtime.run_turn_async(cfg, "system", messages, runtime.Telemetry(None),
                                        tool_registry=build_default_registry(), tool_context=context,
                                        suppress_output=True))

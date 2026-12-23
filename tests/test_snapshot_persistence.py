@@ -34,20 +34,20 @@ def _persistent_context(tmp_path, session_name: str) -> ToolContext:
 def test_turn_persists_undo_in_the_chat_directory(tmp_path, monkeypatch):
     from dataclasses import replace
 
-    from test_lazy_tool_discovery import _cfg, _result
+    from turn_driver import config, reply
 
     from js import runtime
 
     chat = tmp_path / "sessions" / "-proj" / "repl-2026-01-01-00-00"
     chat.mkdir(parents=True)
-    cfg = replace(_cfg(tmp_path), session_file=chat / "session.jsonl")
+    cfg = replace(config(tmp_path), session_file=chat / "session.jsonl")
     context = ToolContext(cwd=tmp_path)
     target = tmp_path / "note.txt"
     original = b"keep this in undo\n"
     target.write_bytes(original)
     replies = iter([
-        _result(("remove-note", "remove", '{"path":"note.txt"}')),
-        _result(text="done"),
+        reply(("remove-note", "remove", '{"path":"note.txt"}')),
+        reply(text="done"),
     ])
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(replies))
 

@@ -4,6 +4,7 @@ from typing import Any
 
 import ai
 import pytest
+from turn_driver import reply
 
 from js import history_record, model_client, providers
 from js.model_client import ModelStreamResult
@@ -69,14 +70,7 @@ def _capture_stream_call(
 
     async def fake_stream_async(**kwargs: Any) -> ModelStreamResult:
         captured.update(kwargs)
-        return ModelStreamResult(
-            text="ok",
-            tool_calls=[],
-            reasoning="",
-            usage=None,
-            finish_reason="stop",
-            assistant_message=ai.assistant_message("ok"),
-        )
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "resolve_model", fake_resolve_model)
     monkeypatch.setattr(model_client, "_stream_async", fake_stream_async)

@@ -1,13 +1,10 @@
 from dataclasses import replace
 
-import ai
-import ai.types.usage
 import pytest
-from turn_driver import js
+from turn_driver import js, reply
 
 from js import logins, paths, persona, run_assembly, runtime
 from js.config import from_env
-from js.model_client import ModelStreamResult
 from js.promptexpand import expand_prompt
 
 
@@ -80,11 +77,7 @@ def test_system_variable_uses_the_model_selected_for_the_run(tmp_path, monkeypat
 
     def stream(**kwargs):
         seen.append((kwargs["model_id"], kwargs["messages"][0].parts[0].text))
-        return ModelStreamResult(
-            text="ok", tool_calls=[], reasoning="",
-            usage=ai.types.usage.Usage(input_tokens=0, output_tokens=1),
-            finish_reason="stop", assistant_message=ai.assistant_message("ok"),
-        )
+        return reply(text="ok")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     model_flag = ["--model", cli_model] if cli_model else []
