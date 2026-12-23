@@ -581,6 +581,32 @@ def test_browser_probe_reports_why_pinned_canvas_dimensions_changed(tmp_path):
 
 
 @_needs_chromium
+@pytest.mark.parametrize(("clicked", "region"), [
+    ("document.querySelector('canvas').replaceWith(Object.assign(document.createElement('canvas'),"
+     "{id: 'second', width: 400, height: 300}))", "canvas"),
+    ("location.href = 'next.html'", "page"),
+])
+def test_browser_probe_goes_on_after_a_click_replaces_the_canvas_or_leaves_it(tmp_path, clicked, region):
+    (tmp_path / "next.html").write_text("<!doctype html><button>End</button>", encoding="utf-8")
+    target = tmp_path / "game.html"
+    target.write_text(
+        f"""<!doctype html><html><body><button id="start">Start</button><button>End</button>
+        <canvas id="first" width="400" height="300"></canvas>
+        <script>document.getElementById('start').onclick = () => {{ {clicked} }};</script></body></html>""",
+        encoding="utf-8",
+    )
+
+    report = _payload(browser_probe(target=str(target), click="start>end", settle_ms=100,
+                                    context=ToolContext(cwd=tmp_path)))
+
+    assert "error" not in report, report["error"]
+    assert [frame["region"] for frame in report["frames"]] == ["canvas", region, region]
+    assert [step["text"] for step in report["clicked"]] == ["Start", "End"]
+    changed = report["frames"][1].get("change_unavailable_reason") == "region_changed"
+    assert changed == (region == "page")
+
+
+@_needs_chromium
 def test_browser_probe_total_navigation_failure_is_an_error_result(tmp_path):
     result = browser_probe(
         target="http://127.0.0.1:9/nope",

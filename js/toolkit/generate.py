@@ -7,6 +7,7 @@ and run as the command runs it, prompt writers (the agents under
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 from .. import messages as msgs
@@ -76,9 +77,11 @@ PARAMETERS: dict[str, tuple[str, str, str]] = {
 }
 
 
-# The network of each generate call running now (`generate_http.Network`) and
-# the ToolContext that made it; a cancelled turn aborts them (interrupt_inflight).
-_RUNNING: dict[Any, ToolContext] = {}
+# The network of each generate call running now (`generate_http.Network`),
+# keyed by id() of the ToolContext that made it; a cancelled turn aborts them
+# (see interrupt_inflight).
+_RUNNING: dict[int, list[Any]] = {}
+_RUNNING_LOCK = threading.Lock()
 
 
 def interrupt_inflight(context: Any) -> int:
@@ -89,7 +92,8 @@ def interrupt_inflight(context: Any) -> int:
     connections down makes its request fail now, so the turn ends at once
     instead of when the provider answers. Returns how many calls were aborted.
     """
-    networks = [network for network, caller in list(_RUNNING.items()) if caller is context]
+    with _RUNNING_LOCK:
+        networks = list(_RUNNING.get(id(context), ()))
     for network in networks:
         network.abort()
     return len(networks)
@@ -167,7 +171,9 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         a = generate_cli.read_args(argv(args, context), (p, allowed))
     except Exception as exc:  # noqa: BLE001 - a command line js generate refuses is the call's error
         return f"ERROR: {exc}"
-    _RUNNING[a.network] = context
+    key = id(context)
+    with _RUNNING_LOCK:
+        _RUNNING.setdefault(key, []).append(a.network)
     try:
         # Each output is checked as it is named (`a.writable`), not the
         # directory: under -C a directory holding a read-only `.js/` may not
@@ -183,7 +189,10 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         known = [f"job {a.job} (resume={a.job} fetches it)"] if a.job and not a.submit_only else []
         return "\n".join([f"ERROR: {error}", *known, *([cost] if cost else [])])
     finally:
-        del _RUNNING[a.network]
+        with _RUNNING_LOCK:
+            _RUNNING[key].remove(a.network)
+            if not _RUNNING[key]:
+                del _RUNNING[key]
 
 
 def _schema(name: str, kind: str) -> dict[str, Any]:

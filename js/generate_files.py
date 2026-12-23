@@ -98,113 +98,42 @@ def destinations(a):
     return fmt, outputs
 
 
-# GIF89a fixed-size headers for graphic control, plain text and application extensions.
-_GIF_EXTENSION_HEADERS = {0xF9: 4, 0x01: 12, 0xFF: 11}
-
-
-def _gif_blocks_complete(data: bytes) -> bool:
-    """Check block lengths and terminators through the GIF trailer."""
-    def color_table_size(flags: int) -> int:
-        return 3 * (2 << (flags & 7)) if flags & 0x80 else 0
-
-    if len(data) < 13:
-        return False
-    pos = 13 + color_table_size(data[10])
-    while pos < len(data):
-        block = data[pos]
-        if block == 0x3B:  # Trailer
-            return True
-        if block == 0x21 and pos + 2 < len(data):
-            label = data[pos + 1]
-            pos += 2
-            header_size = _GIF_EXTENSION_HEADERS.get(label)
-            if header_size is not None:
-                if data[pos] != header_size:
-                    return False
-                pos += 1 + header_size
-                if label == 0xF9 and data[pos:pos + 1] != b"\x00":
-                    return False
-        elif block == 0x2C and pos + 10 < len(data):  # Image descriptor
-            # Skip the descriptor, optional local color table and LZW code size.
-            pos += 11 + color_table_size(data[pos + 9])
-        else:
-            return False
-        while pos < len(data) and data[pos]:
-            pos += 1 + data[pos]
-        pos += 1  # Zero-length sub-block terminates this block.
-    return False
-
-
 def image_bytes(data, fmt):
+    """``data``, an image Pillow can decode whole, in format ``fmt``."""
     fmt = {"jpg": "JPEG"}.get(fmt, fmt.upper())
     from PIL import Image, ImageSequence
 
-    # Verify the container, then decode its frames before publishing the bytes.
-    source = io.BytesIO(data)
-    with Image.open(source) as img:
-        img.verify()
-        if img.format == "PNG":
-            # Pillow stops at the IEND header, before its checksum.
-            end = source.tell()
-            if data[end - 8:end + 4] != bytes.fromhex("00000000 49454e44 ae426082"):
-                raise ValueError("invalid PNG end chunk")
-    source.seek(0)
-    out = io.BytesIO()
-    with Image.open(source) as img:
+    with Image.open(io.BytesIO(data)) as img:
         for frame in ImageSequence.Iterator(img):
             frame.load()
-        if img.format == "GIF" and not _gif_blocks_complete(data):
-            raise ValueError("invalid or incomplete GIF blocks")
         if img.format == fmt:
             return data
         img.seek(0)
-        img = img.convert("RGB") if fmt == "JPEG" else img
-        img.save(out, format=fmt)
+        out = io.BytesIO()
+        (img.convert("RGB") if fmt == "JPEG" else img).save(out, format=fmt)
     return out.getvalue()
 
 
-def mp4_boxes(data):
-    while len(data) >= 8:
-        size, kind = struct.unpack_from(">I4s", data)
-        header = 8
-        if size == 1 and len(data) >= 16:
-            size, = struct.unpack_from(">Q", data, 8)
-            header = 16
-        elif size == 0:
-            size = len(data)
-        if not header <= size <= len(data):
-            raise ValueError("invalid MP4 box size")
-        yield kind, data[header:size]
-        data = data[size:]
-    if data:
-        raise ValueError("truncated MP4 box")
-
-
-def mp4_has_video(movie):
-    for kind, track in mp4_boxes(movie):
-        if kind != b"trak":
-            continue
-        for kind, media in mp4_boxes(track):
-            if kind == b"mdia" and any(
-                field == b"hdlr" and value[8:12] == b"vide" for field, value in mp4_boxes(media)
-            ):
-                return True
-    return False
-
-
 def check_video(data):
-    boxes = {"format": False, "video": False, "samples": False}
+    """Refuse what is not a whole MP4 with a video track. An MP4 is a run of
+    boxes, each saying its size, so a file cut off ends inside one."""
+    data, boxes = memoryview(data), {}
     try:
-        for kind, payload in mp4_boxes(memoryview(data)):
-            if kind == b"ftyp":
-                boxes["format"] |= len(payload) >= 8
-            elif kind == b"moov":
-                boxes["video"] |= mp4_has_video(payload)
-            elif kind == b"mdat":
-                boxes["samples"] |= bool(payload)
-    except ValueError as exc:
+        while data:
+            size, kind = struct.unpack_from(">I4s", data)
+            header = 8
+            if size == 1:
+                size, = struct.unpack_from(">Q", data, 8)
+                header = 16
+            size = size or len(data)
+            if not header <= size <= len(data):
+                raise ValueError("a box runs past the end of the file")
+            boxes[kind] = boxes.get(kind) or data[header:size]
+            data = data[size:]
+    except (struct.error, ValueError) as exc:
         raise ValueError("expected an MP4 video artifact") from exc
-    if not all(boxes.values()):
+    # b"vide" is the handler a video track names.
+    if not (boxes.get(b"ftyp") and boxes.get(b"mdat") and b"vide" in bytes(boxes.get(b"moov", b""))):
         raise ValueError("expected an MP4 video artifact")
 
 

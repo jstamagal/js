@@ -185,13 +185,13 @@ def _safe_label(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:50] or "step"
 
 
-def _launch_browser(playwright: Any, context: ToolContext) -> Any:
+def _launch_browser(playwright: Any, context: ToolContext | None = None) -> Any:
     try:
         return playwright.chromium.launch(args=list(GL_ARGS))
-    except Exception:
+    except Exception as first:
         fallback = _settings.knob_attr(context, "browser_fallback_file", "BROWSER_FALLBACK_FILE")
         if not fallback or not Path(fallback).is_file():
-            raise
+            raise first
         return playwright.chromium.launch(
             executable_path=str(fallback), args=list(GL_ARGS)
         )
@@ -294,20 +294,26 @@ def browser_probe(
             page.goto(url, wait_until="load", timeout=30_000)
             page.wait_for_timeout(settle)
             report["webgl"] = _webgl_report(page)
-            surface = _largest_canvas(page)
-            capture_region = "canvas" if surface is not None else "page"
+            on_canvas = _largest_canvas(page) is not None
 
             def capture(label: str) -> None:
                 nonlocal previous_image
+                # Found again for each frame: a click may replace the canvas or
+                # leave its page. A probe that began on the page stays there.
+                surface = _largest_canvas(page) if on_canvas else None
+                region = "canvas" if surface is not None else "page"
                 png = surface.screenshot() if surface is not None else page.screenshot()
                 path = run_dir / f"{len(report['frames']) + 1:02d}-{_safe_label(label)}.png"
                 path.write_bytes(png)
                 metrics, image = _frame_metrics(png)
-                changed_pct, unavailable_reason = _changed_pct(previous_image, image)
+                if report["frames"] and report["frames"][-1]["region"] != region:
+                    changed_pct, unavailable_reason = None, "region_changed"
+                else:
+                    changed_pct, unavailable_reason = _changed_pct(previous_image, image)
                 metrics.update(
                     {
                         "label": label,
-                        "region": capture_region,
+                        "region": region,
                         "path": str(path),
                         "changed_pct_from_previous": changed_pct,
                     }
