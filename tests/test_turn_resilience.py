@@ -26,7 +26,6 @@ from js import (
     runtime,
     screen_scrollback,
     snippets,
-    turn_call,
 )
 from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext
@@ -37,7 +36,7 @@ from js.toolkit.registry import build_default_registry
 def offline_metadata(monkeypatch):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
     monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: None)
-    monkeypatch.setattr(turn_call, "_backoff", lambda _n, _budget: 0)
+    monkeypatch.setattr(retry, "backoff", lambda _n, _budget: 0)
 
 
 def _config(tmp_path, runtime_settings: dict | None = None, *, window: int = 1_000_000, **fields):
@@ -477,14 +476,14 @@ def test_resume_nudge_that_finishes_ends_the_turn_normally(monkeypatch, tmp_path
 
 def test_rejected_escalation_falls_back_to_resume_nudges(monkeypatch, tmp_path):
     rejected = ai.ProviderBadRequestError("max_tokens is too large", provider="openai")
-    calls = _scripted_model(monkeypatch, [_cut("half"), rejected, _cut("half again"), _done("rest")])
+    calls = _scripted_model(monkeypatch, [_cut("half"), rejected, _done("rest")])
     messages = [{"role": "user", "content": "go"}]
 
     asyncio.run(_run(_config(tmp_path, max_output_tokens=1000), messages))
 
-    assert [c["max_output_tokens"] for c in calls] == [1000, 64000, 1000, 1000]
+    assert [c["max_output_tokens"] for c in calls] == [1000, 64000, 1000]
     assert [m["content"] for m in messages] == [
-        "go", "half again", snippets.render("output-limit-resume"), "rest"]
+        "go", "half", snippets.render("output-limit-resume"), "rest"]
 
 
 def test_cut_off_tool_call_is_dropped_and_the_model_resumes(monkeypatch, tmp_path):
@@ -614,13 +613,13 @@ def test_escalation_rejected_for_context_length_falls_back_without_shedding_hist
     rejected = ai.ProviderBadRequestError(
         "This model's maximum context length is 32768 tokens. However, you requested 66000 tokens "
         "(2000 in the messages, 64000 in the completion).", provider="openai")
-    calls = _scripted_model(monkeypatch, [_cut("half"), rejected, _cut("half again"), _done("rest")])
+    calls = _scripted_model(monkeypatch, [_cut("half"), rejected, _done("rest")])
     events = _Events()
     messages = _history_with_old_results()
 
     asyncio.run(_run(_config(tmp_path, max_output_tokens=1000), messages, events))
 
-    assert [c["max_output_tokens"] for c in calls] == [1000, 64000, 1000, 1000]
+    assert [c["max_output_tokens"] for c in calls] == [1000, 64000, 1000]
     assert messages[-1] == {"role": "assistant", "content": "rest"}
     assert all(m["content"] == "x" * 1000 for m in messages if m["role"] == "tool")
     assert events.named("context_overflow_error") == []

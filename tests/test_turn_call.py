@@ -33,7 +33,7 @@ from js.turn_stream import StreamSink, TurnEvents
 
 @pytest.fixture(autouse=True)
 def no_waiting(monkeypatch):
-    monkeypatch.setattr(turn_call, "_backoff", lambda _n, _budget: 0)
+    monkeypatch.setattr(retry, "backoff", lambda _n, _budget: 0)
     monkeypatch.setattr(turn_call.model_metadata, "resolve_max_output", lambda *a, **k: None)
 
 
@@ -249,11 +249,14 @@ def test_an_escalated_cap_is_said_without_a_screen(tmp_path, monkeypatch, capsys
     assert "8000" in capsys.readouterr().err
 
 
-def test_a_refused_escalated_cap_falls_back_to_the_configured_cap(tmp_path, monkeypatch):
+def test_a_refused_escalated_cap_keeps_the_reply_that_was_cut(tmp_path, monkeypatch):
+    """js-oo4t: the refusal had the answered request sent, and paid for, again."""
     turn = _Turn(tmp_path, monkeypatch, [_cut("half"), _fatal(), _cut("half again")], escalation=8000)
-    assert turn.call().result.text == "half again"
-    assert [c["max_output_tokens"] for c in turn.calls] == [1000, 8000, 1000]
+    reply = turn.call()
+    assert (reply.result.text, reply.result.incomplete_reason) == ("half", "max_output_tokens")
+    assert [c["max_output_tokens"] for c in turn.calls] == [1000, 8000]
     assert "max_output_escalation_rejected" in turn.kinds()
+    assert "error" not in turn.raised
 
 
 def test_a_cut_off_tool_call_with_whole_arguments_is_not_resent(tmp_path, monkeypatch):
@@ -379,3 +382,14 @@ def test_call_statistics_reach_the_sink_when_console_stats_are_hidden(tmp_path, 
     assert len(stats) == 1
     assert stats[0]["tokens"] == 5
     assert capsys.readouterr() == ("", "")
+
+
+def test_one_call_can_need_every_recovery_and_still_ends_in_its_reply(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "_TEXT_ONLY_MODELS", set())
+    messages = [{"role": "user", "content": "look", media.MEDIA_KEY: [media.store(b"png", "image/png")]}]
+    failures = [*[_retryable()] * 2, *[_overflow()] * _ROUNDS_MAX, _signature_refused(), _images_refused(), _cut("half")]
+    turn = _Turn(tmp_path, monkeypatch, [*failures, _done("whole")], provider_id="anthropic",
+                 messages=messages, vision=True, attempts=2, escalation=8000)
+    assert turn.call().result.text == "whole"
+    assert len(turn.calls) == len(failures) + 1
+    assert turn.budget.fits == ["preflight"]

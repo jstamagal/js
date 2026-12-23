@@ -12,7 +12,15 @@ import ai
 import pytest
 from turn_driver import config, one_turn, reply, watched_telemetry
 
-from js import debug_trace, history_record, model_client as MC, result_caps, runtime, turn_call
+from js import (
+    debug_trace,
+    history_record,
+    model_client as MC,
+    result_caps,
+    retry,
+    runtime,
+    turn_call,
+)
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
@@ -159,7 +167,7 @@ def test_partial_text_closed_before_retry(tmp_path, monkeypatch, capsys):
         return reply(text="FINAL")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
-    monkeypatch.setattr(turn_call, "_backoff", lambda *_: 0.0)
+    monkeypatch.setattr(retry, "backoff", lambda *_: 0.0)
     cfg = _cfg(tmp_path)
     registry = build_default_registry(prompts_root=None)
     ctx = ToolContext(cwd=tmp_path)

@@ -688,11 +688,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         resumes_sent = 0
         while True:
             reply = await caller.call(phase="midturn" if durable_side_effects_started else "preflight")
-            if reply is None:
-                stream_transport.report_held_failure()
-                _notice(telemetry, msgs.RETRY_BUDGET_EXHAUSTED)
-                events.end("retry_budget_exhausted")
-                return
             pending_calls, incomplete_reason, dispatch_registry = _record_assistant(
                 reply, cfg=cfg, request=request, system=system, messages=messages, convo=convo,
                 registry=active_registry, context=active_context, token_state=token_state,

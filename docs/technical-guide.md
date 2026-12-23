@@ -601,9 +601,9 @@ run. Then:
    prompt. This happens only when that is larger than the cap the cut reply
    had, so a model already at its limit or a full window skips it. It is also skipped when reply text is already on the
    screen or stdout, since a resend would print it twice. The cut reply is
-   discarded. If the provider rejects the larger cap with a non-retryable
-   error, a context-length error included, the request is sent again at the
-   configured cap without shedding history.
+   replaced by the new one. If the provider rejects the larger cap with a
+   non-retryable error, a context-length error included, the cut reply is
+   kept after all, without shedding history.
 2. A reply still cut off is recorded, with any truncated tool call dropped,
    followed by a user message marked `resume_nudge` telling the model to
    resume. This repeats up to `OUTPUT_RESUMES_MAX` times per turn
