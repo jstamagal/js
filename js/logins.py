@@ -154,23 +154,8 @@ def hold_login_lock(timeout_s: float = _LOCK_TIMEOUT_S) -> Iterator[None]:
         os.close(fd)
 
 
-@dataclass(frozen=True)
-class ApiShape:
-    """A wire a custom endpoint can speak: its id, the SDK that speaks it and
-    what it is."""
-
-    id: str
-    sdk: str
-    description: str
-
-
-API_SHAPES: tuple[ApiShape, ...] = (
-    ApiShape("openai-completions", "openai", msgs.LOGIN_SHAPE_CHAT_COMPLETIONS),
-    ApiShape("openai-responses", "openai", msgs.LOGIN_SHAPE_RESPONSES),
-    ApiShape("anthropic-custom", "anthropic", msgs.LOGIN_SHAPE_ANTHROPIC),
-    ApiShape("cliproxyapi", "openai", msgs.LOGIN_SHAPE_PROXY),
-)
-API_SHAPE_IDS = frozenset(shape.id for shape in API_SHAPES)
+# The wires a custom endpoint can speak, by the provider id that speaks each.
+API_SHAPES = ("openai-completions", "openai-responses", "anthropic-custom", "cliproxyapi")
 
 
 def is_name(text: str) -> bool:

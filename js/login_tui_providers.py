@@ -65,6 +65,14 @@ from .login_tui_kit import (
 from .login_tui_settings import DefaultsView
 from .text_layout import elide
 
+# What each API shape is, beside it in the form.
+_SHAPE_WORDS = {
+    "openai-completions": msgs.LOGIN_SHAPE_CHAT_COMPLETIONS,
+    "openai-responses": msgs.LOGIN_SHAPE_RESPONSES,
+    "anthropic-custom": msgs.LOGIN_SHAPE_ANTHROPIC,
+    "cliproxyapi": msgs.LOGIN_SHAPE_PROXY,
+}
+
 
 def _canonical(provider_id: str) -> str:
     return providers.normalize_provider_id(provider_id) or provider_id
@@ -434,7 +442,7 @@ class Draft:
         custom endpoint, new or saved."""
         if self.mode == "custom":
             return True
-        return self.mode == "update" and self.existing.shape_provider_id in logins.API_SHAPE_IDS and not self.known()
+        return self.mode == "update" and self.existing.shape_provider_id in logins.API_SHAPES and not self.known()
 
     def provider(self) -> providers.ProviderDef:
         """The provider js knows this login as; for a custom endpoint, saved
@@ -582,9 +590,9 @@ class ProviderForm(View):
 
     def _field_line(self, f: FormField, focused: bool, label_w: int, value_w: int) -> Line:
         if f.kind == "choice":
-            shape = next(s for s in logins.API_SHAPES if s.id == self.draft.shape)
-            return [("label", pad(f.label, label_w)), ("quiet", "‹ "), ("value", shape.id), ("quiet", " ›  "),
-                    ("plain", shape.description)]
+            shape = self.draft.shape
+            return [("label", pad(f.label, label_w)), ("quiet", "‹ "), ("value", shape), ("quiet", " ›  "),
+                    ("plain", _SHAPE_WORDS[shape])]
         if f.kind == "toggle":
             name, value = self.env_key
             key = logins.mask_key(value, self.app.hidden)
@@ -665,7 +673,7 @@ class ProviderForm(View):
         elif f.kind == "toggle":
             self.use_env_key = not self.use_env_key
         elif f.kind == "choice":
-            ids = [shape.id for shape in logins.API_SHAPES]
+            ids = logins.API_SHAPES
             self.draft.shape = ids[(ids.index(self.draft.shape) + (-1 if key == "left" else 1)) % len(ids)]
         elif key in ("left", "right"):
             self.cursor = sum(self.buttons) - self.cursor  # the other of the two
@@ -722,13 +730,12 @@ class ProviderForm(View):
             return None
         existing = draft.existing
         if draft.custom_shape():
-            shape = next(s for s in logins.API_SHAPES if s.id == draft.shape)
-            sdk, shape_id = shape.sdk, shape.id
+            sdk, shape_id = provider.effective_sdk_provider_id, draft.shape
         else:
             sdk = (existing.sdk_provider_id if existing and existing.sdk_provider_id
                    else provider.effective_sdk_provider_id)
             shape_id = (existing.shape_provider_id if existing and existing.shape_provider_id
-                        else (provider.id if provider.id in logins.API_SHAPE_IDS else None))
+                        else (provider.id if provider.id in logins.API_SHAPES else None))
         return replace(existing or logins.Login(provider_id=_canonical(pid)),
                        sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
                        provider_api_key=key or None, provider_api_key_link=link, provider_headers=headers)

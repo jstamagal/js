@@ -28,9 +28,6 @@ from typing import Any
 
 from . import logins, messages as msgs, paths, providers
 
-# The API shapes a login of your own takes: the custom endpoints of
-# `providers` (their ids are the shape ids the login screen offers).
-SHAPES = tuple(shape.id for shape in logins.API_SHAPES)
 # What the test request asks.
 TEST_PROMPT = "1+1="
 # Words in a model id that make it something other than a chat model.
@@ -63,7 +60,7 @@ class _Cancelled(Exception):
 # ---------------------------------------------------------------------------
 
 def _shapes() -> str:
-    return ", ".join(SHAPES)
+    return ", ".join(logins.API_SHAPES)
 
 
 def _help_fields() -> dict[str, str]:
@@ -89,7 +86,7 @@ def login_parser(prog: str = "js auth login", *, models: bool = False) -> argpar
     p.add_argument("target", nargs="?", metavar="NAME", help=msgs.AUTH_OPT_TARGET.words())
     where = p.add_argument_group(msgs.AUTH_GROUP_WHERE.words())
     where.add_argument("--provider", metavar="ID", help=msgs.AUTH_OPT_PROVIDER.words())
-    where.add_argument("--api", metavar="SHAPE", choices=SHAPES, help=msgs.AUTH_OPT_API.words(**words))
+    where.add_argument("--api", metavar="SHAPE", choices=logins.API_SHAPES, help=msgs.AUTH_OPT_API.words(**words))
     where.add_argument("--base-url", metavar="URL", help=msgs.AUTH_OPT_BASE_URL.words())
     where.add_argument("--header", dest="headers", action="append", default=[], metavar="NAME=VALUE",
                        help=msgs.AUTH_OPT_HEADER.words())
@@ -404,7 +401,7 @@ def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
         if args.api is not None:
             raise _Usage(msgs.AUTH_CONFLICT.said(first="--provider", second="--api"))
         known = logins.known_provider(args.provider)
-        if known is None or known.id in SHAPES:
+        if known is None or known.id in logins.API_SHAPES:
             raise _Usage(msgs.AUTH_UNKNOWN_PROVIDER.said(provider=args.provider, shapes=_shapes()))
         provider = known.id
         if name is None:
@@ -421,8 +418,8 @@ def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
         provider = known.id if known is not None else None
         if provider is None:
             provider = ask.need("--api", msgs.AUTH_WHY_NEW_NAME.said(name=name),
-                                msgs.AUTH_ASK_SHAPE.words(name=name, shapes=_shapes()), default=SHAPES[0])
-            if provider not in SHAPES:
+                                msgs.AUTH_ASK_SHAPE.words(name=name, shapes=_shapes()), default=logins.API_SHAPES[0])
+            if provider not in logins.API_SHAPES:
                 raise _Usage(msgs.AUTH_UNKNOWN_SHAPE.said(shape=provider, shapes=_shapes()))
     return _Target(name, provider, existing)
 
@@ -534,7 +531,7 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         sdk = provider.effective_sdk_provider_id
         # A shape, or a known provider under a name of its own (a second key),
         # is stored so routing knows what the login is.
-        shape = provider.id if provider.id in SHAPES or target.name != provider.id else None
+        shape = provider.id if provider.id in logins.API_SHAPES or target.name != provider.id else None
     else:
         shape = existing.shape_provider_id
         provider = providers.provider_for_login(shape or target.name)

@@ -44,7 +44,7 @@ WIRES = {
 _SCHEMES = ("http", "https")
 # Not a rule in secret-patterns: envctx reads that file too, and a UUID in
 # shell history is usually a session or request id.
-_UUID = re.compile(r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+_UUID = r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"
 
 
 class EndpointSpecError(ValueError):
@@ -126,7 +126,7 @@ def split(text: str) -> EndpointURL:
         head, colon, tail = userinfo.rpartition(":")
         if colon and not tail:
             raise EndpointSpecError(msgs.ENDPOINT_EMPTY_AFTER_COLON.format(spec=spec))
-        if colon and (_UUID.fullmatch(tail) or secret_patterns.is_secret(tail)):
+        if colon and (re.fullmatch(_UUID, tail) or secret_patterns.is_secret(tail)):
             model, api_key = head, tail
         if not model:
             raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL_BEFORE_AT.format(spec=spec))

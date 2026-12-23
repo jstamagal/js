@@ -18,7 +18,6 @@ import pytest
 
 from js import (
     archive,
-    auth_cli,
     command_line,
     commands,
     complete_values,
@@ -179,7 +178,7 @@ def test_commands_and_options_at_the_start_of_the_line(tab):
 def test_choices_settings_and_effort(tab):
     shapes, joined, jobs, setting, effort = tab(
         "js auth login --api ", "js auth login --api=openai-c", "js schedule ", "js --extra MODEL_R", "js -r ")
-    assert shapes == set(auth_cli.SHAPES)
+    assert shapes == set(logins.API_SHAPES)
     assert joined == {"--api=openai-completions"}
     assert jobs == {"rotate", "cleanup", "bump-deps"}
     assert setting == {f"{key}=" for key in settings.SPEC_BY_KEY if key.startswith("MODEL_R")}
