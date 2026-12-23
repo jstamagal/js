@@ -56,7 +56,7 @@ def _print_trace(telemetry: Any, text: str) -> None:
 _LIVE_TICK_S = 0.5
 _LIVE_AFTER_S = 1.0
 # A call with more lines than this in its program and result is long: its
-# whole form is drawn when it is unfolded, not when the call returns.
+# preview at TOOLS_DISPLAY 2 shows less than all of it.
 _LONG_ROWS = 40
 
 
@@ -260,15 +260,14 @@ class ToolTrace:
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings, can_unfold=can_unfold, pictures=can_unfold)
-        # A preview's whole form, for the fold keys to unfold. Plain stdout has
-        # no such key, so it is drawn only for a screen; a long one only once
-        # it is unfolded.
-        whole = None
-        if level < 3 and can_unfold:
-            if tool_display.whole_rows(name, args, result) > max(_LONG_ROWS, 2 * finished.count("\n")):
-                whole = screen_scrollback.Whole(draw_whole)
-            elif (drawn_whole := draw_whole()) != finished:
-                whole = drawn_whole
+        # A row's or a preview's whole form, for the fold keys to unfold; plain
+        # stdout has no such key. It is drawn once it is unfolded.
+        whole = screen_scrollback.Whole(draw_whole) if level < 3 and can_unfold else None
+        if whole is not None and level == 2:
+            # A preview may show all there is: a short one is compared now.
+            short = tool_display.whole_rows(name, args, result) <= max(_LONG_ROWS, 2 * finished.count("\n"))
+            if short and str(whole) == finished:
+                whole = None
         with output.lock_of(self._telemetry):
             if opened is not None:
                 opened.done.set()

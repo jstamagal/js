@@ -297,7 +297,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
         console.trace_result(telemetry, context, name, "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
     console.settle_tool_trace(telemetry)
     assert closed and all(expanded for _, expanded in closed)
-    assert "one" in SGR.sub("", closed[0][1]) and "alpha_line" in SGR.sub("", str(closed[-1][1]))
+    assert "one" in SGR.sub("", str(closed[0][1])) and "alpha_line" in SGR.sub("", str(closed[-1][1]))
 
 
 def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form():
@@ -387,7 +387,7 @@ def test_a_resumed_tool_row_folds_with_its_whole_form_like_a_live_one(monkeypatc
     # The screen draws a tool exchange through this; the resumed one is recorded.
     monkeypatch.setattr(screen, "ScreenExchange", lambda *_args: Exchange())
     assert type_into_js(monkeypatch, [], "--session", "resumed") == 0
-    assert closed and closed[0] and all(f"line {n}" in SGR.sub("", closed[0]) for n in range(20))
+    assert closed and closed[0] and all(f"line {n}" in SGR.sub("", str(closed[0])) for n in range(20))
     shown = SGR.sub("", capsys.readouterr().out)
     assert "build it" in shown and "done" in shown
 
