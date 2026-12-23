@@ -373,8 +373,7 @@ def from_env(
     if held is None:
         return cfg
     copy = session_catalog.open_read_only(cfg.session_file, held)
-    return replace(cfg, session_file=copy,
-                   debug_log=None if cfg.debug_log is None else config.events_log(copy, cfg.agent_id))
+    return replace(cfg, session_file=copy)
 
 
 def _held_elsewhere(session: str | None) -> int | None:

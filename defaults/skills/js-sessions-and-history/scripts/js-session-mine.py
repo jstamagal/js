@@ -191,7 +191,7 @@ def replay(path: Path):
                 phase = (data.get("trigger") or {}).get("phase", "manual") if isinstance(data.get("trigger"), dict) else "manual"
                 events.append((len(read), record.get("ts"), f"compaction ({phase}, kept from #{keep_from}, summary {len(data['summary'])} chars)"))
                 seen_calls = {cid for e in history for cid in call_ids(e.message)}
-            elif marker in ("turn_interrupted", "turn_aborted") or marker.startswith("error:"):
+            elif marker in ("turn_interrupted", "turn_aborted") or marker.startswith(("error:", "event:")):
                 events.append((len(read), record.get("ts"), marker[:120]))
     retained = [e for e in read if e.index not in removed]
     return retained, heal(history), events, metadata, warnings

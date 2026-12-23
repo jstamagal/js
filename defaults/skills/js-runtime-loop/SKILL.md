@@ -136,17 +136,19 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   history keeps the model's arguments. A subagent turn answers only to the
   parent's `tool_call` hooks (`events.RefusableOnly`) and never reaches the
   parent's `event_sink`.
-- **`<chat>/debug.log`** (`REQUEST_LOG on`, the default): full request dumps
-  (system prompt and tool schemas once per turn, then only new messages) plus
-  every telemetry record as a `FLIGHT {json}` line. Under `-p` it also gets the
-  teed stdout.
-- **`<chat>/events.jsonl`** holds the same telemetry records as bare JSON lines,
-  written **only when `DEBUG_LOG on`** (off by default).
-- `-d`/`--debug` shows the trace and answer live and tees them into the log.
-  `--debug-file PATH` adds a second log, next to the autolog. `TRACE`
+- **`<chat>/session.jsonl`** keeps the failures: each telemetry record of a kind
+  in `runtime._RECORDED_EVENTS` (retries, provider errors, tool exceptions, a
+  broken prompt cache) and each compaction attempt is a mark,
+  `event:{"kind":...}`. Subagent chats have them too.
+- **`--debug-file PATH`** is the only place requests are written: full request
+  dumps (system prompt and tool schemas once per turn, then only new messages)
+  and every telemetry record as a `FLIGHT {json}` line. Under `-p` it also gets
+  the concise trace and the answer.
+- `-d`/`--debug` (`-p` only) shows the concise trace and the answer live on
+  stdout and writes no file; it can't be combined with `--debug-file`. `TRACE`
   (default on) prints the run line and the tool exchanges.
 
-Grep recipe: `rg '^FLIGHT ' <chat>/debug.log | cut -c8- | jq -c '{kind,tool,reason}'`.
+Failures of a chat: `jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | fromjson' <chat>/session.jsonl`.
 Everything else: [references/events-and-tracing.md](references/events-and-tracing.md).
 
 ## Settings a turn reads
@@ -182,7 +184,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 | Save / replay around a turn for library use | `js/conversation.py` `Conversation` |
 | `%%PASS%%`/`%%LOOP%%`/`%%HALT%%` | `js/agent_messages.py` `control_word`, `initialize` |
 | `--loop`, exit codes 75/76 | `js/loop_controller.py` |
-| Request dump / debug.log format | `js/debug_trace.py`; FLIGHT lines in `runtime.Telemetry.event` |
+| Request dump format (`--debug-file`) | `js/debug_trace.py`; `FLIGHT` lines and recorded events in `runtime.Telemetry.event` |
 | REPL queue, STEER_MODE, ^C handler | `js/repl.py` `_turn_consumer`, `_supervised_turn`, `_on_line`, `_do_turn` |
 | Subagent turn setup | `js/toolkit/subagents.py` `_child_context`, `dispatch_fan_out_async` |
 
@@ -207,9 +209,10 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 - **Calling `asyncio.run` around a turn.** Use `owning_loop.run_owning_loop`:
   it closes the shared HTTP clients on that loop and filters the SDK's
   asyncgen-teardown noise.
-- **Reading debug.log for events and finding nothing, or reading events.jsonl
-  that isn't there.** debug.log has them as `FLIGHT ` lines. events.jsonl needs
-  `set DEBUG_LOG on`.
+- **Looking in the chat for the request a model call received.** The chat has
+  the messages, the system prompt and the tool list as marks, and the failures.
+  The request itself is written only under `--debug-file PATH`, so reproduce
+  the turn with it.
 - **Adding a setting as an env var or a module constant.** It must be a
   registered setting, and a `TurnSetting` row if a turn reads it.
 - **Mutating `cfg` in a turn.** The loop uses `dataclasses.replace`. The
@@ -257,7 +260,7 @@ timing. Driving turns from tests and from your own Python:
 
 | File | Holds |
 |---|---|
-| `js/runtime.py` | `run_turn_async`, `Telemetry` (flight records), `_record_assistant`, `_record_tool_results`, steer/error-limit helpers, cache key |
+| `js/runtime.py` | `run_turn_async`, `Telemetry` (telemetry records), `_record_assistant`, `_record_tool_results`, steer/error-limit helpers, cache key |
 | `js/turn_call.py` | `ModelCaller` (one model call and every resend), `ModelRequest`, `ModelReply`, `CallLimits`, `cut_off_by_cap`, `silent_overflow` |
 | `js/turn_stream.py` | `TurnEvents` (hooks + event_sink + usage tally), `StreamSink` (answer/reasoning output, partial commit) |
 | `js/turn_budget.py` | `TurnConvo` (SDK message list, trace cursor, aliases), `TurnBudget` (fit / overflow recovery), `last_user_message_index` |
@@ -273,6 +276,6 @@ timing. Driving turns from tests and from your own Python:
 | `js/owning_loop.py` | `run_owning_loop`: a coroutine on its own loop, cleanly closed |
 | `js/conversation.py` | `Conversation` (library-level session + turn), mode/model-switch notes, between-turn compaction |
 | `js/run_assembly.py` | `settle`, `SettledRun.turn_kwargs`, `resume`, `route` |
-| `js/debug_trace.py` | `DebugTraceSink`, `StdoutTee`, `trace_paths`, `emit_request_trace` |
+| `js/debug_trace.py` | `open_trace`, `DebugTraceSink`, `StderrTee`, `emit_request_trace` |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, `TurnStatus`, `call_tool`, `call_tool_async`, `call_is_read_only` |
 | `js/repl.py` / `js/prompt_run.py` / `js/acp_agent.py` | the callers: queue + steer + ^C (REPL), `-p` run and exit codes, ACP steer-by-cancel |

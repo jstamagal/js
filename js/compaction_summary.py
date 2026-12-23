@@ -20,7 +20,7 @@ import ai
 from markdown_it import MarkdownIt
 
 from . import (
-    compaction_flight,
+    compaction_attempt,
     compaction_settings,
     media,
     messages as msgs,
@@ -34,7 +34,6 @@ from . import (
     usage as usage_mod,
 )
 from .capped_process import run_capped, truncation_marker
-from .compaction_flight import ACTIVE_FLIGHT
 from .config import Config
 
 if TYPE_CHECKING:
@@ -84,7 +83,7 @@ def run_pre_hook(cfg: Config) -> str:
             cap=cap,
         )
     except Exception as exc:  # noqa: BLE001
-        compaction_flight.notice(msgs.FAILED_WARN, error=f"COMPACTION_HINT_COMMAND failed: {type(exc).__name__}: {exc}")
+        compaction_attempt.notice(msgs.FAILED_WARN, error=f"COMPACTION_HINT_COMMAND failed: {type(exc).__name__}: {exc}")
         return ""
     stdout = result.stdout.decode("utf-8", errors="replace")
     stderr = result.stderr.decode("utf-8", errors="replace")
@@ -93,7 +92,7 @@ def run_pre_hook(cfg: Config) -> str:
     if result.stderr_truncated:
         stderr = stderr.rstrip("\n") + f"\n{truncation_marker(cap)}\n"
     if result.returncode != 0:
-        compaction_flight.notice(msgs.FAILED_WARN,
+        compaction_attempt.notice(msgs.FAILED_WARN,
                   error=f"COMPACTION_HINT_COMMAND exited {result.returncode}: {(stderr or stdout).strip()}")
         return ""
     return stdout.strip()
@@ -232,11 +231,9 @@ def _summary_text(result: model_client.ModelStreamResult, *, allow_incomplete_fa
 def _record_response(result: model_client.ModelStreamResult, *, model: str, provider_id: str | None, cfg: Config) -> None:
     usage_mod.record(result.usage, model=model, provider_id=provider_id,
                      session_file=cfg.session_file, seconds=result.elapsed_s)
-    if (flight := ACTIVE_FLIGHT.get()) is not None:
-        flight.record("summary_response", text=result.text,
-                      usage=result.usage.model_dump(exclude_none=True) if result.usage else None,
-                      finish_reason=result.finish_reason, incomplete_reason=result.incomplete_reason,
-                      provider_metadata=result.provider_metadata)
+    # The summary itself is in the compaction mark; a reply that was refused is only here.
+    compaction_attempt.note(reply=result.text, finish_reason=result.finish_reason,
+                            incomplete_reason=result.incomplete_reason)
 
 
 def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
@@ -276,25 +273,20 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
     request or its reply is not a checkpoint under the checkpoint headings."""
     request = cached.request
     prompt = _replay_prompt(history, extra)
-    if (flight := ACTIVE_FLIGHT.get()) is not None:
-        flight.record("summary_replay", model=request.model, replayed_messages=len(replayed), prompt=prompt)
+    compaction_attempt.note(replayed_messages=len(replayed))
     try:
         result = await retry.call(lambda: model_client.stream_model_async(
             **request.call_arguments(),
             messages=[*replayed, ai.user_message(prompt)],
             tools=list(cached.tools) if cached.tools else None,
             max_output_tokens=_max_output(cfg, request.model, request.provider_id),
-            on_text=lambda text: ACTIVE_FLIGHT.get().record("summary_chunk", text=text) if ACTIVE_FLIGHT.get() else None,
-            trace_request=ACTIVE_FLIGHT.get() is not None,
-            trace_sink=ACTIVE_FLIGHT.get(),
+            on_text=lambda text: None,
             stream_limits=cached.stream_limits,
         ), retry.Budget.from_settings(cfg.settings))
     except ai.ProviderAPIError as exc:
         # Too long, or a shape this endpoint does not take (two user messages
         # in a row): the transcript request is one user message.
-        if (flight := ACTIVE_FLIGHT.get()) is not None:
-            flight.record("summary_replay_refused", error=str(exc),
-                          overflow=provider_errors.is_context_overflow_error(exc))
+        compaction_attempt.note(replay_refused=str(exc))
         return None
     _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
     text = _summary_text(result, allow_incomplete_fallback=True)
@@ -366,11 +358,9 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
                 tools=None,
                 max_output_tokens=_max_output(cfg, route.model, route.provider_id),
                 reasoning_effort=None,
-                on_text=lambda text: ACTIVE_FLIGHT.get().record("summary_chunk", text=text) if ACTIVE_FLIGHT.get() else None,
+                on_text=lambda text: None,
                 provider_headers=model_client.turn_headers(route.headers, cfg),
                 provider_extra=routing.provider_extra_params(cfg),
-                trace_request=ACTIVE_FLIGHT.get() is not None,
-                trace_sink=ACTIVE_FLIGHT.get(),
                 stream_limits=limits,
                 settings=cfg.settings,
             ), budget)
@@ -378,9 +368,8 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
             if not provider_errors.is_context_overflow_error(exc) or depth >= _SUMMARY_SPLIT_DEPTH or len(head) < 2:
                 raise
             middle = len(head) // 2
-            if (flight := ACTIVE_FLIGHT.get()) is not None:
-                flight.record("summary_overflow", depth=depth, split_at=middle, error=str(exc), messages=head)
-            compaction_flight.notice(msgs.SUMMARY_SPLIT, depth=depth + 1, stderr=False, flush=True)
+            compaction_attempt.note(split_depth=depth + 1, split_error=str(exc))
+            compaction_attempt.notice(msgs.SUMMARY_SPLIT, depth=depth + 1, stderr=False, flush=True)
             # The older half is summarized first and its summary is the
             # previous summary the newer half updates, so the result is one
             # summary under one set of headings.

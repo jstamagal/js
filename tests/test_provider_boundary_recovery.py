@@ -2,11 +2,10 @@ import asyncio
 import json
 import re
 from dataclasses import replace
-from pathlib import Path
 
 import ai
 import pytest
-from turn_driver import config, reply
+from turn_driver import config, recorded_events, reply
 
 from js import (
     compaction_summary,
@@ -147,7 +146,6 @@ def test_runtime_banner_and_budget_share_configured_window(monkeypatch, tmp_path
 
     class Capture:
         trace_sink = None
-        transcript_log = None
         def event(self, kind, **fields):
             events.append((kind, fields))
 
@@ -230,9 +228,8 @@ def test_in_turn_compaction_announces_and_records_trigger(monkeypatch, tmp_path,
     assert trigger["context_window"] == 10000
     assert trigger["context_tokens"] > trigger["effective_input_limit"]
     assert trigger["attempt_id"][:12] in capsys.readouterr().err
-    flight = [json.loads(line) for line in Path(trigger["flight_path"]).read_text().splitlines()]
-    assert flight[0]["details"]["budget"]["context_window"] == 10000
-    assert any(record["event"] == "success" for record in flight)
+    [attempt] = recorded_events(cfg.session_file)
+    assert (attempt["id"], attempt["stage"]) == (trigger["attempt_id"], "success")
 
 
 def test_large_output_cap_keeps_small_conversation_intact(monkeypatch, tmp_path):
@@ -267,7 +264,6 @@ def test_overflow_clearing_is_visible_with_stdout_redirected(monkeypatch, tmp_pa
     import io
 
     cfg = _config(tmp_path)
-    cfg.settings["COMPACTION_LOG_DIR"] = str(tmp_path / "flights")
     messages = []
     for index in range(22):
         messages.extend([
@@ -291,25 +287,14 @@ def test_overflow_clearing_is_visible_with_stdout_redirected(monkeypatch, tmp_pa
             tool_registry=build_default_registry().select([]),
             tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         ))
-    paths = list((tmp_path / "flights").glob("*.jsonl"))
-    assert len(paths) == 1
-    records = [json.loads(line) for line in paths[0].read_text().splitlines()]
-    start = records[0]
-    assert start["operation"] == "tool-result-clearing"
-    assert start["trigger"]["round"] == 1
-    assert "97720" in start["trigger"]["error"]
-    before = next(r for r in records if r["event"] == "before")
-    after = next(r for r in records if r["event"] == "after")
-    changes = next(r for r in records if r["event"] == "cleared_results")
-    assert changes["cleared"] == 2
-    assert [r["tool_call_id"] for r in changes["results"]] == ["c0", "c1"]
-    assert before["messages"][1]["content"] == "x" * 1000
-    assert after["messages"][1]["content"] == microcompact.MICROCOMPACT_CLEARED_MESSAGE
-    assert records[-1]["event"] == "success"
-    visible = capsys.readouterr().err
-    notices = [line for line in visible.splitlines() if start["id"][:12] in line]
+    [record] = [event for event in recorded_events(cfg.session_file) if event["kind"] == "compaction"]
+    assert (record["operation"], record["stage"]) == ("tool-result-clearing", "success")
+    assert record["trigger"]["round"] == 1
+    assert "97720" in record["trigger"]["error"]
+    bodies = [m["content"] for m in messages if m["role"] == "tool"]
+    assert bodies == [microcompact.MICROCOMPACT_CLEARED_MESSAGE] * 2 + ["x" * 1000] * 20
+    notices = [line for line in capsys.readouterr().err.splitlines() if record["id"] in line]
     assert len(notices) == 2
-    assert str(paths[0]) in visible
     assert messages[-1]["content"] == "ok"
 
 

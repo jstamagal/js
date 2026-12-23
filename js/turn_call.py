@@ -485,10 +485,8 @@ class ModelCaller:
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
     async def _recover(self, error: BaseException) -> bool:
-        tools = self._registry.openai_specs()
         return await self._budget.recover_overflow(
-            error, overflow_round=self._overflow_rounds, tools=tools, specs=self._alias(tools),
-        )
+            error, overflow_round=self._overflow_rounds, specs=self._alias(self._registry.openai_specs()))
 
     def _fail(self, error: BaseException, *, retryable: bool) -> None:
         self._events.emit("error", error=f"{type(error).__name__}: {error}", retryable=retryable)

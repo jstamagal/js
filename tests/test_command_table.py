@@ -58,7 +58,7 @@ def test_save_then_restart_brings_back_handlers_and_aliases(monkeypatch, tmp_pat
     monkeypatch.chdir(tmp_path)
     _run(monkeypatch, [
         "/on turn_start set COMPACTION_AUTO off",
-        "/on ^tool_call set TRANSCRIPT_LOG on",
+        "/on ^tool_call set SESSION_TEXT_AUTO_REFRESH on",
         "/alias ca compact auto $*",
         "/save",
     ])
@@ -68,7 +68,7 @@ def test_save_then_restart_brings_back_handlers_and_aliases(monkeypatch, tmp_pat
     assert errors == []
     assert [h.handler for h in state.events.handlers_for("turn_start")] == ["set COMPACTION_AUTO off"]
     assert [(h.handler, h.suppress) for h in state.events.handlers_for("tool_call")] == [
-        ("set TRANSCRIPT_LOG on", True)
+        ("set SESSION_TEXT_AUTO_REFRESH on", True)
     ]
     assert state.aliases == {"ca": "compact auto $*"}
 
@@ -176,7 +176,7 @@ def test_alias_runs_its_body_with_arguments(tmp_path, monkeypatch):
 
     assert type_into_js(monkeypatch, [
         "/alias ca compact auto $*",
-        "/alias trace set TRANSCRIPT_LOG",
+        "/alias trace set SESSION_TEXT_AUTO_REFRESH",
         "/ca off",
         "/trace off",
         "hello",
@@ -185,7 +185,7 @@ def test_alias_runs_its_body_with_arguments(tmp_path, monkeypatch):
     [turn] = turns
     assert turn.messages[-1]["content"] == "hello"
     assert settings.get_dotted(turn.settings, ("COMPACTION_AUTO",)) is False
-    assert settings.get_dotted(turn.settings, ("TRANSCRIPT_LOG",)) is False
+    assert settings.get_dotted(turn.settings, ("SESSION_TEXT_AUTO_REFRESH",)) is False
 
 
 def test_alias_cannot_shadow_a_command_and_can_be_removed(tmp_path, monkeypatch):

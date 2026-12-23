@@ -604,7 +604,7 @@ def test_mixed_sync_and_async_dispatch_preserves_model_order():
         ]
 
         records = await turn_dispatch.dispatch_batch(
-            calls, runtime.Telemetry(debug_log=None), 0, False,
+            calls, runtime.Telemetry(), 0, False,
             tool_errors.ToolErrorTracker(), registry, ToolContext(), asyncio.get_running_loop(),
         )
 
@@ -634,7 +634,7 @@ def test_async_dispatch_cancellation_reaches_handler():
 
         registry = _registry_from_tools((Tool("wait", "wait", wait, {}),))
         task = asyncio.create_task(turn_dispatch.dispatch_batch(
-            [tool_calls.PendingToolCall("1", "wait", ["{}"])], runtime.Telemetry(debug_log=None), 0, False,
+            [tool_calls.PendingToolCall("1", "wait", ["{}"])], runtime.Telemetry(), 0, False,
             tool_errors.ToolErrorTracker(), registry, ToolContext(), asyncio.get_running_loop(),
         ))
         await started.wait()
@@ -671,7 +671,7 @@ def test_runtime_reuses_borrowed_host_across_turns_and_closes_owned_host(monkeyp
             agent_id="test", agent_dir=tmp_path, model="offline", provider_id=None,
             provider_base_url=None, provider_api_key=None, reasoning_effort=None,
             max_output_tokens=10, max_bash_output_bytes=65536,
-            max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=False,
+            max_tool_result_bytes=65536, fetch_timeout_s=5, trace=False,
             history_file=tmp_path / "history", sessions_dir=tmp_path,
             session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path,
             settings={}, mcp=config,
@@ -861,7 +861,7 @@ def test_runtime_delivers_all_mcp_events_through_strict_hooks(monkeypatch, confi
             agent_id="test", agent_dir=tmp_path, model="offline", provider_id=None,
             provider_base_url=None, provider_api_key=None, reasoning_effort=None,
             max_output_tokens=10, max_bash_output_bytes=65536,
-            max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=False,
+            max_tool_result_bytes=65536, fetch_timeout_s=5, trace=False,
             history_file=tmp_path / "history", sessions_dir=tmp_path,
             session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path,
             settings={}, mcp=config,

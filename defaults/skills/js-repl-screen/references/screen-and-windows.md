@@ -46,10 +46,6 @@ _ScreenStdout` for the life of the app:
 - `isatty()` is True, and `fileno()` is the real terminal's.
 - `write_folded(folded, whole)` makes a fold that Ctrl-O opens. The kernel panel uses it.
 
-`start_repl` touches `get_app_session().output` *before* stdout becomes the
-transcript tee, because prompt_toolkit binds its output to whatever
-`sys.stdout` is at first use.
-
 Three adapters queue onto the loop in the same order as plain writes:
 
 | Adapter | Scrollback call | Used for |

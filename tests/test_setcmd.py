@@ -27,7 +27,7 @@ def _changed(key: str, value: str) -> str:
         ),
         ("INLINE_CODE_TIMEOUT", "300", 300),
         ("COMPACTION_WARN_AT", "0.75", 0.75),
-        ("TRANSCRIPT_LOG", "off", False),
+        ("SESSION_TEXT_AUTO_REFRESH", "off", False),
         (
             "TOOL_ALIASES",
             '[{"match":["openai"],"aliases":{"read":"r"}}]',
