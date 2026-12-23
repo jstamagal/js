@@ -34,7 +34,7 @@ from js import (
     snippets,
 )
 from js.config import Config, InvocationSources
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.repl_state import ReplState
 
 
@@ -209,7 +209,7 @@ def test_prompt_model_flag_with_provider_prefix_routes_provider_override(monkeyp
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(fake_run_turn))
-    monkeypatch.setattr(cli.M, "load_messages", lambda _path: [])
+    monkeypatch.setattr(cli.M, "load_replay_messages", lambda _path: [])
     monkeypatch.setattr(conversation, "append_turn", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(conversation, "maybe_auto_compact_async", AsyncMock())
 
@@ -428,7 +428,7 @@ def test_js_prompt_mode_persists_turn_for_repl_continuity(monkeypatch, tmp_path,
 
     captured = capsys.readouterr()
     output = captured.out
-    messages = load_messages(cfg.session_file)
+    messages = load_replay_messages(cfg.session_file)
     expected = [
         {"role": "user", "content": "Can you write a recipe scraper?"},
         {"role": "assistant", "content": "I can write that scraper."},
@@ -565,7 +565,7 @@ def test_js_prompt_mode_generated_session_prints_usable_continue_hint(monkeypatc
     session_file = session_files[0]
     assert captured.out.splitlines()[0] == "GENERATED_OK"
     _assert_continue_contains(_continue_args(captured.err), ["js", "--session", session_file.parent.name])
-    assert load_messages(session_file) == [
+    assert load_replay_messages(session_file) == [
         {"role": "user", "content": "Reply with GENERATED_OK"},
         {"role": "assistant", "content": "GENERATED_OK"},
     ]
@@ -984,7 +984,7 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
     # runs the `agent` setting and would continue the session under it.
     _assert_continue_contains(_continue_args(err), ["js", "--agent", "scoped", "--session", "scoped-session"])
     assert all(path.name == "scoped" for path in loaded_prompt_dirs[0])
-    assert load_messages(scoped_session) == [
+    assert load_replay_messages(scoped_session) == [
         {"role": "user", "content": "scoped old"},
         {"role": "assistant", "content": "old reply"},
         {"role": "user", "content": "Reply with SCOPED_SESSION_OK"},
@@ -1341,7 +1341,7 @@ def test_named_sessions_append_stably(monkeypatch, tmp_path):
     assert js(monkeypatch, "--session", "caller-nested", "--quiet", "-p", "first") == 0
     assert js(monkeypatch, "--session", "caller-nested", "--quiet", "-p", "second") == 0
     nested = session_store.folder_for(tmp_path) / "caller-nested" / "session.jsonl"
-    assert [message["content"] for message in load_messages(nested)] == ["first", "OK", "second", "OK"]
+    assert [message["content"] for message in load_replay_messages(nested)] == ["first", "OK", "second", "OK"]
 
 
 def test_generated_prompt_emits_machine_session_metadata_even_when_quiet(monkeypatch, tmp_path, capsys):
@@ -1468,14 +1468,14 @@ def test_prompt_failure_preserves_tool_work_and_resumes(monkeypatch, tmp_path, d
     ]
 
     def interrupted(cfg, system, messages, telemetry, **kwargs):
-        assert load_messages(session) == [user]
+        assert load_replay_messages(session) == [user]
         messages.extend(exchange)
         raise failure()
 
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(interrupted))
     debug_flag = ["--debug"] if debug else []
     assert js(monkeypatch, "--session", "interrupted", *debug_flag, "-p", "inspect tests") == status
-    kept = load_messages(session)
+    kept = load_replay_messages(session)
     assert kept[:3] == [user, *exchange]
     assert kept[3]["tool_call_id"] == "read-2"
 
@@ -1487,7 +1487,7 @@ def test_prompt_failure_preserves_tool_work_and_resumes(monkeypatch, tmp_path, d
 
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(resumed))
     assert js(monkeypatch, "--session", "interrupted", "-p", "continue") == 0
-    assert load_messages(session) == [
+    assert load_replay_messages(session) == [
         *kept, resumed_user,
         {"role": "assistant", "content": "finished"},
     ]
@@ -1505,7 +1505,7 @@ def test_prompt_interrupt_keeps_streamed_partial(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.model_client, "stream_model_async", interrupted)
     assert js(monkeypatch, "--session", "partial", "-p", "explain") == 130
     session = session_store.folder_for(Path.cwd()) / "partial" / "session.jsonl"
-    assert load_messages(session) == [
+    assert load_replay_messages(session) == [
         {"role": "user", "content": "explain"},
         {"role": "assistant", "content": "partial answer", "incomplete_reason": "cancelled"},
     ]
@@ -1538,7 +1538,7 @@ def test_one_shot_model_override_sends_that_models_saved_sampling(monkeypatch, t
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(fake_run_turn))
-    monkeypatch.setattr(cli.M, "load_messages", lambda _path: [])
+    monkeypatch.setattr(cli.M, "load_replay_messages", lambda _path: [])
     monkeypatch.setattr(conversation, "append_turn", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(conversation, "maybe_auto_compact_async", AsyncMock())
 

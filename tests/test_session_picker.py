@@ -143,7 +143,7 @@ def test_a_typed_filter_lists_its_hits_and_enter_keeps_it(home):
 
 def test_b_lists_the_messages_and_enter_branches_at_the_highlighted_one(home):
     found = _pick(b"b", b"g", b"\r")
-    first = session_text.rows(home["mother"])[0]
+    first = session_text.parse(home["mother"]).rows()[0]
     assert (found["action"], found["message"], found["message_id"]) == ("branch", first.number, first.id)
 
 
@@ -264,14 +264,14 @@ def test_slash_session_on_the_current_session_or_closed_keeps_the_repl(tmp_path,
 
 def test_a_branch_choice_creates_the_branch_in_the_parents_folder(tmp_path):
     parent = _write_session(tmp_path / "proj")
-    first = session_text.rows(parent)[0]
+    first = session_text.parse(parent).rows()[0]
     target = session_picker.session_target(_choice(parent, tmp_path / "proj", action=session_picker.BRANCH,
                                                     message=first.number, message_id=first.id))
     assert target.path != parent and target.path.parent.parent == parent.parent.parent
     start = first_metadata(target.path)
     assert start["branched_from"] == {"session": session_store.link_name(parent.resolve()), "message": first.id}
     assert [m["role"] for m in M.load_replay_messages(target.path)] == ["user"]
-    assert session_text.render(target.path).splitlines()[3].endswith("#0001")
+    assert session_text.parse(target.path).text().splitlines()[3].endswith("#0001")
 
 
 def test_the_switch_reexecs_js_in_the_sessions_dir_with_its_agent(tmp_path, monkeypatch):

@@ -1246,14 +1246,10 @@ def test_assistant_turn_with_tool_calls_keeps_reasoning_in_next_convo(monkeypatc
     assert persisted["message"].get("tool_calls")
 
 
-def test_assistant_turn_without_tool_calls_strips_reasoning_from_next_convo(monkeypatch, tmp_path):
-    """DeepSeek IGNORES AND BILLS reasoning_content on assistant messages without
-    tool_calls (~500 wasted prompt tokens per turn). Two checks:
-      (1) the on-disk JSONL line for that turn STILL has reasoning_content
-          (archive value, costs nothing on disk);
-      (2) the convo sent to the provider on the next call does NOT have it
-          (achieved by the loader's _strip_orphan_reasoning step — the production
-          path is: write to JSONL, reload, then build the next convo)."""
+def test_a_chat_completions_call_replays_the_saved_reasoning_of_a_reply_without_tools(monkeypatch, tmp_path):
+    """A chat-completions server caches the prompt by its generated prefix, so the
+    reasoning of a reply without tool calls stays on disk and goes back out with it.
+    The path is production's: write the JSONL, replay it, run the next turn."""
     cfg = offline_config(tmp_path)
     from js import memory as _mem
 
@@ -1263,26 +1259,21 @@ def test_assistant_turn_without_tool_calls_strips_reasoning_from_next_convo(monk
     history_record = {
         "role": "assistant",
         "content": "INTERIM",
-        "reasoning_content": "wasted-thoughts",  # what the runtime would persist
+        "reasoning_content": "earlier-thoughts",  # what the runtime would persist
     }
     _mem.append_message(cfg.session_file, history_record)
 
-    # Reload through load_messages, the tool-call-only reasoning projection.
-    # cli.py replays through M.load_replay_messages, and
-    # history_record.history_to_ai_messages applies the transport's replay policy.
-    reloaded = _mem.load_messages(cfg.session_file)
+    reloaded = _mem.load_replay_messages(cfg.session_file)
     # (1) the JSONL line on disk has reasoning_content
     raw = cfg.session_file.read_text(encoding="utf-8").splitlines()
     on_disk = json.loads(raw[-1])
-    assert on_disk["message"]["reasoning_content"] == "wasted-thoughts"
+    assert on_disk["message"]["reasoning_content"] == "earlier-thoughts"
     assert on_disk["message"]["content"] == "INTERIM"
-    # (2) the reloaded convo sent to the provider does NOT have it
     assert reloaded[0]["role"] == "assistant"
     assert reloaded[0]["content"] == "INTERIM"
-    assert "reasoning_content" not in reloaded[0]
 
-    # End-to-end: feed the reloaded convo into a second turn and confirm
-    # the outgoing provider call omits reasoning_content on the prior turn.
+    # (2) End-to-end: feed the reloaded convo into a second turn and confirm
+    # the outgoing provider call carries the reasoning of the prior turn.
     calls: list[dict] = []
 
     def stream_stub(**kwargs):
@@ -1299,7 +1290,7 @@ def test_assistant_turn_without_tool_calls_strips_reasoning_from_next_convo(monk
 
     assert len(calls) == 1
     prior_in_next_call = next(m for m in calls[0]["messages"] if m.role == "assistant")
-    assert not prior_in_next_call.reasoning  # stripped by _strip_orphan_reasoning
+    assert prior_in_next_call.reasoning == "earlier-thoughts"
     assert any(p.kind == "text" and p.text == "INTERIM" for p in prior_in_next_call.parts)
 
 

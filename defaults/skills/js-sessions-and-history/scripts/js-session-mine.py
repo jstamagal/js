@@ -246,7 +246,7 @@ def status_of(content) -> str:
 
 def user_text(msg: dict) -> str | None:
     """The user's own words, or None for a harness injection."""
-    if msg.get("resume_nudge"):
+    if msg.get("resume_nudge") or msg.get("author") == "js":
         return None
     content = text_of(msg.get("content"))
     if content.startswith(HARNESS_PREFIXES[1:]):

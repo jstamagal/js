@@ -46,10 +46,11 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from . import archive, atomic, media, messages as msgs, oslock, paths
 
@@ -150,11 +151,6 @@ def is_subagent(session_file: Path) -> bool:
     return chat.parent.name == paths.AGENTS_DIR and bool(_SUBAGENT.fullmatch(chat.name))
 
 
-def is_task(name: str) -> bool:
-    """Whether a chat name is a subagent run's with no parent chat (kind `task`)."""
-    return is_generated(name) and name.startswith("task-")
-
-
 def chat_kind(name: str) -> str | None:
     """The kind a generated chat name starts with, None for any other name."""
     return name.split("-", 1)[0] if is_generated(name) else None
@@ -180,10 +176,8 @@ def restore_rotated(session_file: Path) -> bool:
     except oslock.Busy:
         msgs.warn(msgs.SESSION_WAITING, path=chat)
         hold = oslock.ChatHold(chat)
-    try:
+    with hold:
         return _restore_files(session_file)
-    finally:
-        hold.release()
 
 
 def _restore_files(session_file: Path) -> bool:
@@ -231,13 +225,6 @@ def check_name(name: str) -> str:
     return name
 
 
-def hold_home_for(path: Path) -> None:
-    """Hold the home for the rest of the process (`oslock.hold_home`) when
-    `path` is in it, before anything is made there."""
-    if Path(os.path.abspath(path)).is_relative_to(paths.home()):
-        oslock.hold_home(paths.home())
-
-
 def _new_dir(path: Path) -> bool:
     try:
         path.mkdir()
@@ -258,7 +245,6 @@ def claim_dir(folder: Path, kind: str, now: float | None = None) -> Path:
     (`paths.chat_name`). The name is held by creating the directory, so two
     processes never get the same one."""
     started = datetime.fromtimestamp(time.time() if now is None else now)
-    hold_home_for(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for number in range(1, _CLAIM_TRIES + 1):
         chat = folder / paths.chat_name(kind, started, number)
@@ -276,7 +262,6 @@ def claim(folder: Path, kind: str, now: float | None = None) -> Path:
 def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
-    hold_home_for(Path(parent_chat))
     (Path(parent_chat) / paths.AGENTS_DIR).mkdir(parents=True, exist_ok=True)
     for number in range(1, _CLAIM_TRIES + 1):
         chat = paths.subagent_dir(parent_chat, agent, number)
@@ -289,7 +274,6 @@ def named(folder: Path, name: str | Path) -> Path:
     """The session file of the chat named `name` in `folder`, created empty
     when it is not there yet. A name that cannot be one is refused (`check_name`)."""
     check_name(str(name))
-    hold_home_for(Path(folder))
     chat = Path(folder) / name
     chat.mkdir(parents=True, exist_ok=True)
     session_file = session_file_of(chat)
@@ -359,27 +343,14 @@ def chats(root: Path | None = None) -> list[Path]:
             for chat in chats_in(folder) for record in with_runs(chat_of(chat))]
 
 
-def _named(folder: Path, relative: Path) -> Path | None:
-    candidate = folder / relative / SESSION_FILE
-    return candidate if archive.exists(candidate) else None
-
-
-def _runs(folder: Path) -> list[Path]:
-    """The run directories in a project's directory."""
-    try:
-        return sorted(entry for kind in RUN_KINDS for entry in folder.glob(f"{kind}-*")
-                      if entry.is_dir() and _is_run(entry))
-    except OSError:
-        return []
-
-
 def _in(folder: Path, relative: Path) -> list[Path]:
     """The chats `relative` names in `folder`: the one at that path, else
     the run members of that name."""
-    found = _named(folder, relative)
-    if found is not None:
+    found = folder / relative / SESSION_FILE
+    if archive.exists(found):
         return [found]
-    return [path for run in _runs(folder) if (path := _named(run, relative)) is not None]
+    runs = sorted(entry for kind in RUN_KINDS for entry in folder.glob(f"{kind}-*") if entry.is_dir() and _is_run(entry))
+    return [found for run in runs if archive.exists(found := run / relative / SESSION_FILE)]
 
 
 def _one(session: str, found: list[Path]) -> Path | None:
@@ -393,11 +364,10 @@ def started_in(session_file: Path) -> str | None:
     its first record is not a start record."""
     try:
         with archive.open_read(session_file, binary=True) as stream:
-            line = stream.readline()
-        record = json.loads(line)
-    except (OSError, ValueError):
+            _, _, record = next(records(stream), (0, "", None))
+    except OSError:
         return None
-    if not isinstance(record, dict) or record.get("kind") != START_KIND:
+    if record is None or record.get("kind") != START_KIND:
         return None
     cwd = record.get("cwd")
     return cwd if isinstance(cwd, str) and cwd else None
@@ -509,13 +479,12 @@ def read_latest(agent_state_dir: Path) -> Path | None:
     return session_file if archive.exists(session_file) else None
 
 
-# --- record ids ------------------------------------------------------------------
+# --- the journal ------------------------------------------------------------------
 
 _ID_BYTES = 4
 _PATH_KINDS = frozenset({"message", "mark"})
 _HEAD = re.compile(rb'^\{"id":"([^"]+)","parent":(?:null|"[^"]*"),"(kind|role)":"([^"]*)"')
 _CACHED_CHAINS = 64
-_PREAD_CHUNK = 1 << 20
 
 
 def on_path(record: dict) -> bool:
@@ -523,6 +492,29 @@ def on_path(record: dict) -> bool:
     bare message of a session that predates the record envelope."""
     kind = record.get("kind")
     return kind in _PATH_KINDS or (kind is None and "role" in record)
+
+
+def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, str, dict[str, Any] | None]]:
+    """Each line of the session file open as ``stream`` from the byte
+    ``start`` on: the offset it ends at, its text and its record, None when it
+    holds none. Every reader of a session file goes through here. Only LF ends
+    a line, and bytes that are not UTF-8 (a torn character from a crashed
+    writer) are replaced, so they never make the file unreadable. A last line
+    with no LF is left out unless it holds a record: a writer may still be in
+    it."""
+    stream.seek(start)
+    for line in stream:
+        start += len(line)
+        text = line.decode("utf-8", "replace")
+        try:
+            record = json.loads(text)
+        except ValueError:
+            record = None
+        if not isinstance(record, dict):
+            if not line.endswith(b"\n"):
+                return
+            record = None
+        yield start, text, record
 
 
 def new_id(taken: set[str]) -> str:
@@ -534,7 +526,8 @@ def new_id(taken: set[str]) -> str:
 
 @dataclass
 class _Chain:
-    """The ids of one session file and the id of its last path record."""
+    """The ids of one session file and the id of its last path record, read up
+    to ``offset``, the end of its last complete line."""
 
     device: int
     inode: int
@@ -563,74 +556,42 @@ class _Chain:
 
 
 # Held only to look a chain up or put it back: the file's own lock
-# (`_open_locked`) keeps the writers of one file apart, and a writer of
+# (`journal`) keeps the writers of one file apart, and a writer of
 # another must not wait for this one's fsync.
 _chains_lock = threading.Lock()
 _chains: OrderedDict[str, _Chain] = OrderedDict()
 
 
-def _chain(key: str, fd: int) -> tuple[_Chain, bool]:
-    """The chain of the file open at `fd`, brought up to its end, and whether
-    the file ends inside a line."""
-    info = os.fstat(fd)
+def _chain(key: str, stream: IO[bytes]) -> tuple[_Chain, int]:
+    """The chain of the file open as ``stream``, brought up to its end, and
+    the file's size: past the chain's offset when the file ends inside a line."""
+    info = os.fstat(stream.fileno())
     with _chains_lock:
         chain = _chains.get(key)
-    if chain is None or (chain.device, chain.inode) != (info.st_dev, info.st_ino) or info.st_size < chain.offset:
-        chain = _Chain(info.st_dev, info.st_ino)
-    # Chunked: a cold cache on a 100+ MB session must not load the whole
-    # file at once just to collect ids. The
-    # read position advances by bytes READ; `chain.offset` stays at the byte
-    # after the last complete line, so a torn tail is re-fed on the next
-    # append. Chunks split on LF only, so a boundary inside a multibyte
-    # character cannot corrupt a line; the carry holds one partial line
-    # (bounded by the record size, never the file size).
-    read = chain.offset
-    carry = b""
-    while read < info.st_size:
-        chunk = os.pread(fd, min(_PREAD_CHUNK, info.st_size - read), read)
-        if not chunk:
-            break
-        read += len(chunk)
-        data = carry + chunk
-        fed = data.rfind(b"\n") + 1
-        for line in data[:fed].split(b"\n")[:-1]:
-            chain.feed(line)
-        carry = data[fed:]
-        if fed:
-            chain.offset = read - len(carry)
-    with _chains_lock:
-        _chains[key] = chain
+        if chain is None or (chain.device, chain.inode) != (info.st_dev, info.st_ino) or info.st_size < chain.offset:
+            chain = _chains[key] = _Chain(info.st_dev, info.st_ino)
         _chains.move_to_end(key)
         while len(_chains) > _CACHED_CHAINS:
             _chains.popitem(last=False)
-    return chain, chain.offset < info.st_size
+    stream.seek(chain.offset)
+    for line in stream:
+        if line.endswith(b"\n"):
+            chain.feed(line)
+            chain.offset += len(line)
+    return chain, info.st_size
 
 
-def _encode(record: dict) -> bytes:
-    return (json.dumps(record, separators=(",", ":"), default=str) + "\n").encode("utf-8")
-
-
-def _linked(record: dict, record_id: str, parent: str | None) -> dict:
-    return {"id": record_id, "parent": parent, **{k: v for k, v in record.items() if k not in ("id", "parent")}}
-
-
-def _open_locked(session_file: Path, mode: str, **open_kw):
-    """Open `session_file`, take the exclusive lock, and make sure the
-    descriptor still names the file the path names. A rotation that moved it
-    to the archive while we waited leaves us locked on the unlinked old inode;
-    a write there is lost. Reopen and relock until the descriptor is the
-    named file. Under this thread's own hold (`journal`) it only opens."""
-    if oslock.holds_journal(session_file):
-        stream = open(session_file, mode, **open_kw)
-        if "a" in mode:
-            stream.seek(0, os.SEEK_END)
-        return stream
-    attempt_mode = mode
+def _open_locked(session_file: Path, *, create: bool) -> IO[bytes]:
+    """`session_file` open to read and append under the exclusive lock, on the
+    file the path names: a rotation that moved it to the archive while this
+    waited for the lock leaves it on the unlinked old inode, where a write is
+    lost, so it is put back and opened again. Only the first try creates a
+    file."""
     for attempt in range(3):
-        if attempt:
-            # `js rotate` may have moved it to the archive under our lock wait.
+        if not session_file.exists():
             restore_rotated(session_file)
-        stream = open(session_file, attempt_mode, **open_kw)
+        flags = os.O_RDWR | os.O_APPEND | os.O_CLOEXEC | (os.O_CREAT if create and not attempt else 0)
+        stream = open(os.open(session_file, flags, 0o666), "a+b")
         try:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             opened = os.fstat(stream.fileno())
@@ -639,37 +600,43 @@ def _open_locked(session_file: Path, mode: str, **open_kw):
             except FileNotFoundError:
                 named = None
             if named is not None and (opened.st_dev, opened.st_ino) == (named.st_dev, named.st_ino):
-                if "a" in mode and attempt_mode != mode:
-                    # The retry lost O_APPEND (r+b); a write would land at the
-                    # front of the file. Seek to the end instead.
-                    stream.seek(0, os.SEEK_END)
                 return stream
         except BaseException:
             stream.close()
             raise
         stream.close()
-        attempt_mode = mode.replace("a", "r")
     raise OSError(errno.ESTALE, "session file kept being replaced", str(session_file))
 
 
+# The journals each thread holds, by `file_key`: the stream `journal` opened.
+_held = threading.local()
+
+
 @contextlib.contextmanager
-def journal(session_file: Path):
-    """Hold the journal `session_file` exclusive for this thread, reentrantly
-    (`oslock.hold_journal`): every read and append it makes meanwhile, and
-    no other open, in this process or another, gets in. A file that is not
-    there (a session not saved, or removed) is not held."""
-    session_file = Path(session_file)
-    if session_file == Path(os.devnull):
-        yield
+def journal(session_file: Path, *, create: bool = False) -> Iterator[IO[bytes] | None]:
+    """Hold the journal `session_file` exclusive for this thread, and give
+    the stream, open to read and append, that it is read and written through
+    meanwhile; no other open, in this process or another, gets in. Held
+    again by the same thread, it is the same stream. A rotated journal is put
+    back first. None when there is no such file, unless `create` makes it."""
+    held = _held.__dict__
+    key = file_key(str(session_file))
+    if key in held:
+        yield held[key]
         return
-    if not session_file.exists():
-        restore_rotated(session_file)
-    if not session_file.exists():
-        yield
+    try:
+        opened = _open_locked(Path(session_file), create=create)
+    except FileNotFoundError:
+        if create:
+            raise
+        yield None
         return
-    opened = contextlib.nullcontext() if oslock.holds_journal(session_file) else _open_locked(session_file, "rb")
-    with oslock.hold_journal(session_file, opened):
-        yield
+    with opened as stream:
+        held[key] = stream
+        try:
+            yield stream
+        finally:
+            del held[key]
 
 
 @functools.lru_cache(maxsize=4096)
@@ -680,42 +647,67 @@ def file_key(session_file: str) -> str:
     return str(Path(session_file).resolve(strict=False))
 
 
+def _write(stream: IO[bytes], data: bytes) -> None:
+    """Append ``data`` past the stream's buffer, so a write that fails leaves
+    nothing in it to be written later."""
+    rest = memoryview(data)
+    try:
+        while rest:
+            rest = rest[os.write(stream.fileno(), rest):]
+    finally:
+        stream.seek(0, os.SEEK_END)
+
+
 def append(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> dict[str, Any]:
-    """Append `record` to `session_file` under an exclusive lock, with a fresh
-    id and its parent, and fsync, once the images it names are linked into
-    the chat's `images/` (`js.media`; OSError when one cannot be). Returns
-    the record as written. A record for
-    os.devnull, the file of a session that is not saved, is discarded.
-    ``sync=False`` leaves the fsync to the next record that has one, which
-    covers the whole file: for bookkeeping a message always follows."""
+    """Append `record` to `session_file` (`append_all`); returns it as written."""
+    return append_all(session_file, [record], sync=sync)[0]
+
+
+def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool = True) -> list[dict[str, Any]]:
+    """Append `records` to `session_file` under its lock in one write, each
+    with a fresh id and its parent, and fsync, once the images they name are
+    linked into the chat's `images/` (`js.media`; OSError when one cannot
+    be). All of them are written or, when the write fails, none. Returns the
+    records as written. Records for os.devnull, the file of a session that is
+    not saved, are discarded. ``sync=False`` leaves the fsync to the next
+    append that has one, which covers the whole file: for bookkeeping a
+    message always follows."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
-        return dict(record)
+        return [dict(record) for record in records]
     session_file.parent.mkdir(parents=True, exist_ok=True)
-    if not session_file.exists():
-        # Appending to a rotated session's live path would start it empty.
-        restore_rotated(session_file)
-    key = file_key(str(session_file))
-    parts = media.parts_of(record)
+    parts = [part for record in records for part in media.parts_of(record)]
     if parts:
         # The images first: a record must never be durable while its image is not.
         media.link_into(chat_of(session_file), parts)
-    with _open_locked(session_file, "a+b") as stream:
-        fd = stream.fileno()
-        chain, torn = _chain(key, fd)
-        linked = _linked(record, new_id(chain.taken), chain.leaf)
-        # A line a crashed writer left unfinished is closed first, so this
-        # record does not run into it.
-        data = (b"\n" if torn else b"") + _encode(linked)
-        stream.write(data)
-        stream.flush()
-        if sync:
-            os.fsync(fd)
-        chain.taken.add(linked["id"])
-        if on_path(linked):
-            chain.leaf = linked["id"]
-        chain.offset = os.fstat(fd).st_size
-    return linked
+    with journal(session_file, create=True) as stream:
+        chain, size = _chain(file_key(str(session_file)), stream)
+        written, leaf = [], chain.leaf
+        for record in records:
+            record_id = new_id(chain.taken)
+            chain.taken.add(record_id)
+            written.append({"id": record_id, "parent": leaf,
+                            **{key: value for key, value in record.items() if key not in ("id", "parent")}})
+            if on_path(record):
+                leaf = record_id
+        # A line a crashed writer left unfinished is closed first, so these
+        # records do not run into it.
+        data = b"\n" if size > chain.offset else b""
+        data += b"".join((json.dumps(record, separators=(",", ":"), default=str) + "\n").encode("utf-8")
+                         for record in written)
+        try:
+            _write(stream, data)
+            if sync:
+                os.fsync(stream.fileno())
+        except OSError:
+            # Half a save must not stand: a rollback mark without the messages
+            # that follow it would drop them on the next load.
+            with contextlib.suppress(OSError):
+                os.truncate(session_file, size)
+            raise
+        chain.leaf = leaf
+        chain.offset = size + len(data)
+    return written
 
 
 def work_dir(agent_id: str, session_file: Path | None) -> Path:
