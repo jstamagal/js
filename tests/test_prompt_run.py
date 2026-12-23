@@ -6,6 +6,7 @@ nothing or is interrupted."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import ai
@@ -123,6 +124,28 @@ def test_a_stats_file_records_the_answered_turn(tmp_path, monkeypatch):
     assert (written["agent"], written["model"]) == ("voice", "offline-test-model")
     [row] = written["turns"]
     assert (row["prompt"], row["ok"], row["error"]) == ("question", True, None)
+
+
+def _cut(text: str):
+    """A reply the output cap cut short."""
+    return replace(reply(text=text), finish_reason="incomplete:max_output_tokens",
+                   incomplete_reason="max_output_tokens")
+
+
+@pytest.mark.parametrize("replies, answer", [
+    ([_cut("1 2 3 "), _cut("4 5 6 "), reply(text="7 8")], "1 2 3 4 5 6 7 8"),
+    ([reply(("c1", "read", '{"path": "a.txt"}'), text="Reading. "), _cut("1 2 "), reply(text="3")], "1 2 3"),
+    ([_cut("Reading. "), reply(("c1", "read", '{"path": "a.txt"}')), reply(text="done")], "done"),
+], ids=["cut twice", "cut after a tool", "a tool after the cut"])
+def test_an_answer_the_output_cap_cut_short_prints_whole(tmp_path, monkeypatch, capsys, replies, answer):
+    _agent(tmp_path, monkeypatch, {"agent.yaml": "tools: [read]\n"})
+    (tmp_path / "a.txt").write_text("text", encoding="utf-8")
+    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 1000)
+    left = iter(replies)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(left))
+
+    assert js(monkeypatch, "--max-out", "1000", "-p", "count") == 0
+    assert capsys.readouterr().out == f"{answer}\n"
 
 
 def test_a_json_run_that_saves_nothing_names_no_session(tmp_path, monkeypatch, capsys):

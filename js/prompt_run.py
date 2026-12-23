@@ -514,12 +514,18 @@ def _say_board(root: Path) -> None:
 
 def _turn_answer(messages: list[dict]) -> str:
     """The answer of the turn that ended ``messages``: the text of its last
-    assistant message, "" when that message has none."""
+    assistant message, after the text of each one before it that the output
+    cap cut short. "" when they have none."""
+    parts: list[str] = []
+    resumed = True
     for message in reversed(messages):
         role = message.get("role")
-        if role == "user":
-            break
-        if role == "assistant":
+        if role == "assistant" and resumed:
             content = message.get("content")
-            return content.strip() if isinstance(content, str) else ""
-    return ""
+            parts.append(content if isinstance(content, str) else "")
+            resumed = False
+        elif message.get("resume_nudge"):
+            resumed = True
+        elif role == "user" or parts:
+            break
+    return "".join(reversed(parts)).strip()

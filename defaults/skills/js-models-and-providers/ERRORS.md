@@ -58,8 +58,8 @@ Outages are worded through `network_display.outage_failure` (`... is overloaded 
 ## 3. "The model returned no answer."
 
 A `-p` run prints `The model returned no answer.` and exits 1 when
-the text of the last assistant message after the last user record is empty.
-A resume nudge counts as a user record. The causes in the code:
+the last assistant message after the last user record has no text. A reply
+the output cap cut short counts with the replies that resumed it. The causes in the code:
 
 | Cause | How you can tell | Fix |
 | --- | --- | --- |
