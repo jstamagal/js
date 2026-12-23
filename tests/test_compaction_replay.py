@@ -6,7 +6,7 @@ from dataclasses import replace
 import ai
 import pytest
 from test_compaction_breaker_and_cache import _config, _turn
-from test_lazy_tool_discovery import _result
+from turn_driver import reply
 
 from js import compaction, compaction_summary, context_window, model_client, runtime
 from js.toolkit import ToolContext
@@ -50,13 +50,13 @@ class _Provider:
         kwargs = {**kwargs, "messages": list(kwargs["messages"])}  # the turn appends to its list
         if not self.is_summary(kwargs):
             self.turns.append(kwargs)
-            return _result(text="done")
+            return reply(text="done")
         self.summaries.append(kwargs)
         if len(kwargs["messages"]) == 1:
-            return _result(text=CHECKPOINT)
+            return reply(text=CHECKPOINT)
         if self.refuse_replay:
             raise ai.ProviderAPIError(self.refuse_replay, provider="openai")
-        return _result(text=self.replay_reply)
+        return reply(text=self.replay_reply)
 
 
 def _dump(messages) -> list[dict]:

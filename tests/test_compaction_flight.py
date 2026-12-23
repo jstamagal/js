@@ -87,7 +87,7 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
     from dataclasses import replace
 
     from repl_driver import output_of, run_async, within
-    from test_lazy_tool_discovery import _result
+    from turn_driver import reply
 
     from js import settings, supervisor
 
@@ -107,7 +107,7 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
 
     async def sdk(**kwargs):
         answered.set()
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(runtime.model_client, "_stream_async", sdk)
     immediate: list[str] = []

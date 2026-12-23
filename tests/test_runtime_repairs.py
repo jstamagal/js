@@ -6,14 +6,10 @@ from __future__ import annotations
 
 import json
 
-import ai
-import ai.types.messages
-import ai.types.usage
-from turn_driver import one_turn, recording, registry as turn_registry, run
+from turn_driver import one_turn, recording, registry as turn_registry, reply, run
 
 from js import runtime, tool_args, tool_errors
 from js.config import Config
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
@@ -48,22 +44,6 @@ def _config(tmp_path, settings: dict | None = None, **fields) -> Config:
         prompts_dir=tmp_path / "prompts",
         settings=settings or {},
         **fields,
-    )
-
-
-def _reply(calls: list[tuple[str, str, str]] | None = None, text: str = "") -> ModelStreamResult:
-    tool_calls = [ModelToolCall(id=cid, name=name, arguments=args) for cid, name, args in calls or []]
-    parts: list = [ai.types.messages.TextPart(text=text)] if text else []
-    parts += [ai.types.messages.ToolCallPart(tool_call_id=c.id, tool_name=c.name, tool_args=c.arguments)
-              for c in tool_calls]
-    return ModelStreamResult(
-        text=text,
-        tool_calls=tool_calls,
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=5, output_tokens=5),
-        finish_reason="tool_calls" if tool_calls else "stop",
-        assistant_message=ai.types.messages.Message(
-            role="assistant", parts=parts or [ai.types.messages.TextPart(text="")]),
     )
 
 
@@ -139,8 +119,8 @@ def test_promote_shell_dispatches_shell_and_records_the_repair(monkeypatch, tmp_
     registry = _registry(_tool("shell"))
     flight = tmp_path / "flight.jsonl"
     messages = _run(monkeypatch, tmp_path, registry, [
-        _reply([("c1", "promote_shell", '{"command": "echo hi"}')]),
-        _reply(text="done"),
+        reply(("c1", "promote_shell", '{"command": "echo hi"}')),
+        reply(text="done"),
     ], telemetry=runtime.Telemetry(flight))
 
     call = next(m for m in messages if m.get("tool_calls"))["tool_calls"][0]
@@ -222,7 +202,7 @@ def test_varied_errors_do_not_end_the_turn(monkeypatch, tmp_path):
     errors = iter(["ERROR: no such mode", "ERROR: permission denied", "ERROR: the index is locked",
                    "ERROR: no such mode", "ERROR: permission denied"])
     registry = _registry(_tool("flaky", handler=lambda **kwargs: next(errors)))
-    replies = [_reply([(f"c{n}", "flaky", "{}")]) for n in range(5)] + [_reply(text="done")]
+    replies = [reply((f"c{n}", "flaky", "{}")) for n in range(5)] + [reply(text="done")]
     messages = _run(monkeypatch, tmp_path, registry, replies)
 
     assert messages[-1]["content"] == "done"
@@ -232,7 +212,7 @@ def test_varied_errors_do_not_end_the_turn(monkeypatch, tmp_path):
 def test_a_repeated_error_steers_once_then_the_loop_continues(monkeypatch, tmp_path):
     outcomes = iter(["ERROR: deliberate failure"] * 3 + ["fine"])
     registry = _registry(_tool("flaky", handler=lambda **kwargs: next(outcomes)))
-    replies = [_reply([(f"c{n}", "flaky", "{}")]) for n in range(4)] + [_reply(text="done")]
+    replies = [reply((f"c{n}", "flaky", "{}")) for n in range(4)] + [reply(text="done")]
     messages = _run(monkeypatch, tmp_path, registry, replies, settings={"TOOL_ERRORS_MAX": 3})
 
     assert messages[-1]["content"] == "done"
@@ -266,7 +246,7 @@ def test_kernel_is_left_out_when_its_dependencies_are_missing(monkeypatch, tmp_p
 
     seen: list[dict] = []
     flight = tmp_path / "flight.jsonl"
-    _run(monkeypatch, tmp_path, registry, [_reply(text="done")], seen=seen,
+    _run(monkeypatch, tmp_path, registry, [reply(text="done")], seen=seen,
          telemetry=runtime.Telemetry(flight))
     assert "kernel" not in {tool.name for tool in seen[0]["tools"]}
     assert "read" in {tool.name for tool in seen[0]["tools"]}
@@ -301,7 +281,7 @@ def test_search_tool_keeps_its_place_when_the_turns_config_holds_its_key(monkeyp
     registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
     seen: list[dict] = []
     flight = tmp_path / "flight.jsonl"
-    _run(monkeypatch, tmp_path, registry, [_reply(text="done")], seen=seen,
+    _run(monkeypatch, tmp_path, registry, [reply(text="done")], seen=seen,
          telemetry=runtime.Telemetry(flight), config_fields={"exa_api_key": "key"})
     assert "exa_search" in {tool.name for tool in seen[0]["tools"]}
     assert "exa_search" not in [e["tool"] for e in _flight(flight) if e["kind"] == "tool_unpublished"]

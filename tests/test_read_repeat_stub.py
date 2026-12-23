@@ -8,7 +8,8 @@ import asyncio
 import json
 from dataclasses import replace
 
-from test_lazy_tool_discovery import _cfg, _result
+from test_lazy_tool_discovery import _cfg
+from turn_driver import reply
 
 from js import microcompact, runtime
 from js.toolkit import ToolContext, fs
@@ -28,7 +29,7 @@ def _run(tmp_path, monkeypatch, steps, *, context=None, between=None, **cfg_chan
     stops. ``between(messages, n)`` runs before model call ``n``."""
     messages = [{"role": "user", "content": "go"}]
     context = context or ToolContext(cwd=tmp_path)
-    results = iter([*(_result(*calls) for calls in steps), _result(text="done")])
+    results = iter([*(reply(*calls) for calls in steps), reply(text="done")])
     calls = {"n": 0}
 
     def model(**_kw):

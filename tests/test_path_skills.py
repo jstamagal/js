@@ -7,8 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
-from turn_driver import one_turn
+from test_lazy_tool_discovery import _cfg
+from turn_driver import one_turn, reply
 
 from js import memory, runtime, skills as skills_mod
 from js.toolkit import ToolContext, fs, fs_tools
@@ -47,8 +47,8 @@ def _run(project, monkeypatch, cfg, responses, context=None, *, prompt='work', s
 
 def _turn(project, monkeypatch, cfg, calls, context=None, **kwargs):
     """One turn: each call is its own model response, then a final answer."""
-    responses = iter([*(_result((f'c{i}', name, json.dumps(args))) for i, (name, args) in enumerate(calls)),
-                      _result(text='done')])
+    responses = iter([*(reply((f'c{i}', name, json.dumps(args))) for i, (name, args) in enumerate(calls)),
+                      reply(text='done')])
     return _run(project, monkeypatch, cfg, responses, context, **kwargs)
 
 
@@ -210,8 +210,8 @@ def test_failed_touch_offers_nothing(project, monkeypatch):
 
 def test_parallel_reads_in_one_batch_offer_once(project, monkeypatch):
     responses = iter([
-        _result(('a', 'read', '{"file_path":"src/main.rs"}'), ('b', 'read', '{"file_path":"src/lib.rs"}')),
-        _result(text='done'),
+        reply(('a', 'read', '{"file_path":"src/main.rs"}'), ('b', 'read', '{"file_path":"src/lib.rs"}')),
+        reply(text='done'),
     ])
     assert len(_reminders(_run(project, monkeypatch, _cfg(project), responses))) == 1
 

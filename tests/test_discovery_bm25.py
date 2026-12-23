@@ -5,9 +5,9 @@ import json
 import re
 
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
+from test_lazy_tool_discovery import _cfg
 from tool_loading import callable_names
-from turn_driver import one_turn
+from turn_driver import one_turn, reply
 
 from js import runtime
 from js.toolkit import ToolContext
@@ -137,10 +137,10 @@ def test_unloaded_tool_error_names_the_load_call_that_fixes_it(tmp_path, monkeyp
         return re.search(r'tool_discovery (\{.*?\})', error).group(1)
 
     steps = iter([
-        lambda: _result(('first', called, '{"command":"printf hi"}')),
-        lambda: _result(('load', 'tool_discovery', load_call_from_last_error())),
-        lambda: _result(('again', called, '{"command":"printf hi"}')),
-        lambda: _result(text='done'),
+        lambda: reply(('first', called, '{"command":"printf hi"}')),
+        lambda: reply(('load', 'tool_discovery', load_call_from_last_error())),
+        lambda: reply(('again', called, '{"command":"printf hi"}')),
+        lambda: reply(text='done'),
     ])
 
     def stream(**kwargs):

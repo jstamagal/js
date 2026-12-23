@@ -21,36 +21,13 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import ai
 from tool_loading import after_loading
+from turn_driver import reply
 
 from js import runtime, supervisor
 from js.config import Config
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
-
-
-def _stop(text: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(text)),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
-
-def _tool(name: str, args: str, call_id: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text="",
-        tool_calls=[ModelToolCall(id=call_id, name=name, arguments=args)],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=0, output_tokens=len(args)),
-        finish_reason="tool_calls",
-        assistant_message=ai.assistant_message(""),
-    )
 
 
 def _make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
@@ -122,15 +99,15 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
         text = _first_user_text(msgs) if loading else _pending_user_text(msgs)
         if text == "root":
             tasks = [f"child-{i}" for i in range(n_children)]
-            return _tool("task", json.dumps({"tasks": tasks, "agent_id": "worker"}), "p")
+            return reply(("p", "task", json.dumps({"tasks": tasks, "agent_id": "worker"})))
         if text.startswith("child-"):
-            return _tool("task", json.dumps({"tasks": [f"leaf-{text}"], "agent_id": "worker"}), "c" + text)
+            return reply(("c" + text, "task", json.dumps({"tasks": [f"leaf-{text}"], "agent_id": "worker"})))
         if text.startswith("leaf-"):
             # Grandchild: a real leaf tool that needs a pool thread, then stop.
-            return _tool("write", json.dumps({"file_path": str(tmp_path / f"{text}.txt"), "content": text}), "g" + text)
+            return reply(("g" + text, "write", json.dumps({"file_path": str(tmp_path / f"{text}.txt"), "content": text})))
         # Follow-up after a tool result: stop, echoing this turn's own prompt so
         # completion is observable up the tree.
-        return _stop(f"DONE:{_first_user_text(msgs)}")
+        return reply(text=f"DONE:{_first_user_text(msgs)}")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stub, "task", "write"))
 

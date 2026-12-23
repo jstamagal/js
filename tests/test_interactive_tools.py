@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from test_lazy_tool_discovery import _cfg, _result
+from test_lazy_tool_discovery import _cfg
+from turn_driver import reply
 
 from js import paths, runtime
 from js.toolkit import browser as browser_module
@@ -627,9 +628,9 @@ def test_browser_probe_runs_when_the_runtime_dispatches_it_on_a_live_loop(
         encoding="utf-8",
     )
     streamed = iter([
-        _result(("c1", "tool_discovery", json.dumps({"load": "native:browser_probe"}))),
-        _result(("c2", "browser_probe", json.dumps({"target": str(target), "settle_ms": 0}))),
-        _result(text="done"),
+        reply(("c1", "tool_discovery", json.dumps({"load": "native:browser_probe"}))),
+        reply(("c2", "browser_probe", json.dumps({"target": str(target), "settle_ms": 0}))),
+        reply(text="done"),
     ])
     monkeypatch.setattr(
         runtime.model_client, "stream_model_async", lambda **_kwargs: next(streamed)

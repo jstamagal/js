@@ -9,8 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
-from turn_driver import one_turn
+from test_lazy_tool_discovery import _cfg
+from turn_driver import one_turn, reply
 
 from js import memory, runtime
 from js.toolkit import ToolContext
@@ -26,7 +26,7 @@ def test_a_surface_saved_by_another_agent_is_not_restored(tmp_path, monkeypatch)
 
     def stream(**kwargs):
         seen.append([tool.name for tool in kwargs["tools"]])
-        return _result(text="ready")
+        return reply(text="ready")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     one_turn(cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),
@@ -47,7 +47,7 @@ def test_a_surface_saved_under_this_scope_is_restored(tmp_path, monkeypatch, cwd
 
     def stream(**kwargs):
         seen.append(sorted(tool.name for tool in kwargs["tools"]))
-        return _result(text="ready")
+        return reply(text="ready")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     one_turn(replace(cfg), "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),

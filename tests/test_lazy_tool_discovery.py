@@ -4,17 +4,13 @@ import asyncio
 import json
 from pathlib import Path
 
-import ai
-import ai.types.messages
-import ai.types.usage
 from tool_loading import callable_names
-from turn_driver import one_turn, run
+from turn_driver import one_turn, reply, run
 
 from js import context_budget, runtime, skills as skills_mod
 from js.config import Config
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext, discovery
 from js.toolkit.registry import build_default_registry
 
@@ -35,24 +31,6 @@ def _names(surface) -> list[str]:
 
 def _spec_names(specs: list[dict]) -> list[str]:
     return [spec["function"]["name"] for spec in specs]
-
-
-def _result(*calls: tuple[str, str, str], text: str = "") -> ModelStreamResult:
-    tool_calls = [ModelToolCall(id=call_id, name=name, arguments=args) for call_id, name, args in calls]
-    parts: list = [
-        ai.types.messages.ToolCallPart(tool_call_id=call.id, tool_name=call.name, tool_args=call.arguments)
-        for call in tool_calls
-    ]
-    if text or not parts:
-        parts.append(ai.types.messages.TextPart(text=text))
-    return ModelStreamResult(
-        text=text,
-        tool_calls=tool_calls,
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=100, output_tokens=1),
-        finish_reason="tool_calls" if tool_calls else "stop",
-        assistant_message=ai.messages.Message(role="assistant", parts=parts),
-    )
 
 
 def _cfg(tmp_path: Path, settings: dict | None = None) -> Config:
@@ -185,9 +163,9 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
         assert [item["id"] for item in found] == ["skill:inspect"]
         calls.append(kwargs)
         if len(calls) == 1:
-            return _result(("load-skill", "skill", json.dumps({"name": "inspect"})))
+            return reply(("load-skill", "skill", json.dumps({"name": "inspect"})))
         assert "read" in callable_names(kwargs)
-        return _result(text="done")
+        return reply(text="done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     messages = [{"role": "user", "content": "Inspect the assembly"}]
@@ -328,11 +306,8 @@ def test_discovery_cannot_authorize_another_call_from_same_response(monkeypatch,
     calls: list[set[str]] = []
     results = iter(
         [
-            _result(
-                ("discover", "tool_discovery", '{"load":"native:browser_probe"}'),
-                ("probe", "browser_probe", "{}"),
-            ),
-            _result(text="done"),
+            reply(("discover", "tool_discovery", '{"load":"native:browser_probe"}'), ("probe", "browser_probe", "{}")),
+            reply(text="done"),
         ]
     )
 
@@ -365,8 +340,8 @@ def test_runtime_ignores_configured_alias_that_uses_discovery_name(monkeypatch, 
     calls: list[list[dict]] = []
     results = iter(
         [
-            _result(("discover", "tool_discovery", '{"kind":"native"}')),
-            _result(text="done"),
+            reply(("discover", "tool_discovery", '{"kind":"native"}')),
+            reply(text="done"),
         ]
     )
 
@@ -399,10 +374,10 @@ def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn
     calls: list[set[str]] = []
     results = iter(
         [
-            _result(("discover", "tool_discovery", '{"load":"native:browser_probe"}')),
-            _result(("probe", "Probe", "{}")),
-            _result(text="done"),
-            _result(text="later"),
+            reply(("discover", "tool_discovery", '{"load":"native:browser_probe"}')),
+            reply(("probe", "Probe", "{}")),
+            reply(text="done"),
+            reply(text="later"),
         ]
     )
 
@@ -446,8 +421,8 @@ def test_context_budget_tool_tokens_track_the_emitted_schema_set(monkeypatch, tm
     estimates: list[int] = []
     results = iter(
         [
-            _result(("discover", "tool_discovery", '{"load":"native:browser_probe"}')),
-            _result(text="done"),
+            reply(("discover", "tool_discovery", '{"load":"native:browser_probe"}')),
+            reply(text="done"),
         ]
     )
 
@@ -503,12 +478,12 @@ def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp
     (tmp_path / "note.txt").write_text("hello\n", encoding="utf-8")
     requests: list[tuple[str, list[str]]] = []
     results = iter([
-        _result(("load", "tool_discovery", '{"load":"native:shell"}')),
-        _result(("direct", "shell", '{"command":"printf direct-ran"}')),
-        _result(("through", "tool_discovery", '{"call":"shell","arguments":{"command":"printf through-ran"}}')),
-        _result(("skill", "tool_discovery", '{"load":"skill:inspect"}')),
-        _result(("read", "tool_discovery", '{"call":"read","arguments":{"file_path":"note.txt"}}')),
-        _result(text="done"),
+        reply(("load", "tool_discovery", '{"load":"native:shell"}')),
+        reply(("direct", "shell", '{"command":"printf direct-ran"}')),
+        reply(("through", "tool_discovery", '{"call":"shell","arguments":{"command":"printf through-ran"}}')),
+        reply(("skill", "tool_discovery", '{"load":"skill:inspect"}')),
+        reply(("read", "tool_discovery", '{"call":"read","arguments":{"file_path":"note.txt"}}')),
+        reply(text="done"),
     ])
 
     def stream(**kwargs):
@@ -538,11 +513,11 @@ def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp
 
 def test_a_call_through_discovery_is_held_to_the_tools_own_schema(monkeypatch, tmp_path):
     results = iter([
-        _result(("load", "tool_discovery", '{"load":"native:shell"}')),
-        _result(("bad", "tool_discovery", '{"call":"shell","arguments":{"nope":1}}'),
-                ("unloaded", "tool_discovery", '{"call":"read","arguments":{"file_path":"x"}}'),
-                ("self", "tool_discovery", '{"call":"tool_discovery","arguments":{}}')),
-        _result(text="done"),
+        reply(("load", "tool_discovery", '{"load":"native:shell"}')),
+        reply(("bad", "tool_discovery", '{"call":"shell","arguments":{"nope":1}}'),
+              ("unloaded", "tool_discovery", '{"call":"read","arguments":{"file_path":"x"}}'),
+              ("self", "tool_discovery", '{"call":"tool_discovery","arguments":{}}')),
+        reply(text="done"),
     ])
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: next(results))
     messages = [{"role": "user", "content": "work"}]

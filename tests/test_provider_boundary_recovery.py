@@ -6,7 +6,8 @@ from pathlib import Path
 
 import ai
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
+from test_lazy_tool_discovery import _cfg
+from turn_driver import reply
 
 from js import (
     compaction_summary,
@@ -61,7 +62,7 @@ def test_summary_partitions_through_real_boundary(monkeypatch, tmp_path, persist
         if persistent or len(payloads) == 1:
             raise error
         entries, previous = payloads[-1]
-        return _result(text=";".join(([previous] if previous else []) + entries))
+        return reply(text=";".join(([previous] if previous else []) + entries))
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     messages = [{"role": "user", "content": f"entry {i}"} for i in range(32)]
@@ -91,7 +92,7 @@ def test_runtime_recovers_through_real_boundary(monkeypatch, tmp_path, kind, per
         attempts.append(kwargs)
         if persistent or len(attempts) == 1:
             raise error
-        return _result(text="recovered")
+        return reply(text="recovered")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     monkeypatch.setattr(turn_call, "_backoff", lambda *_: 0)
@@ -152,7 +153,7 @@ def test_runtime_banner_and_budget_share_configured_window(monkeypatch, tmp_path
             events.append((kind, fields))
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     asyncio.run(runtime.run_turn_async(
@@ -172,7 +173,7 @@ def test_run_line_names_the_base_url_a_model_with_no_provider_goes_to(monkeypatc
 
     async def sdk(**kwargs):
         assert kwargs["model"].provider.base_url == "http://local.test:8080/v1"
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     asyncio.run(runtime.run_turn_async(
@@ -190,7 +191,7 @@ def test_run_line_shows_the_connect_and_first_byte_timeouts(monkeypatch, tmp_pat
     cfg = replace(_config(tmp_path), trace=True, settings={"CONNECT_TIMEOUT": 41, "FIRST_BYTE_TIMEOUT": 613})
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     asyncio.run(runtime.run_turn_async(
@@ -210,7 +211,7 @@ def test_in_turn_compaction_announces_and_records_trigger(monkeypatch, tmp_path,
                 {"role": "user", "content": "continue"}]
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def summarize(*args, **kwargs):
         return "Earlier work summary"
@@ -244,7 +245,7 @@ def test_large_output_cap_keeps_small_conversation_intact(monkeypatch, tmp_path)
     summaries = []
 
     async def sdk(**kwargs):
-        return _result(text="ok")
+        return reply(text="ok")
 
     async def summarize(*args, **kwargs):
         summaries.append(args)
@@ -282,7 +283,7 @@ def test_overflow_clearing_is_visible_with_stdout_redirected(monkeypatch, tmp_pa
         calls.append(kwargs)
         if len(calls) == 1:
             raise _overflow()
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -326,8 +327,8 @@ def test_cached_agent_loop_keeps_context_without_repeated_summaries(monkeypatch,
     async def response(**kwargs):
         calls.append(kwargs)
         index = len(calls)
-        result = (_result((f"c{index}", "tool_discovery", "{}"), text="continue")
-                  if index <= 11 else _result(text="finished"))
+        result = (reply((f"c{index}", "tool_discovery", "{}"), text="continue")
+                  if index <= 11 else reply(text="finished"))
         return replace(result, usage=Usage(input_tokens=64000, cache_read_tokens=63000, output_tokens=500))
 
     async def dispatch(tool_calls, telemetry, cap_bytes, trace, error_tracker, registry, context, loop, progress):
@@ -369,7 +370,7 @@ def test_run_line_shows_the_effort_the_request_carries(monkeypatch, tmp_path, ca
 
     async def sdk(**kwargs):
         sent.append(request_params.wire_fields(kwargs["params"]))
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     asyncio.run(runtime.run_turn_async(

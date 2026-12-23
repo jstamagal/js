@@ -12,45 +12,17 @@ import json
 import threading
 import time
 
-import ai
-import ai.types.usage
 import pytest
 from repl_driver import run_async
+from turn_driver import reply
 
 from js import attach, cli, memory, runtime, supervisor, turn_budget, turn_dispatch
 from js.config import from_env
 from js.memory import load_replay_messages
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit.core import Tool, ToolContext
 from js.toolkit.registry import ToolRegistry
 
 INJECTED = "injected-turn-failure"
-
-
-def _text(text: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text,
-        tool_calls=[],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
-        finish_reason="stop",
-        assistant_message=ai.assistant_message(text),
-    )
-
-
-def _call(name: str, call_id: str) -> ModelStreamResult:
-    message = ai.types.messages.Message(
-        role="assistant",
-        parts=[ai.types.messages.ToolCallPart(tool_call_id=call_id, tool_name=name, tool_args="{}")],
-    )
-    return ModelStreamResult(
-        text="",
-        tool_calls=[ModelToolCall(id=call_id, name=name, arguments="{}")],
-        reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
-        finish_reason="tool_calls",
-        assistant_message=message,
-    )
 
 
 def _last_user_text(convo) -> str:
@@ -142,9 +114,9 @@ def _answer_with(monkeypatch, *, point: str, failing: _Failing) -> list[str]:
                 kwargs["on_text"]("partial answer ")
                 failing.fail()
             if point == "dispatch":
-                return _call("nap", "call_nap")
+                return reply(("call_nap", "nap", "{}"))
         answered.append(last)
-        return _text(f"reply to {last}")
+        return reply(text=f"reply to {last}")
 
     monkeypatch.setattr(runtime, "run_turn_async", run_turn_async)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)

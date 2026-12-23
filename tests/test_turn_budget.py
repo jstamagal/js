@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import ai
 import pytest
-from test_lazy_tool_discovery import _cfg, _result
+from test_lazy_tool_discovery import _cfg
+from turn_driver import reply
 
 from js import (
     compaction,
@@ -64,7 +65,7 @@ def test_overflow_cleared_resends_the_rebuilt_conversation_from_the_top(monkeypa
         calls.append(kwargs)
         if len(calls) == 1:
             raise _overflow()
-        return _result(text="ok")
+        return reply(text="ok")
 
     monkeypatch.setattr(model_client, "stream_model_async", stream)
     messages = _tool_history(22)

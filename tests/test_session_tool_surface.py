@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 
-from test_lazy_tool_discovery import _cfg, _result
-from turn_driver import config, one_turn, run
+from test_lazy_tool_discovery import _cfg
+from turn_driver import config, one_turn, reply, run
 
 from js import debug_trace, memory, runtime
 from js.toolkit import ToolContext, discovery
@@ -14,10 +14,10 @@ from js.toolkit.registry import build_default_registry
 def test_loaded_tools_survive_next_turn_and_fresh_context(tmp_path, monkeypatch):
     emitted = []
     results = iter([
-        _result(('load', 'tool_discovery', '{"load":"native:shell"}')),
-        _result(text='ready'),
-        _result(('run', 'shell', '{"command":"printf retained"}')),
-        _result(text='done'),
+        reply(('load', 'tool_discovery', '{"load":"native:shell"}')),
+        reply(text='ready'),
+        reply(('run', 'shell', '{"command":"printf retained"}')),
+        reply(text='done'),
     ])
     def stream(**kwargs):
         emitted.append([t.name for t in kwargs['tools']])
@@ -39,8 +39,8 @@ def test_loaded_tools_survive_next_turn_and_fresh_context(tmp_path, monkeypatch)
 
 def test_unloaded_calls_explain_recovery_without_spending_retry_budget(monkeypatch, tmp_path):
     results = iter([
-        _result(*[(f'c{i}', 'shell', json.dumps({'command': f'echo {i}'})) for i in range(3)]),
-        _result(text='recovered'),
+        reply(*[(f'c{i}', 'shell', json.dumps({'command': f'echo {i}'})) for i in range(3)]),
+        reply(text='recovered'),
     ])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(results))
     messages = [{'role': 'user', 'content': 'run'}]
@@ -55,8 +55,8 @@ def test_unloaded_calls_explain_recovery_without_spending_retry_budget(monkeypat
 
 def test_tool_surface_reset_and_policy_reduction(tmp_path, monkeypatch):
     emitted = []
-    responses = iter([_result(('load', 'tool_discovery', '{"load":"native:shell"}')),
-                      _result(text='done'), _result(text='reduced'), _result(text='reset')])
+    responses = iter([reply(('load', 'tool_discovery', '{"load":"native:shell"}')),
+                      reply(text='done'), reply(text='reduced'), reply(text='reset')])
     def stream(**kwargs):
         emitted.append([t.name for t in kwargs['tools']])
         return next(responses)
@@ -77,7 +77,7 @@ def test_tool_surface_reset_and_policy_reduction(tmp_path, monkeypatch):
 def test_sessionless_loading_does_not_fsync_devnull(tmp_path, monkeypatch):
     from dataclasses import replace
     from pathlib import Path
-    results = iter([_result(('load', 'tool_discovery', '{"load":"native:shell"}')), _result(text='done')])
+    results = iter([reply(('load', 'tool_discovery', '{"load":"native:shell"}')), reply(text='done')])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(results))
     messages = [{'role': 'user', 'content': 'load'}]
     one_turn(replace(_cfg(tmp_path), session_file=Path('/dev/null')), 'system', messages,
@@ -127,10 +127,10 @@ def test_unknown_tool_error_names_only_tools_the_agent_has(tmp_path):
 
 def test_load_does_not_authorize_sibling_and_next_call_can_recover(tmp_path, monkeypatch):
     responses = iter([
-        _result(('load', 'tool_discovery', '{"load":"native:shell"}'),
+        reply(('load', 'tool_discovery', '{"load":"native:shell"}'),
                 ('early', 'shell', '{"command":"printf early"}')),
-        _result(('later', 'shell', '{"command":"printf recovered"}')),
-        _result(text='done'),
+        reply(('later', 'shell', '{"command":"printf recovered"}')),
+        reply(text='done'),
     ])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(responses))
     messages = [{'role': 'user', 'content': 'run'}]
@@ -149,7 +149,7 @@ def test_restored_native_tools_obey_new_alias_profile(tmp_path, monkeypatch):
     seen = []
     def stream(**kwargs):
         seen.extend(tool.name for tool in kwargs['tools'])
-        return _result(text='ready')
+        return reply(text='ready')
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)
     one_turn(cfg, 'system', [{'role': 'user', 'content': 'hi'}], runtime.Telemetry(None),
                      tool_registry=build_default_registry().select(['shell:lazy']), tool_context=ToolContext(cwd=tmp_path))
