@@ -26,14 +26,13 @@ from getpass import getpass
 from pathlib import Path
 from typing import Any
 
-from . import messages as msgs, paths, providers
+from . import logins, messages as msgs, paths, providers
 
 # The API shapes a login of your own takes: the custom endpoints of
 # `providers` (their ids are the shape ids the login screen offers).
-SHAPES = ("openai-completions", "openai-responses", "anthropic-custom", "cliproxyapi")
+SHAPES = tuple(shape.id for shape in logins.API_SHAPES)
 # What the test request asks.
 TEST_PROMPT = "1+1="
-_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 # Words in a model id that make it something other than a chat model.
 _NOT_CHAT = frozenset({
     "image", "images", "imagine", "imagen", "dall", "video", "veo", "sora", "tts", "audio", "speech",
@@ -204,8 +203,6 @@ def login_main(argv: list[str], *, prog: str = "js auth login", models: bool = F
 
 def logout_main(argv: list[str], *, prog: str = "js auth logout") -> int:
     """`js auth logout NAME`: the login and its cached models removed."""
-    from . import logins
-
     wants_json = "--json" in argv
     out = _Out(json_mode=wants_json)
     parser = logout_parser(prog)
@@ -234,7 +231,7 @@ def logout_main(argv: list[str], *, prog: str = "js auth logout") -> int:
 
 def list_main(argv: list[str], *, prog: str = "js auth list") -> int:
     """`js auth list`: every saved login, its endpoint, key and models."""
-    from . import listings, logins
+    from . import listings
 
     args = list_parser(prog).parse_args(argv)
     cache = logins.load_model_cache()
@@ -331,7 +328,7 @@ def _shown(path: Path) -> str:
 
 
 def _key_shown(login: Any, *, always: bool = False) -> str:
-    from . import logins, paranoid
+    from . import paranoid
 
     if login.provider_api_key_link:
         return login.provider_api_key_link
@@ -400,36 +397,28 @@ class _Target:
     existing: Any
 
 
-def _known_provider(provider_id: str) -> str | None:
-    """``provider_id`` as js's registry names it, or None when it names no
-    provider js knows. A saved login of your own is not one."""
-    normalized = providers.normalize_provider_id(provider_id) or provider_id
-    for provider in providers.login_providers():
-        if provider.id == normalized:
-            return provider.id
-    return None
-
-
 def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
     """Which login the command line saves, and on what provider."""
     name, provider = args.target, args.api
     if args.provider is not None:
         if args.api is not None:
             raise _Usage(msgs.AUTH_CONFLICT.said(first="--provider", second="--api"))
-        provider = _known_provider(args.provider)
-        if provider is None or provider in SHAPES:
+        known = logins.known_provider(args.provider)
+        if known is None or known.id in SHAPES:
             raise _Usage(msgs.AUTH_UNKNOWN_PROVIDER.said(provider=args.provider, shapes=_shapes()))
+        provider = known.id
         if name is None:
             name = provider
     if name is None:
         name = ask.need("NAME", msgs.AUTH_WHY_NAME.said(), msgs.AUTH_ASK_NAME.words())
     name = name.strip()
-    if not _NAME.fullmatch(name):
+    if not logins.is_name(name):
         raise _Usage(msgs.AUTH_BAD_NAME.said(name=name))
     name = providers.normalize_provider_id(name) or name
     existing = saved.get(name)
     if provider is None and existing is None:
-        provider = _known_provider(name)
+        known = logins.known_provider(name)
+        provider = known.id if known is not None else None
         if provider is None:
             provider = ask.need("--api", msgs.AUTH_WHY_NEW_NAME.said(name=name),
                                 msgs.AUTH_ASK_SHAPE.words(name=name, shapes=_shapes()), default=SHAPES[0])
@@ -452,8 +441,6 @@ def _headers(raw: list[str], current: dict[str, str]) -> dict[str, str]:
 
 
 def _key_input(text: str) -> str:
-    from . import logins
-
     return text if logins.is_key_link(text) else text.strip()
 
 
@@ -475,11 +462,72 @@ def _flag_key(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _checked_url(url: str) -> str:
+    if not re.match(r"https?://\S+$", url):
+        raise _Usage(msgs.AUTH_BAD_URL.said(url=url))
+    return url
+
+
+def _base_url(args: argparse.Namespace, existing: Any, provider: Any, sdk: str | None, ask: _Asker) -> str | None:
+    """The login's base URL; None where the provider's SDK knows its own."""
+    if args.base_url:
+        return _checked_url(args.base_url.strip())
+    if existing is not None and existing.provider_base_url:
+        return existing.provider_base_url
+    if provider.default_base_url and not provider.local:
+        return provider.default_base_url
+    if not sdk or sdk == provider.id:
+        return None
+    seed = providers.first_env(provider.base_url_env) or provider.default_base_url or ""
+    why = (msgs.AUTH_WHY_URL_LOCAL.said(provider=provider.id, url=seed) if provider.local and seed
+           else msgs.AUTH_WHY_URL.said(provider=provider.id))
+    url = ask.need("--base-url", why, msgs.LOGIN_ASK_BASE_URL.words(), default=seed)
+    return _checked_url(url) if url else None
+
+
+def _typed_key(text: str) -> tuple[str, str | None]:
+    """A key as given: itself, or what the file it links to holds, and the link."""
+    if not logins.is_key_link(text):
+        return text, None
+    try:
+        return logins.read_key_link(text), text
+    except logins.KeyLinkError as exc:
+        raise _Usage(msgs.of_error(exc)) from exc
+
+
+def _key(args: argparse.Namespace, existing: Any, provider: Any, ask: _Asker, out: _Out) -> tuple[str | None, str | None]:
+    """The login's key and the link it is read from: the flags', the saved
+    one, the provider's own default, the one asked for, else a placeholder."""
+    given = _flag_key(args)
+    if given is not None:
+        return _typed_key(given) if args.api_key_env is None else (given, None)
+    if existing is not None and (existing.provider_api_key or existing.provider_api_key_link):
+        return existing.provider_api_key, existing.provider_api_key_link
+    if provider.default_api_key is not None or not provider.requires_api_key:
+        return provider.default_api_key, None
+    keyless = logins.keyless(provider)
+    if ask.enabled or not keyless:
+        flag = "--api-key or --api-key-env"
+        in_env = logins.env_key(provider)
+        why = msgs.AUTH_WHY_KEY.said(provider=provider.id,
+                                     hint=msgs.AUTH_ENV_KEY_HINT.said(name=in_env[0]) if in_env else "")
+        entered = ask.need(flag, why, (msgs.LOGIN_ASK_KEY_OPTIONAL if keyless else msgs.LOGIN_ASK_KEY).words(),
+                           secret=True)
+        if entered:
+            return _typed_key(entered)
+        if not keyless:
+            raise _Usage(msgs.AUTH_MISSING.said(flag=flag, why=why))
+    from . import config
+
+    # The openai wire still sends some token; a local endpoint ignores it.
+    placeholder = config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"]
+    out.warn(msgs.LOGIN_PLACEHOLDER_KEY, key=placeholder)
+    return placeholder, None
+
+
 def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _Out) -> tuple[Any, Any]:
     """The Login to save, and the provider definition its endpoint rules
     come from."""
-    from . import config, logins
-
     existing = target.existing
     if target.provider is not None:
         provider = providers.provider_for_login(target.provider)
@@ -491,64 +539,16 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         shape = existing.shape_provider_id
         provider = providers.provider_for_login(shape or target.name)
         sdk = existing.sdk_provider_id or provider.effective_sdk_provider_id
-    base_url = args.base_url.strip() if args.base_url else None
-    if base_url is not None and not re.match(r"https?://\S+$", base_url):
-        raise _Usage(msgs.AUTH_BAD_URL.said(url=base_url))
-    if base_url is None and existing is not None:
-        base_url = existing.provider_base_url
-    if base_url is None and provider.default_base_url and not provider.local:
-        base_url = provider.default_base_url
-    sdk_of_its_own = not sdk or sdk == provider.id
-    if base_url is None and not sdk_of_its_own:
-        seed = providers.first_env(provider.base_url_env) or provider.default_base_url or ""
-        why = (msgs.AUTH_WHY_URL_LOCAL.said(provider=provider.id, url=seed) if provider.local and seed
-               else msgs.AUTH_WHY_URL.said(provider=provider.id))
-        base_url = ask.need("--base-url", why, msgs.LOGIN_ASK_BASE_URL.words(), default=seed) or None
-        if base_url is not None and not re.match(r"https?://\S+$", base_url):
-            raise _Usage(msgs.AUTH_BAD_URL.said(url=base_url))
-
-    key = _flag_key(args)
-    entered = key if args.api_key_env is None else None
-    link = None
-    if key is None and existing is not None:
-        key = existing.provider_api_key
-        link = existing.provider_api_key_link
-    if key is None and not link:
-        key = provider.default_api_key
-    if key is None and not link and provider.requires_api_key:
-        keyless_ok = provider.local or not provider.established
-        env_name = next((name for name in provider.api_key_env if os.environ.get(name)), None)
-        hint = msgs.AUTH_ENV_KEY_HINT.said(name=env_name) if env_name else ""
-        if not ask.enabled and keyless_ok:
-            key = None
-        else:
-            why = msgs.AUTH_WHY_KEY.said(provider=provider.id, hint=hint)
-            prompt = (msgs.LOGIN_ASK_KEY_OPTIONAL if keyless_ok else msgs.LOGIN_ASK_KEY).words()
-            entered = ask.need("--api-key or --api-key-env", why, prompt, secret=True)
-            key = entered or None
-            if key is None and not keyless_ok:
-                raise _Usage(msgs.AUTH_MISSING.said(flag="--api-key or --api-key-env", why=why))
-        if key is None:
-            # The openai wire still sends some token; a local endpoint ignores it.
-            key = config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"]
-            out.warn(msgs.LOGIN_PLACEHOLDER_KEY, key=key)
-
-    if logins.is_key_link(entered):
-        link = entered
-        try:
-            key = logins.read_key_link(link)
-        except logins.KeyLinkError as exc:
-            raise _Usage(msgs.of_error(exc)) from exc
-
-    headers = _headers(args.headers, existing.provider_headers if existing is not None else {})
+    base_url = _base_url(args, existing, provider, sdk, ask)
+    key, link = _key(args, existing, provider, ask, out)
     login = logins.Login(
         provider_id=target.name,
         sdk_provider_id=sdk,
         shape_provider_id=shape,
-        provider_base_url=base_url or None,
+        provider_base_url=base_url,
         provider_api_key=key or None,
         provider_api_key_link=link,
-        provider_headers=headers,
+        provider_headers=_headers(args.headers, existing.provider_headers if existing is not None else {}),
     )
     return login, provider
 
@@ -609,12 +609,6 @@ def _home_model() -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _set_default(model: str) -> None:
-    from . import model_roles
-
-    model_roles.set_role(paths.global_settings_file(), model_roles.DEFAULT, model)
-
-
 def _effective_model() -> str | None:
     from . import config, settings
 
@@ -624,18 +618,28 @@ def _effective_model() -> str | None:
         return None
 
 
-def _fetch(login: Any, out: _Out) -> tuple[list[str] | None, dict, str | None]:
-    """The endpoint's model ids and metadata, or None and why it failed."""
-    from . import logins
-
+def _fetch(login: Any, provider: Any, args: argparse.Namespace, out: _Out,
+           failures: list[msgs.Said]) -> tuple[list[str] | None, dict]:
+    """The endpoint's model ids and metadata; None for the ids when it was not
+    asked or did not answer. The login is saved either way."""
+    if args.offline:
+        out.result["fetch"] = {"skipped": True}
+        return None, {}
     url = login.provider_base_url or msgs.BUILTIN_VALUE.words()
     out.say(msgs.AUTH_FETCHING, url=url)
     try:
         models, metadata = logins.test_login_with_metadata(login)
     except Exception as exc:  # noqa: BLE001 - any failure is reported and the login is still saved
-        return None, {}, f"{type(exc).__name__}: {exc}"
+        error = f"{type(exc).__name__}: {exc}"
+        out.result["fetch"] = {"ok": False, "models": 0, "error": error}
+        failures.append(msgs.AUTH_FETCH_FAILED.said(url=url, error=error))
+        out.warn(msgs.AUTH_FETCH_FAILED, url=url, error=error)
+        return None, {}
     out.say(msgs.AUTH_FETCHED, url=url, models=msgs.plural(len(models), "model"))
-    return models, metadata, None
+    out.result["fetch"] = {"ok": True, "models": len(models), "error": None}
+    if not provider.models_list_validates_auth and not args.test:
+        out.say(msgs.AUTH_LISTING_NOT_PROOF, name=login.provider_id)
+    return models, metadata
 
 
 def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: list[str] | None,
@@ -674,113 +678,70 @@ def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: li
     return [model for model in models if model not in removed], how
 
 
-def _run_test(login: Any, model_id: str, out: _Out) -> tuple[bool, str]:
-    """One request to ``model_id`` with the login's endpoint, key and
-    headers: (answered, its answer or the failure)."""
-    from . import login_cli
-
-    out.say(msgs.LOGIN_TEST_USER, prompt=login_cli.TEST_PROMPT)
-    try:
-        answer = login_cli.test_call(login, model_id)
-    except Exception as exc:  # noqa: BLE001 - the failure is the test's answer
-        error = f"{type(exc).__name__}: {exc}"
-        out.warn(msgs.LOGIN_TEST_FAILED, model=model_id, error=error)
-        return False, error
-    out.say(msgs.LOGIN_TEST_ANSWER, answer=answer)
-    return True, answer
-
-
-def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
-    from . import logins
-
-    if args.all_models and args.offline:
-        raise _Usage(msgs.AUTH_CONFLICT.said(first="--all-models", second="--offline"))
-    if args.test and args.offline:
-        raise _Usage(msgs.AUTH_CONFLICT.said(first="--test", second="--offline"))
-    ask = _Asker(_can_ask(args))
-    saved = logins.load_logins()
-    if models:
-        named = args.target
-        if not named:
-            raise _Usage(msgs.AUTH_MISSING.said(flag="NAME", why=msgs.AUTH_WHY_MODELS_NAME.said()))
-        if (providers.normalize_provider_id(named) or named) not in saved:
-            raise _Failed(msgs.AUTH_NOT_SAVED_YET.said(name=named))
-    target = _target(args, ask, saved)
-    login, provider = _build_login(args, target, ask, out)
-    name = login.provider_id
-    out.result.update(name=name, provider=_shape_of(login), base_url=login.provider_base_url,
-                      api_key=_key_shown(login), headers=sorted(login.provider_headers))
-    if name == "cpa":
-        problem = logins.cliproxyapi_problem(login.provider_base_url)
-        if problem:
-            out.warn(msgs.LOGIN_NOT_CLIPROXYAPI, problem=problem)
-
-    previous = logins.load_model_cache().get(name)
-    failures: list[msgs.Said] = []
-    fetched: list[str] | None = None
-    metadata: dict = {}
-    if args.offline:
-        out.result["fetch"] = {"skipped": True}
-    else:
-        fetched, metadata, error = _fetch(login, out)
-        out.result["fetch"] = {"ok": error is None, "models": len(fetched or []), "error": error}
-        if error is not None:
-            url = login.provider_base_url or msgs.BUILTIN_VALUE.words()
-            failures.append(msgs.AUTH_FETCH_FAILED.said(url=url, error=error))
-            out.warn(msgs.AUTH_FETCH_FAILED, url=url, error=error)
-        elif not provider.models_list_validates_auth and not args.test:
-            out.say(msgs.AUTH_LISTING_NOT_PROOF, name=name)
-
-    to_cache, how = _choose_models(args, ask, name, fetched, previous)
-
-    current = _home_model()
-    default: str | None = None
-    also_served: str | None = None
-    picked: msgs.Said | None = None
+def _choose_default(args: argparse.Namespace, ask: _Asker, out: _Out, name: str, provider: Any,
+                    to_cache: list[str] | None, current: str | None) -> tuple[str | None, msgs.Said | None, list[str] | None]:
+    """The default model to set (None leaves it), why js picked it (None when
+    the operator named it), and the models to cache with it among them."""
     if args.default_model:
         default, own = resolve_default(args.default_model, name)
-        if own is not None and to_cache is not None and own not in to_cache:
-            to_cache.append(own)
-        elif own is not None and to_cache is None:
-            to_cache = [own]
-        if own is None and fetched and args.default_model.strip() in fetched:
-            also_served = args.default_model.strip()
-    elif args.non_interactive:
-        found = pick_default(name, to_cache or [], provider if target.provider else None, current)
+        return default, None, _with_model(to_cache, own)
+    if args.non_interactive:
+        found = pick_default(name, to_cache or [], provider, current)
         if found is None:
             out.warn(msgs.AUTH_DEFAULT_NONE, name=name)
-        else:
-            default, picked = found
-    elif ask.enabled and to_cache:
-        suggestion = pick_default(name, to_cache, provider if target.provider else None, current)
-        auto = suggestion[0] if suggestion else ""
-        answer = ask.ask(msgs.AUTH_ASK_DEFAULT.words(current=current or msgs.NONE_VALUE.words(), pick=auto))
-        if answer.lower() == "auto" and suggestion:
-            default, picked = suggestion
-        elif answer:
-            default, own = resolve_default(answer, name)
-            if own is not None and own not in to_cache:
-                to_cache.append(own)
+            return None, None, to_cache
+        return *found, to_cache
+    if not (ask.enabled and to_cache):
+        return None, None, to_cache
+    found = pick_default(name, to_cache, provider, current)
+    answer = ask.ask(msgs.AUTH_ASK_DEFAULT.words(current=current or msgs.NONE_VALUE.words(), pick=found[0]))
+    if not answer:
+        return None, None, to_cache
+    if answer.lower() == "auto":
+        return *found, to_cache
+    default, own = resolve_default(answer, name)
+    return default, None, _with_model(to_cache, own)
 
-    if fetched is not None and to_cache is not None:
-        unlisted = [model for model in to_cache if model not in fetched]
-        if unlisted:
-            out.warn(msgs.AUTH_NOT_LISTED, url=login.provider_base_url or name, models=", ".join(unlisted))
 
-    tested: dict[str, Any] | None = None
-    if args.test:
-        own_default = default[len(name) + 1:] if default and default.startswith(name + "/") else None
-        candidates = to_cache if to_cache is not None else (previous or [])
+def _with_model(models: list[str] | None, model: str | None) -> list[str] | None:
+    if model is None or model in (models or []):
+        return models
+    return [*(models or []), model]
+
+
+def _own_model(default: str | None, name: str) -> str | None:
+    """The id on login ``name`` of MODEL value ``default``, or None."""
+    return default[len(name) + 1:] if default and default.startswith(name + "/") else None
+
+
+def _run_test(login: Any, provider: Any, default: str | None, candidates: list[str], out: _Out,
+              failures: list[msgs.Said]) -> None:
+    """--test: one request with the login's endpoint, key and headers to the
+    default model when it is the login's own, else to the one js would pick."""
+    from . import login_cli
+
+    name = login.provider_id
+    model_id = _own_model(default, name)
+    if model_id is None:
         found = pick_default(name, candidates, provider, None)
-        model_id = own_default or (found[0][len(name) + 1:] if found else None)
-        if model_id is None:
+        if found is None:
             raise _Usage(msgs.AUTH_TEST_NEEDS_MODEL.said(name=name))
-        ok, answer = _run_test(login, model_id, out)
-        tested = {"model": f"{name}/{model_id}", "ok": ok, ("answer" if ok else "error"): answer}
-        out.result["test"] = tested
-        if not ok:
-            failures.append(msgs.LOGIN_TEST_FAILED.said(model=model_id, error=answer))
+        model_id = _own_model(found[0], name)
+    tested = out.result["test"] = {"model": f"{name}/{model_id}", "ok": True}
+    out.say(msgs.LOGIN_TEST_USER, prompt=login_cli.TEST_PROMPT)
+    try:
+        tested["answer"] = login_cli.test_call(login, model_id)
+    except Exception as exc:  # noqa: BLE001 - the failure is the test's answer
+        error = f"{type(exc).__name__}: {exc}"
+        tested.update(ok=False, error=error)
+        out.warn(msgs.LOGIN_TEST_FAILED, model=model_id, error=error)
+        failures.append(msgs.LOGIN_TEST_FAILED.said(model=model_id, error=error))
+        return
+    out.say(msgs.LOGIN_TEST_ANSWER, answer=tested["answer"])
 
+
+def _save(login: Any, to_cache: list[str] | None, metadata: dict, out: _Out) -> None:
+    name = login.provider_id
     try:
         logins.save_login(login)
         if to_cache is not None:
@@ -795,49 +756,91 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     if out.result["fetch"].get("ok") is False:
         out.say(msgs.AUTH_FETCH_LATER, name=name, url=login.provider_base_url or name)
 
-    cached = to_cache if to_cache is not None else (previous or [])
-    out.result["models"] = {"cached": cached, "count": len(cached), "chosen": how,
-                            "fetched": len(fetched) if fetched is not None else None}
+
+def _say_models(name: str, cached: list[str], kept: bool, out: _Out) -> None:
     if not cached:
         out.say(msgs.AUTH_CACHED_NONE, name=name)
-    elif to_cache is None or (how == "kept" and to_cache == previous):
+    elif kept:
         out.say(msgs.AUTH_CACHE_KEPT, models=msgs.plural(len(cached), "cached model"), name=name,
                 listed=_listed(cached))
     else:
         out.say(msgs.AUTH_CACHED, models=msgs.plural(len(cached), "model"), name=name, listed=_listed(cached))
 
-    settings_path = _shown(paths.global_settings_file())
+
+def _set_default(model: str, picked: msgs.Said | None, current: str | None, out: _Out) -> None:
+    """MODEL set to ``model`` in the home's settings.json, and what changed said."""
+    from . import model_roles
+
+    try:
+        model_roles.set_role(paths.global_settings_file(), model_roles.DEFAULT, model)
+    except (OSError, ValueError) as exc:
+        raise _Failed(msgs.AUTH_DEFAULT_NOT_SET.said(model=model, error=exc)) from exc
+    out.result["default_model"] = {"model": model, "previous": current, "changed": model != current,
+                                   "picked": picked.words() if picked is not None else None}
+    where = {"path": _shown(paths.global_settings_file()), "previous": current or msgs.NONE_VALUE.words()}
+    if model == current and picked is not None:
+        out.say(msgs.AUTH_DEFAULT_KEPT, model=model, why=picked)
+    elif model == current:
+        out.say(msgs.AUTH_DEFAULT_SAME, model=model)
+    elif picked is not None:
+        out.say(msgs.AUTH_DEFAULT_PICKED, model=model, why=picked, **where)
+    else:
+        out.say(msgs.AUTH_DEFAULT_SET, model=model, **where)
+
+
+def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
+    for flag, given in (("--all-models", args.all_models), ("--test", args.test)):
+        if given and args.offline:
+            raise _Usage(msgs.AUTH_CONFLICT.said(first=flag, second="--offline"))
+    ask = _Asker(_can_ask(args))
+    saved = logins.load_logins()
+    if models:
+        named = args.target
+        if not named:
+            raise _Usage(msgs.AUTH_MISSING.said(flag="NAME", why=msgs.AUTH_WHY_MODELS_NAME.said()))
+        if (providers.normalize_provider_id(named) or named) not in saved:
+            raise _Failed(msgs.AUTH_NOT_SAVED_YET.said(name=named))
+    target = _target(args, ask, saved)
+    login, provider = _build_login(args, target, ask, out)
+    name = login.provider_id
+    out.result.update(name=name, provider=_shape_of(login), base_url=login.provider_base_url,
+                      api_key=_key_shown(login), headers=sorted(login.provider_headers))
+    problem = logins.cpa_problem(login)
+    if problem:
+        out.warn(msgs.LOGIN_NOT_CLIPROXYAPI, problem=problem)
+
+    failures: list[msgs.Said] = []
+    previous = logins.load_model_cache().get(name)
+    fetched, metadata = _fetch(login, provider, args, out, failures)
+    to_cache, how = _choose_models(args, ask, name, fetched, previous)
+    current = _home_model()
+    default, picked, to_cache = _choose_default(args, ask, out, name, provider if target.provider else None,
+                                                to_cache, current)
+    if fetched is not None and to_cache is not None:
+        unlisted = [model for model in to_cache if model not in fetched]
+        if unlisted:
+            out.warn(msgs.AUTH_NOT_LISTED, url=login.provider_base_url or name, models=", ".join(unlisted))
+    cached = to_cache if to_cache is not None else (previous or [])
+    if args.test:
+        _run_test(login, provider, default, cached, out, failures)
+
+    _save(login, to_cache, metadata, out)
+    out.result["models"] = {"cached": cached, "count": len(cached), "chosen": how,
+                            "fetched": len(fetched) if fetched is not None else None}
+    _say_models(name, cached, to_cache is None or (how == "kept" and to_cache == previous), out)
     if default is not None:
-        try:
-            _set_default(default)
-        except (OSError, ValueError) as exc:
-            raise _Failed(msgs.AUTH_DEFAULT_NOT_SET.said(model=default, error=exc)) from exc
-        out.result["default_model"] = {"model": default, "previous": current, "changed": default != current,
-                                       "picked": picked.words() if picked is not None else None}
-        if default == current and picked is not None:
-            out.say(msgs.AUTH_DEFAULT_KEPT, model=default, why=picked)
-        elif default == current:
-            out.say(msgs.AUTH_DEFAULT_SAME, model=default)
-        elif picked is not None:
-            out.say(msgs.AUTH_DEFAULT_PICKED, model=default, why=picked, path=settings_path,
-                    previous=current or msgs.NONE_VALUE.words())
-        else:
-            out.say(msgs.AUTH_DEFAULT_SET, model=default, path=settings_path,
-                    previous=current or msgs.NONE_VALUE.words())
-        if also_served is not None:
-            out.say(msgs.AUTH_ALSO_SERVED, name=name, model=also_served)
+        _set_default(default, picked, current, out)
+        if args.default_model and default in (fetched or []) and _own_model(default, name) is None:
+            out.say(msgs.AUTH_ALSO_SERVED, name=name, model=default)
         effective = _effective_model()
         if effective and effective != default:
             out.warn(msgs.AUTH_DEFAULT_OVERRIDDEN, model=effective)
     else:
         out.result["default_model"] = {"model": current, "previous": current, "changed": False, "picked": None}
-
-    # A model of this login: the default when it is one, else its first.
-    try_model = default if default and default.startswith(name + "/") else (
-        f"{name}/{cached[0]}" if cached else None)
-    if try_model and not failures:
-        out.say(msgs.AUTH_TRY, command=f'js -m {try_model} -p "{TEST_PROMPT}"')
     if failures:
         return out.done(1, error=" ".join(str(failure) for failure in failures))
+    # A model of this login: the default when it is one, else its first.
+    try_model = default if _own_model(default, name) else (f"{name}/{cached[0]}" if cached else None)
+    if try_model:
+        out.say(msgs.AUTH_TRY, command=f'js -m {try_model} -p "{TEST_PROMPT}"')
     return out.done(0)
-

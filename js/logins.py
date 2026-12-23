@@ -154,6 +154,51 @@ def hold_login_lock(timeout_s: float = _LOCK_TIMEOUT_S) -> Iterator[None]:
         os.close(fd)
 
 
+@dataclass(frozen=True)
+class ApiShape:
+    """A wire a custom endpoint can speak: its id, the SDK that speaks it and
+    what it is."""
+
+    id: str
+    sdk: str
+    description: str
+
+
+API_SHAPES: tuple[ApiShape, ...] = (
+    ApiShape("openai-completions", "openai", msgs.LOGIN_SHAPE_CHAT_COMPLETIONS),
+    ApiShape("openai-responses", "openai", msgs.LOGIN_SHAPE_RESPONSES),
+    ApiShape("anthropic-custom", "anthropic", msgs.LOGIN_SHAPE_ANTHROPIC),
+    ApiShape("cliproxyapi", "openai", msgs.LOGIN_SHAPE_PROXY),
+)
+API_SHAPE_IDS = frozenset(shape.id for shape in API_SHAPES)
+
+
+def is_name(text: str) -> bool:
+    """Whether ``text`` can be a login's name."""
+    return re.fullmatch(r"[A-Za-z0-9_.-]+", text) is not None
+
+
+def known_provider(provider_id: str) -> providers.ProviderDef | None:
+    """The provider js itself knows under ``provider_id``, or None: a saved
+    login of your own is not one."""
+    wanted = _normalize_provider_id(provider_id)
+    return next((provider for provider in providers.login_providers() if provider.id == wanted), None)
+
+
+def keyless(provider: providers.ProviderDef) -> bool:
+    """Whether a login to ``provider`` can do without a key."""
+    return not provider.requires_api_key or provider.local or not provider.established
+
+
+def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
+    """The first of ``provider``'s key variables the environment sets, and
+    its value."""
+    for name in provider.api_key_env:
+        if os.environ.get(name):
+            return name, os.environ[name]
+    return None
+
+
 def get_login(provider_id: str) -> Login | None:
     """The stored login for ``provider_id``, or None."""
     return _current_store().logins.get(_normalize_provider_id(provider_id))
@@ -465,6 +510,12 @@ def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
     return ""
 
 
+def cpa_problem(login: Login) -> str:
+    """Why a login named cpa is not CLIProxyAPI; "" when it is, and for
+    every other login. It is saved all the same, with a warning."""
+    return cliproxyapi_problem(login.provider_base_url) if login.provider_id == "cpa" else ""
+
+
 def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | None:
     """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():
@@ -485,7 +536,7 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
     """Move a saved login and its cache under the store lock, refusing collisions."""
     provider_id = _normalize_provider_id(provider_id)
     new_provider_id = new_provider_id.strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", new_provider_id):
+    if not is_name(new_provider_id):
         raise ValueError("Provider names must use letters, digits, '.', '_' or '-'.")
     new_provider_id = _normalize_provider_id(new_provider_id)
     with hold_login_lock():

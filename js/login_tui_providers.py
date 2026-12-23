@@ -18,7 +18,6 @@ test request) are `js.login_cli`'s.
 from __future__ import annotations
 
 import os
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -36,7 +35,6 @@ from . import (
     providers,
     settings_file,
 )
-from .login_cli import API_SHAPE_IDS, API_SHAPES
 from .login_tui_kit import (
     CHECKED,
     OFF,
@@ -67,22 +65,15 @@ from .login_tui_kit import (
 from .login_tui_settings import DefaultsView
 from .text_layout import elide
 
-_NAME = re.compile(r"[A-Za-z0-9_.-]+")
-
 
 def _canonical(provider_id: str) -> str:
     return providers.normalize_provider_id(provider_id) or provider_id
 
 
-def _keyless(provider: providers.ProviderDef) -> bool:
-    """Whether a login to ``provider`` can do without a key."""
-    return not provider.requires_api_key or provider.local or not provider.established
-
-
 def provider_status(login: logins.Login, models: int, provider: providers.ProviderDef) -> str:
     """good: a key (or none needed) and cached models; money: saved, no
     models cached; bad: needs a key it lacks."""
-    if not login.provider_api_key and not _keyless(provider):
+    if not login.provider_api_key and not logins.keyless(provider):
         return "bad"
     return "good" if models else "money"
 
@@ -248,7 +239,7 @@ def ask_rename(app: Any, pid: str) -> None:
         new_id = _canonical(name)
         app.refresh()
         app.renamed(pid, new_id)
-        problem = cpa_problem(app.saved[new_id])
+        problem = logins.cpa_problem(app.saved[new_id])
         if problem:
             app.say(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=problem), "bad")
         else:
@@ -432,7 +423,7 @@ class Draft:
 
     def known(self) -> bool:
         """Whether js knows this provider itself, not only as a saved login."""
-        return self.mode != "custom" and any(p.id == self.provider_id for p in providers.login_providers())
+        return self.mode != "custom" and logins.known_provider(self.provider_id) is not None
 
     def saves_first(self) -> bool:
         """Whether this edits a saved login, rather than fetching models for one."""
@@ -443,15 +434,14 @@ class Draft:
         custom endpoint, new or saved."""
         if self.mode == "custom":
             return True
-        return self.mode == "update" and self.existing.shape_provider_id in API_SHAPE_IDS and not self.known()
+        return self.mode == "update" and self.existing.shape_provider_id in logins.API_SHAPE_IDS and not self.known()
 
     def provider(self) -> providers.ProviderDef:
         """The provider js knows this login as; for a custom endpoint, saved
         or not, the API shape it speaks."""
         if self.custom_shape():
             return providers.provider_for_login(self.shape)
-        known = next((p for p in providers.login_providers() if p.id == self.provider_id), None)
-        return known or providers.provider_for_login(self.provider_id)
+        return logins.known_provider(self.provider_id) or providers.provider_for_login(self.provider_id)
 
 
 @dataclass
@@ -515,7 +505,7 @@ class ProviderForm(View):
     @property
     def env_key(self) -> tuple[str, str] | None:
         """The provider's key variable the environment sets, and its value."""
-        return login_cli.env_key(self.draft.provider())
+        return logins.env_key(self.draft.provider())
 
     def visible(self) -> list[int]:
         """The fields shown: the environment key's toggle only when there is one."""
@@ -545,7 +535,7 @@ class ProviderForm(View):
         existing = self.draft.existing
         if existing and existing.provider_api_key and not existing.provider_api_key_link:
             parts.append(msgs.LOGIN_FIELD_KEY_SAVED.text())
-        if _keyless(self.draft.provider()):
+        if logins.keyless(self.draft.provider()):
             parts.append(msgs.LOGIN_FIELD_KEY_OPTIONAL.text())
         return " ".join(parts)
 
@@ -592,7 +582,7 @@ class ProviderForm(View):
 
     def _field_line(self, f: FormField, focused: bool, label_w: int, value_w: int) -> Line:
         if f.kind == "choice":
-            shape = next(s for s in API_SHAPES if s.id == self.draft.shape)
+            shape = next(s for s in logins.API_SHAPES if s.id == self.draft.shape)
             return [("label", pad(f.label, label_w)), ("quiet", "‹ "), ("value", shape.id), ("quiet", " ›  "),
                     ("plain", shape.description)]
         if f.kind == "toggle":
@@ -616,7 +606,7 @@ class ProviderForm(View):
         if key == "url":
             return (msgs.LOGIN_FIELD_URL_NONE if provider.default_base_url and self.draft.known()
                     else msgs.LOGIN_FIELD_URL_NEEDED).text()
-        return msgs.LOGIN_FIELD_KEY_NONE.text() if key == "key" and _keyless(provider) else ""
+        return msgs.LOGIN_FIELD_KEY_NONE.text() if key == "key" and logins.keyless(provider) else ""
 
     def _button_line(self) -> Line:
         line: Line = []
@@ -675,7 +665,7 @@ class ProviderForm(View):
         elif f.kind == "toggle":
             self.use_env_key = not self.use_env_key
         elif f.kind == "choice":
-            ids = [shape.id for shape in API_SHAPES]
+            ids = [shape.id for shape in logins.API_SHAPES]
             self.draft.shape = ids[(ids.index(self.draft.shape) + (-1 if key == "left" else 1)) % len(ids)]
         elif key in ("left", "right"):
             self.cursor = sum(self.buttons) - self.cursor  # the other of the two
@@ -696,7 +686,7 @@ class ProviderForm(View):
             pid = self.field("name").edit.text.strip()
             if not pid:
                 self.field("name").error = msgs.LOGIN_NEEDS_NAME.text()
-            elif not _NAME.fullmatch(pid):
+            elif not logins.is_name(pid):
                 self.field("name").error = msgs.LOGIN_BAD_NAME.text()
             elif _canonical(pid) in self.app.saved:
                 self.field("name").error = msgs.LOGIN_NAME_TAKEN.text(provider=_canonical(pid))
@@ -718,7 +708,7 @@ class ProviderForm(View):
         else:
             key = text.strip()
         if not key and not link and provider.requires_api_key:
-            if _keyless(self.draft.provider()):
+            if logins.keyless(self.draft.provider()):
                 key = str(config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"])
             else:
                 self.field("key").error = msgs.LOGIN_NO_KEY_GIVEN.text()
@@ -732,13 +722,13 @@ class ProviderForm(View):
             return None
         existing = draft.existing
         if draft.custom_shape():
-            shape = next(s for s in API_SHAPES if s.id == draft.shape)
+            shape = next(s for s in logins.API_SHAPES if s.id == draft.shape)
             sdk, shape_id = shape.sdk, shape.id
         else:
             sdk = (existing.sdk_provider_id if existing and existing.sdk_provider_id
                    else provider.effective_sdk_provider_id)
             shape_id = (existing.shape_provider_id if existing and existing.shape_provider_id
-                        else (provider.id if provider.id in API_SHAPE_IDS else None))
+                        else (provider.id if provider.id in logins.API_SHAPE_IDS else None))
         return replace(existing or logins.Login(provider_id=_canonical(pid)),
                        sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
                        provider_api_key=key or None, provider_api_key_link=link, provider_headers=headers)
@@ -761,15 +751,9 @@ class ProviderForm(View):
         else:
             self.app.say(msgs.LOGIN_SAVED_WITHOUT_MODELS.text(provider=login.provider_id), "bad")
             self.app.land_on(login.provider_id)
-        problem = cpa_problem(login)
+        problem = logins.cpa_problem(login)
         if problem:
             self.app.say(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=problem), "bad")
-
-
-def cpa_problem(login: logins.Login) -> str:
-    """Why a login named cpa is not CLIProxyAPI; "" when it is, and for
-    every other login. It is saved all the same, with a warning."""
-    return logins.cliproxyapi_problem(login.provider_base_url) if login.provider_id == "cpa" else ""
 
 
 # ---------------------------------------------------------------------------
@@ -799,7 +783,7 @@ class FetchView(View):
         def work() -> tuple[list[str], dict, dict[str, str], str]:
             models, metadata = logins.test_login_with_metadata(login)
             tags = login_cli.dialect_map(login.provider_id) if self.draft.mode != "update" else {}
-            return models, metadata, tags, cpa_problem(login)
+            return models, metadata, tags, logins.cpa_problem(login)
 
         self.app.job(work, self.done)
 
