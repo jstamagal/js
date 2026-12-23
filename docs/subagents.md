@@ -299,7 +299,8 @@ background job beneath the node is killed too, which nothing else would
 reach. The kill waits up to `KILL_GRACE_S` and reports what was running and
 stopped, what had already finished and what was still ending
 (`task_tree.kill_text`). ^C on the main turn leaves background jobs
-running; `/cancel <id>` stops one supervisor job by id.
+running; `/cancel <id>` stops one supervisor job by id, or a node by
+its handle.
 
 **Pause.** `action="pause", handle=...` sets the node and every running
 worker beneath it to hold at its next tool boundary and before its next

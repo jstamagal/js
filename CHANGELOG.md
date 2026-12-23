@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.
+
 - **A paste or an image in the input line is one thing, not text that looks like one.** One Backspace deletes `[paste #1 +40 lines]` or `[image #1]` whole. Text you type or paste that reads like such a label is sent as it stands: it no longer turns into an earlier paste, or attaches an earlier image. `:e` shows a paste's text and keeps the line's images where their labels stand.
 
 - **An agent is on a swarm's bus while it runs, and no longer.** `who`, `js.swarm members`, `quiet` and `*` leave out an agent that ended or was killed, and a name that was only written to; such an agent showed as working, or as `no answer at rollcall`, and kept `quiet` from ever coming true. A recruit no longer starts with its recruiter's seat file, which told it that it was its recruiter, and an alarm that comes due while messages are held is part of their wake. `js.swarm send`, `members`, `quiet`, `cells` and `post` start without loading all of js.
