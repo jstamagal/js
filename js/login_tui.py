@@ -56,7 +56,6 @@ from . import (
     providers,
     settings_file,
 )
-from .login_cli import mask
 from .login_tui_kit import (
     BOTTOM,
     EDGE,
@@ -70,8 +69,8 @@ from .login_tui_kit import (
     TOP,
     TRACK,
     Body,
-    Cursor,
     Line,
+    ListView,
     PromptView,
     View,
     described,
@@ -82,6 +81,7 @@ from .login_tui_kit import (
     pad,
     page_keys,
     palette,
+    width,
     wrap,
 )
 from .login_tui_models import EffortPicker, ModelFacts, ModelPicker
@@ -156,47 +156,48 @@ def _read_env(path: Path) -> dict[str, str]:
 def _key_setting_help(name: str) -> str:
     """What the Settings tab says of the setting a key feeds, if one does."""
     for entry in entries():
-        spec = entry.spec
-        if spec is not None and name in (spec.env, f"JS_{spec.key}"):
+        if entry.spec is not None and name in (entry.spec.env, f"JS_{entry.name}"):
             return entry.help
     return ""
 
 
-class KeysView(View):
+# Where a key comes from: its dot, the word and colour a row has for it.
+_KEY_SOURCES = {
+    "file": ("good", ON, msgs.LOGIN_KEY_IN_FILE, "quiet"),
+    "environment": ("money", ON, msgs.LOGIN_KEY_IN_ENVIRONMENT, "money"),
+    "missing": ("quiet", OFF, msgs.LOGIN_KEY_MISSING, "quiet"),
+}
+
+
+class KeysView(ListView):
     """The keys in ~/.js/etc/auth/.env and the ones js asks for."""
 
-    def rows(self) -> list[KeyRow]:
-        return key_rows(self.app.file_values, self.app.environ)
+    adds = (msgs.LOGIN_ADD_KEY,)
+
+    @property
+    def rows(self) -> list[KeyRow]:  # type: ignore[override]
+        return self.app.keys
 
     def title(self) -> Line:
         return [("title", msgs.LOGIN_FRAME_KEYS.text()), ("quiet", " · "), ("label", settings_file.shown(self.app.env_file))]
 
     def body(self, room: int, height: int) -> Body:
-        rows = self.rows()
-        self.cursor = max(0, min(self.cursor, len(rows)))
+        rows = self.rows
         name_w = min(28, max((len(row.name) for row in rows), default=8))
-        source_w = max(get_cwidth(m.text()) for m in (msgs.LOGIN_KEY_IN_FILE, msgs.LOGIN_KEY_IN_ENVIRONMENT,
-                                                       msgs.LOGIN_KEY_MISSING))
+        source_w = max(get_cwidth(word.text()) for _dot, _mark, word, _style in _KEY_SOURCES.values())
         # What a key is for gives way to its value on a narrow screen.
         use_w = max(8, min(30, max((get_cwidth(row.use) for row in rows), default=0),
                            room - 2 - name_w - source_w - 6 - 22))
-        lines: list[Line] = []
-        clicks: dict[int, Callable[[int], None]] = {}
-        for index, row in enumerate(rows):
-            dot = {"file": ("good", ON), "environment": ("money", ON)}.get(row.source, ("quiet", OFF))
-            source = {"file": msgs.LOGIN_KEY_IN_FILE, "environment": msgs.LOGIN_KEY_IN_ENVIRONMENT}.get(
-                row.source, msgs.LOGIN_KEY_MISSING).text()
-            lines.append([(dot[0], dot[1] + " "), ("value" if row.source != "missing" else "plain", pad(row.name, name_w)),
-                          ("", "  "), ("label", pad(row.use, use_w)), ("", "  "),
-                          ("money" if row.source == "environment" else "quiet", pad(source, source_w)), ("", "  "),
-                          ("plain", mask(row.value) if row.value else "")])
-            clicks[index] = self.click(index)
-        lines.append([])
-        lines.append([("label", msgs.LOGIN_ADD_KEY.text())])
-        clicks[len(rows) + 1] = self.click(len(rows))
-        at = self.cursor if self.cursor < len(rows) else len(rows) + 1
+
+        def draw(_index: int, row: KeyRow) -> Line:
+            dot, mark, word, style = _KEY_SOURCES[row.source]
+            return [(dot, mark + " "), ("value" if row.source != "missing" else "plain", pad(row.name, name_w)),
+                    ("", "  "), ("label", pad(row.use, use_w)), ("", "  "), (style, pad(word.text(), source_w)),
+                    ("", "  "), ("plain", logins.mask_key(row.value, self.app.hidden))]
+
+        self.cursor = min(self.cursor, len(rows))
         title, foot = self._describe(rows, room)
-        return Body(lines=lines, cursor=at, clicks=clicks, foot=foot, foot_title=title)
+        return self.listed(rows, draw, foot=foot, foot_title=title)
 
     def _describe(self, rows: list[KeyRow], room: int) -> tuple[Line, list[Line]]:
         if self.cursor >= len(rows):
@@ -218,31 +219,29 @@ class KeysView(View):
         return msgs.LOGIN_HINT_KEYS.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        rows = self.rows()
+        rows = self.rows
+        row = rows[self.cursor] if self.cursor < len(rows) else None
         step = page_keys(key, letters=True)
         if step is not None:
-            self.cursor = Cursor.step(self.cursor, step, len(rows) + 1)
-            return True
-        if key == "enter":
-            if self.cursor < len(rows):
-                self.ask_value(rows[self.cursor].name)
-            else:
-                self.ask_name()
-            return True
-        if key in ("a", "+"):
+            self.move(step)
+        elif key in ("a", "+") or key == "enter" and row is None:
             self.ask_name()
-            return True
-        if key in ("d", "delete") and self.cursor < len(rows):
-            self.clear(rows[self.cursor])
-            return True
-        return False
+        elif row is None:
+            return False
+        elif key == "enter":
+            self.ask_value(row.name)
+        elif key in ("d", "delete"):
+            self.clear(row)
+        else:
+            return False
+        return True
 
     def show(self, name: str) -> None:
-        names = [row.name for row in self.rows()]
+        names = [row.name for row in self.rows]
         if name in names:
             self.cursor = names.index(name)
 
-    def ask_name(self, name: str = "") -> None:
+    def ask_name(self) -> None:
         def named(text: str) -> str | None:
             text = text.strip()
             if not text:
@@ -253,7 +252,7 @@ class KeysView(View):
             return None
 
         self.app.push(PromptView(self.app, msgs.LOGIN_FRAME_ADD_KEY.text(), msgs.LOGIN_FIELD_KEY_NAME.text(), named,
-                                 text=name, help_text=msgs.LOGIN_ADD_KEY_HELP.text(), placeholder="EXAMPLE_API_KEY"))
+                                 help_text=msgs.LOGIN_ADD_KEY_HELP.text(), placeholder="EXAMPLE_API_KEY"))
 
     def ask_value(self, name: str) -> None:
         def save(value: str) -> str | None:
@@ -331,40 +330,35 @@ def role_cell(row: RoleRow) -> Line:
     return [("quiet", msgs.LOGIN_ROLE_UNSET.text())]
 
 
-class RolesView(View):
+class RolesView(ListView):
     """Each role's model and effort; DEFAULT first, as js's main model."""
 
-    def rows(self) -> list[RoleRow]:
-        return role_rows(self.app.collected.settings)
+    adds = (msgs.LOGIN_NEW_ROLE,)
+
+    @property
+    def rows(self) -> list[RoleRow]:  # type: ignore[override]
+        return self.app.roles
 
     def title(self) -> Line:
         return [("title", msgs.LOGIN_FRAME_ROLES.text()), ("quiet", " · "), ("label", settings_file.shown(self.app.settings_file))]
 
     def body(self, room: int, height: int) -> Body:
-        rows = self.rows()
-        self.cursor = max(0, min(self.cursor, len(rows)))
+        rows = self.rows
+        cells = [role_cell(row) for row in rows]
         name_w = min(16, max(len(row.name) for row in rows)) + 1
-        widths = [sum(get_cwidth(text) for _n, text in role_cell(row)) for row in rows]
-        model_w = max(16, min(max(widths) + 2, room - name_w - 4 - 20))
+        model_w = max(16, min(max(map(width, cells)) + 2, room - name_w - 4 - 20))
         head = [[("quiet", "  " + pad(msgs.LOGIN_ROLES_COL_ROLE.text(), name_w)), ("", "  "),
                  ("quiet", pad(msgs.LOGIN_ROLES_COL_MODEL.text(), model_w)), ("", "  "),
                  ("quiet", msgs.LOGIN_ROLES_COL_USE.text())]]
-        lines: list[Line] = []
-        clicks: dict[int, Callable[[int], None]] = {}
-        for index, row in enumerate(rows):
-            dot = ("good", ON) if row.own is not None else ("quiet", OFF)
-            cell = fit(role_cell(row), model_w)
-            use = row.use or msgs.LOGIN_ROLE_CUSTOM.text()
-            lines.append([(dot[0], dot[1] + " "), ("title" if row.name == model_roles.DEFAULT else "label",
-                                                   pad(row.name.upper(), name_w)), ("", "  "), *cell, ("", "  "),
-                          ("quiet", use)])
-            clicks[index] = self.click(index)
-        lines.append([])
-        lines.append([("label", msgs.LOGIN_NEW_ROLE.text())])
-        clicks[len(rows) + 1] = self.click(len(rows))
-        at = self.cursor if self.cursor < len(rows) else len(rows) + 1
+
+        def draw(index: int, row: RoleRow) -> Line:
+            return [("good", ON + " ") if row.own is not None else ("quiet", OFF + " "),
+                    ("title" if row.name == model_roles.DEFAULT else "label", pad(row.name.upper(), name_w)), ("", "  "),
+                    *fit(cells[index], model_w), ("", "  "), ("quiet", row.use or msgs.LOGIN_ROLE_CUSTOM.text())]
+
+        self.cursor = min(self.cursor, len(rows))
         title, foot = self._describe(rows, room)
-        return Body(lines=lines, cursor=at, head=head, clicks=clicks, foot=foot, foot_title=title)
+        return self.listed(rows, draw, head=head, foot=foot, foot_title=title)
 
     def _describe(self, rows: list[RoleRow], room: int) -> tuple[Line, list[Line]]:
         if self.cursor >= len(rows):
@@ -395,40 +389,30 @@ class RolesView(View):
         return msgs.LOGIN_HINT_ROLES.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        rows = self.rows()
+        rows = self.rows
+        row = rows[self.cursor] if self.cursor < len(rows) else None
         step = page_keys(key, letters=True)
         if step is not None:
-            self.cursor = Cursor.step(self.cursor, step, len(rows) + 1)
-            return True
-        if key == "enter":
-            if self.cursor < len(rows):
-                self.assign(rows[self.cursor].name)
-            else:
-                self.ask_new()
-            return True
-        if key in ("n", "+"):
+            self.move(step)
+        elif key in ("n", "+") or key == "enter" and row is None:
             self.ask_new()
-            return True
-        if self.cursor >= len(rows):
+        elif row is None:
             return False
-        row = rows[self.cursor]
-        if key == "e":
-            if row.own is None:
-                self.app.say(msgs.LOGIN_ROLE_NEEDS_MODEL.text(role=row.name), "bad")
-            else:
-                self.pick_effort(row.name, row.own[0])
-            return True
-        if key in ("d", "delete"):
+        elif key == "enter":
+            self.assign(row.name)
+        elif key == "e" and row.own is None:
+            self.app.say(msgs.LOGIN_ROLE_NEEDS_MODEL.text(role=row.name), "bad")
+        elif key == "e":
+            self.pick_effort(row.name, row.own[0])
+        elif key in ("d", "delete"):
             self.clear(row)
-            return True
-        return False
+        else:
+            return False
+        return True
 
     def roles_holding(self, choice: str) -> list[str]:
-        held = []
-        for row in self.rows():
-            if row.own is not None and row.own[0] == choice:
-                held.append(row.name + (f" ({row.own[1]})" if row.own[1] else ""))
-        return held
+        held = [(row.name, row.own[1]) for row in self.rows if row.own is not None and row.own[0] == choice]
+        return [name + (f" ({effort})" if effort else "") for name, effort in held]
 
     def assign(self, role: str) -> None:
         own = model_roles.own(role, self.app.collected.settings)
@@ -459,7 +443,7 @@ class RolesView(View):
             self.app.say(msgs.LOGIN_FAILED.text(error=msgs.of_error(exc)), "bad")
             return
         self.app.reload_settings()
-        names = [row.name for row in self.rows()]
+        names = [row.name for row in self.rows]
         if role in names:
             self.cursor = names.index(role)
         now = model_roles.own(role, self.app.collected.settings)
@@ -543,8 +527,10 @@ class LoginScreen:
         self.jobs = 0
         self.app: Application[None] | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.hits: dict[int, Callable[[int], None]] = {}
         self.tab_spans: list[tuple[int, int, int]] = []
+        # Of the body as it was last drawn: its head's lines, all its lines
+        # and the rows they had.
+        self.drawn = (0, 0, 0)
         self.reload_settings()
         self.refresh()
         self.stacks: list[list[View]] = [[ProvidersView(self)], [KeysView(self)], [RolesView(self)],
@@ -559,13 +545,16 @@ class LoginScreen:
         # As a run started here would: every layer, the environment and the
         # command line's --extra.
         self.hidden = paranoid.masks(paranoid.mode())
+        self.roles = role_rows(self.collected.settings)
         self.pal = palette()
 
     def refresh(self) -> None:
         """Read the logins, the model cache and the .env again."""
-        self.saved = logins.load_logins()
+        self.saved = dict(sorted(logins.load_logins().items()))
+        self.known = {pid: providers.provider_for_login(pid) for pid in self.saved}
         self.cache = logins.load_model_cache()
         self.file_values = _read_env(self.env_file)
+        self.keys = key_rows(self.file_values, self.environ)
 
     # -- views ----------------------------------------------------------------------
 
@@ -594,7 +583,7 @@ class LoginScreen:
         assert isinstance(view, KeysView)
         self.back_to_root()
         view.show(name)
-        if not any(row.name == name for row in view.rows()):
+        if not any(row.name == name for row in view.rows):
             view.ask_value(name)
 
     def land_on(self, pid: str) -> None:
@@ -720,16 +709,31 @@ class LoginScreen:
         elif event.event_type == MouseEventType.SCROLL_DOWN:
             self.top().scroll(3)
         elif event.event_type == MouseEventType.MOUSE_UP:
-            handler = self.hits.get(event.position.y)
-            if handler is not None:
+            click = self._click(event.position.x, event.position.y)
+            if click is not None:
                 self.status = None
-                handler(event.position.x)
+                click()
+
+    def _click(self, x: int, y: int) -> Callable[[], None] | None:
+        """What a click there does: the tabs are on the first line, the
+        view's body under the frame's top, four cells in."""
+        view, line = self.top(), y - 2
+        head, total, rows = self.drawn
+        if y == 0:
+            return lambda: self._click_tab(x)
+        if 0 <= line < head:
+            click = view.head_click(line)
+        elif head <= line < head + rows and view.top + line - head < total:
+            click = view.click(view.top + line - head)
+        else:
+            return None
+        return None if click is None else lambda: click(x - 4)
 
     # -- drawing ------------------------------------------------------------------------
 
-    def tab_bar(self, width: int) -> Line:
+    def tab_bar(self, room: int) -> Line:
         parts: Line = [("title", " js "), ("label", msgs.LOGIN_SCREEN_TITLE.text()), ("", "   ")]
-        used = sum(get_cwidth(text) for _n, text in parts)
+        used = width(parts)
         self.tab_spans = []
         for index, name in enumerate(_TAB_NAMES):
             label = f" {index + 1} {name.text()} "
@@ -737,7 +741,7 @@ class LoginScreen:
             parts.append(("pill", label) if index == self.tab else ("tab", label))
             parts.append(("", " "))
             used += get_cwidth(label) + 1
-        return fit(parts, width)
+        return fit(parts, room)
 
     def _click_tab(self, x: int) -> None:
         for start, end, index in self.tab_spans:
@@ -767,7 +771,6 @@ class LoginScreen:
     def lines(self, width: int, height: int) -> list[Line]:
         """The whole screen, ``width`` by ``height`` cells, as lines of parts."""
         width, height = max(width, 40), max(height, 12)
-        self.hits = {0: self._click_tab}
         view = self.top()
         out: list[Line] = [self.tab_bar(width), frame_line(TOP, view.title(), width)]
         body_h = height - 4
@@ -790,19 +793,14 @@ class LoginScreen:
         top = max(0, min(top, max(0, len(rows) - list_h)))
         view.top = top
         bar = self._scrollbar(len(rows), top, list_h)
-        body_lines: list[Line] = []
-        for index, line in enumerate(head):
-            if index in body.head_clicks:
-                self.hits[2 + len(body_lines)] = (lambda x, handler=body.head_clicks[index]: handler(x - 4))
-            body_lines.append([("", "  "), *fit(line, room), ("", " ")])
+        self.drawn = (len(head), len(rows), list_h)
+        body_lines: list[Line] = [[("", "  "), *fit(line, room), ("", " ")] for line in head]
         for offset in range(list_h):
             index = top + offset
             if index >= len(rows):
                 body_lines.append([])
                 continue
             selected = index == body.cursor
-            if index in body.clicks:
-                self.hits[2 + len(body_lines)] = (lambda x, handler=body.clicks[index]: handler(x - 4))
             row = rows[index]
             if len(row) == 1 and row[0][0] == "heading":
                 # A section title, ruled to the edge.

@@ -12,7 +12,7 @@ from js import acp_agent, acp_turn, logins, paths
 def cached_models(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_HOME", str(tmp_path / "profile"))
     monkeypatch.setattr(logins, "_CONFIG_DIR_OVERRIDE", None)
-    logins.save_model_cache({"example": ["old", "new"]})
+    logins.cache_models("example", ["old", "new"])
     cwd = tmp_path / "project"
     cwd.mkdir()
     return cwd
