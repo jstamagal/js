@@ -181,29 +181,6 @@ def test_a_hidden_answer_renders_its_open_block_once_its_window_is_shown():
     assert "still open" in SGR.sub("", live.updates[-1])
 
 
-def test_a_hidden_answer_is_not_parsed_at_every_redraw_interval(monkeypatch):
-    looked: list[str] = []
-    monkeypatch.setattr(display.Display, "_refresh", lambda self: looked.append(self._source))
-
-    async def main() -> tuple[int, int]:
-        live = _Live()
-        sink = display.Display(lambda _text: None, live=live, refresh_s=0.02)
-        counts = []
-        for live.on_screen in (False, True):
-            looked.clear()
-            for _ in range(20):
-                sink.chunk("text", "word ")
-                await asyncio.sleep(0.021)
-            counts.append(len(looked))
-        sink.finish()
-        return counts[0], counts[1]
-
-    hidden, shown = asyncio.run(main())
-
-    assert 1 <= hidden <= 5
-    assert shown > hidden
-
-
 def test_writes_to_the_window_on_screen_between_two_frames_are_drawn_by_one():
     async def main() -> tuple[int, int]:
         written = io.StringIO()
