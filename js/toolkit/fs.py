@@ -75,15 +75,6 @@ def _snapshot_remove_target(context: ToolContext, target: Path) -> None:
     context.snapshot(target)
 
 
-def _delete_target_no_follow(target: Path) -> None:
-    if target.is_symlink() or target.is_file():
-        target.unlink()
-    elif target.is_dir():
-        shutil.rmtree(target)
-    else:
-        target.unlink()
-
-
 def _result_page_bytes(context: ToolContext) -> int:
     """Bytes of text one tool result can carry to the model whole: half the
     tighter of the inline spill cap and the hard result cap, leaving room for
@@ -785,7 +776,7 @@ def remove(path: str, context: ToolContext | None = None) -> str:
                                          "reason": f"{target} was over UNDO_SNAPSHOT_BYTES_MAX when removed"})
         else:
             _snapshot_remove_target(context, target)
-        _delete_target_no_follow(target)
+        _remove_entry(target)
     except OSError as exc:
         return f"ERROR: {exc}"
     _view(path=str(target))

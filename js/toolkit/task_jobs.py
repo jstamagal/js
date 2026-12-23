@@ -531,12 +531,6 @@ class TaskJob:
         self.delivered = True
         _prune()
 
-    def invalidate_owner_search_cache(self) -> None:
-        context = self._owner_context() if self._owner_context is not None else None
-        if context is not None:
-            with contextlib.suppress(Exception):
-                context.invalidate_search_cache()
-
     def elapsed(self) -> float:
         return (self.finished_at or time.monotonic()) - self.started
 
@@ -762,11 +756,10 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future) -
             _save(job, text)
             job.future.set_result(text)
     # A worker can change any file the owner has searched.
-    owner_context = job._owner_context() if job._owner_context is not None else None
-    if owner_context is not None:
+    context = job._owner_context() if job._owner_context is not None else None
+    if context is not None:
         with contextlib.suppress(Exception):
-            owner_context.invalidate_search_cache()
-    job.invalidate_owner_search_cache()
+            context.invalidate_search_cache()
     if listener is not None:
         with contextlib.suppress(Exception):
             listener(job)

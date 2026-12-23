@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 
 from . import events, settings as _settings
+from .capped_process import utf8_end
 
 # The exit status that refuses a refusable event (Claude Code's blocking status).
 REFUSE_STATUS = 2
@@ -43,18 +44,8 @@ def _clip(data: bytes, cap: int) -> str:
     """The first ``cap`` bytes (all when ``cap`` is 0), cut back to a whole
     UTF-8 character so a clip never ends in U+FFFD."""
     if cap > 0 and len(data) > cap:
-        data = bytes(data[:cap])
-        # Drop a lead byte and the continuation bytes after it when the
-        # sequence it starts runs past the cap.
-        for back in range(1, min(4, len(data)) + 1):
-            byte = data[-back]
-            if byte < 0x80:
-                break
-            if byte >= 0xC0:
-                need = 4 if byte >= 0xF0 else 3 if byte >= 0xE0 else 2
-                if back < need:
-                    data = data[:-back]
-                break
+        data = data[:cap]
+        data = data[:utf8_end(data)]
     return bytes(data).decode("utf-8", errors="replace")
 
 

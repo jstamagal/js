@@ -152,17 +152,13 @@ def _intact(connection: sqlite3.Connection) -> bool:
     return True
 
 
-def _recover(path: Path, seen: tuple[int, int] | None = None) -> sqlite3.Connection:
+def _recover(path: Path) -> sqlite3.Connection:
     """A connection to the index after it failed as corrupt. Another process
     may have rebuilt it in the meantime, so under the rebuild lock the file is
     always opened and checked whole again first; only a file that fails that
     check under the lock is deleted and built again. Busy or I/O errors raise
-    and delete nothing.
-
-    `seen` (the identity of the file that failed) is not consulted: file
-    systems reuse a freed inode number, so the same (dev, ino) can be a
-    healthy file another process just built."""
-    del seen
+    and delete nothing. Its (dev, ino) would not tell whether it was rebuilt:
+    file systems reuse a freed inode number."""
     with _RebuildLock(path):
         try:
             connection = _open(path)
@@ -203,14 +199,13 @@ def _connection() -> sqlite3.Connection:
         if opened is not None and _identity(path) == opened:
             return _current[2]
     close()
-    seen = _identity(path)
     try:
         connection = _open(path)
     except sqlite3.DatabaseError as exc:
         if not _is_corrupt(exc):
             raise
         # Damaged: it is derived, so it is built again.
-        connection = _recover(path, seen)
+        connection = _recover(path)
     _current = (*key, connection, _identity(path))
     return connection
 
@@ -300,9 +295,8 @@ def catch_up() -> None:
         if not _is_corrupt(exc):
             raise
         with _lock:
-            seen = _current[3] if _current is not None else None
             close()
-            _recover(db_path(), seen).close()
+            _recover(db_path()).close()
         _catch_up()
 
 

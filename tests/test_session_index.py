@@ -230,10 +230,9 @@ def test_recover_keeps_a_healthy_file_even_when_its_identity_matches_the_failed_
     # this is the file that failed. Under the lock the file is probed again.
     path = tmp_path / "index.sqlite"
     session_index._open(path).close()
-    seen = session_index._identity(path)
     with sqlite3.connect(path) as conn:
         conn.execute("INSERT INTO sessions(path,size,mtime_ns,info) VALUES ('SURVIVOR',0,0,'{}')")
-    recovered = session_index._recover(path, seen)
+    recovered = session_index._recover(path)
     assert recovered.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
     recovered.close()
 
