@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The input line stays when many windows share the screen.** With the board panel or the agents pane showing, enough `/window new` left no room for the input line and the status bar, and both disappeared.
+
+- **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.
+
+- **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--record-reference` is now `--record-baseline`, and `--save-baseline` and `--baseline` are `--save` and `--compare`.
+
 - **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt, tools, settings and subagents, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot. A model you chose with `-m` or `/model` stays; otherwise an agent with a model of its own brings it. An agent with benchmark files still gets a window of its own.
 
 - **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.

@@ -10,7 +10,9 @@ A case's time is its process's start to its exit, less the time the scripted
 model spent answering it (each case slot has a scripted model of its own, so
 its log holds only that case's requests). Cases run in parallel slots on the
 ``full`` profile (CLI_SLOTS) and one at a time under a profile that limits
-the cores. Each case runs CASE_SAMPLES times a run.
+the cores. Each case runs CASE_SAMPLES times a run. The deep chat is resumed
+in one case only: by name, by key and by --last find it alike, as the
+standard chat's cases time.
 """
 
 from __future__ import annotations
@@ -29,12 +31,23 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import cases as case_mod, chat, counters, data, homes, model as model_mod, profiles, score
+from .. import (
+    cases as case_mod,
+    chat,
+    counters,
+    data,
+    homes,
+    jsapi,
+    model as model_mod,
+    profiles,
+    results,
+    score,
+)
 from ..cases import matches, slug
 
 CLI_SLOTS = 8
-COUNTED_SLOTS = 4          # in a run that counts instructions, beside the other marks
-CASE_SAMPLES = 3
+CASE_SAMPLES = 1
+DEEP_TIMEOUT_S = 900.0     # 0d9fbf24 takes minutes to resume the deep chat
 TRACEBACK = "Traceback (most recent call last)"
 
 MODELS_DEV = {"jsmark": {"id": "jsmark", "name": "JS Mark", "env": [], "npm": "@ai-sdk/openai-compatible",
@@ -59,6 +72,11 @@ class Slot:
     proc: subprocess.Popen | None = None
     n: int = 0
     cost: tuple[int, int] = (0, 0)      # what the last sample cost js, in a run that counts
+
+    @property
+    def tag(self) -> str:
+        """For a name no other case and no other run used: the runs share the template homes."""
+        return f"{self.root.parent.name}-{self.index}-{self.n}"
 
     def fresh(self, name: str) -> Path:
         self.n += 1
@@ -214,7 +232,7 @@ def print_cases(setup_values: dict) -> list[CliCase]:
                 contains="jsmark-answer"),
         CliCase(T, "stats-csv", lambda s, slot, home: ["--stats-csv", str(slot.fresh("stats")) + ".csv", "-p", "x"],
                 contains="jsmark-answer"),
-        CliCase(T, "extra", run_prompt("--extra", "DEBUG=off"), contains="jsmark-answer"),
+        CliCase(T, "extra", run_prompt("--extra", "SHELL_LIVE_LINES_MAX=4"), contains="jsmark-answer"),
         CliCase(T, "preset", run_prompt("--preset", "jsmark"), contains="jsmark-answer"),
         CliCase(T, "no-local-config", run_prompt("--no-local-config"), contains="jsmark-answer"),
         CliCase(T, "no-global-config", run_prompt("--no-global-config"), contains="jsmark-answer"),
@@ -250,7 +268,7 @@ def json_cases() -> list[CliCase]:
 
 def listing_cases() -> list[CliCase]:
     T = "listings"
-    return [
+    out = [
         CliCase(T, "agents", P("agents")),
         CliCase(T, "agents-filter", P("agents", "*/worker"), contains=WORKER),
         CliCase(T, "agents-json", P("agents", "--json"), contains=WORKER),
@@ -260,14 +278,25 @@ def listing_cases() -> list[CliCase]:
         CliCase(T, "models-provider", P("models", "openai-compatible"), exits=(0, 1)),
         CliCase(T, "models-json", P("models", "--json")),
         CliCase(T, "models-provider-json", P("models", "openai-compatible", "--json"), exits=(0, 1)),
+        CliCase(T, "sessions-json", P("sessions", "--json"), contains="jsmark-standard"),
+        CliCase(T, "providers-json", P("providers", "--json")),
+        CliCase(T, "providers-text", P("providers")),
+        CliCase(T, "logins-json", P("auth", "list", "--json")),
+        CliCase(T, "logins-text", P("auth", "list")),
+        CliCase(T, "sessions-empty-home", P("sessions", "--json"), home="empty"),
+        CliCase(T, "agents-empty-home", P("agents", "--json"), home="empty"),
+    ]
+    if jsapi.commands_were_flags():
+        # with no terminal the picker says so and exits 2
+        return [*out, CliCase(T, "sessions-text", P("sessions"), exits=(2,))]
+    return out + [
+        CliCase(T, "sessions-table", P("sessions"), contains="jsmark-standard"),
         CliCase(T, "models-names", P("models", "names", "--json"), contains="opus"),
         CliCase(T, "models-help", P("models", "-h")), CliCase(T, "models-help-long", P("models", "--help")),
         CliCase(T, "models-extra", P("models", "--extra", "MODEL=opus")),
         CliCase(T, "models-preset", P("models", "--preset", "jsmark")),
         CliCase(T, "models-no-local-config", P("models", "--no-local-config")),
         CliCase(T, "models-no-global-config", P("models", "--no-global-config"), exits=(0, 1)),
-        CliCase(T, "sessions-json", P("sessions", "--json"), contains="jsmark-standard"),
-        CliCase(T, "sessions-text", P("sessions"), contains="jsmark-standard"),
         CliCase(T, "sessions-words", P("sessions", "dir:/", "mode:repl"), exits=(0, 1)),
         CliCase(T, "sessions-words-json", P("sessions", "dir:/", "--json")),
         CliCase(T, "sessions-show", P("sessions", "show", "jsmark-standard"), contains="jsmark-standard"),
@@ -275,22 +304,16 @@ def listing_cases() -> list[CliCase]:
                 contains="jsmark-standard"),
         CliCase(T, "sessions-show-none", P("sessions", "show", "zz-no-such-chat"), exits=(1,)),
         CliCase(T, "sessions-rename", P("sessions", "rename", "jsmark-standard", "a", "title"), copy_home=True),
-        # No terminal, so the picker says so and exits 2.
+        # no terminal, so the picker says so and exits 2
         CliCase(T, "sessions-search", P("sessions", "search", "x"), exits=(2,)),
         CliCase(T, "sessions-help", P("sessions", "--help")),
         *(CliCase(T, f"sessions-{word}-help", P("sessions", word, "--help"))
           for word in ("search", "show", "rename")),
-        CliCase(T, "providers-json", P("providers", "--json")),
-        CliCase(T, "providers-text", P("providers")),
-        CliCase(T, "logins-json", P("auth", "list", "--json")),
-        CliCase(T, "logins-text", P("auth", "list")),
-        CliCase(T, "sessions-empty-home", P("sessions", "--json"), home="empty"),
         CliCase(T, "agents-help", P("agents", "--help")),
         CliCase(T, "agents-show", P("agents", "show", WORKER), contains=WORKER),
         CliCase(T, "agents-show-json", P("agents", "show", WORKER, "--json"), contains="01-"),
         CliCase(T, "agents-show-none", P("agents", "show", "zz-no-such-agent"), exits=(1,)),
         CliCase(T, "agents-show-help", P("agents", "show", "--help")),
-        CliCase(T, "agents-empty-home", P("agents", "--json"), home="empty"),
     ]
 
 
@@ -322,31 +345,12 @@ def command_cases() -> list[CliCase]:
                                        "--header", "X-Jsmark=1", "--add-model", "m1", "--remove-model", "m1",
                                        "--offline", "--non-interactive", "--json"),
                 contains="jsmark-box", copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
-        # the same flags on a login this home does not have: refused, nothing sent
-        CliCase(T, "auth-models-flags", P("auth", "models", "jsmark-box", "--api", "openai-completions",
-                                          "--base-url", "http://127.0.0.1:9/v1", "--api-key", "jsmark-key",
-                                          "--default-model", "m1", "--all-models", "--test",
-                                          "--non-interactive"), exits=(1, 2), copy_home=True),
-        CliCase(T, "auth-models-env", P("auth", "models", "jsmark-box", "--provider", "deepseek",
-                                        "--api-key-env", "JSMARK_KEY", "--header", "X-Jsmark=1",
-                                        "--add-model", "m1", "--remove-model", "m1", "--offline",
-                                        "--non-interactive", "--json"),
-                exits=(1, 2), copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
-        CliCase(T, "logout-json", P("auth", "logout", "openai", "--json"), exits=(0, 1), copy_home=True),
-        *(CliCase(T, f"auth-{word}-help", P("auth", word, "--help")) for word in ("logout", "list", "models")),
-        CliCase(T, "providers-help", P("providers", "--help")),
         CliCase(T, "refresh-model-catalog", P("--refresh-model-catalog"), exits=(0, 1), copy_home=True),
         CliCase(T, "compact", P("--compact", "jsmark-standard"), copy_home=True, exits=(0,)),
         CliCase(T, "acp", P("acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                                          "params": {"protocolVersion": 1}}) + "\n", exits=(0, 1)),
         CliCase(T, "commit", P("commit"), cwd="repo", exits=(0, 1, 2),
                 prepare=lambda s, slot, home, cwd: _dirty_repo(cwd)),
-        CliCase(T, "bench-session-none", P("bench", "jsmark-bench", "-s", "zz-no-such-run"), exits=(2,)),
-        CliCase(T, "bench-session-none-long", P("bench", "jsmark-bench", "--session", "zz-no-such-run"), exits=(2,)),
-        *(CliCase(T, f"commit-context{name}", P("commit", prompt, "docs", session, "jsmark-commit"), cwd="repo",
-                  exits=(0, 1, 2), prepare=lambda s, slot, home, cwd: _dirty_repo(cwd))
-          for name, prompt, session in (("", "-p", "-s"), ("-long", "--prompt", "--session"))),
-        *(CliCase(T, f"{word}-help", P(word, "--help")) for word in ("bench", "commit", "acp")),
         CliCase(T, "commit-target", lambda s, slot, home: ["commit", str(slot.fresh("commit-target"))], exits=(0, 1, 2)),
     ]
     # js init
@@ -360,16 +364,38 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "init-home-archive", lambda s, slot, home: ["init", "-a", str(_made(slot.fresh("archive")))], cwd="home",
                 copy_home=True),
         CliCase(T, "init-home-archive-long", lambda s, slot, home: ["init", "--archive"], cwd="home", copy_home=True),
-        CliCase(T, "agents-new", lambda s, slot, home: ["agents", "new", f"jsmark-new-{slot.index}-{slot.n}",
+        CliCase(T, "init-agent", lambda s, slot, home: ["agents", "new", f"jsmark-new-{slot.tag}",
                                                         "--kind", "subagent", "--description", "a new agent"],
                 cwd="scratch", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "init-help", P("init", "--help")),
-        CliCase(T, "help", P("help")),
-        CliCase(T, "help-setting", P("help", "set", "MODEL"), contains="MODEL"),
-        CliCase(T, "help-help", P("help", "--help")),
-        CliCase(T, "agents-new-help", P("agents", "new", "--help")),
-        CliCase(T, "agents-new-help-short", P("agents", "new", "-h")),
+        CliCase(T, "init-agent-help", P("agents", "new", "--help")),
+        CliCase(T, "init-agent-help-short", P("agents", "new", "-h")),
     ]
+    if not jsapi.commands_were_flags():
+        out += [
+            # auth login's flags on a login this home does not have: refused, nothing sent
+            CliCase(T, "auth-models-flags", P("auth", "models", "jsmark-box", "--api", "openai-completions",
+                                              "--base-url", "http://127.0.0.1:9/v1", "--api-key", "jsmark-key",
+                                              "--default-model", "m1", "--all-models", "--test",
+                                              "--non-interactive"), exits=(1, 2), copy_home=True),
+            CliCase(T, "auth-models-env", P("auth", "models", "jsmark-box", "--provider", "deepseek",
+                                            "--api-key-env", "JSMARK_KEY", "--header", "X-Jsmark=1",
+                                            "--add-model", "m1", "--remove-model", "m1", "--offline",
+                                            "--non-interactive", "--json"),
+                    exits=(1, 2), copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
+            CliCase(T, "logout-json", P("auth", "logout", "openai", "--json"), exits=(0, 1), copy_home=True),
+            *(CliCase(T, f"auth-{word}-help", P("auth", word, "--help")) for word in ("logout", "list", "models")),
+            CliCase(T, "providers-help", P("providers", "--help")),
+            CliCase(T, "bench-session-none", P("bench", "jsmark-bench", "-s", "zz-no-such-run"), exits=(2,)),
+            CliCase(T, "bench-session-none-long", P("bench", "jsmark-bench", "--session", "zz-no-such-run"), exits=(2,)),
+            *(CliCase(T, f"commit-context{name}", P("commit", prompt, "docs", session, "jsmark-commit"), cwd="repo",
+                      exits=(0, 1, 2), prepare=lambda s, slot, home, cwd: _dirty_repo(cwd))
+              for name, prompt, session in (("", "-p", "-s"), ("-long", "--prompt", "--session"))),
+            *(CliCase(T, f"{word}-help", P(word, "--help")) for word in ("bench", "commit", "acp")),
+            CliCase(T, "help-command", P("help")),
+            CliCase(T, "help-setting", P("help", "set", "MODEL"), contains="MODEL"),
+            CliCase(T, "help-help", P("help", "--help")),
+        ]
     out += new_agent_cases()
     out += demo_cases()
     # js rotate
@@ -493,8 +519,8 @@ def new_agent_cases() -> list[CliCase]:
         return check
 
     def make(name: str, *options: str) -> CliCase:
-        return CliCase("commands", f"agents-new-{name}",
-                       lambda s, slot, home: ["agents", "new", *options, f"jsmark-{name}-{slot.index}-{slot.n}"],
+        return CliCase("commands", f"init-agent-{name}",
+                       lambda s, slot, home: ["agents", "new", *options, f"jsmark-{name}-{slot.tag}"],
                        cwd="scratch", check_files=checker(expected if "json" in name else typed))
 
     order = json.dumps({**expected, "prompt": prompt})
@@ -585,7 +611,7 @@ def start_cases() -> list[CliCase]:
     return [
         CliCase("start", "repl-empty-home", P(), home="empty", pty=True),
         CliCase("start", "repl-full-home", P(), pty=True),
-        CliCase("start", "repl-new-session", lambda s, slot, home: ["-s", f"jsmark-fresh-{slot.index}-{slot.n}"],
+        CliCase("start", "repl-new-session", lambda s, slot, home: ["-s", f"jsmark-fresh-{slot.tag}"],
                 pty=True, prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
     ]
 
@@ -593,15 +619,13 @@ def start_cases() -> list[CliCase]:
 def resume_cases() -> list[CliCase]:
     T = "resume"
 
-    def latest(which: str):
-        def prepare(s, slot, home, cwd):
-            # the chat becomes the default agent's most recent one, as js records it
-            script = ("import sys\nfrom pathlib import Path\nfrom js import paths, session_store\n"
-                      "paths.configure_home(sys.argv[1])\n"
-                      "session_store.write_latest(paths.agent_cache_dir('defaultagent'), Path(sys.argv[2]))\n")
-            subprocess.run([s.bench.python, "-c", script, str(home), str(_chat_path(s, home, f"jsmark-{which}"))],
-                           env=_env(s, slot, home), check=True, capture_output=True)
-        return prepare
+    def latest(s, slot, home, cwd):
+        # the standard chat becomes the default agent's most recent one, as js records it
+        script = ("import sys\nfrom pathlib import Path\nfrom js import paths, session_store\n"
+                  "paths.configure_home(sys.argv[1])\n"
+                  "session_store.write_latest(paths.agent_cache_dir('defaultagent'), Path(sys.argv[2]))\n")
+        subprocess.run([s.bench.python, "-c", script, str(home), str(_chat_path(s, home, "jsmark-standard"))],
+                       env=_env(s, slot, home), check=True, capture_output=True)
 
     standard = messages_between(200, 2000)
     # The deep chat is past the scripted model's context, so a resume compacts
@@ -610,13 +634,11 @@ def resume_cases() -> list[CliCase]:
 
     return [
         CliCase(T, "standard-by-name", P("-s", "jsmark-standard", "-p", "jsmark again"), check=standard, copy_home=True),
-        CliCase(T, "deep-by-name", P("-s", "jsmark-deep", "-p", "jsmark again"), check=deep, samples=1, copy_home=True),
+        CliCase(T, "deep-by-name", P("-s", "jsmark-deep", "-p", "jsmark again"), check=deep, timeout=DEEP_TIMEOUT_S, copy_home=True),
         CliCase(T, "standard-by-name-long", P("--session", "jsmark-standard", "-p", "x"), check=standard, copy_home=True),
         CliCase(T, "standard-by-key", P("--session-key", "jsmark-key-standard", "-p", "x"), check=standard, copy_home=True),
-        CliCase(T, "deep-by-key", P("--session-key", "jsmark-key-deep", "-p", "x"), check=deep, samples=1, copy_home=True),
-        CliCase(T, "standard-last", P("--last", "-p", "x"), check=standard, copy_home=True, prepare=latest("standard")),
-        CliCase(T, "deep-last", P("--last", "-p", "x"), check=deep, copy_home=True, samples=1, prepare=latest("deep")),
-        CliCase(T, "standard-last-prompt", P("-lp", "x"), check=standard, copy_home=True, prepare=latest("standard")),
+        CliCase(T, "standard-last", P("--last", "-p", "x"), check=standard, copy_home=True, prepare=latest),
+        CliCase(T, "standard-last-prompt", P("-lp", "x"), check=standard, copy_home=True, prepare=latest),
         CliCase(T, "picker-without-terminal", P("-s"), exits=(0, 1, 2)),
     ]
 
@@ -624,19 +646,39 @@ def resume_cases() -> list[CliCase]:
 def session_cases() -> list[CliCase]:
     T = "sessions"
     return [
-        CliCase(T, "save-new", lambda s, slot, home: ["-s", f"jsmark-saved-{slot.index}-{slot.n}", "-p", "x"],
+        CliCase(T, "save-new", lambda s, slot, home: ["-s", f"jsmark-saved-{slot.tag}", "-p", "x"],
                 contains="jsmark-answer", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "save-generated-name", run_prompt(), contains="jsmark-answer"),
         CliCase(T, "list", P("sessions", "--json"), contains="jsmark-deep"),
         CliCase(T, "list-many", P("sessions", "--json"), contains="jsmark-many-49"),
         CliCase(T, "compact-standard", P("--compact", "jsmark-standard"), copy_home=True),
-        CliCase(T, "compact-deep", P("--compact", "jsmark-deep"), copy_home=True, samples=2),
+        CliCase(T, "compact-deep", P("--compact", "jsmark-deep"), copy_home=True),
     ]
 
 
+# What a command of today was up to 9d9fe389: a flag, or another command. The longest that fits a line is its.
+ONCE = {("agents", "new"): ("init", "agent"), ("agents",): ("--list-agents",), ("models",): ("--list-models",),
+        ("sessions",): ("--list-sessions",), ("providers",): ("--list-providers",), ("auth", "list"): ("--list-logins",),
+        ("auth", "logout"): ("--logout",), ("auth", "models"): ("--models-edit",), ("bench",): ("--bench",),
+        ("commit",): ("--commit",), ("acp",): ("--acp",)}
+
+
+def _once(words: list[str]) -> list[str]:
+    if words == ["auth", "login"]:                 # with a login's name it was a command already
+        return ["--login"]
+    for size in (2, 1):
+        if tuple(words[:size]) in ONCE:
+            return [*ONCE[tuple(words[:size])], *words[size:]]
+    return words
+
+
 def all_cases(setup_values: dict | None = None) -> list[CliCase]:
-    return (print_cases(setup_values or {}) + json_cases() + listing_cases() + command_cases() + start_cases()
-            + resume_cases() + session_cases())
+    cases = (print_cases(setup_values or {}) + json_cases() + listing_cases() + command_cases() + start_cases()
+             + resume_cases() + session_cases())
+    if jsapi.commands_were_flags():
+        for case in cases:
+            case.argv = lambda s, slot, home, today=case.argv: _once(today(s, slot, home))
+    return cases
 
 
 # ------------------------------------------------------------------ preparing
@@ -701,7 +743,7 @@ def prepare(bench, root: Path) -> Setup:
     models_dev.write_text(json.dumps(MODELS_DEV))
     empty = homes.make_home(root / "home-empty")
     full = homes.make_home(root / "home-full")
-    (full / "jsrc.jsmark").write_text("set DEBUG on\n")
+    (full / "jsrc.jsmark").write_text("set SHELL_LIVE_LINES_MAX 4\n")
     setup = Setup(bench, root, full, empty, user, project, repo, files, stubs, models_dev)
     env = homes.child_env(bench.js_root, full, user)
     for which in ("standard", "deep"):
@@ -725,16 +767,15 @@ def prepare(bench, root: Path) -> Setup:
         for file, text in files_.items():
             (agents / name).mkdir(parents=True, exist_ok=True)
             (agents / name / file).write_text(text)
-    # the session-key chats: made by js, then given the standard and deep chats
-    for which in ("standard", "deep"):
-        slot = Slot(0, bench.services.get("model_port", 0), root / "prep.jsonl", root / "prep")
-        done = _js(setup, slot, full, ["--session-key", f"jsmark-key-{which}", "-p", "make"])
-        # the chat the key names, from the Continue line's --session NAME
-        words = done.stderr.split()
-        if done.returncode != 0 or "--session" not in words:
-            raise RuntimeError(f"could not make the --session-key chat: {done.stderr[-500:]}")
-        name = words[words.index("--session") + 1]
-        shutil.copyfile(_chat_path(setup, full, f"jsmark-{which}"), _chat_path(setup, full, name))
+    # the session-key chat: made by js, then given the standard chat
+    slot = Slot(0, bench.services.get("model_port", 0), root / "prep.jsonl", root / "prep")
+    done = _js(setup, slot, full, ["--session-key", "jsmark-key-standard", "-p", "make"])
+    # the chat the key names, from the Continue line's --session NAME
+    words = done.stderr.split()
+    if done.returncode != 0 or "--session" not in words:
+        raise RuntimeError(f"could not make the --session-key chat: {done.stderr[-500:]}")
+    name = words[words.index("--session") + 1]
+    shutil.copyfile(_chat_path(setup, full, "jsmark-standard"), _chat_path(setup, full, name))
     for template in (full, empty):
         pristine = _pristine(template)
         if pristine.exists():
@@ -848,7 +889,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
     root = bench.work_root / "cli"
     setup = prepare(bench, root / "prepared") if "cli_setup" not in bench.services else bench.services["cli_setup"]
     bench.services["cli_setup"] = setup
-    width = 1 if profiles.limits(bench.profile) else COUNTED_SLOTS if bench.counting else CLI_SLOTS
+    width = 1 if profiles.limits(bench.profile) else CLI_SLOTS
     slots = start_models(width, root / f"run{run_index}", bench.profile)
     free = list(slots)
     lock = threading.Lock()
@@ -859,7 +900,8 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
             slot = free.pop()
         try:
             samples, wrong = [], ""
-            for _ in range(case_mod.COUNTED_SAMPLES if bench.counting else case.samples):
+            # the deep chat once: it is minutes of 0d9fbf24
+            for _ in range(case_mod.COUNTED_SAMPLES if bench.counting and case.timeout < DEEP_TIMEOUT_S else case.samples):
                 try:
                     ms, wrong = _sample(setup, case, slot)
                 except subprocess.TimeoutExpired:
@@ -869,6 +911,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
                 samples.append(ms)
                 if bench.counting:
                     bench.counts.append(counters.row(case.id, ms, (0, 0), slot.cost))
+            wrong = results.anonymous(wrong)
             bench.log.event("result", cell="cli", action=case.id, run=run_index, n=len(samples),
                             time_ms=score.case_time(samples) if samples else None, wrong=wrong)
             return score.CaseRun(case.id, f"cli.{case.test}", samples, wrong)
@@ -883,6 +926,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
         for slot in slots:
             if slot.proc is not None:
                 slot.proc.terminate()
+                slot.proc.wait()           # its CPU time is then this process's (`load.Meter`)
 
 
 def listing(bench) -> dict:

@@ -256,7 +256,7 @@ bench/toolbench/wheel/
 bench/toolbench/results/
 # eval dashboard sample runs and their videos
 bench/evaldash/results/
-# JS Mark runs, baselines and exported commit trees (reference.json is tracked)
+# JS Mark runs and saved scorecards (its baselines/ and scores.md are tracked)
 bench/jsmark/results/
 
 .scratch/*

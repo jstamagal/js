@@ -147,13 +147,16 @@ def test_a_worker_says_on_its_board_how_it_ended(tmp_path):
     assert board.ENDINGS["done"] in line.body and "All green." in line.body
 
 
-def _painted(panel, columns: int = 60) -> list[str]:
-    """The screen's rows with ``panel`` on it, as `screen.snapshot` paints them, escapes and all."""
+def _painted(panel, columns: int = 60, windows: int = 1) -> list[str]:
+    """The screen's rows with ``panel`` over ``windows`` windows, as `screen.snapshot` paints them, escapes and all."""
+    shown = screen.Windows()
     app, _ = screen.build_app(
         prompt="> ", history=InMemoryHistory(), completer=None, on_line=None, on_interrupt=lambda: None,
-        on_eof=lambda: None, status=lambda width: "BAR", board=panel,
+        on_eof=lambda: None, status=lambda width: "BAR", board=panel, windows=shown,
         application_factory=lambda **options: Application(input=DummyInput(), output=screen.FixedOutput(columns, 24),
                                                           **options))
+    for _ in range(windows - 1):
+        shown.show(shown.open().number)
     return screen.snapshot(app).split("\n")
 
 
@@ -250,6 +253,19 @@ def test_the_panel_arriving_moves_nothing_on_screen_under_it(monkeypatch, tmp_pa
         kept = [n for n, row in enumerate(rows[:-3]) if row not in panel]
         assert len(kept) == len(rows[:-3]) - len(panel)
         assert [rows[n] for n in kept] == [before[n] for n in kept]
+
+
+def test_the_input_line_stays_with_more_windows_than_fit_under_the_panel(tmp_path):
+    main, first = _tree(tmp_path)
+    panel = board_panel.BoardPanel(main, lambda job=_job(3): [job])
+    for n, seat in enumerate([first, board.join(main, "t1.2"), board.join(main, "t1.3")]):
+        board.post(seat, f"message {n}")
+    panel.poll()
+    for count in range(1, 25):
+        with fset.held():
+            rows = [fset.plain(row) for row in _painted(panel, windows=count)]
+        assert any(row.startswith("BAR") for row in rows) and any(row.startswith("> ") for row in rows), count
+        assert rows[0].startswith("t1.1 post: message 0"), count
 
 
 def test_keys_typed_while_the_terminal_answered_reach_the_input_line():

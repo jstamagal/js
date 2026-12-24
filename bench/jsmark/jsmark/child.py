@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import counters, data, standins
+from . import counters, data, results, standins
 from .cases import Case, matches, measure
 
 
@@ -58,7 +58,7 @@ def tool_env(work: Path):
 
     from js.toolkit import web_search
 
-    typesafe_sdk.TypeSafeClient = standins.JevClient
+    typesafe_sdk.TypeSafeClient = standins.JevClient      # the jev tool imports it at each call
     # grok_search goes through the saved cpa login; the bench home has none.
     base, key = f"http://127.0.0.1:{port}", "jsmark-standin-key"
     if hasattr(web_search, "routing"):
@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
                     case.finish()
                 except Exception as exc:  # noqa: BLE001
                     wrong = wrong or f"could not stop what it left running: {exc}"[:300]
+            wrong = results.anonymous(wrong)
             out.write(json.dumps({"id": case.id, "samples": [round(s, 4) for s in samples], "wrong": wrong,
                                   "counts": counts, "wall": round(time.perf_counter() - began, 3)}) + "\n")
             out.flush()
