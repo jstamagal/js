@@ -16,6 +16,10 @@ import re
 from bisect import bisect_right
 from collections.abc import Callable
 
+from rich.color import ColorSystem
+from rich.errors import StyleSyntaxError
+from rich.style import Style
+
 from . import fset
 from .copy_rows import LINE, SPLIT, WRAP
 from .text_layout import TAB, cells, char_width, slice_runs
@@ -50,37 +54,16 @@ class Theme:
         return codes
 
 
-_LOOKS = {"bold": "1", "dim": "2", "italic": "3", "underline": "4", "blink": "5", "reverse": "7", "strike": "9"}
-_HEX = re.compile(r"#[0-9a-fA-F]{6}")
-
-
 @functools.lru_cache(64)
 def look(style: str, colour: bool) -> str:
-    """The codes of a style setting ("bold underline", "italic #rrggbb on
-    #rrggbb"), its colours left out without ``colour``; in full it is what
-    rich takes for a style, and what rich cannot read is none."""
-    codes: list[str] = []
-    ground = 38
-    for word in style.split():
-        if word == "on" and ground == 38:
-            ground = 48
-        elif word in _LOOKS and ground == 38:
-            codes.append(_LOOKS[word])
-        elif _HEX.fullmatch(word):
-            if colour:
-                codes.append(fset.codes(word, ground))
-            ground = 38
-        else:
-            from rich.color import ColorSystem
-            from rich.errors import StyleSyntaxError
-            from rich.style import Style
-
-            try:
-                whole = Style.parse(style)
-            except StyleSyntaxError:
-                return ""
-            return (whole if colour else whole.without_color)._make_ansi_codes(ColorSystem.TRUECOLOR)
-    return ";".join(codes)
+    """The codes of what rich takes for a style ("bold underline", "italic
+    #rrggbb on #rrggbb"), its colours left out without ``colour``; what rich
+    cannot read is none."""
+    try:
+        whole = Style.parse(style)
+    except StyleSyntaxError:
+        return ""
+    return (whole if colour else whole.without_color)._make_ansi_codes(ColorSystem.TRUECOLOR)
 
 
 def with_codes(*codes: str) -> str:

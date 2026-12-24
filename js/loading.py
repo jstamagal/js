@@ -37,7 +37,7 @@ _FIRST_TURN = (
     "anyio._backends._asyncio",
 )
 _FIRST_TOOL_CALL = (
-    "js.tool_args", "jsonschema.validators", "js.turn_dispatch", "js.rich_text", "js.tool_result_messages", "js.result_caps",
+    "js.tool_args", "jsonschema.validators", "js.turn_dispatch", "js.rich_text", "rich.style", "js.tool_result_messages", "js.result_caps",
 )
 _SDK = {
     # The Responses API: js speaks chat completions itself.
