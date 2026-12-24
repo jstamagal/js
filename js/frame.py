@@ -8,9 +8,7 @@ written."""
 from __future__ import annotations
 
 import functools
-import re
 from collections.abc import Callable, Iterator
-from itertools import repeat
 
 from prompt_toolkit import renderer
 from prompt_toolkit.application import application, get_app
@@ -24,14 +22,14 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Container, HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.layout.screen import _CHAR_CACHE, Screen
+from prompt_toolkit.layout.screen import Screen
 
-from .screen_scrollback import _HALF, Row, _rows_of
+from .screen_scrollback import Row, _rows_of, rows_of
 
 Line = tuple[tuple[str, str], ...]
 
 # A screen row nothing is drawn on.
-_NOTHING = _rows_of("", 0, "")[0]
+_NOTHING = Row()
 
 # What prompt_toolkit writes for a frame, given it and the one before.
 _write_frame = renderer._output_screen_diff
@@ -236,8 +234,8 @@ class Lines(Window):
         last, self._drawn, completing = self._drawn, {}, _completing()
         for y, line in enumerate(lines + [()] * (height - len(lines)), top):
             key = line, columns, parent_style
-            row = last.get(key) or self._drawn.get(key) or _row(line, columns, parent_style)
-            self._drawn[key] = row
+            row = self._drawn[key] = last[key] if key in last else rows_of(line, columns, parent_style)[0]
+            last[key] = row
             screen.data_buffer[y] = row.copy() if completing else row
         screen.height = max(screen.height, top + height)
         screen.visible_windows_to_write_positions[self] = write_position
@@ -246,40 +244,6 @@ class Lines(Window):
 
 def lines_of(fragments: StyleAndTextTuples) -> list[Line]:
     return [tuple(line) for line in split_lines(fragments)]
-
-
-# Runs of characters of one column each, and what is between them.
-_PLAIN = re.compile("[ -~]+|[^ -~]+")
-
-
-def _row(line: Line, columns: int, own: str) -> Row:
-    row = _NOTHING.copy()
-    x = 0
-    for style, text in ((f"{own} {style}".strip(), part) for style, text in line for part in _PLAIN.findall(text)):
-        if text.isascii() and text.isprintable():
-            text = text[:columns - x]
-            row.update(enumerate(map(_CHAR_CACHE.__getitem__, zip(text, repeat(style))), x))
-            x += len(text)
-            continue
-        for char in text:
-            if x >= columns:
-                return row
-            cell = _CHAR_CACHE[char, style]
-            if not cell.width:
-                # A combining character joins the one before it.
-                before = max(row, default=None)
-                while before and not row[before].width:
-                    before -= 1  # over the right half of a wide one
-                if before is not None:
-                    row[before] = _CHAR_CACHE[row[before].char + char, row[before].style]
-                continue
-            row[x] = cell
-            for half in range(x + 1, x + cell.width):
-                row[half] = _HALF
-            x += cell.width
-    if own:
-        row.update(dict.fromkeys(range(x, columns), _CHAR_CACHE[" ", own]))
-    return row
 
 
 class Input(Window):
@@ -297,7 +261,7 @@ class Bindings(_CombinedRegistry):
     """The key bindings in force, found for the one key pressed: a registry
     of them all is some 1,100 to make, with those prompt_toolkit comes with.
     They change with the window that has the focus and with the application's
-    own; no other part of the layout has any."""
+    own; the rest of the layout has the same ones all along."""
 
     def __init__(self, app) -> None:
         super().__init__(app)
