@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import chat, homes, model as model_mod, profiles, score
+from .. import cases as case_mod, chat, counters, homes, model as model_mod, profiles, score
 from ..cases import matches, slug
 from ..terminal import BACKENDS, Screen
 from .agent import WORKER_AGENT, install_workers
@@ -109,7 +109,9 @@ class Session:
     def __init__(self, bench, setup: dict, condition: str, cell: Path) -> None:
         self.bench, self.setup, self.condition = bench, setup, condition
         backend = BACKENDS[bench.backend]
-        kwargs = {"renderer": bench.profile.renderer} if bench.backend == "evalterm" else {}
+        kwargs = {"renderer": bench.profile.renderer} if bench.backend == "evalterm" else {"counting": bench.counting}
+        self.prompt_cost = (0, 0)                      # js's count when its first prompt showed
+        self.timed: list[tuple[float, int]] = []       # each time taken in this sample, and since when
         self.term = backend(cell / "timeline.jsonl", **kwargs)
         self.home = setup["home"]
         self.log = setup["model_log"]
@@ -127,6 +129,8 @@ class Session:
         seen = self.term.wait(at_prompt, since=started, timeout=600)
         if seen.effect is None:
             raise RuntimeError("the REPL never reached its prompt: " + self.screen.text()[-500:])
+        if self.term.counter:
+            self.prompt_cost = self.term.counter.read()
         self.term.quiet(300, 30)
         return self.js_ms(started, seen.effect)
 
@@ -147,7 +151,27 @@ class Session:
         return model_mod.union_ns(model_mod.model_intervals(self.log, since, until, agent="main"))
 
     def js_ms(self, since: int, until: int) -> float:
-        return (until - since - self.model_ns(since, until)) / 1e6
+        ms = (until - since - self.model_ns(since, until)) / 1e6
+        self.timed.append((ms, since))
+        return ms
+
+    def settled(self) -> tuple[int, int]:
+        """js's count now that it has done what it was asked. Hammered, it never rests."""
+        counter = self.term.counter
+        if self.term.alive() and self.condition != "hammered":
+            return counter.settled(self.term.quiet)
+        self.term.quiet(counters.SETTLE_MS, HAMMERED_SETTLE_S)
+        return counter.read()
+
+    def cost(self, case_id: str, got: list[float] | float) -> dict:
+        """What the sample that took ``got`` cost js: from the key it was timed
+        from to the next key sent after it, or to js at rest."""
+        times = got if isinstance(got, list) else [got]
+        end, costs = self.settled(), self.term.costs
+        since = [t for ms, t in self.timed if ms in times] or [costs[-1][0]]
+        start = [cost for t, cost in costs if t <= min(since)][-1]
+        after = [cost for t, cost in costs if t > max(since)]
+        return counters.row(f"{case_id}@{self.condition}", score.case_time(times), start, after[0] if after else end)
 
     def settle(self, gap_ms: float = 60, timeout: float = 5) -> None:
         """Let output stop. Hammered, js never stops drawing (its workers
@@ -1662,11 +1686,39 @@ def _startup(bench, setup: dict, condition: str, run_index: int, case: ReplCase)
             if condition == "deep" and case.name == "banner":
                 words = ["-s", "jsmark-deep"]
             samples.append(session.start(*words))
+            if bench.counting:
+                session.condition = condition
+                bench.counts.append(counters.row(f"{case.id}@{condition}", samples[-1], (0, 0), session.settled()))
         except RuntimeError as exc:
             return samples, str(exc)[:300]
         finally:
             session.close()
     return samples, ""
+
+
+def _counted_only(bench, setup: dict, condition: str, run_index: int) -> None:
+    """Two cases of a run that counts, in no score: js to its first prompt,
+    and js left alone for ten seconds."""
+    ids = {name: f"repl.counting/{name}" for name in ("start-to-prompt", "idle-10s")}
+    wanted = {name for name, id_ in ids.items() if matches("repl.counting", bench.tests) or matches(id_, bench.tests)}
+    if not wanted:
+        return
+    for n in range(case_mod.COUNTED_SAMPLES):
+        session = _session(bench, setup, f"{condition}-counting{n}", run_index)
+        session.condition = condition
+        try:
+            ms = session.start(*(["-s", "jsmark-deep"] if condition == "deep" else []))
+            if "start-to-prompt" in wanted:
+                bench.counts.append(counters.row(f"{ids['start-to-prompt']}@{condition}", ms, (0, 0), session.prompt_cost))
+            if "idle-10s" in wanted:
+                if condition == "hammered":
+                    _hammer(session)
+                since = session.settled()
+                time.sleep(10)
+                bench.counts.append(counters.row(f"{ids['idle-10s']}@{condition}", 10_000, since,
+                                                 session.term.counter.read()))
+        finally:
+            session.close()
 
 
 def selected(bench, sf: dict) -> list[ReplCase]:
@@ -1680,6 +1732,8 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
     cases = selected(bench, sf)
     out: list[score.CaseRun] = []
     for condition in bench.conditions:
+        if bench.counting:
+            _counted_only(bench, setup, condition, run_index)
         mine = [c for c in cases if condition in c.conditions]
         if not mine:
             continue
@@ -1725,10 +1779,15 @@ def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
 def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
     samples: list[float] = []
     session.term.mark(case.id)
-    for _ in range(case.samples):
+    counting = session.bench.counting
+    for _ in range(min(case.samples, case_mod.COUNTED_SAMPLES) if counting else case.samples):
         try:
             session.no_turn_on_screen()
+            session.timed.clear()
+            session.term.costs.clear()
             got = case.run(session)
+            if counting and got:
+                session.bench.counts.append(session.cost(case.id, got))
         except WrongResult as exc:
             if session.term.alive():
                 recover(session)
