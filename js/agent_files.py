@@ -20,26 +20,24 @@ def is_message_file(path: Path) -> bool:
 
 def is_zero_file(path: Path) -> bool:
     stem = path.stem
-    return stem == "00" or stem.startswith("00-") or stem.startswith("00_")
+    return stem == "00" or stem.startswith(("00-", "00_"))
 
 
-def _ends_in_keyword(path: Path, keyword: str) -> bool:
-    stem = path.stem
-    return stem == keyword or stem.endswith(f"-{keyword}") or stem.endswith(f"_{keyword}")
+def _last_word(path: Path) -> str:
+    """What the stem ends in after its last `-` or `_`: `env` of `02-my_env.md`."""
+    return path.stem.replace("_", "-").rpartition("-")[2]
 
 
 def is_benchmark_file(path: Path) -> bool:
     """A NN-benchmark.md (or bare benchmark.md) file: a js bench turn, never part
     of the system prompt."""
-    return _ends_in_keyword(path, "benchmark")
+    return _last_word(path) == "benchmark"
 
 
 def system_kind(path: Path) -> str | None:
     """`prompt` or `env` for a file that is system-prompt text, else None."""
-    for kind in (PROMPT_KIND, ENV_KIND):
-        if _ends_in_keyword(path, kind):
-            return kind
-    return None
+    word = _last_word(path)
+    return word if word in (PROMPT_KIND, ENV_KIND) else None
 
 
 def _is_agent_filename(path: Path) -> bool:
