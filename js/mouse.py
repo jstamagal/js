@@ -68,12 +68,20 @@ def report_drags(output: Output) -> None:
 
 def _hold_unfinished(parser: Vt100Parser) -> None:
     """Have ``parser`` wait for the rest of a mouse event that came in part, as
-    over a slow line, where it would soon read it as Esc and typed text."""
+    over a slow line, where it would soon read it as Esc and typed text; and
+    get a paste in one piece, as it looks through all it has of one again at
+    every kilobyte that comes."""
     feed, flush, tail = parser.feed, parser.flush, [""]
+    paste: list[str] = []
 
     def remember(data: str) -> None:
-        tail[0] = (tail[0] + data)[-32:]
-        feed(data)
+        seen = tail[0] + data
+        tail[0] = seen[-32:]
+        paste.append(data)
+        if not parser._in_bracketed_paste or "\x1b[201~" in seen:
+            data = "".join(paste)
+            paste.clear()
+            feed(data)
 
     parser.feed = remember  # type: ignore[method-assign]
     parser.flush = lambda: None if _UNFINISHED.search(tail[0]) else flush()  # type: ignore[method-assign]
