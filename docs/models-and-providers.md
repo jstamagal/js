@@ -228,7 +228,7 @@ The newest version goes first; the same version on several logins goes by the
 fewest `/` in its name, `free` routes last, then by name.
 
 js runs the first choice that is here and goes on to the next model when one
-fails or answers nothing. When none is left it says so, and never turns to the
+fails or answers nothing. When none is left it says so (for a title, in the top bar), and never turns to the
 main model unasked: add a choice for that. Only a role with no entry falls back,
 along its chain: `smol` to `fast` to `default`, `task-high` to `slow`,
 `visual-design` to `vision`, everything else to `default`. A role that falls

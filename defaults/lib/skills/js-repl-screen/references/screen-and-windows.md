@@ -97,7 +97,8 @@ REPL calls `chat_title.after_turn`, which asks the `smol` model role
 when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it. The role
 is a list of choices (`gpt-luna >= 6`, `provider/model`): `candidates` picks them
 out of the cached model lists, and `ask` tries one after another. When none
-answers, the REPL says so once per chat and tries again after the next turn.
+answers, the bar shows `TOPBAR_NO_TITLE` (`no title: sonnet-5-6 and 6 more failed`)
+until a title arrives; the next turn tries again, and `/name auto` prints the reason.
 `AUTO_TITLE_CHECK` N has it look every N messages of the user's whether a title
 js wrote (`"auto": true` in the record) still fits (`check_due`, `check_prompt`).
 

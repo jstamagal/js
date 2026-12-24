@@ -825,6 +825,14 @@ def _title_at(session_file: Path, stamp: tuple[int, int] | None) -> str | None:
     return None if stamp is None else session_catalog.session_title(session_file)
 
 
+def _top_title(session_file: Path) -> str | None:
+    """What the top bar shows as the chat's title: without one, why js could write none."""
+    title = _title_at(session_file, _paths.file_stamp(session_file))
+    if title is None and (reason := chat_title.failure(session_file)):
+        return msgs.TOPBAR_NO_TITLE.line(reason=reason)
+    return title
+
+
 async def _stop_tasks(tasks: list[asyncio.Task]) -> None:
     """Cancel ``tasks`` and wait for them to end. What one failed with is raised."""
     for task in tasks:
@@ -1235,7 +1243,7 @@ class Repl:
             effort=effort,
             editing=settings.knob(state.settings, "EDITING_MODE"),
             fmt=fmt,
-            title=_title_at(session_file, _paths.file_stamp(session_file)) if top and session_file is not None else None,
+            title=_top_title(session_file) if top and session_file is not None else None,
             directory=settings_file.shown(Path.cwd()) if top else None,
         )
 

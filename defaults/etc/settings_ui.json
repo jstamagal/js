@@ -235,7 +235,7 @@
       "label": "Job-Specific Models",
       "help": "Only smol is used so far, to title chats.",
       "example": "{\"smol\": [\"claude-sonnet >= 5.6\", \"cpa/claude-haiku-5-5\"]}",
-      "details": "Hands particular jobs to a different model, by role name; today only smol is used, to name your chats, while vision, fast, slow, task-* and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and js says so. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
+      "details": "Hands particular jobs to a different model, by role name; today only smol is used, to name your chats, while vision, fast, slow, task-* and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {

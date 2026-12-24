@@ -66,6 +66,7 @@ fset STATUS_FORMAT "%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t"
 # The top bar above the scrollback, in the same %-codes and the status bar's
 # colours: `/help fset TOPBAR_FORMAT`. none hides it.
 fset TOPBAR_FORMAT "%{*COLOR_STATUS_ACCENT}js%C — %T%|%D"
+fset TOPBAR_NO_TITLE "%{COLOR_DIM}no title: $0-%C"
 
 # A board panel line: the sender's handle in bold, the kind dimmed, then the
 # first line of the message.

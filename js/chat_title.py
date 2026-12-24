@@ -32,7 +32,6 @@ from typing import Any
 
 from . import (
     history_record,
-    messages as msgs,
     model_roles,
     output,
     paths,
@@ -54,9 +53,9 @@ MAX_PASTE = 8_000
 
 # A chat whose first title asked for refinement: retried once.
 _REFINE: set[Path] = set()
-# Chats being titled now, and those whose failed title was told of.
+# Chats being titled now, and why the last try at a chat's title failed.
 _BUSY: set[Path] = set()
-_TOLD: set[Path] = set()
+_FAILED: dict[Path, str] = {}
 _TASKS: set[asyncio.Task] = set()
 # How many messages the user had written when a check kept the title, and the
 # title for the new subject the last check was unsure of.
@@ -411,11 +410,16 @@ async def _check(cfg: Any) -> None:
         _BUSY.discard(session_file)
 
 
+def failure(session_file: Path) -> str | None:
+    """Why the last try to title the chat after a turn failed, in a few words."""
+    return _FAILED.get(session_file)
+
+
 def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
     """Start naming the chat in the background when it is `due`, or looking at
     its title when that is (`check_due`); the turn loop does not wait for it.
-    A failure leaves it for the next turn to try again, and is said once per
-    chat."""
+    A failure leaves it for the next turn to try again; the top bar shows it
+    (`failure`) while the chat has no title."""
     session_file = _saved(cfg)
     untitled = due(cfg)
     if not untitled and not check_due(cfg):
@@ -428,9 +432,7 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a title is a nicety; never break the REPL
-            if session_file not in _TOLD:
-                _TOLD.add(session_file)
-                msgs.say(msgs.SESSION_AUTO_TITLE_FAILED, error=msgs.of_error(exc))
+            _FAILED[session_file] = getattr(exc, "brief", type(exc).__name__)
 
     task = asyncio.get_running_loop().create_task(run())
     _TASKS.add(task)

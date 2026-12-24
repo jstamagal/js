@@ -2461,6 +2461,7 @@ STATUS_CAP = Message("cap {left}", banner=False)
 # next turn asks for, and the input's editing mode.
 STATUS_EFFORT = Message("effort {effort}", banner=False)
 STATUS_EDITING = Message("{mode}", banner=False)
+TOPBAR_NO_TITLE = Message("no title: {reason}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
@@ -3111,9 +3112,11 @@ CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
-ROLE_FAILED = "{model} failed: {error}"
+ROLE_NOTHING_HERE_BRIEF = "no model here for {role}"
 
-ROLE_MORE_FAILED = "{model} and {more} more failed: {error}"
+ROLE_FAILED = "{model} failed"
+
+ROLE_MORE_FAILED = "{model} and {more} more failed"
 
 ROLE_NOTHING_HERE = "no login here lists {choices}"
 
