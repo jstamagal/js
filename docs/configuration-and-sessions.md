@@ -729,8 +729,9 @@ member's chat is a directory in it named by the spec's `session`, as given,
 else by the member's name.
 
 An ACP session (`js acp`) is a chat named by the session id the client holds,
-in the project's directory of its `cwd`; its `model` and `attachments/` sit
-in the chat directory beside its record.
+in the project's directory of its `cwd`. Beside its record sit `model` (the
+model, effort and agent the client chose), `attachments/`, and `acp-deleted`
+once the client deleted it, which only takes it off the client's list.
 
 ## The Session Picker
 
