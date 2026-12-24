@@ -118,9 +118,8 @@ lines: `reference/record-format.md`.
   named chat. A generated-looking name that misses is an error.
 - Bare `js --session` (or `/session [query]` in the REPL) opens the picker:
   search, browse messages, branch, resume.
-- `js --last` / `-lp "…"`: the agent's most recently used session, which can
-  be a subagent run of that agent (every worker run writes its agent's
-  `latest.json`). Check the path it names before trusting it.
+- `js --last` / `-lp "…"`: the agent's most recently used session. The
+  chats js opens for subagents and swarm agents do not count.
   `--session-key KEY`: a stable `derived-<sha256>` name per agent + cwd + key.
 - No `--continue`, `--resume`, `--new` or `--fork` flags exist. No lookup by hash.
 - `-p` prints `Continue: js … --session NAME` on stderr at exit (it carries

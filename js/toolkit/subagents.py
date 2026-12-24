@@ -267,7 +267,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     return child
 
 
-def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str) -> Path:
+def _session_file_for_id(sessions_dir: Path, session_id: str) -> Path:
     """The session file of the subagent chat ``session_id`` names in
     ``sessions_dir`` (a parent chat's `agents/`): a chat name as the task
     result gave it, used as given, or an absolute path to a chat inside it.
@@ -282,15 +282,7 @@ def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str) -
         raise ValueError(f"session must name a chat inside {sessions_dir}: {session_id}")
     path = session_store.session_file_of(chat)
     session_store.restore_rotated(path)
-    path = session_store.named(chat.parent, chat.name)
-    session_store.write_latest(agent_dir, path)
-    return path
-
-
-def _reserve_worker_session(agent_dir: Path, parent_chat: Path, agent: str) -> Path:
-    session_file = session_store.claim_subagent(parent_chat, agent)
-    session_store.write_latest(agent_dir, session_file)
-    return session_file
+    return session_store.named(chat.parent, chat.name)
 
 
 @contextmanager
@@ -317,9 +309,9 @@ def _child_cfg(cfg: Any, parent_file: Path, agent: str, session_id: str | None) 
     if parent_file == Path(os.devnull):
         session_file = parent_file
     elif session_id:
-        session_file = _session_file_for_id(cfg.agent_dir, cfg.sessions_dir, session_id)
+        session_file = _session_file_for_id(cfg.sessions_dir, session_id)
     else:
-        session_file = _reserve_worker_session(cfg.agent_dir, session_store.chat_of(parent_file), agent)
+        session_file = session_store.claim_subagent(session_store.chat_of(parent_file), agent)
     return replace(cfg, session_file=session_file)
 
 

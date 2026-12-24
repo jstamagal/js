@@ -76,10 +76,9 @@ chat every time for this agent here" without inventing names.
 
 Reads `var/cache/agents/<agent>/latest.json`
 (`{"chat": <link name>, "session_name": <display name>}`). It is rewritten on
-every saved claim, every saved `--session` resolve, by `/new`, and by every
-subagent run of that agent, so it is the most recently **used** session of that
-agent across every project, and it can name a nested worker run
-(`…/agents/defaultagent-11/agents/defaultagent-06`). No record →
+every saved claim, every saved `--session` resolve and by `/new`, so it is the
+most recently **used** session of that agent across every project. The chats js
+opens for subagents and swarm agents are not recorded. No record →
 `No previous session for agent: X`, exit 2. `--last` with `--session` or
 `--session-key` exits 2. A chat that was opened and left empty is passed over for the newest one with messages.
 

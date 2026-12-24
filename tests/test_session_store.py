@@ -23,6 +23,7 @@ from js import (
     runtime,
     session_store,
     supervisor,
+    swarm_run,
     usage,
 )
 from js.config import from_env
@@ -36,7 +37,7 @@ from js.session_catalog import (
     record_session_start,
     session_title,
 )
-from js.toolkit import ToolContext
+from js.toolkit import ToolContext, subagents
 from js.toolkit.subagents import task
 
 
@@ -586,6 +587,24 @@ def test_last_finds_the_latest_session_from_another_directory(monkeypatch, tmp_p
 
     [session] = _all_sessions()
     assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
+
+
+def test_last_passes_over_the_chats_of_subagents_and_swarm_agents(monkeypatch, tmp_path):
+    """They run the same agent, and --last went on in theirs."""
+    _replies(monkeypatch, reply(text="OK"))
+    monkeypatch.chdir(_dir(tmp_path, "a"))
+    assert cli.main(["-p", "one"]) == 0
+    [mine] = _all_sessions()
+    cfg = from_env(session=str(mine))
+    swarm = session_store.chat_of(session_store.claim(session_store.folder_for(Path.cwd()), "swarm"))
+    for theirs in (subagents._child_cfg(cfg, mine, cfg.agent_id, None),
+                   swarm_run._agent_config(swarm_run.AgentSpec(name="one", opener="hi"), swarm_chat=swarm)):
+        assert theirs.agent_id == cfg.agent_id
+        M.append_message(theirs.session_file, {"role": "user", "content": "theirs"})
+
+    assert cli.main(["--last", "-p", "two"]) == 0
+
+    assert [m["content"] for m in load_replay_messages(mine)] == ["one", "OK", "two", "OK"]
 
 
 def test_lp_resumes_the_last_session_on_its_model_route_and_effort(monkeypatch, tmp_path):
