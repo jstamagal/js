@@ -73,7 +73,7 @@ from . import (
     headless,
     memory,
     messages as msgs,
-    model_client,
+    owning_loop,
     paths,
     run_assembly,
     runtime,
@@ -402,7 +402,6 @@ class Runner:
                 loop.remove_reader(hangup)
                 hangup.close()
             sys.stderr = stderr
-            await model_client.close_shared_http_clients()
         runner_events.emit("run_end", agents=[s.name for s in self.specs], exit_code=self.code)
         return self.code
 
@@ -651,7 +650,7 @@ def run(path: str | os.PathLike[str], out: TextIO | None = None, *, configure=No
         slots = int(spec_slots)
     runner = Runner(root, agents, slots, out or sys.stdout, configure=configure,
                     control=None if control is None else int(control))
-    return asyncio.run(runner.run())
+    return owning_loop.run_owning_loop(runner.run())
 
 
 # Agents per runner process when SWARM_PROCESSES is 0.

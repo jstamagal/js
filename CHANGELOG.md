@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A run that ends no longer announces retries that never come.** Workers still waiting on their model were told "Retry 1/3 ... Connection error" on the way out, though nothing had failed.
+
 - **A SIGINT sent to `jswarm` alone ends the run.** It stopped only on a ^C typed in its terminal, which reaches its runner too; after `kill -INT` the agents worked on.
 
 - **`js -p` stops what it started when its terminal closes.** Its commands ran on and its room on the board stayed; it ends as on ^C now, chat saved. `nohup js -p` runs on.
