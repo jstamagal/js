@@ -766,7 +766,8 @@ agents pane and `/cancel ID` stop subagents.
 Ctrl-C cancels the active turn. Stopping a turn gives back what was typed: the
 lines that waited, or that the model had not answered, go ahead of the text in
 the input line, and a prompt the model had not begun to answer does too. What
-had come from background tasks by then waits for your next line.
+had come from background tasks by then waits for your next line; what comes
+later, a subagent's question or the next result, starts a turn as before.
 `/cancel queued` drops the waiting lines without touching the turn, typed or run by an alias
 or an `on` handler (`on error cancel queued` stops the prompts queued behind a
 turn that failed). A slow command (`/exec`, a picker, `/name auto`) runs beside

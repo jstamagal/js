@@ -331,12 +331,13 @@ def _take_pending_notes(cfg: Config, state: ReplState, message: dict) -> list[st
     return [*queued, *_finished_task_notes(cfg, state, _with_notes(message, queued))]
 
 
-def _wake_due(state: ReplState) -> bool:
+def _wake_due(state: ReplState, stopped: float | None = None) -> bool:
     """SUBAGENT_WAKE is on, and a background task of the main agent finished
-    unread or something came for it on the board."""
+    unread or something came for it on the board; after the owner stopped a
+    turn at ``stopped``, only what came on the board since."""
     main = runtime.T.STOCK_CONTEXT
     return (state.running and bool(settings.live_bool_setting(state.settings, ("SUBAGENT_WAKE",), True))
-            and (task_jobs.unread(main.task_owner) or board.wake_due(main.seat)))
+            and (stopped is None and bool(task_jobs.unread(main.task_owner)) or board.wake_due(main.seat, stopped or 0.0)))
 
 
 def _new_work(state: ReplState, cfg: Config) -> str:
@@ -447,9 +448,9 @@ class Turns:
         # Set while nothing runs and nothing waits.
         self._quiet = asyncio.Event()
         self._quiet.set()
-        # Set once the owner has stopped a turn: what had come for the agent by
-        # then starts no turn before his next line, or the next task that ends.
-        self._stopped = False
+        # When the owner stopped a turn: what had come for the agent by then
+        # starts no turn before his next line, or the next task that ends.
+        self._stopped: float | None = None
         # What the running turn was steered with last: the message's content,
         # the lines it was typed as and the reminders it carries.
         self._steered: tuple[str | list, str, list[str]] | None = None
@@ -474,7 +475,7 @@ class Turns:
     def send(self, line: str) -> None:
         """A line typed for the main agent: it steers the running turn or
         waits for it, per STEER_MODE, or starts one."""
-        self._stopped = False
+        self._stopped = None
         prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
         self._add(prompt)
         if prompt in self.waiting and not prompt.steers:
@@ -502,7 +503,7 @@ class Turns:
 
     def task_ended(self) -> None:
         """A background task of the main agent has ended."""
-        self._stopped = False
+        self._stopped = None
         self.advance()
 
     def compact_when_idle(self) -> None:
@@ -520,7 +521,8 @@ class Turns:
         cancelled again: a press that finds it so counts toward exit as at an
         idle prompt."""
         cancelled = self.sup.cancel_kind("turn")
-        self._stopped = self._stopped or bool(cancelled)
+        if cancelled:
+            self._stopped = time.time()
         dropped = self.drop()
         typed = [line for item in dropped if (line := _typed(item))]
         if typed:
@@ -599,12 +601,10 @@ class Turns:
         """Take what the next turn runs. Lines typed one after another become
         one message at STEER_MODE=batch, and so do those the last turn was
         steered with and never reached. With nothing waiting it is what
-        finished or came for the main agent, when `_wake_due`, unless the
-        owner has just stopped a turn."""
+        finished or came for the main agent, when `_wake_due`."""
         found = self._in_reach()
         if not found:
-            wakes = not self.waiting and not self._stopped and _wake_due(self.state)
-            return _Work(self._wake, "wake") if wakes else None
+            return _Work(self._wake, "wake") if not self.waiting and _wake_due(self.state, self._stopped) else None
         first, *rest = found
         self.waiting.remove(first)
         if isinstance(first, _Work) or not isinstance(first.message, str):

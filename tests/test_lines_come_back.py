@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import threading
+import time
 from dataclasses import replace
 
 import pytest
@@ -171,41 +172,38 @@ def test_ctrl_c_while_the_turn_is_still_stopping_leaves_the_input_alone(monkeypa
     run_on_screen(monkeypatch, cfg, script)
 
 
-def test_what_had_come_for_the_agent_starts_no_turn_after_a_stop(monkeypatch, cfg):
-    """A task that ended before the stop waits for the owner's next line, or
-    for the next task to end."""
-    turn, due, woken = Turn(monkeypatch), [True], []
+@pytest.mark.parametrize("then", ["a task ends", "a subagent asks"])
+def test_what_had_come_for_the_agent_starts_no_turn_after_a_stop(monkeypatch, cfg, then):
+    """A result and a message from before the stop wait for the owner's next
+    line; the next task to end or a message sent later starts a turn."""
+    turn, ended, came, woken = Turn(monkeypatch), [], [], []
 
     async def wake(turns):
-        due.clear()
+        ended.clear(), came.clear()
         woken.append(True)
 
-    monkeypatch.setattr(repl, "_wake_due", lambda state: bool(due))
+    monkeypatch.setattr(repl.task_jobs, "unread", lambda owner: list(ended))
+    monkeypatch.setattr(repl.board, "wake_due", lambda seat, after=0.0: any(sent > after for sent in came))
     monkeypatch.setattr(repl.Turns, "_wake", wake)
 
     async def script(live):
         await turn.start(live)
+        ended.append("t1"), came.append(time.time())
         live.press("interrupt")
         turn.release.set()
         await live.idle()
         live.session.turns.advance()
         await live.idle()
         assert not woken
-        live.session.turns.task_ended()
+        if then == "a task ends":
+            live.session.turns.task_ended()
+        else:
+            came.append(time.time())
+            live.session.turns.advance()
         await live.idle()
         assert woken
 
-    due.clear()
-    monkeypatch.setattr(repl.Turns, "interrupt", _then(repl.Turns.interrupt, lambda: due.append(True)))
     run_on_screen(monkeypatch, cfg, script)
-
-
-def _then(method, after):
-    def call(self):
-        result = method(self)
-        after()
-        return result
-    return call
 
 
 def test_ctrl_c_in_a_subagents_window_gives_its_queued_lines_back(monkeypatch, cfg):

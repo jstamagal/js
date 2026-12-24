@@ -207,11 +207,11 @@ def ended(seat: swarm.Agent | None, state: str, seconds: float, result: str) -> 
     post(seat, f"{said}: {first}" if first else said, RESULT, deliver=False)
 
 
-def wake_due(seat: swarm.Agent | None) -> bool:
-    """Something waits in ``seat``'s inbox that wakes it."""
+def wake_due(seat: swarm.Agent | None, after: float = 0.0) -> bool:
+    """Something sent later than ``after`` waits in ``seat``'s inbox that wakes it."""
     if seat is None or seat.retired:
         return False
-    return bool(seat.inbox.peek(skip=swarm.RUNNER_KINDS))
+    return any(msg.ts > after for msg in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
 
 
 # The key a steer message carries when js hands the model what came for it
