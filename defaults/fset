@@ -243,7 +243,6 @@ fset COMMIT_WITH_AGENT %C04%G%C --commit always uses the built-in commit agent. 
 fset STDIN_TWICE %C04%G%C stdin cannot be both the prompt and an attachment.
 fset STDIN_ATTACHMENT_NOT_PIPED %C04%G%C -f - requires piped stdin bytes.
 fset NO_SUCH_AGENT %C04%G%C No such agent: $0. Looked in project .js/etc/agents, $1, and repo prompts. Create $2-/ with NN-*.md prompt files and an optional agent.yaml manifest.
-fset RETRY_BUDGET_EXHAUSTED %C04%G%C Turn stopped: the model call failed on every retry.
 fset RETRY_GAVE_UP %C04%G%C Gave up after $0 retries: $1-
 fset NET_FAILURE_STATUS %C04$0-%C
 fset NET_FAILURE_TYPE %C04$0-%C

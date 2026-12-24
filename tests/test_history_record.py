@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from js import history_record
+from js.tool_calls import PendingToolCall
 
 RECORDS = Path(__file__).parent / "fixtures" / "assistant_record_replay"
 
@@ -34,11 +35,11 @@ def test_an_assistant_record_comes_back_from_the_message_it_becomes(name, record
     provider_id, model_id = _origin(record)
     [message] = history_record.history_to_ai_messages("", [record], provider_id=provider_id, model_id=model_id)
 
-    again, _message = history_record.assistant_record(
+    again = history_record.assistant_record(
         message,
-        text=record["content"],
-        tool_calls=[(call["id"], call["function"]["name"], call["function"]["arguments"])
-                    for call in record.get("tool_calls", [])],
+        [PendingToolCall(id=call["id"], name=call["function"]["name"], arg_chunks=[call["function"]["arguments"]],
+                         source_index=index)
+         for index, call in enumerate(record.get("tool_calls", []))],
         reasoning_content=record.get("reasoning_content", ""),
         reasoning_blocks=record.get("reasoning_blocks"),
         provider_metadata=record.get("provider_metadata"),
@@ -53,5 +54,5 @@ def test_an_assistant_record_comes_back_from_the_message_it_becomes(name, record
 def test_the_records_cover_signed_reasoning_and_its_layout():
     records = [record for _name, record in _records()]
     assert any(record.get("reasoning_layout") for record in records)
-    assert any(call.get("text_before") for record in records for call in record.get("tool_calls", []))
+    assert any(record.get("part_metadata") for record in records)
     assert any(record.get("reasoning_blocks") for record in records)

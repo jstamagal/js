@@ -8,9 +8,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 from test_turn_budget import _Setup
-from turn_driver import config
+from turn_driver import CountedTokens, config
 
-from js import compaction, compaction_settings, media, messages as msgs, microcompact
+from js import (
+    compaction,
+    compaction_settings,
+    media,
+    messages as msgs,
+    microcompact,
+)
 from js.toolkit import ToolContext
 
 
@@ -24,7 +30,7 @@ def cfg_for(tmp_path, **settings):
 
 def _context(tmp_path, prompt_tokens):
     context = ToolContext(cwd=tmp_path)
-    context.last_prompt_tokens = prompt_tokens
+    context.context_budget_state = CountedTokens(prompt_tokens)
     return context
 
 
@@ -61,7 +67,7 @@ def test_low_context_ineligible_history_resets_pause(tmp_path, monkeypatch):
     _auto(cfg, state, context, messages)
     assert (state.paused, state.consecutive, state.notified) == (False, 0, False)
     messages.insert(0, {"role": "user", "content": "old " * 1000})
-    context.last_prompt_tokens = 16000
+    context.context_budget_state.prompt_tokens = 16000
     _auto(cfg, state, context, messages)
     assert calls.await_count == 1
 
@@ -148,7 +154,7 @@ def test_automatic_skip_is_silent_but_manual_and_recovery_report(tmp_path, phase
 
 def test_in_turn_short_history_is_not_an_attempt(tmp_path):
     setup = _Setup(tmp_path, [{"role": "user", "content": "short"}], window=20000)
-    setup.tokens.record_provider_usage(SimpleNamespace(input_tokens=16000, output_tokens=0), message_count=1)
+    setup.tokens.record_provider_usage(SimpleNamespace(input_tokens=16000, output_tokens=0), messages=setup.messages)
     assert not setup.fit(phase="preflight")
     assert "compaction_notice" not in setup.kinds()
     assert setup.context.summary_failures == 0
@@ -172,7 +178,7 @@ def test_budget_clearing_publishes_only_when_something_can_clear(tmp_path, keep_
     emitted = []
     cleared, _ = microcompact.clear_for_budget(
         messages, cfg=cfg, system="", trigger={"phase": "preflight"},
-        over_budget=lambda _: True,
+        over_budget=lambda: True,
         emit=lambda *a, **kw: emitted.append((a, kw)))
     assert bool(cleared) is expect_clear
     assert bool(emitted) is expect_clear

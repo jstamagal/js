@@ -7,7 +7,7 @@
 | What happens | Who emits it | Event |
 |---|---|---|
 | a model call starts | `turn_stream.StreamSink.__init__` | `stream_open` |
-| a text delta arrives | `StreamSink.text` | `answer_started`, then `answer(text, markdown, suppressed)` |
+| a text delta arrives | `StreamSink.text` | `answer_started` when the answer begins or resumes after reasoning, then `answer(text, markdown, suppressed)` |
 | a reasoning delta arrives | `StreamSink.reasoning` | `reasoning(text, level, suppressed)`; `level` = `REASONING_DISPLAY` clamped to 0-3 |
 | a call ends | `StreamSink.close` / `close_reasoning` | `answer_end`, `reasoning_end(tokens)` |
 | a tool call starts | `turn_dispatch._run_call` → `console.trace_call` | `tool_call` |
@@ -90,7 +90,7 @@
 **`call_kind`** decides the shape:
 - `quiet` when the tool is in `TOOLS_QUIET`;
 - `agent` when the call has a `tasks` list;
-- `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, and it has no `>`);
+- `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, writes nowhere (`>`), runs nothing else (`&`, `$(...)`, backticks) and no argument makes it change something, as `find -delete` or `git branch -D`);
 - otherwise `Presentation.kind` (`loud`, `command` or `diff`).
 
 ### Folding (`console.ToolTrace`)

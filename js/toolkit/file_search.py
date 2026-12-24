@@ -33,10 +33,6 @@ _RG_WALK_ERROR = re.compile(r"^rg: (?P<path>.+?): (?:.*: )?(?P<reason>[^:]+?) \(
 _RG_WALK_ERRORS_SHOWN = 5
 
 
-def _rg_binary() -> str | None:
-    return resolve_binary("rg")
-
-
 def _rg_env() -> dict[str, str]:
     # Inherit the real environment (PATH, locale) but drop the box-local ripgrep
     # config so the documented contract holds everywhere: .gitignore honoured
@@ -185,24 +181,20 @@ def _rg_walk_errors(stderr: str) -> list[str] | None:
 _HIDDEN_GUARD_GLOB = "!.*"
 
 
+# A dot-prefixed name at the start of a glob's path component, or of a branch
+# of its braces (`{.a/**,*.txt}`). `.` and `..` are path syntax, not names.
+_HIDDEN_NAME = re.compile(r"(?:^|[/{,])\.(?!\.?(?:[/,}]|$))")
+
+
 def _glob_asks_for_hidden(pattern: str | None) -> bool:
     """True when a caller's glob names a dot-prefixed path component itself.
 
     `.env`, `**/.github/*` and `.git/**` are explicit requests for hidden paths.
-    `.` and `..` are path syntax, not hidden names, so they do not count.
     A negated glob (``!.env``) filters results; it never broadens the search to
     hidden paths, so it is not an explicit request.
     """
-    if not pattern:
-        return False
-    text = str(pattern).strip()
-    if text.startswith("!"):
-        return False
-    return any(
-        part.startswith(".") and part not in (".", "..")
-        for part in text.split("/")
-        if part
-    )
+    text = str(pattern or "").strip()
+    return not text.startswith("!") and _HIDDEN_NAME.search(text) is not None
 
 
 def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
@@ -272,7 +264,7 @@ def fs_search(
     if cached is not None:
         return cached + "\n[deduplicated repeated search]"
 
-    rg = _rg_binary()
+    rg = resolve_binary("rg")
     if rg is None:
         return _RG_MISSING
 

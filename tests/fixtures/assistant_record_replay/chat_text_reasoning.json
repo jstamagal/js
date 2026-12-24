@@ -16,18 +16,7 @@
    "provider_metadata": null,
    "role": "assistant",
    "turn_id": null,
-   "usage": {
-    "cache_read_tokens": null,
-    "cache_write_tokens": null,
-    "input_tokens": 5,
-    "output_tokens": 5,
-    "raw": {
-     "completion_tokens": 5,
-     "prompt_tokens": 5,
-     "total_tokens": 10
-    },
-    "reasoning_tokens": null
-   }
+   "usage": null
   }
  ],
  "live_body": null,

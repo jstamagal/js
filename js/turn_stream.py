@@ -97,6 +97,8 @@ class StreamSink:
         self._reasoning: list[str] = []
         self._answer_open = False
         self._reasoning_open = False
+        # The last chunk was the answer's, and the display was told.
+        self._answering = False
         self._output("stream_open")
 
     def _output(self, name: str, /, **fields: Any) -> None:
@@ -118,6 +120,7 @@ class StreamSink:
             return
         self._reasoning.append(chunk)
         self._reasoning_open = True
+        self._answering = False
         self._status.stream(chunk)
         self._output("reasoning", text=chunk, level=reasoning_level(self._settings), suppressed=self._suppress)
 
@@ -125,7 +128,9 @@ class StreamSink:
         if not chunk:
             return
         self._answer_open = True
-        self._output("answer_started", suppressed=self._suppress)
+        if not self._answering:
+            self._answering = True
+            self._output("answer_started", suppressed=self._suppress)
         self._text += chunk
         self._status.stream(chunk)
         self._events.emit("stream", text=chunk)
@@ -135,7 +140,7 @@ class StreamSink:
     def close(self, reasoning_tokens: int | None = None) -> None:
         """Finish the answer and reasoning of this call."""
         if self._answer_open:
-            self._answer_open = False
+            self._answer_open = self._answering = False
             self._output("answer_end", suppressed=self._suppress)
         self.close_reasoning(reasoning_tokens)
 

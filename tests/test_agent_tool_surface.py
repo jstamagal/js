@@ -8,7 +8,7 @@ from turn_driver import config, one_turn, reply, run
 from js import persona, runtime
 from js.config import Config
 from js.toolkit import ToolContext
-from js.toolkit.registry import build_default_registry, select
+from js.toolkit.registry import build_default_registry
 
 
 def cfg(tmp_path: Path, prompts: Path) -> Config:
@@ -37,16 +37,16 @@ def names(registry) -> list[str]:
 def test_registry_selection_handles_empty_globs_aliases_unknowns_and_dedupe():
     full = build_default_registry()
 
-    assert names(select([])) == []
-    assert names(select(["*:lazy"])) == names(full)
+    assert names(build_default_registry().select([])) == []
+    assert names(build_default_registry().select(["*:lazy"])) == names(full)
 
-    fs_names = set(names(select(["fs_*:lazy"])))
+    fs_names = set(names(build_default_registry().select(["fs_*:lazy"])))
     assert fs_names == {"fs_search"}
 
-    assert names(select(["grep:lazy"])) == []
-    assert names(select(["read:lazy", "Read:lazy", "fs_read:lazy", "unknown:lazy", "read:lazy"])) == ["read"]
+    assert names(build_default_registry().select(["grep:lazy"])) == []
+    assert names(build_default_registry().select(["read:lazy", "Read:lazy", "fs_read:lazy", "unknown:lazy", "read:lazy"])) == ["read"]
     # An agent directory is no tool: its name selects nothing.
-    assert names(select(["defaultagent:eager", "worker:eager", "subagents__worker:eager"])) == []
+    assert names(build_default_registry().select(["defaultagent:eager", "worker:eager", "subagents__worker:eager"])) == []
 
 
 def test_yaml_tools_manifest_is_parsed_and_not_prompt_body(tmp_path):
@@ -208,7 +208,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
         persona.load_prompt_spec(prompts).system,
         messages,
         runtime.Telemetry(None),
-        tool_registry=select([]),
+        tool_registry=build_default_registry().select([]),
         trace_override=False,
     )
 
@@ -217,7 +217,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
 
 
 def test_runtime_dispatch_rejects_unselected_tool_cleanly(tmp_path, monkeypatch):
-    registry = select(["jev:lazy"])
+    registry = build_default_registry().select(["jev:lazy"])
     (tmp_path / "note.txt").write_text("unselected tool must not read this", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
 

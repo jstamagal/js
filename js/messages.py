@@ -1427,7 +1427,6 @@ NO_SUCH_AGENT = Message(
 # The turn's own report lines. `label` is "" or the caller's, "Subagent 2: ".
 RUN_LINE = Message("run  {fields}")
 CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}")
-RETRY_BUDGET_EXHAUSTED = Message("Turn stopped: the model call failed on every retry.")
 MCP_EAGER_SERVER_DOWN = Message("MCP server {server!r} is eager but did not start, so its tools are not on the surface: {error}")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")

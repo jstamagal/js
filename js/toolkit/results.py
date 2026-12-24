@@ -112,20 +112,23 @@ def spill_oversized_result(
     less disables. A custom preview gets the remaining inline byte budget
     and uses a recovery notice that points to the start of the full text.
     """
-    if inline_cap <= 0 or (not force and byte_size(result) <= inline_cap):
+    if inline_cap <= 0:
+        return result
+    # "replace" as byte_size counts, so the notice's offsets match the file.
+    data = result.encode("utf-8", "replace")
+    total_bytes = len(data)
+    if not force and total_bytes <= inline_cap:
         return result
     target_dir = spill_dir or paths.tool_results_dir()
     try:
-        digest = hashlib.sha256(result.encode("utf-8", "replace")).hexdigest()[:16]
+        digest = hashlib.sha256(data).hexdigest()[:16]
         path = target_dir / f"result-{digest}.txt"
         if not path.exists():
             # Two parallel calls can spill the same text; neither may see the
             # other's half-written file.
-            # "replace" as byte_size counts, so the notice's offsets match the file.
-            atomic.write(path, result.encode("utf-8", "replace"))
+            atomic.write(path, data)
     except OSError:
         return result  # cannot spill -> the byte cap downstream still applies
-    total_bytes = byte_size(result)
     line_count = len(result.splitlines())
     multiline = line_count > 1
 
@@ -154,7 +157,8 @@ def spill_oversized_result(
     # Keep a usable pointer even when the notice alone exceeds the text budget.
     # The budget is sized with the widest offsets the notice can name.
     widest = spill_notice(total_bytes, line_count + 1)
-    head = byte_prefix(result, min(inline_cap // 2, max(0, inline_cap - byte_size(widest) - 2)))
+    room = min(inline_cap // 2, max(0, inline_cap - byte_size(widest) - 2))
+    head = data[:room].decode("utf-8", "ignore")
     head_lines = head.splitlines(keepends=True)
     # The line the preview stops inside, or the next one when it ends on a break.
     next_line = len(head_lines) + (1 if head_lines and head_lines[-1] != head_lines[-1].rstrip("\r\n") else 0)

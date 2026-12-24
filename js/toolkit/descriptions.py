@@ -37,6 +37,7 @@ Two independent conditional axes flip parts of a description on and off:
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable
 from functools import cache
@@ -75,7 +76,7 @@ _WARNED: set[str] = set()
 # call wants the descriptions again. Keyed by the stock and home roots and
 # the working directory, the inputs that choose the layers; `reset_cache`
 # forgets it.
-_PATHS: dict[tuple[str, Path, Path, Path], Path] = {}
+_PATHS: dict[tuple[str, str, str, str], Path] = {}
 
 # How many times `reset_cache` ran: a holder of descriptions it read keeps
 # them while this is unchanged (`MCPHost.control_tools`).
@@ -117,7 +118,7 @@ def load_description(name: str, flags: tuple[str, ...] = ("model_override",)) ->
 
 
 def _description_path(name: str) -> Path:
-    key = (name, paths.defaults_dir(), paths.home(), Path.cwd())
+    key = (name, str(paths.defaults_dir()), str(paths.home()), os.getcwd())
     # Read once: another thread may clear the cache between a store and a lookup.
     try:
         return _PATHS[key]

@@ -6,8 +6,8 @@ sheds history when the provider refuses the request as too long or shows it
 cut the input to fit (a silent overflow), resends once with a larger output
 cap a reply cut off by its cap, resends once without signed reasoning a
 request whose replayed signatures the provider refused, and resends without
-its images a request the provider refused for carrying them. A fatal error ends
-the turn and propagates. None means the attempts ran out.
+its images a request the provider refused for carrying them. A fatal error, or
+one that outlasts the retry budget, ends the turn and propagates.
 
 The call reaches the model only through `model_client.stream_model_async`,
 looked up on the module at each call.
@@ -16,6 +16,7 @@ looked up on the module at each call.
 from __future__ import annotations
 
 import inspect
+import itertools
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -41,7 +42,6 @@ from . import (
     usage as usage_mod,
 )
 from .config import mark_text_only
-from .retry import backoff as _backoff, retry_after_seconds
 from .sampling import Sampling
 from .turn_budget import TurnBudget, TurnConvo
 from .turn_stream import StreamSink, TurnEvents
@@ -155,11 +155,8 @@ class ModelRequest:
 @dataclass
 class ModelReply:
     result: model_client.ModelStreamResult
-    finish: str | None
-    provider_metadata: Any
-    incomplete_reason: str | None
-    # The SDK tools the reply's request carried.
-    ai_tools: Any
+    # The tool specs the reply's request carried.
+    specs: list[dict]
     # The reply's usage counts history that silent-overflow recovery has
     # since shed.
     usage_stale: bool
@@ -195,75 +192,62 @@ class ModelCaller:
         self._overflow_rounds = 0
         self._escalated = False
         self._on_first_specs = on_first_specs
+        # What a refused request can be changed into, tried in this order.
+        # Each takes the error and returns whether the next request differs.
+        self._recoveries = (self._shed_history, self._drop_signed_reasoning, self._drop_images)
 
-    async def call(self, *, phase: str) -> ModelReply | None:
+    async def call(self, *, phase: str) -> ModelReply:
         """One model call. ``phase`` names the budget check before it:
         "preflight" before the turn's first durable side effect, else "midturn"."""
-        request, limits, telemetry, context = self._request, self._limits, self._telemetry, self._context
-        model, max_out = request.model, request.max_out
-        reply: ModelReply | None = None
-        budget_checked = False
+        limits, telemetry, model = self._limits, self._telemetry, self._request.model
+        max_out = self._request.max_out
+        # The reply that hit max_out, while the request goes out once more
+        # with a larger cap.
+        cut: ModelReply | None = None
         transport_retries = 0
-        # The cap this call runs under: max_out, or the escalated cap for the
-        # one resend of a reply cut off by max_out.
-        call_max_out = max_out
         usage_stale = False
-        signed_reasoning_dropped = False
-        # Retries, overflow rounds (a provider rejection or a silent
-        # overflow), one escalated resend and its fallback, and one resend
-        # without signed reasoning.
-        for attempt in range(limits.retry.attempts + 1 + limits.overflow_rounds_max + 3):
+        self._signed_reasoning_dropped = False
+        # Ends because each reason to send again is counted: retries, overflow
+        # rounds, one larger cap, one resend without signed reasoning, one
+        # without images.
+        for attempt in itertools.count():
             t0 = time.time()
             self._sink.clear()
             try:
-                if self._mcp_host is not None:
-                    await self._mcp_host.refresh()
-                self._tell_definitions()
-                specs = self._alias(self._request_specs())
-                if self._on_first_specs is not None:
-                    on_first_specs, self._on_first_specs = self._on_first_specs, None
-                    on_first_specs(specs)
-                if not budget_checked:
-                    await self._budget.fit(phase=phase, specs=specs)
-                    budget_checked = True
-                    # A compaction in the fit can summarize a definition away.
-                    self._tell_definitions()
+                specs = await self._prepare(phase if attempt == 0 else None)
                 ai_tools = model_client.tool_specs_to_ai_tools(specs) if specs else None
-                result = await self._stream(specs, ai_tools, call_max_out)
-                reply = self._reply(result, ai_tools, call_max_out, t0, usage_stale)
-                cut_by_cap = cut_off_by_cap(reply.incomplete_reason,
+                result = await self._stream(specs, ai_tools, max_out)
+                reply = self._reply(result, specs, t0, usage_stale)
+                cut_by_cap = cut_off_by_cap(result.incomplete_reason,
                                             [call.arguments for call in result.tool_calls])
                 # Reply text already on the screen or stdout. Sending the
                 # request again would print a second reply after it.
                 shown = self._sink.shown
                 window = self._budget.provider_window()
                 silent = silent_overflow(result.usage, window, cut_by_cap=cut_by_cap)
-                if limits.silent_overflow_recovery and silent is not None and self._overflow_rounds < limits.overflow_rounds_max:
+                if limits.silent_overflow_recovery and silent is not None:
                     # The provider took more input than the window holds, so
                     # it cut the input: shed history and ask again. A reply
                     # already shown is kept, and the shed history serves the
                     # next request.
                     self._sink.close()
-                    self._overflow_rounds += 1
-                    telemetry.event("context_overflow_silent", model=model, prompt_tokens=silent,
-                                    attempt=attempt, round=self._overflow_rounds, kept_reply=shown)
-                    if await self._recover(provider_errors.SilentOverflowError(silent, window)):
+                    if await self._shed_history(provider_errors.SilentOverflowError(silent, window)):
                         if not shown:
                             continue
                         usage_stale = reply.usage_stale = True
                 if not self._escalated and cut_by_cap and not shown and (
-                        escalated := self._escalation(result.usage, call_max_out, window)) is not None:
+                        escalated := self._escalation(result.usage, max_out, window)) is not None:
                     # Cut off by its cap: send the same request once more
                     # with room to finish, before any resume nudge.
                     self._sink.close()
                     self._escalated = True
                     telemetry.event("max_output_escalated", model=model,
-                                    max_output_tokens=call_max_out, escalated_to=escalated)
+                                    max_output_tokens=max_out, escalated_to=escalated)
                     notice = (msgs.MAX_OUTPUT_DEFAULT_ESCALATED.said(after=escalated)
-                              if call_max_out is None else
-                              msgs.MAX_OUTPUT_ESCALATED.said(before=call_max_out, after=escalated))
+                              if max_out is None else
+                              msgs.MAX_OUTPUT_ESCALATED.said(before=max_out, after=escalated))
                     stream_transport.say_or_print_for_caller(1, notice)
-                    call_max_out = escalated
+                    cut, max_out = reply, escalated
                     continue
                 return reply
             except ai.ProviderAPIError as e:
@@ -272,89 +256,115 @@ class ModelCaller:
                 # Finish any partially streamed text before we retry or abort,
                 # so the next attempt's output starts on its own line.
                 self._sink.close()
-                if call_max_out != max_out and not e.is_retryable:
-                    # The provider refused the escalated cap, often as a
+                if cut is not None and not e.is_retryable:
+                    # The provider refused the larger cap, often as a
                     # context-length error because prompt plus cap passes
-                    # the window. The configured cap fit before: carry on
-                    # at it, where resume nudges take over.
+                    # the window. The reply it already gave stands, and
+                    # resume nudges take over from it.
                     telemetry.event("max_output_escalation_rejected", model=model,
-                                    error=f"{type(e).__name__}: {e}", escalated_to=call_max_out)
-                    call_max_out = max_out
+                                    error=f"{type(e).__name__}: {e}", escalated_to=max_out)
+                    return cut
+                if await self._recovered(e):
                     continue
-                if (
-                    provider_errors.is_context_overflow_error(e)
-                    and self._overflow_rounds < limits.overflow_rounds_max
-                ):
-                    self._overflow_rounds += 1
-                    telemetry.event(
-                        "context_overflow_error",
-                        model=model,
-                        error=f"{type(e).__name__}: {e}",
-                        attempt=attempt,
-                        round=self._overflow_rounds,
-                    )
-                    if await self._recover(e):
-                        continue
-                if limits.signed_reasoning_recovery and not signed_reasoning_dropped and provider_errors.is_signed_reasoning_rejection(e):
-                    signed_reasoning_dropped = True
-                    restarted = (history_record.restart_thinking_turn(
-                        self._convo.messages, require_tool_calls=not provider_errors.is_modified_thinking_rejection(e))
-                                 if provider_errors.is_anthropic_thinking_rejection(e) else 0)
-                    # A tool continuation requires the original thinking blocks.
-                    # An unrestorable turn becomes fresh user context; completed
-                    # turns and other providers can discard refused signatures.
-                    # A refused signature can be in any earlier turn.
-                    dropped = (history_record.drop_signed_reasoning(self._convo.messages)
-                               if not restarted or provider_errors.is_signature_rejection(e) else 0)
-                    telemetry.event("thinking_turn_restarted" if restarted else "signed_reasoning_dropped",
-                                    model=model, messages=restarted or dropped,
-                                    error=f"{type(e).__name__}: {e}")
-                    stream_transport.say_or_print_for_caller(1, (
-                        msgs.THINKING_TURN_RESTARTED.said(messages=restarted) if restarted
-                        else msgs.SIGNED_REASONING_DROPPED.said(messages=dropped)))
-                    self._convo.rebuild()
-                    compaction.history_rewritten(context)
-                    continue
-                if self._convo.vision and provider_errors.is_image_rejection(e):
-                    # The route takes text only: drop the images and go on
-                    # rather than end the turn on them.
-                    mark_text_only(model)
-                    context.vision_enabled = False
-                    self._convo.drop_vision()
-                    compaction.history_rewritten(context)
-                    telemetry.event("images_refused", model=model, error=f"{type(e).__name__}: {e}")
-                    stream_transport.say_or_print_for_caller(1, msgs.IMAGES_REFUSED.said(model=model))
-                    continue
-                if e.is_retryable:
-                    telemetry.event("retriable_error", model=model,
-                                    error=f"{type(e).__name__}: {e}", attempt=attempt)
-                    wait = retry_after_seconds(e)
-                    too_long = limits.retry.too_long(wait)
-                    if transport_retries >= limits.retry.attempts or too_long:
-                        if too_long:
-                            telemetry.event("retry_after_too_long", model=model,
-                                            retry_after=wait, limit=limits.retry.max_wait)
-                        retry.gave_up(transport_retries, e)
-                        self._fail(e, retryable=True)
-                        raise
-                    delay = wait if wait is not None else _backoff(transport_retries, limits.retry)
-                    if partial_shown:
-                        # Printed text cannot be taken back: say that the cut
-                        # reply above is dropped, so the retry's full reply
-                        # under it does not read as a second answer.
-                        stream_transport.say_or_print_for_caller(1, msgs.RETRY_DROPS_PARTIAL_REPLY.said())
-                    transport_retries += 1
-                    await retry.wait(transport_retries, limits.retry, delay, e)
-                else:
-                    telemetry.event("fatal_error", model=model, error=f"{type(e).__name__}: {e}")
-                    self._fail(e, retryable=False)
+                telemetry.event("retriable_error" if e.is_retryable else "fatal_error", model=model,
+                                error=f"{type(e).__name__}: {e}", attempt=attempt)
+                delay = retry.next_delay(e, transport_retries, limits.retry)
+                if delay is None:
+                    asked = retry.retry_after_seconds(e)
+                    if e.is_retryable and limits.retry.too_long(asked):
+                        telemetry.event("retry_after_too_long", model=model,
+                                        retry_after=asked, limit=limits.retry.max_wait)
+                    self._fail(e)
                     raise
+                if partial_shown:
+                    # Printed text cannot be taken back: say that the cut
+                    # reply above is dropped, so the retry's full reply
+                    # under it does not read as a second answer.
+                    stream_transport.say_or_print_for_caller(1, msgs.RETRY_DROPS_PARTIAL_REPLY.said())
+                transport_retries += 1
+                await retry.wait(transport_retries, limits.retry, delay, e)
             except (ai.ConfigurationError, ai.InstallationError, ai.UnsupportedProviderError, ValueError) as e:
                 self._sink.close()
                 telemetry.event("fatal_error", model=model, error=f"{type(e).__name__}: {e}")
-                self._fail(e, retryable=False)
+                self._fail(e)
                 raise
-        return None
+
+    async def _prepare(self, phase: str | None) -> list[dict]:
+        """The tool specs the next request sends, with the convo made ready
+        for them. ``phase`` names the budget check a call's first request
+        gets; None for a request sent again."""
+        if self._mcp_host is not None:
+            await self._mcp_host.refresh()
+        self._tell_definitions()
+        specs = self._alias(self._request_specs())
+        if self._on_first_specs is not None:
+            on_first_specs, self._on_first_specs = self._on_first_specs, None
+            on_first_specs(specs)
+        if phase is not None and await self._budget.fit(phase=phase, specs=specs):
+            # A compaction in the fit can summarize a definition away.
+            self._tell_definitions()
+        return specs
+
+    async def _recovered(self, error: ai.ProviderAPIError) -> bool:
+        """Whether one of the recoveries changed the request ``error`` refused."""
+        for recovery in self._recoveries:
+            if await recovery(error):
+                return True
+        return False
+
+    async def _shed_history(self, error: ai.ProviderAPIError) -> bool:
+        """An overflow, refused or silent: less history, for as many rounds
+        as the turn has."""
+        if not provider_errors.is_context_overflow_error(error) or self._overflow_rounds >= self._limits.overflow_rounds_max:
+            return False
+        self._overflow_rounds += 1
+        silent = isinstance(error, provider_errors.SilentOverflowError)
+        self._telemetry.event(
+            "context_overflow_silent" if silent else "context_overflow_error", model=self._request.model,
+            error=f"{type(error).__name__}: {error}", round=self._overflow_rounds,
+            **({"prompt_tokens": error.prompt_tokens, "kept_reply": self._sink.shown} if silent else {}))
+        return await self._budget.recover_overflow(
+            error, overflow_round=self._overflow_rounds, specs=self._alias(self._registry.openai_specs()))
+
+    async def _drop_signed_reasoning(self, error: ai.ProviderAPIError) -> bool:
+        """Refused reasoning signatures: the history without them, once a call."""
+        if (not self._limits.signed_reasoning_recovery or self._signed_reasoning_dropped
+                or not provider_errors.is_signed_reasoning_rejection(error)):
+            return False
+        self._signed_reasoning_dropped = True
+        messages = self._convo.messages
+        restarted = (history_record.restart_thinking_turn(
+            messages, require_tool_calls=not provider_errors.is_modified_thinking_rejection(error))
+                     if provider_errors.is_anthropic_thinking_rejection(error) else 0)
+        # A tool continuation requires the original thinking blocks.
+        # An unrestorable turn becomes fresh user context; completed
+        # turns and other providers can discard refused signatures.
+        # A refused signature can be in any earlier turn.
+        dropped = (history_record.drop_signed_reasoning(messages)
+                   if not restarted or provider_errors.is_signature_rejection(error) else 0)
+        self._telemetry.event("thinking_turn_restarted" if restarted else "signed_reasoning_dropped",
+                              model=self._request.model, messages=restarted or dropped,
+                              error=f"{type(error).__name__}: {error}")
+        stream_transport.say_or_print_for_caller(1, (
+            msgs.THINKING_TURN_RESTARTED.said(messages=restarted) if restarted
+            else msgs.SIGNED_REASONING_DROPPED.said(messages=dropped)))
+        self._convo.rebuild()
+        compaction.history_rewritten(self._context)
+        return True
+
+    async def _drop_images(self, error: ai.ProviderAPIError) -> bool:
+        """The route takes text only: go on without the images rather than
+        end the turn on them."""
+        if not self._convo.vision or not provider_errors.is_image_rejection(error):
+            return False
+        model = self._request.model
+        mark_text_only(model)
+        self._context.vision_enabled = False
+        self._convo.drop_vision()
+        compaction.history_rewritten(self._context)
+        self._telemetry.event("images_refused", model=model, error=f"{type(error).__name__}: {error}")
+        stream_transport.say_or_print_for_caller(1, msgs.IMAGES_REFUSED.said(model=model))
+        return True
 
     async def _stream(self, specs: list[dict], ai_tools: Any, max_out: int | None) -> Any:
         request, convo = self._request, self._convo
@@ -391,26 +401,14 @@ class ModelCaller:
         self._sink.close(getattr(result.usage, "reasoning_tokens", None))
         return result
 
-    def _reply(self, result: Any, ai_tools: Any, max_out: int | None, t0: float,
-               usage_stale: bool) -> ModelReply:
+    def _reply(self, result: Any, specs: list[dict], t0: float, usage_stale: bool) -> ModelReply:
         """Read the reply, and charge and report the call."""
         model, provider_id, context = self._request.model, self._request.provider_id, self._context
-        finish = result.finish_reason
-        provider_metadata = (
-            getattr(result, "provider_metadata", None)
-            or getattr(result.assistant_message, "provider_metadata", None)
-        )
-        incomplete_reason = (
-            getattr(result, "incomplete_reason", None)
-            or provider_errors.incomplete_reason_from_metadata(provider_metadata)
-        )
-        if incomplete_reason:
-            finish = provider_errors.incomplete_finish_reason(incomplete_reason)
         usage = result.usage
         seconds = time.time() - t0
         context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
         context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0) if usage else 0
-        context.last_incomplete_reason = incomplete_reason
+        context.last_incomplete_reason = result.incomplete_reason
         cache_break = compaction.note_response(
             context, model_key=f"{provider_id}/{model}",
             cache_read=context.last_cached_tokens if usage else None, now=time.time(),
@@ -421,8 +419,8 @@ class ModelCaller:
         n_calls = len(result.tool_calls)
         self._telemetry.event("turn_complete", model=model,
                               latency_ms=int((time.time() - t0) * 1000),
-                              finish_reason=finish, n_tool_calls=n_calls,
-                              incomplete_reason=incomplete_reason,
+                              finish_reason=result.finish_reason, n_tool_calls=n_calls,
+                              incomplete_reason=result.incomplete_reason,
                               prompt_tokens=context.last_prompt_tokens,
                               cached_tokens=context.last_cached_tokens)
         out_tokens = 0
@@ -441,18 +439,17 @@ class ModelCaller:
                 "prompt_tokens": context.last_prompt_tokens,
                 "cached_tokens": context.last_cached_tokens,
                 "tok_per_s": (out_tokens / stream_s) if stream_s > 0 else 0.0,
-                "finish_reason": finish,
+                "finish_reason": result.finish_reason,
                 "n_tool_calls": n_calls,
             })
         output.sink_of(self._telemetry).emit(output.event(
-            "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=finish, tool_calls=n_calls,
-            tokens=out_tokens, first_token_s=getattr(result, "first_token_s", None),
+            "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=result.finish_reason, tool_calls=n_calls,
+            tokens=out_tokens, first_token_s=result.first_token_s,
             prompt_tokens=context.last_prompt_tokens, cached_tokens=context.last_cached_tokens,
             trace=self._trace, suppressed=self._suppress))
         # Charged after its stats line, so a -p run's --cap meter follows it.
         usage_mod.record(usage, model=model, provider_id=provider_id, seconds=seconds)
-        return ModelReply(result=result, finish=finish, provider_metadata=provider_metadata,
-                          incomplete_reason=incomplete_reason, ai_tools=ai_tools, usage_stale=usage_stale)
+        return ModelReply(result=result, specs=specs, usage_stale=usage_stale)
 
     def _escalation(self, usage: Any, max_out: int | None, window: int | None) -> int | None:
         """The cap to resend a reply cut off at ``max_out`` with, or None."""
@@ -481,13 +478,10 @@ class ModelCaller:
         note_of = getattr(self._registry, "definitions_note", None)
         note = note_of(self._convo.messages) if callable(note_of) else ""
         if note:
-            self._convo.append(message_times.note_time({"role": "user", "content": note, "steered": True}))
+            self._convo.append(message_times.note_time(history_record.js_message(note, steered=True)))
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
-    async def _recover(self, error: BaseException) -> bool:
-        return await self._budget.recover_overflow(
-            error, overflow_round=self._overflow_rounds, specs=self._alias(self._registry.openai_specs()))
-
-    def _fail(self, error: BaseException, *, retryable: bool) -> None:
-        self._events.emit("error", error=f"{type(error).__name__}: {error}", retryable=retryable)
+    def _fail(self, error: Exception) -> None:
+        self._events.emit("error", error=f"{type(error).__name__}: {error}",
+                          retryable=getattr(error, "is_retryable", False))
         self._events.end("error")

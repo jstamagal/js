@@ -5,7 +5,6 @@ from __future__ import annotations
 import mimetypes
 import os
 import re
-import shlex
 import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -46,90 +45,15 @@ def with_note(message: dict, note: str) -> dict:
     return {**message, "content": f"{previous}\n\n{note}" if previous else note}
 
 
-_DOUBLE_QUOTE_ESCAPES = '\\"$`\n'
-
-
-def _scan_tokens(line: str, *, quotes_everywhere: bool = True, prefix: str = "@") -> list[tuple[str, int, int]]:
-    """Split `line` into shell-word tokens, each returned as (unquoted_text, start,
-    end) spanning the token's raw location in `line`. Mirrors shlex.split's posix
-    quote and backslash handling (so @"a b.png" and @a\\ b.png both name
-    `a b.png`), but never raises.
-
-    With `quotes_everywhere` false (the line has an unbalanced quote, as prose
-    like "isn't" does), only a token starting with `@` gets quote and escape
-    handling; every other token is a plain run of non-space, so a prose
-    apostrophe cannot swallow the rest of the line. An `@` token whose own quote
-    is left open is then also taken as plain text."""
-    tokens: list[tuple[str, int, int]] = []
-    i, n = 0, len(line)
-    while i < n:
-        while i < n and line[i].isspace():
-            i += 1
-        if i >= n:
-            break
-        start = i
-        if not quotes_everywhere and not line.startswith(prefix, i):
-            while i < n and not line[i].isspace():
-                i += 1
-            tokens.append((line[start:i], start, i))
-            continue
-        word = _scan_word(line, start)
-        if word is None:  # open quote inside an @token; only when not quotes_everywhere
-            while i < n and not line[i].isspace():
-                i += 1
-            tokens.append((line[start:i], start, i))
-            continue
-        text, i = word
-        tokens.append((text, start, i))
-    return tokens
-
-
-def _scan_word(line: str, i: int) -> tuple[str, int] | None:
-    """One posix shell word starting at `i`: (unquoted text, end). None when a
-    quote opened in the word is never closed."""
-    n = len(line)
-    buf: list[str] = []
-    while i < n and not line[i].isspace():
-        ch = line[i]
-        if ch == "\\":
-            if i + 1 < n:
-                buf.append(line[i + 1])
-                i += 2
-            else:
-                buf.append(ch)
-                i += 1
-        elif ch == "'":
-            end_quote = line.find("'", i + 1)
-            if end_quote == -1:
-                return None
-            buf.append(line[i + 1:end_quote])
-            i = end_quote + 1
-        elif ch == '"':
-            i += 1
-            while i < n and line[i] != '"':
-                if line[i] == "\\" and i + 1 < n and line[i + 1] in _DOUBLE_QUOTE_ESCAPES:
-                    buf.append(line[i + 1])
-                    i += 2
-                else:
-                    buf.append(line[i])
-                    i += 1
-            if i >= n:
-                return None
-            i += 1
-        else:
-            buf.append(ch)
-            i += 1
-    return "".join(buf), i
-
-
 def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[str]]:
     """Extract prefixed attachment tokens from a REPL line (default: @path).
 
-    Paths with spaces may be shell-quoted as @"path with spaces.png". If no
-    attachment token is present, return the original line unchanged. When one
-    or more are found, only their token spans are cut from the original text,
-    position-aware — everything else (quotes, repeated spaces, punctuation)
-    survives byte-for-byte.
+    A token is the prefix at the start of a word, then a path: quoted
+    (@"path with spaces.png", or the quote before the prefix) or up to the
+    next space (a backslash keeps a space in it). Any other quote in the line
+    is prose. Only the tokens' spans
+    are cut from the original text; everything else (quotes, repeated spaces,
+    punctuation) survives byte-for-byte.
 
     A word that names no existing file (``@all``, a nick, a decorator like
     ``@pytest.mark.parametrize(``, a mistyped path) stays in the text as it
@@ -138,44 +62,30 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     Each pasted image in the line (`js.pastes`) is an attachment too, after
     the @path ones; its label, `[image #N]`, takes its place in the text so
     the model can tell which image the words refer to.
-
-    An unbalanced quote (an apostrophe in ordinary prose like "isn't") makes
-    shlex raise; that alone must never drop or mangle an attachment, so then
-    only the @tokens get quote handling and the rest splits on whitespace.
     """
-
     if not prefix:
         return pastes.shown(line), _images(line)
-    try:
-        shlex.split(line)
-    except ValueError:
-        tokens = _scan_tokens(line, quotes_everywhere=False, prefix=prefix)
-    else:
-        tokens = _scan_tokens(line, prefix=prefix)
-
     attachments: list[str] = []
-    spans: list[tuple[int, int]] = []
-    for text, start, end in tokens:
-        if not (text.startswith(prefix) and text.strip(prefix)):
-            continue
-        name = text[len(prefix):]
-        if not _names_file(name):
+
+    def attached(match: re.Match[str]) -> str:
+        quoted, raw = match["quoted"], match["bare"] or ""
+        name = quoted or _ESCAPED.sub(r"\1", raw)
+        rest = ""
+        if quoted is None and not _names_file(name):
             # Prose punctuation after the name (`see @notes.md, then`) stays in the text.
-            bare = name.rstrip(_TRAILING)
-            cut = len(name) - len(bare)
-            if bare and cut and line[end - cut:end] == name[-cut:] and _names_file(bare):
-                name, end = bare, end - cut
-            else:
-                if _path_shaped(bare or name):
-                    msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word=prefix + (bare or name))
-                continue
+            bare = raw.rstrip(_TRAILING)
+            name, rest = _ESCAPED.sub(r"\1", bare) or name, raw[len(bare):]
+        if not _names_file(name):
+            if _path_shaped(name):
+                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word=prefix + name)
+            return match[0]
         if name not in attachments:
             attachments.append(name)
-        spans.append((start, end))
+        return rest
 
-    prompt = line
-    for start, end in sorted(spans, reverse=True):
-        prompt = prompt[:start] + prompt[end:]
+    at = re.escape(prefix)
+    token = rf"""(?<!\S)(?:(?:{at}(["'])|(["']){at})(?P<quoted>.+?)(?:\1|\2)|{at}(?P<bare>(?:\\.|\S)+))"""
+    prompt = re.sub(token, attached, line)
     return pastes.shown(prompt), attachments + _images(prompt)
 
 
@@ -192,6 +102,7 @@ def _names_file(raw: str) -> bool:
         return False
 
 
+_ESCAPED = re.compile(r"\\(.)")
 # What prose puts after a word: never the end of a name someone attaches.
 _TRAILING = ",.;:!?)]}'\""
 

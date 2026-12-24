@@ -46,8 +46,7 @@ Full step-by-step with every branch: [references/turn-walkthrough.md](references
 
 ### How a turn ends (`turn_end` reason)
 
-`stop` · `incomplete` (cap or filter, no runnable calls, nudges spent) ·
-`retry_budget_exhausted` (`ModelCaller.call` returned None) · `error`
+`stop` · `incomplete` (cap or filter, no runnable calls, nudges spent) · `error`
 (provider error or exception, propagates) · `cancelled` (CancelledError /
 KeyboardInterrupt, propagates). No count of rounds, calls or repeated errors
 ends a turn. Once the loop's `try`

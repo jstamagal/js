@@ -13,9 +13,9 @@ from js import (
     microcompact,
     model_client,
     request_params,
+    retry,
     runtime,
     settings as _settings,
-    turn_call,
     turn_dispatch,
 )
 from js.settings import default_value
@@ -93,7 +93,7 @@ def test_runtime_recovers_through_real_boundary(monkeypatch, tmp_path, kind, per
         return reply(text="recovered")
 
     monkeypatch.setattr(model_client, "_stream_async", sdk)
-    monkeypatch.setattr(turn_call, "_backoff", lambda *_: 0)
+    monkeypatch.setattr(retry, "backoff", lambda *_: 0)
     messages = []
     for i in range(81):
         messages.extend([

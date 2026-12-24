@@ -50,8 +50,7 @@ The last three go through `repl_state.emit_repl_event` / `emit_session_event`:
 they reach **hooks only**, not `event_sink`. `usage` is not a canonical event.
 It reaches only `event_sink`, once per model call (`TurnEvents.on_usage`).
 
-`turn_end` reasons: `stop`, `incomplete`, `retry_budget_exhausted`, `error`,
-`cancelled`.
+`turn_end` reasons: `stop`, `incomplete`, `error`, `cancelled`.
 
 To add an event, add the name to `CANONICAL_EVENT_NAMES` and emit it through
 the turn's `TurnEvents` (`events.emit(...)`). Then it reaches both hooks and

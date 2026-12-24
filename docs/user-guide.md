@@ -663,8 +663,8 @@ first line of a command, a URL). Exchanges stack with no blank row between.
 - `1` (the default) shows what matters. Quiet calls are one row, and a run of
   them folds into one row per tool: `read 6 files`, with the file names beside
   it. The quiet tools are `TOOLS_QUIET`; a shell command is quiet when every
-  command in it is in `SHELL_QUIET` and it redirects nothing (`ls -la`,
-  `git status | head`). A call an agent makes only to look at or steer its
+  command in it is in `SHELL_QUIET` and it writes to no file and runs nothing
+  behind (`&`) or inside (`$(...)`) them (`ls -la`, `git status | head`). A call an agent makes only to look at or steer its
   own work is one row of its own, what it did and how it came out, its result
   behind Ctrl-O: the `task` tool's actions (`task  list  2 tasks, 3 subagents:
   1 running, 2 done`), a `task` call that started subagents (`task  run t3
