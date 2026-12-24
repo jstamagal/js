@@ -73,31 +73,22 @@ class ToolErrorTracker:
         MCP tool's failure). Returns ``result`` as it was."""
         if isinstance(result, _jail.Refusal):
             return result
+        error = None
         if isinstance(result, ToolResult):
             if result.is_error:
-                self._count(tool_name, "\n".join(str(block.get("text", "")) for block in result.blocks
-                                                 if block.get("type") == "text"))
-            else:
-                with self._lock:
-                    self.errors.pop(tool_name, None)
-            return result
-        if (not isinstance(result, str) or isinstance(result, Output) or not result.startswith("ERROR")
-                or _ran_command(tool_name, result)):
-            with self._lock:
-                self.errors.pop(tool_name, None)
-            return result
-        self._count(tool_name, result)
-        return result
-
-    def _count(self, tool_name: str, error: str) -> None:
-        """Count ``error`` against ``tool_name``'s streak."""
+                error = "\n".join(str(block.get("text", "")) for block in result.blocks if block.get("type") == "text")
+        elif (isinstance(result, str) and not isinstance(result, Output) and result.startswith("ERROR")
+                and not _ran_command(tool_name, result)):
+            error = result
         with self._lock:
-            signature = _error_signature(error)
             streak = self.errors.get(tool_name)
-            if streak is not None and streak.signature == signature:
+            if error is None:
+                self.errors.pop(tool_name, None)
+            elif streak is not None and streak.signature == _error_signature(error):
                 streak.count += 1
             else:
-                self.errors[tool_name] = _ErrorStreak(signature)
+                self.errors[tool_name] = _ErrorStreak(_error_signature(error))
+        return result
 
     def steer_due(self) -> list[tuple[str, int]]:
         """(tool, repeats) for each tool whose same error reached the limit

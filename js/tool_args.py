@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import re
@@ -80,25 +81,14 @@ _JSON_CONTAINERS = {"array": list, "object": dict}
 def _scalar_from_string(value: str, types: list) -> object:
     """``value`` parsed as the one scalar type its schema declares, or
     unchanged when it does not parse as that type."""
-    if "null" in types and value.strip() == "null":
+    word = value.strip()
+    if "null" in types and word == "null":
         return None
-    if "integer" in types:
-        try:
-            return int(value.strip())
-        except ValueError:
-            pass
-    if "number" in types:
-        try:
-            return float(value.strip())
-        except ValueError:
-            pass
-    if "boolean" in types:
-        lowered = value.strip().lower()
-        if lowered == "true":
-            return True
-        if lowered == "false":
-            return False
-    return value
+    for name, parse in (("integer", int), ("number", float)):
+        if name in types:
+            with contextlib.suppress(ValueError):
+                return parse(word)
+    return {"true": True, "false": False}.get(word.lower(), value) if "boolean" in types else value
 
 
 def _branches(schema: dict) -> list[dict]:
@@ -145,7 +135,7 @@ def coerce_to_schema(value: object, schema: object) -> object:
                 continue
             try:
                 parsed = json.loads(value, strict=False)
-            except (json.JSONDecodeError, ValueError, RecursionError):
+            except (ValueError, RecursionError):
                 break
             if isinstance(parsed, expected):
                 value = parsed
@@ -210,9 +200,7 @@ def canonical_tool_args(raw: str) -> str:
     would blank it to ``"{}"``. Unrepairable args are returned unchanged so the
     caller can choose whether to keep, drop, or replace them.
     """
-    if not raw:
-        return raw
-    if is_json_object(raw):
+    if not raw or is_json_object(raw):
         return raw
     try:
         return compact_json(repair_jsonish(raw))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -91,11 +92,9 @@ def aliased_tool_specs(specs: list[dict], alias_map: dict[str, str]) -> list[dic
         name = fn.get("name")
         if name in usable_aliases:
             fn["name"] = usable_aliases[name]
-        desc = fn.get("description")
-        if isinstance(desc, str) and desc:
+        if desc := fn.get("description"):
             for needle, repl in desc_subs.items():
-                if needle in desc:
-                    desc = desc.replace(needle, repl)
+                desc = desc.replace(needle, repl)
             fn["description"] = desc
         transformed.append(cloned)
     return transformed
@@ -140,6 +139,24 @@ class _ToolBatchStats:
     repaired: tuple[tuple[str, str], ...] = ()
 
 
+def _sorted_json(arguments: Any) -> str:
+    """The text two calls with the same arguments share, whatever their order."""
+    return json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _fitted(tool: Any, arguments: Any, schema: Any) -> Any:
+    """``arguments`` as ``tool`` (None for one js does not know) takes them.
+
+    Before validation, not after: a container or number the model serialized
+    as a string is the right value in the wrong type, and rejecting it means
+    the handler never runs (patch's `edits` batch form and shell's timeout=15
+    were unusable for this reason). A tool's own prepare_args runs first,
+    mapping the shapes it accepts onto its schema. An undeclared `_`-named key
+    (`_message`) is then dropped, not refused."""
+    prepared = tool.prepare_args(arguments) if tool is not None and tool.prepare_args else arguments
+    return tool_args.without_underscore_extras(tool_args.coerce_to_schema(prepared, schema), schema)
+
+
 def normalize_tool_call_batch(
     calls: list[PendingToolCall],
     registry: ToolRegistry,
@@ -181,26 +198,12 @@ def normalize_tool_call_batch(
             parsed = arguments = {}
             validation_error = f'could not parse arguments: {exc}'
         else:
-            # Before validation, not after: a container or number the model
-            # serialized as a string is the right value in the wrong type, and
-            # rejecting it here means the handler never runs (patch's `edits`
-            # batch form and shell's timeout=15 were unusable for this reason).
-            # A tool's own prepare_args runs first, mapping the shapes it
-            # accepts onto its schema. An undeclared `_`-named key
-            # (`_message`) is then dropped, not refused.
-            prepared = tool.prepare_args(parsed) if tool is not None and tool.prepare_args else parsed
-            arguments = tool_args.without_underscore_extras(
-                tool_args.coerce_to_schema(prepared, schema), schema)
+            arguments = _fitted(tool, parsed, schema)
         # The sorted form is only the duplicate key. History keeps the model's
         # own text: a server's prompt cache holds the tokens the model wrote,
         # and a replay with its keys reordered re-renders a different prefix.
         # Unparseable arguments are their own key: they all replay as {}.
-        identity = (canonical_name, raw_args if validation_error is not None else json.dumps(
-            arguments,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ))
+        identity = (canonical_name, raw_args if validation_error is not None else _sorted_json(arguments))
         if arguments == parsed and tool_args.is_json_object(raw_args):
             replay_args = raw_args
         else:
@@ -229,13 +232,9 @@ def normalize_tool_call_batch(
         # A second call under an id already given out gets the id with a
         # suffix no call in the batch has, so each result answers one call.
         identifier = call.id
-        suffix = 2
-        while identifier in assigned_ids:
-            identifier = f"{call.id}_{suffix}"
-            suffix += 1
-            while identifier in reserved_ids:
-                identifier = f"{call.id}_{suffix}"
-                suffix += 1
+        if identifier in assigned_ids:
+            taken = assigned_ids | reserved_ids
+            identifier = next(name for n in itertools.count(2) if (name := f"{call.id}_{n}") not in taken)
         assigned_ids.add(identifier)
         retained.append(
             PendingToolCall(
@@ -277,8 +276,7 @@ class RepeatedCalls:
         """Count the call to ``name`` with ``arguments``; the reminder its
         result carries, or None."""
         try:
-            identity = json.dumps(tool_args.repair_jsonish(arguments), ensure_ascii=False, separators=(",", ":"),
-                                  sort_keys=True)
+            identity = _sorted_json(tool_args.repair_jsonish(arguments))
         except ValueError:
             identity = arguments
         key = (name, identity)
@@ -319,8 +317,7 @@ def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegis
         parsed = json.loads(arguments_json)
     except ValueError as exc:
         return replace(pc, validation_error=f"ERROR: rewritten arguments do not parse: {exc}", refused=True)
-    prepared = tool.prepare_args(parsed) if tool.prepare_args else parsed
-    arguments = tool_args.without_underscore_extras(tool_args.coerce_to_schema(prepared, schema), schema)
+    arguments = _fitted(tool, parsed, schema)
     problem = tool_args.schema_error(arguments, schema)
     if problem is not None:
         return replace(pc, validation_error=f"ERROR: an on tool_call handler rewrote {tool.name} to invalid arguments: {problem}", refused=True)

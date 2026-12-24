@@ -59,17 +59,11 @@ def _media_payload(block: dict) -> str | None:
     return None
 
 
-def _final_texts(result: ToolResult) -> tuple[str, str]:
-    """The text ``result`` becomes: what the provider gets (media rendered
-    as their metadata lines) and what the session keeps."""
-    return tool_result_messages.provider_text(result), result.dehydrated()
-
-
 def _tool_result_content_size(result: ToolResult) -> int:
     """The text bytes ``result`` costs, measured on its final forms: the
     provider text and the persisted text, whichever is longer. A media
     block's data is not text; its metadata line is."""
-    return max(byte_size(text) for text in _final_texts(result))
+    return max(byte_size(tool_result_messages.provider_text(result)), byte_size(result.dehydrated()))
 
 
 def _result_size(result: Any) -> int:
@@ -330,11 +324,10 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     actually shortens it — same wording the subagent layer uses (subagents.py) so a
     truncated leaf result never looks like the tool simply stopped early. A cap of
     0 or less means unlimited (matches the settings convention)."""
+    limits = context if context is not None else T.STOCK_CONTEXT   # of the context running the call
     if isinstance(result, ToolResult):
         result = _without_notice_marks(_well_formed_result(_text_blobs_as_text(result)))
-        # TOOL_MEDIA_MAX of the context running the call.
-        media_context = context if context is not None else T.STOCK_CONTEXT
-        result = _cap_media(_fit_images(result), _limit(int(getattr(media_context, "max_tool_media_bytes", 0) or 0)))
+        result = _cap_media(_fit_images(result), _limit(int(getattr(limits, "max_tool_media_bytes", 0) or 0)))
         # Past the cap its text is spilled whole to a file, so the preview
         # the model gets loses nothing; the cut below is for a spill that
         # cannot be written.
@@ -348,9 +341,8 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     if not isinstance(result, str):
         return result
     if _image_marker_stub(result) is not None:
-        media_context = context if context is not None else T.STOCK_CONTEXT
         return _cap_image_marker(result, _limit(cap_bytes),
-                                 _limit(int(getattr(media_context, "max_tool_media_bytes", 0) or 0)))
+                                 _limit(int(getattr(limits, "max_tool_media_bytes", 0) or 0)))
     # A lone surrogate (surrogateescape read, json.loads) would crash whichever
     # strict encode meets it next; it reaches the model as `?`.
     is_content = isinstance(result, Output)
@@ -358,8 +350,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     if is_content and not isinstance(result, Output):
         result = Output(result)
     if inline_cap is None:
-        active_context = context if context is not None else T.STOCK_CONTEXT
-        inline_cap = int(getattr(active_context, "max_tool_result_inline_bytes", 0) or 0)
+        inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
     if inline_cap > 0:
         result = spill_oversized_result(result, inline_cap, registry=getattr(context, "tool_registry", None),
                                         spill_dir=getattr(context, "tool_results_dir", None))
@@ -391,8 +382,8 @@ def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
     """Largest per-result allowance L where sum(min(size, L)) <= budget.
 
     Water-filling: small results are paid in full and never clipped, the budget
-    left over is split evenly among whatever is still oversized. Returns -1 when
-    everything already fits.
+    left over is split evenly among whatever is still oversized. ``sizes`` are
+    over ``budget`` together.
     """
     remaining = budget
     for i, size in enumerate(sorted(sizes)):
@@ -421,8 +412,6 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
         return results
     marker = f'\n[truncated: PARALLEL_RESULTS_MAX ({cap_bytes}) reached]'
     allowance = _fair_share_ceiling(sizes, cap_bytes)
-    if allowance < 0:
-        return results
     capped: list[Any] = []
     for result, size in zip(results, sizes, strict=True):
         if size <= allowance:

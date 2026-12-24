@@ -50,11 +50,9 @@ def _command_error(name: str, content: str) -> bool:
 
 def valid_reasoning_blocks(blocks: Any) -> list[dict[str, Any]] | None:
     """``blocks`` when it is a non-empty list of thinking blocks, else None."""
-    if not isinstance(blocks, list) or not blocks:
-        return None
-    if not all(isinstance(b, dict) and b.get("type") in _REASONING_BLOCK_TYPES for b in blocks):
-        return None
-    return blocks
+    valid = isinstance(blocks, list) and all(
+        isinstance(b, dict) and b.get("type") in _REASONING_BLOCK_TYPES for b in blocks)
+    return blocks if valid and blocks else None
 
 
 def with_reasoning_blocks(message: ai.messages.Message, blocks: list[dict[str, Any]]) -> ai.messages.Message:
@@ -168,10 +166,6 @@ def said(message: dict) -> Any:
                    or isinstance(part, ai.types.messages.ReasoningPart) and reasoning.narrates(part.provider_metadata))
 
 
-def _is_message_part(value: Any) -> bool:
-    return hasattr(value, "kind")
-
-
 def _coerce_parts(content: Any) -> list[Any]:
     """Build ``ai`` message parts from string content or mixed values."""
     if isinstance(content, str):
@@ -183,12 +177,12 @@ def _coerce_parts(content: Any) -> list[Any]:
                 parts.append(ai.types.messages.TextPart(text=item))
             elif isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
                 parts.append(ai.types.messages.TextPart(text=item["text"]))
-            elif _is_message_part(item):
+            elif hasattr(item, "kind"):
                 parts.append(item)
             else:
                 raise ValueError(f"unsupported message content item: {item!r}")
         return parts
-    if _is_message_part(content):
+    if hasattr(content, "kind"):
         return [content]
     raise ValueError(f"unsupported message content: {content!r}")
 
@@ -242,6 +236,13 @@ def _file_parts(record: dict, vision: bool) -> list[ai.types.messages.FilePart]:
         if data is not None:
             parts.append(ai.types.messages.FilePart(data=data, media_type=part["mime"]))
     return parts
+
+
+def _told_of_media(content: Any, record: dict, vision: bool) -> Any:
+    """``content``, saying so when ``record`` lists media the model is not sent."""
+    if not vision and record.get(media.MEDIA_KEY) and isinstance(content, str):
+        return f"{content}\n[Not shown to you: this model accepts text only, so the attached image was dropped.]"
+    return content
 
 
 # The longest tool call id a media label names; the text budgets count every
@@ -334,18 +335,14 @@ def history_to_ai_messages(
         if role == "system":
             # History system entries are rare; treat like explicit system text.
             out.append(ai.system_message(str(msg.get("content", ""))))
-            continue
-        if role == "user":
-            content = msg.get("content", "")
+        elif role == "user":
+            content = _told_of_media(msg.get("content", ""), msg, vision)
             files = _file_parts(msg, vision)
-            if not vision and msg.get(media.MEDIA_KEY) and isinstance(content, str):
-                content = f"{content}\n{'[Not shown to you: this model accepts text only, so the attached image was dropped.]'}"
             if isinstance(content, str) and not files:
                 out.append(ai.user_message(content))
             else:
                 out.append(ai.user_message(*(_coerce_parts(content) if content else []), *files))
-            continue
-        if role == "assistant":
+        elif role == "assistant":
             calls = msg.get("tool_calls", []) or []
             own = reasoning.replays_signed_reasoning(msg.get("reasoning_from"), provider_id, model_id)
             parts = _reply_parts(msg) if own else None
@@ -378,11 +375,8 @@ def history_to_ai_messages(
             if blocks is not None and own:
                 assistant = with_reasoning_blocks(assistant, blocks)
             out.append(assistant)
-            continue
-        if role == "tool":
-            content = msg.get("content")
-            if not vision and msg.get(media.MEDIA_KEY) and isinstance(content, str):
-                content = f"{content}\n{'[Not shown to you: this model accepts text only, so the attached image was dropped.]'}"
+        elif role == "tool":
+            content = _told_of_media(msg.get("content"), msg, vision)
             is_error = isinstance(content, str) and _command_error(str(msg.get("name", "")), content)
             out.append(
                 ai.tool_message(
@@ -396,8 +390,8 @@ def history_to_ai_messages(
             if files:
                 label = media_label(str(msg.get("tool_call_id", "")), str(content or ""))
                 batch_media.append(ai.user_message(ai.types.messages.TextPart(text=label), *files))
-            continue
-        raise ValueError(f"unsupported history role: {role!r}")
+        else:
+            raise ValueError(f"unsupported history role: {role!r}")
 
     out.extend(batch_media)
     return out
@@ -479,17 +473,11 @@ def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> 
     visible replies, calls and results so the next reply can use work already done.
     """
 
-    latest = next((i for i in range(len(messages) - 1, -1, -1)
-                   if messages[i].get("role") == "assistant"), None)
+    latest = newest_reply(messages)
     if latest is None or (require_tool_calls and not messages[latest].get("tool_calls")):
         return 0
 
-    start = 0
-    for index in range(latest - 1, -1, -1):
-        msg = messages[index]
-        if opens_turn(msg):
-            start = index + 1
-            break
+    start = next((at + 1 for at in range(latest - 1, -1, -1) if opens_turn(messages[at])), 0)
     end = next((i for i in range(latest + 1, len(messages)) if opens_turn(messages[i])), len(messages))
     tail = messages[start:end]
     rewritten: list[dict] = []
