@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A query in a base URL stays at the end of what js asks the server.** The model list and the context window and vision probes put their path after it, so a server behind `?key=...` told js nothing.
+
 - **A failure over ACP and in `--json-stream` is told whole.** Of an error with several lines, such as a broken `agent.yaml`, only the last one arrived, which was a lone `^`.
 
 - **`/agent prompt` prints the prompt of the window it is typed in.** In a subagent's window it printed the main agent's; in a window with no chat yet it says so.

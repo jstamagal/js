@@ -118,22 +118,25 @@ def test_llamacpp_listing_reports_input_modalities(monkeypatch):
 
 
 @pytest.mark.parametrize("variant,expected", [("vision", True), ("text", False)])
-def test_llamacpp_without_modalities_in_its_listing_is_asked_at_props(monkeypatch, variant, expected):
+@pytest.mark.parametrize("query", ["", "key=1"])
+def test_llamacpp_without_modalities_in_its_listing_is_asked_at_props(monkeypatch, variant, expected, query):
     """An older llama-server lists no `architecture`; /props has `modalities`.
-    Found by provider, or by `owned_by: llamacpp` behind a plain URL."""
+    Found by provider, or by `owned_by: llamacpp` behind a plain URL. A query
+    of the base URL ends each request's URL, as it ends the chat's own."""
     listing = fixture(f"llamacpp-{variant}-v1-models.json")
     del listing["data"][0]["architecture"]
     del listing["models"]
     model = listing["data"][0]["id"]
-    props = f"http://127.0.0.1:18987/props?model={model.replace('/', '%2F')}"
+    base, listed = (f"{url}?{query}" if query else url for url in (LLAMACPP, f"{LLAMACPP}/models"))
+    props = f"http://127.0.0.1:18987/props?model={model.replace('/', '%2F')}" + (f"&{query}" if query else "")
     for provider in ("llama.cpp", "openai-completions"):
         model_metadata.reset_caches()
-        calls = serve(monkeypatch, {("GET", f"{LLAMACPP}/models"): listing,
+        calls = serve(monkeypatch, {("GET", listed): listing,
                                     ("GET", props): fixture(f"llamacpp-{variant}-props.json")})
-        served = model_metadata.served_model(model, provider, base_url=LLAMACPP)
+        served = model_metadata.served_model(model, provider, base_url=base)
         assert served.image_input is expected
         assert "Qwen3.6-35B-A3B-UD-Q4_K_XL" in served.names
-        assert calls == [("GET", f"{LLAMACPP}/models", None), ("GET", props, None)]
+        assert calls == [("GET", listed, None), ("GET", props, None)]
 
 
 @pytest.mark.parametrize("listing", ["ollama-v1-models.json", "ollama-empty-v1-models.json"])
