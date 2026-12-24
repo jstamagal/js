@@ -88,17 +88,23 @@ def dataclass_methods(builder) -> None:
                 setattr(cls, name, _at_first_call(self, cls, name, source))
 
     def _at_first_call(methods, cls, name, source):
-        params = cls.__dataclass_params__
+        params, compiled = cls.__dataclass_params__, None
 
         def method(self, /, *args, **kwargs):
-            # With slots, `dataclasses` makes a second class from ``cls``.
-            owner = next(c for c in type(self).__mro__ if vars(c).get("__dataclass_params__") is params)
-            one = copy.copy(methods)
-            one.names, one.src, one.unconditional_adds = [name], [source], {name: True}
-            if "__class__" in one.locals:
-                one.locals = {**one.locals, "__class__": owner}
-            compile_methods(one, owner)
-            return vars(owner)[name](self, *args, **kwargs)
+            nonlocal compiled
+            if compiled is None:
+                # With slots, `dataclasses` makes a second class from ``cls``.
+                owner = next(c for c in type(self).__mro__ if vars(c).get("__dataclass_params__") is params)
+                one = copy.copy(methods)
+                one.names, one.src, one.unconditional_adds = [name], [source], {name: True}
+                if "__class__" in one.locals:
+                    one.locals = {**one.locals, "__class__": owner}
+                there = vars(owner)[name]
+                compile_methods(one, owner)
+                compiled = vars(owner)[name]
+                if there is not method:   # what somebody wrapped this in stays
+                    setattr(owner, name, there)
+            return compiled(self, *args, **kwargs)
 
         method.__name__, method.__qualname__ = name, f"{cls.__qualname__}.{name}"
         return method

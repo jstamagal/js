@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import functools
 import hashlib
 import json
 import re
@@ -198,6 +199,11 @@ def _save_layer(cwd: Path, scope: str, name: str) -> Layer | str:
 _EXAMPLES = Path(__file__).with_name("toolbox_examples")
 
 
+@functools.cache
+def _examples() -> tuple[Path, ...]:
+    return tuple(sorted(_EXAMPLES.glob("*.py")))
+
+
 def seed_examples(cwd: Path) -> list[str]:
     """Copy the shipped example tools into the global toolbox, once each.
 
@@ -217,7 +223,7 @@ def seed_examples(cwd: Path) -> list[str]:
     except OSError:
         done = []
     seeded: list[str] = []
-    for path in sorted(_EXAMPLES.glob("*.py")):
+    for path in _examples():
         if path.stem in done:
             continue
         target = global_dir / path.name
@@ -471,7 +477,8 @@ def source_from_kernel(session: Any, name: str) -> tuple[str, list[str]]:
 
 def load_into_kernel(session: Any, records: dict[str, ToolRecord]) -> tuple[list[str], list[str]]:
     """Exec every healthy tool file into the kernel in one round trip
-    (`python_kernel_client.load`). (loaded names, problem lines)."""
+    (`python_kernel_client.load`), which brings the namespace back too.
+    (loaded names, problem lines)."""
     problems = [f"{name}: {record.error}" for name, record in sorted(records.items()) if record.error]
     files = [(name, str(record.path), record.text)
              for name, record in sorted(records.items()) if not record.error]
@@ -480,6 +487,8 @@ def load_into_kernel(session: Any, records: dict[str, ToolRecord]) -> tuple[list
     result = python_kernel.run_cell(session, "", timeout=120, store_history=False, ask=ask("load", files))
     if result.answer is None:
         return [], [*problems, f"load failed: {result.error.strip() or 'no report from the kernel'}"]
+    if result.answer["loaded"]:
+        python_kernel.refresh_namespace(session, result.answer["names"])
     return result.answer["loaded"], problems + result.answer["problems"]
 
 
@@ -602,8 +611,6 @@ def _load(context: ToolContext, cwd: Path) -> str | ToolOutput:
         return python_kernel.cap_for_model(busy, context)
     records = discover(cwd)
     loaded, problems = load_into_kernel(session, records)
-    if loaded:
-        python_kernel.refresh_namespace(session)
     lines: list[str] = [python_kernel.started_note(session)] if started_now else []
     if loaded:
         lines.append("TOOLBOX loaded " + ", ".join(records[item].summary() for item in loaded))

@@ -4,6 +4,7 @@ and keep the models.dev catalog local."""
 import asyncio
 import contextvars
 import fcntl
+import gc
 import os
 import shutil
 import signal
@@ -32,6 +33,11 @@ from js import (
 # A shell's background job starts with ^C ignored, and so would each js a test interrupts.
 if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
     signal.signal(signal.SIGINT, signal.default_int_handler)
+
+# js leaves what it has made by the end of its start out of garbage collection
+# for the life of its process (`js.loading`). In this one more tests follow,
+# and what they look for a collection to free would be left out with it.
+gc.freeze = lambda: None
 
 # Up to this many named test files run in one process.
 SERIAL_FILES_MAX = 8

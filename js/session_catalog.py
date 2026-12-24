@@ -326,9 +326,10 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     parts: list[dict] = []
     try:
         with archive.open_read(parent_file, binary=True) as stream:
-            for _, line, record in session_store.records(stream):
+            for _, data, record in session_store.records(stream):
                 if record is None:
                     continue
+                line = data.decode("utf-8", "replace")
                 if record.get("kind") == _METADATA_KIND:
                     agent = record.get("agent") or agent
                 elif record.get("kind") == "mark" and (mark := memory.recorded_agent(str(record.get("marker")))):

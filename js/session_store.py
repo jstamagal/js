@@ -44,6 +44,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -491,27 +492,47 @@ def on_path(record: dict) -> bool:
     return kind in _PATH_KINDS or (kind is None and "role" in record)
 
 
-def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, str, dict[str, Any] | None]]:
+def loads(text: str | bytes) -> Any:
+    """The JSON ``text`` holds, ValueError when it is none; bytes that are not
+    UTF-8 are replaced. pydantic's parser, a third of the work of Python's,
+    reads it once js has it loaded. What that one refuses (a lone surrogate,
+    deep nesting) Python's may still read; what it reads, it reads the same."""
+    core = sys.modules.get("pydantic_core")
+    if core is not None:
+        try:
+            return core.from_json(text)
+        except (ValueError, AttributeError):    # one still being imported has no names yet
+            pass
+    return json.loads(text.decode("utf-8", "replace") if isinstance(text, bytes) else text)
+
+
+# How many bytes of lines are read at a time.
+_BLOCK = 1 << 20
+
+
+def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
-    ``start`` on: the offset it ends at, its text and its record, None when it
+    ``start`` on: the offset it ends at, its bytes and its record, None when it
     holds none. Every reader of a session file goes through here. Only LF ends
     a line, and bytes that are not UTF-8 (a torn character from a crashed
     writer) are replaced, so they never make the file unreadable. A last line
     with no LF is left out unless it holds a record: a writer may still be in
     it."""
     stream.seek(start)
-    for line in stream:
-        start += len(line)
-        text = line.decode("utf-8", "replace")
-        try:
-            record = json.loads(text)
-        except ValueError:
-            record = None
-        if not isinstance(record, dict):
-            if not line.endswith(b"\n"):
-                return
-            record = None
-        yield start, text, record
+    while lines := stream.readlines(_BLOCK):
+        if stream.tell() - start >= _BLOCK:
+            import pydantic_core  # noqa: F401 - what it saves `loads` on this much repays its import
+        for line in lines:
+            start += len(line)
+            try:
+                record = loads(line)
+            except ValueError:
+                record = None
+            if not isinstance(record, dict):
+                if not line.endswith(b"\n"):
+                    return
+                record = None
+            yield start, line, record
 
 
 def new_id(taken: set[str]) -> str:
@@ -519,6 +540,23 @@ def new_id(taken: set[str]) -> str:
         candidate = secrets.token_hex(_ID_BYTES)
         if candidate not in taken:
             return candidate
+
+
+def _head(line: bytes) -> tuple[str | None, bool]:
+    """The id of the record in ``line``, None without one, and whether it is
+    on the conversation path."""
+    head = _HEAD.match(line)
+    if head is not None:
+        return head[1].decode("utf-8", errors="replace"), (
+            head[2] == b"role" or head[3].decode("utf-8", errors="replace") in _PATH_KINDS)
+    if b'"id"' in line:
+        try:
+            record = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            record = None
+        if isinstance(record, dict) and isinstance(record.get("id"), str):
+            return record["id"], on_path(record)
+    return None, False
 
 
 @dataclass
@@ -529,27 +567,15 @@ class _Chain:
     device: int
     inode: int
     offset: int = 0
-    taken: set[str] = field(default_factory=set)
+    taken: set[str | None] = field(default_factory=set)
     leaf: str | None = None
 
-    def feed(self, line: bytes) -> None:
-        head = _HEAD.match(line)
-        if head is not None:
-            record_id = head.group(1).decode("utf-8", errors="replace")
-            path = head.group(2) == b"role" or head.group(3).decode("utf-8", errors="replace") in _PATH_KINDS
-        elif b'"id"' in line:
-            try:
-                record = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                return
-            if not isinstance(record, dict) or not isinstance(record.get("id"), str):
-                return
-            record_id, path = record["id"], on_path(record)
-        else:
-            return
-        self.taken.add(record_id)
-        if path:
-            self.leaf = record_id
+    def feed(self, lines: list[bytes]) -> None:
+        # An id js wrote is eight digits at the start of the line.
+        self.taken.update([
+            line[7:15].decode("ascii") if line[15:26] == b'","parent":' and line[7:15].isalnum() and line[:7] == b'{"id":"'
+            else _head(line)[0] for line in lines])
+        self.leaf = next((record_id for record_id, path in map(_head, reversed(lines)) if path), self.leaf)
 
 
 # Held only to look a chain up or put it back: the file's own lock
@@ -571,10 +597,11 @@ def _chain(key: str, stream: IO[bytes]) -> tuple[_Chain, int]:
         while len(_chains) > _CACHED_CHAINS:
             _chains.popitem(last=False)
     stream.seek(chain.offset)
-    for line in stream:
-        if line.endswith(b"\n"):
-            chain.feed(line)
-            chain.offset += len(line)
+    while lines := stream.readlines(_BLOCK):
+        if not lines[-1].endswith(b"\n"):
+            del lines[-1]
+        chain.feed(lines)
+        chain.offset += sum(map(len, lines))
     return chain, info.st_size
 
 

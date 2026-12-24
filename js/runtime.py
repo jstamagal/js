@@ -45,7 +45,6 @@ from . import (
     skills,
     snippets,
     stream_transport,
-    tool_args,
     tool_calls,
     tool_errors,
     tool_result_messages,
@@ -192,20 +191,16 @@ def _cache_key(cfg: Config) -> str | None:
 
 
 def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelRequest,
-                          registry: ToolRegistry, event_hooks: Any,
+                          vision: bool, registry: ToolRegistry, event_hooks: Any,
                           approve: event_mod.Approve | event_mod.Approval | None = None,
                           ) -> context_budget.TokenState:
     """Set ``context`` up for this turn and return its token state, which
     persists across the turns of one context."""
     # Delegation inherits this turn's effective settings, not a fresh env load
     # or a stale config left on a reused context. Do not mutate the caller's cfg.
-    context.config = replace(
-        cfg, model=request.model, provider_id=request.provider_id,
-        provider_base_url=request.base_url, provider_api_key=request.api_key,
-        reasoning_effort=request.effort, max_output_tokens=request.max_out,
-        vision_enabled=vision_enabled_for_model(request.model, getattr(cfg, "settings", None),
-                                                provider_id=request.provider_id, base_url=request.base_url),
-    )
+    context.config = (
+        cfg if (cfg.reasoning_effort, cfg.max_output_tokens, cfg.vision_enabled) == (request.effort, request.max_out, vision)
+        else replace(cfg, reasoning_effort=request.effort, max_output_tokens=request.max_out, vision_enabled=vision))
     context.tool_registry = registry
     context.agent_id = cfg.agent_id
     context.attach_chat(cfg.session_file)
@@ -404,7 +399,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         telemetry.event("tool_scheduled", tool=pc.called_name or pc.name, call_id=pc.id)
     for index, pc in enumerate(pending_calls):
         call = {"id": pc.id, "name": tool_calls.canonical_tool_call_name(pc.name, registry),
-                "arguments": tool_args.canonical_tool_args(pc.arguments())}
+                "arguments": pc.canonical_arguments()}
         emission = events.emit("tool_call", **call)
         refusal = event_mod.refusal_of(emission)
         rewrite = event_mod.arguments_of(emission)
@@ -455,7 +450,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         if asyncio.current_task().cancelling():
             raise
         stopped = True
-        progress.stopped.set()
+        progress.stopped = True
         for pc in pending_calls:
             if pc.id not in progress.records:
                 progress.record(pc, {}, "")
@@ -638,10 +633,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
     profile = tool_calls.resolve_alias_profile(getattr(cfg, "settings", {}) or {}, model, provider_id, base_registry)
     base_registry = base_registry.with_public_aliases(profile)
     alias_map = base_registry.public_aliases
-    convo = TurnConvo(system, messages, provider_id=provider_id, model=model,
-                      vision=vision_enabled_for_model(model, getattr(cfg, "settings", None),
-                                                      provider_id=provider_id, base_url=request.base_url),
-                      tool_aliases=alias_map)
+    vision = vision_enabled_for_model(model, getattr(cfg, "settings", None),
+                                      provider_id=provider_id, base_url=request.base_url)
+    convo = TurnConvo(system, messages, provider_id=provider_id, model=model, vision=vision, tool_aliases=alias_map)
     active_context = tool_context
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):
@@ -668,7 +662,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         active_context.skill_catalog = skill_catalog
         surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
                                  registry=active_registry)
-        token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve)
+        token_state = _prepare_turn_context(active_context, cfg, request, vision, active_registry, event_hooks, approve)
         turn_approval = active_context.tool_approval
         turn_status = active_context.turn_status
 
@@ -696,9 +690,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         sink = StreamSink(telemetry, turn_status, events, settings=getattr(cfg, "settings", None),
                           suppress_output=suppress_output)
         budget = TurnBudget(
-            replace(cfg, model=model, provider_id=provider_id,
-                    provider_base_url=request.base_url, provider_api_key=request.api_key),
-            convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
+            cfg, convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
             emit=events.emit, resolve_window=resolve_window, max_out=request.max_out,
         )
         limits = CallLimits.from_settings(getattr(cfg, "settings", None))

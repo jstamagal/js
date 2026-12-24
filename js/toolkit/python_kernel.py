@@ -406,12 +406,20 @@ class KernelSession:
             self.forget(handle)
 
 
+# The packages the kernel needs that were there when last looked for: every
+# turn asks for them, and what was missing may be installed meanwhile.
+_installed: set[str] = set()
+
+
 def missing_dependencies() -> str:
     """'' when the kernel can run, else the ERROR string naming what is absent."""
+    needed = {"jupyter_client", "ipykernel"}
+    if _installed >= needed:
+        return ""
     import importlib.util
 
-    missing = [name for name in ("jupyter_client", "ipykernel")
-               if importlib.util.find_spec(name) is None]
+    _installed.update(name for name in needed if importlib.util.find_spec(name) is not None)
+    missing = [name for name in ("jupyter_client", "ipykernel") if name not in _installed]
     if not missing:
         return ""
     return MISSING_DEPS.format(

@@ -7,8 +7,8 @@ import os
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
-from functools import cached_property
+from fnmatch import fnmatchcase, translate
+from functools import cached_property, lru_cache
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -66,15 +66,15 @@ class SkillMetadata:
         parts = relative.split("/")
         if parts[0] in {"", ".", ".."}:
             return False
-        names, name_globs, anchored = self._globs
+        names, name_glob, anchored = self._globs
         return (not names.isdisjoint(parts)
-                or any(fnmatchcase(part, glob) for glob in name_globs for part in parts)
+                or (name_glob is not None and any(map(name_glob, parts)))
                 or any(_glob_match(parts, glob) for glob in (*anchored.get(parts[0], ()), *anchored.get("", ()))))
 
     @cached_property
-    def _globs(self) -> tuple[frozenset[str], list[str], dict[str, list[tuple[str, ...]]]]:
-        """``paths`` taken apart: the plain names and the globs that match a
-        name at any depth, and the components of each anchored pattern by its
+    def _globs(self) -> tuple[frozenset[str], Callable | None, dict[str, list[tuple[str, ...]]]]:
+        """``paths`` taken apart: the plain names, and what matches a name
+        its globs match, for a name at any depth, and the components of each anchored pattern by its
         first one, "" when that is a glob."""
         names: set[str] = set()
         name_globs: list[str] = []
@@ -90,7 +90,8 @@ class SkillMetadata:
                 name_globs.append(pattern)
             else:
                 names.add(pattern)
-        return frozenset(names), name_globs, anchored
+        name_glob = re.compile("|".join(map(translate, name_globs))).match if name_globs else None
+        return frozenset(names), name_glob, anchored
 
 
 @dataclass(frozen=True)
@@ -436,7 +437,13 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
     if match is None:
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING.format())
-    yaml_text = text[text.find("\n") + 1:3 + match.start()]
+    return _manifest(text[text.find("\n") + 1:3 + match.start()]), text[3 + match.end():]
+
+
+@lru_cache(maxsize=64)
+def _manifest(yaml_text: str) -> dict[str, Any]:
+    """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
+    then loaded, and both read it."""
     try:
         manifest = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
@@ -450,7 +457,7 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         manifest = {}
     if not isinstance(manifest, dict):
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_MUST_BE_A_MAPPING.format())
-    return manifest, text[3 + match.end():]
+    return manifest
 
 
 def _quote_plain_description(yaml_text: str) -> str:

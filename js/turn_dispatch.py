@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import inspect
 import itertools
-import json
-import threading
+import sys
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -22,7 +22,6 @@ from . import (
     output,
     result_caps,
     snippets,
-    tool_args,
     tool_calls,
     tool_errors,
 )
@@ -33,11 +32,11 @@ from .toolkit.core import (
     ToolContext,
     as_output,
     call_is_read_only,
-    call_scope,
     call_tool,
     call_tool_async,
     call_view,
-    registry_scope,
+    enter_call,
+    leave_call,
 )
 from .toolkit.registry import ToolRegistry
 from .toolkit.tool_screen import outcome_of
@@ -125,21 +124,25 @@ _FAN_OUT = _CallWay(_call_fan_out, scoped=False)
 @contextlib.contextmanager
 def _call_scopes(telemetry: Telemetry, trace: bool, call_id: str, registry: ToolRegistry,
                  context: ToolContext) -> Iterator[None]:
-    with output.using_sink(output.sink_of(telemetry)), call_scope(call_id), registry_scope(
-            registry, cell_call_observer(telemetry, trace, context)):
+    sink = output.set_sink(output.sink_of(telemetry))
+    call = enter_call(call_id, registry, cell_call_observer(telemetry, trace, context))
+    try:
         yield
+    finally:
+        leave_call(call)
+        output.reset_sink(sink)
 
 
-async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, called_name: str | None,
-                    telemetry: Telemetry, cap_bytes: int, trace: bool, trace_together: bool,
+async def _run_call(way: _CallWay, pc: PendingToolCall, *, call_id: str, telemetry: Telemetry, cap_bytes: int, trace: bool, trace_together: bool,
                     error_tracker: tool_errors.ToolErrorTracker | None, registry: ToolRegistry,
                     context: ToolContext) -> tuple[dict, Any]:
     """One tool call from the model's raw arguments to the result the model
     gets: parse, resolve, trace, log, run the handler ``way`` says, cap,
     count errors, narrow read coverage. Returns (parsed_args, result)."""
-    logged_name = called_name or name
+    name = pc.name
+    logged_name = pc.called_name or name
     try:
-        args = tool_args.repair_jsonish(raw_args)
+        args = pc.parsed_arguments()
     except ValueError as exc:
         opened = console.trace_call(telemetry, context, name, None, malformed=True,
                              traced=trace, deferred=trace_together)
@@ -157,7 +160,7 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
         telemetry.event("tool_unknown", tool=logged_name, call_id=call_id, args=args)
         result = registry.unavailable_error(name)
         if way.hold_unknown_write and tool_calls.canonical_tool_call_name(name, registry) == "write":
-            result += held.hold_failed_call(context, raw_args, args)
+            result += held.hold_failed_call(context, pc.arguments(), args)
         result = result_caps.cap_result(result, cap_bytes, context=context)
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened, traced=trace)
         return args, result
@@ -237,7 +240,7 @@ def _is_read_only_call(pc: PendingToolCall, registry: ToolRegistry) -> bool:
     if tool is None or pc.validation_error is not None:
         return False
     try:
-        args = tool_args.repair_jsonish(pc.arguments())
+        args = pc.parsed_arguments()
     except ValueError:
         return False
     return call_is_read_only(tool, args)
@@ -263,14 +266,14 @@ _ANONYMOUS_CALLS = itertools.count()
 class DispatchProgress:
     """Known outcomes survive cancellation; the stop flag gates queued leaves."""
 
-    stopped: threading.Event = field(default_factory=threading.Event)
+    stopped: bool = False
     records: dict[str, tuple[PendingToolCall, dict, Any]] = field(default_factory=dict)
     finished: dict[str, float] = field(default_factory=dict)   # call id -> when its result came
     cut: set[str] = field(default_factory=set)   # the calls that were running when the batch was stopped
 
     def record(self, pc: PendingToolCall, args: dict, result: Any) -> None:
         self.records[pc.id] = (pc, args, result)
-        if self.stopped.is_set():
+        if self.stopped:
             self.cut.add(pc.id)
         self.finished[pc.id] = time.time()
 
@@ -300,7 +303,7 @@ def _dispatch_tool_calls(
     for idx, pc in enumerate(tool_calls):
         if pc.validation_error is None:
             continue
-        args = json.loads(pc.arguments())
+        args = pc.parsed_arguments()
         telemetry.event("tool_unknown" if pc.unavailable else "tool_invalid",
                         tool=pc.called_name or pc.name, call_id=pc.id, error=pc.validation_error)
         result = pc.validation_error if pc.unavailable or pc.refused else f'ERROR: invalid arguments for {pc.name}: {pc.validation_error}'
@@ -316,37 +319,58 @@ def _dispatch_tool_calls(
     def run_leaf(idx: int, together: bool) -> None:
         # A queued call checks the stop flag as it starts: ^C lets the calls
         # already running finish and starts no new one.
-        if progress.stopped.is_set():
+        if progress.stopped:
             return
         pc = tool_calls[idx]
         records[idx] = _run_to_end(_run_call(
-            _ON_THREAD, pc.name, pc.arguments(), call_id=pc.id or f"dispatch-{next(_ANONYMOUS_CALLS)}",
-            called_name=pc.called_name, telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
+            _ON_THREAD, pc, call_id=pc.id or f"dispatch-{next(_ANONYMOUS_CALLS)}", telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
             trace_together=together, error_tracker=error_tracker, registry=registry, context=tool_context))
         progress.record(pc, *records[idx])
 
-    limit = max(1, int(getattr(tool_context, "max_parallel_tools", 1) or 1))
     leaves = [idx for idx in range(len(tool_calls)) if records[idx] is None]
+    # One call runs beside no other, whatever it is.
+    limit = max(1, int(getattr(tool_context, "max_parallel_tools", 1) or 1)) if len(leaves) > 1 else 1
     groups = _read_write_groups(
         leaves, lambda idx: limit > 1 and _is_read_only_call(tool_calls[idx], registry),
     )
     for group in groups:
-        if progress.stopped.is_set():
+        if progress.stopped:
             break
         if len(group) == 1:
             run_leaf(group[0], trace_together)
             continue
-        with ThreadPoolExecutor(max_workers=min(limit, len(group)),
-                                thread_name_prefix="js-runtime-read") as executor:
-            futures = [executor.submit(contextvars.copy_context().run, run_leaf, idx, True) for idx in group]
-        for future in futures:
+        # This thread and up to `limit` - 1 more each take the next call until none is left.
+        waiting = iter(group)
+        failures: dict[int, BaseException] = {}
+
+        def run_next(waiting: Iterator[int] = waiting, failures: dict[int, BaseException] = failures) -> None:
+            for idx in waiting:
+                try:
+                    contextvars.copy_context().run(run_leaf, idx, True)
+                except BaseException as exc:  # noqa: BLE001 - raised below, once every call of the group is over
+                    failures[idx] = exc
+
+        beside = [_call_threads().submit(contextvars.copy_context().run, run_next)
+                  for _ in range(min(limit, len(group)) - 1)]
+        run_next()
+        for future in beside:
             future.result()
+        if failures:
+            raise failures[min(failures)]
 
     return [
         (pc, *record)
         for pc, record in zip(tool_calls, records, strict=True)
         if record is not None
     ]
+
+
+@functools.cache
+def _call_threads() -> ThreadPoolExecutor:
+    """The threads sync tool calls run on, kept from one batch to the next.
+    There is no most: a call that never returns keeps its thread, and the
+    next batch gets another."""
+    return ThreadPoolExecutor(max_workers=sys.maxsize, thread_name_prefix="js-tool-call")
 
 
 # Set when the operator quits while a cancelled turn still waits on a sync
@@ -404,34 +428,41 @@ async def dispatch_batch(
             async_leaves.add(i)
 
     async def sync_calls(calls: list[PendingToolCall]) -> None:
-        if not calls or progress.stopped.is_set():
+        if not calls or progress.stopped:
+            return
+        batch = (calls, telemetry, cap_bytes, trace, error_tracker, registry, tool_context, progress, concurrent)
+        if all(pc.validation_error is not None for pc in calls):
+            # Refused, every one: there is nothing to wait for.
+            _dispatch_tool_calls(*batch)
             return
         # A running Python worker cannot be cancelled. Keep its future alive,
         # stop its queued calls, and collect its result before the caller saves
-        # the interrupted turn. Never block the event loop with shutdown(wait).
+        # the interrupted turn.
         # The calls run in a copy of the turn's context, as asyncio.to_thread
         # runs a function: what they print lands in the turn's window
         # (`screen.writing_to`).
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-runtime-leaf")
-        running = executor.submit(
-            contextvars.copy_context().run, _dispatch_tool_calls, calls, telemetry, cap_bytes,
-            trace, error_tracker, registry, tool_context, progress, concurrent,
-        )
-        future = asyncio.wrap_future(running, loop=loop)
-        abandoned = False
+        running = _call_threads().submit(
+            contextvars.copy_context().run, _dispatch_tool_calls, *batch)
+        returned = loop.create_future()
+
+        def tell(_running: Future) -> None:
+            if not loop.is_closed():     # as it can be once the operator quit
+                loop.call_soon_threadsafe(lambda: returned.done() or returned.set_result(None))
+
+        running.add_done_callback(tell)
         try:
-            await asyncio.shield(future)
+            await returned
         except asyncio.CancelledError:
-            progress.stopped.set()
+            progress.stopped = True
             if tool_context.tool_approval is not None:
                 tool_context.tool_approval.cancel()
             # End what the running calls are blocked on, now or later.
             tool_context.stops.stop()
+            future = asyncio.wrap_future(running, loop=loop)
             quitting = asyncio.wrap_future(_ABANDON, loop=loop)
             while not future.done():
                 if quitting.done():
                     # The operator quit: the call is left running.
-                    abandoned = True
                     _STRANDED.append(running)
                     raise
                 with contextlib.suppress(asyncio.CancelledError):
@@ -439,17 +470,15 @@ async def dispatch_batch(
             tool_context.stops.rearm()
             future.result()
             raise
-        finally:
-            executor.shutdown(wait=not abandoned)
+        running.result()
 
     async def async_call(i: int) -> None:
-        if progress.stopped.is_set():
+        if progress.stopped:
             return
         pc = tool_calls[i]
         try:
             args, result = await _run_call(
-                _FAN_OUT if i in fan_out else _ON_LOOP, pc.name, pc.arguments(), call_id=pc.id,
-                called_name=pc.called_name, telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
+                _FAN_OUT if i in fan_out else _ON_LOOP, pc, call_id=pc.id, telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
                 trace_together=concurrent, error_tracker=error_tracker, registry=registry, context=tool_context)
         except CancelledWithResult as stopped:
             if stopped.record is not None:
@@ -481,7 +510,7 @@ async def dispatch_batch(
         else:
             await sync_calls(tool_calls)
     except BaseException:
-        progress.stopped.set()
+        progress.stopped = True
         for job in jobs:
             job.cancel()
         if jobs:

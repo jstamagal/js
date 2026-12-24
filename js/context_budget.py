@@ -9,10 +9,12 @@ summary's savings and an attachment's room all count with it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -89,8 +91,7 @@ def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
     This combines that floor with a simple lexical pass and takes the larger
     value, while remaining deterministic and offline.
     """
-    s = "" if text is None else str(text)
-    return _estimate_str(s, chars_per_token if chars_per_token > 0 else 4.0) if s else 0
+    return _tokens(text, chars_per_token if chars_per_token > 0 else 4.0)
 
 
 # Each model call estimates its whole history again, twice, and every agent
@@ -102,11 +103,15 @@ _ESTIMATED_MAX = 65536
 _ESTIMATED_LOCK = threading.Lock()
 
 
-def _estimate_str(s: str, ratio: float) -> int:
-    key = (hash(s), len(s), ratio)
+def _tokens(text: Any, ratio: float) -> int:
+    if not text and (text is None or text == ""):
+        return 0
+    if type(text) is not str:
+        text = str(text)
+    key = hash(text), len(text), ratio
     found = _ESTIMATED.get(key)
     if found is None:
-        found = _count_str(s, ratio)
+        found = _count_str(text, ratio) if text else 0
         with _ESTIMATED_LOCK:
             if len(_ESTIMATED) >= _ESTIMATED_MAX:
                 del _ESTIMATED[next(iter(_ESTIMATED))]
@@ -159,49 +164,46 @@ def media_tokens(mime: str, data: Any) -> int:
     return estimate_text_tokens(f"{mime} {size} bytes")
 
 
-def _part_tokens(part: Any, *, chars_per_token: float) -> int:
+def _part_tokens(part: Any, ratio: float) -> int:
     if getattr(part, "kind", None) == "file":
         return media_tokens(str(part.media_type), part.data)
-    return estimate_text_tokens(part if isinstance(part, str) else _jsonish(part), chars_per_token=chars_per_token)
+    return _tokens(part if isinstance(part, str) else _jsonish(part), ratio)
 
 
 def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> int:
     """Estimate one history message."""
-    role = str(message.get("role", ""))
-    content = message.get("content", "")
-    total = 4 + estimate_text_tokens(role, chars_per_token=chars_per_token)
+    ratio = chars_per_token if chars_per_token > 0 else 4.0
+    get = message.get
+    role = str(get("role", ""))
+    content = get("content", "")
+    total = 4 + _tokens(role, ratio)
     if isinstance(content, (list, tuple)):
-        total += sum(_part_tokens(part, chars_per_token=chars_per_token) for part in content)
+        total += sum(_part_tokens(part, ratio) for part in content)
     else:
-        total += estimate_text_tokens(content, chars_per_token=chars_per_token)
+        total += _tokens(content, ratio)
     # Media parts (`js.media`) go to the model as file parts.
-    for part in message.get("media") or []:
+    for part in get("media") or ():
         if isinstance(part, dict):
             total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
-    blocks = message.get("reasoning_blocks")
-    reasoning = message.get("reasoning_content")
-    if blocks:
+    if blocks := get("reasoning_blocks"):
         # Claude's thinking blocks go back whole (text and signature) in
         # place of the reasoning text.
-        total += estimate_text_tokens(_jsonish(blocks), chars_per_token=chars_per_token)
-    elif reasoning:
-        total += estimate_text_tokens(reasoning, chars_per_token=chars_per_token)
+        total += _tokens(_jsonish(blocks), ratio)
+    elif reasoning := get("reasoning_content"):
+        total += _tokens(reasoning, ratio)
     # Signed reasoning replays its provider payload too: a signature, or an
     # OpenAI Responses item's encrypted content, which runs to kilobytes.
-    for part in message.get("reasoning_parts") or []:
+    for part in get("reasoning_parts") or ():
         if isinstance(part, dict) and part.get("provider_metadata"):
-            total += estimate_text_tokens(_jsonish(part["provider_metadata"]), chars_per_token=chars_per_token)
+            total += _tokens(_jsonish(part["provider_metadata"]), ratio)
             if narrates(part["provider_metadata"]):
-                total += estimate_text_tokens(part.get("text", ""), chars_per_token=chars_per_token)
+                total += _tokens(part.get("text", ""), ratio)
     if role == "tool":
-        total += estimate_text_tokens(message.get("tool_call_id", ""), chars_per_token=chars_per_token)
-        total += estimate_text_tokens(message.get("name", ""), chars_per_token=chars_per_token)
-    for call in message.get("tool_calls", []) or []:
+        total += _tokens(get("tool_call_id", ""), ratio) + _tokens(get("name", ""), ratio)
+    for call in get("tool_calls") or ():
         fn = call.get("function", {}) if isinstance(call, dict) else {}
-        total += 8
-        total += estimate_text_tokens(call.get("id", ""), chars_per_token=chars_per_token)
-        total += estimate_text_tokens(fn.get("name", ""), chars_per_token=chars_per_token)
-        total += estimate_text_tokens(fn.get("arguments", ""), chars_per_token=chars_per_token)
+        total += (8 + _tokens(call.get("id", ""), ratio) + _tokens(fn.get("name", ""), ratio)
+                  + _tokens(fn.get("arguments", ""), ratio))
     return total
 
 
@@ -227,10 +229,30 @@ class TokenState:
     def __init__(self, *, chars_per_token: float = 4.0) -> None:
         self.chars_per_token = chars_per_token if chars_per_token > 0 else 4.0
         self._anchor: _UsageAnchor | None = None
+        # What `counting` keeps: a message and its tokens, by the message's id.
+        self._counted: dict[int, tuple[dict, int]] | None = None
+        # The tool list a chat sends call after call, the ratio, and its tokens.
+        self._listed: tuple[list[dict] | None, float, int] = None, 0.0, 0
+
+    @contextlib.contextmanager
+    def counting(self) -> Iterator[None]:
+        """Count each message object once within the block. Only for one in
+        which no message is changed in place."""
+        if self._counted is not None:
+            yield
+            return
+        self._counted = {}
+        try:
+            yield
+        finally:
+            self._counted = None
 
     def _overhead(self, system: str, tools: list[dict] | None) -> int:
-        return (estimate_system_tokens(system, chars_per_token=self.chars_per_token)
-                + estimate_tools_tokens(tools, chars_per_token=self.chars_per_token))
+        listed, ratio, tokens = self._listed
+        if tools is not listed or ratio != self.chars_per_token:
+            tokens = estimate_tools_tokens(tools, chars_per_token=self.chars_per_token)
+            self._listed = tools, self.chars_per_token, tokens
+        return estimate_system_tokens(system, chars_per_token=self.chars_per_token) + tokens
 
     def record_provider_usage(self, usage: Any, *, messages: list[dict], system: str = "",
                               tools: list[dict] | None = None) -> int:
@@ -257,7 +279,15 @@ class TokenState:
 
     def estimate(self, messages: list[dict]) -> int:
         """What ``messages`` cost, without the provider's count."""
-        return estimate_messages_tokens(messages, chars_per_token=self.chars_per_token)
+        counted = self._counted
+        if counted is None:
+            return estimate_messages_tokens(messages, chars_per_token=self.chars_per_token)
+        total = 0
+        for message in messages:
+            if (found := counted.get(id(message))) is None:
+                found = counted[id(message)] = message, estimate_message_tokens(message, chars_per_token=self.chars_per_token)
+            total += found[1]
+        return total
 
     def current_context_tokens(self, *, system: str = "", messages: list[dict],
                                tools: list[dict] | None = None) -> tuple[int, bool]:

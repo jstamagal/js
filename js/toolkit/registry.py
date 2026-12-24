@@ -714,20 +714,20 @@ class TurnToolSurface:
             self._state_changed()
         return ToolActivationResult(activated=tuple(activated), denied=tuple(denied), missing=tuple(missing))
 
-    def offer_path_skills(self, path: Path, cwd: Path) -> str:
+    def offer_path_skills(self, path: str | Path, cwd: Path) -> str:
         """A js-reminder offering each unoffered skill whose ``paths`` match ``path``.
 
         Each skill is offered at most once per session; a skill already loaded
         is marked offered without a reminder. Returns "" when nothing is new.
         """
-        relative = os.path.relpath(path, cwd)
         offers = []
         with self._activation_lock:
-            matched = [
-                (item_id, skill) for item_id, skill in self._skills.items()
-                if skill.paths and skill.name not in self._offered_skills
-                and skill.matches_path(relative)
-            ]
+            unoffered = [(item_id, skill) for item_id, skill in self._skills.items()
+                         if skill.paths and skill.name not in self._offered_skills]
+            if not unoffered:
+                return ""
+            relative = os.path.relpath(path, cwd)
+            matched = [(item_id, skill) for item_id, skill in unoffered if skill.matches_path(relative)]
             if not matched:
                 return ""
             for item_id, entry in matched:

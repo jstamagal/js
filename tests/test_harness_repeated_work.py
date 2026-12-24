@@ -20,6 +20,7 @@ from js import (
     capped_process,
     context_budget,
     fset,
+    pieces,
     screen,
     setcmd,
     skills,
@@ -62,6 +63,16 @@ assert RegexLexer.get_tokens_unprocessed is not stock
     assert done.returncode == 0, done.stderr
 
 
+def test_a_mail_is_coloured_the_same_whatever_was_coloured_before_it():
+    from js.code_colours import coloured
+
+    mail = 'Subject: hi\n\n{"a": true}\n--XX\n\nplain <b>body</b>\n--XX--\n'
+    first = coloured(mail, "email", "monokai")
+    coloured('Content-Type: multipart/mixed; boundary="XX"\n\n--XX\nContent-Type: text/html\n\n<b>x</b>\n--XX--\n', "email", "monokai")
+    coloured('Content-Type: application/json\n\n{"a": true}\n', "email", "monokai")
+    assert coloured(mail, "email", "monokai") == first
+
+
 def test_the_names_lexers_share_are_the_ones_pygments_gives_them():
     from pygments.lexers import LEXERS, find_lexer_class
 
@@ -70,6 +81,15 @@ def test_the_names_lexers_share_are_the_ones_pygments_gives_them():
         if names := find_lexer_class(title).alias_filenames:
             shared.setdefault(module, set()).update(names)
     assert {module: set(names) for module, names in tool_display.SHARED_NAMES.items()} == shared
+
+
+@pytest.mark.parametrize("texts", [("a\t", "\tbc\t\td", "e\t"), ("12345678\t", "x"), ("漢\t", "é\t漢字\t", "z\t")])
+def test_a_tab_stops_at_the_column_its_whole_line_gives_it(texts):
+    line = "".join(texts)
+    want = ""
+    for char in line:
+        want += " " * (text_layout.TAB - sum(map(get_cwidth, want)) % text_layout.TAB) if char == "\t" else char
+    assert fset.to_plain(pieces.expanded([("", text) for text in texts])) == want
 
 
 def test_several_colours_from_one_read_are_each_colour_looked_up_alone():

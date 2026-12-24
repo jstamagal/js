@@ -18,7 +18,6 @@ prompt.
 from __future__ import annotations
 
 import inspect
-import sys
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
@@ -680,8 +679,6 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> Outcome:
         return refused
     if state.windows is None or state.windows.app is None:
         text, _stage = demo.render(groups, state.settings, keymap=state.keymap)
-        write = sys.stdout.write
-        write(msgs.for_stream(text))
-        sys.stdout.flush()
+        print(msgs.for_stream(text), end="", flush=True)
         return None
     return demo.open_window(state, groups)

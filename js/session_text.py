@@ -33,10 +33,10 @@ from __future__ import annotations
 import asyncio
 import functools
 import itertools
-import json
 import os
 import sqlite3
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from . import archive, atomic, history_record, memory, session_index, session_store, settings
-from .text_bytes import elide, well_formed
+from .text_bytes import byte_size, elide, well_formed
 from .toolkit import outcome as _outcomes
 
 USER = "you"
@@ -54,12 +54,15 @@ ASSISTANT = "ape"
 _INDENT = " " * 12
 _START_FIELDS = ("agent", "cwd", "caller_key", "job_id", "model", "mode")
 _HEADING_WIDTH = 200
+_ARG_WIDTH = 200
 
 
 def _operator_lines(lines: list[str]) -> list[str]:
     """A user message's lines without the blocks js wrote into it
     (`memory.HARNESS_USER_TAGS`)."""
-    opens = tuple(f"<{tag}>" for tag in memory.HARNESS_USER_TAGS)
+    opens = memory.HARNESS_USER_PREFIXES
+    if not any([line.lstrip().startswith(opens) for line in lines]):
+        return lines
     closes = tuple(f"</{tag}>" for tag in memory.HARNESS_USER_TAGS)
     kept = []
     closing = None
@@ -84,7 +87,6 @@ def _operator_lines(lines: list[str]) -> list[str]:
     return kept
 
 
-_ARG_WIDTH = 200
 _CACHED_FILES = 64
 
 
@@ -92,6 +94,8 @@ def _timestamp(value: Any) -> float | None:
     """``value`` as a record time, or None when it is not one a clock can
     show: not a number, a bool, NaN or infinite, or out of datetime's range
     (milliseconds by mistake, 1e20). One bad record must not poison the file."""
+    if type(value) is float and 0 < value < 1 << 32:
+        return value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
@@ -102,7 +106,12 @@ def _timestamp(value: Any) -> float | None:
 
 
 def _clock(ts: float | None) -> str:
-    return datetime.fromtimestamp(ts).strftime("%H:%M") if ts is not None else "--:--"
+    return _minute(int(ts // 60)) if ts is not None else "--:--"
+
+
+@functools.lru_cache(maxsize=256)
+def _minute(at: int) -> str:
+    return time.strftime("%H:%M", time.localtime(at * 60))
 
 
 def _day(ts: float | None) -> str:
@@ -113,6 +122,16 @@ def _lines(text: str) -> list[str]:
     if "\r" in text:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
     return [line for line in map(str.rstrip, text.split("\n")) if line]
+
+
+def _first_line(text: str) -> str:
+    """The first of the `_lines` of ``text``, "" without one."""
+    if "\n" not in text and "\r" not in text:
+        return text.rstrip()
+    head = _lines(text[:_ARG_WIDTH * 2])
+    if len(head) < 2 and len(text) > _ARG_WIDTH * 2:
+        head = _lines(text)
+    return head[0] if head else ""
 
 
 def _content_text(content: Any) -> str:
@@ -135,51 +154,56 @@ def _call_line(arguments: Any) -> str:
     """The first line of a call with ``arguments`` (`_arguments`): `$ command`
     for a command, else its scalar arguments."""
     if isinstance(arguments, str):
-        return (_lines(arguments) or [""])[0][:_ARG_WIDTH]
+        return _first_line(arguments)[:_ARG_WIDTH]
     if not isinstance(arguments, dict):
         return ""
     command = arguments.get("command")
     if isinstance(command, str) and command.strip():
-        line = "$ " + _lines(command)[0]
-        return elide(line, _ARG_WIDTH)
+        return elide("$ " + _first_line(command), _ARG_WIDTH)
     pairs = []
     for key, value in arguments.items():
-        if isinstance(value, (str, int, float, bool)) and str(value).strip():
-            pairs.append(f"{key}={(_lines(str(value)) or [''])[0]}")
+        if isinstance(value, (str, int, float)):
+            if line := _first_line(str(value)):
+                pairs.append(f"{key}={line}")
         elif isinstance(value, list) and value and isinstance(value[0], str):
-            pairs.append(f"{key}={(_lines(value[0]) or [''])[0]}")
-    line = " ".join(pairs)
-    return elide(line, _ARG_WIDTH)
+            pairs.append(f"{key}={_first_line(value[0])}")
+    return elide(" ".join(pairs), _ARG_WIDTH)
 
 
 def _arguments(arguments: Any) -> Any:
-    """A call's arguments, parsed when they are JSON text."""
+    """A call's arguments, parsed when they are JSON text: well-formed, as
+    the record is (`_Transcript.read`), since the text can spell half an emoji."""
     if isinstance(arguments, str):
         try:
-            return json.loads(arguments)
-        except json.JSONDecodeError:
-            pass
+            parsed = session_store.loads(arguments)
+        except ValueError:
+            return arguments
+        return _well_formed(parsed) if "\\u" in arguments else parsed
     return arguments
 
 
-def _outcome(name: str, content: Any, script: str = "") -> str:
+@functools.lru_cache(maxsize=256)
+def _runs_commands(name: str) -> bool:
     from .toolkit.tool_screen import declared
 
+    return declared(name).result == "command"
+
+
+def _outcome(name: str, content: Any, script: str = "") -> str:
     text = _content_text(content)
-    size = f"{len(text.encode('utf-8', 'replace'))}B"
-    if declared(name).result == "command":
-        answered = _outcomes.of_text(text, False, command=True, script=script)
-        if answered.state == _outcomes.NO:
-            return f"{answered.words}, {size}"
-        finished = _outcomes.shell_exit(text)
-        if finished is not None:
-            return f"exit {finished[0]}, {size}"
+    size = f"{len(text) if text.isascii() else byte_size(text)}B"
+    if _runs_commands(name) and (finished := _outcomes.shell_exit(text)) is not None:
+        if finished[0] != 0:
+            answered = _outcomes.of_text(text, False, command=True, script=script)
+            if answered.state == _outcomes.NO:
+                return f"{answered.words}, {size}"
+        return f"exit {finished[0]}, {size}"
     if text.lstrip().startswith("ERROR"):
         return f"error, {size}"
     return size
 
 
-@dataclass
+@dataclass(slots=True)
 class _Call:
     name: str
     label: str
@@ -191,7 +215,7 @@ class _Call:
     script: str = ""    # the command a command call ran
 
 
-@dataclass
+@dataclass(slots=True)
 class Row:
     """One message as the transcript shows it.
 
@@ -339,32 +363,34 @@ class _Transcript:
 
     def read(self, stream: IO[bytes]) -> None:
         """Take in the records of ``stream`` from `offset` on."""
-        for self.offset, text, record in session_store.records(stream, self.offset):
+        for self.offset, line, record in session_store.records(stream, self.offset):
             if record is None:
                 continue
             # A lone surrogate (surrogateescape tool output, half an emoji
             # pair) is read as `?`: neither the `.txt` nor sqlite takes one. A
             # mark keeps its own, which may name a file.
-            if ("\\ud" in text or "\\uD" in text) and record.get("kind") != "mark":
+            if (b"\\ud" in line or b"\\uD" in line) and record.get("kind") != "mark":
                 record = _well_formed(record)
             self.feed(record)
 
     def feed(self, record: dict[str, Any]) -> None:
-        if record.get("kind") == "tags":
+        kind = record.get("kind")
+        if kind == "tags":
             # Older sessions hold `tags` records written after the session
             # ended; their time is not the session's.
             return
         ts = _timestamp(record.get("ts"))
         if ts is not None:
-            self.first_ts = ts if self.first_ts is None else min(self.first_ts, ts)
-            self.last_ts = ts if self.last_ts is None else max(self.last_ts, ts)
-        kind = record.get("kind")
-        if kind == "session_metadata":
+            if self.first_ts is None or ts < self.first_ts:
+                self.first_ts = ts
+            if self.last_ts is None or ts > self.last_ts:
+                self.last_ts = ts
+        if kind == "message" and isinstance(record.get("message"), dict):
+            self._message(record["message"], ts, record, replayed=memory.replays(record))
+        elif kind == "session_metadata":
             self._metadata(record)
         elif kind == "model_switch":
             self._switched(record.get("stamp"))
-        elif kind == "message" and isinstance(record.get("message"), dict):
-            self._message(record["message"], ts, record, replayed=memory.replays(record))
         elif kind == "mark" and memory.replays(record) and isinstance(record.get("marker"), str):
             self._mark(record["marker"])
         elif kind == "title" and isinstance(record.get("title"), str):
@@ -375,7 +401,7 @@ class _Transcript:
 
     def _switched(self, stamp: Any) -> None:
         """The chat goes on on the model of ``stamp``."""
-        if isinstance(stamp, dict) and isinstance(stamp.get("model"), str) and stamp["model"]:
+        if stamp_model(stamp) is not None:
             self.last_stamp = dict(stamp)
 
     def _agent(self, mark: dict) -> None:
@@ -518,7 +544,7 @@ class _Transcript:
 
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
-        return sum(row.typed for row in list(self.entries.values()))
+        return sum(row.typed for row in self.rows())
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no
@@ -526,7 +552,7 @@ class _Transcript:
         what it wrote beside tool calls, answered or not."""
         said: dict[int, tuple[str, list[str]]] = {}
         # A copy: the chat is read here while a thread takes in its next records.
-        for row in list(self.entries.values()):
+        for row in self.rows():
             if row.typed:
                 said[row.number] = "user", _operator_lines(row.lines)
             elif row.role == "assistant":
@@ -599,11 +625,12 @@ class _Transcript:
         when there is none."""
         prose = self.prose()
         user = next((text for role, text in reversed(prose) if role == "user"), "")
-        said = [text.split("\n") for role, text in prose if role == "assistant"]
+        said = [text for role, text in prose if role == "assistant"]
         mark = settings.live_value("SESSION_STATUS_MARK")
-        pinned = next((line for lines in reversed(said) for line in reversed(lines)
-                       if mark and line.lstrip().startswith(mark)), None)
-        agent = pinned if pinned is not None else (said[-1][-1] if said else "")
+        marked = [text for text in said if mark in text] if mark else []
+        pinned = next((line for text in reversed(marked) for line in reversed(text.split("\n"))
+                       if line.lstrip().startswith(mark)), None)
+        agent = pinned if pinned is not None else (said[-1].rpartition("\n")[2] if said else "")
         return " ".join(user.split())[:_HEADING_WIDTH], " ".join(agent.split())[:_HEADING_WIDTH]
 
     def message_rows(self) -> list[list[Any]]:
@@ -668,7 +695,8 @@ class _Parsed:
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
-# save does not wait for another's.
+# save does not wait for another's. Lock order: never the index's lock
+# (`session_index._lock`) under a chat's, which the screen waits for.
 _lock = threading.Lock()
 _parsed: OrderedDict[str, _Parsed] = OrderedDict()
 
@@ -698,12 +726,19 @@ def current(session_file: Path) -> _Transcript:
         return parsed.transcript
 
 
-def kept(session_file: Path) -> _Transcript | None:
-    """The parse of a session file this process already keeps, brought up to
-    date (`current`); None when it keeps none."""
+def kept_entry(session_file: Path) -> tuple[str, str, str, str] | None:
+    """The `session_index.entry` of a session file whose parse this process
+    keeps, brought up to date; None when it keeps none."""
     with _lock:
-        known = session_store.file_key(str(session_file)) in _parsed
-    return current(session_file) if known else None
+        parsed = _parsed.get(session_store.file_key(str(session_file)))
+    if parsed is None:
+        return None
+    with parsed.lock:
+        try:
+            parsed.catch_up(session_file)
+        except OSError:
+            return None
+        return session_index.entry(parsed.transcript)
 
 
 def refresh(session_file: Path, *, index: float | None = 0) -> None:
@@ -727,15 +762,19 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
                 parsed.written = parsed.transcript.offset
         except OSError:
             pass
+        covered = parsed.indexed
+    if index is None:
+        return
+    if index and covered is None:
+        covered = session_index.stored_size(session_file)
+    with parsed.lock:
         size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
-        if index and parsed.indexed is None:
-            parsed.indexed = session_index.stored_size(session_file)
-        if index is None or parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
+        if parsed.indexed is None:
+            parsed.indexed = covered
+        if parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
             return
         found = session_index.entry(parsed.transcript)
         indexed, parsed.indexed = parsed.indexed, size
-    # Not under the chat's lock: the top bar reads the title through it, and
-    # storing a long chat takes tens of milliseconds.
     try:
         session_index.store(session_file, found, size=size, mtime_ns=mtime_ns)
     except (OSError, sqlite3.Error):
