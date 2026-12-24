@@ -66,40 +66,25 @@ def _styled(entry: str, colour: bool) -> str:
 
 def follow(log: Path, which: str, lines: int, keep: bool, out=sys.stdout) -> int:
     colour = out.isatty() and not os.environ.get("NO_COLOR")
-    try:
-        text = log.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
-    at = len(text.encode("utf-8"))
-    for entry in [e for e in _entries(text) if matches(e, which)][-lines:] if lines > 0 else []:
-        out.write(_styled(entry, colour))
-    out.flush()
-    if not keep:
-        return 0
-    partial = ""
+    at = 0
+
+    def grown() -> list[str]:
+        """The entries that came since the last look."""
+        nonlocal at
+        chunk, at = board.grown(log, at)
+        return [e for e in _entries(chunk.decode("utf-8", "replace")) if matches(e, which)]
+
+    def write(entries: list[str]) -> None:
+        out.writelines(_styled(entry, colour) for entry in entries)
+        out.flush()
+
+    said = grown()
+    write(said[-lines:] if lines > 0 else [])
     with contextlib.suppress(KeyboardInterrupt):
-        while True:
+        while keep:
             time.sleep(FOLLOW_S)
-            try:
-                size = log.stat().st_size
-            except OSError:
-                continue
-            if size < at:
-                at = 0
-            if size == at:
-                continue
-            with open(log, "rb") as f:
-                f.seek(at)
-                chunk = f.read()
-            at += len(chunk)
-            partial += chunk.decode("utf-8", errors="replace")
-            ready, _, partial = partial.rpartition("\n")
-            if not ready:
-                continue
-            for entry in _entries(ready + "\n"):
-                if matches(entry, which):
-                    out.write(_styled(entry, colour))
-            out.flush()
+            if said := grown():
+                write(said)
     return 0
 
 
