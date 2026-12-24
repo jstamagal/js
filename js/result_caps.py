@@ -351,7 +351,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
         result = Output(result)
     if inline_cap is None:
         inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
-    if inline_cap > 0:
+    if 0 < inline_cap < byte_size(result):
         result = spill_oversized_result(result, inline_cap, registry=getattr(context, "tool_registry", None),
                                         spill_dir=getattr(context, "tool_results_dir", None))
     if cap_bytes > 0:

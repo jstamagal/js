@@ -1068,8 +1068,8 @@ def active() -> Jail | None:
 
 
 # bwrap's --die-with-parent kills the jailed command when the thread that
-# started bwrap ends, and a tool call's thread ends with its batch. This one
-# ends with js, so a jailed kernel or background command lives until then.
+# started bwrap ends. This one ends with js, so a jailed kernel or background
+# command lives until then.
 @functools.cache
 def _starter() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-jail-start")

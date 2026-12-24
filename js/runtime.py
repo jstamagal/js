@@ -45,7 +45,6 @@ from . import (
     skills,
     snippets,
     stream_transport,
-    tool_args,
     tool_calls,
     tool_errors,
     tool_result_messages,
@@ -404,7 +403,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         telemetry.event("tool_scheduled", tool=pc.called_name or pc.name, call_id=pc.id)
     for index, pc in enumerate(pending_calls):
         call = {"id": pc.id, "name": tool_calls.canonical_tool_call_name(pc.name, registry),
-                "arguments": tool_args.canonical_tool_args(pc.arguments())}
+                "arguments": pc.canonical_arguments()}
         emission = events.emit("tool_call", **call)
         refusal = event_mod.refusal_of(emission)
         rewrite = event_mod.arguments_of(emission)
@@ -455,7 +454,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         if asyncio.current_task().cancelling():
             raise
         stopped = True
-        progress.stopped.set()
+        progress.stopped = True
         for pc in pending_calls:
             if pc.id not in progress.records:
                 progress.record(pc, {}, "")
