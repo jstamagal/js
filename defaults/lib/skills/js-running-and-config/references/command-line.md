@@ -129,9 +129,7 @@ name for this run).
 | `--json-stream` | JSON Lines while it runs. |
 
 ### MODELS & LOGINS
-`--list-models [TERM...]` (text or `--json`
-`{"models": [...]}`; words keep lines containing all of them, `^` anchors,
-`*` `?` glob), `--refresh-model-catalog`.
+`--refresh-model-catalog`. The models are `js models`, the logins `js auth`.
 
 ### MODES
 | Option | Meaning |

@@ -4,6 +4,7 @@ carries live settings into the state, and the `on` events a state emits."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Coroutine, Iterable
@@ -134,6 +135,11 @@ class ReplState:
         model's provider has no provider (`ModelRoute.unlogged`), and its
         turn is refused when it sends."""
         return routing.resolve(self.asks(cfg))
+
+    async def read_lists(self, cfg: Config) -> None:
+        """Fetch the model lists the route's short name still waits for
+        (`ModelRoute.unread`), off the loop."""
+        await asyncio.to_thread(routing.resolve, self.asks(cfg), fetch=True)
 
 
 def live_reasoning_effort(live_settings: dict, default: str | None) -> str | None:

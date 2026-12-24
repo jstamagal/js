@@ -145,6 +145,7 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
             route.model, settings, provider_id=route.provider_id, base_url=route.base_url),
         asks=asks,
         pick=route.pick,
+        short=route.short,
         layer_role=effort if standing else {},
         layer_asked={} if standing else effort,
     )
@@ -154,7 +155,16 @@ def asked(cfg, *asks: _routing.Ask):
     """``cfg`` on the route its own asks and then ``asks`` lead to
     (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
     every = (*_routing.asks_of(cfg), *asks)
-    return apply_route(cfg, _routing.require(_routing.resolve(every)), asks=every)
+    return apply_route(cfg, _routing.require(_routing.resolve(every, fetch=True)), asks=every)
+
+
+def looked_up(cfg):
+    """``cfg`` as it is, or, on a short name that a model list not read yet
+    could change, on what it means once that is read."""
+    asks = _routing.asks_of(cfg)
+    if not _routing.resolve(asks).unread:
+        return cfg
+    return apply_route(cfg, _routing.resolve(asks, fetch=True), asks=asks)
 
 
 def on_live_entry(cfg):
@@ -224,6 +234,8 @@ class Config(_turn_settings.ConfigSettings):
     asks: tuple[_routing.Ask, ...] = ()
     # The role entry the route is on; None for a model named itself.
     pick: model_roles.Pick | None = None
+    # The short name `model` was asked for by, like `opus`.
+    short: str | None = None
     vision_enabled: bool = False
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)
@@ -664,12 +676,13 @@ def from_env(
     if sources.chat is None:
         asks = (configured_ask(js_root_settings, env, sources),)
     route = _routing.resolve(asks, env)
-    if asks[0].source == _routing.ENV:
-        # Only a model named in the environment is refused here. A default one
-        # whose provider has no login may still give way to -m, an agent's
-        # `model:` or a /model; a run left on it is refused at its first
-        # request (model_client), one with no model at all as it opens
-        # (`run_opening`), or in the REPL at its first prompt.
+    if asks[0].source == _routing.ENV and not route.unread:
+        # Only a model named in the environment is refused here, but for a short
+        # name `looked_up` may still find. A default one whose provider has no
+        # login may still give way to -m, an agent's `model:` or a /model; a
+        # run left on it is refused at its first request (model_client), one
+        # with no model at all as it opens (`run_opening`), or in the REPL at
+        # its first prompt.
         _routing.require(route)
 
     # What the environment gave the open chat is in the chat's layer.

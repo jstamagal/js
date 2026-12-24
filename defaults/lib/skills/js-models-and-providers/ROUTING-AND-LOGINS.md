@@ -28,6 +28,7 @@ How one ask moves the route:
    - Another prefix moves the route there when it has a saved login, when there is a general key, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
    - Otherwise, under a PROVIDER, the **whole** string goes there as the model id (`anthropic/claude-x` on a gateway like `omp`). `/model` and `/set MODEL` also send it whole to a bare BASE_URL (`Ask.here`). A model role, agent.yaml in the catalog check and `js generate` never do (`Ask.strict`).
    - A role's name (`model_roles.is_role`) goes through the role's entries, each read as a model id, and stops at the first that leads somewhere and has not failed in this run. `ModelRoute.pick` says which, and what it passed over.
+   - A short name (`model_roles.short_name`: `opus`, `glm flash`) that is no role takes the newest model of that name among the logins' lists (`model_roles.short_models`). Only saved logins count, and the provider in use. `resolve(..., fetch=True)` asks for a list never read, 5 s at most; without `fetch` the route has `unread`. The ask keeps what it found (`Ask.found`), a family's model too, so a chat stays on it until the name is asked for again. `ModelRoute.short` keeps the name. With no such model the route is refused; it never falls back on `default`.
    - Otherwise the route is `unlogged`, and `routing.require` raises `ProviderNotLoggedInError`.
    - A model from a `-u` URL or a chat's stamp is the endpoint's own id and is never split (`Ask.whole`).
 
@@ -235,7 +236,8 @@ the opencode-go headers. opencode-go also counts by host: any request to
 | `js auth logout <id>` | Delete the login **and** its model cache |
 | `js auth models <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
 | `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
-| `js --list-models [TERM...]` | Cached list, else live fetch, cached for a saved login. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
+| `js models [WORD...]` | Cached list, else live fetch, cached for a saved login. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
+| `js models names` | Each short name, the model it means now and the next two; `--json` → `{"names": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
 | REPL `/set PROVIDER <name>`, `/set BASE_URL <url>`, `/set API_KEY <key>` | This session's endpoint; `PROVIDER` takes a saved login's URL, key and headers, else the provider's own |
 | REPL `/model [name]`, `/model list [N]` | Switch model (a logged-in prefix also switches provider, URL, key and headers), bare the picker; live list |

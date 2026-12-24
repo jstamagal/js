@@ -31,6 +31,7 @@ Reference files beside this one:
 cpa/claude-opus-5-6          prefix "cpa" + model "claude-opus-5-6"
 openrouter/google/gemma-4    prefix "openrouter" + model "google/gemma-4"  (split on the FIRST slash)
 meta-llama/Llama-4-70B       unknown first segment: the whole string is the model id
+opus, sol, glm-flash         a short name: the newest model of that name your logins list
 claude-sonnet-5              bare id: goes to the pinned PROVIDER (or BASE_URL); else an error
 ```
 
@@ -47,6 +48,20 @@ A known prefix **routes only when it is authorized** (`routing.resolve`):
 An unauthorized known prefix gives a login error when no provider is pinned. Otherwise the pinned gateway receives the whole model ID, including the prefix.
 A provider's own API key in the environment alone does **not** make `anthropic/...` or
 `deepseek/...` route. Log in, or pin the provider.
+
+## Short names
+
+`opus`, `sonnet`, `haiku`, `fable`, `astra`, `sol`, `terra`, `luna`, `gemini`, `gemini-flash`, `argon`,
+`hydrogen`, `carbon`, `grok`, `deepseek`, `glm`, `glm-flash` (`"glm flash"`), `kimi`, `minimax`, `qwen`
+(`SHORT_NAMES` in `js/model_roles.py`) work wherever a model's name does, inside `MODEL_ROLES` too.
+Write these, not an exact version from memory.
+
+- Each is the newest plain model of its line in the logins' cached lists: the provider in use first,
+  then the other logins, a maker's own API last.
+- `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one.
+- With no such model js refuses and names the short name. It never runs on `default` instead.
+- Looked up when asked for (chat start, `/model opus`, a changed setting); the chat then stays on that model.
+- "Newest" is the newest of the saved list: `js auth login <id> --all-models` fetches that again.
 
 ## Roles
 
@@ -116,10 +131,11 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
 ## Listing
 
 ```sh
-js --list-models                 # text: one provider/model per line (cache first, live fetch if no cache, then cached)
-js --list-models mybox --json    # {"models": ["mybox/...", ...]}
-js --list-models ^cpa sub        # only lines containing every word, case-insensitive; ^ anchors, * ? glob
-js --list-models flash '<1.00'   # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
+js models                        # text: one provider/model per line (cache first, live fetch if no cache, then cached)
+js models mybox --json           # {"models": ["mybox/...", ...]}
+js models ^cpa sub               # only lines containing every word, case-insensitive; ^ anchors, * ? glob
+js models flash '<1.00'          # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
+js models names                  # each short name, the model it means now, the next two; --json too
 js providers --json             # [{"id","name","source": login|env|registry|custom}]; without --json, a table
 js auth list --json             # [{provider_id, sdk_provider_id, shape_provider_id, provider_base_url,
                                  #   provider_api_key, api_key_link, provider_headers, defaults, model_defaults,

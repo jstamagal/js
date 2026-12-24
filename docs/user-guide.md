@@ -73,9 +73,14 @@ option completes after the next install:
 `js completions bash|zsh|fish` prints one. Open a new shell to use it.
 
 ## Basic Configuration
+Once you have a login, a short name is enough: `js -m opus`, `js -m sol`,
+`js -m "glm flash"`. It runs the newest model of that name your logins have;
+`js models names` shows what each means now
+([Short Names](models-and-providers.md#short-names)).
+
 js ships no model. Set the role `default` on `js auth login`'s Roles tab, with as
 many fallbacks as you like; `JS_MODEL`, `MODEL` in `~/.js/settings.json` or
-`--model` for one run name another role or a plain `provider/model`
+`--model` for one run name another role, a short name or a plain `provider/model`
 ([Model Roles](models-and-providers.md#model-roles)).
 
 Settings live in `~/.js/settings.json`, one JSON object in tabs and sections,
@@ -972,8 +977,8 @@ effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with
 `end` events. The final event contains the same result as `--json`. Other output
 goes to stderr. The flags are mutually exclusive. See [Headless JSON](headless-json.md).
 
-`--list-models` and `js agents` print text, or JSON with `--json`.
-`js --list-models deepseek flash` keeps the `provider/model` lines that
+`js models` and `js agents` print text, or JSON with `--json`.
+`js models deepseek flash` keeps the `provider/model` lines that
 contain every word, case-insensitive, like `grep -i deepseek | grep -i flash`;
 `^cpa` matches the line's start and `*`, `?` glob. A quoted `'<1.00'`,
 `'<=0.5'`, `'>5'` or `'>=5'` keeps the models whose blended price, (3 x input +
@@ -1696,7 +1701,7 @@ by namespace, with its kind, its layer, what it is for and whether it works.
 Under an agent that does not work, each `!` line is a reason: an empty
 directory, no prompt (naming the `.md` files js does not read), a symlink to
 nothing, files that do not load, a pinned model that is not logged in or that
-its provider does not list (from the cached lists `js --list-models` shows), a
+its provider does not list (from the cached lists `js models` shows), a
 or a `tools:` entry that selects nothing. A `?` line is what could not be checked. A kind
 in parentheses comes from the agent's benchmark files, not its agent.yaml.
 `--json` gives the same as `{"agents": [...]}`, each with `name`, `namespace`,

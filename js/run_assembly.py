@@ -197,7 +197,7 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
         return config.asked(cfg, resumed.ask)
     if resumed.stamp is None:
         cfg = P.apply_agent_model(cfg, prompt_spec, resumed.model, config_pins=config_pins)
-    return route(cfg, resumed.model)
+    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model)
 
 
 def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),

@@ -207,7 +207,7 @@ js agents subagent,healthy
 js agents show defaultagent
 js agents new NAME --kind subagent --description "what it is for"
 js init
-js --list-models --json
+js models --json
 js sessions today
 js providers --json
 js auth list --json

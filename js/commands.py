@@ -83,6 +83,8 @@ COMMANDS: dict[str, Command] = {
     "auth": Command("auth login|logout|list|models [...]", msgs.COMMAND_AUTH, msgs.HELP_GROUP_MODEL,
                     shell="auth_cli", repl="repl_shell_commands.auth"),
     "providers": Command("providers [--json]", msgs.PROVIDERS_DESCRIPTION, msgs.HELP_GROUP_MODEL, shell="providers_cli"),
+    "models": Command("models [names | WORD...] [--json]", msgs.COMMAND_MODELS, msgs.HELP_GROUP_MODEL,
+                      shell="models_cli"),
     "model": Command("model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, msgs.HELP_GROUP_MODEL,
                      repl="repl_model_commands._cmd_model", why=msgs.WHY_REPL, in_window=True),
     "compact": Command("compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT, msgs.HELP_GROUP_CHAT,

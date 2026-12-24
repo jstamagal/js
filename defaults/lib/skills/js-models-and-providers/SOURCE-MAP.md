@@ -5,7 +5,7 @@
 | File | Holds |
 | --- | --- |
 | `js/providers.py` | `ProviderDef`, the `_BUILTINS` registry and aliases. Also: models.dev providers (`_catalog_providers`), saved logins as providers (`_saved_login_provider_def`), `parse_model_prefix`, `qualified_model_id`, env lookups (`provider_base_url`/`provider_api_key`), and `assert_endpoint_configured` |
-| `js/model_roles.py` | `MODEL_ROLES`: the roles js knows, `lookup`, families (`model_of`), what failed in this run, `run` and `ask` |
+| `js/model_roles.py` | `MODEL_ROLES`: the roles js knows, `lookup`, the short names (`SHORT_NAMES`, `short_models`), families (`model_of`), what failed in this run, `run` and `ask` |
 | `js/routing.py` | `resolve` (the one route resolver: a list of `Ask`s to a `ModelRoute`; reads role names), `after_failure`, `require`, `Wire` / `resolve_wire` (which wire and protocol), `ProviderNotLoggedInError`, `provider_extra_params` |
 | `js/endpoint_uri.py` | the `-u` / `JS_BASE_URL` endpoint-URL grammar: `split`, `parse`, `from_env`, `WIRES`, `shown` (key masking) |
 | `js/model_client.py` | the model I/O boundary: `resolve_model` (route → `ai.Model` + protocol), the shared HTTP clients, `stream_model_async` / `_stream_async` (stream, clocks, finish/incomplete reason), `turn_headers`, and `using_model_factory` (the test seam) |
@@ -19,7 +19,8 @@
 | `js/auth_cli.py` | `js auth login/logout/models/list`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | What the login screen and `js auth` share besides the store: the providers to log in to, a gateway's wire dialects, the test request |
 | `js/providers_cli.py` | `js providers`: every provider js knows and where its key comes from |
-| `js/listings.py` | the `--list-models` printer |
+| `js/models_cli.py` | `js models` and `js models names` |
+| `js/listings.py` | the printers of `js models`, and one JSON object as js prints it |
 | `js/model_metadata.py` | catalog lookups: `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |
 | `js/model_catalog.py` | the models.dev catalog file: status, staleness, download, `rows`; run as `python -m js.model_catalog`, the detached refresher |

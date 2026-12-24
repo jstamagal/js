@@ -11,7 +11,6 @@ from js import (
     bench,
     cli,
     commit_cli,
-    listings,
     messages as msgs,
     model_metadata,
     prompt_run,
@@ -31,8 +30,6 @@ def ran(monkeypatch, tmp_path):
         return lambda *args, **kwargs: calls.append(name) or code
 
     monkeypatch.setattr(verify, "verify", lambda agent: calls.append("verify") or [])
-    monkeypatch.setattr(listings, "print_model_list", record("list-models"))
-    monkeypatch.setattr(listings, "models_json", lambda *args: calls.append("list-models") or {})
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: calls.append("refresh") or True)
     monkeypatch.setattr(bench, "run_bench", record("bench"))
     monkeypatch.setattr(cli, "_run_compact_offline", record("compact"))
@@ -43,13 +40,10 @@ def ran(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("argv, first, code", [
-    (["--verify", "--list-models", "--json"], "verify", 0),
+    (["--verify", "--refresh-model-catalog"], "verify", 0),
     (["--last", "-s", "named"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--session-key", "k"], msgs.LAST_WITH_SESSION, 2),
-    (["--last", "--list-models"], msgs.NO_PREVIOUS_SESSION, 2),
-    (["--list-models", "openai", "--refresh-model-catalog"], "list-models", 0),
     (["--refresh-model-catalog", "--debug", "--debug-file", "trace"], "refresh", 0),
-    (["--list-models", "--debug", "--debug-file", "trace"], "list-models", 0),
     (["--debug", "--debug-file", "trace", "--compact", "s", "-f", "x"], msgs.DEBUG_FLAGS_EXCLUSIVE, 2),
     (["--compact", "s", "-f", "x"], msgs.FILE_NEEDS_PROMPT_MODE, 2),
     (["bench", "b"], "bench", 0),
@@ -78,8 +72,8 @@ def test_lock_is_taken_after_the_listings_and_before_a_run(ran, monkeypatch):
         raise agent_lock.Busy(agent)
 
     monkeypatch.setattr(agent_lock, "acquire", busy)
-    assert cli.main(["--lock", "--list-models"]) == 0
-    assert ran == ["list-models"]
+    assert cli.main(["--lock", "--refresh-model-catalog"]) == 0
+    assert ran == ["refresh"]
     assert cli.main(["--lock", "-p", "hi"]) == 2
     assert ran[1:] == [msgs.FAILED]
 

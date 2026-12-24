@@ -22,14 +22,6 @@ class _ShortHelpAction(argparse.Action):
         parser.exit()
 
 
-class _JoinedWordsAction(argparse.Action):
-    """An option that takes any number of words and stores them as one
-    space-joined string: "" when it is given none."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        setattr(namespace, self.dest, " ".join(values))
-
-
 class _HelpFormatter(msgs._HelpFormatter, argparse.RawDescriptionHelpFormatter):
     """The js help, its closing list of commands laid out as written."""
 
@@ -160,7 +152,6 @@ def parser() -> argparse.ArgumentParser:
     groups['SESSIONS'].add_argument("--last", action="store_true", help=msgs.OPT_LAST.words())
     groups['OUTPUT & DEBUG'].add_argument("--json", action="store_true", help=msgs.OPT_JSON.words())
     groups['OUTPUT & DEBUG'].add_argument("--json-stream", action="store_true", help=msgs.OPT_JSON_STREAM.words())
-    groups['MODELS & LOGINS'].add_argument("--list-models", nargs="*", const="", action=_JoinedWordsAction, metavar="TERM", help=msgs.OPT_LIST_MODELS.words())
     groups['MODELS & LOGINS'].add_argument("--refresh-model-catalog", action="store_true", help=msgs.OPT_REFRESH_MODEL_CATALOG.words())
     groups['MODES'].add_argument("--compact", metavar="SESSION", help=msgs.OPT_COMPACT.words())
     groups['WHAT THE MODEL GETS'].add_argument("--im-a-pussy", dest="im_a_pussy", action="store_true",
@@ -285,16 +276,9 @@ def read(argv: list[str]) -> list[Arg]:
             args.append(Arg((word,), option))
             index += 1
             continue
-        if action.nargs not in (None, "?", "*", 0):
+        if action.nargs not in (None, "?", 0):
             raise ValueError(f"{option} takes nargs={action.nargs!r}, which read() does not know")
-        if action.nargs == "*" and sep is None:
-            end = index + 1
-            while end < len(argv) and argv[end] != "--" and _option(js, argv[end]) is None:
-                end += 1
-            values = argv[index + 1:end]
-            args.append(Arg((word, *values), option, action.dest, " ".join(values) if values else None))
-            index = end
-        elif action.nargs == 0:
+        if action.nargs == 0:
             args.append(Arg((word,), option, action.dest))
             index += 1
         elif sep is not None:

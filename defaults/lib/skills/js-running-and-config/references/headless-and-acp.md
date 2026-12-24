@@ -17,7 +17,7 @@ OpenAI-compatible endpoint given with `-u`.
 5. `--loop` → loop controller (re-runs js as children).
 6. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
    `.env` loaded, `-C DIR` jail entered.
-7. `--verify`, `--last`/`--session-key`, `--list-models`,
+7. `--verify`, `--last`/`--session-key`,
    `--refresh-model-catalog`.
 8. `--compact`.
 9. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
@@ -154,7 +154,7 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 
 | Flag | Text | `--json` | `--json-stream` |
 |---|---|---|---|
-| `--list-models [TERM...]` | matching `provider/model` lines | optional: `{"models": [...]}` | refused |
+| `js models [WORD...]` | matching `provider/model` lines | optional: `{"models": [...]}` | refused |
 | `js sessions [WORD...]` | a table, newest first | array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
 | `js agents [FILTER]` | a table by namespace | `{"agents": [...]}`, each with `name`, `kind`, `healthy`, `problems`, ... | refused |
 | `js providers` | id, source, name | `[{"id","name","source"}]` | refused |

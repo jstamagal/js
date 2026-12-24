@@ -1116,6 +1116,8 @@ class Repl:
             await asyncio.sleep(settings_watch.POLL_S)
             if self.state.settings_watch is not None and (reload := self.state.settings_watch.check()) is not None:
                 repl_settings_commands.apply_reload(reload, self.state, self.cfg)
+                if self.state.route(self.cfg).unread:
+                    await self.state.read_lists(self.cfg)
 
     async def _board_wakes(self) -> None:
         while True:

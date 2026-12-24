@@ -25,7 +25,6 @@ from . import (
     headless,
     home as _home,
     jail as _jail,
-    listings,
     loop_controller,
     memory as M,
     messages as msgs,
@@ -534,7 +533,7 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
 
 # The modes that print one JSON object or a listing under --json, and refuse
 # --json-stream; and the modes that refuse both.
-_LISTINGS = ("list_models", "verify")
+_LISTINGS = ("verify",)
 _PLAIN_MODES = ("compact", "refresh_model_catalog")
 # The modes that resume no chat --last, --session-key or JS_SESSION names.
 _NO_CHAT = (*_LISTINGS, "compact", "refresh_model_catalog", "bench")
@@ -777,9 +776,6 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return verify.run_verify(args)
     if (code := _settle_session(args, setup)) is not None:
         return code
-    if args.list_models is not None:
-        return listings.run_list_models(args, lambda: run_assembly.from_env(
-            args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
     if args.refresh_model_catalog and (code := model_metadata.run_refresh_model_catalog(args)) is not None:
         return code
     setup = _prepare_run(args, setup)

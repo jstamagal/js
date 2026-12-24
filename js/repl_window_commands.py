@@ -17,8 +17,9 @@ The original conversation keeps its own view and can move to another slot.
 
 from __future__ import annotations
 
+import inspect
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -320,18 +321,32 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
     return steps, None
 
 
-def _apply(run: _Run, steps: list[tuple[str, Any]]) -> msgs.Said | None:
-    """Run ``steps`` in order; the first refusal stops the rest."""
+async def _finish(slow: list[Coroutine], refused: str | None) -> str | None:
+    """``refused``, or what the ``slow`` parts of the ops before it say."""
+    for part in slow:
+        refused = await part or refused
+    return refused
+
+
+def _apply(run: _Run, steps: list[tuple[str, Any]]) -> Outcome:
+    """Run ``steps`` in order; the first refusal stops the rest. The coroutine
+    returned waits for a `model` op's model list."""
+    slow: list[Coroutine] = []
+    refused = None
     for op, arg in steps:
         if OPS[op].arg == WINDOW or op == "refnum":
             number = _ref(run, arg)
             if number is None:
-                return msgs.NO_SUCH_WINDOW.said(number=arg)
+                refused = msgs.NO_SUCH_WINDOW.said(number=arg)
+                break
             arg = number
-        refused = OPS[op].run(run, arg)
-        if refused is not None:
-            return refused
-    return None
+        outcome = OPS[op].run(run, arg)
+        if inspect.iscoroutine(outcome):
+            slow.append(outcome)
+        elif outcome is not None:
+            refused = outcome
+            break
+    return _finish(slow, refused) if slow else refused
 
 
 # --- what the ops that show something say --------------------------------
@@ -539,7 +554,8 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
 
         def say_model(cfg: Config) -> None:
-            repl_model_commands.say_window_model(view.number, providers.qualified_model_id(cfg.provider_id, cfg.model))
+            model = routing.shown_model(cfg, providers.qualified_model_id(cfg.provider_id, cfg.model))
+            repl_model_commands.say_window_model(view.number, model)
 
         try:
             active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))
@@ -550,12 +566,15 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             return None
         asks = routing.asks_of(active)
 
-        def use(ask: routing.Ask) -> None:
+        def use(ask: routing.Ask) -> str | None:
+            if owner.busy():  # a line was typed here while a model list was read
+                return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
             asked = (*asks, ask)
             now = config_mod.apply_route(active, routing.resolve(asked), asks=asked)
             now = login_defaults.for_turn(login_defaults.with_own_effort(now) if now.layer_asked else now)
             owner.set_model_config(now)
             say_model(now)
+            return None
 
         return repl_model_commands.with_asked_model(arg, routing.resolve(asks), use)
 
@@ -601,7 +620,7 @@ def keymap_of(state: ReplState | None) -> keys_mod.Keymap:
     return keymap if keymap is not None else keys_mod.default_keymap()
 
 
-def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+def _cmd_window(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/window [op [arg]]...`: the ops in order (see `OPS`); bare, `list`."""
     windows = state.windows if state is not None else None
     words = arg.split() or ["list"]

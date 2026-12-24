@@ -153,7 +153,7 @@ match `[A-Za-z0-9_-]+`, and `foo/bar/baz` means the directory
 description lists the agents with a `description:` for delegated work, and
 the agent catalog (`js/agent_catalog.py`) reads both for `js agents`
 and `--verify`, with each agent's problems (no prompt, a `model:` no
-`--list-models` lists, a `tools:` entry that selects nothing, a
+`js models` lists, a `tools:` entry that selects nothing, a
 `kind: benchmark` with nothing to run, ...). An agent with benchmark files and no
 `kind:` is a benchmark by its files.
 

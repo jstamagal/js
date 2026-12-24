@@ -56,9 +56,11 @@ cost and unpriced calls. See [Configuration And Sessions](configuration-and-sess
 
 ## Listings and refusals
 
-`--list-models [TERM...]` and `js agents [FILTER]` have text and JSON forms.
-A `--list-models` search keeps the lines that contain every word (`^word`
+`js models [WORD...]` and `js agents [FILTER]` have text and JSON forms.
+A `js models` search keeps the lines that contain every word (`^word`
 anchors at the start); `--json` prints `{"models": [...]}` with the same lines.
+`js models names --json` prints `{"names": [...]}`: each short name with the
+`model` it means now (null when no login lists one) and the `next` two.
 `js agents --json` prints `{"agents": [...]}`: each agent's `name`,
 `namespace`, `layer`, `path`, `shadows`, `description`, `kind`,
 `kind_declared`, `model`, `tools`, `benchmarks`, `healthy`, `problems` (each

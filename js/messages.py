@@ -756,9 +756,17 @@ ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback
 # why a role runs nothing.
 ROLE_MOVED = Message("{role}: {passed}; running on {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
+ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
 ROLE_NOT_SET = Message("{role}: no model is set; run js auth login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js auth login")
+SHORT_NAME_MODEL = Message("{name} → {model}", banner=False)
+SHORT_NAME_NOWHERE = Message(
+    "{name}: no login lists a model of that name ({families}). `js auth login` adds a login; "
+    "`js models` prints what yours serve.")
+SHORT_NAME_NO_LOGIN = Message("{name}: you have no login yet. Run `js auth login`, then `js -m {name}` runs.")
+SHORT_NAME_UNREAD = Message(
+    "{name}: no login lists a model of that name ({families}), and these model lists could not be read: {unread}.")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -1002,6 +1010,7 @@ COMMAND_DEMO = Message("Show one of everything js draws, in the theme and settin
 COMMAND_BOARD = Message("Follow the agent board: what subagents and swarm agents post while they work.", banner=False)
 COMMAND_SAY = Message("Send a message to a running main agent, or to one of its subagents.", banner=False)
 COMMAND_AUTH = Message("Log in to a provider from flags with no screen, log out, list the logins.", banner=False)
+COMMAND_MODELS = Message("List the models your logins serve, and what each short name means.", banner=False)
 COMMAND_COMPLETIONS = Message("Print the script that completes js at Tab in bash, zsh or fish.", banner=False)
 
 PROVIDERS_DESCRIPTION = Message("List the providers js knows: which have a saved login or a key in the environment.",
@@ -1046,8 +1055,10 @@ SHORT_HELP = Message(
     '  js --chat -p "question"              Chat with no tools or environment.\n'
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
-    '  js --list-models                     List runnable provider/model names.\n'
-    '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
+    '  js -m opus -p "question"             Run on the newest model of that name.\n'
+    '  js models                            List runnable provider/model names.\n'
+    '  js models names                      List the short names and the model each means now.\n'
+    '  js models qwen \'<1.00\'               Narrow by words and by blended price:\n'
     '                                       3 x input + output, over 4, $ per million tokens.\n'
     '  js auth login                        Sign in to a provider on the login screen.\n'
     '  js auth login --help                 Sign in from flags alone, as an agent does.\n'
@@ -1100,7 +1111,8 @@ OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the
 OPT_AGENT = Message(
     "Select an agent by name. Use '/' between nested directory names, e.g. -a meta/workflow-creator. "
     "Chats live in ~/.js/var/sessions/<project>/<chat>, definitions in ~/.js/etc/agents.")
-OPT_MODEL = Message("The model for this session or prompt: provider/model, or a role of MODEL_ROLES, like tiny.")
+OPT_MODEL = Message("The model for this session or prompt: provider/model, a short name (opus, sol, \"glm flash\": "
+                    "its newest model), or a role of MODEL_ROLES, like tiny.")
 OPT_URL = Message(
     "Reach an endpoint with no saved login in one string: [wire+]scheme://model[:key]@host/path. "
     "Wire is openai+, responses+ or anthropic+; with none, a path ending in /v1 is OpenAI "
@@ -1208,11 +1220,18 @@ SWARM_QUIET = Message("Exit 0 when every agent on the bus is asleep with an empt
 SWARM_CELLS = Message("The work board: open and taken tasks first, done ones last.")
 SWARM_POST = Message("Put a task on the work board. A body of - reads stdin.")
 SWARM_RUN = Message("Run every agent in a JSON spec in this one process; events go to stdout.")
-OPT_LIST_MODELS = Message(
+MODELS_DESCRIPTION = Message(
     "List every logged-in provider's models, one provider/model per line, the exact --model value. "
-    "TERM words narrow it: each line kept contains every word, case-insensitive; ^word matches the "
+    "`js models names` lists the short names --model takes too, each with the model it means now "
+    "and the next two it would take.")
+MODELS_OPT_WORD = Message(
+    "Words narrow the list: each line kept contains every word, case-insensitive; ^word matches the "
     "line's start; * and ? glob. A provider name lists that provider's models. "
     "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens.")
+MODELS_OPT_JSON = Message("Print one JSON object.")
+MODELS_NAME = Message("{name}  {model}, then {next}", banner=False)
+MODELS_NAME_ONLY = Message("{name}  {model}", banner=False)
+MODELS_NAME_NOWHERE = Message("{name}  on no login's list", banner=False)
 OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
 # `js bench`, `js commit` and `js acp`.
@@ -2445,17 +2464,17 @@ CHOICE_JAIL_ROOT_SYSTEM = Message("only JAIL_SYSTEM_DIRS of the host's /", banne
 # Raised as exception text and shown through FAILED.
 NO_PROVIDER_SET = Message("No provider set: prefix the model with one, as provider/model, set PROVIDER, or run js auth login.")
 PROVIDER_NOT_LOGGED_IN = Message(
-    "Provider {provider!r} is not logged in. Run `js auth login {provider}`. `js --list-models` lists what is runnable.")
+    "Provider {provider!r} is not logged in. Run `js auth login {provider}`. `js models` lists what is runnable.")
 MODEL_UNCONFIGURED = Message(
-    "Model {model!r} has no provider and no login. Set PROVIDER or JS_PROVIDER, run `js auth login`, "
-    "or prefix a logged-in provider. `js --list-models` lists what is runnable.")
+    "Model {model!r} has no provider and no login, and is no short name ({names}). Set PROVIDER or JS_PROVIDER, "
+    "run `js auth login`, or prefix a logged-in provider. `js models` lists what is runnable.")
 PROVIDER_NEEDS_KEY = Message(
     "Provider {provider!r} needs an API key. Run `js auth login {provider}` or `set API_KEY <value>`.")
 PROVIDER_NO_AUTH_METHOD = Message(
     "Provider {provider!r} needs an API key: the SDK found no way to authenticate. "
     "Run `js auth login {provider}` or `set API_KEY <value>`.")
 PROVIDER_UNKNOWN = Message(
-    "Unknown provider {provider!r}. Run `js auth login {provider}`. `js --list-models` lists what is runnable.")
+    "Unknown provider {provider!r}. Run `js auth login {provider}`. `js models` lists what is runnable.")
 PROVIDER_AUTH_FAILED = Message(
     "Provider {provider!r} authentication failed: {detail}. "
     "Run `js auth login {provider}` or `set API_KEY <value>`.")
@@ -3175,15 +3194,24 @@ CATALOG_MODEL_UNROUTED = "model {model}: {error}"
 
 CATALOG_MODEL_NO_PROVIDER = "model {model} names no provider and none is configured"
 
-CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js --list-models {provider}` lists what it serves"
+CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js models {provider}` lists what it serves"
 
-CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js --list-models {provider}` fetches it"
+CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js models {provider}` fetches it"
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
 ROLE_ENTRY_FAILED = "failed ({error})"
 
 ROLE_ENTRY_NO_LOGIN = "has no login"
+
+# After a provider's refusal of a model named by one word.
+MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js models` prints every model."
+
+ROLE_ENTRY_UNREAD = "is on no list js could read ({unread})"
+
+LIST_NOT_READ = "is not read yet, `js models` reads it"
+
+LIST_TOO_SLOW = "gave no answer in {seconds:g} s"
 
 ROLE_ENTRY_UNLISTED = "is on no login's list"
 
@@ -3193,7 +3221,7 @@ ROLE_FAILED = "{model} failed"
 
 ROLE_MORE_FAILED = "{model} and {more} more failed"
 
-ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {entry}; `js --list-models` lists what your logins serve"
+ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {entry}; `js models` lists what your logins serve"
 
 CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
 

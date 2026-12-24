@@ -30,7 +30,7 @@ def test_acp_forwards_run_options_with_absolute_home(monkeypatch, tmp_path, caps
 
 @pytest.mark.parametrize("options", [
     ["-C", "project"], ["-s"], ["-qn"], ["--last"], ["-p"], ["--json"],
-    ["--json-stream"], ["--list-models"], ["auth", "login"], ["--loop"], ["--", "target"],
+    ["--json-stream"], ["--verify"], ["auth", "login"], ["--loop"], ["--", "target"],
 ])
 def test_acp_rejects_cli_modes(options, capsys):
     with pytest.raises(SystemExit) as exc:

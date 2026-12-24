@@ -229,7 +229,7 @@ def test_run_login_caches_server_model_metadata(monkeypatch):
     assert cached.training_context_window == 262144
 
 
-def test_login_typed_extras_survive_cache_and_list_models(monkeypatch, capsys):
+def test_login_typed_extras_survive_cache_and_the_model_list(monkeypatch, capsys):
     _no_provider_env(monkeypatch, "openai")
     _fetch(monkeypatch, ["gpt-5.5", "gpt-5.3-codex-spark"])
 

@@ -13,7 +13,7 @@ not run as written, with the code that names the check.
     unreadable  the directory cannot be listed
     load        the prompt files or agent.yaml do not load
     kind        `kind: benchmark` with no benchmark to run
-    model       the pinned `model:` is no role and not one `js --list-models` lists
+    model       the pinned `model:` is no role and not one `js models` lists
     tool        a `tools:` entry selects no tool, or names an unknown tag
 
 An agent with no `kind:` and benchmark files is a benchmark by its files
@@ -134,7 +134,7 @@ def _found(roots: Sequence[Path]) -> dict[str, list[tuple[Path, Path]]]:
 
 
 class _Models:
-    """What `js --list-models` would list, from the saved logins and the
+    """What `js models` would list, from the saved logins and the
     cached model lists, for the provider the run is configured with."""
 
     def __init__(self, provider: str | None, settings: dict | None = None) -> None:
@@ -149,8 +149,11 @@ class _Models:
                                     routing.Ask("agent", model=model)]).pick
             return None, None if pick is None or pick.entry else pick.refusal().words()
         try:
-            route = routing.require(routing.resolve(
-                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)]))
+            route = routing.resolve(
+                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)])
+            if route.unread and not route.model:
+                return None, route.pick.refusal().words()
+            routing.require(route)
         except ValueError as exc:
             return Problem("model", msgs.CATALOG_MODEL_UNROUTED.format(model=model, error=exc)), None
         if not route.provider_id:
