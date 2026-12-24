@@ -83,7 +83,7 @@ def test_metadata_round_trips_without_becoming_a_model_message(tmp_path):
     assert record["caller_key"] == "caller/channel/42"
     assert record["job_id"] == 17
     assert record["user_turns"] == 1
-    assert memory.load_messages(session) == [
+    assert memory.load_replay_messages(session) == [
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "world"},
     ]

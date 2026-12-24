@@ -1,239 +1,117 @@
-"""The Python reference of the picker's rules (`js.session_query`): session
-kinds, the search grammar, the filters and the default order. The binary's
-own copy is checked against it in test_session_query_parity.py."""
+"""What the js-sessions binary lists, in order, for every part of the picker's
+query grammar: a generated home of chats of every kind, in several
+directories, over several days. `fixtures/session_queries.json` holds each
+chat's kind and each query's list, with the hidden kinds and without, as a
+second implementation of the rules gave them."""
 
 from __future__ import annotations
 
-import time
+import json
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
-from js import paths, session_query as Q
+from js import paths, session_binary, session_index, session_store
 
-HOME = "/home/op"
-CWD = "/home/op/js"
-# A fixed clock: 2026-09-29 12:00 local time.
 NOW = datetime(2026, 9, 29, 12, 0).timestamp()
+WORDS = ("zebra crossing", "motherboard died", "niri compositor", "exact phrase here", "qwen tuning",
+         "picker speed", "nothing special")
 
 
-def _ts(*parts: int) -> float:
-    return datetime(*parts).timestamp()
+def _ts(day: int, hour: int, minute: int = 0) -> float:
+    return datetime(2026, 9, day, hour, minute).timestamp()
 
 
-def _session(path: str, **fields) -> Q.Session:
-    base = dict(agent="defaultagent", cwd=CWD, mode="repl", started=_ts(2026, 9, 29, 8, 0),
-                last=_ts(2026, 9, 29, 9, 0), turns=5, tool_calls=4, replied=True,
-                final_len=2000, models=("deepseek-v4-flash",))
-    base.update(fields)
-    return Q.Session(path=path, **base)
+def _record(stream, record: dict) -> None:
+    stream.write(json.dumps(record) + "\n")
 
 
-def _parse(text: str) -> Q.Query:
-    return Q.parse_query(text, now=NOW, home=HOME, cwd=CWD)
+def _chat(path: Path, *, cwd: Path, agent: str, mode: str, start: float, turns: int, words: str,
+          replied: bool = True, calls: int = 0, reply_length: int = 2000, model: str = "deepseek-v4-flash",
+          parent: Path | None = None) -> None:
+    """A chat written as js writes one: a start record, then `turns` user
+    messages, each answered (or not), with `calls` tool calls in the first."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ts = start
+    with path.open("w", encoding="utf-8") as stream:
+        start_record = {"kind": "session_metadata", "version": 3, "ts": ts, "cwd": str(cwd), "agent": agent,
+                        "model": model, "mode": mode}
+        if parent is not None:
+            start_record["parent_session"] = session_store.link_name(parent)
+        _record(stream, start_record)
+        stamp = {"model": model, "provider": "test"}
+        for turn in range(turns):
+            ts += 600
+            _record(stream, {"kind": "message", "version": 1, "ts": ts,
+                             "message": {"role": "user", "content": f"{words} turn {turn}"}})
+            for call in range(calls if turn == 0 else 0):
+                ts += 10
+                _record(stream, {"kind": "message", "version": 1, "ts": ts, "stamp": stamp, "message": {
+                    "role": "assistant", "content": "looking", "tool_calls": [
+                        {"id": f"c{call}", "type": "function",
+                         "function": {"name": "shell", "arguments": json.dumps({"command": "ls"})}}]}})
+                _record(stream, {"kind": "message", "version": 1, "ts": ts + 1,
+                                 "message": {"role": "tool", "tool_call_id": f"c{call}", "content": "ok\n[exit 0, 0.1s]"}})
+            if replied:
+                ts += 60
+                _record(stream, {"kind": "message", "version": 1, "ts": ts, "stamp": stamp, "message": {
+                    "role": "assistant", "content": ("reply " * reply_length)[:reply_length]}})
 
 
-def _paths(sessions: list[Q.Session]) -> list[str]:
-    return [session.path for session in sessions]
+@pytest.fixture
+def home(tmp_path):
+    user = paths.user_home()
+    project = user / "proj"
+    places = [project, project / "sub", project / "sub" / "deep", user / "other", user]
+    for place in places:
+        place.mkdir(parents=True, exist_ok=True)
+    number = 0
+    agents = ("defaultagent", "research", "subagents/coder", "none")
+    modes = ("repl", "-p", "pipe", "repl", "commit")
+    for day in range(20, 30):
+        for hour in (1, 9, 15, 23):
+            number += 1
+            cwd = places[number % len(places)]
+            folder = session_store.folder_for(cwd)
+            kind = ("repl", "prompt", "pipe", "task")[number % 4]
+            name = f"{kind}-2026-09-{day:02d}-{hour:02d}-{number % 60:02d}" if number % 7 else f"named-{number}"
+            path = folder / name / "session.jsonl"
+            _chat(path, cwd=cwd, agent=agents[number % len(agents)], mode=modes[number % len(modes)],
+                  start=_ts(day, hour, number % 60), turns=1 + number % 6, words=WORDS[number % len(WORDS)],
+                  replied=number % 5 != 1, calls=number % 4, reply_length=(300, 2000)[number % 2],
+                  model=("deepseek-v4-flash", "qwen/qwen3-coder")[number % 3 == 0])
+            if number % 3 == 0:
+                run = path.parent / "agents" / f"explore-{number:02d}" / "session.jsonl"
+                _chat(run, cwd=cwd, agent="explore", mode="subagent", start=_ts(day, hour, 30), turns=2,
+                      words="subagent zebra report", parent=path)
+    session_index.catch_up()
+    return paths.home()
 
 
-# --- kinds -------------------------------------------------------------------
+EXPECTED = json.loads((Path(__file__).parent / "fixtures" / "session_queries.json").read_text(encoding="utf-8"))
 
 
-def test_a_session_where_nothing_came_back_is_empty():
-    assert Q.kind(_session("a", turns=1, tool_calls=0, replied=False, final_len=0)) == Q.EMPTY
+def _rows(query: str, *more: str) -> list[dict]:
+    return session_binary.run_json(["query", "--home", str(paths.home()), "--cwd", str(paths.user_home() / "proj"),
+                                    "--user-home", str(paths.user_home()), "--query", query, "--now", repr(NOW), *more])
 
 
-def test_one_message_few_calls_and_a_short_reply_is_quick():
-    assert Q.kind(_session("a", turns=1, tool_calls=2, final_len=999)) == Q.QUICK
+def _names(rows: list[dict]) -> list[str]:
+    return [session_store.run_path(Path(row["path"])) for row in rows]
 
 
-@pytest.mark.parametrize("fields", [
-    {"turns": 2, "tool_calls": 0, "final_len": 10},
-    {"turns": 1, "tool_calls": 3, "final_len": 10},
-    {"turns": 1, "tool_calls": 0, "final_len": 1000},
-])
-def test_more_turns_calls_or_reply_is_not_quick(fields):
-    assert Q.kind(_session("a", **fields)) == Q.SHOWN
+def test_every_query_lists_its_chats_in_order(home):
+    for query, listed in EXPECTED["queries"].items():
+        assert _names(_rows(query)) == listed["shown"], query
+        assert _names(_rows(query, "--all")) == listed["all"], query
 
 
-def test_subagent_and_commit_runs_are_their_own_kinds_whatever_their_size():
-    assert Q.kind(_session("a", mode="subagent")) == Q.SUBAGENT
-    assert Q.kind(_session("a", mode=None, parent="/p.jsonl")) == Q.SUBAGENT
-    assert Q.kind(_session("a", mode="commit", turns=1, replied=False)) == Q.SCRIPT
+def test_every_chat_has_its_kind(home):
+    rows = _rows("", "--all")
+    assert dict(zip(_names(rows), (row["kind"] for row in rows), strict=True)) == EXPECTED["kinds"]
 
 
-@pytest.mark.parametrize("relative", ["repl-2026-09-29-08-00/agents/explore-01", "task-2026-09-29-08-00"])
-def test_a_run_filed_as_a_subagent_or_named_task_is_a_nameless_subagent(relative):
-    # Known by where it is filed or by its kind, with no mode or parent recorded.
-    session = _session(str(paths.sessions_root() / "-home-op" / relative / "session.jsonl"), mode=None)
-    assert Q.kind(session) == Q.SUBAGENT
-
-
-def test_hidden_kinds_show_only_with_all_or_when_the_query_names_them():
-    quick = _session("q", turns=1, tool_calls=0, final_len=5)
-    empty = _session("e", replied=False)
-    child = _session("s", mode="subagent")
-    commit = _session("c", mode="commit")
-    normal = _session("n")
-    everything = [quick, empty, child, commit, normal]
-    assert _paths(Q.select(everything, _parse(""), show_all=False)) == ["n"]
-    assert sorted(_paths(Q.select(everything, _parse(""), show_all=True))) == ["c", "e", "n", "q", "s"]
-    assert _paths(Q.select(everything, _parse("mode:quick"), show_all=False)) == ["q"]
-    assert _paths(Q.select(everything, _parse("mode:commit"), show_all=False)) == ["c"]
-
-
-# --- order -------------------------------------------------------------------
-
-
-def test_the_list_is_newest_first_across_dirs_and_agents():
-    old = _session("old", started=_ts(2026, 9, 1, 8, 0), cwd="/srv", agent="research")
-    new = _session("new", started=_ts(2026, 9, 29, 9, 0))
-    mid = _session("mid", started=_ts(2026, 9, 17, 10, 0), cwd=HOME)
-    assert _paths(Q.select([old, new, mid], _parse(""), show_all=False)) == ["new", "mid", "old"]
-
-
-def test_a_session_written_to_since_comes_before_newer_ones():
-    resumed = _session("resumed", started=_ts(2026, 7, 18, 4, 0), last=_ts(2026, 9, 29, 11, 30))
-    new = _session("new", started=_ts(2026, 9, 29, 9, 0), last=_ts(2026, 9, 29, 9, 30))
-    assert _paths(Q.select([new, resumed], _parse(""), show_all=False)) == ["resumed", "new"]
-
-
-# --- the query grammar -------------------------------------------------------
-
-
-def test_words_and_phrases_become_one_required_fts_term_each():
-    query = _parse('niri motherboard "exact phrase"')
-    assert query.words == ["niri", "motherboard"]
-    assert query.phrases == ["exact phrase"]
-    assert Q.fts_expression(query) == '"niri"* AND "motherboard"* AND "exact phrase"'
-    assert query.ranked
-
-
-def test_a_quote_inside_a_word_is_escaped_for_fts():
-    assert Q.fts_expression(_parse('it"s')) == '"it""s"*'
-
-
-def test_no_words_means_no_fts_term_and_newest_first():
-    query = _parse("agent:defaultagent >2")
-    assert Q.fts_expression(query) is None
-    assert not query.ranked
-
-
-@pytest.mark.parametrize("text,keep", [
-    (">10", ["huge", "many"]),
-    ("<2", ["one"]),
-    (">=10,<=20", ["many"]),
-    (">=5,<=5", ["five"]),
-])
-def test_counts_filter_on_turns(text, keep):
-    sessions = [_session("one", turns=1, tool_calls=5), _session("five", turns=5),
-                _session("many", turns=15), _session("huge", turns=40)]
-    assert sorted(_paths(Q.select(sessions, _parse(text), show_all=False))) == keep
-
-
-def test_dates_match_a_session_active_in_the_span():
-    sessions = [
-        _session("today", started=_ts(2026, 9, 29, 8, 0), last=_ts(2026, 9, 29, 9, 0)),
-        _session("yesterday", started=_ts(2026, 9, 28, 8, 0), last=_ts(2026, 9, 28, 9, 0)),
-        _session("across", started=_ts(2026, 9, 28, 23, 0), last=_ts(2026, 9, 29, 1, 0)),
-        _session("august", started=_ts(2026, 8, 10, 8, 0), last=_ts(2026, 8, 10, 9, 0)),
-        _session("lastyear", started=_ts(2025, 12, 31, 8, 0), last=_ts(2025, 12, 31, 9, 0)),
-    ]
-
-    def pick(text):
-        return sorted(_paths(Q.select(sessions, _parse(text), show_all=False)))
-
-    assert pick("today") == ["across", "today"]
-    assert pick("yesterday") == ["across", "yesterday"]
-    assert pick("week") == ["across", "today", "yesterday"]
-    assert pick("2026") == ["across", "august", "today", "yesterday"]
-    assert pick("2025") == ["lastyear"]
-    assert pick("2026-08") == ["august"]
-    assert pick("2026-09-28") == ["across", "yesterday"]
-
-
-@pytest.mark.parametrize("text", ["0001", "0001-01", "0001-01-01", "9999-12-31"])
-def test_unrepresentable_local_dates_remain_search_words(text, monkeypatch):
-    with monkeypatch.context() as local:
-        local.setenv("TZ", "America/New_York")
-        time.tzset()
-        try:
-            query = _parse(text)
-            assert query.dates == []
-            assert query.words == [text]
-            normal = _parse("2026-09-29")
-            assert len(normal.dates) == 1
-            assert normal.dates[0][1:] == (_ts(2026, 9, 29), _ts(2026, 9, 30))
-        finally:
-            local.undo()
-            time.tzset()
-
-
-def test_a_date_prefix_is_the_date_plus_the_rest():
-    query = _parse("today:niri")
-    assert [label for label, _, _ in query.dates] == ["today"]
-    assert query.words == ["niri"]
-
-
-def test_agent_takes_a_glob():
-    sessions = [_session("d", agent="defaultagent"), _session("r", agent="deep-research-2"),
-                _session("n", agent=None)]
-    assert _paths(Q.select(sessions, _parse("agent:defaultagent"), show_all=False)) == ["d"]
-    assert _paths(Q.select(sessions, _parse("agent:*research*"), show_all=False)) == ["r"]
-    assert _paths(Q.select(sessions, _parse("agent:default"), show_all=False)) == []
-
-
-@pytest.mark.parametrize("pattern,keep", [
-    ("dir:~/js", ["js"]),
-    ("dir:~/js/*", ["jsjs", "toolkit", "worktree"]),
-    ("dir:~/js/**", ["deep", "js", "jsjs", "toolkit", "worktree"]),
-    ("dir:~/js/*/toolkit", ["deep"]),
-    ("dir:~", ["home"]),
-    ("dir:.", ["js"]),
-    ("dir:js/", ["jsjs"]),
-])
-def test_dir_is_a_shell_glob_over_the_start_directory(pattern, keep):
-    sessions = [
-        _session("home", cwd=HOME),
-        _session("js", cwd=f"{HOME}/js"),
-        _session("toolkit", cwd=f"{HOME}/js/toolkit"),
-        _session("worktree", cwd=f"{HOME}/js/.claude"),
-        _session("deep", cwd=f"{HOME}/js/js/toolkit"),
-        _session("jsjs", cwd=f"{HOME}/js/js"),
-        _session("other", cwd=f"{HOME}/jsother"),
-    ]
-    assert sorted(_paths(Q.select(sessions, _parse(pattern), show_all=False))) == keep
-
-
-def test_mode_matches_how_it_started():
-    sessions = [_session("p", mode="-p"), _session("r", mode="repl"), _session("pipe", mode="pipe")]
-    assert _paths(Q.select(sessions, _parse("mode:-p"), show_all=False)) == ["p"]
-    assert _paths(Q.select(sessions, _parse("mode:repl"), show_all=False)) == ["r"]
-
-
-def test_model_matches_any_stamped_model():
-    sessions = [_session("q", models=("deepseek-v4-flash", "qwen/qwen3-coder")),
-                _session("d", models=("deepseek-v4-flash",))]
-    assert _paths(Q.select(sessions, _parse("model:*qwen*"), show_all=False)) == ["q"]
-    assert sorted(_paths(Q.select(sessions, _parse("model:deepseek-v4-flash"), show_all=False))) == ["d", "q"]
-
-
-def test_terms_combine_with_and():
-    sessions = [_session("a", agent="defaultagent", turns=20), _session("b", agent="defaultagent", turns=2),
-                _session("c", agent="research", turns=20)]
-    assert _paths(Q.select(sessions, _parse("agent:defaultagent >10"), show_all=False)) == ["a"]
-
-
-def test_words_keep_only_scored_sessions_best_score_first():
-    sessions = [_session("a"), _session("b"), _session("c")]
-    ordered = Q.select(sessions, _parse("niri"), show_all=False, scores={"c": -3.0, "a": -1.0})
-    assert _paths(ordered) == ["c", "a"]
-
-
-def test_registered_setting_can_show_quick_sessions():
-    from js import settings
-
-    settings.bind_live_settings({"SESSION_HIDDEN_KINDS": ["empty", "subagent", "script"]})
-    quick = _session("quick", turns=1, tool_calls=0, final_len=5)
-    assert Q.select([quick], _parse(""), show_all=False) == [quick]
+def test_the_hidden_kinds_setting_is_read(home):
+    shown = _rows("", "--settings", json.dumps({"SESSION_HIDDEN_KINDS": ["empty", "subagent", "script"]}))
+    assert {row["kind"] for row in shown} == {"shown", "quick"}

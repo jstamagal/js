@@ -15,7 +15,7 @@ from turn_driver import reply
 
 from js import cli, runtime, session_store, settings
 from js.config import InvocationSources, derive_session_name, from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.session_catalog import first_metadata
 
 AGENTS = ("fromjsrc", "fromenv", "fromflag")
@@ -131,4 +131,4 @@ def test_session_key_derives_from_the_resolved_agent(monkeypatch, tmp_path, js_a
         / derive_session_name(expected, project, 'job-7') / "session.jsonl"
     )
     assert session == expected_file
-    assert [m["content"] for m in load_messages(session)] == ["hello", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["hello", "OK"]

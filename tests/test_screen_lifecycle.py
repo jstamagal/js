@@ -12,7 +12,7 @@ import pytest
 from repl_driver import stub_screen, turn_stub
 
 from js import cli, runtime, screen, screen_scrollback
-from js.memory import load_messages, load_replay_messages
+from js.memory import load_replay_messages
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -188,7 +188,7 @@ def test_quitting_mid_turn_interrupts_it_and_writes_nothing_after_the_screen_clo
     assert "interrupted" in shown.lower()
 
     assert "turn_interrupted" in _marks(session_file)
-    saved = load_messages(session_file)
+    saved = load_replay_messages(session_file)
     assert [m["role"] for m in saved] == ["user", "assistant"]
     assert saved[1]["content"] == "The answer so far"
     replay = [m["role"] for m in load_replay_messages(session_file)]

@@ -18,7 +18,7 @@ from task_results import without_digest
 
 from js import cli, screen, screen_scrollback, status_bar
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.toolkit import ToolContext, subagents, task_jobs
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -153,7 +153,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
     assert child_turns[1] == ["work", "hello child", "and again"]
     # Both of the window's turns ran on the subagent's own session.
     assert len(set(child_sessions)) == 1
-    records = load_messages(child_sessions[0])
+    records = load_replay_messages(child_sessions[0])
     # The line taken in a running turn is marked so; the one that started a turn is not.
     assert [m["content"] for m in records if m.get("steered")] == ["hello child"]
     saved = [m.get("content") for m in records]

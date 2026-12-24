@@ -1,7 +1,8 @@
 """The readable `.txt` transcript beside each session `.jsonl`.
 
-The `.jsonl` is the record; the `.txt` is rebuilt from it after every write, so
-the two stay in step while SESSION_TEXT_AUTO_REFRESH is on (the default). Its shape is fixed so ripgrep and head work on it:
+The `.jsonl` is the record; the `.txt` is rebuilt from it when a message, a turn
+or a title is written, so the two stay in step while SESSION_TEXT_AUTO_REFRESH
+is on (the default). Its shape is fixed so ripgrep and head work on it:
 
     agent: defaultagent   dir: /home/op/js   mode: repl
     models: deepseek-v4-flash → xiaomi/mimo-v2.6-pro (#0031)
@@ -22,13 +23,14 @@ message number. A message a later rollback took back out of the conversation
 (an aborted turn, results cleared by compaction and written again) is not
 shown; compaction itself removes nothing from the `.txt`.
 
-Each file's parse is kept in memory between writes, so a write reads only the
-records appended since the last one.
+Each file's parse is kept in memory (`current`), so a write reads only the
+records appended since the last one. It is also what js asks for a chat's
+title, stamps and marks.
 """
 
 from __future__ import annotations
 
-import contextlib
+import functools
 import json
 import os
 import sqlite3
@@ -37,9 +39,9 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
-from . import archive, atomic, memory, session_index, session_store, settings
+from . import archive, atomic, history_record, memory, session_index, session_store, settings
 from .text_bytes import elide, well_formed
 from .toolkit import outcome as _outcomes
 
@@ -106,8 +108,9 @@ def _day(ts: float | None) -> str:
 
 
 def _lines(text: str) -> list[str]:
-    lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-    return [line for line in lines if line.strip()]
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return [line for line in map(str.rstrip, text.split("\n")) if line]
 
 
 def _content_text(content: Any) -> str:
@@ -126,24 +129,11 @@ def _content_text(content: Any) -> str:
     return "\n".join(parts)
 
 
-def _script(arguments: Any) -> str:
-    """The command a call with ``arguments`` (a dict or its JSON) ran, or ""."""
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except json.JSONDecodeError:
-            return ""
-    command = arguments.get("command") if isinstance(arguments, dict) else None
-    return command if isinstance(command, str) else ""
-
-
 def _call_line(arguments: Any) -> str:
-    """The first line of a call: `$ command` for a command, else its scalar arguments."""
+    """The first line of a call with ``arguments`` (`_arguments`): `$ command`
+    for a command, else its scalar arguments."""
     if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except json.JSONDecodeError:
-            return (_lines(arguments) or [""])[0][:_ARG_WIDTH]
+        return (_lines(arguments) or [""])[0][:_ARG_WIDTH]
     if not isinstance(arguments, dict):
         return ""
     command = arguments.get("command")
@@ -158,6 +148,16 @@ def _call_line(arguments: Any) -> str:
             pairs.append(f"{key}={(_lines(value[0]) or [''])[0]}")
     line = " ".join(pairs)
     return elide(line, _ARG_WIDTH)
+
+
+def _arguments(arguments: Any) -> Any:
+    """A call's arguments, parsed when they are JSON text."""
+    if isinstance(arguments, str):
+        try:
+            return json.loads(arguments)
+        except json.JSONDecodeError:
+            pass
+    return arguments
 
 
 def _outcome(name: str, content: Any, script: str = "") -> str:
@@ -212,6 +212,9 @@ class Row:
     id: str | None = None
     # A tool row's call's assistant message: its number and its lines.
     said: tuple[int, list[str]] | None = None
+    # The user wrote it, not js or another agent, and it opened a turn.
+    typed: bool = False
+    turn: bool = False
 
     def first(self) -> str:
         """The row's first line in the `.txt`."""
@@ -224,9 +227,11 @@ class Row:
     def rest(self) -> list[str]:
         return self.lines if self.role == "tool" else self.lines[1:]
 
-    def txt(self) -> list[str]:
+    @functools.cached_property
+    def txt(self) -> str:
+        """The row's lines in the `.txt`: a row does not change once it is made."""
         head = f"#{self.number:04d} {_clock(self.ts)} {self.who}  {self.first()}".rstrip()
-        return [head, *(_INDENT + line for line in self.rest())]
+        return "".join([head, "\n", *(f"{_INDENT}{line}\n" for line in self.rest())])
 
     def heading(self) -> str:
         """What a list of messages shows for the row: the text's first line;
@@ -247,8 +252,16 @@ class Row:
         return " ".join(word for word in words if word)
 
 
+def stamp_model(stamp: Any) -> str | None:
+    """The model a reply's ``stamp`` names, None when it is no stamp."""
+    model = stamp.get("model") if isinstance(stamp, dict) else None
+    return model if isinstance(model, str) and model else None
+
+
 @dataclass
 class _Transcript:
+    # Where the last line taken in ends in the session file.
+    offset: int = 0
     agent: str | None = None
     last_agent: str | None = None
     cwd: str | None = None
@@ -260,8 +273,12 @@ class _Transcript:
     first_model: str | None = None
     last_stamp: dict | None = None
     models: list[tuple[str, int]] = field(default_factory=list)
+    # The first start record, and the marks js keeps notes in, in file order
+    # (`js.memory` reads them): all but the rollbacks, compactions and events.
+    first_start: dict | None = None
+    marks: list[str] = field(default_factory=list)
     # What the last start record says, as `--list-sessions` reports it, and
-    # how many user message records the file holds, rolled back or not.
+    # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
     # The numbers of the messages the conversation no longer holds.
@@ -273,32 +290,46 @@ class _Transcript:
     # Message number -> row, for the messages the conversation still holds.
     entries: dict[int, Row] = field(default_factory=dict)
     # The replayed history as `js.memory` rebuilds it, with one light dict per
-    # message record replay reads; `_entry` is its message number. Marks
-    # rewrite it through `memory.rewrite_history`, and the entries a rollback
-    # deletes from it are superseded. Runs the old writer appended twice stay
-    # in it: replay undoes those (`memory._Reappends`) over the whole file.
-    replay: list[dict] = field(init=False)
+    # message record replay reads: `_entry` is its message number, `_stamp` a
+    # reply's stamp. Marks rewrite it through `memory.rewrite_history`, and
+    # the entries that takes out are superseded. Runs the old writer appended
+    # twice stay in it: replay undoes those (`memory._Reappends`) over the
+    # whole file.
+    replay: list[dict] = field(default_factory=list)
     calls: dict[str, _Call] = field(default_factory=dict)
+    # The ids of the tool calls in `replay`, and whether one came a second time.
+    call_ids: set[str] = field(default_factory=set)
+    repeats: bool = False
     # Record id -> message number, for naming a branch point by its number.
     numbers: dict[str, int] = field(default_factory=dict)
 
-    def __post_init__(self) -> None:
-        self.replay = memory.History(self._superseded)
+    def _mark(self, marker: str) -> None:
+        dropped = memory.rewrite_history(self.replay, marker)
+        if dropped is not None:
+            for light in dropped:
+                self.entries.pop(light.get("_entry"), None)
+                self.taken_out.add(light.get("_entry"))
+            self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
+        if not marker.startswith((*memory.REWRITING_MARKS, memory.EVENT_MARK)):
+            self.marks.append(marker)
 
-    def _superseded(self, lights: list[dict]) -> None:
-        for light in lights:
-            self.entries.pop(light.get("_entry"), None)
-            self.taken_out.add(light.get("_entry"))
+    def reply_stamp(self) -> dict | None:
+        """The stamp of the newest reply in the replayed history that has one."""
+        return next((light["_stamp"] for light in reversed(self.replay) if "_stamp" in light), None)
 
-    def feed(self, record: Any) -> None:
-        if not isinstance(record, dict):
-            return
-        if record.get("kind") == "message":
-            message = record.get("message")
-            if isinstance(message, dict) and message.get("role") == "user":
-                self.user_records += 1
-        elif record.get("role") == "user":
-            self.user_records += 1
+    def read(self, stream: IO[bytes]) -> None:
+        """Take in the records of ``stream`` from `offset` on."""
+        for self.offset, text, record in session_store.records(stream, self.offset):
+            if record is None:
+                continue
+            # A lone surrogate (surrogateescape tool output, half an emoji
+            # pair) is read as `?`: neither the `.txt` nor sqlite takes one. A
+            # mark keeps its own, which may name a file.
+            if ("\\ud" in text or "\\uD" in text) and record.get("kind") != "mark":
+                record = _well_formed(record)
+            self.feed(record)
+
+    def feed(self, record: dict[str, Any]) -> None:
         if record.get("kind") == "tags":
             # Older sessions hold `tags` records written after the session
             # ended; their time is not the session's.
@@ -315,21 +346,19 @@ class _Transcript:
             if isinstance(stamp, dict) and isinstance(stamp.get("model"), str) and stamp["model"]:
                 self.last_stamp = dict(stamp)
         elif kind == "message" and isinstance(record.get("message"), dict):
-            self._message(record["message"], ts, record.get("stamp"), replayed=memory.replayed(record) is not None)
-            self._number(record)
-            self._identify(record)
-        elif kind == "mark" and (mark := memory.replayed(record)) is not None:
-            memory.rewrite_history(self.replay, mark.marker)
+            self._message(record["message"], ts, record, replayed=memory.replays(record))
+        elif kind == "mark" and memory.replays(record) and isinstance(record.get("marker"), str):
+            self._mark(record["marker"])
         elif kind == "title" and isinstance(record.get("title"), str):
             self.title = record["title"]
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
-            self._message(record, None, None, replayed=False)
-            self._number(record)
-            self._identify(record)
+            self._message(record, None, record, replayed=False)
 
     def _metadata(self, record: dict) -> None:
         self.start = {key: record.get(key) for key in _START_FIELDS}
+        if self.first_start is None:
+            self.first_start = record
         if self.started_ts is None:
             self.started_ts = _timestamp(record.get("ts"))
         if isinstance(record.get("agent"), str):
@@ -371,20 +400,13 @@ class _Transcript:
         label = session_store.display_name(Path(session))
         return f"{label} {session_store.point_label(number)}" if number is not None else label
 
-    def _number(self, record: dict) -> None:
-        if isinstance(record.get("id"), str):
-            self.numbers[record["id"]] = self.count
-
-    def _identify(self, record: dict) -> None:
-        row = self.entries.get(self.count)
-        if row is not None and isinstance(record.get("id"), str):
-            row.id = record["id"]
-
-    def _message(self, message: Any, ts: float | None, stamp: Any, *, replayed: bool) -> None:
-        if not isinstance(message, dict):
-            return
+    def _message(self, message: dict, ts: float | None, record: dict, *, replayed: bool) -> None:
+        """Take in ``message``, which ``record`` holds or is."""
         self.count += 1
         number = self.count
+        record_id = record["id"] if isinstance(record.get("id"), str) else None
+        if record_id is not None:
+            self.numbers[record_id] = number
         role = message.get("role")
         raw_calls = message.get("tool_calls")
         calls = (
@@ -392,35 +414,48 @@ class _Transcript:
              if isinstance(call, dict) and isinstance(call.get("function"), dict)]
             if isinstance(raw_calls, list) else []
         )
+        stamp = self._stamp(record.get("stamp"), number) if role == "assistant" and "kind" in record else None
+        model = stamp["model"] if stamp is not None else None
         if replayed:
             light = {"role": role, "_entry": number}
+            if stamp is not None:
+                light["_stamp"] = stamp
             if role == "assistant" and calls:
                 light["tool_calls"] = [
                     {"id": call.get("id"), "function": {"name": call["function"].get("name", "")}}
                     for call in calls]
+                for call_id in memory.tool_call_ids(light):
+                    self.repeats = self.repeats or call_id in self.call_ids
+                    self.call_ids.add(call_id)
             if role == "tool":
                 light["tool_call_id"] = message.get("tool_call_id")
             self.replay.append(light)
         if role == "user":
-            lines = _lines(_content_text(message.get("content"))) or [""]
-            self.entries[number] = Row(number, role, ts, USER, lines)
+            lines = _lines(_content_text(message.get("content")))
+            # Before js named an author, its own message was a reminder alone. A
+            # prompt with no text (an image) is the user's.
+            typed = history_record.author(message) is None and (not lines or bool(_operator_lines(lines)))
+            turn = typed and history_record.opens_turn(message)
+            self.user_records += turn
+            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn)
         elif role == "assistant":
-            model = self._stamp(stamp, number)
             lines = _lines(_content_text(message.get("content")))
             if not calls:
                 if lines:
-                    self.entries[number] = Row(number, role, ts, ASSISTANT, lines, model=model)
+                    self.entries[number] = Row(number, role, ts, ASSISTANT, lines, model=model, id=record_id)
                 return
             for index, call in enumerate(calls):
                 function = call["function"]
+                arguments = _arguments(function.get("arguments"))
+                command = arguments.get("command") if isinstance(arguments, dict) else None
                 self.calls[str(call.get("id"))] = _Call(
                     str(function.get("name") or "?"),
                     lines[0] if lines else "",
-                    _call_line(function.get("arguments")),
+                    _call_line(arguments),
                     lines[1:] if index == 0 else [],
                     model,
                     (number, lines),
-                    _script(function.get("arguments")),
+                    command if isinstance(command, str) else "",
                 )
         elif role == "tool":
             call = self.calls.pop(str(message.get("tool_call_id")), None)
@@ -429,25 +464,25 @@ class _Transcript:
                 number, role, ts, f"tool:{name}", call.rest if call else [],
                 label=call.label if call else "", call=call.line if call else "",
                 outcome=_outcome(name, message.get("content"), call.script if call else ""), model=call.model if call else None,
-                said=call.said if call else None)
+                said=call.said if call else None, id=record_id)
         elif role == "system":
             lines = _lines(_content_text(message.get("content"))) or [""]
-            self.entries[number] = Row(number, role, ts, "system", lines)
+            self.entries[number] = Row(number, role, ts, "system", lines, id=record_id)
 
-    def _stamp(self, stamp: Any, number: int) -> str | None:
-        model = stamp.get("model") if isinstance(stamp, dict) else None
-        if not isinstance(model, str) or not model:
+    def _stamp(self, stamp: Any, number: int) -> dict | None:
+        model = stamp_model(stamp)
+        if model is None:
             return None
         self.last_stamp = dict(stamp)
         if not self.models or self.models[-1][0] != model:
             self.models.append((model, number))
-        return model
+        return stamp
 
     def rows(self) -> list[Row]:
         return [self.entries[number] for number in sorted(self.entries)]
 
     def turns(self) -> int:
-        return sum(1 for row in self.entries.values() if row.role == "user")
+        return sum(row.turn for row in self.entries.values())
 
     def header(self) -> list[str]:
         if self.models:
@@ -465,8 +500,7 @@ class _Transcript:
         ]
 
     def text(self) -> str:
-        rows = [line for row in self.rows() for line in row.txt()]
-        return "\n".join([*self.header(), *rows]) + "\n"
+        return "\n".join(self.header()) + "\n" + "".join([row.txt for row in self.rows()])
 
     def summary(self) -> dict[str, Any]:
         """What the session catalog keeps for the session: where and how it
@@ -508,7 +542,7 @@ class _Transcript:
         `_HEADING_WIDTH`; "" when there is none."""
         user = ""
         for row in reversed(rows):
-            if row.role == "user" and (kept := _operator_lines(row.lines)):
+            if row.typed and (kept := _operator_lines(row.lines)):
                 user = " ".join(" ".join(kept).split())[:_HEADING_WIDTH]
                 break
         # Each assistant message's lines once, in order: its own row, or
@@ -545,140 +579,113 @@ class _Transcript:
 
 
 def parse(session_file: Path) -> _Transcript:
-    """The whole of `session_file`, parsed from the start."""
+    """The whole of `session_file`, live or rotated, parsed from the start."""
     transcript = _Transcript()
-    with archive.open_read(session_file) as stream:
-        for line in stream:
-            _feed_line(transcript, line)
+    with archive.open_read(session_file, binary=True) as stream:
+        transcript.read(stream)
     return transcript
 
 
-def rows(session_file: Path) -> list[Row]:
-    """The rows of `session_file` the conversation still holds, in order."""
-    transcript = parse(session_file)
-    return transcript.rows()
-
-
-def render(session_file: Path) -> str:
-    """The whole transcript of `session_file`, parsed from the start."""
-    transcript = parse(session_file)
-    return transcript.text()
-
-
-def _feed_line(transcript: _Transcript, line: str) -> None:
-    line = line.strip()
-    if not line:
-        return
-    try:
-        record = json.loads(line)
-    except json.JSONDecodeError:
-        return
-    transcript.feed(record)
+def _well_formed(value: Any) -> Any:
+    """``value`` with each lone surrogate in its strings replaced by `?`."""
+    if isinstance(value, str):
+        return well_formed(value)
+    if isinstance(value, dict):
+        return {_well_formed(key): _well_formed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_well_formed(item) for item in value]
+    return value
 
 
 @dataclass
 class _Parsed:
-    device: int
-    inode: int
-    offset: int
-    transcript: _Transcript
+    """A session file's kept parse: which file it read, and how much of it the
+    `.txt` and the index show."""
+
+    file: tuple[int, int] | None = None     # device, inode
+    mtime_ns: int = 0
+    written: int | None = None
+    indexed: int | None = None
+    transcript: _Transcript = field(default_factory=_Transcript)
+    lock: threading.RLock = field(default_factory=threading.RLock)
+
+    def catch_up(self, session_file: Path) -> None:
+        """Read what was appended since the last time, up to the last whole line."""
+        info = os.stat(session_file)
+        if self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset:
+            self.file = info.st_dev, info.st_ino
+            self.written = self.indexed = None
+            self.transcript = _Transcript()
+        self.mtime_ns = info.st_mtime_ns
+        if info.st_size == self.transcript.offset:
+            return
+        with open(session_file, "rb") as stream:
+            self.transcript.read(stream)
 
 
+# Guards the table only: a chat's own lock covers its parse, so one chat's
+# save does not wait for another's.
 _lock = threading.Lock()
 _parsed: OrderedDict[str, _Parsed] = OrderedDict()
 
 
-def _write(path: Path, text: str) -> None:
-    # A lone surrogate (surrogateescape tool output, half an emoji pair) is
-    # written as `?`; strict encoding raised out of refresh() and into every
-    # later append on the session.
-    with contextlib.suppress(OSError):
-        atomic.write(path, text.encode("utf-8", "replace"))
+def _entry(session_file: Path) -> _Parsed:
+    key = session_store.file_key(str(session_file))
+    with _lock:
+        parsed = _parsed.setdefault(key, _Parsed())
+        _parsed.move_to_end(key)
+        while len(_parsed) > _CACHED_FILES:
+            _parsed.popitem(last=False)
+    return parsed
 
 
-def refresh(session_file: Path) -> None:
-    """Bring the `.txt` beside `session_file` up to date with it.
+def current(session_file: Path) -> _Transcript:
+    """The parse of `session_file` as it is now. A rotated file is read from
+    its archive each time; one that is not there reads as empty."""
+    parsed = _entry(session_file)
+    with parsed.lock:
+        try:
+            parsed.catch_up(session_file)
+        except OSError:
+            try:
+                return parse(session_file)
+            except (OSError, EOFError):
+                return _Transcript()
+        return parsed.transcript
+
+
+def kept(session_file: Path) -> _Transcript | None:
+    """The parse of a session file this process already keeps, brought up to
+    date (`current`); None when it keeps none."""
+    with _lock:
+        known = session_store.file_key(str(session_file)) in _parsed
+    return current(session_file) if known else None
+
+
+def refresh(session_file: Path, *, index: bool = True) -> None:
+    """Bring the `.txt` beside `session_file` up to date with it, and its
+    entry in the session index. ``index=False`` leaves the entry behind: a
+    turn's records go on arriving until its save, and a listing catches up
+    with a file that is ahead of its entry (`session_index.catch_up`).
 
     Only a `.jsonl` gets one. A failure to read or write leaves the `.txt` as
     it was: it is derived, and the record is what matters."""
 
-    if not settings.live_value("SESSION_TEXT_AUTO_REFRESH"):
+    if not settings.live_value("SESSION_TEXT_AUTO_REFRESH") or not session_store.is_session_file(session_file):
         return
-    session_file = Path(session_file)
-    if not session_store.is_session_file(session_file):
-        return
-    key = session_store.file_key(str(session_file))
-    with _lock:
+    parsed = _entry(session_file)
+    with parsed.lock:
         try:
-            # Held through publication: no other refresh, and no append, gets
-            # between this read and the `.txt` it publishes.
-            with session_store.journal(session_file):
-                _refresh(session_file, key)
+            parsed.catch_up(session_file)
+            if parsed.written != parsed.transcript.offset:
+                atomic.write(session_store.text_path(session_file), parsed.transcript.text().encode("utf-8"))
+                parsed.written = parsed.transcript.offset
         except OSError:
-            return
-
-
-def _refresh(session_file: Path, key: str) -> None:
-    """Read and publish while holding both refresh locks."""
-    try:
-        info = os.stat(session_file)
-        parsed = _parsed.pop(key, None)
-        if (parsed is None or (parsed.device, parsed.inode) != (info.st_dev, info.st_ino)
-                or info.st_size < parsed.offset):
-            parsed = _Parsed(info.st_dev, info.st_ino, 0, _Transcript())
-        with open(session_file, "rb") as stream:
-            stream.seek(parsed.offset)
-            data = stream.read()
-    except OSError:
-        return
-    end = data.rfind(b"\n") + 1
-    # "\n" only, as parse() reads: U+2028 inside a JSON string is not a break.
-    for line in data[:end].decode("utf-8", errors="replace").split("\n"):
-        _feed_line(parsed.transcript, line)
-    parsed.offset += end
-    _parsed[key] = parsed
-    while len(_parsed) > _CACHED_FILES:
-        _parsed.popitem(last=False)
-    _write(session_store.text_path(session_file), parsed.transcript.text())
-    _index(session_file, parsed.transcript, size=parsed.offset, mtime_ns=info.st_mtime_ns)
-
-
-def _index(session_file: Path, transcript: _Transcript, *, size: int, mtime_ns: int) -> None:
-    """Keep the session's catalog entry and search text in step with its `.txt`.
-    The index is derived; a failure leaves it for the next catalog open."""
-
-    try:
-        session_index.store(session_file, _well_formed(transcript.summary()),
-                            _well_formed(transcript.search_lines()), _well_formed(transcript.message_rows()),
-                            size=size, mtime_ns=mtime_ns)
-    except (OSError, sqlite3.Error):
-        pass
-
-
-def _well_formed(value: Any) -> Any:
-    """``value`` with each lone surrogate in its strings replaced by `?`, so
-    sqlite's strict UTF-8 binding takes it."""
-    if isinstance(value, str):
-        return well_formed(value)
-    if isinstance(value, dict):
-        return {key: _well_formed(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(_well_formed(item) for item in value)
-    return value
-
-
-def forget(session_file: Path) -> None:
-    """Drop the `.txt` and the index entry of a session file that no longer
-    exists as such."""
-
-    session_file = Path(session_file)
-    with _lock:
-        _parsed.pop(session_store.file_key(str(session_file)), None)
-    try:
-        session_store.text_path(session_file).unlink()
-    except OSError:
-        pass
-    try:
-        session_index.forget(session_file)
-    except (OSError, sqlite3.Error):
-        pass
+            pass
+        if index and parsed.indexed != parsed.transcript.offset:
+            try:
+                session_index.store(session_file, parsed.transcript, size=parsed.transcript.offset, mtime_ns=parsed.mtime_ns)
+                parsed.indexed = parsed.transcript.offset
+            except (OSError, sqlite3.Error):
+                # The index is derived; the next listing catches up.
+                pass

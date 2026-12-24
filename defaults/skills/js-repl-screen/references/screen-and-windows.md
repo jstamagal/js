@@ -266,7 +266,7 @@ not change existing workers.
 ## Pickers
 
 - **Bare `/model`, in any window:** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
-- **`/session` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_query.py` and `js/session_index.py`.
+- **`/session` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
 - **Bare `/skill`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
 - **`js --login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
 

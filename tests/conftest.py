@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from js import jail, logins, model_metadata, observer, opencode_go_prices, oslock, paths
+from js import jail, logins, model_metadata, observer, opencode_go_prices, paths
 
 
 @pytest.fixture(autouse=True)
@@ -67,10 +67,6 @@ def isolated_user_profile(monkeypatch, tmp_path):
     # confine the next test's tools.
     yield
     jail.leave()
-    # A test's home is held for the rest of the process once a chat starts
-    # in it (`oslock.hold_home`); the next test has a home of its own.
-    for held_home in list(oslock._homes):
-        oslock.release_home(Path(held_home))
     os.environ.clear()
     os.environ.update(environ)
 

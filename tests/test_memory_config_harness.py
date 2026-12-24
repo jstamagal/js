@@ -28,7 +28,7 @@ def test_memory_loader_ignores_noise_and_honors_reset_and_rollback_marks(tmp_pat
         encoding="utf-8",
     )
 
-    actual = memory.load_messages(session)
+    actual = memory.load_replay_messages(session)
 
     expected = [
         {"role": "user", "content": "kept"},
@@ -61,7 +61,7 @@ def test_memory_loader_heals_orphaned_tool_calls(tmp_path):
     ]
     session.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
 
-    actual = memory.load_messages(session)
+    actual = memory.load_replay_messages(session)
 
     tool_msgs = [m for m in actual if m.get("role") == "tool"]
     assert [m["tool_call_id"] for m in tool_msgs] == ["call_a", "call_b", "call_c"]
@@ -81,7 +81,7 @@ def test_memory_append_mark_and_append_message_replay(tmp_path):
     memory.append_message(session, {"role": "user", "content": "hello"})
     memory.append_message(session, {"role": "assistant", "content": "world"})
 
-    assert memory.load_messages(session) == [
+    assert memory.load_replay_messages(session) == [
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "world"},
     ]
@@ -332,49 +332,3 @@ def test_derived_session_names_are_stable_safe_and_isolated(tmp_path):
     assert same != derive_session_name("agent-b", cwd, "opaque-key")
     assert same != derive_session_name("agent-a", tmp_path / "elsewhere", "opaque-key")
     assert same != derive_session_name("agent-a", cwd, "other-key")
-
-
-def test_load_messages_strips_orphan_reasoning_without_rewriting_file(tmp_path):
-    """Pre-fix sessions (or any provider that bill-then-discard reasoning) can
-    carry ``reasoning_content`` on a tool-free assistant turn. The loader MUST
-    strip it from the rebuilt in-memory conversation (DeepSeek token-efficiency
-    fix: the field is wasted on a tool-free turn) while leaving the JSONL bytes
-    on disk untouched (archive value)."""
-    session = tmp_path / "session.jsonl"
-    pre_fix_records = [
-        {"kind": "message", "version": 1, "ts": 1,
-         "message": {"role": "user", "content": "go"}},
-        {"kind": "message", "version": 1, "ts": 2,
-         "message": {
-             "role": "assistant",
-             "content": "no tools used",
-             "reasoning_content": "wasted-deepseek-thoughts-that-cost-tokens",
-         }},
-        {"kind": "message", "version": 1, "ts": 3,
-         "message": {
-             "role": "assistant",
-             "content": "",
-             "tool_calls": [
-                 {"id": "call_x", "type": "function",
-                  "function": {"name": "fs_search", "arguments": "{}"}},
-             ],
-             "reasoning_content": "needed-because-tool-call",
-         }},
-        {"kind": "message", "version": 1, "ts": 4,
-         "message": {"role": "tool", "tool_call_id": "call_x", "name": "fs_search", "content": "ok"}},
-    ]
-    raw_bytes = "\n".join(json.dumps(r) for r in pre_fix_records) + "\n"
-    session.write_text(raw_bytes, encoding="utf-8")
-
-    rebuilt = memory.load_messages(session)
-
-    # The tool-free assistant turn loses its reasoning_content in the rebuilt convo.
-    assert rebuilt[1] == {"role": "assistant", "content": "no tools used"}
-    # The tool-call assistant turn keeps it (DeepSeek requires it there).
-    assert rebuilt[2]["role"] == "assistant"
-    assert rebuilt[2].get("reasoning_content") == "needed-because-tool-call"
-    assert rebuilt[2].get("tool_calls")
-    # The on-disk bytes are untouched — the archive copy of the tool-free
-    # assistant turn still has the wasted reasoning_content.
-    assert session.read_text(encoding="utf-8") == raw_bytes
-    assert "wasted-deepseek-thoughts-that-cost-tokens" in session.read_text(encoding="utf-8")
