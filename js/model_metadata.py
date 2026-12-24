@@ -104,6 +104,11 @@ def _rows_for(request: str) -> tuple[ModelRow, ...]:
     return _rows(model_matching.search_word(request))
 
 
+def release_date(model_id: str) -> str:
+    """When ``model_id`` came out (`model_matching.released`)."""
+    return model_matching.released(model_id, _rows_for(model_id))
+
+
 def _provider_candidates(provider_id: str | None, *, include_sdk: bool = True) -> tuple[str, ...]:
     candidates: list[str] = []
     normalized = providers.normalize_provider_id(provider_id) if provider_id else None
