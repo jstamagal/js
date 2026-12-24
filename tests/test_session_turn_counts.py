@@ -16,7 +16,7 @@ WAKE = history_record.js_message("--- messages ---\n[#4 reply a -> you]\nThanks!
 
 def _counts(path):
     transcript = session_text.current(path)
-    return transcript.turns(), transcript.summary()["turns"], transcript.summary()["user_records"]
+    return transcript.turns, transcript.summary()["turns"], transcript.summary()["user_records"]
 
 
 @pytest.mark.parametrize("extra", [*JOINED, REMINDER, WAKE])

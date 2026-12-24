@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import itertools
 import json
 import os
 import sqlite3
@@ -228,9 +229,8 @@ class Row:
     def rest(self) -> list[str]:
         return self.lines if self.role == "tool" else self.lines[1:]
 
-    @functools.cached_property
     def txt(self) -> str:
-        """The row's lines in the `.txt`: a row does not change once it is made."""
+        """The row's lines in the `.txt`."""
         head = f"#{self.number:04d} {_clock(self.ts)} {self.who}  {self.first()}".rstrip()
         return "".join([head, "\n", *(f"{_INDENT}{line}\n" for line in self.rest())])
 
@@ -291,8 +291,14 @@ class _Transcript:
     started_ts: float | None = None
     last_ts: float | None = None
     count: int = 0
-    # Message number -> row, for the messages the conversation still holds.
+    # Message number -> row, for the messages the conversation still holds, in
+    # order. A row does not change once it is made.
     entries: dict[int, Row] = field(default_factory=dict)
+    # How many of them opened a turn.
+    turns: int = 0
+    # The rows' lines in the `.txt`, up to the message numbered `shown_to`.
+    shown: bytearray = field(default_factory=bytearray)
+    shown_to: int = 0
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
     # reply's stamp, `_agent` the agent that wrote it. Marks rewrite it
@@ -312,8 +318,11 @@ class _Transcript:
         dropped = memory.rewrite_history(self.replay, marker)
         if dropped is not None:
             for light in dropped:
-                self.entries.pop(light.get("_entry"), None)
+                if (row := self.entries.pop(light.get("_entry"), None)) is not None:
+                    self.turns -= row.turn
                 self.taken_out.add(light.get("_entry"))
+            if dropped:
+                self.shown, self.shown_to = bytearray(), 0
             self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
         if (agent := memory.recorded_agent(marker)) is not None:
             self._agent(agent)
@@ -462,6 +471,7 @@ class _Transcript:
             typed = history_record.author(message) is None and (not lines or bool(_operator_lines(lines)))
             turn = typed and history_record.opens_turn(message)
             self.user_records += turn
+            self.turns += turn
             self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn)
         elif role == "assistant":
             lines = _lines(_content_text(history_record.said(message)))
@@ -504,7 +514,7 @@ class _Transcript:
         return stamp
 
     def rows(self) -> list[Row]:
-        return [self.entries[number] for number in sorted(self.entries)]
+        return list(self.entries.values())
 
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
@@ -527,9 +537,6 @@ class _Transcript:
                     if call.said is not None and call.said[0] not in self.taken_out)
         return [(role, "\n".join(lines)) for _number, (role, lines) in sorted(said.items()) if any(lines)]
 
-    def turns(self) -> int:
-        return sum(row.turn for row in self.entries.values())
-
     def header(self) -> list[str]:
         if self.models:
             chain = [self.models[0][0], *(f"{model} (#{number:04d})" for model, number in self.models[1:])]
@@ -540,13 +547,18 @@ class _Transcript:
         return [
             f"agent: {self.last_agent or '-'}   dir: {self.cwd or '-'}   mode: {self.mode or '-'}",
             f"models: {models}",
-            f"started: {_day(started)}   last: {_day(self.last_ts)}   turns: {self.turns()}",
+            f"started: {_day(started)}   last: {_day(self.last_ts)}   turns: {self.turns}",
             f"branched-from: {self._branched() or '-'}",
             "",
         ]
 
-    def text(self) -> str:
-        return "\n".join(self.header()) + "\n" + "".join([row.txt for row in self.rows()])
+    def text(self) -> bytes:
+        """The `.txt`."""
+        new = list(itertools.takewhile(lambda row: row.number > self.shown_to, reversed(self.entries.values())))
+        if new:
+            self.shown += "".join([row.txt() for row in reversed(new)]).encode()
+            self.shown_to = new[0].number
+        return b"%b\n%b" % ("\n".join(self.header()).encode(), self.shown)
 
     def summary(self) -> dict[str, Any]:
         """What the session catalog keeps for the session: where and how it
@@ -566,7 +578,7 @@ class _Transcript:
             "branch_point": parent[1] if parent else None,
             "started": self.started_ts if self.started_ts is not None else self.first_ts,
             "last": self.last_ts,
-            "turns": self.turns(),
+            "turns": self.turns,
             "messages": len(rows),
             "tool_calls": sum(1 for row in rows if row.role == "tool"),
             "replied": any(row.role in ("assistant", "tool") for row in rows),
@@ -711,22 +723,24 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
         try:
             parsed.catch_up(session_file)
             if parsed.written != parsed.transcript.offset:
-                atomic.write(session_store.text_path(session_file), parsed.transcript.text().encode("utf-8"))
+                atomic.write(session_store.text_path(session_file), parsed.transcript.text())
                 parsed.written = parsed.transcript.offset
         except OSError:
             pass
         size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
+        if index and parsed.indexed is None:
+            parsed.indexed = session_index.stored_size(session_file)
         if index is None or parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
             return
         found = session_index.entry(parsed.transcript)
+        indexed, parsed.indexed = parsed.indexed, size
     # Not under the chat's lock: the top bar reads the title through it, and
     # storing a long chat takes tens of milliseconds.
     try:
         session_index.store(session_file, found, size=size, mtime_ns=mtime_ns)
-        parsed.indexed = size
     except (OSError, sqlite3.Error):
         # The index is derived; the next listing catches up.
-        pass
+        parsed.indexed = indexed
 
 
 # An entry is made whole each time: made at every save, a long chat's would
@@ -740,6 +754,6 @@ def refresh_soon(session_file: Path, *, index: float | None = _GROWN) -> None:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        refresh(session_file, index=index and 0)
+        refresh(session_file, index=index)
     else:
         loop.run_in_executor(None, functools.partial(refresh, session_file, index=index))

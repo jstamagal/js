@@ -42,7 +42,7 @@ def test_command_summary_cap_preserves_full_journal_and_tool_name(tmp_path):
     journal = path.read_bytes()
 
     transcript = session_text.parse(path)
-    rendered = transcript.text()
+    rendered = transcript.text().decode()
     indexed = "\n".join(line[1] for line in transcript.search_lines())
 
     assert "shell" in rendered

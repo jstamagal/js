@@ -174,6 +174,15 @@ def entry(transcript: session_text._Transcript) -> tuple[str, str, str, str]:
     return info, rows_text, text, meta
 
 
+def stored_size(session_file: Path) -> int | None:
+    """The size of the session file its entry was made at, None without one."""
+    with _lock, contextlib.suppress(OSError, sqlite3.Error):
+        row = _connection().execute("SELECT size FROM sessions WHERE path = ?",
+                                    (session_store.file_key(str(session_file)),)).fetchone()
+        return row[0] if row is not None else None
+    return None
+
+
 def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mtime_ns: int) -> None:
     """Keep the `entry` ``found`` of one session, as of `size` bytes."""
     key = session_store.file_key(str(session_file))
