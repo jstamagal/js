@@ -277,7 +277,9 @@ def for_turn(cfg: Any) -> Any:
 
     layers = layers_of(cfg)
     values, _sources = resolve(layers)
-    settings = {k: v for k, v in (getattr(cfg, "settings", None) or {}).items() if k not in KEYS}
+    settings = dict(getattr(cfg, "settings", None) or {})
+    for key in KEYS:
+        settings.pop(key, None)
     settings.update(values)
     changes = turn_settings.project(settings, rows=_TURN_ROWS)
     changes["reasoning_effort"] = _norm_effort(values.get("EFFORT"))

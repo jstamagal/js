@@ -274,7 +274,7 @@ class Config(_turn_settings.ConfigSettings):
 
 def _unknown_setting_keys(store: dict) -> list[str]:
     """The keys of ``store`` that are not settings."""
-    return sorted(str(key) for key in store if key not in _settings.SPEC_BY_KEY)
+    return sorted(map(str, store.keys() - _settings.SPEC_BY_KEY.keys()))
 
 
 # The chat kind of each start mode a run records (`session_catalog.session_leases`).
