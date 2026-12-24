@@ -39,9 +39,16 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last
                             attrs_for_style_string, style_string_has_style, size, previous_width)
     output.hide_cursor()
     at_x, at_y = cursor
+    text: list[str] = []  # of one style, from cells side by side
+
+    def write() -> None:
+        if text:
+            output.write("".join(text))
+            text.clear()
 
     def move(x: int, y: int) -> None:
         nonlocal at_x, at_y, last_style
+        write()
         if y > at_y:
             # A newline would draw a background colour.
             output.reset_attributes()
@@ -62,7 +69,10 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last
 
     def end(row: Row) -> int:
         """The last column that shows something."""
-        return min(columns - 1, max((x for x, cell in row.items() if cell.char != " " or style_string_has_style[cell.style]), default=0))
+        x = min(columns - 1, max(row, default=0))
+        while x and (cell := row[x]).char == " " and not style_string_has_style[cell.style]:
+            x -= 1
+        return x
 
     rows, before = screen.data_buffer, previous.data_buffer
     for y in sorted(rows.keys() | before.keys()):
@@ -74,19 +84,24 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last
         x = 0
         while x <= last:
             cell, was = row[x], old[x]
-            width = cell.width or 1
-            if cell is not was and (cell.char != was.char or cell.style != was.style):
+            if cell is was or cell.char == was.char and cell.style == was.style:
+                x += cell.width or 1
+                continue
+            if x != at_x or y != at_y or x == columns - 1:
                 move(x, y)
-                if x in escapes:
-                    output.write_raw(escapes[x])
-                if cell.style != last_style:
-                    attrs = attrs_for_style_string[cell.style]
-                    if not last_style or attrs != attrs_for_style_string[last_style]:
-                        output.set_attributes(attrs, color_depth)
-                    last_style = cell.style
-                output.write(cell.char)
-                at_x += width
-            x += width
+            if x in escapes:
+                write()
+                output.write_raw(escapes[x])
+            if cell.style != last_style:
+                attrs = attrs_for_style_string[cell.style]
+                if not last_style or attrs != attrs_for_style_string[last_style]:
+                    write()
+                    output.set_attributes(attrs, color_depth)
+                last_style = cell.style
+            text.append(cell.char)
+            x += cell.width or 1
+            at_x = x
+        write()
         if last < old_last:
             move(last + 1, y)
             output.reset_attributes()

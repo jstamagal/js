@@ -244,6 +244,11 @@ def parse_format(fmt: str) -> tuple[list[_Piece], list[_Piece], list[_Piece]]:
     return groups
 
 
+def codes(fmt: str) -> set[str]:
+    """The letters of ``fmt``'s %-codes."""
+    return {match[4] for match in _FORMAT_TOKEN.finditer(fmt) if match[4]}
+
+
 def _painted(colour: str, text: str) -> str:
     """``text``, which may carry colour of its own, in ``colour`` wherever its own is reset."""
     if not colour or not text or not fset.colour_on():

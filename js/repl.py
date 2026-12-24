@@ -1298,8 +1298,11 @@ class Repl:
         cfg, state, windows = self.turns.cfg, self.state, self.windows.windows
         main = context = runtime.T.STOCK_CONTEXT
         agent_id, session_file = cfg.agent_id, cfg.session_file
-        route = state.route(cfg)
-        provider, model = route.provider_id, route.model
+        fmt = status_bar.status_format() if fmt is None else fmt
+        provider = model = None
+        if status_bar.codes(fmt) & {"r", "p", "m"}:
+            route = state.route(cfg)
+            provider, model = route.provider_id, route.model
         effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
         shown = self.windows.on_screen()
         benchmark = shown is not None and shown.benchmark
