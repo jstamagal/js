@@ -167,23 +167,22 @@ def reminder(stdout: str) -> str | None:
     return f"<js-reminder>{text}</js-reminder>" if text else None
 
 
+def _error(text: str) -> str:
+    return text if text.startswith("ERROR") else f"ERROR: {text}"
+
+
 def refusal(outcome: ExecOutcome, tool: str) -> str:
     """The one ERROR line a refused call returns: the first non-blank line of
     stderr, else of stdout."""
-    for stream in (outcome.stderr, outcome.stdout):
-        for line in stream.splitlines():
-            line = line.strip()
-            if line:
-                return line if line.startswith("ERROR") else f"ERROR: {line}"
-    return f'ERROR: an on tool_call handler refused {tool}.'
+    said = (line.strip() for stream in (outcome.stderr, outcome.stdout) for line in stream.splitlines())
+    return _error(next(filter(None, said), f"an on tool_call handler refused {tool}."))
 
 
 def refuse_unfinished(call: events.HandlerCall | None, reason: str) -> bool:
     """Refuse a gated event when its handler could not complete."""
     if call is None or call.emission.event not in events.REFUSABLE_EVENTS:
         return False
-    text = str(reason).strip()
-    call.refusal = text if text.startswith("ERROR") else f"ERROR: {text}"
+    call.refusal = _error(str(reason).strip())
     return True
 
 

@@ -408,4 +408,4 @@ class Approval:
 
 
 def _failed(call: dict, exc: BaseException) -> str:
-    return 'ERROR: {call_get_name} was not run: the approval failed: {type_exc___name}: {msgs_of_error_exc}'.format(call_get_name=call.get('name'), type_exc___name=type(exc).__name__, msgs_of_error_exc=msgs.of_error(exc))
+    return f"ERROR: {call.get('name')} was not run: the approval failed: {type(exc).__name__}: {msgs.of_error(exc)}"
