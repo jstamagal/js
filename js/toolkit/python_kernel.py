@@ -271,7 +271,7 @@ class KernelSession:
         while True:
             self.client.kernel_info()
             try:
-                self.client.get_iopub_msg(timeout=POLL_SLICE)
+                self.client.iopub_channel.get_msg(timeout=POLL_SLICE)
                 return
             except queue.Empty:
                 pass
@@ -492,7 +492,7 @@ def _read_answer(session: KernelSession, handle: CellHandle) -> Any:
     The replies of earlier cells nobody read are queued ahead of this one's."""
     try:
         while True:
-            reply = session.client.get_shell_msg(timeout=REPLY_WAIT)
+            reply = session.client.shell_channel.get_msg(timeout=REPLY_WAIT)
             if reply["parent_header"].get("msg_id") == handle.msg_id:
                 break
     except queue.Empty:
@@ -529,7 +529,7 @@ def collect_until(session: KernelSession, handle: CellHandle, deadline: float, *
                 return False
             resignal_if_still_running(session, handle)
             try:
-                msg = session.client.get_iopub_msg(timeout=min(POLL_SLICE, max(0.01, remaining)))
+                msg = session.client.iopub_channel.get_msg(timeout=min(POLL_SLICE, max(0.01, remaining)))
             except queue.Empty:
                 if not session.alive():
                     handle.died = True

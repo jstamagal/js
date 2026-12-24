@@ -16,11 +16,9 @@ class _SlowToInterruptClient:
     def __init__(self, quiet_polls: int):
         self.quiet_polls = quiet_polls
         self.polls = 0
+        self.iopub_channel = self
 
-    def get_shell_msg(self, timeout: float):
-        raise queue.Empty
-
-    def get_iopub_msg(self, timeout: float):
+    def get_msg(self, timeout: float):
         self.polls += 1
         if self.polls <= self.quiet_polls:
             raise queue.Empty
@@ -83,12 +81,6 @@ def test_the_grace_window_stops_early_when_the_kernel_is_gone():
 
 class _SilentClient:
     """A kernel that has taken a SIGINT without acting on it: nothing arrives."""
-
-    def get_shell_msg(self, timeout: float):
-        raise queue.Empty
-
-    def get_iopub_msg(self, timeout: float):
-        raise queue.Empty
 
 
 def test_a_running_cell_that_ignores_the_signal_is_signalled_again(monkeypatch):
