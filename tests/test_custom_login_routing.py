@@ -26,6 +26,7 @@ from js import (
     logins,
     messages as msgs,
     model_metadata,
+    paths,
     providers,
     repl_model_commands,
     repl_settings_commands,
@@ -281,18 +282,18 @@ def test_continue_keeps_the_explicit_url_even_when_it_matches_a_login(monkeypatc
     assert calls == [default_url, explicit_url, explicit_url]
 
 
-def test_continue_names_the_model_asked_for_when_its_login_is_missing(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("headless", [True, False])
+def test_a_run_whose_model_has_no_login_records_nothing(monkeypatch, tmp_path, capsys, headless):
     _isolate_config(monkeypatch, tmp_path)
     monkeypatch.chdir(tmp_path)
     _save_custom_login("testes")
     monkeypatch.setenv("JS_MODEL", "testes/default-model")
 
-    assert js(monkeypatch, "-m", "anthropic/claude-sonnet-5", "-p", "hi") == 2
+    assert js(monkeypatch, "-m", "anthropic/claude-sonnet-5", *(["-p", "hi"] if headless else [])) == 2
 
-    [command] = [line.split("Continue: ", 1)[1] for line in capsys.readouterr().err.splitlines()
-                 if "Continue: " in line]
-    words = shlex.split(command)
-    assert words[words.index("--model") + 1] == "anthropic/claude-sonnet-5"
+    err = capsys.readouterr().err
+    assert "anthropic" in err and "Continue: " not in err
+    assert [path.read_text() for path in paths.sessions_root().rglob("session.jsonl")] == [""]
 
 
 def test_openrouter_without_credentials_requires_login():

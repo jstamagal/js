@@ -19,15 +19,20 @@ session, records the prompt it saw and appends the system prompt.
 from __future__ import annotations
 
 import os
+import shlex
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from . import (
+    command_line,
     config,
+    jail,
     login_defaults,
     memory as M,
     messages as msgs,
+    paths,
     persona as P,
     providers,
     routing,
@@ -44,14 +49,13 @@ from .toolkit.registry import registry_for_roots
 
 
 class RunNotSettled(Exception):
-    """This run cannot be settled. ``cause`` is what failed; ``loading`` is
-    True when the agent's files did not load and False when the model did not
-    route."""
+    """This run cannot be settled. ``cause`` is what failed: its config, its
+    agent's files or its model's route. ``shown`` is what the owner is told."""
 
-    def __init__(self, cause: Exception, *, loading: bool) -> None:
+    def __init__(self, cause: Exception, shown: str | None = None) -> None:
         super().__init__(str(cause))
         self.cause = cause
-        self.loading = loading
+        self.shown = msgs.of_error(cause) if shown is None else shown
 
 
 @dataclass(frozen=True)
@@ -189,11 +193,46 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
     return route(cfg, resumed.model)
 
 
-def endpoint_resume_url(cfg: Any) -> str:
-    """The settled endpoint as a `-u` argument, with its credentials omitted."""
-    wire = routing.resolve_wire(cfg.provider_id).name
-    scheme, _, host = cfg.provider_base_url.partition("://")
-    return f"{wire}+{scheme}://{cfg.model}@{host}"
+def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),
+                   explicit_endpoint: bool = False) -> str:
+    """The command that reopens ``cfg``'s chat as this process runs it.
+
+    ``cfg`` is the config of its latest turn, settled. ``prefix`` starts the
+    command in place of `js` and the agent. ``flags`` are what the mode adds
+    after the model. ``explicit_endpoint`` says the run was given -u."""
+    words = shlex.split(prefix) if prefix else ["js"]
+    # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the agent is
+    # named unless both this run and that setting are on the stock default.
+    stock = settings.default_value("DEFAULT_AGENT")
+    if not prefix and (cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock):
+        words += ["--agent", cfg.agent_id]
+    words += [*_model_words(cfg, explicit_endpoint), *flags, *command_line.options_argv(current())]
+    if (active_jail := jail.active()) is not None:
+        words += ["-C", str(active_jail.root)]
+    words += command_line.argv(("--home", str(paths.home()) if paths.custom_home() else None),
+                               *command_line.isolate_argv(),
+                               ("--session", session_store.session_hint_arg(cfg)))
+    return shlex.join(words)
+
+
+def _model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
+    """The flag that puts a resumed run back on ``cfg``'s model: its endpoint
+    without credentials when the run was given one, or when no provider or
+    login has that URL; none when --model would route it elsewhere, which
+    leaves it to the session's stamp."""
+    provider = providers.get_provider(cfg.provider_id)
+    url = cfg.provider_base_url
+    login = login_defaults.login_for(cfg.provider_id, url)
+    own_url = (login is not None and login.provider_id == cfg.provider_id) or (
+        provider is not None and providers.provider_base_url(provider, None, os.environ) == url)
+    if url and (explicit_endpoint or not own_url):
+        scheme, _, host = url.partition("://")
+        return ["-u", f"{routing.resolve_wire(cfg.provider_id).name}+{scheme}://{cfg.model}@{host}"]
+    if cfg.provider_id is not None:
+        # A configured PROVIDER beats a prefix whose key is only in the environment.
+        return [] if routing.has_prefix_env_key(provider, os.environ) else ["--model", f"{cfg.provider_id}/{cfg.model}"]
+    # An id that starts with a provider's name would be sent to that provider.
+    return [] if providers.parse_model_prefix(cfg.model)[0] else ["--model", cfg.model]
 
 
 def load_spec(cfg: Any) -> P.PromptSpec:
@@ -201,7 +240,7 @@ def load_spec(cfg: Any) -> P.PromptSpec:
     try:
         return P.load_configured_prompt_spec(cfg, expand=False)
     except (FileNotFoundError, ValueError) as exc:
-        raise RunNotSettled(exc, loading=True) from exc
+        raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
 
 
 def for_model(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
@@ -210,7 +249,7 @@ def for_model(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
     try:
         return P.for_model(prompt_spec, cfg)
     except (FileNotFoundError, ValueError) as exc:
-        raise RunNotSettled(exc, loading=True) from exc
+        raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
 
 
 def expand(prompt_spec: P.PromptSpec, cfg: Any, *, trace: list | None = None) -> P.PromptSpec:
@@ -269,7 +308,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     try:
         cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins)
     except ValueError as exc:
-        raise RunNotSettled(exc, loading=False) from exc
+        raise RunNotSettled(exc) from exc
     prompt_spec = for_model(prompt_spec, cfg)
     try:
         if tools is not None:
@@ -279,7 +318,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
             registry = registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
                                                 subagents=prompt_spec.subagents)
     except policy.ToolPolicyError as exc:
-        raise RunNotSettled(exc, loading=True) from exc
+        raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
     effort = reasoning
     if layered:
         cfg = login_defaults.for_turn(login_defaults.with_agent(cfg, prompt_spec, reasoning=agent_reasoning))
@@ -297,27 +336,29 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
                       resume=resumed, recorded_system=recorded, effort=effort)
 
 
-# The two ways a run starts, as `settle_for` settles them.
-REPL, PROMPT = "repl", "headless"
+# The ways a run starts (`settle_for`).
+REPL, PROMPT, COMMIT, COMPACT, BENCH = "repl", "headless", "commit", "compact", "bench"
 
 
 def settle_for(mode: str, cfg: Any, *, resumed: Resume, reasoning: str | None = None,
-               config_pins: bool = False, expand_prompt: bool = True,
-               trace: list | None = None) -> SettledRun:
-    """The settled run the REPL (``mode`` REPL) or a -p run (PROMPT) starts
-    from, for ``cfg``'s session as `resume` read it.
+               expand_prompt: bool = True, trace: list | None = None) -> SettledRun:
+    """The settled run a start in ``mode`` works from, for ``cfg``'s session
+    as `resume` read it. ``reasoning`` is the run's --reasoning, checked.
 
-    The REPL lets a jsrc `MODEL` keep agent.yaml's out, resolves the agent and
-    login layers every turn, and expands the agent's prompt even when the
-    session sends its recorded one. A -p run takes ``reasoning`` (its
-    --reasoning, checked) and ``config_pins``; agent.yaml's reasoning is one of
-    its layers unless one of those or the session's stamp sets the effort.
+    Every mode but PROMPT and COMPACT lets a jsrc `MODEL` keep agent.yaml's
+    out. The REPL resolves the agent and login layers every turn, and expands
+    the agent's prompt even when the session sends its recorded one. A
+    benchmark expands its prompt where each case runs. In the other modes
+    agent.yaml's reasoning is left out when the session's stamp or --reasoning
+    sets the effort, and always in COMMIT.
     Raises `RunNotSettled`."""
     if mode == REPL:
         return settle(cfg, resumed=resumed, config_pins=True, layered=False, expand_recorded=True,
                       expand_prompt=expand_prompt, trace=trace)
-    return settle(cfg, reasoning=reasoning, resumed=resumed, config_pins=config_pins,
-                  agent_reasoning=not config_pins and resumed.stamp is None and reasoning is None,
+    if mode == BENCH:
+        return settle(cfg, model=resumed.model, reasoning=reasoning, config_pins=True, expand_prompt=False)
+    return settle(cfg, reasoning=reasoning, resumed=resumed, config_pins=mode == COMMIT,
+                  agent_reasoning=mode != COMMIT and resumed.stamp is None and reasoning is None,
                   expand_prompt=expand_prompt, trace=trace)
 
 

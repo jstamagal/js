@@ -1,18 +1,16 @@
 """Clipboard images in the input line.
 
-The `PASTE_IMAGE_KEY` key reads the image on the clipboard, keeps its bytes
-here, and inserts `[image #N]` at the cursor. When the line is submitted,
-`attach.split_repl_attachments` turns each kept placeholder into an attachment,
-and `attach.build_user_message` sends its bytes the way it sends an `@path`
-image. Placeholders are numbered from 1 for the life of the process, so a line
-recalled from history in the same process still carries its image.
+The `PASTE_IMAGE_KEY` key reads the image on the clipboard and inserts it at
+the cursor as a part of the line (`js.pastes`), drawn `[image #N]`. When the
+line is submitted, `attach.split_repl_attachments` makes each image an
+attachment, and `attach.build_user_message` sends its bytes the way it sends
+an `@path` image.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -23,7 +21,7 @@ from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.filters import emacs_insert_mode, vi_insert_mode
 from prompt_toolkit.key_binding import DynamicKeyBindings, KeyBindings, KeyBindingsBase
 
-from . import messages as msgs, output, setting_values, settings as _settings
+from . import messages as msgs, output, pastes, setting_values, settings as _settings
 from .toolkit.fs import detect_visual_mime
 
 WAYLAND_COMMAND = ("wl-paste", "--type", "image/png")
@@ -32,11 +30,6 @@ X11_COMMAND = ("xclip", "-selection", "clipboard", "-t", "image/png", "-o")
 KITTY_COMMAND = ("kitten", "clipboard", "-g", "-m", "image/png", "/dev/stdout")
 # A name without a suffix, so the paste check takes the mime type from the bytes.
 _DETECT_NAME = Path("clipboard")
-
-# ASCII digits, no leading zero, bounded: `[image #01]` is not image 1, and a
-# long digit run cannot hit int()'s digit limit.
-_PLACEHOLDER = re.compile(r"\[image #([1-9][0-9]{0,8})\]")
-_images: dict[int, bytes] = {}
 
 
 class ClipboardError(Exception):
@@ -47,34 +40,6 @@ class ClipboardError(Exception):
         super().__init__(message.said(**fields))
         self.message = message
         self.fields = fields
-
-
-def placeholder(n: int) -> str:
-    return msgs.IMAGE_PLACEHOLDER.format(n=n)
-
-
-def keep(data: bytes) -> str:
-    """Keep ``data`` and return the placeholder that names it."""
-    store = _images
-    n = len(store) + 1
-    store[n] = data
-    return placeholder(n)
-
-
-def lookup(token: str) -> bytes | None:
-    """The bytes a placeholder names; None for any other text."""
-    match = _PLACEHOLDER.fullmatch(token)
-    return _images.get(int(match.group(1))) if match else None
-
-
-def placeholders(text: str) -> list[str]:
-    """The kept placeholders in ``text``, in order, each once."""
-    found: list[str] = []
-    for match in _PLACEHOLDER.finditer(text):
-        token = match.group(0)
-        if int(match.group(1)) in _images and token not in found:
-            found.append(token)
-    return found
 
 
 def clipboard_command(settings: Mapping | None, env: Mapping[str, str] | None = None) -> list[str] | None:
@@ -168,7 +133,7 @@ def _bindings_for(key: str, get_settings: Callable[[], Mapping | None]) -> KeyBi
         except ClipboardError as exc:
             await _say(event.app, exc)
             return
-        buffer.insert_text(keep(data))
+        buffer.insert_text(pastes.keep_image(data))
 
     return kb
 

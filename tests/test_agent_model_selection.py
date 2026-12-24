@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from repl_driver import turn_stub
+from repl_driver import stub_screen, turn_stub
 from turn_driver import js, reply
 
 from js import cli, conversation, logins, model_metadata, persona, prompt_run, run_assembly, runtime
@@ -423,6 +423,15 @@ def test_one_shot_agent_manifest_beats_jsrc_model_and_effort(monkeypatch, tmp_pa
     assert seen == {"model": "agent-model", "effort": "low"}
 
 
+def test_the_repl_keeps_the_jsrc_model_over_the_agents(monkeypatch, tmp_path):
+    seen = _one_shot_home(monkeypatch, tmp_path)
+    stub_screen(monkeypatch, ["foo"], wait=True)
+
+    assert js(monkeypatch, "--agent", "pinned", "--no-save") == 0
+
+    assert seen["model"] == "jsrc-model"
+
+
 def test_one_shot_without_manifest_pins_keeps_jsrc_model_and_effort(monkeypatch, tmp_path):
     seen = _one_shot_home(monkeypatch, tmp_path, manifest="tools: []\n")
 
@@ -452,10 +461,10 @@ def test_one_shot_invocation_pins_beat_agent_manifest(monkeypatch, tmp_path, arg
     assert seen == expected
 
 
-def test_one_shot_config_pins_keeps_jsrc_model_and_effort(monkeypatch, tmp_path):
+def test_a_commit_run_keeps_the_jsrc_model_and_effort(monkeypatch, tmp_path):
     seen = _one_shot_home(monkeypatch, tmp_path)
 
-    assert prompt_run.run("foo", agent="pinned", save=False, config_pins=True) == 0
+    assert prompt_run.run("foo", agent="pinned", save=False, mode=run_assembly.COMMIT) == 0
 
     assert seen == {"model": "jsrc-model", "effort": "high"}
 

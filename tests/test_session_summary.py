@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from turn_driver import js, reply
+from turn_driver import config, js, reply
 
 from js import (
     commit_cli,
@@ -158,7 +158,7 @@ def test_a_run_counts_only_records_from_its_start(tmp_path):
 
 
 def _repl(parent: Path):
-    cfg = SimpleNamespace(session_file=parent, agent_id="defaultagent", settings={}, model="gpt-5", provider_id="openai")
+    cfg = config(parent.parent, session_file=parent, agent_id="defaultagent", model="gpt-5", provider_id="openai")
     state = ReplState(messages=[{"role": "user", "content": "go"}])
     state.started = START
     return cfg, state

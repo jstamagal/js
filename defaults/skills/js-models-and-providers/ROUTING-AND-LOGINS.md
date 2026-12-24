@@ -93,7 +93,7 @@ Rules:
 - **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=… API_KEY=…` (`EndpointSpec.as_settings`), so it beats jsrc and env.
 - **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same four. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.
 - **Errors print safely.** `shown()` masks the key as `***`.
-- **Continue lines.** A run's Continue line records the `-u` with its resolved wire (`js -u openai+http://...`).
+- **Continue and Resume lines.** They record the `-u` with its resolved wire (`js -u openai+http://...`), also for a base URL that is no provider's or login's own; any other route is `--model provider/model`.
 
 ## 3. Pointing js at a local server
 

@@ -115,14 +115,12 @@ def test_a_stamp_on_a_provider_without_a_login_is_reported_and_not_taken(tmp_pat
 
 def test_an_agent_that_does_not_load_and_a_model_that_does_not_route_are_not_settled(tmp_path):
     _agent(tmp_path, "seat", "tools: []\nbogus: 1\n")
-    with pytest.raises(run_assembly.RunNotSettled) as failed:
+    with pytest.raises(run_assembly.RunNotSettled, match="bogus"):
         run_assembly.settle(_cfg(tmp_path, save_session=False))
-    assert failed.value.loading
 
     _agent(tmp_path, "fine", "tools: []\n")
-    with pytest.raises(run_assembly.RunNotSettled) as failed:
+    with pytest.raises(run_assembly.RunNotSettled, match="deepseek"):
         run_assembly.settle(_cfg(tmp_path, "fine", save_session=False), model="deepseek/m")
-    assert not failed.value.loading
 
 
 @pytest.mark.parametrize("config_pins", [False, True])

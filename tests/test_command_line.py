@@ -15,15 +15,11 @@ from js import (
     login_defaults,
     loop_controller,
     paths,
-    prompt_run,
     repl,
-    runtime,
-    sampling,
+    run_assembly,
     session_picker,
 )
 from js.cli_options import RunOptions, invocation
-from js.repl_state import ReplState
-from js.routing import Ask
 
 
 def _parse(argv: list[str]):
@@ -144,85 +140,69 @@ def test_home_is_taken_out_of_the_command(monkeypatch, argv, home, rest):
 
 
 @pytest.fixture
-def printed(monkeypatch):
-    """The command each hint prints."""
-    commands: list[str] = []
-    monkeypatch.setattr(cli.msgs, "say", lambda _message, **fields: commands.append(fields["command"]))
-    monkeypatch.setattr(cli.msgs, "warn", lambda _message, **fields: commands.append(fields["command"]))
+def resume_command(monkeypatch):
+    """The command that reopens the chat `hint` of a run on prov/mod."""
     monkeypatch.setattr(paths, "custom_home", lambda: True)
     monkeypatch.setattr(paths, "home", lambda: Path("/h o"))
-    return commands
-
-
-@pytest.mark.parametrize(("options", "given", "line"), [
-    ({}, {"agent": None, "model": None}, "js --home '/h o' --session hint"),
-    ({"chat": True, "no_tools": True, "no_env": True, "no_agents_md": True, "no_skills": True, "no_mcp": True},
-     {"agent": "x", "model": "p/m"},
-     "js --agent x --model p/m --chat --no-tools --no-env --no-agents-md --no-skills --no-mcp --home '/h o' --session hint"),
-    ({"tools": "read,fetch:lazy", "you_are": ""}, {"agent": None, "model": None},
-     "js --tools read,fetch:lazy --you-are '' --home '/h o' --session hint"),
-    ({"system_prompt": "A prompt", "append_system_prompt": ("one", "two words")}, {"agent": None, "model": "m"},
-     "js --model m --system-prompt 'A prompt' --append-system-prompt one --append-system-prompt 'two words'"
-     " --home '/h o' --session hint"),
-    ({"system_prompt_file": "/p f", "you_are": "voice", "tools": "read"}, {"agent": None, "model": None},
-     "js --tools read --you-are voice --system-prompt-file '/p f' --home '/h o' --session hint"),
-])
-def test_continue_command_without_config(printed, options, given, line):
-    with invocation(RunOptions(**options)):
-        prompt_run.say_continue(runtime.Telemetry(None), "hint", resume_prefix=None, **given)
-    assert printed == [line]
-
-
-_SAMPLING = {"temperature": 0.65, "top_k": 37, "dry_sequence_breakers": ["\n", ":"]}
-
-
-@pytest.mark.parametrize(("route", "login", "sampled", "reasoning", "options", "line"), [
-    ({}, None, {}, None, {}, "js --model prov/mod -r off --home '/h o' --session hint"),
-    ({"agent_id": "other", "reasoning_effort": "high"}, None, _SAMPLING, None, {},
-     "js --agent other --model prov/mod -r high --temperature 0.65 --top-k 37"
-     """ --dry-sequence-breakers '["\\n", ":"]' --home '/h o' --session hint"""),
-    ({"provider_base_url": "http://local.test/v1", "provider_id": "openai-responses"}, None, {}, "low", {"chat": True},
-     "js -u responses+http://mod@local.test/v1 -r low --chat --home '/h o' --session hint"),
-    ({"provider_base_url": "http://local.test/v1", "provider_id": "mine"}, "mine", {"min_p": 0.07}, None, {},
-     "js --model mine/mod -r off --min-p 0.07 --home '/h o' --session hint"),
-    ({"provider_id": None}, None, {}, "", {"tools": "read"},
-     "js --model mod -r off --tools read --home '/h o' --session hint"),
-])
-def test_continue_command_with_config(monkeypatch, printed, route, login, sampled, reasoning, options, line):
-    cfg = SimpleNamespace(**{"agent_id": "defaultagent", "provider_id": "prov", "provider_base_url": None,
-                             "model": "mod", "reasoning_effort": None, **route})
-    monkeypatch.setattr(login_defaults, "login_for",
-                        lambda _provider, _url: None if login is None else SimpleNamespace(provider_id=login))
-    monkeypatch.setattr(login_defaults, "sampling", lambda _cfg: sampling.Sampling.from_mapping(sampled))
-    with invocation(RunOptions(**options)):
-        prompt_run.say_continue(runtime.Telemetry(None), "hint", resume_prefix=None, agent=None, model=None,
-                          cfg=cfg, reasoning=reasoning)
-    assert printed == [line]
-
-
-def test_continue_command_after_a_prefix(monkeypatch, printed):
-    cfg = SimpleNamespace(agent_id="zz", provider_id="prov", provider_base_url=None, model="mod", reasoning_effort=None)
-    monkeypatch.setattr(login_defaults, "login_for", lambda _provider, _url: None)
-    monkeypatch.setattr(login_defaults, "sampling", lambda _cfg: sampling.Sampling())
-    prompt_run.say_continue(runtime.Telemetry(None), "hint", resume_prefix="js-dev --x 'a b'", agent="zz", model=None, cfg=cfg)
-    assert printed == ["js-dev --x 'a b' --model prov/mod -r off --home '/h o' --session hint"]
-
-
-@pytest.mark.parametrize(("agent", "settings", "model", "custom_home", "line"), [
-    ("defaultagent", {}, None, False, "js --session sub/name"),
-    ("defaultagent", {}, "p/m x", False, "js --model 'p/m x' --session sub/name"),
-    ("other", {}, "m", False, "js --agent other --model m --session sub/name"),
-    ("defaultagent", {"DEFAULT_AGENT": "other"}, None, False, "js --agent defaultagent --session sub/name"),
-    ("other", {}, "m", True, "js --agent other --model m --home '/h o' --session sub/name"),
-])
-def test_resume_hint_command(monkeypatch, printed, agent, settings, model, custom_home, line):
-    monkeypatch.setattr(paths, "custom_home", lambda: custom_home)
     folder = paths.sessions_root() / "-s-dir"
-    asked = Ask("resume", model="m", whole=True) if model is None else Ask("--model flag", model=model)
-    cfg = SimpleNamespace(session_file=folder / "sub" / "name" / "session.jsonl", sessions_dir=folder,
-                          agent_id=agent, settings=settings, asks=(asked,))
-    repl.print_resume_hint(cfg, ReplState(messages=["one"]))
-    assert printed == [line]
+
+    def command(route: dict | None = None, *, login: str | None = None, options: dict | None = None, **asked) -> str:
+        cfg = SimpleNamespace(**{"agent_id": "defaultagent", "settings": {}, "provider_id": "prov",
+                                 "provider_base_url": None, "model": "mod", "sessions_dir": folder,
+                                 "session_file": folder / "hint" / "session.jsonl", **(route or {})})
+        monkeypatch.setattr(login_defaults, "login_for",
+                            lambda _provider, _url: None if login is None else SimpleNamespace(provider_id=login))
+        with invocation(RunOptions(**(options or {}))):
+            return run_assembly.resume_command(cfg, **asked)
+
+    return command
+
+
+@pytest.mark.parametrize(("options", "words"), [
+    ({}, ""),
+    ({"chat": True, "no_tools": True, "no_env": True, "no_agents_md": True, "no_skills": True, "no_mcp": True},
+     " --chat --no-tools --no-env --no-agents-md --no-skills --no-mcp"),
+    ({"tools": "read,fetch:lazy", "you_are": ""}, " --tools read,fetch:lazy --you-are ''"),
+    ({"system_prompt": "A prompt", "append_system_prompt": ("one", "two words")},
+     " --system-prompt 'A prompt' --append-system-prompt one --append-system-prompt 'two words'"),
+    ({"system_prompt_file": "/p f", "you_are": "voice", "tools": "read"},
+     " --tools read --you-are voice --system-prompt-file '/p f'"),
+])
+def test_resume_command_repeats_the_run_options(resume_command, options, words):
+    assert resume_command(options=options) == f"js --model prov/mod{words} --home '/h o' --session hint"
+
+
+_LOCAL = "http://local.test/v1"
+
+
+@pytest.mark.parametrize(("route", "login", "asked", "line"), [
+    ({"agent_id": "other"}, None, {}, "js --agent other --model prov/mod --home '/h o' --session hint"),
+    ({"settings": {"DEFAULT_AGENT": "other"}}, None, {},
+     "js --agent defaultagent --model prov/mod --home '/h o' --session hint"),
+    ({"provider_id": None, "model": "a mod"}, None, {}, "js --model 'a mod' --home '/h o' --session hint"),
+    ({"provider_id": "openai-responses", "provider_base_url": _LOCAL}, None, {},
+     "js -u responses+http://mod@local.test/v1 --home '/h o' --session hint"),
+    ({"provider_id": "mine", "provider_base_url": _LOCAL}, "mine", {},
+     "js --model mine/mod --home '/h o' --session hint"),
+    ({"provider_id": "openai-completions", "provider_base_url": _LOCAL}, "openai-completions", {"explicit_endpoint": True},
+     "js -u openai+http://mod@local.test/v1 --home '/h o' --session hint"),
+    ({}, None, {"flags": ["-r", "high", "--top-k", "37"]},
+     "js --model prov/mod -r high --top-k 37 --home '/h o' --session hint"),
+    ({"agent_id": "zz"}, None, {"prefix": "js-dev --x 'a b'"},
+     "js-dev --x 'a b' --model prov/mod --home '/h o' --session hint"),
+])
+def test_resume_command_names_the_agent_and_the_model(resume_command, route, login, asked, line):
+    assert resume_command(route, login=login, **asked) == line
+
+
+def test_resume_command_of_a_chat_inside_another_names_both(resume_command):
+    session_file = paths.sessions_root() / "-s-dir" / "sub" / "name" / "session.jsonl"
+    assert resume_command({"session_file": session_file}) == "js --model prov/mod --home '/h o' --session sub/name"
+
+
+def test_resume_command_in_the_standard_home(monkeypatch, resume_command):
+    monkeypatch.setattr(paths, "custom_home", lambda: False)
+    assert resume_command() == "js --model prov/mod --session hint"
 
 
 @pytest.mark.parametrize(("target", "argv"), [
