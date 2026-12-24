@@ -84,12 +84,8 @@ def escalated_max_output(cut_at: int | None, ceiling: int | None, escalation: in
     `cut_at`, the cap the reply was cut at."""
     if escalation <= 0:
         return None
-    target = escalation if ceiling is None else min(escalation, ceiling)
-    if room is not None:
-        target = min(target, room)
-    if target <= 0 or (cut_at is not None and target <= cut_at):
-        return None
-    return target
+    target = min(cap for cap in (escalation, ceiling, room) if cap is not None)
+    return target if target > (cut_at or 0) else None
 
 
 def silent_overflow(usage: Any, context_window: int | None, *, cut_by_cap: bool) -> int | None:
@@ -424,8 +420,8 @@ class ModelCaller:
         model, provider_id, context = self._request.model, self._request.provider_id, self._context
         usage = result.usage
         seconds = time.time() - t0
-        context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
-        context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0) if usage else 0
+        context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+        context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0)
         context.last_incomplete_reason = result.incomplete_reason
         cache_break = compaction.note_response(
             context, model_key=f"{provider_id}/{model}",
@@ -441,9 +437,7 @@ class ModelCaller:
                               incomplete_reason=result.incomplete_reason,
                               prompt_tokens=context.last_prompt_tokens,
                               cached_tokens=context.last_cached_tokens)
-        out_tokens = 0
-        if usage:
-            out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+        out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
         context.last_output_tokens = out_tokens
         self._status.settle(out_tokens)
         generation_s = result.elapsed_s - (result.first_token_s or result.elapsed_s)

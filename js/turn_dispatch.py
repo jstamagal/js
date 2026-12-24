@@ -25,14 +25,12 @@ from . import (
     tool_args,
     tool_calls,
     tool_errors,
-    toolkit as T,
 )
 from .tool_calls import PendingToolCall
 from .toolkit import subagents
 from .toolkit.core import (
     CancelledWithResult,
     ToolContext,
-    ToolOutput,
     as_output,
     call_is_read_only,
     call_scope,
@@ -41,7 +39,7 @@ from .toolkit.core import (
     call_view,
     registry_scope,
 )
-from .toolkit.registry import ToolRegistry, stock_registry
+from .toolkit.registry import ToolRegistry
 from .toolkit.tool_screen import outcome_of
 
 if TYPE_CHECKING:
@@ -97,10 +95,9 @@ class _CallWay:
     """How one way of running a tool call differs from the others."""
     # Runs the handler: (tool, args, context) -> awaitable of its result.
     invoke: Callable[[Any, dict, ToolContext], Awaitable[Any]]
-    # The handler runs under the turn's output sink, `call_scope` and `registry_scope`.
+    # The handler runs under the turn's output sink, `call_scope` and `registry_scope`,
+    # and a read's coverage is narrowed to what the cap let through.
     scoped: bool = True
-    # A read's coverage is narrowed to what the cap let through.
-    reconcile_reads: bool = True
     # A call of an unknown `write` holds its content.
     hold_unknown_write: bool = False
 
@@ -122,7 +119,7 @@ _ON_LOOP = _CallWay(call_tool_async)
 
 
 # A fan-out (task) handler awaited on the loop.
-_FAN_OUT = _CallWay(_call_fan_out, scoped=False, reconcile_reads=False)
+_FAN_OUT = _CallWay(_call_fan_out, scoped=False)
 
 
 @contextlib.contextmanager
@@ -212,10 +209,13 @@ def _finish_call(tool: Any, args: dict, result: Any, *, view: dict | None, opene
     if error_tracker is not None:
         result = error_tracker.record(tool.name, result)
     capped = result_caps.cap_result(result, cap_bytes, context=context)
-    if way.reconcile_reads:
+    if way.scoped:
         reconcile_read_delivery(tool.name, args, result, capped, context, call_id)
-    console.trace_result(telemetry, context, tool.name, _operator_sees(produced, result), args=args,
-                  exchange=opened, view=view, traced=trace, call_id=call_id)
+    # The operator sees everything the call produced; when the tool cut nothing
+    # itself, that is the result before the cap and the spill cut it.
+    shown = result if produced.whole is None else produced.whole
+    console.trace_result(telemetry, context, tool.name, shown, args=args,
+                         exchange=opened, view=view, traced=trace, call_id=call_id)
     return args, capped
 
 
@@ -228,34 +228,6 @@ def _run_to_end(call: Coroutine[Any, Any, Any]) -> Any:
         return done.value
     call.close()
     raise RuntimeError("a tool call on a dispatch thread suspended")
-
-
-def _dispatch(name: str, raw_args: str, telemetry: Telemetry,
-              cap_bytes: int, trace: bool = False,
-              error_tracker: tool_errors.ToolErrorTracker | None = None,
-              registry: ToolRegistry | None = None,
-              tool_context: ToolContext | None = None,
-              trace_together: bool = False,
-              call_id: str | None = None, called_name: str | None = None) -> tuple[dict, str]:
-    """Parse + execute one tool call with a sync handler, on this thread.
-    Returns (parsed_args, result_string).
-
-    `trace_together` prints the call header with the result instead of before
-    the call runs; concurrent calls use it so their exchanges do not interleave.
-    `call_id` is the model's id for the call; read coverage is recorded under it."""
-    return _run_to_end(_run_call(
-        _ON_THREAD, name, raw_args, call_id=call_id or f"dispatch-{next(_ANONYMOUS_CALLS)}",
-        called_name=called_name, telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
-        trace_together=trace_together, error_tracker=error_tracker,
-        registry=registry or stock_registry(), context=tool_context or T.STOCK_CONTEXT))
-
-
-def _operator_sees(output: ToolOutput, model: Any) -> Any:
-    """What the operator sees of a call: everything it produced
-    (`ToolOutput.whole`), or, when the tool cut nothing itself, the result
-    before TOOL_RESULT_MAX and the spill cut it for the model. ``model`` is
-    that result, with the retry note the model gets."""
-    return model if output.whole is None else output.whole
 
 
 def _is_read_only_call(pc: PendingToolCall, registry: ToolRegistry) -> bool:
@@ -279,17 +251,8 @@ def _read_write_groups(indices: list[int], read_only: Callable[[int], bool]) -> 
     finished, and the calls after it wait for it. read, read, patch, read
     gives [read, read], [patch], [read]."""
     groups: list[list[int]] = []
-    readers: list[int] = []
-    for idx in indices:
-        if read_only(idx):
-            readers.append(idx)
-            continue
-        if readers:
-            groups.append(readers)
-            readers = []
-        groups.append([idx])
-    if readers:
-        groups.append(readers)
+    for reads, run in itertools.groupby(indices, read_only):
+        groups += [list(run)] if reads else [[idx] for idx in run]
     return groups
 
 
@@ -320,8 +283,8 @@ def _dispatch_tool_calls(
     error_tracker: tool_errors.ToolErrorTracker,
     registry: ToolRegistry,
     tool_context: ToolContext,
-    progress: DispatchProgress | None = None,
-    trace_together: bool = False,
+    progress: DispatchProgress,
+    trace_together: bool,
 ) -> list[tuple[PendingToolCall, dict, str]]:
     """Dispatch one assistant batch.
 
@@ -330,7 +293,8 @@ def _dispatch_tool_calls(
     tool_context.max_parallel_tools at once, and a call that writes runs
     alone. Results come back in the original order. `trace_together` is set
     when other calls run beside this batch; calls that run concurrently always
-    trace together.
+    trace together: the header prints with the result, not before the call
+    runs, so their exchanges do not interleave.
     """
     records: list[tuple[dict, str] | None] = [None] * len(tool_calls)
     for idx, pc in enumerate(tool_calls):
@@ -347,32 +311,19 @@ def _dispatch_tool_calls(
         # It used to be invisible in the trace from both ends.
         console.trace_result(telemetry, tool_context, pc.name, recorded, args=args, traced=trace, call_id=pc.id)
         records[idx] = (args, recorded)
-        if progress is not None:
-            progress.record(pc, args, recorded)
-
-    def stopped() -> bool:
-        return progress is not None and progress.stopped.is_set()
+        progress.record(pc, args, recorded)
 
     def run_leaf(idx: int, together: bool) -> None:
         # A queued call checks the stop flag as it starts: ^C lets the calls
         # already running finish and starts no new one.
-        if stopped():
+        if progress.stopped.is_set():
             return
         pc = tool_calls[idx]
-        records[idx] = _dispatch(
-            pc.name,
-            pc.arguments(),
-            telemetry,
-            cap_bytes,
-            trace,
-            error_tracker,
-            registry,
-            tool_context,
-            together,
-            pc.id, pc.called_name,
-        )
-        if progress is not None:
-            progress.record(pc, *records[idx])
+        records[idx] = _run_to_end(_run_call(
+            _ON_THREAD, pc.name, pc.arguments(), call_id=pc.id or f"dispatch-{next(_ANONYMOUS_CALLS)}",
+            called_name=pc.called_name, telemetry=telemetry, cap_bytes=cap_bytes, trace=trace,
+            trace_together=together, error_tracker=error_tracker, registry=registry, context=tool_context))
+        progress.record(pc, *records[idx])
 
     limit = max(1, int(getattr(tool_context, "max_parallel_tools", 1) or 1))
     leaves = [idx for idx in range(len(tool_calls)) if records[idx] is None]
@@ -380,7 +331,7 @@ def _dispatch_tool_calls(
         leaves, lambda idx: limit > 1 and _is_read_only_call(tool_calls[idx], registry),
     )
     for group in groups:
-        if stopped():
+        if progress.stopped.is_set():
             break
         if len(group) == 1:
             run_leaf(group[0], trace_together)
@@ -536,9 +487,7 @@ async def dispatch_batch(
         if jobs:
             drain = asyncio.gather(*jobs, return_exceptions=True)
             while not drain.done():
-                try:
+                with contextlib.suppress(asyncio.CancelledError):
                     await asyncio.shield(drain)
-                except asyncio.CancelledError:
-                    continue
         raise
     return [progress.records[pc.id] for pc in tool_calls if pc.id in progress.records]

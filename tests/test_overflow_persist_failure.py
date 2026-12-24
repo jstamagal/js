@@ -37,7 +37,7 @@ def test_direct_recovery_restores_original_objects_when_required_persist_fails(t
 
     monkeypatch.setattr(microcompact.M, "persist_messages", persist)
     with pytest.raises(OSError, match="full session disk"):
-        microcompact.recover_overflow(setup.messages, 1, cfg=setup.cfg, system="SYSTEM",
+        microcompact.recover_overflow(setup.messages, 1, cfg=setup.cfg,
                                    error=_overflow())
     assert setup.messages == expected
     assert all(actual is original for actual, original in zip(setup.messages, before, strict=True))
