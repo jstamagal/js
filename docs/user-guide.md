@@ -578,8 +578,8 @@ the next turn. Once it has finished, a line runs a new turn on the
 subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
-Ctrl-C in a subagent's window cancels what runs there and drops the lines
-queued for it; it leaves the original conversation's turn alone. The bar in a subagent's
+Ctrl-C in a subagent's window cancels what runs there and puts the lines
+queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
 `NET_DISPLAY` sets how much of the network shows, 0 to 3. Retries print at
@@ -755,8 +755,11 @@ tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
 what runs there. Subagents in the background and commands the model left running
 go on; the agents pane and `/cancel ID` stop those.
 
-Ctrl-C cancels the active turn and drops queued and steering lines;
-`/cancel queued` drops them without touching the turn, typed or run by an alias
+Ctrl-C cancels the active turn. Stopping a turn gives back what was typed: the
+lines that waited, or that the model had not answered, go ahead of the text in
+the input line, and a prompt the model had not begun to answer does too. What
+had come from background tasks by then waits for your next line.
+`/cancel queued` drops the waiting lines without touching the turn, typed or run by an alias
 or an `on` handler (`on error cancel queued` stops the prompts queued behind a
 turn that failed). A slow command (`/exec`, a picker, `/name auto`) runs beside
 all this: typing goes on, quick commands run at once, and a prompt sent after it
@@ -764,7 +767,7 @@ shows at once and waits for it. `exit` or Ctrl-D during a turn does what
 Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
 the screen closes once the turn has ended.
 
-With no turn running, Ctrl-C clears the input line and shows `Press Ctrl-C
+With no turn running, Ctrl-C clears the input line, which Up brings back, and shows `Press Ctrl-C
 again to exit` under it; a second Ctrl-C within two seconds quits, and Esc
 shows `No turn is running.` there. With the completion menu open Esc closes it. Ctrl-D quits on an empty line and deletes the character under
 the cursor inside a line; at the end of a line with text it shows the same

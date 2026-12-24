@@ -359,17 +359,20 @@ class SubagentWindow(_Launched):
             self._owner.settle(self)
 
     def cancel(self) -> bool:
-        """Cancel what runs in the window and drop its queued lines; False
-        when nothing ran and nothing was queued."""
-        dropped = bool(self.inbox)
-        self.inbox.clear()
+        """Cancel what runs in the window and give its queued lines back;
+        False when nothing ran and nothing was queued."""
+        typed = self._typed()
         if self.busy():
             if not self.benchmark or not self.task.cancelling():
                 self.task.cancel()
             with self.writing():
                 msgs.say(msgs.TURN_STOPPING)
-            return True
-        return dropped
+        elif not typed:
+            return False
+        if typed:
+            with self.writing():
+                self._owner.give_back(typed)
+        return True
 
     def ended_here(self) -> bool:
         """What ran here has ended and nothing waits to run: the window may
@@ -397,6 +400,8 @@ class SubagentWindows:
         # conversation's, on its live settings.
         self.parent_context: Callable[[], Any] = lambda: copy.copy(runtime.T.STOCK_CONTEXT)
         self.run_benchmark = run_benchmark
+        # Takes the typed lines that will not run, for the input line.
+        self.give_back: Callable[[str], None] = lambda typed: None
 
     def attach(self, app: Any) -> None:
         self.app = app

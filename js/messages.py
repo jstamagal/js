@@ -657,6 +657,7 @@ CANCELLING = Message("Cancelling {jobs}")
 # Esc and ^C while a turn runs. `key` is the key that was pressed.
 TOOL_STOPPING = Message("{tool}: stopping, {key} again stops the turn")
 TURN_STOPPING = Message("turn: stopping")
+LINES_BACK = Message("input: unsent lines are back")
 TURN_STILL_STOPPING = Message("turn: still stopping")
 TURN_STILL_STOPPING_TOOL = Message("turn: still stopping, waiting for {tool}")
 QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
@@ -1310,7 +1311,7 @@ CAP_LEFT = Message("cap: {left} left")
 CAP_RAN_OUT_TIME = Message("--cap {cap} ran out after {elapsed}: the run stopped.")
 CAP_RAN_OUT_TOKENS = Message("--cap {cap} ran out at {spent} tokens: the run stopped.")
 TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
-TURN_ABORTED = Message("Turn cancelled before the model answered; the prompt was dropped.")
+TURN_ABORTED = Message("Turn cancelled before the model answered.")
 NO_ANSWER = Message("The model returned no answer.")
 CONTINUE_HINT = Message("Continue: {command}")
 
@@ -2868,7 +2869,7 @@ KEY_ACTION_EX_RUN = Message("Run the ex line.", banner=False)
 
 KEY_ACTION_EX_CANCEL = Message("Close the ex line without running it.", banner=False)
 
-KEY_ACTION_INTERRUPT = Message("Cancel the running turn and drop queued prompts; with none, clear the line, and pressed again, quit.", banner=False)
+KEY_ACTION_INTERRUPT = Message("Cancel the running turn, its unsent lines back in the input; with none, clear the line, and pressed again, quit.", banner=False)
 KEY_ACTION_CANCEL_TURN = Message("Stop the running tool; pressed again, or with no tool running, stop the turn.", banner=False)
 
 KEY_ACTION_EOF = Message("Delete the next character; on an empty line, quit; at the end of a line, pressed twice, quit.", banner=False)

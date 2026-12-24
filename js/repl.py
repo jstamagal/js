@@ -459,7 +459,16 @@ class _Command:
     # Typed in the main window: what is typed there after it waits for it.
     main: bool
     context: contextvars.Context
+    # The command as it was typed; "" when an event ran it.
+    line: str = ""
     task: asyncio.Task | None = None
+
+
+def _typed(item: _Prompt | _Work | _Command) -> str:
+    """The line ``item`` was typed as; "" when no one typed it."""
+    if isinstance(item, _Prompt):
+        return item.message if isinstance(item.message, str) else ""
+    return item.line if isinstance(item, _Command) else ""
 
 
 class Turns:
@@ -484,11 +493,19 @@ class Turns:
         self._greeting = False
         # Called after each turn and command, with what it raised.
         self.on_end: Callable[[BaseException | None], None] = lambda error: None
+        # Takes the typed lines that will not run, for the input line.
+        self.give_back: Callable[[str], None] = lambda typed: None
         # What a turn runs in: `start`'s context, not that of what started it.
         self._context: contextvars.Context | None = None
         # Set while nothing runs and nothing waits.
         self._quiet = asyncio.Event()
         self._quiet.set()
+        # Set once the owner has stopped a turn: what had come for the agent by
+        # then starts no turn before his next line, or the next task that ends.
+        self._stopped = False
+        # What the running turn was steered with last: the message's content,
+        # the lines it was typed as and the reminders it carries.
+        self._steered: tuple[str | list, str, list[str]] | None = None
         # The MCP servers whose channel instructions the model has been given.
         self._channel_instructed: set[str] = set()
 
@@ -510,6 +527,7 @@ class Turns:
     def send(self, line: str) -> None:
         """A line typed for the main agent: it steers the running turn or
         waits for it, per STEER_MODE, or starts one."""
+        self._stopped = False
         prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
         if prompt.steers:
             # The rest of the turn answers it: the owner asked for it.
@@ -518,9 +536,9 @@ class Turns:
         if prompt in self.waiting and not prompt.steers:
             msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
 
-    def run_command(self, slow: Coroutine, *, main: bool) -> None:
+    def run_command(self, slow: Coroutine, *, main: bool, line: str = "") -> None:
         """Run the slow part of a command sent in the caller's context."""
-        self._add(_Command(slow, main, contextvars.copy_context()))
+        self._add(_Command(slow, main, contextvars.copy_context(), line))
 
     def channel_message(self, server: str, params: dict) -> None:
         """A push from an MCP server's channel, queued as a message."""
@@ -538,6 +556,11 @@ class Turns:
             text += f"Metadata: {json.dumps(params['meta'], ensure_ascii=False)}\n"
         self._add(_Prompt(history_record.js_message(text + "\n" + content), asked=False))
 
+    def task_ended(self) -> None:
+        """A background task of the main agent has ended."""
+        self._stopped = False
+        self.advance()
+
     def compact_when_idle(self) -> None:
         self._add(_Work(lambda: conversation.idle_compact_async(self.cfg, self.state), "idle compaction"))
 
@@ -548,10 +571,10 @@ class Turns:
     # What stops one.
 
     def interrupt(self) -> bool:
-        """Cancel the running turn and drop what waits; true when it did
-        either. A turn already cancelling cannot be cancelled again: a press
-        that finds it so says what it is still waiting on, and counts toward
-        exit as at an idle prompt."""
+        """Cancel the running turn and drop what waits, its typed lines given
+        back; true when it did either. A turn already cancelling cannot be
+        cancelled again: a press that finds it so says what it is still
+        waiting on, and counts toward exit as at an idle prompt."""
         running = next((job.task for job in self.sup.jobs("turn") if not job.task.done()), None)
         if running is not None:
             # What the stopped turn says as it ends is the owner's to see.
@@ -559,6 +582,7 @@ class Turns:
         with self.asked.acting():
             cancelled = self.sup.cancel_kind("turn")
             if cancelled:
+                self._stopped = True
                 msgs.say(msgs.TURN_STOPPING)
             elif running is not None:
                 if tool := runtime.T.STOCK_CONTEXT.turn_status.tool:
@@ -566,12 +590,15 @@ class Turns:
                 else:
                     msgs.say(msgs.TURN_STILL_STOPPING)
             dropped = self.drop()
-            if dropped:
-                msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(dropped, "queued prompt"))
+            typed = [line for item in dropped if (line := _typed(item))]
+            if typed:
+                self.give_back("\n".join(typed))
+            if len(dropped) > len(typed):
+                msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped) - len(typed), "queued prompt"))
         return bool(cancelled or dropped)
 
-    def drop(self) -> int:
-        """Drop everything that waits; how many. A command that runs goes on."""
+    def drop(self) -> list[_Prompt | _Work | _Command]:
+        """Drop everything that waits, and return it. A command that runs goes on."""
         kept = [item for item in self.waiting if isinstance(item, _Command) and item.task is not None]
         dropped = [item for item in self.waiting if item not in kept]
         for item in dropped:
@@ -579,7 +606,7 @@ class Turns:
                 item.slow.close()
         self.waiting = kept
         self._note_quiet()
-        return len(dropped)
+        return dropped
 
     async def stop(self) -> None:
         """Drop what waits, cancel what runs and wait for it to end. Nothing
@@ -634,10 +661,12 @@ class Turns:
         """Take what the next turn runs. Lines typed one after another become
         one message at STEER_MODE=batch, and so do those the last turn was
         steered with and never reached. With nothing waiting it is what
-        finished or came for the main agent, when `_wake_due`."""
+        finished or came for the main agent, when `_wake_due`, unless the
+        owner has just stopped a turn."""
         found = self._in_reach()
         if not found:
-            return _Work(self._wake, "wake") if not self.waiting and _wake_due(self.state) else None
+            wakes = not self.waiting and not self._stopped and _wake_due(self.state)
+            return _Work(self._wake, "wake") if wakes else None
         first, *rest = found
         self.waiting.remove(first)
         if isinstance(first, _Work) or not isinstance(first.message, str):
@@ -719,6 +748,8 @@ class Turns:
             repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
             print()
             msgs.say(msgs.TURN_ABORTED)
+            if typed:
+                self.give_back(message)
             raise
         except snippets.SnippetError:
             raise
@@ -733,7 +764,7 @@ class Turns:
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = _with_notes(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
-        await self.run_turn(user_message, turn_cfg, notes)
+        await self.run_turn(user_message, turn_cfg, notes, message if typed else "")
 
     def _build(self, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
         """The user message of ``text`` and its attachments, after ``before``."""
@@ -750,8 +781,6 @@ class Turns:
         typed = [item for item in self._in_reach() if isinstance(item, _Prompt) and item.steers]
         if not typed:
             return board.handover(_finished_task_notes(turn_cfg, state))
-        for item in typed:
-            self.waiting.remove(item)
         text = "\n".join(item.message for item in typed)
         steer_text, attachments = attach.split_repl_attachments(text)
         repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
@@ -762,22 +791,33 @@ class Turns:
             raise
         except ValueError as e:
             msgs.say(msgs.FAILED, error=e)
+            self._taken(typed)
             # A result that is due still goes to the model.
             return board.handover(_finished_task_notes(turn_cfg, state))
-        # Results are taken once the line is built: a turn cancelled while it
-        # was being built has taken none.
-        return _with_notes({**built, "steered": True}, _finished_task_notes(turn_cfg, state, built))
+        # Lines and results are taken once the message is built: a turn
+        # cancelled while it was being built has taken none.
+        self._taken(typed)
+        notes = _finished_task_notes(turn_cfg, state, built)
+        steered = _with_notes({**built, "steered": True}, notes)
+        self._steered = steered["content"], text, notes
+        return steered
 
-    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str]) -> None:
+    def _taken(self, lines: list[_Prompt]) -> None:
+        self.waiting = [item for item in self.waiting if item not in lines]
+
+    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str], typed: str = "") -> None:
         """One main turn on ``user_message``, then auto-compaction. The turn is
         `Conversation.turn`, which saves what it added however it ends; what the
         REPL adds is what it says of a turn that did not finish, and that one
         that added nothing leaves the history as it was (`_discard_unstarted`).
 
-        ``notes`` are the queued reminders ``user_message`` carries."""
+        ``notes`` are the queued reminders ``user_message`` carries, ``typed``
+        the line it was made of, given back when the turn is cancelled before
+        it added anything."""
         cfg, state, telemetry = self.cfg, self.state, self.telemetry
         context = runtime.T.STOCK_CONTEXT
         prior_request = context.cached_request
+        self._steered = None
         chat = conversation.Conversation(turn_cfg, state.system, registry=state.tool_registry, context=context,
                                          telemetry=telemetry, messages=state.messages)
         try:
@@ -801,6 +841,8 @@ class Turns:
             discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
             print()
             msgs.say(msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
+            if unsent := typed if discarded else self._untake(chat):
+                self.give_back(unsent)
             M.append_mark(cfg.session_file, "turn_aborted" if discarded else "turn_interrupted")
             state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
             raise
@@ -815,6 +857,18 @@ class Turns:
                 return
             self._discard_unstarted(chat, user_message, notes, prior_request)
             M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
+
+    def _untake(self, chat: conversation.Conversation) -> str:
+        """Take the message the turn was steered with out of the history again
+        when the model has added nothing after it, and queue its reminders for
+        the next one; the lines it was typed as."""
+        content, typed, notes = self._steered or (None, "", [])
+        if not typed or chat.messages[-1].get("content") != content:
+            return ""
+        del chat.messages[-1]
+        chat.save()
+        self.state.pending_notes = [*notes, *self.state.pending_notes]
+        return typed
 
     def _discard_unstarted(self, chat: conversation.Conversation, user_message: dict, notes: list[str],
                            prior_request: cache_keepalive.CachedRequest | None) -> bool:
@@ -966,6 +1020,7 @@ class Repl:
         sup = supervisor.Supervisor(loop)
         turns = self.turns = Turns(cfg, state, telemetry, sup)
         turns.on_end = self._after
+        turns.give_back = self._give_back
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
         ending.callback(repl_state.emit_session_event, state, telemetry, cfg, "session_end")
@@ -980,6 +1035,7 @@ class Repl:
         windows = self.windows = subagent_windows.SubagentWindows(
             screen.Windows(), sup, run_benchmark=self._benchmark_runner(cli_options.current()))
         windows.parent_context = self._window_parent_context
+        windows.give_back = self._give_back
         # The operator's agents view of the main agent's task tree.
         agents = agents_view.AgentsView(
             lambda: task_jobs.jobs(main.task_owner),
@@ -1075,7 +1131,7 @@ class Repl:
         def task_settled(job: task_jobs.TaskJob) -> None:
             if job.depth == 0 and job.owner == main.task_owner:
                 with contextlib.suppress(RuntimeError):  # the loop has closed
-                    loop.call_soon_threadsafe(turns.advance)
+                    loop.call_soon_threadsafe(turns.task_ended)
 
         supervisor.set_current(turns.sup)
         task_jobs.listener = task_settled
@@ -1177,7 +1233,7 @@ class Repl:
         was typed in. False when it is none."""
         outcome = repl_commands.handle_command(line, self.state, self.cfg, window=shown)
         if inspect.iscoroutine(outcome):
-            self.turns.run_command(outcome, main=shown is None)
+            self.turns.run_command(outcome, main=shown is None, line=line)
         return bool(outcome)
 
     async def _on_ex(self, line: str, editor: screen.InputEditor) -> None:
@@ -1233,7 +1289,15 @@ class Repl:
             self._closing = asyncio.ensure_future(self._close_screen())
         return self._closing
 
+    def _give_back(self, typed: str) -> None:
+        """Lines that no turn took go back to the input line, unless it closes."""
+        if self._closing is None:
+            screen.give_back(self.app, typed)
+            msgs.say(msgs.LINES_BACK)
+
     async def _close_screen(self) -> None:
+        if dropped := self.turns.drop():
+            msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped), "queued prompt"))
         self._on_interrupt()
         await self.turns.stop()
         self.app.exit()

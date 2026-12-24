@@ -815,9 +815,10 @@ def build_app(
     added after the screen's own and win a shared key. ``on_eof`` quits: it
     ends the app with `app.exit()`, and an awaitable it returns runs as the
     key's handler. The interrupt key calls ``on_interrupt``; when that returns
-    false (no turn to cancel), the key clears an input line with text and
-    arms the exit, and on an empty line a press within `EXIT_ARM_TIMEOUT` of
-    the last one quits, else arms. The cancel_turn key calls ``on_escape``
+    false (no turn to cancel), the key clears an input line with text, which
+    the history keeps, and arms the exit; on an empty line, or while a turn
+    is still stopping, a press within `EXIT_ARM_TIMEOUT` of the last one
+    quits, else arms. The cancel_turn key calls ``on_escape``
     while a turn runs. The eof key quits at an empty line,
     deletes the character under the cursor inside a line, and at the end of
     a line with text arms the exit, quitting on a second press within the
@@ -907,6 +908,7 @@ def build_app(
         armed_now = armed.get("action") == action and asyncio.get_running_loop().time() < armed["until"]
         if armed_now:
             armed.clear()
+            input_buffer.append_to_history()
             return on_eof()
         _arm(action)
         return None
@@ -919,8 +921,8 @@ def build_app(
             armed.clear()
             _ex_close(event.app)
             return None
-        if input_buffer.text:
-            input_buffer.reset()
+        if input_buffer.text and not turn_active():
+            input_buffer.reset(append_to_history=True)
             _arm("interrupt")
             return None
         return _arm_or_quit("interrupt")
@@ -1338,6 +1340,16 @@ def type_keys(app: Application, text: str) -> None:
     parser.feed_and_flush(text)
     app.key_processor.feed_multiple(keys)
     app.key_processor.process_keys()
+
+
+def give_back(app: Application, text: str) -> None:
+    """Put ``text``, sent lines that no turn took, ahead of what is in the
+    input line; the cursor stays where it was in that."""
+    buffer = app.layout.get_buffer_by_name(DEFAULT_BUFFER)
+    typed = buffer.document
+    text = "\n".join(filter(None, (pastes.collapse(text), typed.text)))
+    buffer.set_document(Document(text, len(text) - len(typed.text) + typed.cursor_position), bypass_readonly=True)
+    app.invalidate()
 
 
 class FixedOutput(DummyOutput):

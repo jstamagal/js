@@ -284,9 +284,11 @@ REPL `Turns.run_turn` on CancelledError:
 - emits the `cancel` event
 - if the turn added anything: "Turn interrupted. Partial work kept.", `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
 - otherwise: `TURN_ABORTED` is said, the user message is discarded, queued notes are re-queued, `turn_aborted` mark
+- a discarded message's line, or a steered message the model had added nothing after (`_untake`, taken out of the history again), goes back to the input line (`Turns.give_back`)
 
 The REPL's ^C handler (`Turns.interrupt`) cancels the running turn and drops
-everything that waits, the lines that would steer it included. Its Esc handler
+everything that waits; the typed lines among it go back to the input line
+(`screen.give_back`). Its Esc handler
 (`Repl._on_escape`) first cancels only the running batch of tool calls
 (`ToolContext.stop_tools`, the task in `context.stops.batch`):
 `_record_tool_results` sees that the turn itself is not cancelled, gives every

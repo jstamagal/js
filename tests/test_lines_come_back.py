@@ -1,0 +1,225 @@
+"""Stopping gives back what was typed: the lines no turn took, or that the
+model had not answered, go ahead of the text in the input line."""
+from __future__ import annotations
+
+import asyncio
+import copy
+import threading
+from dataclasses import replace
+
+import pytest
+from repl_driver import run_on_screen, thread_event, until
+from turn_driver import reply
+
+from js import messages as msgs, pastes, repl, runtime, subagent_windows
+from js.config import from_env
+from js.toolkit.core import Tool
+from js.toolkit.registry import ToolRegistry
+
+
+@pytest.fixture
+def cfg(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return replace(from_env(), session_file=tmp_path / "session.jsonl")
+
+
+class Turn:
+    """A turn whose first reply calls a tool that blocks until ``release``;
+    every later model call waits until ``answer`` is set, then says "ok".
+    ``asked`` holds the messages of each call."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.asked: list = []
+        self.blocked, self.release = threading.Event(), threading.Event()
+        self.answer = False
+        registry = ToolRegistry((Tool("hold", "Hold.", self._hold, {}),), {})
+        run_turn = runtime.run_turn_async
+
+        async def turn(*args, **kwargs):
+            await run_turn(*args, **{**kwargs, "tool_registry": registry})
+
+        monkeypatch.setattr(runtime, "run_turn_async", turn)
+        monkeypatch.setattr(runtime.model_client, "stream_model_async", self._model)
+
+    def _hold(self) -> str:
+        self.blocked.set()
+        assert self.release.wait(10)
+        return "held"
+
+    async def _model(self, **kwargs):
+        self.asked.append(copy.copy(kwargs["messages"]))
+        if len(self.asked) == 1:
+            return reply(("c1", "hold", "{}"))
+        while not self.answer:
+            await asyncio.sleep(0.01)
+        return reply(text="ok")
+
+    async def start(self, live) -> None:
+        live._pipe.send_text("go\r")
+        await thread_event(self.blocked, "the turn to reach the tool")
+
+
+async def sent(live, *lines: str) -> None:
+    for line in lines:
+        live._pipe.send_text(f"{line}\r")
+        waiting = live.session.turns.waiting
+        await until(lambda line=line: any(item.message == line for item in waiting), f"{line!r} to wait")
+
+
+def input_of(live):
+    return live.app.current_buffer
+
+
+@pytest.mark.parametrize("steer_mode", ["now", "batch", "one"])
+def test_waiting_lines_go_ahead_of_the_text_being_typed(monkeypatch, cfg, steer_mode):
+    turn = Turn(monkeypatch)
+
+    async def script(live):
+        live.session.state.settings["STEER_MODE"] = steer_mode
+        await turn.start(live)
+        await sent(live, "first", "second")
+        live._pipe.send_text("half typed\x1b[D\x1b[D")
+        await until(lambda: input_of(live).cursor_position == 8, "the keys to be read")
+        live.press("interrupt")
+        assert input_of(live).text == "first\nsecond\nhalf typed"
+        assert input_of(live).document.text_after_cursor == "ed"
+        turn.release.set()
+        await live.idle()
+        input_of(live).reset()
+
+    state = run_on_screen(monkeypatch, cfg, script)
+
+    assert len(turn.asked) == 1
+    assert [m["content"] for m in state.messages if m["role"] == "user"] == ["go"]
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_line_the_turn_took_comes_back_until_the_model_answers_it(monkeypatch, cfg, answered):
+    """Esc stops the tool, the turn takes the line, and Esc again stops it."""
+    turn = Turn(monkeypatch)
+
+    async def script(live):
+        await turn.start(live)
+        await sent(live, "do this instead")
+        live.press("cancel_turn")
+        turn.release.set()
+        await until(lambda: len(turn.asked) == 2, "the model to be asked again")
+        assert "do this instead" in str(turn.asked[1][-1].parts)
+        turn.answer = answered
+        if answered:
+            await live.idle()
+        live.press("cancel_turn")
+        await live.idle()
+        assert input_of(live).text == ("" if answered else "do this instead")
+        input_of(live).reset()
+
+    state = run_on_screen(monkeypatch, cfg, script)
+
+    users = [m["content"] for m in state.messages if m["role"] == "user"]
+    assert users == (["go", "do this instead"] if answered else ["go"])
+    assert [m["content"] for m in repl.M.load_replay_messages(cfg.session_file) if m["role"] == "user"] == users
+
+
+def test_a_large_paste_comes_back_as_its_label(monkeypatch, cfg):
+    turn = Turn(monkeypatch)
+    pasted = "\n".join(f"pasted {n}" for n in range(30))
+
+    async def script(live):
+        await turn.start(live)
+        live._pipe.send_text(f"read this: \x1b[200~{pasted}\n\x1b[201~")
+        await until(lambda: input_of(live).text.startswith("read this: "), "the paste")
+        line = input_of(live).text
+        live._pipe.send_text("\r")
+        await until(lambda: input_of(live).text == "", "the line to be sent")
+        live.press("interrupt")
+        assert input_of(live).text == line
+        assert pastes.expand(line).strip() == f"read this: {pasted}"
+        turn.release.set()
+        await live.idle()
+        input_of(live).reset()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+
+def test_a_draft_cleared_with_ctrl_c_is_in_the_history(monkeypatch, cfg):
+    async def script(live):
+        live._pipe.send_text("a draft")
+        await until(lambda: input_of(live).text == "a draft", "the draft")
+        live.press("interrupt")
+        assert input_of(live).text == ""
+        live._pipe.send_text("\x1b[A")
+        await until(lambda: input_of(live).text == "a draft", "Up to bring it back")
+        input_of(live).reset()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+
+def test_ctrl_c_while_the_turn_is_still_stopping_leaves_the_input_alone(monkeypatch, cfg):
+    turn = Turn(monkeypatch)
+
+    async def script(live):
+        await turn.start(live)
+        await sent(live, "first")
+        live.press("interrupt")
+        live.press("interrupt")
+        assert input_of(live).text == "first"
+        await until(lambda: msgs.TURN_STILL_STOPPING_TOOL.words(tool="hold") in live.scrollback.text, "the press to be told")
+        turn.release.set()
+        await live.idle()
+        input_of(live).reset()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+
+def test_what_had_come_for_the_agent_starts_no_turn_after_a_stop(monkeypatch, cfg):
+    """A task that ended before the stop waits for the owner's next line, or
+    for the next task to end."""
+    turn, due, woken = Turn(monkeypatch), [True], []
+
+    async def wake(turns):
+        due.clear()
+        woken.append(True)
+
+    monkeypatch.setattr(repl, "_wake_due", lambda state: bool(due))
+    monkeypatch.setattr(repl.Turns, "_wake", wake)
+
+    async def script(live):
+        await turn.start(live)
+        live.press("interrupt")
+        turn.release.set()
+        await live.idle()
+        live.session.turns.advance()
+        await live.idle()
+        assert not woken
+        live.session.turns.task_ended()
+        await live.idle()
+        assert woken
+
+    due.clear()
+    monkeypatch.setattr(repl.Turns, "interrupt", _then(repl.Turns.interrupt, lambda: due.append(True)))
+    run_on_screen(monkeypatch, cfg, script)
+
+
+def _then(method, after):
+    def call(self):
+        result = method(self)
+        after()
+        return result
+    return call
+
+
+def test_ctrl_c_in_a_subagents_window_gives_its_queued_lines_back(monkeypatch, cfg):
+    async def script(live):
+        await live.enter("/window new")
+        window = live.session.windows.on_screen()
+        assert isinstance(window, subagent_windows.SubagentWindow)
+        window.task = asyncio.create_task(asyncio.sleep(60))
+        window.send("one")
+        window.send("two")
+        live.press("interrupt")
+        assert input_of(live).text == "one\ntwo"
+        assert window.inbox == []
+        input_of(live).reset()
+
+    run_on_screen(monkeypatch, cfg, script)
