@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import atomic, oslock, paths as _paths
+from . import atomic, jailed_git, oslock, paths as _paths
 from .session_store import slug
 
 INDEX = "INDEX.md"
@@ -342,11 +342,8 @@ class Cleanup:
         atomic.write(path, (json.dumps(record, indent=1, sort_keys=True) + "\n").encode("utf-8"))
 
     @staticmethod
-    def _git(directory: Path, *args: str) -> subprocess.CompletedProcess:
-        # No optional locks: `git status` would otherwise refresh the index,
-        # which for a linked worktree is inside the owner's repository.
-        return subprocess.run(["git", "--no-optional-locks", "-C", str(directory), *args],
-                              capture_output=True, timeout=300, check=False)
+    def _git(directory: Path, *args: str, tree: Path | None = None) -> subprocess.CompletedProcess:
+        return jailed_git.run(directory, *args, write=tree is not None, tree=tree, timeout=300)
 
     def _tracked(self) -> set[Path]:
         """The files a git repository holding the workspace tracks under it."""
@@ -626,7 +623,7 @@ class Cleanup:
             record["patches"].append(str(patch.relative_to(piece)))
             self.report.patches.append(str(patch))
         if not self.dry:
-            retired = self._git(checkout, "worktree", "remove", "--force", str(checkout))
+            retired = self._git(checkout, "worktree", "remove", "--force", str(checkout), tree=checkout.parent)
             if retired.returncode:
                 self.report.failed.append((checkout, retired.stderr.decode("utf-8", "replace").strip()))
                 return False

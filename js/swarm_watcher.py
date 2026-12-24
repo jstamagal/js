@@ -28,6 +28,7 @@ import ai
 from . import (
     config,
     generate_route,
+    jailed_git,
     model_client,
     paths,
     persona,
@@ -126,10 +127,11 @@ def cut(text: str, limit: int, *, tail: bool = False) -> str:
 
 def git(work: Path, *args: str) -> str:
     try:
-        done = subprocess.run(["git", "-C", str(work), *args], capture_output=True, text=True, timeout=30)
+        done = jailed_git.run(work, *args, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"(git failed: {exc})"
-    return done.stdout.strip() if done.returncode == 0 else f"(git: {done.stderr.strip()})"
+    out, err = (text.decode("utf-8", "replace").strip() for text in (done.stdout, done.stderr))
+    return out if done.returncode == 0 else f"(git: {err})"
 
 
 def head(work: Path) -> str:

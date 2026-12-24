@@ -80,8 +80,8 @@ def _tracked(marker: str) -> bool:
     import subprocess
 
     try:
-        return subprocess.run(["git", "-C", os.path.dirname(marker), "ls-files", "--error-unmatch", "--",
-                               os.path.basename(marker)], stdout=subprocess.DEVNULL,
+        return subprocess.run([sys.executable, "-I", "-m", "js.jailed_git", os.path.dirname(marker), "ls-files",
+                               "--error-unmatch", "--", os.path.basename(marker)], stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=10, check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

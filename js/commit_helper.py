@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import messages as msgs
+from . import jailed_git, messages as msgs
 
 
 @dataclass(slots=True)
@@ -102,23 +102,27 @@ def git(
     stdin: str | None = None,
     repo: str | Path | None = None,
     env: dict[str, str] | None = None,
+    write: bool = False,
+    tree: Path | None = None,
+    jailed: bool = True,
 ) -> subprocess.CompletedProcess:
     """Run git in ``repo``, ``env`` added to its environment, with text decoded
     as surrogate-escaped UTF-8. A nonzero exit raises GitCommandError unless
-    ``check`` is false."""
+    ``check`` is false. It runs in a jail of its own, where ``write`` lets it
+    write the git directory and ``tree`` that directory (`js.jailed_git`);
+    ``jailed`` off runs it as it is."""
     workdir = _repo_path(repo)
     try:
         # Bytes in, bytes out, decoded here: text mode would translate
         # newlines (CRLF content and CR in paths lost). surrogateescape both
         # ways, so a latin-1 file's hunk goes back to `git apply` as the same
         # bytes.
-        raw = subprocess.run(
-            ["git", *_GIT_OVERRIDES, "-C", str(workdir), *args],
-            capture_output=True,
-            input=None if stdin is None else stdin.encode("utf-8", "surrogateescape"),
-            env=None if env is None else {**os.environ, **env},
-            check=False,
-        )
+        given = None if stdin is None else stdin.encode("utf-8", "surrogateescape")
+        if jailed:
+            raw = jailed_git.run(workdir, *_GIT_OVERRIDES, *args, write=write, tree=tree, env=env, stdin=given)
+        else:
+            raw = subprocess.run(["git", *_GIT_OVERRIDES, "-C", str(workdir), *args], capture_output=True, input=given,
+                                 env=None if env is None else {**os.environ, **env}, check=False)
     except FileNotFoundError as exc:
         raise GitCommandError(tuple(args), workdir, 127, "", "git executable not found", "git-failed") from exc
     proc = subprocess.CompletedProcess(
@@ -321,7 +325,7 @@ def cmd_survey(repo: str | Path | None = None) -> int:
 
 def _stage_whole(path: str, repo: Path) -> int:
     try:
-        git("add", "--", path, repo=repo)
+        git("add", "--", path, repo=repo, write=True)
     except GitCommandError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -382,7 +386,7 @@ def cmd_stage(path: str, spec: str, repo: str | Path | None = None) -> int:
     try:
         # --whitespace=nowarn: apply.whitespace=error in config would refuse a
         # hunk the operator wrote; staging must not judge content.
-        git("apply", "--cached", "--recount", "--whitespace=nowarn", stdin=patch, repo=repo_path)
+        git("apply", "--cached", "--recount", "--whitespace=nowarn", stdin=patch, repo=repo_path, write=True)
     except GitCommandError as exc:
         detail = (exc.stderr or exc.stdout).strip() or msgs.GIT_APPLY_FAILED.text()
         _err(msgs.STAGE_APPLY_FAILED, detail=detail, path=path)
@@ -416,7 +420,8 @@ def cmd_commit(message_file: str, repo: str | Path | None = None, *, amend: bool
     if amend:
         args.append("--amend")
     try:
-        proc = git(*args, repo=repo_path)
+        # Not jailed: a commit runs the repository's own hooks and signs with the operator's key.
+        proc = git(*args, repo=repo_path, jailed=False)
     except GitCommandError as exc:
         print(exc, file=sys.stderr)
         return 1

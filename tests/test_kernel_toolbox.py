@@ -641,6 +641,8 @@ def test_a_cell_blocked_on_the_kernels_own_loop_returns_a_handle_and_recovers(ct
     assert "KeyboardInterrupt" in stopped
     assert stopped.splitlines()[-1].startswith("NAMESPACE ")
 
+    # The short wait was for the wedge; on a busy machine this cell takes longer.
+    ctx.kernel_wait_seconds = 30
     after = python_kernel.kernel(
         code="import asyncio\nawait asyncio.sleep(0.1)\nprint('loop answers')", context=ctx)
 

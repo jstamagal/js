@@ -55,6 +55,7 @@ persists each completed turn.
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |
 | `js/conversation.py` | a session's history across turns (`Conversation.turn`), as `-p` and swarm agents run them |
 | `js/history_record.py` | the history record of a message, and the SDK message it becomes |
+| `js/jailed_git.py` | git as js runs it itself, in a jail of its own (`run`), since a repository's files can name commands for git to run |
 | `js/swarm.py` | the swarm bus: inboxes, the room log, claims, the work board, the bus tools |
 | `js/swarm_run.py` | every agent of a swarm in one process (`python -m js.swarm run SPEC.json`) |
 | `js/board.py` | the agent board: every agent's seat on the bus, what workers post and ask, `js board` and `js say` (`board_cli.py`) |

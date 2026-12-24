@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **git that js runs itself stays in a jail.** A repository's own files can name commands for git to run (a hook, `core.fsmonitor`, a filter), and an agent under `js -C` or in a swarm can write them. js ran git on the host in such a directory: the swarm watcher's look, the check for a tracked `.isolate`, also on Tab, `js --commit`'s snapshot and survey, `js cleanup`, `js init` and the git lines of an agent's environment. `git commit` itself in `js --commit` still runs your hooks and your signing key.
+
 - **The stock agents that write media prompts are under `media/`, and the swarm's watcher is one of `util/`.** The media ones are named like the other groups (`subagents/`, `util/`): `js generate -a media/gpt-image`, and your own copy goes in `~/.js/etc/agents/media/`. The folder was `media-agents/`; that name no longer works. The watcher of `jswarm -W` is the agent `util/swarm-watcher`: your own is a copy in `~/.js/etc/agents/util/swarm-watcher/`, no longer `~/.js/etc/swarm/watcher.md`, and its `agent.yaml` can set `reasoning:` and `max_tokens:`. It is loaded when jswarm starts; a `--watcher-prompt FILE` is still read at every look.
 
 - **At the bottom the screen follows everything again**, answers in turns js starts itself included, and a fold no longer ends that. Scrolled up it stays put until you reach the end or send a line, which now goes to the bottom. What js does by itself no longer prints in the chat: a finished background task (the board panel says it), a changed settings file, the idle compaction, cache refreshes, and retries for a chat title or the observer.
