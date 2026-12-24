@@ -577,6 +577,7 @@ class _Run:
 def _hung_up(number: int, frame: Any) -> None:
     """The first SIGHUP is a ^C; a shell passes on the one js gets from the terminal too."""
     signal.signal(number, lambda *_: None)
+    console.end_after_hangup()
     console.leave_closed_terminals()
     raise KeyboardInterrupt
 

@@ -995,8 +995,12 @@ class Repl:
         # Python sets signal handlers on its main thread alone; `nohup` has the signal ignored.
         if (threading.current_thread() is threading.main_thread()
                 and signal.getsignal(signal.SIGHUP) is signal.SIG_DFL):
-            loop.add_signal_handler(signal.SIGHUP, self._on_hangup)
-            ending.callback(loop.remove_signal_handler, signal.SIGHUP)
+            def hung_up(*_: object) -> None:
+                # Not the loop's own handler: a loop that is stuck would never run it.
+                console.end_after_hangup()
+                loop.call_soon_threadsafe(self._on_hangup)
+
+            ending.callback(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, hung_up))
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
         ending.callback(lambda: repl_state.emit_session_event(state, telemetry, turns.cfg, "session_end"))

@@ -3,13 +3,17 @@ the window the telemetry has a pane of (`Telemetry.pane`, `screen.Pane`)."""
 
 from __future__ import annotations
 
+import _thread
+import contextlib
 import contextvars
 import errno
 import functools
 import os
+import signal
 import sys
 import termios
 import threading
+import time
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,6 +33,7 @@ from . import (
     tool_display,
     toolkit as T,
 )
+from .capped_process import descendants
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
@@ -65,6 +70,24 @@ def leave_closed_terminals() -> None:
     with open(os.devnull, "r+b", buffering=0) as nothing:
         for fd in closed_terminals():
             os.dup2(nothing.fileno(), fd)
+
+
+# How long a js whose terminal has closed has to end by itself.
+HANGUP_LIMIT_S = 10
+
+
+def end_after_hangup() -> None:
+    """Kill this process and all it started HANGUP_LIMIT_S from now, if it is
+    still there: one that is stuck has nobody left to stop it. Called in a
+    signal handler, which may have interrupted `threading` with its lock held."""
+    def end() -> None:
+        time.sleep(HANGUP_LIMIT_S)
+        for pid, _group in descendants(os.getpid()):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        os._exit(1)
+
+    _thread.start_new_thread(end, ())
 
 
 # Seconds between redraws of a running command's output, and how long a

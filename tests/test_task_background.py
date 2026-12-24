@@ -33,6 +33,7 @@ from turn_driver import (
 
 from js import (
     board,
+    console,
     context_window,
     history_record,
     repl_session_commands,
@@ -745,6 +746,7 @@ def test_a_stopped_prompt_run_ends_its_subagents_first(monkeypatch, tmp_path, se
     ended: list[str] = []
     jobs: list[task_jobs.TaskJob] = []
     signal.signal(signal.SIGHUP, signal.SIG_DFL)  # `nohup` has it ignored
+    monkeypatch.setattr(console, "end_after_hangup", lambda: None)
 
     async def worker(idx, total, item, *args, **kwargs):
         if len(jobs[0].workers) == idx:
