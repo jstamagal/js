@@ -33,22 +33,12 @@ _RG_WALK_ERROR = re.compile(r"^rg: (?P<path>.+?): (?:.*: )?(?P<reason>[^:]+?) \(
 _RG_WALK_ERRORS_SHOWN = 5
 
 
-def _rg_env() -> dict[str, str]:
-    # Inherit the real environment (PATH, locale) but drop the box-local ripgrep
-    # config so the documented contract holds everywhere: .gitignore honoured
-    # inside a git tree, .ignore/.rgignore anywhere, hidden + binary + non-regular
-    # files skipped. A stray RIPGREP_CONFIG_PATH must not silently change results.
-    env = dict(os.environ)
-    env.pop("RIPGREP_CONFIG_PATH", None)
-    return env
-
-
 @lru_cache(maxsize=1)
 def _rg_types(rg: str) -> frozenset[str]:
     """Names rg accepts for `--type` (`rust`, `py`, `js`, ...), from `rg --type-list`."""
     try:
         proc = subprocess.run(
-            [rg, "--type-list"], capture_output=True, text=True, timeout=10, env=_rg_env()
+            [rg, "--no-config", "--type-list"], capture_output=True, text=True, timeout=10
         )
     except (OSError, subprocess.SubprocessError):
         return frozenset()
@@ -92,7 +82,6 @@ def _rg_stream(
     try:
         proc = subprocess.Popen(
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=_rg_env(),
             start_new_session=True,
             cwd=cwd,
         )
@@ -267,7 +256,10 @@ def fs_search(
     # some entries are never returned.
     # `--one-file-system` keeps the walk on the filesystem the root is on: a
     # mount point under the root (an NFS share, an automount) is not entered.
-    argv = [rg, "--color=never", "--sort", "path"]
+    # `--no-config`: a RIPGREP_CONFIG_PATH in js's environment must not change
+    # what a search skips: what .gitignore names inside a git tree, .ignore and
+    # .rgignore anywhere, hidden, binary and non-regular files.
+    argv = [rg, "--no-config", "--color=never", "--sort", "path"]
     if context.search_one_file_system:
         argv.append("--one-file-system")
     if mode == "files":
