@@ -342,7 +342,7 @@ def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
            sources: Mapping[str, str]) -> tuple[_Point | None, str]:
     """``at`` on the role's entry ``ask`` names, or None and why it cannot be."""
     stray = False
-    if not ask.role and (model_roles.short_name(ask.model) or model_roles.FAMILY.fullmatch(ask.model)):
+    if not ask.role and (model_roles.short_name(ask.model) or model_roles.family_from(ask.model)):
         to, unread = _meant(at, ask, login, lookup, sources)
         if not to.model:
             return None, (msgs.ROLE_ENTRY_UNREAD.format(unread=model_roles.reasons(unread)) if unread
@@ -474,7 +474,7 @@ def _routed(provider_id: str | None, env: Mapping[str, str]) -> bool:
 def _first_login(models: Sequence[str], env: Mapping[str, str]) -> str | None:
     """The first provider with a login that one of ``models`` names."""
     for model in models:
-        if not model_roles.FAMILY.fullmatch(model) and _routed(named := providers.parse_model_prefix(model)[0], env):
+        if not model_roles.family_from(model) and _routed(named := providers.parse_model_prefix(model)[0], env):
             return named
     return None
 

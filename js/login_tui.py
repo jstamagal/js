@@ -568,7 +568,7 @@ class FallbacksView(ListView):
             self.roles.pick_model(self.role, lambda model: self.put(len(rows), model))
         elif not on:
             return False
-        elif key == "enter" and (family := model_roles.FAMILY.fullmatch(rows[at])):
+        elif key == "enter" and (family := model_roles.family_from(rows[at])):
             self.ask_version(at, family[1], family[2])
         elif key == "enter":
             self.roles.pick_model(self.role, lambda model: self.put(at, model), rows[at])
@@ -597,7 +597,7 @@ class FallbacksView(ListView):
     def ask_version(self, at: int, family: str, version: str) -> None:
         def typed(text: str) -> str | None:
             choice = f"{family} >= {text.strip()}"
-            if not model_roles.FAMILY.fullmatch(choice):
+            if not model_roles.family_from(choice):
                 return msgs.LOGIN_BAD_VERSION.text(version=text.strip())
             self.put(at, choice)
             return None

@@ -337,7 +337,8 @@ def _is_colour(name: str) -> bool:
         int(name[-2:]) < PALETTE_SIZE
 
 
-def _is_held(name: str) -> bool:
+def is_held(name: str) -> bool:
+    """``name`` is an entry, spelled as js holds it."""
     return name in FIXED or _is_colour(name) or name in _msgs.ENTRIES
 
 
@@ -349,10 +350,10 @@ def name_for(name: str) -> str | None:
     """The entry ``name`` names, in any case and spelling (`js.spelling`):
     `colour_error` is `COLOR_ERROR`. None when it names none."""
     global _folded
-    if _is_held(name):
+    if is_held(name):
         return name
     folded = spelling.fold(name)
-    if _is_held(folded):
+    if is_held(folded):
         return folded
     stamp = (id(_msgs.ENTRIES), len(_msgs.ENTRIES))
     if _folded is None or _folded[:2] != stamp:

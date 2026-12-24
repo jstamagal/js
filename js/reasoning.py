@@ -118,7 +118,7 @@ def translate_effort(effort: str, allowed: frozenset[str] | None) -> str:
 
 # claude-opus-5-6, claude-fable-5-2, claude-6, claude-sonnet-6.1-high: the
 # version after `claude-` and an optional family word.
-_CLAUDE_VERSION = re.compile(r"claude-(?:[a-z]+-)?(\d+)(?:[-.](\d{1,2}))?(?!\d)")
+_CLAUDE_VERSION = r"claude-(?:[a-z]+-)?(\d+)(?:[-.](\d{1,2}))?(?!\d)"
 _ADAPTIVE_4_6_EFFORTS = frozenset({"low", "medium", "high", "max"})
 _ADAPTIVE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 # The efforts an Anthropic adaptive-thinking model takes, lowest first.
@@ -134,7 +134,7 @@ class AnthropicThinking:
 
 
 def _claude_version(name: str) -> tuple[int, int] | None:
-    match = _CLAUDE_VERSION.search(name)
+    match = re.search(_CLAUDE_VERSION, name)
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2) or 0)

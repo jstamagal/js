@@ -143,7 +143,7 @@ def open_read_only(session_file: Path, pid: int) -> Path:
             # A file the holder removes while this copies is left out.
             with contextlib.suppress(shutil.Error):
                 shutil.copytree(chat / name, scratch / name, symlinks=True, copy_function=_clone_or_copy)
-    for relative in _IN_CHAT.findall(copy.read_text(encoding="utf-8", errors="replace")):
+    for relative in re.findall(_IN_CHAT, copy.read_text(encoding="utf-8", errors="replace")):
         source, target = chat / relative, scratch / relative
         if ".." in Path(relative).parts or not source.is_file() or target.exists():
             continue
@@ -298,7 +298,7 @@ def last_stamp(session_file: Path) -> dict[str, Any] | None:
 
 
 # A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
-_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)")
+_IN_CHAT = re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)"
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: list[dict]) -> None:
@@ -308,7 +308,7 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: 
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
-        for relative in _IN_CHAT.findall(line):
+        for relative in re.findall(_IN_CHAT, line):
             source = parent_chat / relative
             target = branch_chat / relative
             if ".." in Path(relative).parts or not source.is_file() or target.exists():

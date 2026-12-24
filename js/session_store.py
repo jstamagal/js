@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from .config import Config
 
 SESSION_FILE = paths.SESSION_FILE
-_GENERATED = re.compile("(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?")
+_GENERATED = "(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?"
 _SUBAGENT = re.compile(r".+-\d{2,}")
 # The kind of a session's start record (`js.session_catalog.record_session_start`).
 START_KIND = "session_metadata"
@@ -143,7 +143,7 @@ def run_path(session_file: Path) -> str:
 
 def is_generated(name: str) -> bool:
     """Whether a chat name is one js generated (`paths.chat_name`)."""
-    return bool(_GENERATED.fullmatch(name))
+    return bool(re.fullmatch(_GENERATED, name))
 
 
 def is_subagent(session_file: Path) -> bool:

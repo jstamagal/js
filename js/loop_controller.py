@@ -24,7 +24,7 @@ from . import (
 )
 from .capped_process import descendants
 
-_DURATION = re.compile(r"([1-9][0-9]*)([mMhH])\Z")
+_DURATION = r"([1-9][0-9]*)([mMhH])\Z"
 
 # What a run exits with when its agent's user files end it on a control word:
 # LOOP asks for another fresh run, HALT for no more of them.
@@ -108,7 +108,7 @@ def parse_limit(value: str) -> tuple[int | None, float | None]:
         return None, None
     if value.isdecimal() and int(value) > 0:
         return int(value), None
-    match = _DURATION.fullmatch(value)
+    match = re.fullmatch(_DURATION, value)
     if match:
         return None, int(match[1]) * (60 if match[2].lower() == "m" else 3600)
     raise ValueError(msgs.LOOP_LOOP_EXPECTS_A_POSITIVE_TURN_COUNT_MINUTES.format())

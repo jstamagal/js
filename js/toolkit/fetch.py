@@ -47,13 +47,13 @@ from .web_search import Connections, absolutize, connections, credentials, same_
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _ANCHOR_RE = re.compile(r"(?is)<a\b(?P<attrs>[^>]*)>(?P<label>.*?)</a\s*>")
-_HREF_RE = re.compile(
+_HREF_RE = (
     r"(?is)(?:^|\s)href\s*=\s*(?:\"(?P<double>[^\"]*)\"|'(?P<single>[^']*)'|(?P<bare>[^\s>]+))"
 )
 # Structural boundaries, so adjacent blocks do not fuse into one word when the
 # remaining tags are swept away below. A block ends a line; a table cell ends a
 # space, so `<td>A</td><td>B</td>` reads as "A B" rather than "AB".
-_BLOCK_CLOSE_RE = re.compile(
+_BLOCK_CLOSE_RE = (
     r"(?i)</(?:div|h[1-6]|li|tr|ul|ol|dl|dt|dd|blockquote|pre|section|article|"
     r"header|footer|aside|main|nav|figure|figcaption|form|table|title)\s*>|<hr\s*/?>"
 )
@@ -64,7 +64,7 @@ def _html_to_text(raw: str, base_url: str) -> str:
     text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", raw)
 
     def _anchor_to_markdown(match: re.Match[str]) -> str:
-        href_match = _HREF_RE.search(match.group("attrs"))
+        href_match = re.search(_HREF_RE, match.group("attrs"))
         if href_match is None:
             return match.group("label")
         href = next(value for value in href_match.group("double", "single", "bare") if value is not None)
@@ -74,7 +74,7 @@ def _html_to_text(raw: str, base_url: str) -> str:
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</p>", "\n\n", text)
     text = _CELL_CLOSE_RE.sub(" ", text)
-    text = _BLOCK_CLOSE_RE.sub("\n", text)
+    text = re.sub(_BLOCK_CLOSE_RE, "\n", text)
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     text = absolutize(text, base_url)
