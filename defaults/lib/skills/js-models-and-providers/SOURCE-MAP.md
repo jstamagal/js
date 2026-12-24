@@ -4,8 +4,9 @@
 
 | File | Holds |
 | --- | --- |
-| `js/providers.py` | `ProviderDef`, the `_BUILTINS` registry and aliases. Also: models.dev providers (`_catalog_providers`), saved logins as providers (`_saved_login_provider_def`), `parse_model_prefix`, `qualified_model_id`, env lookups (`provider_base_url`/`provider_api_key`/`provider_model`), and `assert_endpoint_configured` |
-| `js/routing.py` | `resolve` (the one route resolver: a list of `Ask`s to a `ModelRoute`), `require`, `Wire` / `resolve_wire` (which wire and protocol), `ProviderNotLoggedInError`, `provider_extra_params` |
+| `js/providers.py` | `ProviderDef`, the `_BUILTINS` registry and aliases. Also: models.dev providers (`_catalog_providers`), saved logins as providers (`_saved_login_provider_def`), `parse_model_prefix`, `qualified_model_id`, env lookups (`provider_base_url`/`provider_api_key`), and `assert_endpoint_configured` |
+| `js/model_roles.py` | `MODEL_ROLES`: the roles js knows, `lookup`, families (`model_of`), what failed in this run, `run` and `ask` |
+| `js/routing.py` | `resolve` (the one route resolver: a list of `Ask`s to a `ModelRoute`; reads role names), `after_failure`, `require`, `Wire` / `resolve_wire` (which wire and protocol), `ProviderNotLoggedInError`, `provider_extra_params` |
 | `js/endpoint_uri.py` | the `-u` / `JS_BASE_URL` endpoint-URL grammar: `split`, `parse`, `from_env`, `WIRES`, `shown` (key masking) |
 | `js/model_client.py` | the model I/O boundary: `resolve_model` (route → `ai.Model` + protocol), the shared HTTP clients, `stream_model_async` / `_stream_async` (stream, clocks, finish/incomplete reason), `turn_headers`, and `using_model_factory` (the test seam) |
 | `js/turn_call.py` | `ModelCaller.call`, one call of a turn: retries, overflow recovery, silent overflow, output-cap escalation, signed-reasoning and image-rejection resends |

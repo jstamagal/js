@@ -84,6 +84,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     """
     if messages:
         return Initialization()
+
     def stamp() -> dict:
         """What a turn runs with, as runtime._turn_request has it."""
         now = memory.config_stamp(config.on_live_entry(cfg))

@@ -363,8 +363,8 @@ Parameters:
 - `x_search`: also search X, default `true`.
 
 Base URL and key come from the saved `cpa` login (CLIProxyAPI); the model is
-`GROK_SEARCH_MODEL` (`grok-4.7`) and the timeout `GROK_SEARCH_TIMEOUT` (900 s).
-Without that login it returns one ERROR line
+`GROK_SEARCH_MODEL` (unset in stock) and the timeout `GROK_SEARCH_TIMEOUT` (900 s).
+Without that login or that model it returns one ERROR line
 saying so, and is left off the agent's tools; otherwise it sends the request
 and a wrong endpoint answers with its own error. The endpoint is checked once,
 by `js --login`: a `cpa` login whose `GET /` does not answer

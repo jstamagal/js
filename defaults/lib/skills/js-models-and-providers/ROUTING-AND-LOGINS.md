@@ -6,7 +6,7 @@
 go. An `Ask` is one thing asked of the route: `source` (who asked), and any of
 `model`, `provider_id`, `base_url`, `api_key`, `headers`. `resolve` reads the
 asks in order and returns `ModelRoute(model, provider_id, base_url, api_key,
-headers, unlogged, sources)`. It keeps nothing: a Config holds the asks its
+headers, unlogged, sources, pick)`. It keeps nothing: a Config holds the asks its
 route came from (`cfg.asks`), the REPL holds those plus the `/set` and `/model`
 lines typed since (`ReplState.asked`, `ReplState.typed`), and each turn resolves
 them again. So undoing a `/set` is dropping its ask.
@@ -25,8 +25,9 @@ How one ask moves the route:
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
    - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
    - The prefix of the provider in use is dropped.
-   - Another prefix moves the route there when it has a saved login, when there is a general key (js's stock MODEL does not claim it), or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
+   - Another prefix moves the route there when it has a saved login, when there is a general key, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
    - Otherwise, under a PROVIDER, the **whole** string goes there as the model id (`anthropic/claude-x` on a gateway like `omp`). `/model` and `/set MODEL` also send it whole to a bare BASE_URL (`Ask.here`). A model role, agent.yaml in the catalog check and `js generate` never do (`Ask.strict`).
+   - A role's name (`model_roles.is_role`) goes through the role's entries, each read as a model id, and stops at the first that leads somewhere and has not failed in this run. `ModelRoute.pick` says which, and what it passed over.
    - Otherwise the route is `unlogged`, and `routing.require` raises `ProviderNotLoggedInError`.
    - A model from a `-u` URL or a chat's stamp is the endpoint's own id and is never split (`Ask.whole`).
 
@@ -37,7 +38,7 @@ URL and key of the layers below, nor one that names another BASE_URL their key.
 Last, what nobody asked for is filled in:
 
 - from the saved login: base URL, key, headers;
-- from the provider definition: `provider_base_url` (first set `base_url_env`, else `default_base_url`) and `provider_api_key` (first set `api_key_env`, else `default_api_key`). When MODEL is js's stock one, `provider_model` may substitute the provider's `*_MODEL` env var or `default_model`.
+- from the provider definition: `provider_base_url` (first set `base_url_env`, else `default_base_url`) and `provider_api_key` (first set `api_key_env`, else `default_api_key`). With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
 
 Then `model_client.resolve_model` builds the SDK model:
 
@@ -125,7 +126,7 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 
 | id (aliases) | transport / sdk | default base | key env | base env / model env | notes |
 | --- | --- | --- | --- | --- | --- |
-| `deepseek` | deepseek / deepseek | https://api.deepseek.com | DEEPSEEK_API_KEY | DEEPSEEK_BASE_URL / DEEPSEEK_MODEL | default model deepseek-flash |
+| `deepseek` | deepseek / deepseek | https://api.deepseek.com | DEEPSEEK_API_KEY | DEEPSEEK_BASE_URL / DEEPSEEK_MODEL | |
 | `ollama` (ollama-local) | ollama / openai | http://127.0.0.1:11434/v1 | OLLAMA_API_KEY, OLLAMA_LOCAL_API_KEY | OLLAMA_BASE_URL, OLLAMA_LOCAL_BASE_URL / OLLAMA_MODEL, OLLAMA_LOCAL_MODEL | local, key `ollama`, no key required |
 | `ollama-cloud` | ollama / openai | https://ollama.com/v1 | OLLAMA_CLOUD_API_KEY | OLLAMA_CLOUD_BASE_URL / OLLAMA_CLOUD_MODEL | |
 | `llama.cpp` (llamacpp, llama-cpp) | llama.cpp / openai | http://127.0.0.1:8080/v1 | LLAMACPP_API_KEY, LLAMA_CPP_API_KEY | LLAMACPP_BASE_URL, LLAMA_CPP_BASE_URL / LLAMACPP_MODEL, LLAMA_CPP_MODEL | local, key `x` |
@@ -142,7 +143,7 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 | `xinference` (xinference-local) | oa-compat | :9997/v1 | XINFERENCE_API_KEY | XINFERENCE_* | op |
 | `openrouter` | oa-compat | https://openrouter.ai/api/v1 | OPENROUTER_API_KEY | OPENROUTER_BASE_URL / OPENROUTER_MODEL | **env key alone routes the prefix** |
 | `opencode-go` | oa-compat | https://opencode.ai/zen/go/v1 | OPENCODE_GO_API_KEY | OPENCODE_GO_BASE_URL / OPENCODE_GO_MODEL | `/models` doesn't validate auth; `x-opencode-session` header |
-| `opencode-go-anthropic` | anthropic | https://opencode.ai/zen/go | OPENCODE_GO_API_KEY | OPENCODE_GO_ANTHROPIC_BASE_URL / _MODEL | default model qwen3.7-plus |
+| `opencode-go-anthropic` | anthropic | https://opencode.ai/zen/go | OPENCODE_GO_API_KEY | OPENCODE_GO_ANTHROPIC_BASE_URL / _MODEL | |
 | `mimo` (xiaomi, xiaomi-api) | oa-compat | https://api.xiaomimimo.com/v1 | XIAOMI_API_KEY, MIMO_API_KEY | XIAOMI_API_BASE_URL, MIMO_API_BASE_URL / XIAOMI_API_MODEL, MIMO_API_MODEL | default mimo-v2.5-pro |
 | `mimo-token-plan` (mimo-tp, xiaomi-token-plan) | oa-compat | https://token-plan-sgp.xiaomimimo.com/v1 | XIAOMI_TP_KEY, MIMO_TP_KEY | XIAOMI_TP_* , MIMO_TP_* | default mimo-v2.5 |
 | `minimax` | anthropic | https://api.minimax.io/anthropic/v1 | MINIMAX_API_KEY | MINIMAX_BASE_URL / MINIMAX_MODEL | `minimax_thinking` rules |
@@ -267,10 +268,10 @@ js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 
 6. Models cached: `--all-models` every listed one; `--add-model` alone only those; neither: a new
    login caches all, a saved one keeps its list. `--remove-model` drops; unlisted ids are cached
    with a warning.
-7. `--default-model ID` writes `MODEL` (bare id → `NAME/ID`; a known `provider/` prefix as written).
-   `--non-interactive` without it picks: the current default if on this login, the provider's
-   `default_model`, then the first cached chat model (`auth_cli.is_chat_model`).
-8. `--test` sends `1+1=` to the default model if on this login, else the picked one.
+7. `--default-model ID` sets the main model of the role `default` (bare id → `NAME/ID`; a known
+   `provider/` prefix as written). Without it none is set.
+8. `--test` sends `1+1=` to the default model if on this login, else to the first cached chat model
+   (`auth_cli.is_chat_model`).
 
 On a terminal without `--non-interactive`/`--json`, missing pieces are asked in plain prompts (the
 key through `getpass` when `PARANOID_MODE` masks keys); elsewhere they are an error naming the flag,

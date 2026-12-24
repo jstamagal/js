@@ -84,16 +84,15 @@ A worker is a fresh conversation of agent `agent_id`:
 
 Model (`subagents.choose_model`), the first of:
 
-1. the call's `model` (only the main agent's call can name one);
+1. the call's `model`, a role's name too (only the main agent's call can name one);
 2. the role in `MODEL_ROLES` with the worker's name (`look`, `do`, ..., or
-   `NAME` for your own `subagents/NAME`): its first choice that is here;
+   `NAME` for your own `subagents/NAME`), when something here runs it;
 3. the worker's `agent.yaml` `model:` (`inherit` counts as unset);
 4. the model the parent's turn runs on.
 
 `SUBAGENT_INHERIT_MODEL` on skips 2 and 3. The stock workers name no model, so
-`MODEL_ROLES` (`js --login`, Roles) is the one place theirs is set: stock is Astra
-at low for `look`, Opus at medium for `do` and `check`, each family from a
-version up. A `MODEL_ROLES` of your own replaces the stock one whole. A tree under one call runs on the model that call chose
+`MODEL_ROLES` (`js --login`, Roles) is the one place theirs is set; js ships it
+empty. A role's fallbacks take over when a request fails for good. A tree under one call runs on the model that call chose
 unless a role or an `agent.yaml` names one. Each start records where its model and effort
 came from (`model_from`, `effort_from`) on its chat's first record and its
 start event.

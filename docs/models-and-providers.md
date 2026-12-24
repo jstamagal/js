@@ -1,8 +1,10 @@
 # Models And Providers
 
-`js` uses the Vercel AI Python SDK (`ai`) as the provider adapter. The built-in
-default model is `cpa/claude-opus-5-6`, at effort `medium`. Model routing follows two
-patterns: a slash prefix (`provider/model-id`) routes directly to the named provider
+`js` uses the Vercel AI Python SDK (`ai`) as the provider adapter. js ships no
+model: `MODEL` is the name of the role `default` (see [Model Roles](#model-roles)),
+which is empty until you set it on `js --login`'s Roles tab, and until then a
+prompt says `model: none is set; run js --login`. Stock `EFFORT` is `medium`. A
+model id follows two patterns: a slash prefix (`provider/model-id`) routes directly to the named provider
 when it has a saved login or is the pinned `PROVIDER`; an unprefixed id goes to
 `PROVIDER`, or with none set, to `BASE_URL` as an OpenAI-compatible endpoint.
 
@@ -158,12 +160,10 @@ js auth logout cpa-openai                                      # the login and i
   `--remove-model ID` drops one; with neither, a new login caches the whole
   list and a saved one keeps its own. `--offline` never contacts the endpoint
   and cannot be combined with `--all-models` or `--test`.
-- `--default-model ID` writes `MODEL` to `~/.js/settings.json`: a bare id is
-  `NAME/ID`, an id led by a provider js knows is used as written.
-  `--non-interactive` without it picks one and prints which: the current
-  default when it is a model of this login, else the provider's own default
-  model, else the first cached chat model (no image, video, audio, speech or
-  embedding word in its id).
+- `--default-model ID` makes it the main model of the role `default` in
+  `~/.js/settings.json`: a bare id is `NAME/ID`, an id led by a provider js
+  knows is used as written. Without it js sets none, and says so while there is
+  none; on a terminal it asks.
 - On a terminal, a missing piece is asked for in plain prompts; with
   `--non-interactive`, `--json` or no terminal it is an error naming the flag.
 - If listing models or `--test` fails, the login is still saved and the
@@ -205,51 +205,73 @@ this session:
 
 ## Model Roles
 
-`MODEL_ROLES` maps a role name to the models that may do it, so a job can ask
-for "the small model" or "the vision model" instead of naming one.
-`js/model_roles.py` lists the roles js knows: `default` is `MODEL` with `EFFORT`
-as its effort; `tiny` titles chats; `look`, `do`, `check` and `custom`
-are the subagents of those names; then `smol`, `vision`, `fast`, `slow` and
-`visual-design`. Any other name in the map is a role too, and the one of a
-subagent of that name. A role is one choice or a list of them, the one you want
-most first:
+A role is a name for a main model, the models that take over from it, in order,
+and an effort. `MODEL_ROLES` holds them, empty in stock:
 
 ```json
 "MODEL_ROLES": {
-  "tiny": ["gpt-luna >= 6", "claude-haiku >= 5.5"],
-  "look": {"model": "gpt-astra >= 6.3", "effort": "low"},
-  "slow": {"model": "cpa/claude-opus-5-6", "effort": "high"}
+  "default": {"model": "cpa/claude-opus-5-6", "fallback": ["cpa/gpt-6.1-terra"], "effort": "high"},
+  "tiny": {"model": "cpa/gpt-6-luna", "fallback": ["cpa/claude-haiku-5-5", "gpt-luna >= 6"], "effort": "low"},
+  "look": "gpt-astra >= 6.3"
 }
 ```
 
-A choice is `provider/model`, or a family with its lowest version. A family is
+`fallback`, as long as you like, and `effort` may be left out; a string alone is
+the main model. The roles js asks for:
+
+| Role | Asked for by | With nothing set |
+| --- | --- | --- |
+| `default` | the main chat, through the stock `MODEL` | a prompt is refused |
+| `tiny` | chat titles (`AUTO_TITLE`) | `smol`; with that unset too, no title |
+| `commit` | `js --commit` | `smol`, then `default` |
+| `look`, `do`, `check`, `custom` | the subagents of those names, and any `subagents/NAME` of yours by its own name | the model and effort of the agent that starts it |
+
+`smol`, `vision`, `fast`, `slow`, `visual-design` and any name of your own are
+there for you to name; unset, `visual-design` takes `vision`'s models, and all
+but `smol` take `default`'s. One that takes `default`'s leaves out its effort.
+
+**A role's name works wherever a model's does**: `-m`, `/model`, `JS_MODEL`,
+`MODEL`, `model:` in an agent.yaml, the task tool's `model`, and the settings that
+name a model. It wins over a model of the same bare name. It brings its effort,
+unless one is given with it: `-r`, `JS_EFFORT`, or `reasoning:` in the agent.yaml
+that names the role. `routing.resolve` is the one place that reads it.
+
+**An entry** is `provider/model`, or a family with its lowest version. A family is
 the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
-`claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It picks among the models
-`js --list-models` prints, read from the cached lists: nothing is fetched for it.
-The models of the login your chat runs on go first, then those of your other
-logins; js never turns to a maker's own API (api.anthropic.com, api.openai.com)
-by itself unless your chat runs on it. Within a login the newest version goes
-first, then the fewest `/` in its name, `free` routes last, then by name.
+`claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
+among the models `js --list-models` prints, read from the cached lists: nothing is
+fetched for it. The login your chat runs on comes first, then your other logins,
+and a maker's own API (api.anthropic.com, api.openai.com), which bills by the
+token, only when your chat runs on it or no other login has the family and the
+chat is on nothing yet. Of one version the fewest `/` in the name goes first,
+`free` routes last, then by name.
 
-js runs the first choice that is here and goes on to the next model when one
-fails or answers nothing. When none is left it says so (for a title, in the top bar), and never turns to the
-main model unasked: add a choice for that. Only a role with no entry falls back,
-along its chain: `tiny` to `smol` to `fast` to `default`, `visual-design` to `vision`,
-everything else to `default`. A subagent is the exception: it stays on the first
-choice that is here, whatever happens to its requests, and with none here, or no
-entry, it runs on the model of the agent that starts it. A role that falls
-back to `default` runs its model at the model's own effort: `EFFORT` is the main
-chat's.
-`js --login`'s Roles tab edits the map (`f` or Enter on a role: its models in
-order, as many as you like), and `MODEL` and `EFFORT` for `default`,
-in `~/.js/settings.json`; `js --verify` names a role nothing here can run.
+**The next entry is used** when the one before has no login here or is on no
+login's list, and when its request fails for good: at once for an error a retry
+cannot cure (no credit, a bad key, no such model), else after the usual retries.
+The turn goes on from where it stood and says so in one line, and the role stays
+on that entry for the rest of the run:
 
-In code: `model_roles.resolve(role, settings)` gives the model, effort and the
-role that supplied it, `candidates` every model in order.
-`await model_roles.ask(role, prompt, cfg)` makes one plain text request, on each
-candidate until one answers, and charges it to the chat: `js/chat_title.py` names
-untitled chats with `tiny` so (`AUTO_TITLE`). A subagent's role is looked up as it
-starts (`subagents.choose_model`, [Subagents](subagents.md)).
+```text
+*** default: cpa/claude-opus-5-6 failed (Your credit balance is too low); running on cpa/gpt-6.1-terra
+```
+
+When the last entry fails its error ends the turn, and the next message starts at
+the main model again, as does `/model ROLE`. A resumed chat comes back on the
+model it last ran on, with its role's other entries behind it. A title goes on
+without a line; when none answers, the top bar says so. A plain model has no
+fallback.
+
+`js --login`'s Roles tab edits the roles in `~/.js/settings.json`: Enter sets a
+role's main model, `f` opens its fallbacks, `e` its effort. Setting `default`
+there takes a plain `MODEL` out of that file. `js --verify` names each entry
+nothing here can run.
+
+In code, `routing.resolve` gives the route of a role with `ModelRoute.pick`, the
+entry it is on and those it passed over; `model_roles.run(asks, request)` makes a
+request that goes on to the next entry; `await model_roles.ask(role, prompt, cfg)`
+is one plain text request, charged to the chat: `js/chat_title.py` names untitled
+chats with `tiny` so. A turn does it itself (`runtime.run_turn_async`).
 
 `AUTO_TITLE_CHECK` is for chats that change direction: after that many messages
 of yours `tiny` gets the title and your last 20 messages with the agent's
@@ -269,7 +291,7 @@ js -m "model/id" -p "prompt"
 ```
 
 `-m` / `--model` overrides the effective configured/env model for that run:
-layered config and `JS_MODEL`.
+layered config and `JS_MODEL`. It takes a role's name too: `js -m tiny -p "say hi"`.
 
 Agent manifests may also declare `model:` and `reasoning:` in `agent.yaml`.
 Either may be `inherit`, which means the same as leaving the key out: the
@@ -278,8 +300,8 @@ A one-shot `js --agent <id> -p` applies both over the config files; only what th
 run itself names wins over them: `-m` / `--model`, `--reasoning`, a `JS_*` env
 var, or `--extra`. A resumed session stays on the model and effort of its last
 stamp. The REPL, `--bench` and `--commit` apply the manifest `model:` unless
-the operator has pinned one with `-m` / `--model`, `JS_MODEL`, or a configured
-non-default `MODEL`, and do not apply `reasoning:`. Subagent-specific
+the operator has pinned one with `-m` / `--model`, `JS_MODEL`, or a `MODEL` in
+the settings files other than `default`, and do not apply `reasoning:`. Subagent-specific
 precedence and lock behavior live in [subagents.md](subagents.md).
 
 REPL:
@@ -287,6 +309,7 @@ REPL:
 ```text
 /model                     # open the picker for the focused chat
 /model model/id            # set the focused chat's model directly
+/model tiny                # or move it to a role, at the role's effort
 /window 2 model model/id   # select window 2 and set its model
 /window 2 model            # select window 2 and show its model
 ```
@@ -554,7 +577,7 @@ for providers that need a friendlier first-class login name:
 
 | Provider id | Notes |
 | --- | --- |
-| `deepseek` | DeepSeek direct API (`sdk=deepseek`), default model `deepseek-flash`. `max_reasoning_tokens` from `DEEPSEEK_REASONING_TOKENS_MAX` (default 32000) for reasoning. |
+| `deepseek` | DeepSeek direct API (`sdk=deepseek`). `max_reasoning_tokens` from `DEEPSEEK_REASONING_TOKENS_MAX` (default 32000) for reasoning. |
 | `llama.cpp` / `llamacpp` | Local llama.cpp OpenAI-compatible shortcut at `http://127.0.0.1:8080/v1`. |
 | `opencode-go` | opencode.ai Zen "go" plan over the **OpenAI-compatible** transport (`sdk=openai`, base `https://opencode.ai/zen/go/v1`, key env `OPENCODE_GO_API_KEY`, base env `OPENCODE_GO_BASE_URL`). |
 | `opencode-go-anthropic` | Same Zen "go" plan and API key over the **Anthropic-compatible** transport (`sdk=anthropic`, base `https://opencode.ai/zen/go`, base env `OPENCODE_GO_ANTHROPIC_BASE_URL`). |

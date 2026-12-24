@@ -613,8 +613,9 @@ def from_env(
     if ask.source == _routing.ENV:
         # Only a model named in the environment is refused here. A default one
         # whose provider has no login may still give way to -m, an agent's
-        # `model:` or a /model; a run left on it is refused as it settles, the
-        # REPL's at its first request.
+        # `model:` or a /model; a run left on it is refused at its first
+        # request (model_client), one with no model at all as it opens
+        # (`run_opening`), or in the REPL at its first prompt.
         _routing.require(route)
 
     layer_env = _login_defaults.env_layer(env)

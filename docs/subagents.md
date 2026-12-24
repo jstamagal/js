@@ -26,19 +26,19 @@ declaring `tools:` (`NAME:modifier` entries, see
 planner: the main agent plans.
 
 **Their model** is the role of the same name in `MODEL_ROLES`, so it is set in one
-place: `js --login`'s Roles tab, or the settings file. Stock:
+place: `js --login`'s Roles tab, or the settings file. js sets none. For example:
 
 ```json
 "look": {"model": "gpt-astra >= 6.3", "effort": "low"},
-"do": {"model": "claude-opus >= 5.6", "effort": "medium"},
-"check": {"model": "claude-opus >= 5.6", "effort": "medium"}
+"do": {"model": "claude-opus >= 5.6", "fallback": ["gpt-terra >= 6.1"], "effort": "medium"}
 ```
 
 `look` only finds, reads or lists; `do` needs judgement; for `check` being wrong
-is worse than being slow. A role with nothing here runs on the model and effort of
-the agent that starts it, and so does `custom`, which has none. A subagent of your
-own, `subagents/NAME`, takes the role `NAME`. A `MODEL_ROLES` of your own replaces
-the stock one whole, and `SUBAGENT_INHERIT_MODEL` on leaves every role aside.
+is worse than being slow. A role that is not set, or with nothing here, runs on the
+model and effort of the agent that starts it. When a request fails for good the
+subagent goes on with its role's next entry, and says so in its window. A subagent of your
+own, `subagents/NAME`, takes the role `NAME`. `SUBAGENT_INHERIT_MODEL` on leaves
+every role aside.
 
 **Their prompt** is their own `01-prompt.md` and the snippets their `agent.yaml`
 lists, in that order:
@@ -439,17 +439,18 @@ Not implemented:
 
 A subagent's model is the first of (`subagents.choose_model`):
 
-1. the `task` call's `model` (`model_from` "task");
-2. the first choice that is here of the role in `MODEL_ROLES` named as it is
-   within `subagents/` ("role");
+1. the `task` call's `model`, a role's name too (`model_from` "task");
+2. the role in `MODEL_ROLES` named as it is within `subagents/`, when something
+   here runs it ("role");
 3. its `agent.yaml` `model:` ("agent.yaml"); `SUBAGENT_INHERIT_MODEL` on skips
    this and the role;
 4. the model the parent's turn runs on ("parent"), also when `model:
    inherit`: the main agent's live model after a `/model` switch, or a
    subagent's own, whatever chose it.
 
-Its effort is the first of: the task call's `reasoning` ("task"); its role's,
-when the role gives it its model ("role"); its
+Its effort is the first of: the task call's `reasoning` ("task"); the effort of
+the role that gives it its model ("role"), except that an `agent.yaml` naming the
+role goes by its own `reasoning:`; its
 `agent.yaml` `reasoning:` or its matching model profile's ("agent.yaml");
 `EFFORT` from env, a flag or `/set` ("env", "flag", "set"); the effort the
 parent's turn runs with ("parent"). The parent's effort is the child's

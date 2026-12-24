@@ -141,8 +141,9 @@ The REPL picks up an edit of a settings file as you save it. A `jsrc` beside
 each settings file holds the commands js runs as it starts (`on`, `alias`,
 `exec`, ...); a `set` line there still works. js never writes a config file on its
 own: one exists once you write it, run `/save`, or run `js init`.
-`defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-6` and `EFFORT` to `medium`;
-`JS_MODEL` overrides it. Explicit
+`defaults/settings.json` names no model: `MODEL` is the role `default`, which you
+fill on `js --login`'s Roles tab, and `EFFORT` is `medium`; `-m` and `JS_MODEL` take
+a role or a `provider/model`. Explicit
 `PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
 and `JS_API_KEY` are env overrides. A model runs through a saved login, `PROVIDER`
 or `BASE_URL`. OpenRouter also accepts `-m openrouter/<model>` with
@@ -278,21 +279,20 @@ file, from the environment it started in (which wins), or nowhere, with its
 value masked as PARANOID_MODE masks keys. Enter edits a key in place (the file
 stays mode 600), `a` adds one, `d` clears one after asking.
 
-Roles gives each model role (`js.model_roles`) its models and an effort. DEFAULT
-is js's main model and effort, the `MODEL` and `EFFORT` settings. LOOK, DO, CHECK
-and CUSTOM are the subagents of those names; empty, they run on the main agent's
-model. Each row shows
-what the role runs on now as `provider/model · effort`; a role without a model of
-its own shows `auto →` the model it falls back to. Enter opens the role's choices
-in order, with what each one is here and which one runs now: `f` adds a family
-from a version up (`gpt-luna >= 6`), out of those your logins list, `m` adds one
-model, Enter changes the row, `K` and `J` move it up and down, `d` removes it.
-On DEFAULT, and on a role with no choices yet, Enter goes to the model picker:
-every kept `provider/model` with its context window and price where the model
-catalog knows them (type to search, Tab to pick a provider, a typed id no login
-lists can be used as typed), then the effort list. `e` changes only the effort,
-`n` adds a role, `d` takes a stock role back to auto or removes one of your own.
-Roles are written to `~/.js/settings.json`.
+Roles gives each model role (`js.model_roles`) its main model, its fallbacks and
+an effort. DEFAULT is the main chat; LOOK, DO, CHECK and CUSTOM are the subagents
+of those names, which run on the main agent's model while empty. js ships no
+model, and the first login you save here offers to fill DEFAULT. Each row shows
+the main model, the effort and how many fallbacks there are; an empty role shows
+`auto →` the model it takes instead. Enter sets the main model: every kept
+`provider/model` with its context window and price where the model catalog knows
+them (type to search, Tab to pick a provider, a typed id no login lists can be
+used as typed, and a family from a version up, `gpt-luna >= 6`), then the effort.
+`f` opens the fallbacks in order, with what each one is here: `f` adds a family out
+of those your logins list, `m` adds one model, Enter changes the row, `K` and `J`
+move it up and down, `d` removes it. `e` changes only the effort, `n` adds a role,
+`d` clears a stock role or removes one of your own. Roles are written to
+`~/.js/settings.json`.
 
 Settings holds every setting `/set` changes, in the tabs and sections of
 `defaults/settings.json`, each with a plain-English description, an example,

@@ -31,7 +31,7 @@
 | `/load` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
 | `/on` | `on [[^]event command]` | list or register event hooks; `^` keeps back what js prints for the event (`events.DEFAULT_OUTPUT`) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
-| `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
+| `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate, or to a model role by its name; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
 | `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |
 | `/session` | `session [query]` | session picker; choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands._cmd_session` |
 | `/name` | `name [title]` | set or print the session title | `repl_session_commands._cmd_name` |

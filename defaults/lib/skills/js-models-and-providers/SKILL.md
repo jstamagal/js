@@ -48,10 +48,28 @@ An unauthorized known prefix gives a login error when no provider is pinned. Oth
 A provider's own API key in the environment alone does **not** make `anthropic/...` or
 `deepseek/...` route. Log in, or pin the provider.
 
-The stock default is `"MODEL": "cpa/claude-opus-5-6"` (`defaults/settings.json`).
-`cpa` is not a builtin. It is a saved login for a CLIProxyAPI endpoint, present only in a home where one was added. On a fresh
-home with no `cpa` login, a run fails with
-`Model 'cpa/claude-opus-5-6' has no provider and no login.`
+## Roles
+
+js ships no model. Stock `MODEL` is `default`, a **role** (`js/model_roles.py`):
+a main model, fallbacks in order and an effort, in `MODEL_ROLES`, which is empty
+until the user fills it (`js --login`, Roles). A fresh home says
+`model: none is set; run js --login`.
+
+```json
+"MODEL_ROLES": {"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"},
+                "default": "cpa/claude-opus-5-6"}
+```
+
+- A role's name works wherever a model's does (`-m tiny`, `/model tiny`, `JS_MODEL`, agent.yaml
+  `model:`, the task tool) and wins over a model of the same bare name. It brings its effort unless
+  `-r`, `JS_EFFORT` or the agent.yaml's own `reasoning:` gives one.
+- An entry is `provider/model` or a family from a version up: the newest one the cached lists have.
+- The next entry is used when the one before has no login, and when its request fails for good: at
+  once for an error no retry cures, else after `RETRY_COUNT_MAX`. One line says so, and the role
+  stays there for the rest of the run. A plain `provider/model` has no fallback.
+- js asks for `default`, `tiny` (titles; else `smol`; else no title), `commit`, and `look`, `do`,
+  `check`, `custom` (subagents; unset: the parent's model). A list as a role's value is refused.
+- `js --verify` names each entry nothing here can run.
 
 ## Point js at an endpoint: pick one
 
@@ -140,7 +158,8 @@ and every sampling field (`login_defaults.LAYERS`):
 
 ```
 agent default (agent.yaml max_tokens) < jsrc < server (login parameters) < model (per-model parameters)
-  < agent (agent.yaml reasoning:/sampling:) < env (JS_*) < flag (--extra, then -r/--temperature/...) < resume < /set
+  < role (the effort of a role MODEL or agent.yaml names) < agent (agent.yaml reasoning:/sampling:)
+  < asked (the effort of a role -m, JS_MODEL, /model or a task call names) < env (JS_*) < flag (--extra, then -r/--temperature/...) < resume < /set
 ```
 
 A sampling flag beats an `--extra` naming the same setting, because flags are
@@ -180,6 +199,8 @@ appended after the `--extra` entries. Settings in general:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| `model: none is set; run js --login` | The role `default` is empty and nothing else names a model | `js --login`, Roles, Enter on DEFAULT; or `-m provider/model` |
+| `ROLE: no model to run on: ...` | No entry of the role has a login, or its family is on no list | Add the login, or an entry that is here |
 | `Provider 'x' is not logged in` | Known prefix with no login and no pin | `js auth login x --api-key-env VAR`, or pin `PROVIDER x` |
 | `Model '...' has no provider and no login` | Bare or unknown-prefix id with no `PROVIDER` and no `BASE_URL` | Prefix a logged-in provider, use `-u`, or set `PROVIDER` |
 | 404 on `/v1/messages` from an OpenAI server | `-u` path lacked `/v1` → Anthropic wire | Add `/v1` or `openai+` |

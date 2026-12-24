@@ -99,11 +99,11 @@ chat's `/name` title, read by `repl._title_at`, cached on the file's mtime and
 size) and `%D` (the working directory, `~`-shortened, the first field to give
 way). Stock: `%{*COLOR_STATUS_ACCENT}js%C — %T%|%D`. `TOPBAR_FORMAT none` hides
 the row. The title usually comes from `js/chat_title.py`: after a saved turn the
-REPL calls `chat_title.after_turn`, which asks the `smol` model role
+REPL calls `chat_title.after_turn`, which asks the `tiny` model role
 (`js/model_roles.py`, setting `MODEL_ROLES`) for a title with T3 Code's prompts
 when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it. The role
-is a list of choices (`gpt-luna >= 6`, `provider/model`): `candidates` picks them
-out of the cached model lists, and `ask` tries one after another. When none
+has a main model and fallbacks (`gpt-luna >= 6`, `provider/model`), and `ask` goes
+on to the next when one fails; with `tiny` and `smol` unset nothing is asked. When none
 answers, the bar shows `TOPBAR_NO_TITLE` (`no title: sonnet-5-6 and 6 more failed`)
 until a title arrives; the next turn tries again, and `/name auto` prints the reason.
 `AUTO_TITLE_CHECK` N has it look every N messages of the user's whether a title

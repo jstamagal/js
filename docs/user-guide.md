@@ -23,9 +23,9 @@ It gets git and a C compiler when they are missing, puts js's CLI tools in
 downloads the Chromium build
 `browser_probe` drives, and then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
-`~/.js/etc/auth/.env` at mode 600, Enter skips), and a default model when the configured
-one has no provider to run on: add a provider through the login flow until the
-default model routes. Without a terminal
+`~/.js/etc/auth/.env` at mode 600, Enter skips), and a login when no default
+model is set or it has no provider to run on: the login screen adds one and offers
+to set the default model. Without a terminal
 it asks nothing and names what is missing.
 
 Use `~/js` for development. The live `js` runs from a frozen release in
@@ -72,8 +72,10 @@ option completes after the next install:
 `js completions bash|zsh|fish` prints one. Open a new shell to use it.
 
 ## Basic Configuration
-Built-in default model is `cpa/claude-opus-5-6` at effort `medium`; override it
-with `JS_MODEL`, `MODEL` in `~/.js/settings.json`, or `--model` for one run.
+js ships no model. Set the role `default` on `js --login`'s Roles tab, with as
+many fallbacks as you like; `JS_MODEL`, `MODEL` in `~/.js/settings.json` or
+`--model` for one run name another role or a plain `provider/model`
+([Model Roles](models-and-providers.md#model-roles)).
 
 Settings live in `~/.js/settings.json`, one JSON object in tabs and sections,
 the way a settings screen groups them: `model`, `agent`, `subagents`, `look`,
