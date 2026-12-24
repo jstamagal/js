@@ -729,7 +729,6 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
     if not settings.live_value("SESSION_TEXT_AUTO_REFRESH") or not session_store.is_session_file(session_file):
         return
     parsed = _entry(session_file)
-    stored = session_index.stored_size(session_file) if index and parsed.indexed is None else None
     with parsed.lock:
         try:
             parsed.catch_up(session_file)
@@ -738,10 +737,16 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
                 parsed.written = parsed.transcript.offset
         except OSError:
             pass
+        covered = parsed.indexed
+    if index is None:
+        return
+    if index and covered is None:
+        covered = session_index.stored_size(session_file)
+    with parsed.lock:
         size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
         if parsed.indexed is None:
-            parsed.indexed = stored
-        if index is None or parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
+            parsed.indexed = covered
+        if parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
             return
         found = session_index.entry(parsed.transcript)
         indexed, parsed.indexed = parsed.indexed, size
