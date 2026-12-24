@@ -274,7 +274,7 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
         revision = _revision(memory_file)
     if skipped := sum(not is_current(record) for record in records):
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
-                  records=f"{skipped} record{'' if skipped == 1 else 's'}", version=SCHEMA_VERSION)
+                  records=msgs.plural(skipped, "record"), version=SCHEMA_VERSION)
     messages, _ = _replay(records)
     return _Snapshot(messages, key, revision, messages)
 
