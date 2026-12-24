@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from pygments.lexer import Future, RegexLexer, RegexLexerMeta
-from pygments.lexers import get_lexer_by_name
+from pygments.lexers import find_lexer_class_by_name
 from pygments.styles import get_style_by_name
 from pygments.token import Error, Whitespace, _TokenType
 from pygments.util import ClassNotFound
@@ -172,7 +172,7 @@ class _Codes(dict):
 
 
 _codes = functools.lru_cache(8)(_Codes)
-_lexer = functools.lru_cache(16)(get_lexer_by_name)
+_lexer_class = functools.lru_cache(16)(find_lexer_class_by_name)
 
 # Colouring is pure computation on the thread of the tool call it draws: one
 # at a time, so that a dozen agents' results leave the REPL's loop its turn at
@@ -187,10 +187,12 @@ def coloured(code: str, language: str, style: str, back: str = "", tab: int = 0)
     does not know it is text, which without ``back`` has no colour."""
     with _colouring:
         try:
-            lexer = _lexer(language, stripnl=False, ensurenl=False, tabsize=tab)
+            kind = _lexer_class(language)
         except ClassNotFound:
             if not back:
                 return [[("", line)] for line in (code.expandtabs(tab) if tab else code).split("\n")]
-            lexer = _lexer("text", stripnl=False, ensurenl=False, tabsize=tab)
+            kind = _lexer_class("text")
+        # A new one for each text: some lexers remember the last.
+        lexer = kind(stripnl=False, ensurenl=False, tabsize=tab)
         codes = _codes(style, back, fset.colour_on())
         return fset.split_lines([(codes[token], text) for token, text in lexer.get_tokens(code)])[:code.count("\n") + 1]

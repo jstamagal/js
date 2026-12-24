@@ -63,6 +63,16 @@ assert RegexLexer.get_tokens_unprocessed is not stock
     assert done.returncode == 0, done.stderr
 
 
+def test_a_mail_is_coloured_the_same_whatever_was_coloured_before_it():
+    from js.code_colours import coloured
+
+    mail = 'Subject: hi\n\n{"a": true}\n--XX\n\nplain <b>body</b>\n--XX--\n'
+    first = coloured(mail, "email", "monokai")
+    coloured('Content-Type: multipart/mixed; boundary="XX"\n\n--XX\nContent-Type: text/html\n\n<b>x</b>\n--XX--\n', "email", "monokai")
+    coloured('Content-Type: application/json\n\n{"a": true}\n', "email", "monokai")
+    assert coloured(mail, "email", "monokai") == first
+
+
 def test_the_names_lexers_share_are_the_ones_pygments_gives_them():
     from pygments.lexers import LEXERS, find_lexer_class
 
