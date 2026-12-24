@@ -22,8 +22,7 @@ def status_style() -> str:
     """The bar's prompt_toolkit style: COLOR_STATUS_TEXT on COLOR_STATUS_BACKGROUND."""
     if not fset.colour_on():
         return "bold reverse"
-    fg = fset.hex_for("COLOR_STATUS_TEXT")
-    bg = fset.hex_for("COLOR_STATUS_BACKGROUND")
+    fg, bg = fset.hexes(("COLOR_STATUS_TEXT", "COLOR_STATUS_BACKGROUND"))
     return " ".join(filter(None, ("bold", fg, f"bg:{bg}" if bg else "")))
 
 
@@ -70,14 +69,13 @@ def band_background(own: str) -> str | None:
     (`PANE_BG_LIGHT` under a light theme). None with colour off."""
     if not fset.colour_on():
         return None
-    colour = fset.hex_for(own)
+    colour, base, text = fset.hexes((own, "COLOR_BACKGROUND", "PALETTE_00"))
     if colour:
         return colour
-    base = fset.hex_for("COLOR_BACKGROUND") or terminal_background.colour()
+    base = base or terminal_background.colour()
     if base:
         dark = _luminance(base) < 0.18
         return _toward(base, 255 if dark else 0, PANE_BG_SHIFT)
-    text = fset.hex_for("PALETTE_00")
     return PANE_BG_LIGHT if text and _luminance(text) < 0.18 else PANE_BG_DARK
 
 

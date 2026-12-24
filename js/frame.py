@@ -94,7 +94,7 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last
     rows, before = screen.data_buffer, previous.data_buffer
     for y in sorted(rows.keys() | before.keys()):
         row, old = rows.get(y, _NOTHING), before.get(y, _NOTHING)
-        if row is old or y >= height:
+        if row is old or y >= height or row == old:
             continue
         escapes = screen.zero_width_escapes[y]
         last, old_last = end(row), end(old)
