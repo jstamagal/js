@@ -31,6 +31,7 @@ from . import (
     run_opening,
     runtime,
     screen,
+    session_catalog,
     session_store,
     skill_picker,
     snippets,
@@ -156,7 +157,7 @@ async def go_on_as(state: ReplState, agent: str) -> str | None:
     state.pending_notes[:] = [note for note in state.pending_notes if note != changed and not _is_tools_note(note)]
     main, live = runtime.T.STOCK_CONTEXT, state.config_for_turn(now)
     run_opening.go_on_as(settled, state.messages, Path(now.session_file), M.config_stamp(live))
-    if now.session_file != Path(os.devnull):
+    if now.session_file != Path(os.devnull) and session_catalog.read_only(now.session_file) is None:
         session_store.write_latest(now.agent_dir, now.session_file)
     compaction.history_rewritten(main)
     if main.seat is not None:
