@@ -801,7 +801,7 @@ def sessions_root() -> Path:
 def archive_root() -> Path:
     """Rotation mirrors `var/sessions/` and `var/log/` here. Cleanup
     archives workspaces alongside them."""
-    return var_dir() / "archive"
+    return _in_home(home(), "var/archive")
 
 
 def var_lib_dir() -> Path:
@@ -835,7 +835,7 @@ def prompt_history_file() -> Path:
 
 def logs_root() -> Path:
     """Logs that belong to no chat: an unsaved run's, and js's own."""
-    return var_dir() / "log"
+    return _in_home(home(), "var/log")
 
 
 def schedule_logs_dir(home_dir: Path) -> Path:
