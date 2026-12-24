@@ -52,20 +52,25 @@ def dataclass_methods(builder) -> None:
     compile_methods = builder.add_fns_to_class
 
     def add_fns_to_class(self, cls):
-        # A class with slots is made a second time, from the finished methods.
-        if cls.__dataclass_params__.slots or any(name in vars(cls) for name in self.overwrite_errors):
-            compile_methods(self, cls)
+        if any(name in vars(cls) for name in self.overwrite_errors):
+            compile_methods(self, cls)  # raises
             return
         for name, source in zip(self.names, self.src):
             if name not in vars(cls) or name in self.unconditional_adds:
                 setattr(cls, name, _at_first_call(self, cls, name, source))
 
     def _at_first_call(methods, cls, name, source):
+        params = cls.__dataclass_params__
+
         def method(self, /, *args, **kwargs):
+            # With slots, `dataclasses` makes a second class from ``cls``.
+            owner = next(c for c in type(self).__mro__ if vars(c).get("__dataclass_params__") is params)
             one = copy.copy(methods)
             one.names, one.src, one.unconditional_adds = [name], [source], {name: True}
-            compile_methods(one, cls)
-            return vars(cls)[name](self, *args, **kwargs)
+            if "__class__" in one.locals:
+                one.locals = {**one.locals, "__class__": owner}
+            compile_methods(one, owner)
+            return vars(owner)[name](self, *args, **kwargs)
 
         method.__name__, method.__qualname__ = name, f"{cls.__qualname__}.{name}"
         return method
