@@ -92,8 +92,7 @@ The expanded body is sent as a normal turn.
 Config is built, the session resumed with its stamped model and effort, the
 jsrc files replayed through the command table (output swallowed, errors to
 the banner), the `/save` baseline snapshotted, then `session_start` fires.
-The banner shows MOTD, `Agent:`, `Model:`, `Prompt:` (agent dirs),
-`Memory:` (session file), `Config: isolated at …` when isolated, and
-startup notices. The prompt mark (`MARK_USER`, `❯`) and the status bar
+The banner shows MOTD, one line `js · model · agent · /help`,
+`Config: isolated at …` when isolated, and startup notices. The prompt mark (`MARK_USER`, `❯`) and the status bar
 (clock, windows, provider/model, context tokens, spinner, agent, short
 session id, cache %, cost) show no mode; `JS_MODE=repl` does.

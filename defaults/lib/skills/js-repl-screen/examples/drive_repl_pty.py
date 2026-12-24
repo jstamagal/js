@@ -113,7 +113,7 @@ def main() -> int:
         return until is None
 
     try:
-        print("prompt up:", pump(until="Model:", timeout=30))
+        print("prompt up:", pump(until="/help", timeout=30))
         for line in args.lines:
             time.sleep(0.3)
             os.write(master, line.encode() + b"\r")
