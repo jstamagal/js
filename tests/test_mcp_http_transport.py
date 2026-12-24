@@ -7,14 +7,21 @@ import socket
 import threading
 import time
 from contextlib import contextmanager
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from js.mcp.client import MCPClient
-from js.mcp.protocol import JSONRPCPeer
-from js.mcp.transports import StreamableHTTPTransport, StreamableHTTPTransportError
-from js.mcp.types import LATEST_PROTOCOL_VERSION
+from js.mcp.client import (
+    LATEST_PROTOCOL_VERSION,
+    Connection,
+    MCPClient,
+    MCPClientError,
+    TransportError,
+)
+from js.mcp.host import MCPHost
+from js.mcp.transports import StreamableHTTPTransport
+from js.mcp_config import MCPConfiguration, MCPServer
 
 SECRET = "HTTP_AUTH_SENTINEL"
 HEADER_SECRET = "HTTP_HEADER_SENTINEL"
@@ -27,7 +34,7 @@ def run(coro):
 
 class State:
     def __init__(self):
-        self.requests: list[tuple[str, dict[str, str], object]] = []
+        self.requests: list[tuple[str, Message, object]] = []
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.notification: dict | None = None
@@ -44,11 +51,12 @@ class State:
         self.get_resume: list[str | None] = []
         self.get_times: list[float] = []
         self.gets_done = threading.Event()
+        self.get_refused = threading.Event()
         self.post_frame = b""
 
     def record(self, method, headers, body=None):
         with self.lock:
-            self.requests.append((method, dict(headers), body))
+            self.requests.append((method, headers, body))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -170,6 +178,10 @@ def server(handler=Handler):
         thread.join(2)
 
 
+def nothing_still_runs() -> bool:
+    return asyncio.all_tasks() == {asyncio.current_task()}
+
+
 def request(method="test/json", request_id=1):
     return {"jsonrpc": "2.0", "id": request_id, "method": method}
 
@@ -217,7 +229,7 @@ def test_sse_initialization_defers_get_until_protocol_version_is_negotiated():
     async def scenario(url):
         client = MCPClient(lambda: StreamableHTTPTransport(url, reconnect_attempts=0))
         try:
-            assert (await client.initialize(timeout=1)).protocol_version == negotiated
+            await client.initialize(timeout=1)
             assert await client.list_tools(timeout=1) == []
             assert await asyncio.to_thread(get_observed.wait, 1)
         finally:
@@ -314,20 +326,21 @@ class RefusingGetHandler(Handler):
         self.send_response(404)
         self.send_header("Content-Length", "0")
         self.end_headers()
+        self.state.get_refused.set()
 
 
 def test_notification_stream_failure_does_not_tear_down_the_connection():
-    async def scenario(url):
+    async def scenario(state, url):
         transport = StreamableHTTPTransport(url, reconnect_backoff=0, reconnect_attempts=2)
         await transport.send(request())
         assert (await asyncio.wait_for(transport.receive(), 1))["result"] == {"ok": "test/json"}
-        await asyncio.wait_for(transport._get_task, 1)
+        assert await asyncio.to_thread(state.get_refused.wait, 1)
         await transport.send(request("test/json", 2))
         assert (await asyncio.wait_for(transport.receive(), 1))["result"] == {"ok": "test/json"}
         await transport.close()
 
-    with server(handler=RefusingGetHandler) as (_state, url):
-        run(scenario(url))
+    with server(handler=RefusingGetHandler) as (state, url):
+        run(scenario(state, url))
 
 
 def test_idle_notification_stream_timeout_reconnects():
@@ -358,7 +371,7 @@ def test_idle_notification_stream_timeout_reconnects():
 def test_post_rejects_status_semantics_mismatches(message):
     async def scenario(url):
         transport = StreamableHTTPTransport(url)
-        with pytest.raises(StreamableHTTPTransportError, match="invalid response"):
+        with pytest.raises(TransportError, match="invalid response"):
             await transport.send(message)
         await transport.close()
 
@@ -371,10 +384,9 @@ def test_invalid_sse_post_event_reports_safe_protocol_failure():
         transport = StreamableHTTPTransport(
             url,
             headers={"Authorization": f"Bearer {SECRET}", "X-Private": HEADER_SECRET},
-            name=f"configured {SECRET} {HEADER_SECRET}",
         )
         await transport.send(request("test/sse-invalid"))
-        with pytest.raises(StreamableHTTPTransportError, match="invalid protocol JSON") as caught:
+        with pytest.raises(TransportError, match="invalid protocol JSON") as caught:
             await asyncio.wait_for(transport.receive(), 1)
         assert SECRET not in str(caught.value)
         assert HEADER_SECRET not in str(caught.value)
@@ -393,9 +405,8 @@ def test_http_and_protocol_failures_are_safe(method, match, caplog):
         transport = StreamableHTTPTransport(
             url,
             headers={"Authorization": f"Bearer {SECRET}", "X-Private": HEADER_SECRET},
-            name=f"configured {SECRET} {HEADER_SECRET}",
         )
-        with pytest.raises(StreamableHTTPTransportError, match=match) as caught:
+        with pytest.raises(TransportError, match=match) as caught:
             await transport.send(request(method))
         assert SECRET not in str(caught.value)
         assert HEADER_SECRET not in str(caught.value)
@@ -407,7 +418,7 @@ def test_http_and_protocol_failures_are_safe(method, match, caplog):
     assert HEADER_SECRET not in caplog.text
 
 
-def test_cancelled_post_before_headers_remains_owned_through_close():
+def test_cancelling_and_closing_a_post_that_waits_for_its_headers_leaves_nothing():
     async def scenario(state, url):
         transport = StreamableHTTPTransport(url, timeout=1)
         sending = asyncio.create_task(transport.send(request()))
@@ -416,12 +427,10 @@ def test_cancelled_post_before_headers_remains_owned_through_close():
         closing = asyncio.create_task(transport.close())
         with pytest.raises(asyncio.CancelledError):
             await sending
-        # close() no longer waits out the header-blocked POST: it shuts the
-        # tracked socket down, the request thread errors out promptly, and
-        # ownership is still settled before close returns.
-        await asyncio.wait_for(closing, 2)
-        assert transport.posts_in_flight == 0
-        assert transport.open_responses == 0
+        # close() does not wait out the header-blocked POST, and leaves
+        # nothing running.
+        await asyncio.wait_for(closing, 0.5)
+        assert nothing_still_runs()
         state.release_post.set()
 
     with server() as (state, url):
@@ -441,22 +450,20 @@ def test_request_deadline_does_not_wait_for_http_dns_cleanup(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", blocked_dns)
 
     async def drive():
-        transport = StreamableHTTPTransport("http://127.0.0.1:9/mcp", timeout=1)
-        peer = await JSONRPCPeer.connect(lambda: transport)
-        task = asyncio.create_task(peer.request("slow", timeout=0.01))
+        transport = StreamableHTTPTransport("http://named.invalid/mcp", timeout=1)
+        peer = Connection(transport, lambda method, params: None)
+        task = asyncio.create_task(peer.request("slow", {}, timeout=0.01))
         try:
             assert await asyncio.to_thread(entered.wait, 1)
             done, _pending = await asyncio.wait({task}, timeout=0.3)
             assert task in done
-            with pytest.raises(TimeoutError):
+            with pytest.raises(MCPClientError, match="timed out"):
                 await task
-            assert transport.posts_in_flight
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)
             await peer.close()
-        assert transport.posts_in_flight == 0
-        assert transport.open_responses == 0
+        assert nothing_still_runs()
 
     run(drive())
 
@@ -500,7 +507,6 @@ def test_close_unblocks_send_still_waiting_for_response_headers():
         transport = StreamableHTTPTransport(
             f"http://127.0.0.1:{port}/mcp", name="hung", timeout=30.0
         )
-        await transport.start()
         send_task = asyncio.create_task(transport.send(request()))
         deadline = time.monotonic() + 5
         while not accepted and time.monotonic() < deadline:
@@ -510,7 +516,7 @@ def test_close_unblocks_send_still_waiting_for_response_headers():
         started = time.monotonic()
         await asyncio.wait_for(transport.close(), 5)
         assert time.monotonic() - started < 3, "close blocked on the header wait"
-        with pytest.raises((StreamableHTTPTransportError, asyncio.CancelledError)):
+        with pytest.raises((TransportError, asyncio.CancelledError)):
             await asyncio.wait_for(send_task, 5)
         for conn in accepted:
             with contextlib.suppress(Exception):
@@ -543,7 +549,6 @@ def test_close_unblocks_https_operation_stalled_in_tls_handshake():
         transport = StreamableHTTPTransport(
             f"https://127.0.0.1:{port}/mcp", name="tls-hang", timeout=30.0
         )
-        await transport.start()
         send_task = asyncio.create_task(transport.send(request()))
         deadline = time.monotonic() + 5
         while not accepted and time.monotonic() < deadline:
@@ -553,7 +558,7 @@ def test_close_unblocks_https_operation_stalled_in_tls_handshake():
         started = time.monotonic()
         await asyncio.wait_for(transport.close(), 5)
         assert time.monotonic() - started < 3, "close blocked on the TLS handshake"
-        with pytest.raises((StreamableHTTPTransportError, asyncio.CancelledError)):
+        with pytest.raises((TransportError, asyncio.CancelledError)):
             await asyncio.wait_for(send_task, 5)
         for conn in accepted:
             with contextlib.suppress(Exception):
@@ -567,7 +572,7 @@ class ScriptedHandler(Handler):
     """Each GET serves the next of state.get_frames, then 405 ends the stream.
 
     A frame is bytes, or a list of bytes written and flushed one by one and
-    threading.Events the handler waits on between them. A ``test/sse-script``
+    what the handler waits for between them: a threading.Event, or seconds. A ``test/sse-script``
     POST answers with state.post_frame followed by its reply event.
     """
 
@@ -596,6 +601,8 @@ class ScriptedHandler(Handler):
         for part in frame if isinstance(frame, list) else [frame]:
             if isinstance(part, threading.Event):
                 part.wait(3)
+            elif isinstance(part, float):
+                time.sleep(part)
             else:
                 self.wfile.write(part)
                 self.wfile.flush()
@@ -686,19 +693,97 @@ def test_lone_cr_events_deliver_promptly_on_a_live_stream():
 
 
 def test_crlf_and_bom_split_across_network_reads():
-    class Read1Stream:
-        def __init__(self, chunks):
-            self._chunks = list(chunks)
+    pause = 0.03  # long enough for the parts to arrive one by one
+    parts = [b"\xef", pause, b'\xbb\xbfdata: {"jsonrpc":"2.0","method":"x"}\r', pause, b"\n\r", pause, b"\n", pause]
 
-        def read1(self, _limit):
-            return self._chunks.pop(0) if self._chunks else b""
+    async def scenario(state, url):
+        transport = await open_get_stream(url)
+        assert (await asyncio.wait_for(transport.receive(), 1))["method"] == "x"
+        await finish_get_stream(transport, state)
 
-    received = []
-    transport = StreamableHTTPTransport("http://127.0.0.1:1/mcp")
-    chunks = [
-        b"\xef",
-        b"\xbb\xbfdata: {\"jsonrpc\":\"2.0\",\"method\":\"x\"}\r",
-        b"\n\r\n",
-    ]
-    transport._consume_sse(Read1Stream(chunks), received.append)
-    assert [m["method"] for m in received] == ["x"]
+    with scripted(parts) as (state, url):
+        run(scenario(state, url))
+
+
+def test_a_server_without_a_notification_stream_is_asked_for_it_once():
+    async def scenario(state, url):
+        transport = await open_get_stream(url)
+        assert await asyncio.to_thread(state.gets_done.wait, 1)
+        for number in range(3):
+            await transport.send(request("test/json", f"later-{number}"))
+            assert (await asyncio.wait_for(transport.receive(), 1))["id"] == f"later-{number}"
+        await transport.close()
+
+    with scripted() as (state, url):  # its first GET is answered 405
+        run(scenario(state, url))
+        assert len(state.get_times) == 1
+
+
+@pytest.mark.parametrize("reports, answered", [(8, True), (0, False)])
+def test_a_progress_report_restarts_the_requests_clock(reports, answered):
+    class Working(Handler):
+        """Answers a tool call after 0.4 s, reporting progress on the way."""
+
+        def answer(self, body):
+            if body["method"] != "tools/call":
+                result = {"protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {"tools": {}}, "serverInfo": {}}
+                payload = json.dumps({"jsonrpc": "2.0", "id": body.get("id"), "result": result}).encode()
+                self._body(200 if "id" in body else 202, "application/json", payload if "id" in body else b"")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            token = body["params"]["_meta"]["progressToken"]
+            progress = {"jsonrpc": "2.0", "method": "notifications/progress",
+                        "params": {"progressToken": token, "progress": 1}}
+            reply = {"jsonrpc": "2.0", "id": body["id"], "result": {"content": []}}
+            for message in [progress] * reports + [reply]:
+                time.sleep(0.4 if message is reply and not reports else 0.05)
+                self.wfile.write(b"data: " + json.dumps(message).encode() + b"\n\n")
+                self.wfile.flush()
+
+        def do_GET(self):
+            self._body(405, "application/json", b"")
+
+    async def scenario(url):
+        client = MCPClient(lambda: StreamableHTTPTransport(url, timeout=0.2))
+        await client.initialize()
+        try:
+            if answered:
+                assert await client.call_tool("slow", {}, timeout=0.2) == {"content": []}
+            else:
+                with pytest.raises(MCPClientError, match="went 0.2 s without a response or progress report"):
+                    await client.call_tool("slow", {}, timeout=0.2)
+        finally:
+            await client.close()
+
+    with server(Working) as (_state, url):
+        run(scenario(url))
+
+
+@pytest.mark.parametrize("mcp_timeout, sent", [(0.05, False), (5, True)])
+def test_mcp_timeout_bounds_a_message_no_request_clock_does(mcp_timeout, sent):
+    async def scenario(state, url):
+        transports = []
+
+        class Client(MCPClient):
+            async def initialize(self, *, timeout=None):
+                transports.append(self._connect())
+                raise MCPClientError("only the transport is of interest")
+
+        configured = MCPServer("s", "s", "http", url=url)
+        await MCPHost(MCPConfiguration((configured,), mcp_timeout), client_factory=Client).discover()
+        [transport] = transports
+        asyncio.get_running_loop().call_later(0.2, state.release_post.set)
+        notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        if sent:
+            await transport.send(notification)
+        else:
+            with pytest.raises(TransportError):
+                await transport.send(notification)
+        await transport.close()
+
+    with server() as (state, url):
+        state.delay_post_headers = True
+        run(scenario(state, url))

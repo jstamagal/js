@@ -29,7 +29,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ class CallUsage:
     cost: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return dict(vars(self))
 
 
 @dataclass
@@ -151,6 +151,20 @@ def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | No
     return dollars / 1_000_000
 
 
+def _tiers(model: str, provider_id: str | None) -> tuple[Any, ...] | None:
+    try:
+        return model_metadata.model_prices(model, provider_id)
+    except Exception:  # noqa: BLE001 - a catalog failure leaves the call unpriced
+        return None
+
+
+def _factor(model: str, provider_id: str | None, at: float) -> float:
+    try:
+        return opencode_go_prices.call_factor(model, provider_id, at)
+    except Exception:  # noqa: BLE001 - a broken price list leaves the base price
+        return 1.0
+
+
 def cache_savings(call: CallUsage, at: float) -> float:
     """Dollars the cache reads of a priced ``call`` made at epoch ``at``
     saved: what they would have cost at the input rate less what they cost,
@@ -158,48 +172,25 @@ def cache_savings(call: CallUsage, at: float) -> float:
     unpriced call or one with no cache reads."""
     if call.cost is None or not call.cache_read_tokens:
         return 0.0
-    try:
-        tiers = model_metadata.model_prices(call.model, call.provider)
-    except Exception:  # noqa: BLE001 - a catalog failure saves nothing
+    tiers = _tiers(call.model, call.provider)
+    if not tiers:
         return 0.0
-    tokens = {name: getattr(call, name) for name in _TOKEN_FIELDS}
-    paid = call_cost(tokens, tiers)
-    uncached = call_cost({**tokens, "cache_read_tokens": 0}, tiers)
-    if paid is None or uncached is None or uncached <= paid:
-        return 0.0
-    try:
-        factor = opencode_go_prices.call_factor(call.model, call.provider, at)
-    except Exception:  # noqa: BLE001 - a broken price list leaves the base price
-        factor = 1.0
-    return (uncached - paid) * factor
+    tokens = call.as_dict()
+    saved = call_cost({**tokens, "cache_read_tokens": 0}, tiers) - call_cost(tokens, tiers)
+    return saved * _factor(call.model, call.provider, at) if saved > 0 else 0.0
 
 
 def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | None = None) -> CallUsage:
     """The `CallUsage` of an SDK usage object (None when the provider sent
     none), priced from the catalog, with the time-of-day factor of the route
     at epoch ``at`` (now by default), the time the call is recorded at."""
+    tokens = {name: _count(getattr(usage, name, 0)) for name in _TOKEN_FIELDS}
     raw = getattr(usage, "raw", None)
-    tokens = {
-        "input_tokens": _count(getattr(usage, "input_tokens", 0)),
-        "output_tokens": _count(getattr(usage, "output_tokens", 0)),
-        "cache_read_tokens": _count(getattr(usage, "cache_read_tokens", 0)),
-        "cache_write_tokens": _count(getattr(usage, "cache_write_tokens", 0)),
-        "reasoning_tokens": _count(getattr(usage, "reasoning_tokens", 0)),
-    }
     if isinstance(raw, dict) and "cache_creation_input_tokens" in raw:
         tokens["input_tokens"] += tokens["cache_write_tokens"]
-    cost = None
-    if usage is not None:
-        try:
-            tiers = model_metadata.model_prices(model, provider_id)
-        except Exception:  # noqa: BLE001 - a catalog failure leaves the call unpriced
-            tiers = None
-        cost = call_cost(tokens, tiers)
-        if cost:
-            try:
-                cost *= opencode_go_prices.call_factor(model, provider_id, time.time() if at is None else at)
-            except Exception:  # noqa: BLE001 - a broken price list leaves the base price
-                pass
+    cost = call_cost(tokens, _tiers(model, provider_id)) if usage is not None else None
+    if cost:
+        cost *= _factor(model, provider_id, time.time() if at is None else at)
     return CallUsage(model=model, provider=provider_id, cost=cost, **tokens)
 
 
@@ -245,15 +236,14 @@ def _key(session_file: Path | str | None) -> str:
 def load(session_file: Path) -> UsageTotals:
     """The totals of the last `usage` record in `session_file`, or zero."""
     try:
-        with open(session_file, "rb") as stream:
-            lines = stream.read().splitlines()
+        data = Path(session_file).read_bytes()
     except OSError:
         return UsageTotals()
-    for line in reversed(lines):
-        if b'"kind":"usage"' not in line:
-            continue
+    end = len(data)
+    while (found := data.rfind(b'"kind":"usage"', 0, end)) >= 0:
+        end = data.rfind(b"\n", 0, found) + 1
         try:
-            record = json.loads(line)
+            record = json.loads(data[end:].split(b"\n", 1)[0])
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
         if isinstance(record, dict) and record.get("kind") == RECORD_KIND and record.get("version") == RECORD_VERSION:
@@ -346,32 +336,22 @@ def record(usage: Any, *, model: str, provider_id: str | None,
     # force at the time its records carry.
     ts = time.time()
     call = call_usage(usage, model=model, provider_id=provider_id, at=ts)
-    if not sessions:
-        _observe(call)
-        return None
-    first: UsageTotals | None = None
     # One charge per session even when it is named twice (relative and
     # absolute, or through a symlink): dedupe on the resolved key, keeping the
     # first occurrence so the running session stays first.
     unique: dict[str, Path | str | None] = {}
     for session in sessions:
         unique.setdefault(_key(session), session)
-    for index, session in enumerate(unique.values()):
-        live = charge(session, call, ts=ts, seconds=seconds)
-        if index == 0:
-            first = live
-    if meter is not None and meter.on_call is not None and first is not None:
-        try:
-            meter.on_call(call, first)
-        except Exception as exc:  # noqa: BLE001 - an observer never breaks the turn
-            output.failed_once("usage observer", exc)
-    _observe(call)
-    return call
+    live = [charge(session, call, ts=ts, seconds=seconds) for session in unique.values()]
+    if meter is not None and live:
+        _tell(meter.on_call, call, live[0])
+    _tell(call_observer, call)
+    return call if live else None
 
 
-def _observe(call: CallUsage) -> None:
-    if call_observer is not None:
+def _tell(observer: Callable[..., None] | None, *seen: Any) -> None:
+    if observer is not None:
         try:
-            call_observer(call)
+            observer(*seen)
         except Exception as exc:  # noqa: BLE001 - an observer never breaks the turn
             output.failed_once("usage observer", exc)

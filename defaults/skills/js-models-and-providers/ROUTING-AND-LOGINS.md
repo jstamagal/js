@@ -87,7 +87,7 @@ Verified with `endpoint_uri.parse`:
 
 Rules:
 
-- **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy.
+- **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. A UUID is a key too.
 - **Defaults.** No key: `JS_API_KEY`, else an `API_KEY` set with no PROVIDER or BASE_URL, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
 - **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=… API_KEY=…` (`EndpointSpec.as_settings`), so it beats jsrc and env.

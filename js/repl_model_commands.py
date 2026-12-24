@@ -50,6 +50,7 @@ def asked_model(arg: str, route: routing.ModelRoute) -> routing.Ask | None:
         provider_id=route.provider_id,
         provider_base_url=route.base_url,
         provider_api_key=route.api_key,
+        provider_headers=route.headers,
         model=route.model,
     )
     if not selected:

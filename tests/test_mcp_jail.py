@@ -42,7 +42,7 @@ def stdio_server(script: Path, name: str = "files") -> MCPServer:
 
 
 def host_for(context: ToolContext | None, *servers: MCPServer) -> MCPHost:
-    host = MCPHost(MCPConfiguration(servers), request_timeout=20)
+    host = MCPHost(MCPConfiguration(servers, 20))
     host.tool_context = context
     return host
 
@@ -125,6 +125,9 @@ def test_http_server_is_reached_from_a_jailed_run_as_the_network_is(jailed):
                        url="http://127.0.0.1:9/mcp")
 
     class Client:
+        capabilities = {"tools": {}}
+        instructions = ""
+
         def __init__(self, _factory, **kwargs):
             self.initialized = False
 

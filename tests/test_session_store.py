@@ -26,7 +26,7 @@ from js import (
     usage,
 )
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.model_client import ModelStreamResult
 from js.session_catalog import (
     append_title,
@@ -322,7 +322,7 @@ def test_a_no_save_repl_on_a_named_session_reads_it_and_writes_nothing(monkeypat
     _repl(monkeypatch, ["--session", "kept"], ["hello"], [])
     [session] = _all_sessions()
     before = session.read_bytes()
-    history = [m["content"] for m in load_messages(session)]
+    history = [m["content"] for m in load_replay_messages(session)]
     seen: list[list[str]] = []
 
     def turn(cfg, system, messages, *a, **k):
@@ -402,7 +402,7 @@ def test_a_branch_records_its_parent_and_the_id_of_the_message_it_split_at(tmp_p
     branch = branch_session(parent, split, cwd=tmp_path, agent="defaultagent", mode="repl")
 
     assert branch.parent.parent == parent.parent.parent and branch != parent
-    assert [m["content"] for m in load_messages(branch)] == ["m1", "m2"]
+    assert [m["content"] for m in load_replay_messages(branch)] == ["m1", "m2"]
     metadata = first_metadata(branch)
     assert metadata["branched_from"] == {"session": session_store.link_name(parent), "message": split}
     copied = [record for record in _lines(branch) if record["kind"] == "message"]
@@ -483,7 +483,7 @@ def test_a_torn_last_line_does_not_swallow_the_next_record(tmp_path):
 
     M.append_message(session, {"role": "user", "content": "two"})
 
-    assert [m["content"] for m in load_messages(session)] == ["one", "two"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "two"]
 
 
 def test_replay_ignores_ids_and_parents(tmp_path):
@@ -531,7 +531,7 @@ def test_session_name_resumes_from_any_directory(monkeypatch, tmp_path):
 
     [session] = _all_sessions()
     assert session.parent == session_store.folder_for(tmp_path / "a") / "shared"
-    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
 
 
 def test_a_name_in_two_other_folders_is_refused_with_both_paths(monkeypatch, tmp_path, capsys):
@@ -552,7 +552,7 @@ def test_a_name_in_two_other_folders_is_refused_with_both_paths(monkeypatch, tmp
     # The current directory's folder comes first, so there it is not ambiguous.
     monkeypatch.chdir(tmp_path / "a")
     assert cli.main(["--session", "dup", "-p", "mine"]) == 0
-    assert [m["content"] for m in load_messages(found[0])][-2:] == ["mine", "OK"]
+    assert [m["content"] for m in load_replay_messages(found[0])][-2:] == ["mine", "OK"]
 
 
 def test_a_generated_name_resumes_from_another_directory(monkeypatch, tmp_path):
@@ -565,7 +565,7 @@ def test_a_generated_name_resumes_from_another_directory(monkeypatch, tmp_path):
     assert cli.main(["--session", session.parent.name, "-p", "two"]) == 0
 
     assert _all_sessions() == [session]
-    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
 
 
 def test_a_bare_session_flag_is_the_pickers_and_starts_nothing(monkeypatch, tmp_path):
@@ -585,7 +585,7 @@ def test_last_finds_the_latest_session_from_another_directory(monkeypatch, tmp_p
     assert cli.main(["--last", "-p", "two"]) == 0
 
     [session] = _all_sessions()
-    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
 
 
 def test_lp_resumes_the_last_session_on_its_model_route_and_effort(monkeypatch, tmp_path):
@@ -602,7 +602,7 @@ def test_lp_resumes_the_last_session_on_its_model_route_and_effort(monkeypatch, 
     assert cli.main(["-lp", "two"]) == 0
 
     [session] = _all_sessions()
-    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
     keys = ("model_id", "provider_id", "provider_base_url", "reasoning_effort")
     assert [seen[1][k] for k in keys] == [seen[0][k] for k in keys]
     assert seen[1]["model_id"] == "first-model" and seen[1]["reasoning_effort"] == "high"
@@ -629,7 +629,7 @@ def test_a_branch_starts_its_usage_totals_at_zero(tmp_path):
 
     assert usage.load(parent).input_tokens == 50
     assert usage.load(branch).calls == 0
-    assert [m["content"] for m in load_messages(branch)] == ["m1", "m2"]
+    assert [m["content"] for m in load_replay_messages(branch)] == ["m1", "m2"]
 
 
 # --- chat names ------------------------------------------------------------------
@@ -660,7 +660,7 @@ def test_a_given_name_is_the_directory_name_as_given_and_resumes(monkeypatch, tm
 
     [session] = _all_sessions()
     assert session.parent == session_store.folder_for(Path.cwd()) / "troop-1-kivu.v2"
-    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+    assert [m["content"] for m in load_replay_messages(session)] == ["one", "OK", "two", "OK"]
 
 
 def test_no_lock_file_sits_in_or_beside_a_chat_directory(monkeypatch, tmp_path):

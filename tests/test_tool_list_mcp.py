@@ -18,6 +18,8 @@ from js.toolkit.registry import build_default_registry
 class Client:
     """A connected server with two tools and one resource."""
     started: list[str] = []
+    capabilities = {"tools": {}, "resources": {}}
+    instructions = ""
 
     def __init__(self, _factory, **kwargs):
         self.initialized = False
@@ -31,10 +33,9 @@ class Client:
         return [{"name": "term_start", "description": "run a command", "inputSchema": {"type": "object"}},
                 {"name": "term_stop", "description": "stop it", "inputSchema": {"type": "object"}}]
 
-    async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
-        from js.mcp.types import CallToolResult
+    async def call_tool(self, name, arguments, *, timeout=None):
         self.calls.append(name)
-        return CallToolResult(content=[{"type": "text", "text": f"ran {name}"}])
+        return {"content": [{"type": "text", "text": f"ran {name}"}]}
 
     async def list_resources(self, *, timeout=None):
         return [{"uri": "file:///x", "name": "x"}]

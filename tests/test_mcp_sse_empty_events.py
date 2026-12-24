@@ -6,7 +6,8 @@ import threading
 import pytest
 from test_mcp_http_transport import finish_get_stream, open_get_stream, request, scripted
 
-from js.mcp.transports import StreamableHTTPTransport, StreamableHTTPTransportError
+from js.mcp.client import TransportError
+from js.mcp.transports import StreamableHTTPTransport
 
 
 @pytest.mark.parametrize("frame", [
@@ -45,7 +46,7 @@ def test_nonempty_invalid_sse_data_remains_protocol_error(frame):
     async def scenario(url):
         transport = await open_get_stream(url)
         # The failure is the next thing received: no event was emitted first.
-        with pytest.raises(StreamableHTTPTransportError):
+        with pytest.raises(TransportError):
             await asyncio.wait_for(transport.receive(), 1)
         await transport.close()
 

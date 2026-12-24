@@ -9,6 +9,7 @@ import hashlib
 import json
 import lzma
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -137,7 +138,7 @@ def test_a_rotated_session_keeps_its_bytes_and_its_place_in_the_mirror(project):
 
 def test_a_rotated_session_is_listed_searched_and_read(project):
     session = _session(project, "2026-09-01T1200-ab12", "the zebra crossing")
-    rows_before = [row.lines for row in session_text.rows(session)]
+    rows_before = [row.lines for row in session_text.parse(session).rows()]
 
     _rotate()
 
@@ -147,7 +148,7 @@ def test_a_rotated_session_is_listed_searched_and_read(project):
     [listed] = [record for record in listing if record["path"] == str(session)]
     assert listed["user_turns"] == 1
     assert listed["archived"] is True
-    assert [row.lines for row in session_text.rows(session)] == rows_before
+    assert [row.lines for row in session_text.parse(session).rows()] == rows_before
     name = session.parent.name
     assert session_store.find(name, Path(name), session.parent.parent) == session
     assert not session.exists()
@@ -162,7 +163,7 @@ def test_resolving_a_rotated_session_restores_it_and_says_so(project, capsys):
 
     assert found == session
     assert _digest(session) == digest
-    assert len(memory.load_messages(session)) == 2
+    assert len(memory.load_replay_messages(session)) == 2
     assert "kept" in capsys.readouterr().err
 
 
@@ -172,7 +173,7 @@ def test_appending_to_a_rotated_session_continues_it(project):
 
     memory.append_message(session, {"role": "user", "content": "more words"})
 
-    assert [m["content"] for m in memory.load_messages(session)] == ["first words", "noted", "more words"]
+    assert [m["content"] for m in memory.load_replay_messages(session)] == ["first words", "noted", "more words"]
     assert not archive.archives_of(session)
 
 
@@ -206,12 +207,10 @@ def test_a_file_another_process_has_open_is_not_rotated(project):
     session = _session(project, "2026-09-01T1200-ab12", "open")
     log = _log("troop/run-1.log")
     holder = subprocess.Popen(
-        [sys.executable, "-c", "import sys; a = open(sys.argv[1]); b = open(sys.argv[2]); sys.stdin.read()",
+        [sys.executable, "-c", "import sys; a = open(sys.argv[1]); b = open(sys.argv[2]); print('open', flush=True); sys.stdin.read()",
          str(session), str(log)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
-        while not ({rotate._identity(session), rotate._identity(log)} <= rotate._open_files()):
-            assert holder.poll() is None
-            time.sleep(0.01)
+        assert holder.stdout.readline() == b"open\n"
         _rotate()
     finally:
         holder.communicate(b"")
@@ -221,14 +220,15 @@ def test_a_file_another_process_has_open_is_not_rotated(project):
 def test_a_log_opened_while_it_was_compressed_stays(project, monkeypatch):
     log = _log("troop/run-1.log")
     digest = _digest(log)
-    calls = []
+    settle = archive._settle
 
-    def opened_during_compression():
-        calls.append(1)
-        return set() if len(calls) == 1 else {rotate._identity(log)}
+    def opened_during_compression(out, info):
+        settle(out, info)
+        monkeypatch.setattr(archive, "held_open", open(log, "ab"), raising=False)
 
-    monkeypatch.setattr(rotate, "_open_files", opened_during_compression)
-    tally = rotate.rotate(rotate.parse_age("30d"), "xz")
+    monkeypatch.setattr(archive, "_settle", opened_during_compression)
+    tally = _rotate()
+    archive.held_open.close()
 
     assert _digest(log) == digest
     assert [path for path, _ in tally.skipped] == [log]
@@ -244,16 +244,14 @@ def test_a_session_someone_is_in_is_not_rotated(project):
     assert tally.files == 0
 
 
-def test_a_session_whose_write_lock_is_held_is_not_rotated(project, monkeypatch):
+def test_a_session_whose_write_lock_is_held_is_not_rotated(project):
     session = _session(project, "2026-09-01T1200-ab12", "being written")
-    # The lock alone, as a writer in another mount namespace would hold it.
-    monkeypatch.setattr(rotate, "_open_files", set)
     with open(session, "rb") as held:
         fcntl.flock(held.fileno(), fcntl.LOCK_EX)
         tally = _rotate()
     assert session.is_file()
     assert not archive.archives_of(session)
-    assert [path for path, _ in tally.skipped] == [session]
+    assert tally.files == 0
 
 
 def test_a_young_chat_and_its_logs_stay_and_an_old_chat_goes_whole(project):
@@ -300,6 +298,36 @@ def test_a_dry_run_restore_changes_nothing(project, capsys):
     assert _tree(paths.home()) == before
     assert not session.exists()
     assert session.parent.name in capsys.readouterr().out
+
+
+def test_a_file_goes_only_once_the_way_to_its_copy_is_on_the_disk(project, monkeypatch):
+    """A new directory's entry reaches the disk with its parent's fsync: until
+    then a power cut can take the copy with it."""
+    live = _session(project, "chat", "words")
+    archived = archive.archive_path(live, "xz")
+    synced: set[Path] = set()
+    fsync, unlink = os.fsync, Path.unlink
+
+    def note(descriptor):
+        synced.add(Path(os.readlink(f"/proc/self/fd/{descriptor}")))
+        fsync(descriptor)
+
+    def removed(path, missing_ok=False):
+        gone_for = {live: archived, archived: live}.get(path)
+        if gone_for is not None:
+            assert gone_for.is_file()
+            assert {parent for parent in gone_for.parents if parent.is_relative_to(paths.var_dir())} <= synced
+            seen.append(path)
+        unlink(path, missing_ok=missing_ok)
+
+    seen: list[Path] = []
+    monkeypatch.setattr(os, "fsync", note)
+    monkeypatch.setattr(Path, "unlink", removed)
+    archive.archive_file(live, "xz")
+    synced.clear()
+    shutil.rmtree(paths.sessions_root())
+    assert archive.restore(live)
+    assert seen == [live, archived]
 
 
 def test_restore_puts_one_chat_back_with_its_logs(project):
@@ -360,7 +388,8 @@ def test_bulk_restore_uses_only_rotation_namespaces(project):
 def test_rotation_cannot_remove_a_log_while_restore_is_publishing(project, monkeypatch):
     log = _log("run.log")
     original = log.read_bytes()
-    archived = archive.archive_file(log, "xz").archive
+    archive.archive_file(log, "xz")
+    [archived] = archive.archives_of(log)
     original_sync = archive._fsync_dir
     attempted = []
 
@@ -404,7 +433,8 @@ def test_corrupt_archive_does_not_interrupt_bulk_restore(project, corrupt):
     bad = _log("a.log")
     good = _log("z.log")
     original = good.read_bytes()
-    bad_archive = archive.archive_file(bad, "xz").archive
+    archive.archive_file(bad, "xz")
+    [bad_archive] = archive.archives_of(bad)
     archive.archive_file(good, "xz")
     bad_archive.write_bytes(corrupt)
 
@@ -453,10 +483,7 @@ def test_a_rotation_that_fails_before_the_rename_leaves_the_original(project, mo
     session = _session(project, "2026-09-01T1200-ab12", "stale")
     digest = _digest(session)
 
-    def broken(*_args):
-        raise OSError("disk went away")
-
-    monkeypatch.setattr(archive, "_digest_archive", broken)
+    monkeypatch.setattr(archive, "_bytes_held", lambda archived, live: None)   # the archive does not read back
     tally = _rotate()
 
     assert _digest(session) == digest
@@ -476,7 +503,7 @@ def test_a_rotation_stopped_before_the_original_was_removed_reads_and_rotates_ag
     os.utime(session, (OLD, OLD))
     assert copy.is_file() and session.is_file()
 
-    assert memory.load_messages(session)[0]["content"] == "stale"
+    assert memory.load_replay_messages(session)[0]["content"] == "stale"
     _rotate()
 
     assert not session.exists()
@@ -544,7 +571,7 @@ def test_gz_round_trips(project):
     assert archive.archive_path(session, "gz").is_file()
     assert not session.exists()
     # Loading the conversation puts it back.
-    assert memory.load_messages(session)[0]["content"] == "stale"
+    assert memory.load_replay_messages(session)[0]["content"] == "stale"
     assert _digest(session) == digest
     assert not archive.archives_of(session)
 

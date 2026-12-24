@@ -21,7 +21,6 @@ from js import (
     model_metadata,
     observer,
     opencode_go_prices,
-    oslock,
     paths,
 )
 
@@ -76,10 +75,6 @@ def isolated_user_profile(monkeypatch, tmp_path):
     # confine the next test's tools.
     yield
     jail.leave()
-    # A test's home is held for the rest of the process once a chat starts
-    # in it (`oslock.hold_home`); the next test has a home of its own.
-    for held_home in list(oslock._homes):
-        oslock.release_home(Path(held_home))
     os.environ.clear()
     os.environ.update(environ)
 
@@ -235,8 +230,6 @@ def local_model_catalog(monkeypatch, fresh_model_catalog):
     # opencode-go's price list: read from the test's cache, never downloaded.
     monkeypatch.setattr(opencode_go_prices, "_start_refresher", lambda age_max: None)
     monkeypatch.setattr(opencode_go_prices, "_http_get", lambda url, **kwargs: no_download(url))
-    monkeypatch.setattr(opencode_go_prices, "_checked", [])
-    monkeypatch.setattr(opencode_go_prices, "_loaded", [])
 
 
 @pytest.fixture(autouse=True)

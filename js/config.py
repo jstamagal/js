@@ -357,7 +357,6 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
     if len(relative_path.parts) != 1:
         raise ValueError(msgs.SESSION_NAME_NESTED.said(session=session))
 
-    _session_store.hold_home_for(sessions_dir)
     sessions_dir.mkdir(parents=True, exist_ok=True)
     parent = sessions_dir
     for component in relative_path.parts:
