@@ -39,15 +39,19 @@ def test_catalog_is_read_once_while_unchanged(monkeypatch):
     assert len(reads) == 1
 
 
-def test_catalog_is_read_again_when_its_files_change(monkeypatch):
+def test_catalog_is_read_again_when_a_refresh_replaces_it(monkeypatch, tmp_path):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
     providers._catalog_providers()
-    status = paths.model_catalog_status_path()
-    stamp = os.stat(status)
-    os.utime(status, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000))
+    refreshed = tmp_path / "refreshed.sqlite"
+    refreshed.write_bytes(paths.model_catalog_db_path().read_bytes())
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: refreshed)
     providers._catalog_providers()
-    assert len(reads) == 2
+    newer = tmp_path / "newer.sqlite"
+    newer.write_bytes(refreshed.read_bytes())
+    os.replace(newer, refreshed)
+    providers._catalog_providers()
+    assert len(reads) == 3
 
 
 def test_catalog_is_rechecked_after_the_recheck_interval(monkeypatch):

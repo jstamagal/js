@@ -472,10 +472,10 @@ def _catalog_providers() -> dict[str, ProviderDef]:
 
     This runs on every routing lookup, several times per model call, and the
     catalog is a SQLite file that only changes when a refresh replaces it. The
-    rows are kept with the identity (path, inode, size, mtime) of the catalog
-    and its status file and returned again while both are unchanged; the full
-    read, including the staleness check that can refresh the catalog, runs
-    again when either changes or after `_CATALOG_RECHECK_S`.
+    rows are kept with the file's identity (path, inode, size, mtime) and
+    returned again while it is unchanged; the full read, including the
+    staleness check that can refresh the catalog, runs again when it changes
+    or after `_CATALOG_RECHECK_S`.
     """
     global _dynamic
     from . import model_metadata
@@ -506,16 +506,13 @@ _dynamic: tuple[tuple, float, dict[str, ProviderDef]] | None = None
 
 
 def _catalog_identity() -> tuple:
-    """What a change to the catalog or its status file changes."""
-    parts: list[tuple] = []
-    for path in (str(paths.model_catalog_db_path()), str(paths.model_catalog_status_path())):
-        try:
-            info = os.stat(path)
-        except OSError:
-            parts.append((path, None))
-        else:
-            parts.append((path, info.st_ino, info.st_size, info.st_mtime_ns))
-    return tuple(parts)
+    """What a change to the catalog changes."""
+    path = str(paths.model_catalog_db_path())
+    try:
+        info = os.stat(path)
+    except OSError:
+        return path, None
+    return path, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def login_providers() -> tuple[ProviderDef, ...]:
@@ -608,9 +605,10 @@ def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
         return None
     # js's own providers first, so a catalog entry on the same URL cannot make
     # a login ambiguous.
+    spelled = (base, base + "/")
     for known in (builtin.values(), catalog.values()):
         matches = [p for p in known
-                   if not p.local and p.default_base_url and p.default_base_url.rstrip("/") == base
+                   if p.default_base_url in spelled and not p.local
                    and (p.effective_sdk_provider_id or "openai") == sdk]
         if matches:
             return matches[0] if len(matches) == 1 else None
