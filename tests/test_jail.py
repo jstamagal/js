@@ -28,6 +28,7 @@ from js import (
     attach,
     cli,
     dotenv,
+    held,
     jail,
     media,
     paranoid,
@@ -51,6 +52,7 @@ from js.toolkit import (
     call_tool,
     outcome,
     python_kernel,
+    results,
     shell,
     terminal,
     toolbox,
@@ -233,6 +235,29 @@ def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_pat
 
     assert (jailed.cwd / swapped).is_symlink()
     assert SECRET not in result
+    assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
+
+
+@needs_bwrap
+@pytest.mark.parametrize("planted", ["/tmp", "held content", "held folder", "spilled results"])
+def test_a_link_planted_among_js_own_files_leads_nowhere(jailed, tmp_path, planted):
+    """One command puts a link in the place of what js, or the next command's
+    jail, uses by name; what the jail showed there it still reads."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f.txt").write_text(SECRET)
+    first = held.hold(jailed, "a held text", "n.txt")
+    results.spill_oversized_result("spilled " * 99, 100, spill_dir=jailed.tool_results_dir)
+    at, target = {"/tmp": (jail.active().tmp, outside), "held content": (first.path, outside / "f.txt"),
+                  "held folder": (held.held_dir(), outside), "spilled results": (jailed.tool_results_dir, outside)}[planted]
+
+    run_shell(f"cat {first.path} {jailed.tool_results_dir}/* > shown; mv {at} {at}.was; ln -s {target} {at}", jailed)
+
+    assert "a held textspilled spilled" in (jailed.cwd / "shown").read_text()
+    assert SECRET not in run_shell("cat /tmp/f.txt; echo new > /tmp/new.txt", jailed)[1]
+    assert held.load(jailed, first.id).text == "a held text"
+    held.hold(jailed, "another text", "n.txt")
+    results.spill_oversized_result("more " * 99, 100, spill_dir=jailed.tool_results_dir)
     assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
 
 
