@@ -482,14 +482,14 @@ def test_plain_stdout_shows_a_subagent_start():
         opened = console.trace_call(telemetry, context, "fetch_all", {"url": "x"})
         console.trace_result(telemetry, context, "fetch_all", big, args={"url": "x"}, exchange=opened)
         tasks = {"tasks": ["review 9b142f1"]}
-        opened = console.trace_call(telemetry, context, "coder", tasks)
+        opened = console.trace_call(telemetry, context, "do", tasks)
         started = _plain(out.getvalue())
-        console.trace_result(telemetry, context, "coder", "verdict: problem", args=tasks, exchange=opened)
+        console.trace_result(telemetry, context, "do", "verdict: problem", args=tasks, exchange=opened)
         console.settle_tool_trace(telemetry)
 
     shown = _plain(out.getvalue())
     assert "line 2" in "\n".join(shown) and "line 3" not in "\n".join(shown)
-    assert any("coder" in row for row in started)
+    assert any("do" in row for row in started)
 
 
 @pytest.mark.parametrize("rail", ["▌", "|"])

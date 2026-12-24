@@ -75,13 +75,13 @@ def _chat(tmp_path: Path) -> tuple[Path, Path]:
     call charged to both chats, as `usage.record` charges it."""
     chat = tmp_path / "var" / "sessions" / "-proj" / "repl-2026-12-17-16-01"
     parent = chat / "session.jsonl"
-    child = chat / paths.AGENTS_DIR / "subagents__coder-01" / "session.jsonl"
+    child = chat / paths.AGENTS_DIR / "subagents__do-01" / "session.jsonl"
     _append(parent, {"kind": "session_metadata", "ts": START, "agent": "defaultagent"})
     _message(parent, START + 1, {"role": "user", "content": "go"})
     usage.charge(parent, _call(), ts=START + 5, seconds=4.0)
     _tool_batch(parent, START + 6, [("ok", OK), ("failed", FAILED)], took=3.0)
     usage.charge(parent, _call(model="no-such-model-xyz", provider=None), ts=START + 20, seconds=2.0)
-    _append(child, {"kind": "session_metadata", "ts": START + 30, "agent": "subagents/coder"})
+    _append(child, {"kind": "session_metadata", "ts": START + 30, "agent": "subagents/do"})
     _tool_batch(child, START + 31, [("ok", OK)], took=1.0)
     sub = _call(input_tokens=200_000, output=10_000, read=100_000)
     for path in (child, parent):
@@ -107,7 +107,7 @@ def test_the_totals_add_up_from_the_records_subagent_included(tmp_path):
     assert total.cost == pytest.approx(recorded.cost)
     assert (summary.tools.calls, summary.tools.failed) == (2, 1)
     assert (summary.subagent_tools.calls, summary.subagent_tools.failed) == (1, 0)
-    assert summary.subagent_runs == {"subagents/coder": 1}
+    assert summary.subagent_runs == {"subagents/do": 1}
     # API time is the main chat's recorded call seconds; tool time from the
     # call to its last result, parallel calls once.
     assert summary.api_s == pytest.approx(6.0)
@@ -275,11 +275,11 @@ def _one_of_each(tmp_path: Path) -> Path:
     one subagent run with one tool call."""
     chat = tmp_path / "var" / "sessions" / "-proj" / "repl-2026-12-17-16-02"
     parent = chat / "session.jsonl"
-    child = chat / paths.AGENTS_DIR / "subagents__coder-01" / "session.jsonl"
+    child = chat / paths.AGENTS_DIR / "subagents__do-01" / "session.jsonl"
     _tool_batch(parent, START + 1, [("ok", OK)], took=1.0)
     usage.charge(parent, _call(), ts=START + 5, seconds=1.0)
     usage.charge(parent, _call(model="no-such-model-xyz", provider=None), ts=START + 6, seconds=1.0)
-    _append(child, {"kind": "session_metadata", "ts": START + 7, "agent": "subagents/coder"})
+    _append(child, {"kind": "session_metadata", "ts": START + 7, "agent": "subagents/do"})
     _tool_batch(child, START + 8, [("ok", OK)], took=1.0)
     return parent
 

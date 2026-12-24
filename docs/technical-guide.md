@@ -219,6 +219,11 @@ resolution and `tools.yaml` are described in [tool-system.md](tool-system.md).
 No entries means no tools exposed to the model. A `00-tools.yaml` or a
 frontmatter `00*.md` fails the load with a line naming `agent.yaml`.
 
+`snippets` is a list of files of `etc/snippets/`, named without `.md`, whose text
+follows the prompt files in the order given; `read_only: true` takes from the
+agent every tool, and every call of a tool, that writes anything
+([subagents.md](subagents.md)).
+
 `description` is one line on what the agent is for; line breaks in it become
 spaces. `kind` is what its prompt is written for: `subagent` (another agent
 delegates to it and reads its reply), `chat` (it talks with the operator),

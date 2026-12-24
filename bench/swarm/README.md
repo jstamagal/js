@@ -39,7 +39,7 @@ Results for the changes this bench was built for are in
 `repl_lag.py` times what a typist feels in the REPL while subagents stream:
 keystroke to echo. For each N it starts `fake_llm.py --fan-out N` and a real
 `js` REPL in a pty (120x40, a fresh home), types one line so the main agent
-starts N `reader` workers with one `task` call, waits until every worker has
+starts N `look` workers with one `task` call, waits until every worker has
 sent its first request, then types a letter every 100 ms for 20 s without
 pressing Enter and times each until it is drawn back. Each worker streams four
 400-token markdown replies at 80 tok/s, each ending in a tool call (read,

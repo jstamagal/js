@@ -125,7 +125,9 @@ def test_resume_notices_and_last_exchanges_are_in_the_scrollback_before_the_prom
     shown = seen[0]
     assert "Model: cliapiproxy/claude-opus-5" in shown
     assert "Resumed: 8 prior messages" in shown
-    assert "one" not in shown.split("Resumed")[1]
+    # The lines above it name the agent's directory, which may hold any word.
+    shown = shown.split("Resumed")[1]
+    assert "one" not in shown
     for line in ("three", "answer to three", "four", "answer to four"):
         assert line in shown
     assert shown.index("three") < shown.index("answer to three") < shown.index("four") < shown.index("answer to four")

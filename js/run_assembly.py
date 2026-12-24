@@ -270,7 +270,7 @@ def exact_surface(prompt_spec: P.PromptSpec, cfg: Any, tools: Any) -> tuple[P.Pr
             raise policy.ToolPolicyError(msgs.TOOLS_LIST_ENTRY_MATCHES_NOTHING.text(entry=rule.entry.text))
     prompt_spec = replace(prompt_spec, tool_selectors=entries)
     registry = full.select(entries, config=config, warn=False, tool_aliases=prompt_spec.tool_aliases,
-                           subagents=prompt_spec.subagents)
+                           subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     return prompt_spec, registry
 
 
@@ -316,7 +316,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
             cfg = replace(cfg, mcp=None)
         else:
             registry = registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
-                                                subagents=prompt_spec.subagents)
+                                                subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     except policy.ToolPolicyError as exc:
         raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc
     effort = reasoning

@@ -20,18 +20,26 @@ def substitute(text: str, values: dict[str, Any]) -> str:
     return _HOLE.sub(lambda match: str(values[match[1]]), text)
 
 
+def _searched(name: str) -> str:
+    return paths.searched(f"snippets/{name}.md")
+
+
+def file(name: str) -> Path:
+    """The highest layer's file of a required snippet."""
+    path = paths.find(f"snippets/{name}.md")
+    if path is None:
+        raise SnippetError(f"cannot read snippet {name!r}; searched: {_searched(name)}")
+    return path
+
+
 def render(name: str, **values: Any) -> str:
     """Read a required snippet, preserving its whitespace and inserted values."""
-    relative = f"snippets/{name}.md"
-    searched = paths.searched(relative)
+    path = file(name)
     try:
-        path = paths.find(relative)
-        if path is None:
-            raise FileNotFoundError(relative)
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
-        raise SnippetError(f"cannot read snippet {name!r}; searched: {searched}: {exc}") from exc
+        raise SnippetError(f"cannot read snippet {name!r}; searched: {_searched(name)}: {exc}") from exc
     try:
         return substitute(text, values)
     except KeyError as exc:
-        raise SnippetError(f"snippet {name!r} needs {{{{{exc.args[0]}}}}}; searched: {searched}") from exc
+        raise SnippetError(f"snippet {name!r} needs {{{{{exc.args[0]}}}}}; searched: {_searched(name)}") from exc

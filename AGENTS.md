@@ -24,7 +24,7 @@ Reports and proof
 • What went wrong goes at the top of the report, failed runs included.
 • A failing test gets fixed, not loosened, skipped or deleted.
 • A cause you haven't shown is called a guess.
-• Delete only what you made in this run, with trash-put. A worktree, branch or file you didn't create belongs to someone else.
+• Told to delete it: delete it. A worktree, branch or file you didn't create and weren't told to delete belongs to someone else.
 • Ask before changing anything outside the repo you were given, such as the owner's config or another project.
 
 Tests and privacy

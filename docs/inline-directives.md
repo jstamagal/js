@@ -20,11 +20,11 @@ model and saves no session.
 ```bash
 js expand FILE                     # one prompt file, expanded
 echo 'at !{sh pwd}' | js expand    # a snippet from stdin (or: js expand -)
-js expand --agent coder            # the whole system prompt, as sent
-js expand --agent coder -m MODEL   # for that model: its agent.yaml profile applies
-js expand --agent coder --messages -p "task"   # and the turns the message files send
-js expand --agent coder --trace    # each part, each directive, why it was empty
-js expand --agent coder --json     # the same as one JSON object
+js expand --agent subagents/do                          # the whole system prompt, as sent
+js expand --agent subagents/do -m MODEL                 # for that model: its agent.yaml profile applies
+js expand --agent subagents/do --messages -p "task"     # and the turns the message files send
+js expand --agent subagents/do --trace                  # each part, each directive, why it was empty
+js expand --agent subagents/do --json                   # the same as one JSON object
 ```
 
 It is the same code path as a run: the run's setup (`--extra`, `--preset`,

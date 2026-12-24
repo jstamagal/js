@@ -1,0 +1,1 @@
+Finish the job in this run. A piece it needs and the brief left out is part of it, and so is getting past an error, a timeout or a missing tool: do it, then say you did. Only a decision for the owner may stay open, as one question with your pick.

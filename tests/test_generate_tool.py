@@ -64,7 +64,7 @@ def test_arguments_map_to_the_command_line_with_paths_from_the_call_directory(tm
     assert a.first_frame == str(tmp_path / "first.png")
 
 
-@pytest.mark.parametrize("writer", ["defaultagent", "subagents/coder", "util/cleanup", "media/nope"])
+@pytest.mark.parametrize("writer", ["defaultagent", "subagents/do", "util/cleanup", "media/nope"])
 def test_a_writer_outside_media_is_refused(tool, tmp_path, writer):
     text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "writer": writer, "dry_run": True},
                      ToolContext(cwd=tmp_path))

@@ -6,11 +6,14 @@
       "_comment": "The model the main agent runs and how hard it thinks.",
       "_MODEL": "The model js talks to when you don't pass -m, written provider/model. The provider part is the name of a login in ~/.js/etc/auth/logins.toml or a provider js knows. A bare model name with no provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an OpenAI-compatible endpoint.",
       "MODEL": "cpa/claude-opus-5-6",
-      "_EFFORT": "Thinking effort word, sent as typed: one of the words below or any other word. A model js recognizes may take a ladder word as its nearest effort; the run line shows what was sent. Clear with `set -EFFORT`. A subagent's agent.yaml reasoning beats this and the effort it inherits from its parent; only a task call's reasoning beats it.",
+      "_EFFORT": "Thinking effort word, sent as typed: one of the words below or any other word. A model js recognizes may take a ladder word as its nearest effort; the run line shows what was sent. Clear with `set -EFFORT`. A subagent's agent.yaml reasoning beats this and the effort it inherits from its parent; its role's effort in MODEL_ROLES beats that, and a task call's reasoning beats all.",
       "EFFORT": "medium",
-      "_MODEL_ROLES": "A model per kind of job, by role name: default, which is MODEL; smol, for chat titles; vision, fast, slow, task-fast, task-medium, task-high, visual-design, or any name of your own. Each value is one choice or a list of them, the one you want most first. A choice is provider/model, or a family with its lowest version, like gpt-luna >= 6: the newest one your logins list. js runs the first choice there is here, and goes on to the next when one fails. {\"model\": choices, \"effort\": \"high\"} sets an effort too. A role left out falls back: smol to fast to default, the rest to default. js --login's Roles tab edits it; code asks js.model_roles.",
+      "_MODEL_ROLES": "A model per kind of job, by role name: default, which is MODEL; smol, for chat titles; look, do, check and custom, for the subagents of those names, and any other subagent by its own name; vision, fast, slow, visual-design, or any name of your own. Each value is one choice or a list of them, the one you want most first. A choice is provider/model, or a family with its lowest version, like gpt-luna >= 6: the newest one your logins list. js runs the first choice there is here, and goes on to the next when one fails; a subagent stays on the first. {\"model\": choices, \"effort\": \"high\"} sets an effort too. A role left out falls back: smol to fast to default, the rest to default. A subagent whose role is left out, or has nothing here, runs on the model of the agent that starts it. js --login's Roles tab edits it; code asks js.model_roles.",
       "MODEL_ROLES": {
-        "smol": ["claude-sonnet >= 5.6", "gpt-terra >= 6.1", "gpt-luna >= 6", "claude-haiku >= 5.5"]
+        "smol": ["claude-sonnet >= 5.6", "gpt-terra >= 6.1", "gpt-luna >= 6", "claude-haiku >= 5.5"],
+        "look": {"model": "gpt-astra >= 6.3", "effort": "low"},
+        "do": {"model": "claude-opus >= 5.6", "effort": "medium"},
+        "check": {"model": "claude-opus >= 5.6", "effort": "medium"}
       },
       "_AUTO_TITLE": "on: after the first exchange of an untitled chat, the smol role names it the way /name does, and names it again once when the first name could only guess. The top bar shows the name. off: chats keep only the names /name gives them.",
       "AUTO_TITLE": true,
@@ -151,7 +154,7 @@
     "_comment": "The agents a task call starts: their model, how many and how deep.",
     "model": {
       "_comment": "Which model a subagent runs on.",
-      "_SUBAGENT_INHERIT_MODEL": "Which model a subagent runs on when the task call names none. off: its agent.yaml model: when it names one, else the model of the agent that started it. on: always the model of the agent that started it. That model is the one the parent's turn is on, a /model switch or its own task model included. Effort follows the same order: the task call's reasoning, then agent.yaml reasoning:, then EFFORT from env, a flag or /set, then the parent's effort.",
+      "_SUBAGENT_INHERIT_MODEL": "Which model a subagent runs on when the task call names none. off: the role of its name in MODEL_ROLES, else its agent.yaml model:, else the model of the agent that started it. on: always the model of the agent that started it. That model is the one the parent's turn is on, a /model switch or its own task model included. Effort: the task call's reasoning, then the role's, then agent.yaml reasoning:, then EFFORT from env, a flag or /set, then the parent's effort.",
       "SUBAGENT_INHERIT_MODEL": false,
       "_SUBAGENT_MODEL_LOCK": "When true, the task tool offers no model or reasoning, and a call that passes one is refused. Only the main agent's task tool offers them in any case: a subagent's subagents follow the rules above.",
       "SUBAGENT_MODEL_LOCK": false
@@ -180,7 +183,7 @@
       "_OBSERVER_EFFORT": "The effort the observer runs at, as -r takes it. Unset: the worker's own effort.",
       "OBSERVER_EFFORT": null,
       "_OBSERVER_AGENTS": "The agents whose task workers the observer audits: a JSON list of agent names. [] audits none.",
-      "OBSERVER_AGENTS": ["coder"]
+      "OBSERVER_AGENTS": ["do"]
     },
     "swarm": {
       "_comment": "Swarms: many agents on one bus.",

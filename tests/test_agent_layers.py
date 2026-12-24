@@ -174,7 +174,7 @@ def test_the_task_tool_offers_only_the_agents_under_subagents(layers):
     offered = {name for name, _ in described_agents(_agent_directories(cfg.prompt_roots))}
     assert offered == {name.removeprefix("subagents/") for name, _ in paths.walk_agent_dirs(layers[STOCK])
                        if name.startswith("subagents/")}
-    assert "coder" in offered and "worker" not in offered
+    assert "do" in offered and "worker" not in offered
     assert not [tool for tool in registry.tools if tool.source == "agent"]
 
 

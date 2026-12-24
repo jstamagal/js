@@ -58,9 +58,9 @@ def _answers(monkeypatch, report: str | Exception) -> list[dict]:
 
 def _worker_chat(tmp_path: Path, **settings) -> Conversation:
     """A worker's saved chat: its brief and its report."""
-    chat_dir = tmp_path / "agents" / "subagents__coder-01"
+    chat_dir = tmp_path / "agents" / "subagents__do-01"
     chat_dir.mkdir(parents=True)
-    cfg = offline_config(tmp_path, settings={"OBSERVER": True, "OBSERVER_AGENTS": ["coder"], **settings})
+    cfg = offline_config(tmp_path, settings={"OBSERVER": True, "OBSERVER_AGENTS": ["do"], **settings})
     cfg = type(cfg)(**{**cfg.__dict__, "session_file": chat_dir / "session.jsonl"})
     chat = Conversation(cfg, "WORKER SYSTEM", context=ToolContext(cwd=tmp_path), messages=[
         {"role": "user", "content": "fix it and run the tests"},
@@ -156,13 +156,13 @@ def test_its_own_model_and_effort_by_default_or_the_ones_set(tmp_path, monkeypat
 
 def test_only_the_agents_it_names_are_observed_and_only_while_it_is_on():
     def cfg(**settings):
-        return types.SimpleNamespace(settings={"OBSERVER": True, "OBSERVER_AGENTS": ["coder"], **settings})
+        return types.SimpleNamespace(settings={"OBSERVER": True, "OBSERVER_AGENTS": ["do"], **settings})
 
-    assert observer.wanted(cfg(), "coder")
-    assert not observer.wanted(cfg(), "reader")
-    assert not observer.wanted(cfg(OBSERVER=False), "coder")
-    assert observer.wanted(cfg(OBSERVER_AGENTS=["reader", "coder"]), "reader")
-    assert not observer.wanted(cfg(OBSERVER_AGENTS=[]), "coder")
+    assert observer.wanted(cfg(), "do")
+    assert not observer.wanted(cfg(), "look")
+    assert not observer.wanted(cfg(OBSERVER=False), "do")
+    assert observer.wanted(cfg(OBSERVER_AGENTS=["look", "do"]), "look")
+    assert not observer.wanted(cfg(OBSERVER_AGENTS=[]), "do")
 
 
 def test_a_worker_with_no_saved_chat_or_no_parent_is_not_observed(tmp_path, monkeypatch):
@@ -273,7 +273,7 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
             monkeypatch.setenv(key, value)
         monkeypatch.chdir(tmp_path)
         _agent(tmp_path)
-        _agent(tmp_path, "reader")
+        _agent(tmp_path, "look")
         main = ToolContext(cwd=tmp_path)
         main.config = from_env()
         main.delivers_task_results = True
@@ -286,9 +286,9 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
             return job.workers[0]
 
         server.replies.insert(0, _stream("I ran the tests; they pass."))
-        reader = run("reader")
+        reader = run("look")
         assert not observer.pending(main.task_owner)
-        worker = run("coder")
+        worker = run("do")
         before = _digest(worker.session_file.parent)
         asyncio.run(observer.wait(main.task_owner))
     finally:

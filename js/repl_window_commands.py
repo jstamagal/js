@@ -242,7 +242,7 @@ class Op:
 OPS: dict[str, Op] = {
     "list": Op(None, _op_list, msgs.WINDOW_OP_LIST, "/window list"),
     "new": Op(None, _op_new, msgs.WINDOW_OP_NEW, "/window new agent reviewer name rv"),
-    "agent": Op(AGENT, _op_agent, msgs.WINDOW_OP_AGENT, "/window 3 agent coder"),
+    "agent": Op(AGENT, _op_agent, msgs.WINDOW_OP_AGENT, "/window 3 agent do"),
     "model": Op(MODEL, _op_model, msgs.WINDOW_OP_MODEL, "/window 3 model provider/model", optional=True),
     "kill": Op(None, _op_kill, msgs.WINDOW_OP_KILL, "/window 3 kill"),
     "kill_others": Op(None, _op_kill_others, msgs.WINDOW_OP_KILL_OTHERS, "/window kill_others"),

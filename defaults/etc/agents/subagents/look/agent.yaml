@@ -1,0 +1,15 @@
+description: "Find, read or list something: where the code does what, who made a thing and when, what the docs or the web say, what the numbers in a file come to. Only reads; a verdict is `check`, a file to write is `do`."
+kind: subagent
+read_only: true   # its tools run only as far as they write nothing
+tools:
+  - read:eager
+  - fs_search:eager
+  - shell:eager
+  - fetch:eager
+  - serper_search:eager
+  - docs_search:eager
+  - jev:eager
+  - grok_search:lazy
+  - skill:lazy
+  - browse:lazy
+snippets: [subagent-report, subagent-finish, subagent-unclear, subagent-verified, subagent-noticed, subagent-env]

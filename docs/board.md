@@ -82,7 +82,7 @@ own places, and the tools it picked up.
 
 ## The observer
 
-When a worker of an agent `OBSERVER_AGENTS` names (default `["coder"]`) ends
+When a worker of an agent `OBSERVER_AGENTS` names (default `["do"]`) ends
 with an answer, at any depth, js audits its chat in the background
 (`js/observer.py`): one more turn that continues the worker's own last
 request, with the same system prompt, the same tool list and its whole chat,

@@ -259,9 +259,6 @@ bench/evaldash/results/
 # JS Mark runs, baselines and exported commit trees (reference.json is tracked)
 bench/jsmark/results/
 
-# graphify output (17MB of generated graph/cache artifacts)
-graphify-out/
-
 .scratch/*
 .scratch/
 .beads.gate.lock

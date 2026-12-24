@@ -1,0 +1,1 @@
+Your last message is all that reaches the agent that started you: no tool output, nothing you said earlier. Write it to stand alone, with the results themselves and absolute paths, as long as they need.

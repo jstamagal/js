@@ -1,6 +1,6 @@
 """Model roles: a model per kind of job, picked by name.
 
-A role is a name (`smol`, `vision`, `task-high`, ...) that stands for a
+A role is a name (`smol`, `vision`, `look`, ...) that stands for a
 model. The MODEL_ROLES setting maps role names to a choice or a list of them,
 the first one wanted most, or to an object with an effort too:
 
@@ -61,10 +61,13 @@ ROLES: tuple[Role, ...] = (
     Role("vision", "sees images when the main model cannot", (DEFAULT,)),
     Role("fast", "quick answers where speed beats depth", (DEFAULT,)),
     Role("slow", "the hardest thinking, when time is no object", (DEFAULT,)),
-    Role("task-fast", "subagent work that wants speed", ("fast", DEFAULT)),
-    Role("task-medium", "everyday subagent work", (DEFAULT,)),
-    Role("task-high", "subagent work that needs the best model", ("slow", DEFAULT)),
     Role("visual-design", "UI, layout, CSS and image-aware design work", ("vision", DEFAULT)),
+    # The subagents of these names; without a model, one runs on that of the
+    # agent that starts it (`subagents.choose_model`).
+    Role("look", "subagents that find something out and change nothing", (), wired=True),
+    Role("do", "subagents that build, change or run something", (), wired=True),
+    Role("check", "subagents that judge something that exists", (), wired=True),
+    Role("custom", "subagents whose brief is their whole prompt", (), wired=True),
 )
 BY_NAME: dict[str, Role] = {role.name: role for role in ROLES}
 
@@ -181,6 +184,12 @@ def chain(role: str) -> tuple[str, ...]:
         known = BY_NAME.get(name)
         pending.extend(known.fallback if known is not None else (DEFAULT,))
     return tuple(seen)
+
+
+def of_subagent(role: str) -> bool:
+    """Whether ``role`` is a stock subagent's: with nothing here to run on, it
+    runs on the model and effort of the agent that starts it."""
+    return role != DEFAULT and chain(role) == (role,)
 
 
 def candidates(role: str, settings: dict | None, known: Sequence[str], *, fallback: bool = True) -> list[Assignment]:

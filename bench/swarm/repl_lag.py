@@ -244,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tps", type=float, default=80.0, help="fake model tokens per second per stream")
     ap.add_argument("--reply-tokens", type=int, default=400, help="tokens in each worker reply")
     ap.add_argument("--steps", type=int, default=4, help="tool rounds per worker")
-    ap.add_argument("--agent", default="reader", help="the agent the workers run")
+    ap.add_argument("--agent", default="look", help="the agent the workers run")
     ap.add_argument("--read-path", default=str(HERE / "fake_llm.py"), help="the file the workers read")
     ap.add_argument("--launch", type=float, default=4.0,
                     help="the first seconds of typing, while the workers start; the `later` columns leave them out")

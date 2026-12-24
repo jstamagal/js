@@ -420,7 +420,7 @@ def agent_roots(cwd: Path | None = None) -> tuple[Path, ...]:
 
 
 _AGENT_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
-# The separator of a nested agent id's parts, as in `subagents/coder`: the
+# The separator of a nested agent id's parts, as in `subagents/do`: the
 # directories of its prompt directory below an agent root.
 AGENT_SEP = "/"
 
@@ -441,8 +441,8 @@ def agent_path(agent_id: str) -> Path:
 
 def agent_slug(agent_id: str) -> str:
     """``agent_id`` as one file name, for every place an agent id names a
-    file or directory: `/` becomes `__` (`subagents/coder` is
-    `subagents__coder`) and `:` becomes `+`, so an id never makes nested
+    file or directory: `/` becomes `__` (`subagents/do` is
+    `subagents__do`) and `:` becomes `+`, so an id never makes nested
     directories."""
     return agent_id.replace(AGENT_SEP, "__").replace(":", "+")
 
@@ -531,8 +531,8 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
 
 def agent_within(namespace: str, name: str, roots: tuple[Path, ...] | None = None) -> str:
     """The full id of the agent ``name`` names under directory ``namespace``
-    of ``roots`` (`agent_dirs`), given by its name there (`coder`) or whole
-    (`subagents/coder`); "" when no agent under ``namespace`` has that name."""
+    of ``roots`` (`agent_dirs`), given by its name there (`do`) or whole
+    (`subagents/do`); "" when no agent under ``namespace`` has that name."""
     prefix = namespace + AGENT_SEP
     full = name if name.startswith(prefix) else prefix + name
     try:

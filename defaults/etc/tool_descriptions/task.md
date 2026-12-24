@@ -1,104 +1,69 @@
-Launch one or more delegated worker agent turns for complex, multi-step work.
+Start subagents. Each works on its task alone, in a fresh context, and its last
+message comes back to you; the operator does not see it, so say what matters
+from it.
 
-Use this when the work benefits from isolated investigation, parallel research,
-or a specialized agent persona. Each worker runs autonomously and returns a
-single compressed result back to you. The worker's result is not shown
-directly to the operator; you must synthesize it in your final response.
+Hand over work you can describe whole and that would take you many calls: a wide
+search, an investigation, a build, several independent jobs at once. What one or
+two calls of your own would settle, do yourself.
 
-When to use:
-- Open-ended searches that may require multiple search/read rounds.
-- Independent investigations that can happen concurrently.
-- Specialized work one of the agents below is described for.
-- Verification, research, or codebase exploration that is separable from your
-  main editing path.
-
-When not to use:
-{{#if read}}
-- Reading one known file, or searching two or three known files: use `read`.
-{{/if}}
-{{#unless read}}
-- Reading one known file is not enough reason to delegate; use the tools on this
-  surface directly when possible.
-{{/unless}}
-{{#if fs_search}}
-- Searching exact text, identifiers, or class/function definitions: use
-  `fs_search`.
-{{/if}}
-{{#unless fs_search}}
-- Searching exact text, identifiers, or class/function definitions is not enough
-  reason to delegate by itself; use a local search path on this surface.
-{{/unless}}
-- Simple tasks that you can complete with one or two direct tool calls.
-
-Which agent:
-- `agent_id` is required: name the agent below whose description fits the
-  job. These are the only agents a task call runs; a call without
-  `agent_id`, or naming any other agent, is refused:
+`agent_id` says who does it. Pick by what the job is, and split a job that is
+two of these:
 
 {{AGENT_LIST}}
 
-Inputs:
-- `tasks` holds the prompts, one worker each; the worker reads only that, so
-  make each clear, detailed and self-contained. Routing (model, reasoning,
-  agent_id, session_id) goes in the fields, never the prose.
-- `session_id` resumes a worker session with its previous context; omitted, a
-  fresh session starts.
-- Workers inherit your turn's configuration and shared instruction files.
+Each entry of `tasks` is one worker, and they run in parallel. A worker reads
+only its entry and the instruction files you have too (JS.md, AGENTS.md): write
+in it the goal, the paths and error texts, the limits, what done looks like and
+what to report. Two workers that change the same files need a copy each.
 
-Model and effort:
-- A worker runs on its agent.yaml `model:` when it names one, else on the model
-  your turn runs on; its effort is its agent.yaml `reasoning:` when it names
-  one, else EFFORT the operator set by env, flag or /set, else yours.
+A result that leaves part of the job open goes back to the worker that wrote
+it: `action="send"` continues it with all it knows, on the model and effort it
+started on.
+
+Where results come to you on their own, a call returns handles at once and each
+result arrives later in a `<js-reminder>`: go on with your work, or end your
+turn. Elsewhere the call waits, unless `background=true`. The start line says
+which. `action="list"` shows what your workers are doing.
+
+Workers may start workers of their own, within SUBAGENT_DEPTH_MAX levels and
+SUBAGENT_TREE_MAX subagents per tree.
+
+A worker runs on the model and effort MODEL_ROLES gives its name, else those its
+agent.yaml names, else yours.
 <!--if:model_override-->
-- `model` and `reasoning` override both for the workers this call starts and,
-  through them, for every subagent they start. Leave them unset by default.
-  ONLY set them when the operator explicitly names a model or effort; do not
-  pick one on your own.
+`model` and `reasoning` override that for this call's workers and every subagent
+below them. Set what the operator names. Unasked, leave them out but for this:
+- A clear spec that only has to be written well can go to GPT Astra at `high`,
+  with every change named in the task and a number for the tests it may write.
+- After a try that was too weak, start a new worker one effort up. Do not start
+  at xhigh or max.
+
+A worker keeps the model and effort it started on: sent a message on another, it
+reads its whole chat again without the cache, at many times the price. For a small
+follow-up on another effort, start a new worker with a short brief.
 <!--endif-->
-
-Running workers:
-- Tasks in one call, and `task` calls in one turn, run in parallel. Results
-  come back in task order.
-- Where results come to you on their own, a call returns the workers' handles
-  at once and they run while you work; the result arrives later in a
-  `<js-reminder>`. Elsewhere a call waits for its workers unless
-  `background=true`. The start line says which, and how to watch, talk to and
-  stop them.
-- Workers may start workers of their own, within SUBAGENT_DEPTH_MAX levels and
-  SUBAGENT_TREE_MAX subagents per tree. Every one has a handle you can act on.
-- To answer what your workers are doing, use `action="list"`; never guess from
-  files.
-
-Prompting guidance:
-- Include the expected output shape.
-- Say whether code changes are allowed or whether the worker should only
-  research.
-- Include relevant paths, error text, constraints, and success criteria.
-- Do not assume a fresh worker can see unspoken context; include what it needs
-  unless resuming a session.
-- If asking multiple workers to compare areas, make their scopes non-overlapping.
 
 <!--parameters-->
 
 ### action
 
-`run` (the default) starts workers from `tasks`. `list` shows all your tasks and every worker beneath them, with what each is doing. `poll` shows one task or worker by `handle`, and the result once it is done. `send` passes `message` to a worker, or to every running worker of a task; a finished worker answers it in a new turn. `kill` stops a task or worker and everything beneath it. `pause` holds a worker and everything beneath it at its next tool call until `resume`. A worker listed `interrupted` was left mid-turn when the js process running it was killed: `resume` restarts it in its own chat, told its turn was cut off, and `kill` drops it; `handle="interrupted"` does either to all of them at once. `wait` blocks until the target ends or `timeout` passes, where results do not come to you on their own.
+`run` (the default) starts a worker per task. `list` shows all your tasks and every worker beneath them. `poll` shows one task or worker by `handle`, and its result once it is done. `send` passes `message` to a worker, or to every running worker of a task; a finished worker answers in a new turn. `kill` stops a task or worker and everything beneath it. `pause` holds one, and everything beneath it, at its next tool call until `resume`. A worker listed `interrupted` was cut off when its js was killed: `resume` continues it and `kill` drops it; `handle="interrupted"` does either to all of them. `wait` blocks until the target ends or `timeout` passes, where results do not come to you on their own.
 
 ### agent_id
 
-The agent to run, by its name in the list above (`coder`). Required to run tasks; a missing name or one outside the list is refused. The other actions ignore it.
+Who runs the tasks, by its name in the list above. Only `run` needs it.
 
 ### background
 
-Where results come to you on their own (the main agent), ignored: calls always return the handles at once. Elsewhere (inside a subagent, or a main agent nothing hands results to): true returns the handles at once while the workers run; false (the default) waits for their result.
+Where the call would wait for its workers: true returns their handles at once instead. Ignored where results come to you on their own.
 
 ### labels
 
-A few words per task, in task order, naming what each worker is for. Its subagent lines, its window, the task tree and the operator's agents view show it; the worker is not sent it.
+A few words per task, in task order, for the operator's screen. The worker does not get them.
 
 ### handle
 
-A task (t1) or any worker in your tree (t1.2, t7.3), for poll, wait, kill, pause, resume and send. Omit it to use your most recent running task.
+A task (t1) or any worker in your tree (t1.2, t7.3), for every action but run and list. Omit it for your most recent running task.
 
 ### message
 
@@ -106,24 +71,24 @@ What send says to the worker.
 
 ### model
 
-Model for the subagent(s) and everything they start, same string as --model. Set it only when the operator names one; omit otherwise.
+Model for these workers and everything they start, as --model takes it; `js --list-models WORD` prints the names.
 
 ### reasoning
 
-Reasoning effort for the subagent(s) and everything they start: minimal, low, medium, high, xhigh or max. Set it only when the operator names one; omit otherwise.
+Effort for these workers and everything they start: minimal, low, medium, high, xhigh or max.
 
 ### session_id
 
-Optional session id for a worker context.
+A worker's session to continue with one task, in place of a fresh one.
 
 ### tasks
 
-One or more clear, detailed task prompts to run in parallel.
+The prompts, one worker each.
 
 ### detail
 
-For list and poll: add each worker's task, tool calls, latest text and session under its line.
+For list and poll: add each worker's task, tool calls, latest text and session.
 
 ### timeout
 
-Seconds wait blocks: omit it to wait until the target ends, 0 to check at once. A waiting subagent gives up its worker slot and takes one again before continuing, which can take longer than the timeout.
+Seconds wait blocks: omit it to wait until the target ends, 0 to check at once.

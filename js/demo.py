@@ -315,8 +315,8 @@ SAMPLES: dict[str, tuple[dict, Any]] = {
               "NO_COLOR\n\nCommand-line software which adds ANSI color to its output by default should check\n"
               "for a NO_COLOR environment variable that, when present and not an empty string,\n"
               "prevents the addition of ANSI color."),
-    "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "explore"},
-             "t1: 1 task done\n[t1.1 explore] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
+    "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "look"},
+             "t1: 1 task done\n[t1.1 look] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
     "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
 }
 
@@ -459,7 +459,7 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     _settle(stage)
     stage.item(msgs.DEMO_STATE_AGENT)
     _exchange(stage, context, "task", {"tasks": ["Read the theme files and list the slots each sets."],
-                                       "agent_id": "explore"}, finish=False)
+                                       "agent_id": "look"}, finish=False)
 
 
 def _run(stage: Stage) -> None:
@@ -533,11 +533,11 @@ _LABELS = ("List the COLOR_* readers", "Read the theme files and list the slots 
 def _subagent(index: int, kind: str, window: int | None, *, total: int = 3, handle: str = "",
               path: str = "", no_window_reason: bool = True) -> dict:
     """A subagent_start event's fields (`subagents._launch_fields`)."""
-    return {"agent": "explore", "kind": kind, "label": _LABELS[(index - 1) % len(_LABELS)],
-            "handle": handle or f"t1.{index}", "path": path or f"me-01/explore-{index:02d}",
+    return {"agent": "look", "kind": kind, "label": _LABELS[(index - 1) % len(_LABELS)],
+            "handle": handle or f"t1.{index}", "path": path or f"me-01/look-{index:02d}",
             "index": index, "total": total, "model": "claude-haiku-4-5", "provider": "anthropic",
             "route": "anthropic/claude-haiku-4-5", "effort": "low" if index != 2 else "", "tools": 12,
-            "session": f"explore-{index:02d}", "session_file": None, "window": window,
+            "session": f"look-{index:02d}", "session_file": None, "window": window,
             "no_window_reason": no_window_reason}
 
 
@@ -553,16 +553,16 @@ def draw_notices(stage: Stage) -> None:
                                    "vision=on", "tools=44"])
     stage.section(msgs.DEMO_SUBAGENTS)
     stage.item(msgs.DEMO_SUBAGENT_ONE)
-    one = _subagent(1, "agent", 2, total=1, handle="t1.1", path="me-01/explore-01")
+    one = _subagent(1, "agent", 2, total=1, handle="t1.1", path="me-01/look-01")
     stage.emit("subagent_start", **one)
     stage.item(msgs.DEMO_SUBAGENT_FAN_OUT)
-    fan_out = [_subagent(index, "task", window, handle=f"t2.{index}", path=f"me-01/explore-{index + 1:02d}",
+    fan_out = [_subagent(index, "task", window, handle=f"t2.{index}", path=f"me-01/look-{index + 1:02d}",
                          no_window_reason=index == 2)
                for index, window in ((1, 3), (2, 0), (3, 0))]
     for fields in fan_out:
         stage.emit("subagent_start", **fields)
     stage.item(msgs.DEMO_SUBAGENT_NESTED)
-    nested = _subagent(1, "task", None, total=1, handle="t3.1", path="me-01/explore-02/coder-01")
+    nested = _subagent(1, "task", None, total=1, handle="t3.1", path="me-01/look-02/do-01")
     stage.emit("subagent_start", **nested)
     stage.item(msgs.DEMO_SUBAGENT_ENDS)
     for n, (fields, outcome, calls) in enumerate(((one, "ok", True), (fan_out[0], "error", True),
@@ -789,11 +789,11 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
     now = time.monotonic()
     made: dict[str, SubagentWindow] = {}
     for key, state, parent, fields in (
-            ("lead", "running", None, _subagent(1, "task", 2, handle="t1.1", path="me-01/explore-01")),
-            ("dig", "failed", "lead", _subagent(2, "task", 3, handle="t2.1", path="me-01/explore-01/coder-01")),
+            ("lead", "running", None, _subagent(1, "task", 2, handle="t1.1", path="me-01/look-01")),
+            ("dig", "failed", "lead", _subagent(2, "task", 3, handle="t2.1", path="me-01/look-01/do-01")),
             ("review", "finished", None, _subagent(3, "agent", 4, handle="t1.2", path="me-01/review-01")),
             ("theme", "new", None, None),
-            ("gone", "finished", None, _subagent(1, "task", 6, handle="t1.3", path="me-01/explore-03"))):
+            ("gone", "finished", None, _subagent(1, "task", 6, handle="t1.3", path="me-01/look-03"))):
         view = windows.open()
         launch = {**fields, "session_file": f"~/.js/var/sessions/js/{fields['path']}/session.jsonl"} if fields else None
         window = view.owner = SubagentWindow(owner, view, launch, agent="theme", parent=made.get(parent))
@@ -848,9 +848,9 @@ def _agents() -> Any:
             made.workers.append(worker)
         return made
 
-    top = job("t1", "explore", [(_LABELS[0], "tool"), (_LABELS[1], "paused"), (_LABELS[2], "error"),
+    top = job("t1", "look", [(_LABELS[0], "tool"), (_LABELS[1], "paused"), (_LABELS[2], "error"),
                                 ("Write the summary", "done")])
-    top.workers[0].children.append(job("t2", "coder", [("Grep the themes", "tool"), ("Grep the fset", "queued")],
+    top.workers[0].children.append(job("t2", "do", [("Grep the themes", "tool"), ("Grep the fset", "queued")],
                                        parent=top.workers[0]))
     return agents_view.AgentsView(lambda: [top], defaults=lambda: "claude-haiku-4-5, effort low")
 

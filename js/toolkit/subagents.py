@@ -26,6 +26,7 @@ from .. import (
     history_record,
     login_defaults,
     memory,
+    model_roles,
     observer,
     oslock,
     output,
@@ -150,19 +151,23 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
     }
 
 
-def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "") -> tuple[str, str]:
+def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "",
+                 role: model_roles.Assignment | None = None) -> tuple[str, str]:
     """The model a subagent runs on and where it came from, the first of:
 
     1. ``model``, the main agent's task call ("task");
-    2. its agent.yaml `model:` ("agent.yaml"), unless SUBAGENT_INHERIT_MODEL;
-    3. the model the parent's turn runs on ("parent"): its /model switch or
+    2. ``role``, what MODEL_ROLES gives its name ("role", `_role_of`);
+    3. its agent.yaml `model:` ("agent.yaml"); neither under SUBAGENT_INHERIT_MODEL;
+    4. the model the parent's turn runs on ("parent"): its /model switch or
        the model its own start chose included.
 
     Only the main agent's call names a model (`_prepare_fan_out` refuses one
     elsewhere), so a tree under one call runs on the model that call chose
-    unless an agent.yaml names its own."""
+    unless a role or an agent.yaml names its own."""
     if model:
         return model, "task"
+    if role is not None:
+        return role.model, "role"
     agent_model = getattr(prompt_spec, "model", "") or ""
     if agent_model and not getattr(parent_cfg, "prefer_inherit", False):
         return agent_model, "agent.yaml"
@@ -337,6 +342,16 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
     return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
+def _role_of(agent: str, parent_cfg: Any) -> model_roles.Assignment | None:
+    """What MODEL_ROLES gives the subagent ``agent`` by its name within
+    `subagents/`: its first choice that is here, None when none is."""
+    name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
+    if name == agent or getattr(parent_cfg, "prefer_inherit", False):
+        return None
+    known = model_roles.listed(getattr(parent_cfg, "provider_id", None))
+    return model_roles.resolve(name, getattr(parent_cfg, "settings", None), fallback=False, known=known)
+
+
 def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, agent: str, model: str,
             reasoning: str, model_route: ModelRoute | None) -> _Settled:
     """Settle the subagents of one task call: the agent, the model it routes
@@ -349,7 +364,8 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.load_spec(prompt_cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
-    chosen, model_from = choose_model(parent_cfg, prompt_spec, model)
+    role = None if model or model_route is not None else _role_of(agent, parent_cfg)
+    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role)
     resumed = _CALL.get().resumed and bool(model)
     if resumed:
         model_from = "resumed"
@@ -383,8 +399,10 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.for_model(prompt_spec, cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
+    if role is not None and role.effort:
+        prompt_spec = replace(prompt_spec, reasoning_effort=role.effort)
     # Effort, the first of: the main agent's task call `reasoning` (the turn
-    # is told it too); the child's agent.yaml `reasoning:`; EFFORT from
+    # is told it too); the role's; the child's agent.yaml `reasoning:`; EFFORT from
     # env, a flag or /set; the effort the parent's turn runs with. The
     # parent's effort is the child's agent-layer EFFORT, which its agent.yaml
     # replaces; `for_child` moves a resumed parent's stamp out of the resume
@@ -410,11 +428,13 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         # The tool call's reasoning wins, as its model does.
         cfg = replace(cfg, reasoning_effort=reasoning)
     registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
-                                    tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents)
+                                    tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
         registry = _without_fan_out(registry)
     return _Settled(cfg, prompt_spec, bus_tools.with_board_tools(registry), model_from,
-                    "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
+                    "resumed" if resumed and reasoning else
+                    "role" if role is not None and role.effort and not reasoning else
+                    _effort_from(cfg, prompt_spec, reasoning))
 
 
 class _NotSettled(Exception):
@@ -851,8 +871,8 @@ def callable_names(roots: tuple[Path, ...] | None = None) -> list[str]:
 
 def callable_agent(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[str, str]:
     """(full id, "") of the agent a task call names among the agents of
-    ``roots``: ``agent_id`` given by its name within `subagents/` (`coder`,
-    `group/leaf`) or whole (`subagents/coder`). ("", the ERROR naming the
+    ``roots``: ``agent_id`` given by its name within `subagents/` (`do`,
+    `group/leaf`) or whole (`subagents/do`). ("", the ERROR naming the
     agents it may name) when it names none, or no agent under `subagents/`:
     every other agent is out of a task call's reach."""
     roots = tuple(roots) if roots else None
@@ -876,7 +896,7 @@ def _model_refusal(context: ToolContext) -> str:
            else "only the main agent picks a subagent's model and effort")
     return (f"ERROR: model and reasoning cannot be set here: {why}. Call again without them; "
             "the subagents run on the model and effort of the agent that starts them, "
-            "unless their agent.yaml names its own.")
+            "unless MODEL_ROLES or their agent.yaml names one.")
 
 
 def _assemble_task_results(results: list[str], agent_id: str, job: task_jobs.TaskJob | None = None) -> str:
@@ -1065,13 +1085,15 @@ def _resumed(worker: task_jobs.Worker, handle: str, text: str, model: str, reaso
                            model or worker.model, context, reasoning or worker.effort, "background",
                            any_agent=True, resumed=kept)
     started = _start_background(run, context, resuming=handle)
-    if not kept:
-        return started
     # Said before its handle line, which stays the last.
     lead, _, last = started.rpartition("\n")
     runs_on = ", effort ".join(part for part in (worker.model, worker.effort) if part)
-    said = (f"It continues {handle}'s chat, which holds what it did and said, on what it ran on"
-            + (f": {runs_on}." if runs_on else "."))
+    if (model or worker.model, reasoning or worker.effort) == (worker.model, worker.effort):
+        said = (f"It continues {handle}'s chat, which holds what it did and said, on what it ran on"
+                + (f": {runs_on}." if runs_on else "."))
+    else:
+        said = (f"{handle} ran on {runs_on}: on another model or effort it reads its whole chat again without the "
+                "cache. For a small follow-up a new worker with a short brief costs far less.")
     return started.with_text(f"{lead}\n{said}\n{last}")
 
 
@@ -1314,7 +1336,7 @@ def _named_or_blank(args: dict[str, Any]) -> dict[str, Any]:
 
 def may_start(agent_id: str, patterns: tuple[str, ...] | None) -> bool:
     """Whether an agent whose agent.yaml `subagents:` is ``patterns`` may start
-    ``agent_id`` (`reader` or `subagents/reader`); None allows every agent."""
+    ``agent_id`` (`look` or `subagents/look`); None allows every agent."""
     if patterns is None:
         return True
     name = agent_id.strip().removeprefix(NAMESPACE + paths.AGENT_SEP)

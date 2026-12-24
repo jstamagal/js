@@ -233,9 +233,9 @@
     },
     "MODEL_ROLES": {
       "label": "Job-Specific Models",
-      "help": "Only smol is used so far, to title chats.",
+      "help": "smol titles chats; look, do, check and custom are the subagents.",
       "example": "{\"smol\": [\"claude-sonnet >= 5.6\", \"cpa/claude-haiku-5-5\"]}",
-      "details": "Hands particular jobs to a different model, by role name; today only smol is used, to name your chats, while vision, fast, slow, task-* and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
+      "details": "Hands particular jobs to a different model, by role name. smol names your chats; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name; vision, fast, slow and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so, and a subagent runs on the model of the agent that started it. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
@@ -557,7 +557,7 @@
       "label": "Default Agent",
       "help": "Used when you don't pass --agent.",
       "example": "slim",
-      "details": "The agent js starts with when you don't name one with --agent. An agent is a folder of prompt files plus an agent.yaml, kept in ~/.js/etc/agents or a project's .js/etc/agents. Give its folder name; for a nested agent join the folders with /, like subagents/coder. Only letters, digits, _ and - are allowed.",
+      "details": "The agent js starts with when you don't name one with --agent. An agent is a folder of prompt files plus an agent.yaml, kept in ~/.js/etc/agents or a project's .js/etc/agents. Give its folder name; for a nested agent join the folders with /, like subagents/do. Only letters, digits, _ and - are allowed.",
       "when": "restart"
     },
     "GLOBAL_INSTRUCTION_FILES": {
@@ -583,14 +583,14 @@
     },
     "SUBAGENT_INHERIT_MODEL": {
       "label": "Helpers Use My Model",
-      "help": "Off uses the model in their agent.yaml.",
-      "details": "Which model a subagent runs on when the task call doesn't name one. Off: the model its agent.yaml names, if it names one, else the model of the agent that started it. On: always the starting agent's current model, a /model switch included, so model choices in agent.yaml files are ignored. Reasoning effort is chosen separately.",
+      "help": "Off uses their role, or the model in their agent.yaml.",
+      "details": "Which model a subagent runs on when the task call doesn't name one. Off: its role in Job-Specific Models, else the model its agent.yaml names, else the model of the agent that started it. On: always the starting agent's current model, a /model switch included, so roles and agent.yaml files don't choose it. Reasoning effort is chosen separately.",
       "when": "new_agents"
     },
     "SUBAGENT_MODEL_LOCK": {
       "label": "Lock Helper Models",
       "help": "The main agent can't choose models for its subagents.",
-      "details": "Stops the main agent from choosing a model or effort for the helpers it starts. On: its task tool no longer offers those options and a call that passes one is refused, so helpers follow their agent.yaml or your model. Off: the main agent may pick per task. Subagents can never pick models for their own helpers, either way.",
+      "details": "Stops the main agent from choosing a model or effort for the helpers it starts. On: its task tool no longer offers those options and a call that passes one is refused, so helpers follow their role in Job-Specific Models, their agent.yaml or your model. Off: the main agent may pick per task. Subagents can never pick models for their own helpers, either way.",
       "when": "next_turn"
     },
     "SUBAGENT_DEPTH_MAX": {
@@ -655,8 +655,8 @@
     "OBSERVER_AGENTS": {
       "label": "Agents to Audit",
       "help": "",
-      "example": "[\"coder\", \"analyst\"]",
-      "details": "Which agents' task workers get audited, as a JSON list of names as the task tool calls them (coder, not subagents/coder). An empty list [] audits nobody, the same as turning the observer off.",
+      "example": "[\"do\", \"check\"]",
+      "details": "Which agents' task workers get audited, as a JSON list of names as the task tool calls them (do, not subagents/do). An empty list [] audits nobody, the same as turning the observer off.",
       "when": "new_agents"
     },
     "SWARM_SPAWN_MAX": {

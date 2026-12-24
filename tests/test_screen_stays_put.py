@@ -108,7 +108,7 @@ async def _task_result(screen, calls, worker) -> None:
     # The main agent's context, its agents found anywhere.
     context = copy.copy(runtime.T.STOCK_CONTEXT)
     context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=context)
+    await subagents.task_async(tasks=["alpha"], agent_id="do", background=True, context=context)
     worker.release.set()
     await until(lambda: len(calls) > before, "the task result's turn")
     await screen.idle()

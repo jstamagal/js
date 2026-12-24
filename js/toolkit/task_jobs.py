@@ -102,7 +102,7 @@ def agent_name(handle: str, path: str) -> str:
     """How a subagent is named wherever it shows (its subagent lines, its
     window, the task tree, the agents pane): its handle in the task tree
     (``t1.2``), which the task tool and /agents take, then the run's path
-    (``defaultagent-02/coder-01``, `session_store.run_path`), which says who
+    (``defaultagent-02/do-01``, `session_store.run_path`), which says who
     started it and where its session is."""
     return " ".join(part for part in (handle, path) if part)
 

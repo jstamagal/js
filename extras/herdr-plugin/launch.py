@@ -4,7 +4,7 @@
 The new pane takes the focused pane's directory and splits to the right when
 the pane is wide, down when it is tall. The command is `js`, or the first line
 of `command` in the plugin's config directory (`herdr plugin config-dir
-js.launcher`), e.g. `js --agent coder`.
+js.launcher`), e.g. `js --agent slim`.
 """
 
 import json

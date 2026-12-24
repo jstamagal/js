@@ -168,13 +168,13 @@ def test_the_launch_kind_names_how_the_subagent_was_started(monkeypatch, handler
 
     async def go():
         if handler == "background":
-            text = await subagents.task_async(tasks=["t"], agent_id="coder", background=True, context=context)
+            text = await subagents.task_async(tasks=["t"], agent_id="do", background=True, context=context)
             for _ in range(50):
                 if kinds:
                     break
                 await asyncio.sleep(0.01)
             return text
-        return await subagents.task_async(tasks=["t"], agent_id="coder", context=context)
+        return await subagents.task_async(tasks=["t"], agent_id="do", context=context)
 
     asyncio.run(go())
     assert kinds == [kind]
@@ -184,19 +184,19 @@ def test_the_console_draws_one_line_for_each_naming_who_started_it_and_what_for(
     err = io.StringIO()
     monkeypatch.setattr("sys.stderr", err)
     sink = console.ConsoleSink(None)
-    launch = {"agent": "coder", "kind": "task", "label": "audit the read tool",
-              "handle": "defaultagent-02/coder-01", "index": 1, "total": 2, "model": "m", "provider": "p",
-              "route": "p/m", "effort": "high", "tools": 7, "session": "coder-01",
-              "session_file": "/x/agents/defaultagent-02/agents/coder-01/session.jsonl", "window": 4}
+    launch = {"agent": "do", "kind": "task", "label": "audit the read tool",
+              "handle": "defaultagent-02/do-01", "index": 1, "total": 2, "model": "m", "provider": "p",
+              "route": "p/m", "effort": "high", "tools": 7, "session": "do-01",
+              "session_file": "/x/agents/defaultagent-02/agents/do-01/session.jsonl", "window": 4}
 
     sink.emit(output.event("subagent_start", **launch))
     sink.emit(output.event("subagent_end", **launch, outcome="ok", elapsed_s=3.2,
                            prompt_tokens=10, output_tokens=5, calls=1))
 
     started, ended = err.getvalue().splitlines()
-    for value in ("defaultagent-02/coder-01", "audit the read tool", "m", "high", "4"):
+    for value in ("defaultagent-02/do-01", "audit the read tool", "m", "high", "4"):
         assert value in started
-    for value in ("defaultagent-02/coder-01", "audit the read tool"):
+    for value in ("defaultagent-02/do-01", "audit the read tool"):
         assert value in ended
 
 
@@ -233,9 +233,9 @@ def test_the_path_is_the_runs_path_naming_the_subagent_that_started_it(tmp_path)
     from js import session_store
 
     chat = tmp_path / "repl-2026-11-29-11-19"
-    nested = chat / "agents" / "defaultagent-02" / "agents" / "coder-01" / "session.jsonl"
+    nested = chat / "agents" / "defaultagent-02" / "agents" / "do-01" / "session.jsonl"
 
-    assert session_store.run_path(nested) == "defaultagent-02/coder-01"
+    assert session_store.run_path(nested) == "defaultagent-02/do-01"
     assert session_store.run_path(chat / "agents" / "defaultagent-02" / "session.jsonl") == "defaultagent-02"
     assert session_store.run_path(chat / "session.jsonl") == chat.name
 

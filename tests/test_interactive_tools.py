@@ -607,6 +607,17 @@ def test_browser_probe_goes_on_after_a_click_replaces_the_canvas_or_leaves_it(tm
 
 
 @_needs_chromium
+def test_browser_probe_draws_a_bare_svg(tmp_path):
+    target = tmp_path / "drawing.svg"
+    target.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="5" height="9" fill="red"/></svg>',
+                      encoding="utf-8")
+
+    report = _payload(browser_probe(target=str(target), settle_ms=0, context=ToolContext(cwd=tmp_path)))
+
+    assert "error" not in report and report["frames"][0]["unique_colors"] > 1
+
+
+@_needs_chromium
 def test_browser_probe_total_navigation_failure_is_an_error_result(tmp_path):
     result = browser_probe(
         target="http://127.0.0.1:9/nope",

@@ -1,0 +1,23 @@
+description: "Make or change something: code, a document, a prompt, a machine, the filed results of a benchmark. Does it and proves it works."
+kind: subagent
+tools:
+  - shell:eager
+  - kernel:eager
+  - toolbox:eager
+  - terminal_session:eager
+  - terminal_snapshot:eager
+  - docs_search:eager
+  - jev:eager
+  - task:eager
+  - read:lazy
+  - patch:lazy
+  - write:lazy
+  - fs_search:lazy
+  - fetch:lazy
+  - browse:lazy
+  - browser_probe:lazy
+  - serper_search:lazy
+  - grok_search:lazy
+  - skill:lazy
+subagents: [look]
+snippets: [subagent-report, subagent-finish, subagent-unclear, subagent-verified, subagent-scratch, subagent-env]

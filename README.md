@@ -279,7 +279,9 @@ value masked as PARANOID_MODE masks keys. Enter edits a key in place (the file
 stays mode 600), `a` adds one, `d` clears one after asking.
 
 Roles gives each model role (`js.model_roles`) its models and an effort. DEFAULT
-is js's main model and effort, the `MODEL` and `EFFORT` settings. Each row shows
+is js's main model and effort, the `MODEL` and `EFFORT` settings. LOOK, DO, CHECK
+and CUSTOM are the subagents of those names; empty, they run on the main agent's
+model. Each row shows
 what the role runs on now as `provider/model · effort`; a role without a model of
 its own shows `auto →` the model it falls back to. Enter opens the role's choices
 in order, with what each one is here and which one runs now: `f` adds a family

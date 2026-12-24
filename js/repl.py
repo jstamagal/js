@@ -277,7 +277,7 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     settings.bind_screen_settings(live_settings)
     if tool_registry is None:
         tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
-                                                              subagents=prompt_spec.subagents)
+                                                              subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     state = ReplState(
         messages=messages,
         system=system,

@@ -293,14 +293,14 @@ layers: above jsrc, below agent.yaml, env and flags.
 
 ## 6. Agents and subagents choosing models
 
-- **agent.yaml keys** (`persona._MANIFEST_KEYS`): `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `skills`, `models`, `aliases`.
+- **agent.yaml keys** (`persona._MANIFEST_KEYS`): `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets`, `read_only`.
   - `model: cpa/claude-opus-5-6` routes with `prefix_overrides_provider` (unless a provider was pinned explicitly).
   - It applies only when no model was given for this run and the operator pinned none: `-m`, a `JS_*` env var and `--extra` always pin; a jsrc `MODEL` pins for the main agent.
   - `model: inherit` or `reasoning: inherit` is the same as leaving the key out.
   - An unquoted `reasoning: off` (YAML false) is read as `off`.
   - Any word valid for `EFFORT` works, so **yes, an agent can set reasoning**.
 - **`models:` profiles** (`model_profiles.py`, also the `TOOL_PROFILES` setting) match the run's model by whole word (`match: [sol, qwen]`). A profile can set `tools`, `prompt`, `sampling` and `reasoning` for that model family. The first match wins.
-- **Subagents.** The `task` tool takes `model` and `reasoning` per launch. A child takes its parent's resume-layer effort as agent-level effort, so the child's agent.yaml beats it.
+- **Subagents.** The `task` tool takes `model` and `reasoning` per launch; without them a subagent runs on the role of its name in `MODEL_ROLES` (`look`, `do`, `check`, `custom`), then its agent.yaml, then its parent's model. A child takes its parent's resume-layer effort as agent-level effort, so the child's agent.yaml beats it.
 
 ## 7. dotenv (`js/dotenv.py`)
 

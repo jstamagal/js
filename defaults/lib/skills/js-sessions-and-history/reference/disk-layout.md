@@ -116,7 +116,7 @@ built, so the project is DIR's. The chat still lives in the home's
 
 - `paths.subagent_dir(parent_chat, agent, n)` = `<parent>/agents/<paths.agent_slug(agent)>-<NN>` (`/` → `__`, `:` → `+`);
   two digits minimum, numbered from 01 per agent name within the parent, keeps
-  growing past 99. `subagents/coder` run 3 → `agents/subagents__coder-03`.
+  growing past 99. `subagents/do` run 3 → `agents/subagents__do-03`.
 - A subagent's own subagents go into **its** run directory:
   `…/agents/subagents__planner-01/agents/subagents__coder-02/`. Nesting has no depth limit.
 - The child's start record names its parent as `parent_session` (path relative

@@ -67,6 +67,7 @@
   - `JAIL_HIDE` paths (`~/.js`, `~/.ssh`, …) are empty.
   - `/tmp` is private, and the network stays on.
   - Connecting to daemon sockets (docker, libvirt, …), to sockets in `JAIL_BIND` paths made outside the jail, or to host abstract sockets (X11) is refused, and so is `sudo`.
+- For an agent with `read_only: true` (the stock `look`) the command runs in bwrap with or without `-C`: every file is read-only, `TMPDIR` is a private `/dev/shm`, and there is no network, no process to signal and no unix socket made outside. It needs `bwrap` and Landlock ABI 9.
 - The command text appears in bash's argv, so `pkill -f pattern` can match the calling shell itself. Bracket the first character (`'[l]lama-server'`), or find the pid with `pgrep -af` in one call and kill it in the next.
 
 ## pi_bash (`js/toolkit/pi_bash.py`)

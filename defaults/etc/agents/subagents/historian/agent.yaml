@@ -1,7 +1,0 @@
-description: "Why does this exist, what happened here: provenance of a file, directory, service or decision, from past chats, git and shell history. Changes nothing."
-kind: subagent
-model: cpa/gpt-6.2-sol
-reasoning: high
-tools:
-  - pi_*:eager
-  - jev:eager

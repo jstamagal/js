@@ -1,8 +1,0 @@
-description: "Read files or trace a codebase on disk and report exactly what is there, with path:line. Read-only, no shell."
-kind: subagent
-model: cpa/gpt-6.1-terra
-reasoning: xhigh
-tools:
-  - read:eager
-  - fs_search:eager
-  - jev:eager

@@ -16,7 +16,7 @@ non-blank task):
 | Parameter | Type | Meaning |
 |---|---|---|
 | `action` | `run` (default), `list`, `poll`, `wait`, `kill`, `send` | |
-| `agent_id` | string | an agent under `subagents/`, by its name there (`coder`, `group/leaf`) or whole (`subagents/coder`); any other is refused; required to run tasks: there is no default agent |
+| `agent_id` | string | an agent under `subagents/`, by its name there (`look`, `group/leaf`) or whole (`subagents/look`); any other is refused; required to run tasks: there is no default agent |
 | `tasks` | array of strings | one worker per string, run in parallel |
 | `labels` | array of strings | what each task is for, shown on its subagent lines, window and tree row; unset is the task's first line cut to 48 columns |
 | `detail` | boolean | a poll that shows each worker's tool calls and last text |
@@ -31,9 +31,9 @@ non-blank task):
 Only the main agent's `task` tool offers `model` and
 `reasoning`, and not while `SUBAGENT_MODEL_LOCK` is on; a call passing one
 anywhere else is refused (`ERROR: model and reasoning cannot be set here:
-...`). The description tells the model to set them only when the operator
-names a model or effort, and to put routing in the fields, never in the
-prose of a task.
+...`). The description tells the model to use what the operator names, and
+unasked to set them only for a clear spec (Astra at high) or one effort up after
+a try that was too weak.
 
 The tool's description lists every agent under a `subagents/` directory of
 the agent roots, by its name there, with its `agent.yaml` `description:`
@@ -43,6 +43,17 @@ any other agent, or none, returns
 `ERROR: task runs only the agents under subagents/, and 'NAME' is not one of them. ...`
 before anything starts. No agent is a tool. The operator's `/agent NAME` and
 `/window new agent NAME` run any agent in a window.
+
+## The stock workers
+
+| `agent_id` | takes | changes things |
+|---|---|---|
+| `look` | finding something out: code, git and chat history, the web, numbers in a file | cannot (`read_only: true`) |
+| `do` | code, a machine, a document, a prompt, a benchmark | yes |
+| `check` | reviewing a change, trying a program, grading outputs, finding a failure's cause | leaves what it judges as it was |
+| `custom` | a role of your own: the brief is its prompt | as the brief says |
+
+`do`, `check` and `custom` may start `look`. The main agent does the planning.
 
 ## What a worker is
 
@@ -74,12 +85,16 @@ A worker is a fresh conversation of agent `agent_id`:
 Model (`subagents.choose_model`), the first of:
 
 1. the call's `model` (only the main agent's call can name one);
-2. the worker's `agent.yaml` `model:` (`inherit` counts as unset), unless
-   `SUBAGENT_INHERIT_MODEL` is on;
-3. the model the parent's turn runs on.
+2. the role in `MODEL_ROLES` with the worker's name (`look`, `do`, ..., or
+   `NAME` for your own `subagents/NAME`): its first choice that is here;
+3. the worker's `agent.yaml` `model:` (`inherit` counts as unset);
+4. the model the parent's turn runs on.
 
-So a tree under one call runs on the model that call chose unless an
-`agent.yaml` names its own. Each start records where its model and effort
+`SUBAGENT_INHERIT_MODEL` on skips 2 and 3. The stock workers name no model, so
+`MODEL_ROLES` (`js --login`, Roles) is the one place theirs is set: stock is Astra
+at low for `look`, Opus at medium for `do` and `check`, each family from a
+version up. A `MODEL_ROLES` of your own replaces the stock one whole. A tree under one call runs on the model that call chose
+unless a role or an `agent.yaml` names one. Each start records where its model and effort
 came from (`model_from`, `effort_from`) on its chat's first record and its
 start event.
 
@@ -89,8 +104,8 @@ can swap its prompt, tools, sampling and effort); they do not pick the model.
 Effort, lowest layer first: the worker model's login defaults < the agent
 layer (the parent's effort) < env (`JS_EFFORT`) < flags (`-r`) <
 `/set EFFORT` < the worker's `agent.yaml` `reasoning:` or profile
-`reasoning`, when it names one; the call's `reasoning` overrides all of
-them. So a worker's `reasoning: low` beats an operator's `-r high`, and a
+`reasoning`, when it names one < the effort of the role that gave it its model;
+the call's `reasoning` overrides all of them. So a worker's `reasoning: low` beats an operator's `-r high`, and a
 worker with no `reasoning:` runs at the operator's EFFORT if one is set,
 else the parent's effort. Seen in a run: a `census` worker
 with no `reasoning:` called from a `reasoning: low` parent ran at low.
@@ -161,7 +176,7 @@ HANDLE t1 RUNNING
 | `poll` `tN` | running: each worker's state (`waiting`, `running`, `done`, `error`, `stopped`), elapsed time, its task's start, tool-call count and the latest tool names, its last text, its session file; finished: the whole result, which also stops its reminder |
 | `poll` `tN.K` | that worker's report only |
 | `wait` | the whole job, even when given `tN.K`; with `timeout` it returns the current report when time is up (the job keeps running) |
-| `send` `tN.K` | to a running worker: `sent to tN.K; it reads it at its next tool call, or as its next turn when it makes none`; it arrives as a board reminder after the worker's next tool result. To a finished one: a new turn in its chat, on the model and effort it ran on. A bare `tN` works only for a one-worker job. |
+| `send` `tN.K` | to a running worker: `sent to tN.K; it reads it at its next tool call, or as its next turn when it makes none`; it arrives as a board reminder after the worker's next tool result. To a finished one: a new turn in its chat, on the model and effort it ran on; naming another loses the prompt cache of its whole chat, and the reply says so. A bare `tN` works only for a one-worker job. |
 | `kill` `tN.K` | `stopping tN.K; the rest of task tN carries on`; the stopped slot reads `STOPPED tN.K was stopped before it finished` |
 | `kill` `tN` | cancels the job (waits up to 5 s) |
 | `list` | your jobs: `t1 [finished] agent ..., 3 of 3 done, 67s` and one line per worker |
@@ -234,12 +249,12 @@ job id `/jobs` shows.
 | `SUBAGENT_TREE_MAX` | 12 | subagents in one tree (one main-agent call and all below it) |
 | `SUBAGENT_WORKERS_MAX` | 8 | concurrent workers, process-wide |
 | `SUBAGENT_WAKE` | on | deliver results to the top-level agent (and make its calls background) |
-| `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, ignoring their `model:` |
+| `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, whatever their role or `agent.yaml` says |
 | `SUBAGENT_MODEL_LOCK` | off | no call sets `model` or `reasoning` |
 | `SUBAGENT_RESULT_SHARE` | on | split the result budget among a call's workers |
 | `OBSERVER` | on | audit each finished worker of `OBSERVER_AGENTS` (below) |
 | `OBSERVER_MODEL`, `OBSERVER_EFFORT` | unset: the worker's own | the observer's model and effort |
-| `OBSERVER_AGENTS` | ["coder"] | the agents whose workers are audited |
+| `OBSERVER_AGENTS` | ["do"] | the agents whose workers are audited |
 | `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | REPL windows |
 
 Each is also an env var (`JS_SUBAGENT_WAKE=off`), a settings.json

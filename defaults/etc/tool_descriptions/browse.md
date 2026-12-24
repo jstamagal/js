@@ -50,6 +50,9 @@ Status:
   with no such line.
 
 Limits:
+{{#if read_only}}
+- Here it only reads: no `screenshot`.
+{{/if}}
 - No POST, no request headers, no request body. Reads only.
 - WebGL and canvas pixel operations are not supported.
 

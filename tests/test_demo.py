@@ -186,7 +186,7 @@ def test_js_demo_keeps_its_colours_in_a_file_and_drops_them_in_a_pipe(tmp_path, 
 def test_split_sample_renders_at_low_window_limits(limit):
     text, _stage = _render("chrome", WINDOW_MAX=limit)
 
-    assert all(agent in SGR.sub("", text) for agent in ("explore", "review", "theme"))
+    assert all(agent in SGR.sub("", text) for agent in ("look", "review", "theme"))
 
 
 def test_js_demo_prints_folded_details_without_interactive_controls(capsys):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import functools
 import inspect
 import json
 import math
@@ -20,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -242,6 +243,9 @@ class Tool:
     # these arguments writes nothing. `tag:read_only` does not match such a
     # tool; dispatch runs its read-only calls beside other read-only calls.
     read_only_when: Callable[[dict[str, Any]], bool] | None = None
+    # The handler that does what the tool can without writing anything, for a
+    # tool no arguments tell that of (`reading`).
+    read_only_handler: Handler | None = None
     # Catalog label shown by tool_discovery (fs, shell, search, agent, ...).
     source: str = "native"
     # Maps the arguments a model sent to the ones the schema declares, before
@@ -250,6 +254,21 @@ class Tool:
     prepare_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # How the screen shows its calls and results.
     presentation: Presentation = Presentation()
+
+    def reading(self) -> Tool | None:
+        """This tool as an agent with `read_only: true` has it, None when it
+        cannot run without writing: one that writes only under some arguments
+        refuses them."""
+        if self.read_only:
+            return self
+        handler = self.read_only_handler
+        if handler is None and self.read_only_when is not None:
+            @functools.wraps(self.handler)
+            def handler(**args: Any) -> Any:
+                if self.read_only_when(args):
+                    return self.handler(**args)
+                return f"ERROR: this agent changes nothing, and this call of {self.name} would"
+        return None if handler is None else replace(self, handler=handler, read_only=True)
 
     def openai_spec(self) -> dict:
         parameters = self.input_schema if self.input_schema is not None else {

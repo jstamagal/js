@@ -64,7 +64,7 @@ def test_an_unknown_kind_or_a_description_that_is_not_text_does_not_load(tmp_pat
 
 def test_every_stock_agent_declares_what_it_is_for_and_its_kind():
     found = dict(paths.walk_agent_dirs(paths.stock_agents_dir()))
-    assert {"defaultagent", "slim", "subagents/coder", "util/cleanup", "util/commit",
+    assert {"defaultagent", "slim", "subagents/do", "util/cleanup", "util/commit",
             "util/swarm-watcher", "media/media-writer"} <= set(found)
     for name, directory in found.items():
         spec = persona.load_agent_manifest(directory / "agent.yaml")
@@ -309,7 +309,7 @@ def test_the_task_tool_lists_the_agents_under_subagents_and_no_agent_is_a_tool(h
     registry = registry_for_roots(paths.agent_roots())
     text = registry.resolve("task").description
     assert "`helper`: Helps with one job." in text and "Talks with the owner" not in text
-    assert "`coder`: " in text
+    assert "`do`: " in text
     assert not {"persona", "subagents__helper", "helper"} & {tool.name for tool in registry.tools}
 
 

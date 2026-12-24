@@ -1371,6 +1371,21 @@ def test_browser_probe_starts_its_browser_in_the_jail(jailed, tmp_path):
 
 
 @needs_bwrap
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_browser_probes_frames_can_be_read_in_the_jail(jailed, saved):
+    if saved:
+        chat = paths.home() / "var" / "sessions" / "p" / "chat"
+        chat.mkdir(parents=True)
+        jailed.attach_chat(chat / "session.jsonl")
+    shown = jail.shown_dir(paths.browser_probes_dir(jailed.chat_dir), jailed.chat_dir)
+    shown.mkdir(parents=True, exist_ok=True)
+    (shown / "frame.txt").write_text("a frame\n")
+
+    assert "a frame" in tool("read", jailed, file_path=str(shown / "frame.txt"))
+    assert "a frame" in run_shell(f"cat {shown}/frame.txt", jailed)[1]
+
+
+@needs_bwrap
 @pytest.mark.skipif(not terminal.engine_path().is_file(), reason="the terminal engine is not built")
 @pytest.mark.parametrize("saved", [False, True])
 def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):

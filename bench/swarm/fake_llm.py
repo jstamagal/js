@@ -227,7 +227,7 @@ async def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--arrivals", default="", help="also log each request as it arrives, before it streams")
     ap.add_argument("--fan-out", type=int, default=0,
                     help="main-agent requests offering `task` start this many workers (repl_lag.py)")
-    ap.add_argument("--fan-out-agent", default="reader", help="the agent_id of the fan-out's workers")
+    ap.add_argument("--fan-out-agent", default="look", help="the agent_id of the fan-out's workers")
     args = ap.parse_args(argv)
     script = Script(args)
     server = await asyncio.start_server(lambda r, w: _handle(r, w, script), "127.0.0.1", args.port, backlog=1024)

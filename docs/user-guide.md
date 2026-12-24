@@ -528,7 +528,7 @@ whole word, in any case. A bare number or name makes that window current. With n
 tree of who started whom, with the original conversation at the root
 and each agent under the conversation that started it. Each row has its window number, `*` the current one and
 `+` one with unseen output, the agent by its run's path
-(`defaultagent-02/coder-01`), its state and how long it has run, what it
+(`defaultagent-02/do-01`), its state and how long it has run, what it
 does now (its tool, or the tokens it has written) and its label, the same
 path and label its launch and end lines give; a window drawn away from the
 agent that started it, because that agent's window has closed, names that
@@ -838,7 +838,7 @@ A row is its state mark (● running, ◐ waiting on its own subagents, ○
 queued for a slot under SUBAGENT_WORKERS_MAX, ‖ paused, ✓ done, ✗ failed,
 ■ stopped), the label its task was given, what it is doing now or the last
 thing it wrote, and on the right its name (its handle and run's path, as
-its subagent lines and its window name it: `t2.1 defaultagent-02/coder-01`),
+its subagent lines and its window name it: `t2.1 defaultagent-02/do-01`),
 model, tokens (its own and everything beneath it) and age. A finished agent with nothing running
 beneath it folds to one row.
 

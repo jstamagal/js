@@ -105,9 +105,9 @@ _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 # What each stock role is for, as its description says it.
 _ROLE_ABOUT = {
     "smol": msgs.LOGIN_ROLE_ABOUT_SMOL, "vision": msgs.LOGIN_ROLE_ABOUT_VISION, "fast": msgs.LOGIN_ROLE_ABOUT_FAST,
-    "slow": msgs.LOGIN_ROLE_ABOUT_SLOW, "task-fast": msgs.LOGIN_ROLE_ABOUT_TASK_FAST,
-    "task-medium": msgs.LOGIN_ROLE_ABOUT_TASK_MEDIUM, "task-high": msgs.LOGIN_ROLE_ABOUT_TASK_HIGH,
-    "visual-design": msgs.LOGIN_ROLE_ABOUT_VISUAL_DESIGN,
+    "slow": msgs.LOGIN_ROLE_ABOUT_SLOW, "visual-design": msgs.LOGIN_ROLE_ABOUT_VISUAL_DESIGN,
+    "look": msgs.LOGIN_ROLE_ABOUT_LOOK, "do": msgs.LOGIN_ROLE_ABOUT_DO,
+    "check": msgs.LOGIN_ROLE_ABOUT_CHECK, "custom": msgs.LOGIN_ROLE_ABOUT_CUSTOM,
 }
 _KEY_NAMES = {"c-m": "enter", "c-j": "enter", "c-i": "tab", "c-h": "backspace", "c-?": "backspace"}
 
@@ -325,6 +325,8 @@ def role_cell(row: RoleRow) -> Line:
     """What a role runs on: `provider/model · effort`, and of how many
     choices, or what it falls back to."""
     if row.auto is None:
+        if model_roles.of_subagent(row.name):
+            return [("quiet", msgs.LOGIN_ROLE_AUTO_MAIN.text())]
         return [("quiet", msgs.LOGIN_ROLE_UNSET.text())] if row.own is None else [("bad", msgs.LOGIN_CHOICE_NOTHING.text())]
     if row.own is None:
         return [("quiet", msgs.LOGIN_ROLE_AUTO.text(model=row.auto.model))]
@@ -451,7 +453,8 @@ class RolesView(ListView):
             if self.app.collected.sources.get("EFFORT") is None:
                 current = None
         else:
-            inherit, inherit_help = msgs.LOGIN_EFFORT_AUTO.text(), msgs.LOGIN_EFFORT_MEANS_INHERIT.text()
+            means = msgs.LOGIN_EFFORT_MEANS_MAIN if model_roles.of_subagent(role) else msgs.LOGIN_EFFORT_MEANS_INHERIT
+            inherit, inherit_help = msgs.LOGIN_EFFORT_AUTO.text(), means.text()
         runs = next((one for choice in model_roles.choices(model) for one in model_roles.models_of(choice, self.app.listed)),
                     _joined(model))
         self.app.push(EffortPicker(self.app, msgs.LOGIN_FRAME_EFFORT.text(role=role.upper()), role, runs, current,
