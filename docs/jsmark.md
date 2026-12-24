@@ -13,9 +13,10 @@ After every change made for speed, once it is committed:
 
     just jsmark
 
-That is every mark, 5 runs, on whichever of the owner's machines is freer. It
-takes hours, most of them REPL Mark. At the end it adds the commit's line to
-`bench/jsmark/scores.md`; commit that line with the change's branch:
+That is every mark, REPL Mark twice and the others three times, against the
+stored baseline, on whichever of the owner's machines is freer: @MINUTES@. At
+the end it adds the commit's line to `bench/jsmark/scores.md`; commit that line
+with the change's branch:
 
 @LINE@
 
@@ -53,7 +54,7 @@ here unless `--on` says otherwise.
 
     just jsmark --on NAME --record-baseline
 
-measures 0d9fbf24 there, every mark, 5 runs, and writes
+measures 0d9fbf24 there, every mark, and writes
 `bench/jsmark/baselines/<cpu>.json`. With `--mark` it records one mark again,
 which is what a changed or new case needs.
 
@@ -89,10 +90,10 @@ REPL mode:
   reasoning, each tool's exchange at each display level and in each state,
   every kind of notice, the status bar's states, pickers;
 - folding, paging, scrolling, resizing, switching and splitting windows.
-The whole blast runs three times: with js idle, with js hammered (16
-scripted subagents streaming and running tools), and deep in a chat 100
-times the standard length. Time for a case: key in to frame out, taken as
-(p50 + p95) / 2.
+The blast runs with js idle, with js hammered (16 scripted subagents
+streaming and running tools), and deep in a chat 100 times the standard
+length: every case idle, and of each test the first four hammered and deep.
+Time for a case: key in to frame out, taken as (p50 + p95) / 2.
 
 #### Tool Mark
 The tools themselves, called directly with no model, blasted with every way
@@ -245,7 +246,7 @@ covering every way that tool can be used as described above. Plus:
 | Listings | every `--list-*` in text and JSON, with every filter |
 | Commands | every `js` command with every option |
 | Start | the REPL to its first prompt, on an empty and on a full home |
-| Resume | resuming a standard chat and a deep chat, by name, by key and by `--last` |
+| Resume | resuming a standard chat by name, by key and by `--last`, and a deep chat |
 | Sessions | saving, listing, searching, renaming, compacting a chat |
 
 #### Prompt Mark tests
@@ -304,8 +305,9 @@ recorded under `full`.
   and a comparison against it that shows each mark's change.
 - Tool Mark and Prompt Mark finish in seconds; any single mark in about two
   minutes.
-- A mark prints as `Tool Mark 143 ±2`: the mean of 5 runs and their
-  standard deviation; a change within twice the spread is labelled noise.
+- A mark prints as `Tool Mark 143 ±2`: the mean of its runs (REPL Mark 2,
+  the others 3) and their standard deviation; a change within twice the spread
+  is labelled noise.
 - Under each mark: every test with its score and spread (REPL tests with
   their idle, hammered and deep scores), and under each test its lowest-
   scoring cases with their time and reference time, since those are what to
@@ -317,7 +319,7 @@ recorded under `full`.
 
 ### Running it
 
-    just jsmark                                   # every mark, 5 runs, on the freer machine
+    just jsmark                                   # every mark, on the freer machine
     just jsmark --on here                         # on this machine
     just jsmark --mark tool                       # one mark
     just jsmark --test tool.read --target 400     # one test; exit 0 only when it scores 400 or more
@@ -438,11 +440,11 @@ the current window's agent.
 
 `bench/jsmark/baselines/<cpu>.json` holds each case's reference time on that
 CPU (a REPL case's key is `id@condition`), and the commit, hardware, Python,
-profile, run count and load it was recorded with. The file is named for the CPU
+profile, run counts and load it was recorded with. The file is named for the CPU
 as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
 it is on. Without one its cases are timed, not scored, and the scorecard says how to
 record one. The commit is always 0d9fbf24 (`results.BASELINE_COMMIT`).
-`--record-baseline` refuses to run off profile `full`, with fewer than 5 runs,
+`--record-baseline` refuses to run off profile `full`, with fewer than 3 runs,
 without all three REPL conditions, or when `bench/jsmark` has uncommitted
 changes; a void mark is not recorded. REPL Mark is scored only on the backend
 its times were taken on (the eval terminal waits for a frame, the pty for
@@ -467,7 +469,15 @@ scores line carry the highest share of any run, and over 10% (`load.NOISY`)
 they say noisy. Which machine to run on is decided by the load average before
 the run, when the benchmark is not in it.
 
+JS Mark's spread is the marks' own spreads, each by its mark's weight.
+
 ### Conditions (REPL Mark)
+
+The conditions run side by side, each a js, a scripted model and a reader in a
+process of its own, and the idle cases in two such sessions, since they take
+as long as two of the others. Under a profile that limits the cores, and on the
+eval terminal, they run one after another. A case is sampled twice a run and a
+slow one once; each entry of a long list (`/help` on every setting) once.
 
 - idle: js at its prompt.
 - hammered: 16 scripted workers started with the task tool before the first
@@ -507,9 +517,9 @@ Every run writes `bench/jsmark/results/<run-id>/` (gitignored):
     scorecard.json               the final scorecard, with every case
     scorecard.txt                the scorecard as printed
     runs/<mark>-<n>.jsonl        raw samples for Tool, Prompt and Agent Mark
-    cells/repl-<condition>-<n>/  REPL Mark: timeline.jsonl, screens/*.txt, and
-                                 foot-timeline.jsonl on the eval terminal
-    model.jsonl                  shared model log for REPL and Agent Mark (CLI logs per slot)
+    cells/repl-<cell>-<n>/       REPL Mark: timeline.jsonl, screens/*.txt, model.jsonl,
+                                 and foot-timeline.jsonl on the eval terminal
+    model.jsonl                  the model log of Agent Mark (CLI logs per slot)
     work -> ~/.cache/jsmark/work/<run-id>   (target deleted after the run unless --keep-work)
 
 Each `rig.jsonl` record has `t_ns` (CLOCK_MONOTONIC, the eval terminal's clock)
@@ -545,6 +555,5 @@ file names the machine, its user or a path in their home.
 - Agent Mark raises SUBAGENT_WORKERS_MAX to 96 and SUBAGENT_TREE_MAX to 64 so
   32 workers fit in one call with the watched ones beside them; the depth cap
   is js's own.
-- "Any single mark in about two minutes" does not hold for REPL Mark, which
-  has hundreds of cases under three conditions, five runs each (see the
-  report for the measured time).
+- "Any single mark in about two minutes" does not hold for REPL Mark: a run of
+  its 1028 cases takes 3 to 4 minutes, Tool Mark about 1, the others less.

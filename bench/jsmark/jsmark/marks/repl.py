@@ -12,8 +12,12 @@ runs. The keys, commands, /window ops, settings and /fset entries come from
 the js under test (`surface`); the completeness test fails for any key
 action, command, op, setting or entry no case fires.
 
-Each case is sampled CASE_SAMPLES times a run (HELP_SAMPLES for the cases
-that each fire one entry of a long list: /help on each setting). A test
+The conditions run side by side, idle in two halves (`_cells`), each a process
+with a js, a scripted model and files of its own. Every case runs idle; of each
+test the first FEW run hammered and deep too, which is enough to say what
+those do to it. A case is sampled CASE_SAMPLES times a run, a slow one until
+it has taken CASE_LONG_S, and the entries of a long list that all take the
+same path through js (/help on each setting) once. A test
 that needs what this build of js does not have, or what a terminal here
 cannot give, has no cases and says why (`UNMEASURED`).
 """
@@ -21,10 +25,16 @@ cannot give, has no cases and says why (`UNMEASURED`).
 from __future__ import annotations
 
 import json
+import multiprocessing
+import os
 import re
 import shutil
+import signal
+import subprocess
+import sys
 import textwrap
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,8 +44,10 @@ from ..cases import matches, slug
 from ..terminal import BACKENDS, Screen
 from .agent import WORKER_AGENT, install_workers
 
-CASE_SAMPLES = 3
-HELP_SAMPLES = 1
+CASE_SAMPLES = 2
+CASE_LONG_S = 1.5
+ENTRY_SAMPLES = 1
+FEW = 4
 GAP_MS = 25            # an output burst ends after this long without a byte
 WAIT_S = 10.0
 HAMMER_WORKERS = 16
@@ -173,16 +185,21 @@ class Session:
                 return True
         return False
 
-    def clear(self) -> None:
-        """An empty input line, drawn, the screen quiet."""
+    def clear(self, gap_ms: float = 40) -> None:
+        """An empty input line, drawn, the screen quiet for ``gap_ms``."""
         self.term.drain()
         if input_text(self.screen):
             self.term.send("\x05\x15", "clear")
             self.term.wait(lambda sc: input_text(sc) == "" and cursor_at_input(sc), since=0, timeout=WAIT_S)
-        self.settle(40, 3)
+        self.settle(gap_ms, 3)
 
     def type(self, text: str) -> None:
-        """``text`` on the input line, untimed."""
+        """``text`` on the input line, untimed. A long one is pasted, which js shows as a marker and sends whole."""
+        if len(text) > 400:
+            before = input_text(self.screen)
+            self.term.send(f"\x1b[200~{text}\x1b[201~", "paste")
+            self.term.wait(lambda s: input_text(s) != before, since=0, timeout=WAIT_S)
+            return
         self.term.send(text, "type")
         # the input line's text is read stripped, so a trailing space is not looked for
         tail = text.splitlines()[-1][-20:].strip() if text.strip() else ""
@@ -196,7 +213,7 @@ class Session:
         end of the burst of output it causes)."""
         self.term.drain()
         # mid-frame the cursor is wherever the last write left it: snapshot with it back in the input
-        if not cursor_at_input(self.screen):
+        if at_prompt(self.screen) and not cursor_at_input(self.screen):
             self.term.wait(cursor_at_input, since=0, timeout=1)
             # what arrived while that waited is the last step's, not this key's
             self.term.drain()
@@ -257,7 +274,7 @@ class Session:
                 raise WrongResult("the prompt was not on screen before the line: something the last step opened "
                                   "is still open")
             self.marker()
-        self.clear()
+        self.clear(40 if holds is None else 15)
         self.type(text)
         return self.key("\r", holds, label=text[:40])
 
@@ -265,11 +282,10 @@ class Session:
         """A line on the screen no sample drew: js's notice for an unknown
         command, which does nothing else."""
         tag = self.token()
-        self.clear()
+        self.clear(15)
         self.type(f"/zz-jsmark-{tag}")
         self.term.send("\r", "marker")
         self.term.wait(lambda sc: sc.contains(f"zz-jsmark-{tag}") and input_text(sc) == "", since=0, timeout=WAIT_S)
-        self.settle(30, 2)
 
     def stream(self, prompt: str) -> list[float]:
         """Each tagged chunk of a streamed answer: ms from the model sending
@@ -538,12 +554,12 @@ def edit_cases(sf: dict) -> list[ReplCase]:
     word = "jsmark edits this line of text"
     out = [ReplCase("typing", f"char-{slug(name)}", lambda s, c=c: (s.clear(), s.key(c, advanced()))[1], samples=5)
            for c, name in (("a", "a"), ("Z", "capital"), ("5", "digit"), ("/", "slash"), (" ", "space"))]
-    out.append(ReplCase("typing", "char-at-typing-speed", lambda s: _typing(s, "jsmark typed at ten keys a second", 0.1),
+    out.append(ReplCase("typing", "char-at-typing-speed", lambda s: _typing(s, "ten keys a second", 0.1),
                         samples=1))
     out += [
         K("typing-burst", "burst-60", "x" * 60, input_is("x" * 60)),
         K("typing-burst", "burst-500", "y" * 500, lambda s, b: input_text(s).count("y") >= 500),
-        ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=2),
+        ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=1),
     ]
     for name, data in (("left", "\x1b[D"), ("right", "\x1b[C"), ("char-back", "\x02"), ("char-forward", "\x06"),
                        ("word-back", "\x1bb"), ("word-forward", "\x1bf"), ("start", "\x01"), ("end", "\x05"),
@@ -612,7 +628,7 @@ def _typed(s: Session, text: str, then: str) -> None:
         target = end - len(text) if then == "\x01" else end - then.count("\x1b[D")
         s.term.send(then, "move")
         s.term.wait(lambda sc: cursor_at_input(sc) and sc.cursor[0] == target, since=0, timeout=WAIT_S)
-    s.settle(120, 3)
+    s.settle(50, 3)
 
 
 def _typing(s: Session, text: str, gap: float) -> list[float]:
@@ -753,7 +769,7 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
         return asked >= 0 and "▌" in text[asked:]
 
     s.term.wait(lambda sc: input_text(sc) == "" and under_way(sc), since=0, timeout=3 * WAIT_S)
-    time.sleep(0.4)
+    time.sleep(0.15)
     s.term.drain()
 
     def interrupted(sc: Screen, before: Snapshot) -> bool:
@@ -782,17 +798,17 @@ def help_cases(sf: dict) -> list[ReplCase]:
         listed = shows_to("@path/to/file", "/" + usage.split()[0])
         drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window")}.get(verb, listed)
         out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", drawn,
-                     samples=HELP_SAMPLES, covers={"help_command": [verb]}))
+                     samples=ENTRY_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
         tab, section = info["place"]
         drawn = shows_to(f"In settings.json: tab {tab}, section {section}." if tab else key, info["doc"][:40] or key)
-        out.append(L("help", f"set-{slug(key)}", f"/help set {key}", drawn, samples=HELP_SAMPLES,
+        out.append(L("help", f"set-{slug(key)}", f"/help set {key}", drawn, samples=ENTRY_SAMPLES,
                      covers={"help_setting": [key]}))
     for key, doc in sf["fset"].items():
-        out.append(L("help", f"fset-{slug(key)}", f"/help fset {key}", shows(doc[:40] or key), samples=HELP_SAMPLES,
+        out.append(L("help", f"fset-{slug(key)}", f"/help fset {key}", shows(doc[:40] or key), samples=ENTRY_SAMPLES,
                      covers={"help_fset": [key]}))
     for op in sf["window_ops"]:
-        out.append(L("help", f"window-op-{slug(op)}", f"/window help {op}", output_changed(), samples=HELP_SAMPLES,
+        out.append(L("help", f"window-op-{slug(op)}", f"/window help {op}", output_changed(), samples=ENTRY_SAMPLES,
                      covers={"window_op_help": [op]}))
     return out
 
@@ -812,11 +828,11 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("fset-and-themes", "list", "/fset", c, covers={"command": ["fset"]}),
     ]
     for key in sf["fset"]:
-        out.append(L("fset-and-themes", f"entry-{slug(key)}", f"/fset {key}", c, samples=HELP_SAMPLES,
+        out.append(L("fset-and-themes", f"entry-{slug(key)}", f"/fset {key}", c, samples=ENTRY_SAMPLES,
                      covers={"fset": [key]}))
     # THEME and CODE_STYLE are /fset entries, not settings: set, js says `NAME: value`
     for theme in sf["themes"]:
-        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"),
+        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"), samples=ENTRY_SAMPLES,
                      covers={"theme": [theme]}))
     for style in sf["code_styles"]:
         out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/fset CODE_STYLE {style}",
@@ -894,7 +910,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
     for n in range(1, 10):
         out.append(ReplCase("window-switching", f"key-window-{n}", lambda s, n=n: (
             _windows(s, 10), s.line(f"/window {2 if n == 1 else 1}", None), s.key(W + str(n), on_window(n)))[2],
-            covers={"action": [f"window_{n}"]}, samples=HELP_SAMPLES))
+            covers={"action": [f"window_{n}"]}, samples=ENTRY_SAMPLES))
     for op in ("next", "previous", "back", "up"):
         out.append(ReplCase("window-switching", f"op-{op}", lambda s, op=op: (with_two(s), s.line(f"/window {op}", c))[1],
                             covers={"op": [op]}))
@@ -942,10 +958,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
         ReplCase("window-list", "move", lambda s: (_two_filled(s), s.line("/window move 1", c))[1], covers={"op": ["move"]}),
         ReplCase("window-list", "help", lambda s: s.line("/window help", c), covers={"op": ["help"]}),
         L("window-list", "model", "/window model fake", c, covers={"op": ["model"]}),
-        # the board panel hidden: 9d9fe389 has no room for its prompt with 28 windows under one
-        ReplCase("window-list", "overview-32", lambda s: (s.line("/fset BOARD_LINES_MAX 0", None), _windows(s, 32),
-                                                          s.line("/window list", c))[2],
-                 reset=lambda s: s.line("/fset -BOARD_LINES_MAX", None), samples=2),
+        ReplCase("window-list", "overview-32", lambda s: (_windows(s, 32), s.line("/window list", c))[1], samples=2),
         ReplCase("many-windows", "list-100", lambda s: (_windows(s, 100), s.line("/window list", c))[1], samples=2),
         ReplCase("many-windows", "switch-100", lambda s: (_windows(s, 100), s.line("/window refnum 99", on_window(99)))[1],
                  samples=2),
@@ -975,6 +988,17 @@ def _one_window(s: Session) -> None:
     draws in the whole screen. Hammered, the hammer's windows stay open
     (killing a worker's window stops the worker): the bench's own windows
     are killed and the rest hidden."""
+    if getattr(s, "board_hidden", False):
+        s.line("/set -BOARD_LINES_MAX", None)
+        s.board_hidden = False
+    s.many = 0
+    if s.condition == "hammered" and len(getattr(s, "bench_windows", ())) > 20:
+        # closing so many one by one takes longer than a new hammer
+        s.bench_windows = set()
+        s.line("/window 1", None)
+        s.line("/window kill_others", None)
+        _hammer(s)
+        return
     if s.condition == "hammered":
         for number in sorted(getattr(s, "bench_windows", set()), reverse=True):
             # waited for: hammered, the status bar names the window late, and a window
@@ -1022,7 +1046,7 @@ def _active_two(s: Session) -> None:
     tag = s.token()
     s.active_worker = f"act{tag}"
     s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"agent_id": WORKER_AGENT,
-        "tasks": [f"jsmark:worker id={s.active_worker} rounds=20 chunks=5 rate=10"]}}) + f" tag={tag}",
+        "tasks": [f"jsmark:worker id={s.active_worker} rounds=6 chunks=5 rate=10"]}}) + f" tag={tag}",
         shows(f"{tag}-done"))
     # not idle_prompt: the running worker keeps the spinner going, and it has to be running
     time.sleep(1.0)
@@ -1034,7 +1058,7 @@ def _worker_done(s: Session) -> None:
     cancelled it), and the turn its result starts in the main conversation too."""
     _one_window(s)
     name = getattr(s, "active_worker", "")
-    s.term.wait(lambda sc: any(name in line and (" ok:" in line or " cancelled:" in line) for line in sc.lines), since=0, timeout=30)
+    s.term.wait(lambda sc: any(name in line and (" ok:" in line or " cancelled:" in line) for line in sc.lines), since=0, timeout=10)
     s.idle_prompt(30)
 
 
@@ -1053,7 +1077,9 @@ def _silent(s: Session, line: str, verify: Callable) -> float | None:
 def _windows(s: Session, count: int) -> None:
     """At least ``count`` windows open (exactly, but for the hammer's own),
     window 1 current (untimed)."""
-    if s.condition == "hammered":
+    if getattr(s, "many", 0) >= count:
+        have = s.many                      # the last case's, left open for this one
+    elif s.condition == "hammered":
         have = _open_windows(s)
     else:
         have = getattr(s, "windows_open", 1)
@@ -1061,10 +1087,15 @@ def _windows(s: Session, count: int) -> None:
             s.line("/window kill_others", None)
             have = 1
         s.windows_known = True
+    if count > 20 and have < count:
+        # the board panel hidden until `_one_window`: 9d9fe389 has no room for its prompt with 28 windows under one
+        s.line("/set BOARD_LINES_MAX 0", None)
+        s.board_hidden = True
     for _ in range(have, count):
         if _new_window(s) is None:
             break                  # WINDOW_MAX: js made no window
     s.windows_open = max(have, count)
+    s.many = s.windows_open if count > 20 else 0
     s.line("/window 1", None)
     # hammered, the status bar names window 1 late: a key timed before it does reads the old one
     s.term.wait(lambda sc: current_window(sc) == 1, since=0, timeout=WAIT_S)
@@ -1136,15 +1167,15 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         out.append(ReplCase("resize", name, lambda s, size=size: _resize(s, size)))
     for rate in (20, 100):
         out.append(ReplCase("answer-text", f"plain-{rate}", lambda s, r=rate: s.stream(f"jsmark:answer n=60 rate={r}"),
-                            samples=2))
+                            samples=1))
     for kind, test in (("structure", "answer-structure"), ("table", "answer-tables"), ("wide-table", "answer-tables"),
                        ("code", "answer-code"), ("code-plain", "answer-code")):
         out.append(ReplCase(test, kind, lambda s, k=kind: s.stream(f"jsmark:answer n=40 rate=50 kind={k}"),
-                            samples=2))
+                            samples=1))
     for level in range(0, 4):
         out.append(ReplCase("reasoning", f"display-{level}", lambda s, lv=level: (
             s.line(f"/set REASONING_DISPLAY {lv}", None),
-            s.stream("jsmark:reason n=40 rate=50"))[1], samples=2,
+            s.stream("jsmark:reason n=40 rate=50"))[1], samples=1,
             covers={"setting": ["REASONING_DISPLAY"]}))
     for level in range(0, 4):
         for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
@@ -1152,7 +1183,8 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                            ("patch", {"file_path": f"{files}/patch-me.py", "old_string": "alpha = 1", "new_string": "alpha = 1"}),
                            ("fs_search", {"pattern": "needle_marker", "path": f"{files}/tree", "output_mode": "content"})):
             out.append(ReplCase("file-tool-rows", f"{tool}-display-{level}", lambda s, t=tool, a=args, lv=level: (
-                s.line(f"/set TOOLS_DISPLAY {lv}", None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}))
+                s.line(f"/set TOOLS_DISPLAY {lv}", None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]},
+                conditions=score.CONDITIONS if level == 2 else ("idle",)))
     out += [
         ReplCase("shell-rows", "live-output", lambda s: _row(s, _call(
             "shell", command="for i in 1 2 3 4 5; do echo jsmark-live-$i; sleep 0.1; done"))),
@@ -1164,7 +1196,8 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                            ("error", "1 / 0")):
             out.append(ReplCase("kernel-rows", f"{name}-{level}", lambda s, code=code, lv=level: (
                 s.line(f"/set KERNEL_VERBOSITY {lv}", None), _row(s, _call("kernel", code=code)))[1],
-                covers={"setting": ["KERNEL_VERBOSITY"]}))
+                covers={"setting": ["KERNEL_VERBOSITY"]},
+                conditions=score.CONDITIONS if level == "normal" else ("idle",)))
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),
@@ -1199,8 +1232,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("pickers", "session-open", lambda s: s.line("/session", c), reset=_escape),
         ReplCase("pickers", "session-move", lambda s: (_picker(s, "/session"), s.key("\x1b[B", c))[1], reset=_escape),
         ReplCase("pickers", "session-close", lambda s: (_picker(s, "/session"),
-                                                        s.key("\x1b", lambda sc, b: at_prompt(sc)))[1],
-                 reset=_escape),
+                                                        s.key("\x1b", lambda sc, b: at_prompt(sc)))[1]),
         ReplCase("pickers", "model-open", lambda s: s.line("/model", c), reset=_escape),
         ReplCase("pickers", "skill-open", lambda s: s.line("/skill", c), reset=_escape),
         ReplCase("pickers", "skill-move", lambda s: (_picker(s, "/skill"), s.key("\x1b[B", changed()))[1],
@@ -1315,7 +1347,7 @@ def _close_agents(s: Session) -> None:
     s.settle(50, 2)
 
 
-def _chatted(s: Session, turns: int = 4) -> None:
+def _chatted(s: Session, turns: int = 2) -> None:
     """A few turns in the chat since the last sample, so a compaction has
     something to summarize."""
     for _ in range(turns):
@@ -1336,6 +1368,7 @@ def recover(s: Session) -> bool:
     """After a wrong case: close whatever is open and get the prompt back,
     so the next case starts where every case starts. False: it did not
     come back, and the session is ended (the next case starts a new one)."""
+    s.term.timeline.dump(s.screen, s.term.cell_dir)
     for data in ("\x1b", "\x07", "\x03"):
         s.settle(100, 1)
         if at_prompt(s.screen):
@@ -1540,13 +1573,18 @@ def all_cases(sf: dict) -> list[ReplCase]:
     cases = (edit_cases(sf) + completion_cases(sf) + history_cases(sf) + turn_cases(sf) + help_cases(sf)
              + command_cases(sf) + window_cases(sf) + screen_cases(sf) + demo_cases(sf) + vi_cases(sf)
              + [quit_] + startup_cases(sf))
-    return [c for c in cases if c.conditions]
+    repeated: Counter = Counter()
+    for case in cases:
+        repeated[case.test] += len(case.conditions) > 1
+        if repeated[case.test] > FEW:
+            case.conditions = ("idle",)
+    return cases
 
 
 # ------------------------------------------------------------------ running
 
 def prepare(bench) -> dict:
-    """The homes, files and the scripted model a REPL run uses."""
+    """The homes and files a REPL run uses."""
     root = bench.work_root / "repl"
     if "repl_setup" in bench.services:
         return bench.services["repl_setup"]
@@ -1554,8 +1592,6 @@ def prepare(bench) -> dict:
 
     root.mkdir(parents=True, exist_ok=True)
     files = data.workspace(root / "files")
-    (files / "script.jsrc").write_text("set TOOLS_DISPLAY 2\nset TOOLS_PREVIEW_LINES 12\n")
-    (files / "patch-me.py").write_text("alpha = 1\n" * 3)
     user = homes.user_home(root / "user")
     project = root / "project"
     project.mkdir(parents=True, exist_ok=True)
@@ -1569,30 +1605,27 @@ def prepare(bench) -> dict:
     history = home / "var" / "sessions" / "history.jsonl"
     history.parent.mkdir(parents=True, exist_ok=True)
     history.write_text("".join(json.dumps({"text": f"jsmark history {n}", "cwd": str(project)}) + "\n" for n in range(2000)))
-    env = homes.child_env(bench.js_root, home, user, bench.services.get("model_port", 0))
+    env = homes.child_env(bench.js_root, home, user)
     for which in ("standard", "deep"):
         chat.install(bench.python, env, home, project, f"jsmark-{which}", which)
     shutil.copytree(home, root / "home-pristine", symlinks=True)
-    events = bench.services.get("model_events") or root / "events.jsonl"
-    setup = {"root": root, "files": files, "user": user, "project": project, "pristine": root / "home-pristine",
-             "model_log": bench.services.get("model_log"), "events": events}
+    setup = {"root": root, "files": files, "user": user, "project": project, "pristine": root / "home-pristine"}
     bench.services["repl_setup"] = setup
     return setup
 
 
-def _session(bench, setup: dict, condition: str, run_index: int) -> Session:
-    root = setup["root"]
-    home = root / f"home-{condition}-{run_index}"
+def _session(bench, setup: dict, condition: str, name: str) -> Session:
+    """js's REPL not started yet, on a home of its own; ``name`` is its cell's directory."""
+    home = setup["root"] / f"home-{name}"
     if home.exists():
         shutil.rmtree(home)
     shutil.copytree(setup["pristine"], home, symlinks=True)
-    env = homes.child_env(bench.js_root, home, setup["user"], bench.services["model_port"],
+    env = homes.child_env(bench.js_root, home, setup["user"], setup["model_port"],
                           {"JSMARK_HTTP_PORT": str(bench.services.get("http_port", "")),
-                           "PATH": __import__("os").environ.get("PATH", "/usr/bin")})
+                           "PATH": os.environ.get("PATH", "/usr/bin")})
     if profiles.limits(bench.profile):
         env = profiles.scope_env(env)
-    cell = bench.run_dir / "cells" / f"repl-{condition}-{run_index}"
-    return Session(bench, {**setup, "home": home, "env": env}, condition, cell)
+    return Session(bench, {**setup, "home": home, "env": env}, condition, bench.run_dir / "cells" / name)
 
 
 def hammer_running(s: Session, since: int, wait_s: float = 3.0) -> bool:
@@ -1636,10 +1669,10 @@ def _hammer(session: Session) -> None:
     session.idle_prompt()
 
 
-def _startup(bench, setup: dict, condition: str, run_index: int, case: ReplCase) -> tuple[list[float], str]:
+def _startup(bench, setup: dict, condition: str, name: str, case: ReplCase) -> tuple[list[float], str]:
     samples = []
     for n in range(case.samples):
-        session = _session(bench, setup, f"{condition}-start{n}", run_index)
+        session = _session(bench, setup, condition, f"{name}-start{n}")
         try:
             words = ["-s", "jsmark-standard"] if case.name == "resume-standard" else []
             if condition == "deep" and case.name == "banner":
@@ -1657,59 +1690,127 @@ def selected(bench, sf: dict) -> list[ReplCase]:
 
 
 def run(bench, run_index: int) -> list[score.CaseRun]:
+    """One run: its cells side by side, one after another when the profile
+    limits the cores or the terminal draws on a compositor."""
     setup = prepare(bench)
-    sf = surface()
-    sf["files"] = str(setup["files"])
-    cases = selected(bench, sf)
-    out: list[score.CaseRun] = []
-    for condition in bench.conditions:
-        mine = [c for c in cases if condition in c.conditions]
-        if not mine:
-            continue
-        bench.log.event("cell_start", cell=f"repl-{condition}", conditions={"condition": condition,
-                                                                         "profile": bench.profile.name})
-        session = None
-        try:
-            for case in mine:
-                if case.test == "startup-view":
-                    samples, wrong = _startup(bench, setup, condition, run_index, case)
-                else:
-                    if session is None or not session.term.alive():
-                        if session is not None:
-                            session.close()
-                        session = _session(bench, setup, condition, run_index)
-                        _start(session, condition)
-                    started = time.monotonic_ns()
-                    samples, wrong = _sample(session, case)
-                    if condition == "hammered" and session.term.alive():
-                        if case.name in ENDS_HAMMER:
-                            _hammer(session)
-                        elif not hammer_running(session, started):
-                            wrong = wrong or "the hammer stopped: no worker request reached the model during the case"
-                            _hammer(session)
-                wrong = results.anonymous(wrong)
-                out.append(score.CaseRun(case.id, f"repl.{case.test}", samples, wrong, condition))
-                bench.log.event("result", cell=f"repl-{condition}", action=case.id, run=run_index, n=len(samples),
-                                time_ms=score.case_time(samples) if samples else None, wrong=wrong)
-        finally:
-            if session is not None:
-                session.close()
-        bench.log.event("cell_end", cell=f"repl-{condition}")
+    jobs = [lambda cell=cell: _cell(bench, setup, run_index, *cell) for cell in _cells(bench)]
+    alone = profiles.limits(bench.profile) or bench.backend != "pty"
+    return [case for cell in ([job() for job in jobs] if alone else side_by_side(jobs)) for case in cell]
+
+
+def _cells(bench) -> list[tuple[str, str, Callable[[ReplCase], bool]]]:
+    """Each session of a run: its name, its condition and which cases it
+    has. The idle cases take as long as two others, so they are two."""
+    drawn = {c.test for c in (*window_cases({**surface(), "files": ""}), *screen_cases({**surface(), "files": ""}))}
+    parts = {"idle": (("idle", lambda c: c.test not in drawn), ("idle-screen", lambda c: c.test in drawn))}
+    return [(name, condition, has) for condition in bench.conditions
+            for name, has in parts.get(condition, ((condition, lambda c: True),))]
+
+
+def side_by_side(jobs: list[Callable]) -> list:
+    """What each of ``jobs`` returns, each run in a fork of this process:
+    a terminal is read and its screen parsed in Python, and one process
+    doing that for several would stamp each one's output late."""
+    fork = multiprocessing.get_context("fork")
+    running = []
+    for job in jobs:
+        mine, theirs = fork.Pipe(duplex=False)
+
+        def work(job=job, theirs=theirs) -> None:
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))      # so that it closes its js
+            theirs.send(job())
+
+        process = fork.Process(target=work)
+        process.start()
+        theirs.close()
+        running.append((process, mine))
+    try:
+        out = [mine.recv() for _process, mine in running]
+    except BaseException:
+        for process, _mine in running:
+            process.terminate()
+        raise
+    finally:
+        for process, _mine in running:
+            process.join()
     return out
 
 
-def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
+def _model(bench, cell: Path) -> tuple[subprocess.Popen, dict]:
+    """A scripted model of the cell's own, and where it answers and logs."""
+    cell.mkdir(parents=True, exist_ok=True)
+    log, events = cell / "model.jsonl", cell / "model-events.jsonl"
+    pin = ["taskset", "-c", ",".join(map(str, profiles.bench_cores(bench.profile)))] if bench.profile.cores else []
+    process = subprocess.Popen([*pin, sys.executable, "-m", "jsmark.model", "--log", str(log), "--events", str(events)],
+                               stdout=subprocess.PIPE, text=True,
+                               env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])})
+    return process, {"model_port": int(process.stdout.readline()), "model_log": log, "events": events}
+
+
+def _files(setup: dict, name: str) -> Path:
+    """The run's files for one cell: js writes some, and the cells run side by side."""
+    files = setup["root"] / f"files-{name}"
+    if not files.exists():
+        shutil.copytree(setup["files"], files, copy_function=os.link)
+        (files / "script.jsrc").write_text("set TOOLS_DISPLAY 2\nset TOOLS_PREVIEW_LINES 12\n")
+        (files / "patch-me.py").write_text("alpha = 1\n" * 3)
+    return files
+
+
+def _cell(bench, setup: dict, run_index: int, name: str, condition: str, has: Callable) -> list[score.CaseRun]:
+    """The cases of ``condition`` that ``has`` picks, in one session of the REPL."""
+    files = _files(setup, name)
+    mine = [c for c in selected(bench, {**surface(), "files": str(files)}) if condition in c.conditions and has(c)]
+    if not mine:
+        return []
+    cell = f"repl-{name}"
+    bench.log.event("cell_start", cell=cell, conditions={"condition": condition, "profile": bench.profile.name})
+    model, at = _model(bench, bench.run_dir / "cells" / f"{cell}-{run_index}")
+    setup = {**setup, **at, "files": files}
+    out: list[score.CaseRun] = []
+    session = None
     try:
-        return _samples(session, case)
+        for case, following in zip(mine, [*mine[1:], None], strict=True):
+            if case.test == "startup-view":
+                samples, wrong = _startup(bench, setup, condition, f"{cell}-{run_index}", case)
+            else:
+                if session is None or not session.term.alive():
+                    if session is not None:
+                        session.close()
+                    session = _session(bench, setup, condition, f"{cell}-{run_index}")
+                    _start(session, condition)
+                started = time.monotonic_ns()
+                samples, wrong = _samples(session, case)
+                # the many windows are opened once for the cases that need them
+                if (case.test.startswith("window-") or case.test == "many-windows") and session.term.alive() and (
+                        following is None or following.test != "many-windows"):
+                    _one_window(session)
+                if condition == "hammered" and session.term.alive():
+                    if case.name in ENDS_HAMMER:
+                        _hammer(session)
+                    elif not hammer_running(session, started):
+                        wrong = wrong or "the hammer stopped: no worker request reached the model during the case"
+                        _hammer(session)
+            wrong = results.anonymous(wrong)
+            out.append(score.CaseRun(case.id, f"repl.{case.test}", samples, wrong, condition))
+            bench.log.event("result", cell=cell, action=case.id, run=run_index, n=len(samples),
+                            time_ms=score.case_time(samples) if samples else None, wrong=wrong)
     finally:
-        if case.test.startswith(("window-", "many-windows")) and session.term.alive():
-            _one_window(session)
+        if session is not None:
+            session.close()
+        model.terminate()
+        model.wait()
+    bench.log.event("cell_end", cell=cell)
+    return out
 
 
 def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
     samples: list[float] = []
     session.term.mark(case.id)
+    started = time.monotonic()
     for _ in range(case.samples):
+        if samples and time.monotonic() - started > CASE_LONG_S:
+            break
         try:
             session.no_turn_on_screen()
             got = case.run(session)

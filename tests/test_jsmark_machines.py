@@ -107,7 +107,7 @@ def test_a_run_stops_when_what_started_it_is_gone(tmp_path):
     env["JSMARK_WORK"] = str(tmp_path)
     done = subprocess.run([sys.executable, str(ROOT / "bench" / "jsmark" / "run.py"), "--tied", "--mark", "cli"],
                           env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
-    assert done.returncode != 0 and "KeyboardInterrupt" in done.stderr
+    assert done.returncode == 1 and "Traceback" not in done.stderr and "run 1" not in done.stderr
 
 
 def test_the_meter_leaves_out_what_the_benchmark_used(monkeypatch):

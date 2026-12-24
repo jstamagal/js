@@ -1,6 +1,6 @@
 """JS Mark: the js benchmark (docs/jsmark.md).
 
-    just jsmark                                   # every mark, 5 runs, on the freer machine
+    just jsmark                                   # every mark, on the freer machine
     just jsmark --on here                         # on this one, or on one named in machines.toml
     just jsmark --mark tool                       # one mark
     just jsmark --test tool.read --target 400     # one test; exit 0 only when it scores 400 or more
@@ -111,11 +111,9 @@ def start_services(bench: Bench, marks: list[str]) -> list[subprocess.Popen]:
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         bench.services["http_port"] = int(proc.stdout.readline())
         procs.append(proc)
-    if any(m in marks for m in ("cli", "agent", "repl")):
+    if any(m in marks for m in ("cli", "agent")):
         log = bench.run_dir / "model.jsonl"
-        events = ["--events", str(bench.run_dir / "model-events.jsonl")] if "repl" in marks else []
-        bench.services["model_events"] = bench.run_dir / "model-events.jsonl"
-        proc = subprocess.Popen([*pin, sys.executable, "-m", "jsmark.model", "--log", str(log), *events],
+        proc = subprocess.Popen([*pin, sys.executable, "-m", "jsmark.model", "--log", str(log)],
                                 stdout=subprocess.PIPE, stderr=open(bench.run_dir / "model.err", "w"),  # noqa: SIM115
                                 text=True, env=env)
         bench.services["model_port"] = int(proc.stdout.readline())
@@ -189,7 +187,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--target", type=float, help="exit 0 only when the mark, or the one test, scores at least this")
     ap.add_argument("--on", metavar="MACHINE", help="run on this machine, not the freer one: here, or one of machines.toml")
     ap.add_argument("--profile", default="full", choices=list(profiles.PROFILES))
-    ap.add_argument("--runs", type=int, default=score.RUNS)
+    ap.add_argument("--runs", type=int, help=f"runs of each mark ({', '.join(f'{k} {n}' for k, n in score.RUNS.items())})")
     ap.add_argument("--commit", help="measure the js of this commit")
     ap.add_argument("--js-root", help="measure the js in this checkout")
     ap.add_argument("--against", help="first run this commit, then compare the run against it")
@@ -222,6 +220,7 @@ def selected_marks(args: argparse.Namespace) -> list[str]:
 def measure(args: argparse.Namespace, root: Path) -> dict:
     """The js in ``root`` measured on this machine: its scorecard, left in results/<run_id>/."""
     marks = selected_marks(args)
+    times = {mark: args.runs or score.RUNS[mark] for mark in marks}
     profile = profiles.PROFILES[args.profile]
     commit = results.commit_of(root)
     baseline = results.load_baseline()
@@ -236,7 +235,7 @@ def measure(args: argparse.Namespace, root: Path) -> dict:
     scored_against = results.baseline_cases(baseline, backend)
     meta = {"commit": commit, "machine": results.machine(), "bench": results.commit_of(HERE),
             "profile": {**profile.as_dict(), "description": profile.describe()},
-            "baseline": results.described(baseline), "runs": args.runs, "backend": backend, "tests": args.test,
+            "baseline": results.described(baseline), "runs": times, "backend": backend, "tests": args.test,
             "started": _dt.datetime.now().isoformat(timespec="seconds"), "run_id": run_dir.name}
     log.event("run", run=run_dir.name, **meta, marks=marks)
     procs = start_services(bench, marks)
@@ -248,12 +247,12 @@ def measure(args: argparse.Namespace, root: Path) -> dict:
             started = time.monotonic()
             log.event("cell_start", cell=mark, conditions={"profile": profile.name})
             runs = []
-            for run in range(args.runs):
+            for run in range(times[mark]):
                 cases = one_run(bench, mark, run)
                 others = meter.run(mark)
                 runs.append(score.mark_run(mark, cases, scored_against))
                 log.event("load", cell=mark, run=run, others=others)
-                print(f"  {score.MARKS[mark][0]} run {run + 1}/{args.runs}: "
+                print(f"  {score.MARKS[mark][0]} run {run + 1}/{times[mark]}: "
                       f"{'VOID' if runs[-1].void else report._n(None if runs[-1].score != runs[-1].score else runs[-1].score)}"
                       f"  ({len(cases)} cases, {time.monotonic() - started:.0f}s, others took {others:.0%})",
                       file=sys.stderr, flush=True)
@@ -350,7 +349,7 @@ def list_marks(args: argparse.Namespace, root: Path) -> int:
 
 def passed_on(args: argparse.Namespace) -> list[str]:
     """The options that say what is measured, for run.py on the machine that measures it."""
-    argv = ["--profile", args.profile, "--runs", str(args.runs)]
+    argv = ["--profile", args.profile, *(["--runs", str(args.runs)] if args.runs else [])]
     argv += [f"--mark={m}" for m in args.mark] + [f"--test={t}" for t in args.test]
     argv += [f"--condition={c}" for c in args.condition]
     return argv + (["--backend", args.backend] if args.backend else [])
@@ -384,7 +383,8 @@ def js_under_test(root: Path):
 
 def whole(args: argparse.Namespace) -> bool:
     """Every mark, as the scores table and a baseline have them."""
-    return set(selected_marks(args)) == set(score.MARKS) and not args.test
+    return (set(selected_marks(args)) == set(score.MARKS) and not args.test
+            and (args.runs or max(score.RUNS.values())) >= max(score.RUNS.values()))
 
 
 def refusal(args: argparse.Namespace) -> str:
@@ -393,8 +393,8 @@ def refusal(args: argparse.Namespace) -> str:
         return f"it is always the js of {results.BASELINE_COMMIT[:8]}"
     if args.profile != "full":
         return f"it is taken under profile full, not {args.profile}"
-    if args.runs < score.RUNS:
-        return f"it is a mean of {score.RUNS} runs, not {args.runs}"
+    if args.runs and args.runs < max(score.RUNS.values()):
+        return f"it is a mean of {max(score.RUNS.values())} runs, not {args.runs}"
     if args.condition and set(args.condition) != set(score.CONDITIONS):
         return "it has REPL Mark under all three conditions"
     if results.commit_of(HERE)["dirty"]:
@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         print(report.scorecard(card))
         print(f"\nresults: {results.RESULTS / card['run_id']}")
     for each in (before, card):
-        if each and whole(args) and args.runs >= score.RUNS and args.profile == "full" and each["js_mark"]:
+        if each and whole(args) and args.profile == "full" and each["js_mark"]:
             if each["commit"]["dirty"]:
                 machines.say("not in scores.md: js has uncommitted changes")
             else:
@@ -462,4 +462,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit("" if "--tied" in sys.argv else "jsmark: stopped")

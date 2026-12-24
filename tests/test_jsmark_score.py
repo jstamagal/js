@@ -132,6 +132,17 @@ def test_js_mark_weights_and_spread():
     assert spread == pytest.approx(0)
 
 
+def test_js_marks_spread_is_the_marks_spreads_by_weight():
+    # Tool Mark is 90 and 110 over two runs, the others 100 over three
+    out = {key: score.MarkResult(key, [score.mark_run(key, [case(f"{key}.t/c", [10])], {f"{key}.t/c": 10.0})] * 3)
+           for key in score.MARKS}
+    out["tool"] = score.MarkResult("tool", [score.mark_run("tool", [case("tool.t/c", [1000 / value])], {"tool.t/c": 10.0})
+                                            for value in (90, 110)])
+    mean, spread = score.js_mark(out)
+    assert mean == pytest.approx(100)
+    assert spread == pytest.approx(0.25 * math.sqrt(200))
+
+
 def test_change_within_twice_the_spread_is_noise():
     assert score.change((100, 2), (103, 2)) == "noise"
     assert score.change((100, 2), (105, 2)) == "better"

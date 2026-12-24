@@ -45,6 +45,7 @@ cat {BOX}/bin/.stamp 2>/dev/null
 GO = """set -eu
 box="$HOME/{box}" run="$HOME/{box}/runs/{run}"
 trap 'rm -rf "$run"' EXIT
+trap 'exit 130' HUP INT TERM
 export PATH="$box/bin:$PATH" LANG=C.UTF-8 JSMARK_WORK="$run/work" PLAYWRIGHT_BROWSERS_PATH="$box/browsers"
 export UV_CACHE_DIR="$box/uv-cache" UV_PYTHON_INSTALL_DIR="$box/python" UV_PYTHON_PREFERENCE=only-managed
 cd "$run/js"

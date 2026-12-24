@@ -178,7 +178,7 @@ def rescored(card: dict, baseline: dict) -> dict:
     marks = {}
     for key, mark in card["marks"].items():
         runs = [[score.CaseRun(c["id"], test, [] if c["times_ms"][n] is None else [c["times_ms"][n]], c["wrong"], c["condition"])
-                 for test in mark["tests"] for c in card["cases"][test]] for n in range(card["runs"])]
+                 for test in mark["tests"] for c in card["cases"][test]] for n in range(len(mark["runs"]))]
         marks[key] = score.MarkResult(key, [score.mark_run(key, cases, against) for cases in runs])
     meta = {k: v for k, v in card.items() if k not in ("marks", "js_mark", "cases")}
     return scorecard(marks, {**meta, "baseline": described(baseline)})
@@ -191,7 +191,7 @@ def described(baseline: dict) -> dict:
 
 SCORES_HEAD = """# JS Mark scores
 
-Each line is one js measured whole on one CPU: every mark, the mean of 5 runs
+Each line is one js measured whole on one CPU: every mark, the mean of its runs
 and their spread. 100 is that CPU's baseline, js at 0d9fbf24; 200 is twice as
 fast. Compare lines of the same CPU. `others` is the most of the machine that
 other programs took during a run: over 10% the line says noisy and is worth

@@ -5,7 +5,8 @@ and returns how long it took (ms, or a list of times when one sample times
 several things, as each worker one start began) and why its result was
 wrong ("" when right). ``prepare()`` runs before every sample and is not timed. Each case is
 sampled once untimed first, then until it has ``SAMPLES_MIN`` samples and
-either ``SAMPLES_MAX`` or ``CASE_BUDGET_MS`` of sampling.
+either ``SAMPLES_MAX`` or ``CASE_BUDGET_MS`` of sampling; a slow one stops
+at ``CASE_LONG_MS``.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from typing import Any
 SAMPLES_MIN = 5
 SAMPLES_MAX = 30
 CASE_BUDGET_MS = 60.0
+CASE_LONG_MS = 1500.0
 
 
 @dataclass
@@ -54,7 +56,8 @@ def measure(case: Case) -> tuple[list[float], str]:
         if wrong:
             return [], wrong
     spent = 0.0
-    while len(samples) < case.samples_min or (len(samples) < case.samples_max and spent < CASE_BUDGET_MS):
+    while (len(samples) < case.samples_min and spent < CASE_LONG_MS) or (
+            len(samples) < case.samples_max and spent < CASE_BUDGET_MS):
         if case.prepare:
             case.prepare()
         started = time.perf_counter()
