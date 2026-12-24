@@ -66,8 +66,8 @@ def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> di
 def _sampling_overlay(store: dict, turn: Config, live: Callable) -> dict[str, setcmd.LiveValue]:
     """The sampling settings a JS_* variable or the agent sets for the next turn."""
     sent = login_defaults.sampling(turn)
-    env = login_defaults.layer_sampling(turn.layer_env)
-    agent = login_defaults.layer_sampling(turn.layer_agent)
+    env = sampling_mod.Sampling.from_settings(turn.layer_env)
+    agent = sampling_mod.Sampling.from_settings(turn.layer_agent)
     overlay = {}
     for field in sampling_mod.SAMPLING_FIELDS:
         value = getattr(sent, field)
@@ -293,11 +293,8 @@ def _say_reach(keys: list[str]) -> None:
     """Say how each changed setting reaches the subagents running now, when
     it does not reach them at once (`settings.reach`)."""
     running = subagents.running_count()
-    if not running:
-        return
     for key in keys:
-        reach = settings.reach(key)
-        if reach == settings.REACH_LATER_AGENTS:
+        if running and settings.reach(key) == settings.REACH_LATER_AGENTS:
             msgs.say(msgs.SETTING_LATER_AGENTS, key=key, count=running)
 
 

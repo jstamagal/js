@@ -10,6 +10,8 @@ import stat
 from pathlib import Path
 from typing import BinaryIO
 
+from .. import jail
+
 _BLOCK = 16384
 
 
@@ -26,7 +28,7 @@ def read_regular_bytes(path: Path, limit: int | None = None) -> bytes:
     on a regular file the flag has no effect and the read proceeds normally.
     Raises OSError for a non-regular file or any read error so callers degrade
     exactly as they do for a plain OSError."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    fd = jail.opener(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"not a regular file: {path}")

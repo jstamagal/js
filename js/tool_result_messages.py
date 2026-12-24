@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,9 +10,9 @@ from typing import Any
 import ai
 import ai.types.messages
 
-from . import history_record, media
+from . import history_record, jail, media
 from .history_record import MEDIA_LABEL_ID_MAX, media_label
-from .toolkit.core import ToolResult
+from .toolkit.core import ToolResult, sorted_json
 
 
 def _without_parts(messages: list[ai.messages.Message], dropped: Callable[[Any], bool]) -> list[ai.messages.Message]:
@@ -48,7 +47,7 @@ def _image_result_payload(result: str) -> tuple[str, str, bytes] | str | None:
         return 'ERROR: malformed image result marker'
     _, raw_path, mime, stub = parts
     try:
-        data = Path(raw_path).read_bytes()
+        data = jail.named(Path(raw_path)).read_bytes()
     except OSError as exc:
         return _visual_read_error(raw_path, exc)
     return stub, mime, data
@@ -95,7 +94,7 @@ def _mixed_result_parts(result: Any) -> tuple[str, list[Any]]:
         elif kind == "resource_link":
             text.append('[resource link {block_get_name}: {block_get_uri}]'.format(block_get_name=block.get('name', ''), block_get_uri=block.get('uri', '')))
         elif kind == "structured":
-            text.append(json.dumps(block.get("value"), ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+            text.append(sorted_json(block.get("value")))
     joined = "\n".join(text)
     if result.is_error and not joined.startswith("ERROR"):
         # A history tool record is an error when its text says so.

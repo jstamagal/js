@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from . import messages as msgs, output, paths, snippets
+from . import jail, messages as msgs, output, paths, snippets
 from .cli_options import current
 from .toolkit import policy
 
@@ -209,7 +209,7 @@ def load_skill(
     metadata = catalog.get(name)
     if metadata is None or not (metadata.model_invocable or user):
         return None
-    text = metadata.path.read_text(encoding="utf-8", errors="replace")
+    text = jail.named(metadata.path).read_text(encoding="utf-8", errors="replace")
     _, body = _split_frontmatter(text)
     activation = ToolActivationResult()
     activate = getattr(tool_registry, "activate_tools", None)
@@ -404,7 +404,7 @@ def _indexed(path: Path, source: str) -> SkillMetadata:
 
 
 def _index_skill(path: Path, source: str) -> SkillMetadata:
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = jail.named(path).read_text(encoding="utf-8", errors="replace")
     manifest, body = _split_frontmatter(text)
     derived_name = path.parent.name
     name = _string_field(manifest, "name") or derived_name

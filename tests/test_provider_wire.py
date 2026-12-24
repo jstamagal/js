@@ -256,7 +256,7 @@ def test_model_listing_uses_only_the_route_key(monkeypatch, sdk, provider, shape
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
             monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: sdk_factory(
                 *args, **kwargs, client=client))
-            return await logins.fetch_models(login)
+            return (await logins.fetch_models_with_metadata(login))[0]
 
     assert asyncio.run(drive()) == ["local-model"]
     [request] = requests

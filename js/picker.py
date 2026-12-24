@@ -58,12 +58,8 @@ class ModelRow:
 # A list picker: one searchable list on the whole screen (skills)
 # ---------------------------------------------------------------------------
 
-class _Closed:
-    pass
-
-
 # What a list picker's `press` returns when the operator closed it.
-CLOSED = _Closed()
+CLOSED = object()
 PAGE = 10
 MOVES = {"up": -1, "down": 1, "page_up": -PAGE, "page_down": PAGE}
 _KEY_NAMES = {Keys.ControlM: "enter", Keys.ControlJ: "enter", Keys.ControlH: "backspace",
@@ -116,10 +112,8 @@ def list_application(state: Any, style: Style, *,
         if len(event.key_sequence) > 1:
             key = tuple(_KEY_NAMES.get(press.key, press.key) for press in event.key_sequence)
         result = state.press(key)
-        if result is CLOSED:
-            event.app.exit(result=None)
-        elif result is not None:
-            event.app.exit(result=result)
+        if result is not None:
+            event.app.exit(result=None if result is CLOSED else result)
 
     kb.add(Keys.Any)(dispatch)
     kb.add("escape", eager=Condition(
@@ -156,30 +150,18 @@ def _scrolled(top: int, cursor: int, count: int, rows: int) -> int:
 
 
 def _provider_rows() -> list[ProviderRow]:
-    saved = logins.load_logins()
-    rows: list[ProviderRow] = []
-
-    for provider_id, login in sorted(saved.items()):
-        provider = providers.get_provider(provider_id)
-        rows.append(
-            ProviderRow(
-                id=provider_id,
-                name=provider.display_name if provider else provider_id,
-                source="login",
-                provider_base_url=login.provider_base_url,
-                provider_api_key=login.provider_api_key,
-                provider_headers=dict(login.provider_headers),
-            )
-        )
-    rows.sort(key=lambda row: row.name.lower())
-    return rows
+    rows = [
+        ProviderRow(id=provider_id, name=provider.display_name if provider else provider_id, source="login",
+                    provider_base_url=login.provider_base_url, provider_api_key=login.provider_api_key,
+                    provider_headers=dict(login.provider_headers))
+        for provider_id, login in sorted(logins.load_logins().items())
+        for provider in [providers.get_provider(provider_id)]
+    ]
+    return sorted(rows, key=lambda row: row.name.lower())
 
 
 def _model_rows(provider_id: str) -> list[ModelRow]:
-    cached = logins.load_model_cache().get(provider_id)
-    if not cached:
-        return []
-    return [ModelRow(id=model_id, provider=provider_id) for model_id in cached]
+    return [ModelRow(id=model_id, provider=provider_id) for model_id in logins.load_model_cache().get(provider_id) or ()]
 
 
 def _style() -> Style:
@@ -257,18 +239,12 @@ class ModelPicker:
             self.detail = msgs.PICK_NO_CACHED.text(provider=provider.id)
             return
         wanted = model if model is not None else self._initial_model
-        if wanted:
-            for idx, row in enumerate(self.model_rows):
-                if row.id == wanted:
-                    self.model_index = idx
-                    break
+        self.model_index = next((idx for idx, row in enumerate(self.model_rows) if row.id == wanted), 0)
         self.detail = msgs.PICK_PROVIDER_DETAIL.text(provider=provider.id, source=provider.source,
                                                      models=msgs.plural(len(self.model_rows), "model"))
 
     def current_provider(self) -> ProviderRow | None:
-        if not self.provider_rows:
-            return None
-        return self.provider_rows[self.provider_index]
+        return self.provider_rows[self.provider_index] if self.provider_rows else None
 
     def _provider_selection_values(self, provider: ProviderRow) -> tuple[str | None, str | None]:
         if provider.id == self._override_provider_id:
@@ -323,8 +299,7 @@ class ModelPicker:
                 provider_api_key=api_key if api_key is not None else login.provider_api_key,
             )
         try:
-            models = await logins.fetch_models(login)
-            logins.cache_models(provider.id, models)
+            logins.cache_models(provider.id, *await logins.fetch_models_with_metadata(login))
             if self.current_provider() is provider:
                 selected = self.selection()
                 self._load_models(selected["model"] if selected is not None else None)
@@ -432,30 +407,12 @@ class ModelPicker:
         return app
 
 
-def pick_model(
-    *,
-    provider_id: str | None = None,
-    provider_base_url: str | None = None,
-    provider_api_key: str | None = None,
-    provider_headers: dict[str, str] | None = None,
-    model: str | None = None,
-    input=None,
-    output=None,
-) -> dict[str, Any] | None:
-    """Run the interactive picker and return the selection, or None on cancel.
+def pick_model(**route: Any) -> dict[str, Any] | None:
+    """Run the interactive picker, opened on ``route`` (`ModelPicker`'s
+    arguments), and return the selection, or None on cancel.
     See `run_modal` for how it shares the terminal with the REPL."""
-    state = ModelPicker(
-        provider_id=provider_id,
-        provider_base_url=provider_base_url,
-        provider_api_key=provider_api_key,
-        provider_headers=provider_headers,
-        model=model,
-    )
-    app = state.application(
-        input=create_input(sys.__stdin__) if input is None else input,
-        output=create_output(sys.__stdout__) if output is None else output,
-    )
-    return run_modal(app)
+    return run_modal(ModelPicker(**route).application(
+        input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))
 
 
 def run_modal(app: Application[Any]) -> Any:
@@ -494,8 +451,3 @@ def with_terminal(alone: Callable[[], Any], nested: Callable[[], Awaitable[Any]]
             host.key_processor.process_keys()
 
     return asyncio.run_coroutine_threadsafe(run(), host_loop).result()
-
-
-if __name__ == "__main__":
-    result = pick_model()
-    print(result)

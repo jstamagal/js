@@ -131,6 +131,11 @@ def wrap(text: str, room: int) -> list[str]:
     return out
 
 
+def wrapped(name: str, text: str, room: int) -> list[Line]:
+    """`wrap`, each line a part ``name``."""
+    return [[(name, line)] for line in wrap(text, room)]
+
+
 def fade_rule(room: int, lead: str = "") -> str:
     """A rule ``room`` cells wide after ``lead``, fading out at its end."""
     fill = room - get_cwidth(lead)
@@ -186,8 +191,6 @@ def humanize_tokens(count: int | None) -> str:
 def money(value: float | None) -> str:
     if value is None:
         return "?"
-    if value == 0:
-        return "0"
     if value >= 10 or value == int(value):
         return f"{value:g}"
     return f"{value:.2f}".rstrip("0").rstrip(".")
@@ -384,13 +387,14 @@ class View:
     # Whether typed characters belong to this view (a text field or search
     # box has the focus), so the tab keys and digits are not the screen's.
     typing = False
+    _title = ""
 
     def __init__(self, app: Any) -> None:
         self.app = app
         self.top = 0
 
     def title(self) -> Line:
-        raise NotImplementedError
+        return [("title", self._title)]
 
     def body(self, room: int, height: int) -> Body:
         raise NotImplementedError
@@ -431,6 +435,11 @@ class ListView(View):
     def heading(self, index: int) -> bool:
         """Whether row ``index`` is a section title, which the cursor skips."""
         return False
+
+    def current(self) -> Any:
+        """The row under the cursor; None on a line that adds one."""
+        rows = self.rows
+        return rows[self.cursor] if self.cursor < len(rows) else None
 
     def move(self, step: int) -> None:
         """The cursor ``step`` rows on, past headings; back over them at an end."""
@@ -529,8 +538,7 @@ def search_line(edit: LineEdit, room: int, *, shown: int, total: int, focused: b
 
 def described(help_text: str, room: int, extra: Sequence[Line] = ()) -> list[Line]:
     """A description area: ``help_text`` wrapped quiet, then ``extra``."""
-    lines: list[Line] = [[("plain", line)] for line in wrap(help_text, room)] if help_text else []
-    return lines + list(extra)
+    return [*(wrapped("plain", help_text, room) if help_text else []), *extra]
 
 
 class PromptView(View):
@@ -552,9 +560,6 @@ class PromptView(View):
         self.placeholder = placeholder
         self.error = ""
 
-    def title(self) -> Line:
-        return [("title", self._title)]
-
     def body(self, room: int, height: int) -> Body:
         label = self.label + "  "
         field_room = max(8, room - get_cwidth(label))
@@ -562,7 +567,7 @@ class PromptView(View):
                                                          placeholder=self.placeholder)]
         lines: list[Line] = [[], line]
         if self.error:
-            lines += [[], *[[("bad", text)] for text in wrap(self.error, room)]]
+            lines += [[], *wrapped("bad", self.error, room)]
         return Body(lines=lines, foot=described(self.help_text, room), foot_title=[("label", self.label)])
 
     def hints(self) -> str:
@@ -616,9 +621,6 @@ class SearchList(ListView):
 
     def pick(self, row: Any) -> None:
         self.on_pick(row)
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def refilter(self) -> None:
         self.rows = self.found(self.edit.text)

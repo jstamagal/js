@@ -100,9 +100,7 @@ class ModelFacts:
         if choice in self._found:
             return self._found[choice]
         provider_id, _slash, model = choice.partition("/")
-        context = output = None
-        price = None
-        images = None
+        context = output = price = images = None
         try:
             limits = (model_metadata.cached_server_limits(model, provider_id)
                       or model_metadata.lookup_limits(model, provider_id))
@@ -223,9 +221,6 @@ class EffortPicker(ListView):
         self.cursor = EFFORTS.index(current) if current in EFFORTS else 0
         self.custom = current if current not in EFFORTS else None
         self.allowed = reasoning.supported_efforts(model.rpartition("/")[2] or model)
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def _word(self, effort: str | None) -> str:
         return self.words.get(effort, effort)

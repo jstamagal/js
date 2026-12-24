@@ -86,7 +86,7 @@ from .login_tui_kit import (
     page_keys,
     palette,
     width,
-    wrap,
+    wrapped,
 )
 from .login_tui_models import EffortPicker, ModelFacts, ModelPicker
 from .login_tui_providers import (
@@ -210,22 +210,20 @@ class KeysView(ListView):
         row = rows[self.cursor]
         text = _key_setting_help(row.name) or (msgs.LOGIN_KEY_USED_BY.text(use=row.use) if row.use
                                                   else msgs.LOGIN_KEY_EXTRA_HELP.text())
-        extra: list[Line] = []
         where = {"file": msgs.LOGIN_KEY_WHERE_FILE.text(path=settings_file.shown(self.app.env_file)),
                  "environment": msgs.LOGIN_KEY_WHERE_ENV.text(),
                  "missing": msgs.LOGIN_KEY_WHERE_MISSING.text()}[row.source]
-        extra += [[("quiet", line)] for line in wrap(where, room)]
+        extra = wrapped("quiet", where, room)
         if row.source == "environment" and row.in_file:
-            extra += [[("money", line)] for line in wrap(msgs.LOGIN_KEY_SHADOWED.text(), room)]
-        extra += [[("quiet", line)] for line in wrap(msgs.LOGIN_KEY_RESTART.text(), room)]
+            extra += wrapped("money", msgs.LOGIN_KEY_SHADOWED.text(), room)
+        extra += wrapped("quiet", msgs.LOGIN_KEY_RESTART.text(), room)
         return [("value", row.name)], described(text, room, extra)
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_KEYS.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        rows = self.rows
-        row = rows[self.cursor] if self.cursor < len(rows) else None
+        row = self.current()
         step = page_keys(key, letters=True)
         if step is not None:
             self.move(step)
@@ -242,9 +240,7 @@ class KeysView(ListView):
         return True
 
     def show(self, name: str) -> None:
-        names = [row.name for row in self.rows]
-        if name in names:
-            self.cursor = names.index(name)
+        self.cursor = next((at for at, row in enumerate(self.rows) if row.name == name), self.cursor)
 
     def ask_name(self) -> None:
         def named(text: str) -> str | None:
@@ -403,8 +399,7 @@ class RolesView(ListView):
         return msgs.LOGIN_HINT_ROLES.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        rows = self.rows
-        row = rows[self.cursor] if self.cursor < len(rows) else None
+        row = self.current()
         step = page_keys(key, letters=True)
         if step is not None:
             self.move(step)
@@ -457,9 +452,7 @@ class RolesView(ListView):
             self.app.say(msgs.LOGIN_FAILED.text(error=msgs.of_error(exc)), "bad")
             return
         self.app.reload_settings()
-        names = [row.name for row in self.rows]
-        if role in names:
-            self.cursor = names.index(role)
+        self.cursor = next((at for at, row in enumerate(self.rows) if row.name == role), self.cursor)
         if model_roles.own(role, self.app.collected.settings) != entry:
             self.app.say(msgs.LOGIN_ROLE_SHADOWED.text(role=role), "bad")
             return
@@ -656,8 +649,8 @@ class LoginScreen:
         self.drawn = (0, 0, 0)
         self.reload_settings()
         self.refresh()
-        self.stacks: list[list[View]] = [[ProvidersView(self)], [KeysView(self)], [RolesView(self)],
-                                         [SettingsView(self)]]
+        self.providers, self.key_list, self.role_list = ProvidersView(self), KeysView(self), RolesView(self)
+        self.stacks: list[list[View]] = [[self.providers], [self.key_list], [self.role_list], [SettingsView(self)]]
         self.tab = TABS.index(tab) if tab in TABS else 0
 
     # -- data ---------------------------------------------------------------------
@@ -704,28 +697,22 @@ class LoginScreen:
         """The Keys tab, on key ``name``; asking for its value when the
         .env does not have it."""
         self.go_tab("keys")
-        view = self.stacks[self.tab][0]
-        assert isinstance(view, KeysView)
         self.back_to_root()
-        view.show(name)
-        if not any(row.name == name for row in view.rows):
-            view.ask_value(name)
+        self.key_list.show(name)
+        if not any(row.name == name for row in self.key_list.rows):
+            self.key_list.ask_value(name)
 
     def offer_default(self) -> None:
         """With a login saved and no main model yet, the picker for one."""
         if model_roles.main_model(self.collected.settings) is None:
             self.go_tab("roles")
             self.back_to_root()
-            roles = self.stacks[self.tab][0]
-            assert isinstance(roles, RolesView)
-            roles.open(model_roles.DEFAULT)
+            self.role_list.open(model_roles.DEFAULT)
             self.say(msgs.LOGIN_OFFER_DEFAULT.text())
 
     def land_on(self, pid: str) -> None:
         """The Providers list, on login ``pid``, with its details open."""
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
-        providers_view.show(pid)
+        self.providers.show(pid)
         if self.tab == 0 and len(self.stacks[0]) == 1 and pid in self.saved:
             self.push(ProviderDetail(self, pid))
 
@@ -733,9 +720,7 @@ class LoginScreen:
         for view in self.stacks[0]:
             if isinstance(view, ProviderDetail) and view.pid == old:
                 view.pid = new
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
-        providers_view.show(new)
+        self.providers.show(new)
 
     def removed(self, pid: str) -> None:
         self.stacks[0] = [view for view in self.stacks[0]
@@ -746,10 +731,8 @@ class LoginScreen:
         login's details or its models; else the form that adds it."""
         pid = providers.normalize_provider_id(name) or name
         self.tab = 0
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
         if pid in self.saved:
-            providers_view.show(pid)
+            self.providers.show(pid)
             self.push(ProviderDetail(self, pid))
             if models:
                 open_models(self, pid)
@@ -921,10 +904,7 @@ class LoginScreen:
         list_h = max(1, body_h - len(head) - (foot_rows + 1 if foot else 0))
         top = view.top
         if body.cursor is not None:
-            if body.cursor < top:
-                top = body.cursor
-            elif body.cursor >= top + list_h:
-                top = body.cursor - list_h + 1
+            top = max(min(top, body.cursor), body.cursor - list_h + 1)
         top = max(0, min(top, max(0, len(rows) - list_h)))
         view.top = top
         bar = self._scrollbar(len(rows), top, list_h)

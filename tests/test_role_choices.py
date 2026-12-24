@@ -257,12 +257,14 @@ def test_a_short_name_runs_the_pin_or_its_own_model_and_never_the_default_one():
 
 def test_a_list_js_models_fetched_is_there_for_the_pick(monkeypatch):
     logins.save_login(logins.Login("cpa-gpt", provider_base_url="http://127.0.0.1:9/v1", provider_api_key="k"))
-    monkeypatch.setattr(logins, "test_login", lambda login: ["gpt-6-luna"])
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (
+        ["gpt-6-luna"], {"gpt-6-luna": logins.ModelCacheMetadata(context_window=32768)}))
     assert _models(LUNA) == []
 
     listings.search_models("luna", None)
 
     assert _models(LUNA) == ["cpa-gpt/gpt-6-luna"]
+    assert logins.cached_metadata("cpa-gpt")["gpt-6-luna"].context_window == 32768
 
 
 def test_verify_names_each_entry_nothing_here_can_run(monkeypatch, tmp_path):

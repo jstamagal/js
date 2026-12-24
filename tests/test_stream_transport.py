@@ -6,12 +6,13 @@ import asyncio
 import gc
 import json
 import logging
+import socket
 from contextlib import suppress
 
 import ai
 import pytest
 
-from js import chat_completions, logins, model_client, routing, stream_transport
+from js import chat_completions, logins, model_client, owning_loop, routing, stream_transport
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
@@ -242,6 +243,25 @@ def test_model_calls_on_one_loop_share_one_http_client_per_login_route():
     assert first is again and first is not other
     assert first.is_closed and later is not first
     assert model_client._shared_http_client(openai) is None  # off a loop
+
+
+def test_calls_still_waiting_when_their_loop_ends_are_cancelled_not_failed():
+    ends: list[type[BaseException]] = []
+
+    async def wait_on_the_model(url):
+        try:
+            await model_client._shared_http_client(("openai", "openai", None, "synthetic-key", ())).get(url)
+        except BaseException as exc:
+            ends.append(type(exc))
+            raise
+
+    async def turn(url):
+        calls = [asyncio.create_task(wait_on_the_model(url)) for _ in range(6)]
+        await asyncio.wait(calls, timeout=0.5)
+
+    with socket.create_server(("127.0.0.1", 0)) as silent, owning_loop.owned_loop() as runner:
+        runner.run(turn(f"http://127.0.0.1:{silent.getsockname()[1]}/"))
+    assert ends == [asyncio.CancelledError] * 6
 
 
 def test_model_http_cookies_stay_on_their_login_route(monkeypatch):

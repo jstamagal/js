@@ -62,6 +62,7 @@ from .login_tui_kit import (
     search_line,
     typeahead_matches,
     wrap,
+    wrapped,
 )
 from .login_tui_settings import DefaultsView
 from .text_layout import elide
@@ -73,10 +74,6 @@ _SHAPE_WORDS = {
     "anthropic-custom": msgs.LOGIN_SHAPE_ANTHROPIC,
     "cliproxyapi": msgs.LOGIN_SHAPE_PROXY,
 }
-
-
-def _canonical(provider_id: str) -> str:
-    return providers.normalize_provider_id(provider_id) or provider_id
 
 
 def provider_status(login: logins.Login, models: int, provider: providers.ProviderDef) -> str:
@@ -177,14 +174,13 @@ class ProvidersView(ListView):
         return (msgs.LOGIN_HINT_PROVIDERS if self.cursor < len(self.app.saved) else msgs.LOGIN_HINT_PROVIDERS_ADD).text()
 
     def key(self, key: str, data: str = "") -> bool:
-        ids = self.rows
-        pid = ids[self.cursor] if self.cursor < len(ids) else None
+        pid = self.current()
         step = page_keys(key, letters=True)
         if step is not None:
             self.move(step)
         elif key == "enter" and pid is not None:
             self.app.push(ProviderDetail(self.app, pid))
-        elif key == "a" or key == "enter" and self.cursor == len(ids):
+        elif key == "a" or key == "enter" and self.cursor == len(self.app.saved):
             open_add_picker(self.app)
         elif key in ("c", "enter"):
             self.app.push(ProviderForm(self.app, Draft("custom")))
@@ -217,7 +213,7 @@ def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
     facts = [msgs.LOGIN_FACT_SHAPE.text(shape=_shape(login, provider)),
              msgs.LOGIN_FACT_KEY.text(key=shown_key(login, app.hidden)),
              msgs.LOGIN_FACT_HEADERS.text(headers=shown_headers(login.provider_headers, app.hidden))]
-    lines: list[Line] = [[("plain", line)] for line in wrap(" · ".join(facts), room)]
+    lines = wrapped("plain", " · ".join(facts), room)
     defaults = login_defaults.render(login.defaults)
     lines.append([("quiet", elide(msgs.LOGIN_FACT_DEFAULTS.text(defaults=defaults or msgs.NONE_VALUE.text()), room))])
     status = provider_status(login, len(app.cache.get(pid, [])), provider)
@@ -245,7 +241,7 @@ def ask_rename(app: Any, pid: str) -> None:
                 return msgs.NOT_LOGGED_IN.text(provider=pid)
         except (ValueError, logins.LoginsCorruptError) as exc:
             return msgs.LOGIN_PROVIDER_NOT_CHANGED.text(error=msgs.of_error(exc))
-        new_id = _canonical(name)
+        new_id = providers.normalize_provider_id(name)
         app.refresh()
         app.renamed(pid, new_id)
         problem = logins.cpa_problem(app.saved[new_id])
@@ -423,7 +419,7 @@ class Draft:
 
     @classmethod
     def new(cls, pid: str) -> Draft:
-        return cls("new", _canonical(pid))
+        return cls("new", providers.normalize_provider_id(pid))
 
     @classmethod
     def update(cls, login: logins.Login, *, refetch: bool = False) -> Draft:
@@ -579,7 +575,7 @@ class ProviderForm(View):
         lines += [[], self._button_line()]
         cursor = next((line for line, index in self.on_line.items() if index == self.cursor), self.button_line)
         if self.error:
-            lines += [[], *[[("bad", line)] for line in wrap(self.error, room)]]
+            lines += [[], *wrapped("bad", self.error, room)]
         f = self.fields[self.cursor]
         help_text = f.help
         if f.key == "key" and self.app.hidden and not logins.is_key_link(f.edit.text):
@@ -697,8 +693,8 @@ class ProviderForm(View):
                 self.field("name").error = msgs.LOGIN_NEEDS_NAME.text()
             elif not logins.is_name(pid):
                 self.field("name").error = msgs.LOGIN_BAD_NAME.text()
-            elif _canonical(pid) in self.app.saved:
-                self.field("name").error = msgs.LOGIN_NAME_TAKEN.text(provider=_canonical(pid))
+            elif providers.normalize_provider_id(pid) in self.app.saved:
+                self.field("name").error = msgs.LOGIN_NAME_TAKEN.text(provider=providers.normalize_provider_id(pid))
         url = self.field("url").edit.text.strip()
         if url and not url.startswith(("http://", "https://")):
             self.field("url").error = msgs.LOGIN_BAD_URL.text()
@@ -737,7 +733,7 @@ class ProviderForm(View):
                    else provider.effective_sdk_provider_id)
             shape_id = (existing.shape_provider_id if existing and existing.shape_provider_id
                         else (provider.id if provider.id in logins.API_SHAPES else None))
-        return replace(existing or logins.Login(provider_id=_canonical(pid)),
+        return replace(existing or logins.Login(provider_id=providers.normalize_provider_id(pid)),
                        sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
                        provider_api_key=key or None, provider_api_key_link=link, provider_headers=headers)
 
@@ -777,9 +773,6 @@ class FetchView(View):
         super().__init__(app)
         self.login = login
         self.draft = draft
-        self.error = ""
-        self.started = 0.0
-        self.running = False
         self.start()
 
     def start(self) -> None:
@@ -817,8 +810,8 @@ class FetchView(View):
             lines: list[Line] = [[], [("label", _spinner(elapsed)), ("value", msgs.LOGIN_FETCHING_FROM.text(url=url)),
                                       ("quiet", f"  {elapsed:.1f}s")]]
             return Body(lines=lines, foot=described(msgs.LOGIN_FETCH_HELP.text(), room))
-        lines = [[], [("bad", "✗ "), ("value", msgs.LOGIN_FETCH_FAILED.text(url=url))], []]
-        lines += [[("bad", line)] for line in wrap(self.error, room)]
+        lines = [[], [("bad", "✗ "), ("value", msgs.LOGIN_FETCH_FAILED.text(url=url))], [],
+                 *wrapped("bad", self.error, room)]
         return Body(lines=lines, foot=described(msgs.LOGIN_FETCH_FAILED_HELP.text(), room),
                     foot_title=[("bad", msgs.LOGIN_FETCH_FAILED_TITLE.text())])
 
@@ -963,7 +956,7 @@ class ModelChecklist(ListView):
                     ("", "  "), (tag_style, pad(tag, 10)), ("", " "), ("label", elide(defaults, defaults_w))]
 
         self.cursor = min(self.cursor, len(self.rows))
-        model = self.rows[self.cursor] if self.cursor < len(self.rows) else None
+        model = self.current()
         foot = self._describe(model, room) if model else described(msgs.LOGIN_ADD_MODEL_ID_HELP.text(), room)
         return self.listed(self.rows, draw, head=head, foot=foot,
                            foot_title=[("value", model or msgs.LOGIN_ADD_MODEL_ID.text())])
@@ -992,7 +985,7 @@ class ModelChecklist(ListView):
         return msgs.LOGIN_HINT_MODELS.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        model = self.rows[self.cursor] if self.cursor < len(self.rows) else None
+        model = self.current()
         step = page_keys(key, letters=self.filter is None)
         if step is not None:
             self.move(step)
@@ -1142,10 +1135,6 @@ class TestView(View):
         self.login = login
         self.model = model
         self.choices = choices
-        self.answer = ""
-        self.error = ""
-        self.running = False
-        self.started = 0.0
         self.took = 0.0
         self.run()
 
@@ -1192,7 +1181,7 @@ class TestView(View):
             lines.append([("label", _spinner(elapsed)), ("quiet", msgs.LOGIN_TEST_WAITING.text(seconds=f"{elapsed:.1f}"))])
         elif self.error:
             lines.append([("bad", "✗ "), ("bad", msgs.LOGIN_TEST_FAILED_SHORT.text(seconds=f"{self.took:.1f}"))])
-            lines += [[("bad", line)] for line in wrap(self.error, room)]
+            lines += wrapped("bad", self.error, room)
         else:
             lines.append([("good", "✓ "), ("good", msgs.LOGIN_TEST_ANSWERED.text(seconds=f"{self.took:.1f}"))])
         return Body(lines=lines, foot=described(msgs.LOGIN_TEST_HELP.text(), room))

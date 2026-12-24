@@ -123,6 +123,8 @@ release:
             if [ -x "$repo/$rust/js-term" ] && [ -x "$repo/$rust/js-sessions" ] &&
                 git -C "$repo" diff --quiet "$commit" -- rust &&
                 [ -z "$(git -C "$repo" ls-files --others --exclude-standard -- rust)" ]; then
+                # Since a pull they may be older than their source, which cargo knows.
+                if command -v cargo >/dev/null; then just --justfile "$repo/justfile" rust-build; fi
                 mkdir -p "$rust"
                 cp "$repo/$rust/"{js-term,js-sessions} "$rust/"
             else

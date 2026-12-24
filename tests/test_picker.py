@@ -126,9 +126,9 @@ def test_picker_fetch_action_updates_model_cache(monkeypatch, tmp_path: Path):
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
 
     async def fake_fetch(_login):
-        return ["fresh-model"]
+        return ["fresh-model"], {}
 
-    monkeypatch.setattr(logins, "fetch_models", fake_fetch)
+    monkeypatch.setattr(logins, "fetch_models_with_metadata", fake_fetch)
 
     async def smoke() -> None:
         state = picker.ModelPicker(provider_id="deepseek")
@@ -153,9 +153,9 @@ def test_picker_refresh_keeps_a_model_selected_while_the_fetch_waits(monkeypatch
         async def fetch(_login):
             started.set()
             await release.wait()
-            return ["new", "chosen", "initial"]
+            return ["new", "chosen", "initial"], {}
 
-        monkeypatch.setattr(logins, "fetch_models", fetch)
+        monkeypatch.setattr(logins, "fetch_models_with_metadata", fetch)
         state = picker.ModelPicker(provider_id="deepseek", model="initial")
         task = asyncio.create_task(state.fetch())
         await started.wait()

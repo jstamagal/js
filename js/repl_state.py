@@ -117,8 +117,7 @@ class ReplState:
         asks = self.asks(cfg)
         active = apply_route(cfg, routing.resolve(asks), settings=self.settings, asks=asks)
         agent_default, agent = login_defaults.agent_layers(self.prompt_spec)
-        return login_defaults.for_turn(replace(
-            active,
+        return login_defaults.for_turn(active.changed(
             **turn_settings.project(self.settings, fallback=active),
             settings=self.settings,
             reasoning_effort=live_reasoning_effort(self.settings, active.reasoning_effort),
@@ -273,16 +272,7 @@ def emit_repl_event(
     event: str,
     **payload,
 ) -> events.EventEmission:
-    emission = state.events.emit(event, **payload)
-    for result in emission.results:
-        if result.error:
-            telemetry.event(
-                "event_handler_error",
-                event=emission.event,
-                handler=result.hook.handler,
-                error=result.error,
-            )
-    return emission
+    return events.emit_recorded(state.events, telemetry, event, payload)
 
 
 def emit_session_event(state: ReplState, telemetry: runtime.Telemetry, cfg: Config, event: str) -> None:

@@ -6,6 +6,7 @@ endpoints, environment variables, API shapes, and model prefix parsing.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -596,9 +597,9 @@ def qualified_model_id(provider_id: str | None, model: str) -> str:
     provider, and unchanged when it already carries that provider's prefix."""
     if not provider_id:
         return model
-    parsed_provider_id, parsed_model = parse_model_prefix(model)
-    if parsed_provider_id == provider_id and parsed_model:
-        return model
+    with contextlib.suppress(ValueError):  # `@cf/meta/llama` carries no provider's prefix
+        if parse_model_prefix(model)[0] == provider_id:
+            return model
     return f"{provider_id}/{model}"
 
 

@@ -259,11 +259,11 @@ def shell_result(output: str, *, exit_code: int = 0, seconds: float = 0.4) -> st
     return f"{output}[exit {exit_code}, {seconds:.1f}s]"
 
 
-def read_result(lines: Iterable[str], *, start: int = 1, total: int | None = None) -> str:
+def read_result(lines: Iterable[str], *, total: int | None = None) -> str:
     """A `read` result as the tool writes it: `N|` rows, a paging note when more is left."""
-    rows = [f"{number}|{line}" for number, line in enumerate(lines, start)]
+    rows = [f"{number}|{line}" for number, line in enumerate(lines, 1)]
     if total is not None:
-        rows.append(f"[{total} total lines; continue with start_line={start + len(rows)}]")
+        rows.append(f"[{total} total lines; continue with start_line={len(rows) + 1}]")
     return "\n".join(rows)
 
 

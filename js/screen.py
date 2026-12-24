@@ -785,6 +785,10 @@ class Handler:
     eager: FilterOrBool = False
 
 
+# An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
+_esc_alone = Condition(lambda: not get_app().key_processor.input_queue)
+
+
 def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handler]) -> None:
     """Add each key sequence ``keymap`` gives an action to ``kb``, running that
     action's handler. Every action in ``keymap`` has one in ``handlers``."""
@@ -972,12 +976,6 @@ def build_app(
         # A frame follows every key's handler: prompt_toolkit asks for it.
         return lambda event: act(*args)
 
-    def _window_command(line: str):
-        def handler(event) -> None:
-            on_line(line)
-            event.app.invalidate()
-        return handler
-
     def _window_goto(event) -> None:
         if input_buffer.text.strip():
             input_buffer.append_to_history()
@@ -1015,8 +1013,7 @@ def build_app(
         "cancel_turn": Handler(
             _cancel_turn,
             has_focus(input_buffer) & ~is_searching & ~vi_insert_mode & (Condition(turn_active) | ~vi_mode),
-            # An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
-            eager=Condition(lambda: not get_app().key_processor.input_queue),
+            eager=_esc_alone,
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
@@ -1041,8 +1038,8 @@ def build_app(
         "window_active": Handler(_window_active),
         "window_up": Handler(_act(windows.up)),
         "window_goto": Handler(_window_goto),
-        "window_list": Handler(_window_command("/window")),
-        "window_keys": Handler(_window_command("/window keys")),
+        "window_list": Handler(_act(on_line, "/window")),
+        "window_keys": Handler(_act(on_line, "/window keys")),
         "window_hide": Handler(_act(windows.hide)),
         "window_kill": Handler(lambda event: windows.kill(windows.current)),
         # Without an agents pane the agents key does nothing.
@@ -1401,7 +1398,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     for _label, bindings in table:
         for keys_of, act in bindings:
             for sequence in keys_of:
-                kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: _press(act))
+                kb.add(*sequence, eager=_esc_alone if sequence == ("escape",) else False)(lambda event, act=act: _press(act))
     panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown,
                           agents.move))
 
@@ -1484,16 +1481,9 @@ def snapshot(app: Application) -> str:
     return "\n".join(rows) + "\n"
 
 
-class capture_stdio:
+@contextlib.contextmanager
+def capture_stdio(pane: Pane):
     """Route sys.stdout/sys.stderr into ``pane`` while the app runs."""
-
-    def __init__(self, pane: Pane) -> None:
-        self._proxy = _ScreenStdout(pane, sys.__stdout__)
-
-    def __enter__(self):
-        self._saved = (sys.stdout, sys.stderr)
-        sys.stdout = sys.stderr = self._proxy
-        return self
-
-    def __exit__(self, *exc) -> None:
-        sys.stdout, sys.stderr = self._saved
+    proxy = _ScreenStdout(pane, sys.__stdout__)
+    with contextlib.redirect_stdout(proxy), contextlib.redirect_stderr(proxy):
+        yield

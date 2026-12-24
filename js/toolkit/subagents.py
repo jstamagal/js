@@ -41,6 +41,7 @@ from .. import (
     swarm,
     turn_settings as _turn_settings,
 )
+from ..capped_process import truncation_marker
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
 from ..session_catalog import agent_left, last_stamp, record_session_start
@@ -119,14 +120,6 @@ def running_count() -> int:
     return _running
 
 
-def _route(model: str, provider: str | None) -> str:
-    """``provider/model`` as a route names it; the model alone when it already
-    carries the provider or there is none."""
-    if not provider or model.startswith(f"{provider}/"):
-        return model
-    return f"{provider}/{model}"
-
-
 def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worker: task_jobs.Worker,
                    why: dict[str, Any]) -> dict[str, Any]:
     """What the subagent_start event says of a child about to run: what it
@@ -134,7 +127,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
     session, and ``why``: its depth, where its model and effort came from
     and how full its tree is."""
     session = Path(cfg.session_file)
-    saved = session != Path(os.devnull)
+    saved = str(session) != os.devnull
     return {
         "agent": agent,
         "kind": _CALL.get().kind,
@@ -146,7 +139,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
         "total": total,
         "model": cfg.model,
         "provider": cfg.provider_id,
-        "route": _route(cfg.model, cfg.provider_id),
+        "route": providers.qualified_model_id(cfg.provider_id, cfg.model),
         "effort": cfg.reasoning_effort or "",
         "tools": tools,
         "session": session_store.chat_label(session) if saved else "",
@@ -309,7 +302,7 @@ def _session_file_for_id(sessions_dir: Path, session_id: str) -> Path:
 def worker_session(session_file: Path):
     """Hold one worker's conversation through replay, execution and
     persistence: its chat's directory, held alone (`oslock.ChatHold`)."""
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         yield
         return
     chat = session_store.chat_of(session_file.resolve())
@@ -326,19 +319,19 @@ def _child_cfg(cfg: Any, parent_file: Path, agent: str, session_id: str | None) 
     them: the one ``session_id`` names, else a new one, filed in the parent
     chat's `agents/`. A parent that is not saved has children that are not
     saved either."""
-    if parent_file == Path(os.devnull):
+    if str(parent_file) == os.devnull:
         session_file = parent_file
     elif session_id:
         session_file = _session_file_for_id(cfg.sessions_dir, session_id)
     else:
         session_file = session_store.claim_subagent(session_store.chat_of(parent_file), agent)
-    return replace(cfg, session_file=session_file)
+    return cfg.changed(session_file=session_file)
 
 
 def agent_prompt_config(cfg: Any, agent: str) -> Any:
     from .. import persona
 
-    return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
+    return cfg.changed(agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
 def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
@@ -354,7 +347,7 @@ def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
     """The role the finished subagent of chat ``session_id`` ran for."""
-    if not session_id or Path(parent_cfg.session_file) == Path(os.devnull):
+    if not session_id or str(parent_cfg.session_file) == os.devnull:
         return None
     chat = session_store.chat_of(Path(parent_cfg.session_file)) / paths.AGENTS_DIR / Path(session_id)
     role = (last_stamp(session_store.session_file_of(chat)) or {}).get("role")
@@ -402,11 +395,10 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     # from the merged settings instead of copying the parent's already-resolved
     # policy.
     parent_file = Path(parent_cfg.session_file)
-    cfg = replace(
-        routed,
+    cfg = routed.changed(
         agent_id=agent,
         agent_dir=parent_cfg.agent_dir.parent / agent,
-        sessions_dir=(parent_cfg.sessions_dir if parent_file == Path(os.devnull)
+        sessions_dir=(parent_cfg.sessions_dir if str(parent_file) == os.devnull
                       else session_store.chat_of(parent_file) / paths.AGENTS_DIR),
         prompts_dir=prompt_cfg.prompts_dir,
         # --no-mcp is the whole run's: no subagent of it has a server either.
@@ -419,7 +411,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
     if model_from == "parent":
         # The effort the parent runs at is passed on below, under the agent's own.
-        cfg = replace(cfg, layer_role={}, layer_asked={})
+        cfg = cfg.changed(layer_role={}, layer_asked={})
     # Effort, the first of: the main agent's task call `reasoning` (the turn
     # is told it too); the role's, below the agent.yaml's when that names the
     # role; the child's agent.yaml `reasoning:`; EFFORT from env, a flag or
@@ -429,7 +421,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     # layer so it cannot beat agent.yaml.
     cfg = login_defaults.for_child(cfg)
     inherited = {} if cfg.layer_role else {"EFFORT": parent_cfg.reasoning_effort}
-    cfg = replace(cfg, layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
+    cfg = cfg.changed(layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
     cfg = login_defaults.with_agent(cfg, prompt_spec, inherit=True)
     if prompt_spec.reasoning_effort is not None or cfg.layer_asked or cfg.layer_role:
         # An agent.yaml or a role that names its effort beats the operator's,
@@ -440,12 +432,12 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         # A Config with no layers resolves nothing: agent.yaml's reasoning is
         # its effort, and its max_tokens its cap when it has none.
         if prompt_spec.reasoning_effort is not None and not cfg.layer_asked:
-            cfg = replace(cfg, reasoning_effort=prompt_spec.reasoning_effort)
+            cfg = cfg.changed(reasoning_effort=prompt_spec.reasoning_effort)
         if prompt_spec.max_output_tokens is not None and cfg.max_output_tokens is None:
-            cfg = replace(cfg, max_output_tokens=prompt_spec.max_output_tokens)
+            cfg = cfg.changed(max_output_tokens=prompt_spec.max_output_tokens)
     if reasoning:
         # The tool call's reasoning wins, as its model does.
-        cfg = replace(cfg, reasoning_effort=reasoning)
+        cfg = cfg.changed(reasoning_effort=reasoning)
     registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                     tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
@@ -469,7 +461,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
         settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
     except _NotSettled as exc:
         raise ValueError(str(exc).removeprefix("ERROR ")) from exc
-    cfg = replace(settled.cfg, session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
+    cfg = settled.cfg.changed(session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
     prompt_spec = await asyncio.to_thread(run_assembly.expand, settled.prompt_spec, cfg)
     context, registry = chat.context, settled.registry
     worker = context.task_worker
@@ -481,7 +473,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     chat.registry = context.tool_registry = registry
     chat.system, context.agent_id, worker.agent = system, agent, agent
     compaction.history_rewritten(context)
-    worker.model, worker.effort = _route(cfg.model, cfg.provider_id), cfg.reasoning_effort or ""
+    worker.model, worker.effort = providers.qualified_model_id(cfg.provider_id, cfg.model), cfg.reasoning_effort or ""
 
 
 def _noted(chat: Any, text: str) -> dict:
@@ -547,7 +539,7 @@ async def _run_one_task_async(
     worker = task_jobs.CURRENT_WORKER.get()
     seat, registry = worker.seat, settled.registry
     session_file = Path(cfg.session_file)
-    saved = session_file != Path(os.devnull)
+    saved = str(session_file) != os.devnull
 
     def prepared() -> Any:
         """Its prompt, which may run shell commands, and the board's shim,
@@ -610,7 +602,7 @@ async def _run_one_task_async(
         worker.agent = agent_id
         worker.model, worker.effort = launch["route"], launch["effort"]
         worker.window = launch["window"]
-        worker.messages = chat.messages
+        worker.messages, worker.system = chat.messages, chat.system
         worker.context = context
         worker.track_usage(session_key(session_file, context))
         if saved:
@@ -770,7 +762,7 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
     # runtime rewrites its own max_tool_result_bytes mid-turn.
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
-    marker = f"\n[truncated: TOOL_RESULT_MAX ({cap}) reached]"
+    marker = f"\n{truncation_marker(cap, 'TOOL_RESULT_MAX')}"
     if told and cap:
         # The digest comes out of its share, when it leaves the answer most of it.
         told = told if byte_size(told) + 2 <= cap // 4 else ""

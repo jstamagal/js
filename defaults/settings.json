@@ -352,7 +352,7 @@
       "FILE_REQUIRE_READ": false,
       "_WRITE_REQUIRE_OVERWRITE": "on: write() refuses an existing file unless the call sets overwrite.",
       "WRITE_REQUIRE_OVERWRITE": false,
-      "_HELD_WRITE_MIN": "A failed write whose content is at least this many bytes keeps the content in ~/.js/tmp/held, the jail's ~/.js/tmp under -C; write with from_held finishes it. Default: 512.",
+      "_HELD_WRITE_MIN": "A failed write whose content is at least this many bytes keeps the content in ~/.js/tmp/held, or under -C in the jail's private directory; write with from_held finishes it. Default: 512.",
       "HELD_WRITE_MIN": 512,
       "_HELD_TTL": "Seconds a held write content is kept; 0 keeps it until js exits. Default: 86400.",
       "HELD_TTL": 86400,
@@ -518,7 +518,7 @@
       "_comment": "`exec` commands and `on` handlers.",
       "_HOOK_SHELL_PROGRAM": "Shell that runs `on` hook commands. Empty = $SHELL, else /bin/sh.",
       "HOOK_SHELL_PROGRAM": "",
-      "_EXEC_TIMEOUT": "Seconds an `exec` command, typed or run by an `on` handler, may run before its process group is killed; 0 is no limit. A handler's command holds up the event that ran it for that long.",
+      "_EXEC_TIMEOUT": "Seconds an `exec` command, typed or run by an `on` handler, may run before it is killed with all it runs; 0 is no limit. A handler's command holds up the event that ran it for that long.",
       "EXEC_TIMEOUT": 30,
       "_EXEC_OUTPUT_MAX": "Bytes of an `exec` command's stdout and stderr kept; the stdout reaches the model as a js-reminder on the next message. 0 keeps all.",
       "EXEC_OUTPUT_MAX": 65536

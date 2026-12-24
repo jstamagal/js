@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import context_budget, context_window, imagefit, media, messages as msgs, pastes
+from . import context_budget, context_window, imagefit, jail, media, messages as msgs, pastes
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -46,11 +46,11 @@ def with_note(message: dict, note: str) -> dict:
     return {**message, "content": f"{previous}\n\n{note}" if previous else note}
 
 
-def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[str]]:
-    """Extract prefixed attachment tokens from a REPL line (default: @path).
+def split_repl_attachments(line: str) -> tuple[str, list[str]]:
+    """Extract the @path attachment tokens from a REPL line.
 
-    A token is the prefix at the start of a word, then a path: quoted
-    (@"path with spaces.png", or the quote before the prefix) or up to the
+    A token is the @ at the start of a word, then a path: quoted
+    (@"path with spaces.png", or the quote before the @) or up to the
     next space (a backslash keeps a space in it). Any other quote in the line
     is prose. Only the tokens' spans
     are cut from the original text; everything else (quotes, repeated spaces,
@@ -64,8 +64,6 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     the @path ones; its label, `[image #N]`, takes its place in the text so
     the model can tell which image the words refer to.
     """
-    if not prefix:
-        return pastes.shown(line), _images(line)
     attachments: list[str] = []
 
     def attached(match: re.Match[str]) -> str:
@@ -78,14 +76,13 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
             name, rest = _ESCAPED.sub(r"\1", bare) or name, raw[len(bare):]
         if not _names_file(name):
             if _path_shaped(name):
-                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word=prefix + name)
+                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word="@" + name)
             return match[0]
         if name not in attachments:
             attachments.append(name)
         return rest
 
-    at = re.escape(prefix)
-    token = rf"""(?<!\S)(?:(?:{at}(["'])|(["']){at})(?P<quoted>.+?)(?:\1|\2)|{at}(?P<bare>(?:\\.|\S)+))"""
+    token = r"""(?<!\S)(?:(?:@(["'])|(["'])@)(?P<quoted>.+?)(?:\1|\2)|@(?P<bare>(?:\\.|\S)+))"""
     prompt = re.sub(token, attached, line)
     return pastes.shown(prompt), attachments + _images(prompt)
 
@@ -96,7 +93,7 @@ def _images(line: str) -> list[str]:
 
 
 def _names_file(raw: str) -> bool:
-    """Whether ``raw`` after the prefix names a file or directory that exists."""
+    """Whether ``raw`` after the @ names a file or directory that exists."""
     try:
         return _resolve_path(raw, Path.cwd()).exists()
     except (OSError, RuntimeError, ValueError):
@@ -221,8 +218,8 @@ def _prepare_attachment(
     if isinstance(raw_path, pastes.Image):
         return _prepare_bytes(raw_path, Path(raw_path), raw_path.content, cfg, room=room)
 
-    path = _resolve_path(raw_path, cwd or Path.cwd())
     try:
+        path = _resolve_path(raw_path, cwd or Path.cwd())
         info = path.stat()
     except OSError as exc:
         if not missing_ok:
@@ -235,7 +232,7 @@ def _prepare_attachment(
     if not stat.S_ISREG(info.st_mode):
         raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
     try:
-        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as fh:
+        with open(path, "rb", opener=lambda _name, flags: jail.opener(path, flags | os.O_NONBLOCK)) as fh:
             opened = os.fstat(fh.fileno())
             if not stat.S_ISREG(opened.st_mode):
                 raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
@@ -335,7 +332,7 @@ def _resolve_path(raw_path: str, cwd: Path) -> Path:
     path = Path(os.path.expanduser(raw_path))
     if not path.is_absolute():
         path = cwd / path
-    return path.resolve()
+    return path.resolve() if jail.active() is None else jail.named(path)
 
 
 def _strip_incomplete_utf8_tail(data: bytes) -> bytes:

@@ -323,6 +323,10 @@ class _Transcript:
     # The rows' lines in the `.txt`, up to the message numbered `shown_to`.
     shown: bytearray = field(default_factory=bytearray)
     shown_to: int = 0
+    # A size the file had and how many messages it held then, all of whose
+    # rows, and the title, are as they were: an entry of the session index
+    # made at that size needs only what came after it.
+    standing: tuple[int, int] | None = None
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
     # reply's stamp, `_agent` the agent that wrote it. Marks rewrite it
@@ -345,6 +349,8 @@ class _Transcript:
                 if (row := self.entries.pop(light.get("_entry"), None)) is not None:
                     self.turns -= row.turn
                 self.taken_out.add(light.get("_entry"))
+                if self.standing is not None and light.get("_entry", 0) <= self.standing[1]:
+                    self.standing = None
             if dropped:
                 self.shown, self.shown_to = bytearray(), 0
             self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
@@ -395,6 +401,7 @@ class _Transcript:
             self._mark(record["marker"])
         elif kind == "title" and isinstance(record.get("title"), str):
             self.title, self.title_auto, self.titled_at = record["title"], record.get("auto") is True, self.written()
+            self.standing = None
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
             self._message(record, None, record, replayed=False)
@@ -539,8 +546,11 @@ class _Transcript:
             self.models.append((model, number))
         return stamp
 
-    def rows(self) -> list[Row]:
-        return list(self.entries.values())
+    def rows(self, after: int = 0) -> list[Row]:
+        """The rows of the messages numbered above ``after``."""
+        if not after:
+            return list(self.entries.values())
+        return list(itertools.takewhile(lambda row: row.number > after, reversed(self.entries.values())))[::-1]
 
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
@@ -580,10 +590,10 @@ class _Transcript:
 
     def text(self) -> bytes:
         """The `.txt`."""
-        new = list(itertools.takewhile(lambda row: row.number > self.shown_to, reversed(self.entries.values())))
+        new = self.rows(self.shown_to)
         if new:
-            self.shown += "".join([row.txt() for row in reversed(new)]).encode()
-            self.shown_to = new[0].number
+            self.shown += "".join([row.txt() for row in new]).encode()
+            self.shown_to = new[-1].number
         return b"%b\n%b" % ("\n".join(self.header()).encode(), self.shown)
 
     def summary(self) -> dict[str, Any]:
@@ -633,16 +643,17 @@ class _Transcript:
         agent = pinned if pinned is not None else (said[-1].rpartition("\n")[2] if said else "")
         return " ".join(user.split())[:_HEADING_WIDTH], " ".join(agent.split())[:_HEADING_WIDTH]
 
-    def message_rows(self) -> list[list[Any]]:
-        """[number, ts, who, heading, record id] of every row, for the
-        picker's message list; the heading cut to `_HEADING_WIDTH`."""
-        return [[row.number, row.ts, row.who, row.heading()[:_HEADING_WIDTH], row.id] for row in self.rows()]
+    def message_rows(self, after: int = 0) -> list[list[Any]]:
+        """[number, ts, who, heading, record id] of every row numbered above
+        ``after``, for the picker's message list; the heading cut to
+        `_HEADING_WIDTH`."""
+        return [[row.number, row.ts, row.who, row.heading()[:_HEADING_WIDTH], row.id] for row in self.rows(after)]
 
-    def search_lines(self) -> list[tuple[int, str, float | None, str]]:
-        """(number, who, ts, text) for every row search reads, in order; the
-        `/name` title first, as number 0."""
-        lines: list[tuple[int, str, float | None, str]] = [(0, "name", None, self.title)] if self.title else []
-        for row in self.rows():
+    def search_lines(self, after: int = 0) -> list[tuple[int, str, float | None, str]]:
+        """(number, who, ts, text) for every row numbered above ``after`` that
+        search reads, in order; the `/name` title first, as number 0."""
+        lines: list[tuple[int, str, float | None, str]] = [(0, "name", None, self.title)] if self.title and not after else []
+        for row in self.rows(after):
             text = row.searchable()
             if text:
                 lines.append((row.number, row.who, row.ts, text))
@@ -674,6 +685,7 @@ class _Parsed:
     `.txt` and the index show."""
 
     file: tuple[int, int] | None = None     # device, inode
+    size: int = 0       # with a last line that is not whole yet
     mtime_ns: int = 0
     written: int | None = None
     indexed: int | None = None
@@ -683,15 +695,18 @@ class _Parsed:
     def catch_up(self, session_file: Path) -> None:
         """Read what was appended since the last time, up to the last whole line."""
         info = os.stat(session_file)
-        if self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset:
+        first = self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset
+        if first:
             self.file = info.st_dev, info.st_ino
             self.written = self.indexed = None
             self.transcript = _Transcript()
         self.mtime_ns = info.st_mtime_ns
-        if info.st_size == self.transcript.offset:
-            return
-        with open(session_file, "rb") as stream:
-            self.transcript.read(stream)
+        if info.st_size != self.transcript.offset:
+            with open(session_file, "rb") as stream:
+                self.transcript.read(stream)
+        self.size = max(info.st_size, self.transcript.offset)
+        if first:
+            self.transcript.standing = self.size, self.transcript.count
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
@@ -726,19 +741,50 @@ def current(session_file: Path) -> _Transcript:
         return parsed.transcript
 
 
-def kept_entry(session_file: Path) -> tuple[str, str, str, str] | None:
-    """The `session_index.entry` of a session file whose parse this process
-    keeps, brought up to date; None when it keeps none."""
-    with _lock:
-        parsed = _parsed.get(session_store.file_key(str(session_file)))
-    if parsed is None:
-        return None
-    with parsed.lock:
+def title_shown(session_file: Path) -> str | None:
+    """The chat's title for a screen that is drawn now: while a thread takes
+    in what the chat gained, which in a long one lasts, the title before that."""
+    parsed = _entry(session_file)
+    if parsed.lock.acquire(blocking=False):
         try:
             parsed.catch_up(session_file)
         except OSError:
             return None
-        return session_index.entry(parsed.transcript)
+        finally:
+            parsed.lock.release()
+    return parsed.transcript.title
+
+
+def _index(session_file: Path, parsed: _Parsed) -> None:
+    """Store the kept parse of ``session_file`` in the session index: what
+    came since the entry there was made, or all of it."""
+    # None the second time, when another js has made the entry anew meanwhile.
+    for stored in (session_index.stored_size(session_file), None):
+        with parsed.lock:
+            transcript, size, mtime_ns = parsed.transcript, parsed.size, parsed.mtime_ns
+            standing = transcript.standing
+            after = standing[1] if standing is not None and standing[0] == stored else 0
+            found = session_index.entry(transcript, after=after)
+            transcript.standing = size, transcript.count
+        if session_index.store(session_file, found, size=size, mtime_ns=mtime_ns, onto=stored if after else None):
+            parsed.indexed = size
+            return
+
+
+def index_kept(session_file: Path) -> bool:
+    """Bring the session index in step with a session file whose parse this
+    process keeps; False when it keeps none."""
+    with _lock:
+        parsed = _parsed.get(session_store.file_key(str(session_file)))
+    if parsed is None:
+        return False
+    with parsed.lock:
+        try:
+            parsed.catch_up(session_file)
+        except OSError:
+            return False
+    _index(session_file, parsed)
+    return True
 
 
 def refresh(session_file: Path, *, index: float | None = 0) -> None:
@@ -768,22 +814,22 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
     if index and covered is None:
         covered = session_index.stored_size(session_file)
     with parsed.lock:
-        size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
         if parsed.indexed is None:
             parsed.indexed = covered
-        if parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
+        indexed = parsed.indexed
+        if indexed is not None and indexed <= parsed.size <= indexed * (1 + index):
             return
-        found = session_index.entry(parsed.transcript)
-        indexed, parsed.indexed = parsed.indexed, size
+        # A save meanwhile leaves this entry to this thread.
+        parsed.indexed = parsed.size
     try:
-        session_index.store(session_file, found, size=size, mtime_ns=mtime_ns)
+        _index(session_file, parsed)
     except (OSError, sqlite3.Error):
         # The index is derived; the next listing catches up.
         parsed.indexed = indexed
 
 
-# An entry is made whole each time: made at every save, a long chat's would
-# cost the chat's length a turn.
+# SQLite takes a chat's text in whole each time: at every save, a long chat
+# would cost its length a turn.
 _GROWN = 1 / 8
 
 

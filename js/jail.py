@@ -26,13 +26,16 @@ Under `-C`:
   (an X11 display, an ICE session). bwrap's no_new_privs stops sudo, pkexec
   and every setuid program.
 - the file tools resolve every path and refuse one outside DIR and the bound
-  paths (`confine`). Their results name the jail's /tmp and ~/.js/tmp as the
+  paths (`confine`), and what they then open or change follows no link put
+  there since (`JailPath`). Their results name the jail's /tmp and ~/.js/tmp as the
   jail shows them, not the private directory behind them (`shown`).
 - what configures the run from inside DIR is not the jailed agent's to
   change: each setup layer js reads there (a project `.js/`, with its
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
+- what js reads by name for the model (a skill, an agent, AGENTS.md, an
+  attachment) it does not read through a link in DIR that leads out (`named`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
 The operator's `exec` commands (js/hookexec.py) are not tools and run on the
@@ -282,6 +285,50 @@ def _moved(path: str, root: str, at: str) -> str:
     """Where ``path``, which is or lies below ``root``, is when ``root`` is at ``at``."""
     below = path[len(root):].strip("/")
     return os.path.join(at, below) if below else at
+
+
+class JailPath(Path):
+    """A path as `Jail.confine` gives it. A jailed program can put a link in its
+    place, or in that of a folder above it, once `confine` has looked, so what
+    a tool opens or makes by it is reached through none (`pinned`)."""
+
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        return open(self, mode, buffering, encoding, errors, newline, opener=lambda _name, flags: opener(self, flags))
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        if parents and not self.parent.is_dir():
+            self.parent.mkdir(parents=True, exist_ok=True)
+        with pinned(self) as path:
+            path.mkdir(mode, exist_ok=exist_ok)
+
+
+@contextlib.contextmanager
+def pinned(path: Path) -> Iterator[Path]:
+    """``path`` to make, move or remove by name: a `JailPath` as its name in its
+    folder, reached through no link and held open. The name can be a link."""
+    if not isinstance(path, JailPath):
+        yield path
+        return
+    how = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    folder = os.open("/", how)
+    try:
+        for part in path.parts[1:-1]:
+            above, folder = folder, os.open(part, how, dir_fd=folder)
+            os.close(above)
+        yield Path(f"/proc/self/fd/{folder}", path.name)
+    except OSError as exc:
+        exc.filename = f'{path}{str(exc.filename).partition(f"/{folder}/{path.name}")[2]}'
+        raise
+    finally:
+        os.close(folder)
+
+
+def opener(path: str | Path, flags: int) -> int:
+    """`open`'s own opener, but a `JailPath` is opened through no link."""
+    if not isinstance(path, JailPath):
+        return os.open(path, flags, 0o666)
+    with pinned(path) as at:
+        return os.open(at, flags | os.O_NOFOLLOW, 0o666)
 
 
 def operator_homes() -> list[str]:
@@ -637,8 +684,9 @@ class _Layout:
     @cached_property
     def _over_tmp(self) -> tuple[str, ...]:
         """What the jail shows over its private /tmp, beside the tool results
-        and the PATH directories: DIR, the binds, a hidden tree (it stays hidden)."""
-        return _trees([*(path for path, _ in self.explicit), *self.explicit.values(), *self.hidden_roots])
+        and the PATH directories: DIR, the binds, a hidden tree (it stays hidden),
+        the private directory at its own path."""
+        return _trees([str(self.jail.private), *(path for path, _ in self.explicit), *self.explicit.values(), *self.hidden_roots])
 
     def host_path(self, path: str | Path) -> str:
         """``path`` as the host sees it: under the jail's /tmp or ~/.js/tmp it
@@ -655,7 +703,7 @@ class _Layout:
     def areas(self, real: str) -> dict[str, bool]:
         """Every tree a file tool may reach, as the host sees it, that can
         decide about host path ``real``, and whether it is writable."""
-        areas = {str(self.jail.private): True, **{at: rw for (_, rw), at in self.explicit.items()},
+        areas = {str(self.jail.private): False, str(self.jail.tmp): True, str(self.jail.js_tmp): True, **{at: rw for (_, rw), at in self.explicit.items()},
                  **dict.fromkeys(self.results, False)}
         # A PATH directory inside DIR or a bind is not bound back read-only by
         # `argv` (its `covered` check), so it keeps that bind's access here too;
@@ -670,7 +718,7 @@ class _Layout:
 class Jail:
     root: Path
     bwrap: str
-    private: Path                       # holds the jail's /tmp and ~/.js/tmp
+    private: Path                       # holds the jail's /tmp and ~/.js/tmp, and js's scratch files, which it only reads
     added: list[Bind] = field(default_factory=list)   # /jail add binds
     # What `js.jailed_git` turns off for its own: DIR writable, the chats' tool results shown,
     # a `JAIL_HIDE` entry that would hide one of ``unhidden``.
@@ -749,7 +797,7 @@ class Jail:
         return re.sub(pattern, lambda m: views[m.group(1)], text)
 
     def confine(self, path: Path, *, write: bool = False, follow: bool = True,
-                setting: object = (), hide: object = None) -> Path:
+                setting: object = (), hide: object = None) -> JailPath:
         """The host path a file tool uses for ``path``. Raises JailError when
         the jail does not show it, or shows it read-only and ``write`` is set."""
         layout = _Layout(self, setting, hide)
@@ -794,7 +842,7 @@ class Jail:
         if layout.hidden(real):
             raise JailError(f'{path} is hidden in the jail (JAIL_HIDE)')
         if not write:
-            return Path(real)
+            return JailPath(real)
         # Removing or moving a tree takes everything under it, hidden or not.
         inside = _trees([real])
         if any(_below(h, inside) for h in layout.hides):
@@ -803,7 +851,7 @@ class Jail:
             raise JailError(f'{path} is read-only in the jail (bound from {best})')
         if any(not rw and _below(area, inside) for area, rw in areas.items()):
             raise JailError(f'{path} holds a read-only path in the jail; a tool may not change it')
-        return Path(real)
+        return JailPath(real)
 
     def bound(self, path: Path, setting: object = ()) -> bool:
         """Whether ``path`` lies in DIR, a `JAIL_BIND` entry or a /jail add bind."""
@@ -846,7 +894,10 @@ class Jail:
         # The entries of / the view leaves out are out of the jail like a
         # hidden tree, but get no tmpfs: nothing shows where they were.
         unshown = unshown_roots(view)
-        private = [("--bind", str(self.js_tmp), js_tmp), ("--bind", str(self.private), str(self.private))]
+        # Read-only but for its two tmp directories: a link in the place of one,
+        # or in js's own files beside them, would be followed on the host.
+        private = [("--bind", str(self.js_tmp), js_tmp), ("--ro-bind", str(self.private), str(self.private)),
+                   *(("--bind", str(at), str(at)) for at in (self.tmp, self.js_tmp))]
         rows = [*_root_rows(network, view), ("--dev", "/dev")]
         if gpu:
             rows += [("--dev-bind-try", "/dev/dri", "/dev/dri"), ("--ro-bind-try", "/sys", "/sys")]
@@ -1129,6 +1180,25 @@ def apply_environment_map(env: dict[str, str], source: object) -> None:
             env.pop(name, None)
 
 
+def named(path: Path) -> Path:
+    """``path``, whose text js itself gives the model. Under a jail an OSError
+    when a link in DIR or a bind, which a jailed program may have made, leads
+    to what the jail does not show; else where it leads."""
+    jail = active()
+    if jail is None:
+        return path
+    setting, hide = _settings.live_value("JAIL_BIND") or (), _settings.live_value("JAIL_HIDE")
+    layout = _Layout(jail, setting, hide)
+    *links, real = layout.reach(str(path))
+    theirs = _trees([str(jail.private), *layout.explicit.values()])
+    if any(_in(link, theirs) and not layout.hidden(link) for link in links):
+        try:
+            return jail.confine(Path(real), setting=setting, hide=hide)
+        except JailError as exc:
+            raise PermissionError(f"{path}: {exc}") from exc
+    return JailPath(real)
+
+
 def root_view(source: object) -> str:
     """The jail's root view for ``source``, a tool context or a jailed
     process's record: its `JAIL_ROOT`, or with `auto` its model's
@@ -1214,10 +1284,10 @@ def _results_dirs() -> list[str]:
 
 
 def scratch_dir() -> Path:
-    """Where js puts a scratch file a jailed command must reach: the jail's
-    ~/.js/tmp (visible inside at the host path), else js's scratch directory."""
+    """Where js puts a scratch file a jailed command must read: the jail's
+    private directory (read-only inside, at the host path), else js's scratch directory."""
     jail = active()
-    return jail.js_tmp if jail is not None else paths.tmp_dir()
+    return jail.private if jail is not None else paths.tmp_dir()
 
 
 # What a command that changes nothing has beside read-only mounts: no network,

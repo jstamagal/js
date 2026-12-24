@@ -5,12 +5,14 @@ First word of the line is always command completion from the command table
 (a bare word gets an implicit leading ``/`` — ``comp`` -> ``/compact``). For
 every other word, path detection runs FIRST — a token that looks like a path
 (``/a/b`` or ``@/a/b``) always wins filesystem completion regardless of which
-command it's an argument to — then the command's ``complete`` source decides:
+command it's an argument to, but for ``agents`` and ``models``, whose names
+have slashes — then the command's ``complete`` source decides:
 
 - ``set``    -> setting keys; the word after the key completes the setting's
   choices (`js.setting_choices`), e.g. ``EFFORT``.
 - ``fset``   -> /fset entries; the word after the name completes the
   entry's choices, e.g. ``CODE_STYLE`` and ``THEME``.
+- ``agents``, ``models`` -> the names `js.complete_values` finds.
 - ``events`` -> event names.
 - ``path``   -> filesystem.
 - none       -> no completion (a command argument never reaches the
@@ -33,7 +35,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 from prompt_toolkit.completion import Completer, Completion
 
-from . import events, fset, setting_choices, spelling
+from . import complete_values, events, fset, setting_choices, spelling
 
 _TRAILING_TOKEN = re.compile(r"\S*$")  # run of non-space chars before the cursor
 
@@ -152,6 +154,8 @@ class JsCompleter(Completer):
             return found, len(token)
         words = before.split()
         head = words[0].removeprefix("/").lower()
+        if table.get(head) in ("agents", "models"):
+            return complete_values.values(table[head], token) if len(words) == 1 else [], len(token)
         if looks_like_path(token):
             return path_candidates(token), len(token)
         if head not in table:

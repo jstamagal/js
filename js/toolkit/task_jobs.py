@@ -205,6 +205,7 @@ class Worker:
         # Set by the subagent's turn once it has them.
         self.session_file: Path | None = None
         self.messages: list[dict] | None = None
+        self.system = ""
         # Its seat on the bus (`js.board`): what is sent to it lands in its
         # inbox there, read at its next tool boundary, or as a turn of its own
         # when it makes no more tool calls. Given when its job opens.

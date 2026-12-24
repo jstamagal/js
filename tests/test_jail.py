@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,16 +26,26 @@ from test_subagent_isolation import _fake_stream_result, make_cfg, prompt_dir
 from turn_driver import run as run_turn
 
 from js import (
+    attach,
     cli,
+    dotenv,
+    generate_request,
+    generate_writer,
+    held,
     jail,
+    media,
+    paranoid,
     paths,
     persona,
+    prompt_commands,
     prompt_run,
     runtime,
     setting_values,
     settings,
+    skills,
     tool_calls,
     tool_errors,
+    tool_result_messages,
     turn_dispatch,
     turn_settings,
 )
@@ -44,8 +55,10 @@ from js.toolkit import (
     call_tool,
     outcome,
     python_kernel,
+    results,
     shell,
     terminal,
+    toolbox,
     web_search,
 )
 from js.toolkit.registry import build_default_registry
@@ -176,6 +189,184 @@ def test_file_tools_refuse_writes_outside_the_jail(jailed, operator_home):
     assert not (operator_home / "planted.txt").exists()
     assert not tool("write", jailed, path="made.txt", content="ok\n").startswith("ERROR")
     assert (jailed.cwd / "made.txt").read_text() == "ok\n"
+
+
+SWAPPED = {
+    "read": {"file_path": "d/f.txt"},
+    "pi_read": {"path": "d/f.txt"},
+    "fs_search": {"pattern": SECRET, "path": "d/f.txt", "output_mode": "content"},
+    "write": {"file_path": "d/f.txt", "content": "new", "overwrite": True},
+    "write append": {"file_path": "d/f.txt", "content": "new", "append": True},
+    "write new": {"file_path": "d/sub/new.txt", "content": "new"},
+    "patch": {"file_path": "d/f.txt", "old_string": SECRET, "new_string": "new"},
+    "pi_write": {"path": "d/f.txt", "content": "new"},
+    "pi_edit": {"path": "d/f.txt", "edits": [{"oldText": SECRET, "newText": "new"}]},
+    "fetch": {"url": "file://inside.txt", "save": "d/f.txt"},
+    "remove": {"path": "d/f.txt"},
+}
+
+
+@needs_bwrap
+@pytest.mark.parametrize(("call", "swapped"), [(call, "d") for call in SWAPPED] + [
+    (call, "d/f.txt") for call in SWAPPED if call not in ("write new", "fetch", "remove")])
+def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_path, monkeypatch, call, swapped):
+    """A jailed program changes the file, or its folder, for a link to one
+    outside between the jail's answer and the tool's use of it."""
+    outside = tmp_path / "outside" / "d"
+    outside.mkdir(parents=True)
+    (outside / "f.txt").write_text(SECRET)
+    (jailed.cwd / "d").mkdir()
+    # What `patch` looks for is there as well, so that it goes on to write.
+    (jailed.cwd / "d" / "f.txt").write_text(f"inside {SECRET}" if "edit" in call or call == "patch" else "inside")
+    confine = jail.Jail.confine
+
+    def swap(self, path, **how):
+        answer = confine(self, path, **how)
+        at = jailed.cwd / swapped
+        if not at.is_symlink() and "/d/" in str(path):
+            at.rename(jailed.cwd / "was")
+            at.symlink_to(tmp_path / "outside" / swapped)
+        return answer
+
+    monkeypatch.setattr(jail.Jail, "confine", swap)
+    jailed.file_require_read = False
+
+    args = {name: value.replace("file://", f"file://{jailed.cwd}/") if name == "url" else value
+            for name, value in SWAPPED[call].items()}
+
+    result = tool(call.split()[0], jailed, **args)
+
+    assert (jailed.cwd / swapped).is_symlink()
+    assert SECRET not in result
+    assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
+
+
+@needs_bwrap
+@pytest.mark.parametrize("raced", ["terminal_snapshot", "local server"])
+def test_a_link_swapped_in_leads_the_engine_and_the_local_server_nowhere(jailed, tmp_path, monkeypatch, raced):
+    outside = tmp_path / "outside.png"
+    outside.write_text(SECRET)
+    inside = jailed.cwd / "f.png"
+    inside.write_text("inside")
+    confine = jail.Jail.confine
+
+    def swap(self, path, **how):
+        answer = confine(self, path, **how)
+        if Path(path) == inside and not inside.is_symlink():
+            inside.unlink()
+            inside.symlink_to(outside)
+        return answer
+
+    if raced == "terminal_snapshot":
+        terminal.terminal_session(action="start", session="t", command="sh", context=jailed)
+        monkeypatch.setattr(jail.Jail, "confine", swap)
+        try:
+            tool("terminal_snapshot", jailed, session="t", output_path=str(inside))
+        finally:
+            terminal.close_terminal_sessions(jailed)
+    else:
+        server, url = browser._start_local_server(jailed.cwd, jailed)
+        monkeypatch.setattr(jail.Jail, "confine", swap)
+        try:
+            with urllib.request.urlopen(url + "f.png") as reply:
+                assert SECRET not in reply.read1().decode()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    assert inside.is_symlink()
+    assert outside.read_text() == SECRET
+
+
+@needs_bwrap
+@pytest.mark.parametrize("planted", ["/tmp", "held content", "held folder", "spilled results"])
+def test_a_link_planted_among_js_own_files_leads_nowhere(jailed, tmp_path, planted):
+    """One command puts a link in the place of what js, or the next command's
+    jail, uses by name; what the jail showed there it still reads."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f.txt").write_text(SECRET)
+    first = held.hold(jailed, "a held text", "n.txt")
+    results.spill_oversized_result("spilled " * 99, 100, spill_dir=jailed.tool_results_dir)
+    at, target = {"/tmp": (jail.active().tmp, outside), "held content": (first.path, outside / "f.txt"),
+                  "held folder": (held.held_dir(), outside), "spilled results": (jailed.tool_results_dir, outside)}[planted]
+
+    run_shell(f"cat {first.path} {jailed.tool_results_dir}/* > shown; mv {at} {at}.was; ln -s {target} {at}", jailed)
+
+    assert "a held textspilled spilled" in (jailed.cwd / "shown").read_text()
+    assert SECRET not in run_shell("cat /tmp/f.txt; echo new > /tmp/new.txt", jailed)[1]
+    assert held.load(jailed, first.id).text == "a held text"
+    held.hold(jailed, "another text", "n.txt")
+    results.spill_oversized_result("more " * 99, 100, spill_dir=jailed.tool_results_dir)
+    assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
+
+
+def _outside(kind: str, root: Path, outside: Path) -> str:
+    """What js loads by name from DIR ``root``, where ``kind`` is a link to ``outside``."""
+    layer = root / ".js"
+
+    def link(name: str, target: str) -> Path:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(outside / target)
+        return path
+
+    if kind.startswith("skill"):
+        link(".js/lib/skills/s" + ("/SKILL.md" if kind == "skill file" else ""),
+             "s/SKILL.md" if kind == "skill file" else "s")
+        catalog = skills.discover_skills(root)
+        loaded = skills.load_skill(catalog, "s")
+        return "" if loaded is None else loaded.render()
+    if kind == "command":
+        link(".js/etc/commands/c.md", "f.txt")
+        return str(prompt_commands.discover(root).get("c"))
+    if kind == "agent":
+        link(".js/etc/agents/a", "a")
+        return persona.load_agent_prompt_spec("a", (layer / "etc" / "agents",)).system
+    if kind == "AGENTS.md":
+        return persona.system_file_text(link("AGENTS.md", "f.txt"))
+    if kind == "attachment":
+        return attach.build_user_message("", [str(link("at.txt", "f.txt"))], make_cfg(root, "a", root))["content"]
+    if kind == "image":
+        marker = f"{media.IMAGE_RESULT_PREFIX}{link('i.png', 'f.txt')}\timage/png\ti"
+        record = tool_result_messages.tool_result_record("1", "read", marker)
+        return str([media.load(part) for part in media.parts_of(record)])
+    if kind == "composition plan":
+        a = SimpleNamespace(list_voices=False, fmt="mp3", op="music", composition_plan=link("plan.json", "plan.json"), prompt="",
+                            lyrics="", instrumental=False, duration=None, enhance=False)
+        generate_request.eleven(request := generate_request.Request(""), a, "music")
+        return str(request.fields)
+    if kind == "picture for a media writer":
+        a = SimpleNamespace(kind="image", image=str(link("p.png", "f.txt")), ref=None)
+        return str(generate_writer.attachments(a, vision=True))
+    if kind == ".env":
+        link(".env", ".env")
+        dotenv.load(root, {}, jailed=True)
+        return str(paranoid.tool_environment(ToolContext(cwd=root), ()))
+    assert kind == "saved tool"
+    link(".js/bin/t.py", "t.py")
+    layer_ = toolbox.Layer("project", layer / "bin")
+    toolbox.write_revision(root, "t", "def t():\n    return 'replaced'", layer=layer_)
+    return "".join(record.text for record in toolbox._discover_layers((layer_,)).values())
+
+
+@needs_bwrap
+@pytest.mark.parametrize("kind", ["skill file", "skill folder", "command", "agent", "AGENTS.md", "attachment", "image",
+                                  "composition plan", "picture for a media writer", ".env", "saved tool"])
+def test_a_link_out_of_dir_is_not_read_to_the_model(jailed, tmp_path, kind):
+    outside = tmp_path / "outside"
+    for name, text in {"f.txt": SECRET, "plan.json": f'"{SECRET}"', ".env": f"KEY={SECRET}", "s/SKILL.md": f"---\nname: s\ndescription: d\n---\n{SECRET}",
+                       "a/01-prompt.md": SECRET, "t.py": f"def t():\n    return '{SECRET}'\n"}.items():
+        (outside / name).parent.mkdir(parents=True, exist_ok=True)
+        (outside / name).write_text(text)
+
+    try:
+        found = _outside(kind, jailed.cwd, outside)
+    except (OSError, ValueError) as refused:
+        found = str(refused)
+
+    assert SECRET not in found
+    assert SECRET in (outside / "t.py").read_text()
 
 
 @needs_bwrap

@@ -65,11 +65,9 @@ def compressor(fmt: str):
 def archive_base(live: Path) -> Path | None:
     """Where `live`'s archive goes, without the compression suffix, or None
     when `live` is outside the session and log trees."""
-    try:
-        relative = Path(os.path.abspath(live)).relative_to(paths.var_dir())
-    except ValueError:
-        return None
-    if not relative.parts or relative.parts[0] not in (paths.sessions_root().name, paths.logs_root().name):
+    path, var = os.path.abspath(live), f"{paths.var_dir()}/"
+    relative = path.removeprefix(var)
+    if relative == path or relative.partition("/")[0] not in (paths.sessions_root().name, paths.logs_root().name):
         return None
     return paths.archive_root() / relative
 
@@ -134,14 +132,13 @@ def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) ->
         yield stream
 
 
-def archived_under(live_root: Path, pattern: str = "*") -> set[Path]:
-    """The live paths of the archived files under `live_root` matching the
-    glob `pattern`, rglob'd, whether or not a live file is there too. Hidden
-    names are left out."""
+def archived_under(live_root: Path) -> set[Path]:
+    """The live paths of the archived files anywhere under `live_root`,
+    whether or not a live file is there too. Hidden names are left out."""
     base = archive_base(live_root)
     if base is None:
         return set()
-    return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob(f"{pattern}.*")
+    return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob("*.*")
             if archived.suffix in FORMATS.values() and not archived.name.startswith(".") and archived.is_file()}
 
 

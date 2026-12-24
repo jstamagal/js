@@ -30,8 +30,9 @@ guards, task parallelism, and provider-specific name handling at the boundary.
 - file hashes
 - search result cache
 
-`call_tool()` filters unknown args, coerces values based on schema type, injects
-`context` when the handler accepts it, and calls the handler.
+`call_tool()` filters unknown args, refuses nan and infinity, turns 2.0 into 2
+for an integer, injects `context` when the handler accepts it, and calls the
+handler.
 
 ## Registry Assembly
 

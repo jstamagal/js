@@ -93,8 +93,8 @@ file's hash must still match the one the read saw. With `WRITE_REQUIRE_OVERWRITE
 set `overwrite=true`.
 
 A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
-`-C`, mode 0600) and its ERROR names a held id, the call that finishes the
+least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's private directory,
+read-only to its commands, under `-C`; mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path
 under the cwd. For an unread existing file, the recovery hint asks for a read
@@ -268,7 +268,10 @@ sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel` and
 `terminal_session` run in the same jail. The file tools
-refuse paths outside DIR and the bound paths with one `ERROR` line.
+refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
+ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
+`AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
+the jail does not show is not read; `JAIL_BIND` that place to have it.
 
 ### `fetch`
 
