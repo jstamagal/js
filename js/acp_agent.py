@@ -205,7 +205,7 @@ class Agent:
 
     def _options(self, cwd: Path, chosen: dict[str, str]) -> list[acp.SessionConfigOptionSelect]:
         """The options of a session in ``cwd`` with ``chosen`` chosen. One
-        that `js --acp` was started with is not the client's to change."""
+        that `js acp` was started with is not the client's to change."""
         previous = paths.isolate_override()
         paths.configure_isolate(self.isolate)
         try:

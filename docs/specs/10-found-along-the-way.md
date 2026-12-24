@@ -5,10 +5,7 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 ## js
 
 - **`--list-logins --json` prints raw API keys** under the default `PARANOID_MODE off`.
-- **`--last` can resume a subagent run**; every worker run updates its agent's latest-session record.
 - **A session file with the same assistant message saved 25 times** (`defaultagent-15` of this chat).
-- **envctx:** scrubbing turns `/home/u2/x` into `~2/x`; all checkouts share one built binary, rebuilt only when the source is newer.
-- **`/agent prompt` cuts the prompt at a hardcoded 2048 characters** (`_print_system_prompt`).
 - **Subagent session numbers restart inside each parent**, so `defaultagent-01` names many runs (the run path tells them apart).
 - **A subagent cannot outlive its REPL** (see `04-subagents.md`).
 

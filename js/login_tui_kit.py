@@ -1,4 +1,4 @@
-"""The parts every tab of `js --login` draws with (`js.login_tui`).
+"""The parts every tab of `js auth login` draws with (`js.login_tui`).
 
 A screen line is a list of parts, each a palette name and its text
 (`Part`); `palette` turns the names into the theme's colours, read from the

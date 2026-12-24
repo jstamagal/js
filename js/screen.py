@@ -565,12 +565,16 @@ class Windows:
 
     def show_reply(self) -> None:
         """Put the first line of the last reply at the top of the current
-        window. One that the end of the output shows whole stays there."""
+        window. One that the end of the output shows whole stays there, and
+        the view with it while more of the reply comes."""
         view = self._views[self.current]
-        top = view.scrollback.reply_line()
+        scrollback = view.scrollback
+        top = scrollback.reply_line()
         if top is not None and self.shown_lines(view) is not None:
             view.window.show_from(top)
-            view.scrollback.moved()
+            if scrollback.streaming() and scrollback.following():
+                scrollback.hold(scrollback.line_count - 1)
+            scrollback.moved()
             self._moved(view)
 
     def mark_folds(self) -> None:
@@ -1341,7 +1345,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         (msgs.AGENTS_KEY_MESSAGE, (((("m",),), lambda: to_input(agents.message_line())),)),
         (msgs.AGENTS_KEY_PAUSE, (((("p",),), agents.pause),)),
         (msgs.AGENTS_KEY_STOP, (((("x",),), agents.stop),)),
-        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/agents new ")),)),
+        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/jobs new ")),)),
         (msgs.AGENTS_KEY_INPUT, (((("escape",),), focus_input),)),
         (msgs.AGENTS_KEY_CLOSE, (((("q",),), close),)),
         (msgs.AGENTS_KEY_HELP, (((("?",),), agents.toggle_help),)),

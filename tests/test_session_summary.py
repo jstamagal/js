@@ -175,7 +175,7 @@ def test_stats_prints_the_box_the_exit_prints_and_the_live_cost_and_messages(tmp
     monkeypatch.setattr(paths, "sessions_root", lambda: tmp_path / "var" / "sessions")
     cfg, state = _repl(parent)
 
-    repl_session_commands.COMMANDS["stats"].run("", state, cfg)
+    repl_session_commands._cmd_stats("", state, cfg)
     shown = capsys.readouterr().out
     repl.print_exit_summary(cfg, state)
     at_exit = capsys.readouterr().out
@@ -200,7 +200,7 @@ def test_stats_in_a_session_that_is_not_saved_says_so_and_prints_its_totals(caps
     cfg, state = _repl(Path(os.devnull))
     usage.forget(cfg.session_file)  # a new process has charged nothing
 
-    repl_session_commands.COMMANDS["stats"].run("", state, cfg)
+    repl_session_commands._cmd_stats("", state, cfg)
 
     out = capsys.readouterr().out
     for said in (msgs.SUMMARY_NOT_SAVED.line(colour=False), msgs.COST_NONE.line(colour=False),

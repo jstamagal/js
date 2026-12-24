@@ -278,7 +278,7 @@ def test_an_old_layout_home_stops_js_and_is_left_byte_identical(tmp_path, monkey
     entries = sorted(paths.home().iterdir())
     _scripted_model(monkeypatch, [([], "done")])
 
-    assert js(monkeypatch, "--list-sessions", "--json") == 2
+    assert js(monkeypatch, "sessions", "--json") == 2
     assert js(monkeypatch, "-p", "hello") == 2
     err = capsys.readouterr().err
 

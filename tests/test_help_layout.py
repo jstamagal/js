@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from repl_driver import output_of, record_turns, type_into_js
 
-from js import messages as msgs, prompt_commands, repl_commands, text_layout
+from js import commands, messages as msgs, prompt_commands, text_layout
 
 
 def _help(monkeypatch, tmp_path, capsys, *before: str) -> str:
@@ -64,4 +64,4 @@ def test_help_lists_each_command_once(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(prompt_commands, "discover", lambda _cwd: {})
     lines = _help(monkeypatch, tmp_path, capsys).splitlines()
     listed = [line.split()[0].lstrip("/") for line in lines if line.lstrip().startswith("/")]
-    assert sorted(listed) == sorted(repl_commands.COMMANDS)
+    assert sorted(listed) == sorted(name for name, command in commands.COMMANDS.items() if command.in_repl)

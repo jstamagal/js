@@ -63,7 +63,7 @@ def _live(tmp_path, **changed) -> dict:
 
 
 def _run(monkeypatch, cfg, tmp_path, script, **changed):
-    run_on_screen(monkeypatch, cfg, script, columns=100, history=repl._repl_history(cfg), live_settings=_live(tmp_path, **changed))
+    run_on_screen(monkeypatch, cfg, script, columns=100, history=repl._repl_history(cfg, lambda: cfg.agent_id), live_settings=_live(tmp_path, **changed))
 
 
 async def _type(live, keys: str, wanted: str) -> None:

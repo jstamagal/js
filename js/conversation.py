@@ -34,6 +34,8 @@ from . import (
     messages as msgs,
     output,
     runtime,
+    session_catalog,
+    session_text,
     snippets,
     stream_transport,
 )
@@ -230,10 +232,33 @@ def model_switch_note(cfg: Config) -> str | None:
     )
 
 
-def note_model_switch(cfg: Config, message: dict) -> dict:
-    """``message`` with the `model_switch_note` this turn gets."""
-    note = model_switch_note(cfg)
-    return message if note is None else attach.with_note(message, note)
+def agent_switch_note(cfg: Config, messages: list[dict]) -> str | None:
+    """The reminder that the chat of ``messages`` goes on as another agent
+    than the one its newest reply came from; None when it does not, or when
+    one of them is no agent (`session_catalog.NO_AGENT`). Without it a model
+    keeps to who its earlier replies say it is."""
+    if cfg.session_file == Path(os.devnull):
+        reply = history_record.newest_reply(messages)
+        previous, now = None if reply is None else history_record.author(messages[reply]), session_catalog.agent_of(cfg)
+    else:
+        transcript = session_text.current(cfg.session_file)
+        previous, now = transcript.replying_agent(), transcript.last_agent
+    if previous in (None, now) or session_catalog.NO_AGENT in (previous, now):
+        return None
+    return snippets.render("agent-changed", PREVIOUS=previous, CURRENT=now)
+
+
+def switch_notes(cfg: Config, messages: list[dict]) -> list[str]:
+    """What a turn on ``cfg`` tells the model of a change since the newest
+    reply in ``messages``, the chat's history."""
+    return [note for note in (agent_switch_note(cfg, messages), model_switch_note(cfg)) if note]
+
+
+def noted(message: dict, notes: list[str]) -> dict:
+    """``message`` with each of ``notes`` after its text."""
+    for note in notes:
+        message = attach.with_note(message, note)
+    return message
 
 
 def append_turn(cfg: Config, message: dict) -> None:

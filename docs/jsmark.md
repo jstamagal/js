@@ -33,7 +33,7 @@ REPL mode:
 - every key binding in the keymap, and typing;
 - every slash command, with every op and every kind of argument it takes
   (`/window` and each of its ops, `/set` and `/fset` showing, setting,
-  clearing and listing, `/agents`, `/help` on everything, and the rest);
+  clearing and listing, `/jobs`, `/help` on everything, and the rest);
 - everything the screen draws: an answer in every markdown element,
   reasoning, each tool's exchange at each display level and in each state,
   every kind of notice, the status bar's states, pickers;
@@ -126,7 +126,7 @@ the three, and the scorecard shows the three beside it.
 | Help | /help on its own and on every command, setting and fset entry |
 | Settings | /set, /save: showing one, setting, clearing, wildcard listing |
 | Fset and themes | /fset on every kind of entry, switching THEME and CODE_STYLE |
-| Session commands | /session, /name, /new, /stats, /copy, /view |
+| Session commands | /sessions, /name, /new, /stats, /copy, /view |
 | Compaction | /compact in each form, and automatic compaction arriving |
 | Model commands | /model, /model list, /model refresh |
 | Agent commands | /agent, /agent prompt, /tools, /skill |

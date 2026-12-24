@@ -1,4 +1,4 @@
-"""Turn-stat aggregation + JSON/CSV emit for --bench and --stats-json/--stats-csv.
+"""Turn-stat aggregation + JSON/CSV emit for js bench and --stats-json/--stats-csv.
 
 A "turn" is one user prompt run to completion; it makes one or more model calls
 (extra calls when the model uses tools). run_turn fills a per-call list of dicts
@@ -33,7 +33,7 @@ ROW_FIELDS = (
     "error",
 )
 
-# A --bench row's CSV columns: the agent it ran and whether it continued a
+# A js bench row's CSV columns: the agent it ran and whether it continued a
 # benchmark an earlier run of the same run left unfinished.
 BENCH_ROW_FIELDS = (*ROW_FIELDS, "agent", "resumed")
 

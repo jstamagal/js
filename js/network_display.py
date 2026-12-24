@@ -233,7 +233,10 @@ def error_text(e: BaseException) -> str:
     if isinstance(e, routing.ProviderNotLoggedInError):
         return said
     if isinstance(e, ai.ProviderStatusError) and (status := provider_errors.error_status(e)) is not None:
-        return msgs.ERROR_OF_STATUS.said(status=status, error=provider_errors.error_message(e))
+        said = provider_errors.error_message(e)
+        if added := getattr(e, "added", ""):
+            said = f"{said.rstrip('.')}. {added}"
+        return msgs.ERROR_OF_STATUS.said(status=status, error=said)
     return msgs.ERROR_OF_KIND.said(kind=type(e).__name__, error=said)
 
 

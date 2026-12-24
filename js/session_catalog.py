@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 from . import (
     archive,
     media,
+    memory,
     messages as msgs,
     oslock,
     paths,
@@ -190,6 +192,7 @@ def record_session_start(
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
     terminal: bool | None = None,
+    handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
 
@@ -203,7 +206,9 @@ def record_session_start(
     whether stdin was a terminal when js started: a person typing at a console. *subagent* is a subagent
     run's place and why it runs as it does: its depth, the agent that started
     it, its effort, where its model and effort came from (`model_from`,
-    `effort_from`) and its tree's starts so far and cap."""
+    `effort_from`) and its tree's starts so far and cap. *handover* are the
+    marks of a session that goes on as another agent (`memory.agent_marks`),
+    in the same write."""
     record = {
         "kind": _METADATA_KIND,
         "version": _METADATA_VERSION,
@@ -231,7 +236,7 @@ def record_session_start(
         record["branched_from"] = branched_from
     if subagent is not None:
         record["subagent"] = dict(subagent)
-    session_store.append(session_file, record, sync=False)
+    session_store.append_all(session_file, [record, *handover], sync=False)
     session_text.refresh(session_file, index=False)
 
 
@@ -261,9 +266,33 @@ def first_metadata(session_file: Path) -> dict[str, Any] | None:
     return session_text.current(session_file).first_start
 
 
+def last_agent(session_file: Path) -> str | None:
+    """The agent the session is with: the one of its last start, or the one
+    it went on as since (`memory.agent_marks`). None when none is recorded."""
+    return session_text.current(session_file).last_agent
+
+
+# The agent of a --chat run without a persona, in the chat's record.
+NO_AGENT = "none"
+
+
+def agent_of(cfg: Config) -> str:
+    """The agent a run on ``cfg`` is recorded with."""
+    options = current()
+    return NO_AGENT if options.chat and options.agent is None else cfg.agent_id
+
+
+def agent_left(session_file: Path, agent: str) -> str | None:
+    """The agent the session is with, when that is not ``agent``, whose run
+    goes on with it."""
+    last = last_agent(session_file)
+    return last if last != agent else None
+
+
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
-    """The newest model record of a session: an assistant message's stamp, a
-    `/model` switch's stamp, or a start's model, whichever was written last.
+    """The newest model record of a session: an assistant message's stamp, the
+    stamp of a `/model` switch or of a change of agent, or a start's model,
+    whichever was written last.
     None when none exists."""
     return session_text.current(session_file).last_stamp
 
@@ -299,14 +328,21 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     point recorded. The copied records keep their ids, and the images and
     spilled results they name are linked into the branch first
     (`_carry_files`). Usage records are not copied: the branch's usage
-    totals start at zero."""
+    totals start at zero. The branch is the agent's the parent was with at
+    that message, ``agent``'s when the parent names none."""
     parent_file = Path(parent_file)
     kept: list[str] = []
     parts: list[dict] = []
     try:
         with archive.open_read(parent_file, binary=True) as stream:
             for _, line, record in session_store.records(stream):
-                if record is None or record.get("kind") in (
+                if record is None:
+                    continue
+                if record.get("kind") == _METADATA_KIND:
+                    agent = record.get("agent") or agent
+                elif record.get("kind") == "mark" and (mark := memory.recorded_agent(str(record.get("marker")))):
+                    agent = mark["agent"]
+                if record.get("kind") in (
                         _METADATA_KIND, _TITLE_KIND, usage_mod.RECORD_KIND):
                     continue
                 kept.append(line if line.endswith("\n") else line + "\n")
@@ -364,9 +400,11 @@ def activate_saved_session(
     cfg: Config,
     *,
     caller_key: str | None = None,
+    handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Hold the chat of ``cfg``'s settled run until the process ends, and
-    record its start."""
+    record its start, with the ``handover`` to its agent when the chat was
+    another's (`record_session_start`)."""
     if cfg.session_file == Path(os.devnull):
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
@@ -376,16 +414,16 @@ def activate_saved_session(
     session_leases.items.append(lease)
     record_session_start(
         cfg.session_file,
-        cwd=Path.cwd(),
+        cwd=start.get("cwd") or Path.cwd(),
         caller_key=effective_key,
-        # A --chat run with no --agent has no persona: its agent is "none".
-        agent="none" if options.chat and options.agent is None else cfg.agent_id,
+        agent=agent_of(cfg),
         model=cfg.model,
         provider=cfg.provider_id,
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
         terminal=start.get("terminal"),
+        handover=handover,
     )
 
 

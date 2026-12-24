@@ -1,0 +1,1 @@
+<js-reminder>The agent changed from {{PREVIOUS}} to {{CURRENT}}. Earlier replies in this conversation came from {{PREVIOUS}}; the system prompt and the tools are those of {{CURRENT}} now, and you are {{CURRENT}}.</js-reminder>

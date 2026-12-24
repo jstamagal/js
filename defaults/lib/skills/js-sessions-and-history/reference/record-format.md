@@ -29,7 +29,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 `{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "parent_session"?, "branched_from"?}`
 
 - `cwd`: resolved start directory. The **first** start record is the chat's
-  origin; `--list-sessions` reports the **last** one's fields.
+  origin; `js sessions --json` reports the **last** one's fields.
 - `agent`: agent id, `"none"` for `--chat` without `--agent`.
 - `model`: bare model id at launch. Not necessarily the model a resume uses (see
   `last stamp` below).
@@ -57,12 +57,13 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 | `marker` | written when | effect on replay |
 |---|---|---|
-| `session_reset` | `--bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
+| `session_reset` | `js bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
 | `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
 | `prompt_seen:<sha256[:16]>` | a saved launch (REPL, `-p`, a subagent) whose prompt files differ from the last hash; written once the model has the reminder | none; a changed hash adds the `prompt-changed` reminder |
 | `tool_list:{"version":1,"agent_id","specs"}` | the chat's first model call (again only when a surface without `tool_discovery` changes) | none; every later call and launch sends these tool specs byte for byte |
+| `agent:{"agent","stamp"}` | the chat goes on with another agent (`/agent NAME`, `--agent OTHER` on a saved chat), in one write with that agent's `system:` and `prompt_seen:` (`memory.agent_marks`) | drops signed reasoning; the chat is that agent's, on the stamp's model |
 | `turn_mode:repl` / `turn_mode:-p` | when the turn mode changes | none; adds the `mode-switch` reminder |
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |
@@ -72,7 +73,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `error: <text>` | REPL turn raised | none |
 | `event:{"kind":…}` | a call failed or had to be changed to go through (`runtime._RECORDED_EVENTS`: `retriable_error`, `fatal_error`, `tool_exception`…); a compaction attempt ended (`kind` `compaction`, see `compaction-and-context.md`) | none |
 
-Only `session_reset`, `rollback_to:` and `compaction:` change the history.
+Only `session_reset`, `rollback_to:`, `compaction:` and `agent:` change the history.
 
 `compaction:` payload: `summary` (str), `keep_from` (int: where the kept tail
 starts, counted in the healed live history; a non-int makes the mark inert),
@@ -105,8 +106,8 @@ not line numbers or message-record numbers.
   `/model` or `/set MODEL`.
 
 **Last stamp** (`session_catalog.last_stamp`): whichever came last of an
-assistant `stamp`, a `model_switch` stamp, or a start record's model. A resume
-continues on it.
+assistant `stamp`, a `model_switch` or `agent:` stamp, or a start record's model.
+A resume continues on it.
 
 ## The message payload
 
@@ -165,6 +166,7 @@ records; replay builds them from the compaction mark.
    - `compaction:` → heal, clamp `keep_from`, then
      `[{"role":"user","content":"<compaction-summary>\n…\n</compaction-summary>"}, rehydrated?, *history[keep_from:]]`,
      with signed reasoning dropped from the tail.
+   - `agent:` → drop signed reasoning.
 5. Heal the result: each assistant `tool_calls` is followed by exactly one tool
    message per id.
 

@@ -140,7 +140,7 @@ async def type_line(cfg, messages, line, during=None):
     the session file holds, in order."""
     state = repl.live_state(cfg, PromptSpec("", ()), messages=messages, system="",
                             tool_registry=ToolRegistry(tools=(), aliases={}))
-    session = repl.Repl(cfg, state, state.prompt_spec)
+    session = repl.Repl(cfg, state)
 
     class Keyboard:
         def __init__(self, on_line, on_eof, on_interrupt):

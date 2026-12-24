@@ -113,7 +113,7 @@ class PromptInputs:
     stats_json: str | None = None
     stats_csv: str | None = None
     # A plain `js -p`: under --debug it ends with the session summary's lines. A
-    # side mode that runs its turn through here (--commit) leaves it False.
+    # side mode that runs its turn through here (`js commit`) leaves it False.
     plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None
@@ -438,6 +438,7 @@ class _Run:
         inputs, cfg, chat, settled = self.inputs, self.cfg, self.chat, self.opened.settled
         # The settled config still names the session that a -n run reads.
         notes = [note for note in (conversation.mode_switch_note(cfg, self._turn_mode),
+                                   conversation.agent_switch_note(cfg, chat.messages),
                                    conversation.model_switch_note(settled.config),
                                    *self.opened.reminders) if note]
         # The notes follow the attachments, and take their room first.

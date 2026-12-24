@@ -1,4 +1,4 @@
-"""The operator's agents view and /agents: the same live tree the task tool
+"""The operator's agents view and /jobs: the same live tree the task tool
 reports, one row per subagent nested under the one that started it, grouped
 by the state of the main agent's own subagents, with keys and commands that
 stop, pause and message any of them by handle."""
@@ -71,7 +71,7 @@ def test_keys_select_open_message_pause_and_stop_a_subtree(tree):
 
     view.move(1)
     assert view.current().worker is dig_a
-    assert view.message_line().split()[:3] == ["/agents", "send", dig_a.handle]
+    assert view.message_line().split()[:3] == ["/jobs", "send", dig_a.handle]
 
     # Enter opens a row (its detail shows) and again folds what is beneath it.
     view.selected = lead.handle
@@ -108,7 +108,7 @@ def test_the_pane_keeps_the_selected_row_in_view(tree):
     assert any(job.nodes()[-1].handle in line for line in lines)
 
 
-def test_agents_commands_act_on_any_node_by_handle(tree, monkeypatch, capsys):
+def test_jobs_commands_act_on_any_node_by_handle(tree, monkeypatch, capsys):
     context, job = tree
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", context)
     state = ReplState()
@@ -119,26 +119,26 @@ def test_agents_commands_act_on_any_node_by_handle(tree, monkeypatch, capsys):
     def enter(line):
         repl_commands.finished_here(repl_commands.handle_command(line, state, None))
 
-    enter("/agents")
+    enter("/jobs")
     listed = capsys.readouterr().out
     assert all(worker.handle in listed for worker in job.nodes())
 
-    enter(f"/agents send {dig_a.handle} finish")
+    enter(f"/jobs send {dig_a.handle} finish")
     _until(lambda: dig_a.state == "done", "dig a got the message")
 
-    enter(f"/agents pause {dig_b.handle}")
+    enter(f"/jobs pause {dig_b.handle}")
     _until(lambda: task_tree.activity(dig_b)[0] == "paused", "dig b paused")
-    enter(f"/agents resume {dig_b.handle}")
+    enter(f"/jobs resume {dig_b.handle}")
     _until(lambda: not dig_b.paused, "dig b resumed")
 
     capsys.readouterr()
-    enter(f"/agents stop {job.workers[1].handle}")
+    enter(f"/jobs stop {job.workers[1].handle}")
     stopped = capsys.readouterr().out
     # The spawner had finished; its orphan, still running beneath it, stops.
     assert orphan.handle in stopped and orphan.state == "stopped"
     assert lead.running()
 
-    repl_commands.handle_command("/agents stop t999", state, None)
+    repl_commands.handle_command("/jobs stop t999", state, None)
     assert "t999" in capsys.readouterr().out
 
 

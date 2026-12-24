@@ -1,4 +1,5 @@
-"""The session picker: `/session` in the REPL and a bare `js --session`.
+"""The session picker: `js sessions search`, `/sessions search` in the REPL and
+a bare `js --session`.
 
 The picker is the `js-sessions` binary (`js.session_binary`): js brings the
 session index up to date, hands it the terminal with the home, the start
@@ -21,13 +22,14 @@ from . import (
     messages as msgs,
     paths,
     picker,
+    run_assembly,
     runtime,
     session_binary,
     session_index,
     session_store,
     settings,
 )
-from .session_catalog import branch_session
+from .session_catalog import branch_session, last_agent
 
 RESUME = "resume"
 BRANCH = "branch"
@@ -63,11 +65,17 @@ def _in_terminal(run):
     return picker.with_terminal(run, nested)
 
 
+def query_args(cwd: str | Path, query: str = "") -> list[str]:
+    """What the binary's `query` and `pick` take to list the chats of `query`
+    as a picker opened in `cwd` does."""
+    return ["--home", str(paths.home()), "--cwd", str(cwd), "--user-home", str(paths.user_home()),
+            "--query", query,
+            "--settings", json.dumps({name: settings.live_value(name) for name in _SETTINGS})]
+
+
 def picker_args(cwd: str | Path, query: str = "") -> list[str]:
     """The binary's `pick` command line for a picker opened in `cwd`."""
-    return ["pick", "--home", str(paths.home()), "--cwd", str(cwd), "--user-home", str(paths.user_home()),
-            "--query", query,
-            "--settings", json.dumps({name: settings.live_value(name) for name in _SETTINGS}),
+    return ["pick", *query_args(cwd, query),
             "--theme", json.dumps({key: fset.hex_for(role) or "" for key, role in _THEME.items()})]
 
 
@@ -98,16 +106,17 @@ class SessionTarget:
 
 def session_target(choice: Choice) -> SessionTarget:
     """The session a picker choice continues in. A branch choice creates the
-    branch first, in the parent's folder."""
-    path = Path(choice.path)
+    branch first, in the parent's folder. It names no agent that is gone, so
+    js opens the session on the default one and says so."""
+    path, agent = Path(choice.path), choice.agent
     if choice.action == BRANCH and choice.message_id is not None:
         branch = branch_session(path, choice.message_id, cwd=choice.cwd or Path.cwd(),
                                 agent=choice.agent, mode="repl")
         msgs.say(msgs.SESSIONS_BRANCHED, parent=session_store.display_name(path),
                  point=session_store.point_label(choice.message) if choice.message is not None else "-",
                  name=session_store.display_name(branch))
-        path = branch
-    return SessionTarget(path, choice.cwd, choice.agent, choice.jailed)
+        path, agent = branch, last_agent(branch)
+    return SessionTarget(path, choice.cwd, None if run_assembly.agent_gone(agent, choice.cwd) else agent, choice.jailed)
 
 
 def enter_session_dir(target: SessionTarget) -> None:

@@ -43,7 +43,7 @@ from .. import (
 )
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
-from ..session_catalog import last_stamp, record_session_start
+from ..session_catalog import agent_left, last_stamp, record_session_start
 from ..setting_values import parse_bool
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
@@ -321,15 +321,15 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
     return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
-def role_of(agent: str, parent_cfg: Any) -> str:
-    """The role the subagent ``agent`` runs on: its name within `subagents/`,
-    when MODEL_ROLES sets that role and something here runs it; else ""."""
+def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
+    """The route of the role the subagent ``agent`` runs on: its name within
+    `subagents/`, when MODEL_ROLES sets that role and something here runs it."""
     name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
     if (name == agent or getattr(parent_cfg, "prefer_inherit", False)
             or model_roles.own(name, getattr(parent_cfg, "settings", None)) is None):
-        return ""
-    pick = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name))).pick
-    return name if pick is not None and pick.entry else ""
+        return None
+    route = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name)), fetch=True)
+    return route if route.pick is not None and route.pick.entry else None
 
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
@@ -353,15 +353,18 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.load_spec(prompt_cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
-    role = "" if model or model_route is not None else role_of(agent, parent_cfg)
-    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role)
-    resumed = _CALL.get().resumed and bool(model)
+    role = None if model or model_route is not None else role_of(agent, parent_cfg)
+    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role.pick.role if role is not None else "")
+    # A window that changes its agent (`go_on_as`) names no model and has no call.
+    resumed = bool(model) and _CALL.get().resumed
     if resumed:
         model_from = "resumed"
     routed = parent_cfg
     if model_route is not None:
         routed = config.apply_route(parent_cfg, model_route, asks=model_route.asks)
         model_from = "window"
+    elif role is not None:
+        routed = config.apply_route(parent_cfg, role, asks=role.asks)
     elif model_from != "parent":
         try:
             if resumed and (stamped := _stamped_role(parent_cfg, session_id)):
@@ -431,6 +434,44 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                     "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
 
+async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: ModelRoute | None) -> None:
+    """The conversation ``chat`` of a finished subagent is ``agent``'s from its
+    next turn on, settled as a run of ``agent`` that ``parent`` starts now, on
+    ``model_route`` when the owner picked a model for it. Called with the
+    chat held; raises ValueError, and changes nothing, when it does not settle."""
+    from .. import compaction, run_assembly
+    from .registry import build_default_registry
+
+    full_registry = build_default_registry(getattr(parent.config, "prompt_roots", None), flags=())
+    try:
+        # Off the loop: a short name can wait for a login's model list.
+        settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
+    except _NotSettled as exc:
+        raise ValueError(str(exc).removeprefix("ERROR ")) from exc
+    cfg = replace(settled.cfg, session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
+    prompt_spec = await asyncio.to_thread(run_assembly.expand, settled.prompt_spec, cfg)
+    context, registry = chat.context, settled.registry
+    worker = context.task_worker
+    note = _place_note(1, parent, subagent_budget.held(worker, subagent_budget.tree_cap(parent)), _starts_subagents(registry))
+    system = f"{note}\n\n{prompt_spec.system}"
+    memory.hand_over(Path(cfg.session_file), chat.messages, worker.agent,
+                     memory.agent_marks(agent, memory.config_stamp(cfg), system, prompt_spec.source))
+    chat.cfg = context.config = cfg
+    chat.registry = context.tool_registry = registry
+    chat.system, context.agent_id, worker.agent = system, agent, agent
+    compaction.history_rewritten(context)
+    worker.model, worker.effort = _route(cfg.model, cfg.provider_id), cfg.reasoning_effort or ""
+
+
+def _noted(chat: Any, text: str) -> dict:
+    """The message ``text`` sends to ``chat``, which says so when the chat is
+    another agent's than its last reply."""
+    from .. import conversation
+
+    note = conversation.agent_switch_note(chat.cfg, chat.messages)
+    return conversation.noted({"role": "user", "content": text}, [note] if note else [])
+
+
 class _NotSettled(Exception):
     """What a subagent answers when its call's agent or model does not
     settle: nothing starts, and no chat is left behind."""
@@ -475,8 +516,10 @@ async def _run_one_task_async(
     call = _CALL.get()
     async with _one_at_a_time():
         try:
-            settled = call.settled = call.settled or _settle(
-                parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route, global_session_id)
+            # Off the loop: a short name can wait for a login's model list.
+            settled = call.settled = call.settled or await asyncio.to_thread(
+                _settle, parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route,
+                global_session_id)
         except _NotSettled as exc:
             return task_jobs.WorkerFailure(str(exc))
         cfg = _child_cfg(settled.cfg, Path(parent_cfg.session_file), agent_id, global_session_id)
@@ -513,12 +556,14 @@ async def _run_one_task_async(
         why = {"depth": context.task_depth, "model_from": settled.model_from, "effort_from": settled.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if saved:
+            handover = ([] if agent_left(session_file, agent_id) is None
+                        else memory.agent_marks(agent_id, memory.config_stamp(cfg), system, prompt_spec.source))
             # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(session_file, cwd=context.cwd, agent=agent_id, model=cfg.model,
                                  provider=cfg.provider_id, mode="subagent", parent=str(parent_cfg.session_file),
                                  job_id=worker.handle,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
-                                           "effort": cfg.reasoning_effort})
+                                           "effort": cfg.reasoning_effort}, handover=handover)
             system = kept_system_prompt(session_file, system, prompt_spec.source)
         telemetry = Telemetry(session_file=session_file)
         chat = Conversation(cfg, system, registry=registry, context=context, telemetry=telemetry)
@@ -593,7 +638,7 @@ async def _run_one_task_async(
                 await worker.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=context, checkpoint=chat.save, **turn_kwargs)
-                await chat.turn({"role": "user", "content": prompt}, call_stats=call_stats, **turn_kwargs)
+                await chat.turn(_noted(chat, prompt), call_stats=call_stats, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
                 while (came := await _next_message(worker, context)) is not None:
@@ -619,12 +664,15 @@ async def _run_one_task_async(
 
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
+                    kwargs = {**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)}
+                    if worker.agent != agent_id:
+                        # The task call chose its effort for the agent it named.
+                        kwargs.pop("reasoning_effort_override", None)
                     with worker_session(session_file), window.writing(), _running_turn():
                         chat.catch_up()
                         worker.messages = chat.messages
                         try:
-                            await chat.turn({"role": "user", "content": text},
-                                            **{**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)})
+                            await chat.turn(_noted(chat, text), **kwargs)
                         finally:
                             close_child_tools(context)
 
@@ -1142,7 +1190,7 @@ async def _act(action: str, handle: Any, message: Any, timeout: Any, model: str,
 
 
 def task(*args: Any, **call: Any) -> str:
-    """`task_async` for a caller off any loop (`/agents` on its worker
+    """`task_async` for a caller off any loop (`/jobs` on its worker
     thread): run on the REPL's loop when there is one, else on its own."""
     sup = supervisor.get_current()
     if sup is not None:
@@ -1175,7 +1223,7 @@ async def task_async(
     """The task tool. Child turns are awaited on the caller's loop, which
     holds no dispatch thread (see ``turn_dispatch.dispatch_batch``).
     ``sender`` names who a message is from on the board when it is not the
-    caller (the owner's `/agents send`). ``any_agent`` is
+    caller (the owner's `/jobs send`). ``any_agent`` is
     `_prepare_fan_out`'s, for the operator's own launches."""
     assert context is not None
     action = _job_action(action)

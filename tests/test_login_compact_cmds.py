@@ -204,8 +204,8 @@ def test_model_list_count_below_one_or_not_a_number_is_refused(tmp_path, monkeyp
     monkeypatch.setattr(logins, "models_for_provider", lambda *args: ["a", "b", "c"])
     state = repl_state.ReplState(asked=(Ask("flag", provider_id="openai"),))
     for count in ("0", "-1", "x"):
-        error = asyncio.run(repl_model_commands.COMMANDS["model"].run(f"list {count}", state, None))
+        error = asyncio.run(repl_model_commands._cmd_model(f"list {count}", state, None))
         assert error == msgs.MODELS_LIMIT_NOT_A_NUMBER.text(value=count)
         assert capsys.readouterr().out == ""
-    assert asyncio.run(repl_model_commands.COMMANDS["model"].run("list 2", state, None)) is None
+    assert asyncio.run(repl_model_commands._cmd_model("list 2", state, None)) is None
     assert capsys.readouterr().out.split()[:2] == ["a", "b"]

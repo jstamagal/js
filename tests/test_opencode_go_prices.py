@@ -159,7 +159,7 @@ def test_the_usage_record_time_is_the_time_the_call_is_priced_at(cached, monkeyp
     assert records[-1]["ts"] == TUE_PEAK and records[-1]["call"]["cost"] == pytest.approx(0.30)
 
 
-def test_the_list_models_price_filter_uses_the_off_peak_price(cached, monkeypatch):
+def test_the_model_list_price_filter_uses_the_off_peak_price(cached, monkeypatch):
     monkeypatch.setattr(usage.time, "time", lambda: TUE_PEAK)
     assert listings.blended_price("opencode-go", "deepseek-v4.1-flash") == pytest.approx((3 * 0.15 + 0.6) / 4)
 

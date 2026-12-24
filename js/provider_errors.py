@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import ai
 import httpx2
 
-from . import messages as msgs, routing
+from . import messages as msgs, model_roles, routing
 
 if TYPE_CHECKING:
     from .retry import StreamLimits
@@ -227,13 +227,28 @@ def _connect_timeout(exc: BaseException) -> bool:
     return False
 
 
-def request_failure(exc: BaseException, *, provider: str | None, limits: StreamLimits) -> BaseException:
+_NO_MODEL = re.compile(r"unknown|not found|not exist|no such|not a valid|not supported", re.IGNORECASE)
+
+
+def _refuses_model(exc: BaseException, model_id: str) -> bool:
+    """Whether ``exc`` is a provider saying it has no model ``model_id``.
+    OpenRouter says so with a 400, CLIProxyAPI with a 400 or a 502."""
+    if isinstance(exc, ai.ProviderModelNotFoundError):
+        return True
+    said = error_message(exc)
+    return error_status(exc) in (400, 404, 502) and model_id in said and _NO_MODEL.search(said) is not None
+
+
+def request_failure(exc: BaseException, *, provider: str | None, limits: StreamLimits,
+                    model_id: str = "") -> BaseException:
     """The error a failed model request leaves this module as, its
     `is_retryable` set by `retryable`. A handshake past CONNECT_TIMEOUT is a
     ConnectTimeoutError. The provider SDKs wrap transport errors raised while
     sending the request; one raised mid-stream (a peer closing inside a
     chunk) arrives as the raw httpx2 error and becomes the SDK's connection
-    error."""
+    error. When the provider has no such model and it was named by one word,
+    which could be meant as a short name, ``added`` lists those, and so does
+    the error's text: an agent that wrote the word reads only that."""
     if limits.connect is not None and _connect_timeout(exc):
         return ConnectTimeoutError(limits.connect, provider=provider)
     if isinstance(exc, httpx2.TransportError):
@@ -246,6 +261,9 @@ def request_failure(exc: BaseException, *, provider: str | None, limits: StreamL
             body=exc.body, code=exc.code, param=exc.param, error_type=exc.type)
     if isinstance(exc, ai.ProviderAPIError):
         exc.is_retryable = retryable(exc)
+        if model_id and "/" not in model_id and model_roles.short_name(model_id) is None and _refuses_model(exc, model_id):
+            exc.added = msgs.MODEL_NO_SHORT_NAME.format(model=model_id, names=model_roles.short_names_line())
+            exc.args = (f"{str(exc).rstrip('.')}. {exc.added}",)
     return exc
 
 

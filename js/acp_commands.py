@@ -106,7 +106,7 @@ async def _ran(line: str, state: ReplState, cfg: Config, turn_running: bool) -> 
     with contextlib.redirect_stdout(printed):
         if verb == "stats":
             # The chat's: the run is this command.
-            outcome = repl_commands.COMMANDS[verb].run(arg, None, cfg)
+            outcome = repl_commands.COMMANDS[verb].handler()(arg, None, cfg)
         else:
             _handled, outcome = repl_commands.run_command(line, state, cfg)
         refused: Any = await repl_commands.finished(outcome)

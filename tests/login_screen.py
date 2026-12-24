@@ -1,4 +1,4 @@
-"""Drive `js --login`'s screen (`js.login_tui`) headless.
+"""Drive `js auth login`'s screen (`js.login_tui`) headless.
 
 `drive` hands each run of the screen the next string of keys through a pipe;
 the screen draws on a terminal that is not there, and the text of every
@@ -49,7 +49,7 @@ def drive(monkeypatch, *runs: str) -> Frames:
 
     def terminal():
         keys = next(pending, None)
-        assert keys is not None, "js --login's screen opened more often than the test said"
+        assert keys is not None, "js auth login's screen opened more often than the test said"
         done = threading.Event()
         ended.append(done)
         if DRAW not in keys:

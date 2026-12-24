@@ -96,7 +96,7 @@ def test_stage_and_survey_work_when_the_operator_forces_git_color(repo, capsys):
 
     An operator with `color.ui=always` in config, or GIT_CONFIG_PARAMETERS
     carrying it, gets ANSI-wrapped diff lines: `\\x1b[36m@@` instead of `@@`.
-    Hunk splitting and status parsing both go blind, and `js --commit` breaks
+    Hunk splitting and status parsing both go blind, and `js commit` breaks
     for that operator only.
     """
     _git(repo, "config", "color.ui", "always")

@@ -65,7 +65,7 @@ Text pasted into the REPL is expanded before the attachment split, so a pasted
 - Any `-f` makes the run headless. With no `-p`, the files **are** the prompt
   (plus piped stdin text, if any).
 - The `-p` text comes first, then the `-f` files in order, all in one user message.
-- Refused with `--commit`/`--compact`: `-f/--file works only with a prompt or a
+- Refused with `--compact`: `-f/--file works only with a prompt or a
   pipe. Use @path in the REPL.` In the REPL use `@path`.
 
 ```bash
@@ -130,6 +130,7 @@ command output as `<\/js-reminder>`.
 | turn cut off | `turn-cut-off.md` | queued onto the next user message |
 | tool call stopped with Esc | `tool-stopped.md` | after the call's result |
 | mode switch (REPL ↔ `-p`) | `mode-switch.md` + `mode-presence-*.md` | appended to the user message |
+| agent switch (`/agent NAME`, `--agent` on a chat of another) | `agent-changed.md` | appended to the user message |
 | model switch | `model-changed.md` | appended to the user message |
 | `/cd`, `/jail add`, `/jail drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
 | `/exec`, `on EVENT exec` output | `hookexec.reminder` | queued (REPL) |

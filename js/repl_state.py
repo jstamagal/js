@@ -4,9 +4,10 @@ carries live settings into the state, and the `on` events a state emits."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +51,8 @@ class ReplState:
     # /model asked for since.
     asked: tuple[routing.Ask, ...] | None = None
     typed: tuple[routing.Ask, ...] = ()
+    # The last /model while its model list is read; None once a model was chosen.
+    asking: routing.Ask | None = None
     # The live settings store /set, /fset and the config files' startup run write.
     settings: dict = field(default_factory=dict)
     # The `/set` and resumed-session layers of the login-default settings.
@@ -92,12 +95,20 @@ class ReplState:
     # The main turns and the sent lines that wait for one, while the REPL runs.
     turns: Turns | None = None
     running: bool = True
-    # The session `/session` chose to continue in.
+    # The session `/sessions search` chose to continue in.
     switch_session: SessionTarget | None = None
+    # The commands that still ran when the REPL ended, which it stopped.
+    stopped: list[str] = field(default_factory=list)
     # When this REPL run started (epoch): what /stats and the exit summary cover.
     started: float = field(default_factory=time.time)
     # The run named its endpoint (-u): the resume command names it too.
     explicit_endpoint: bool = False
+
+    def config_now(self, cfg: Config) -> Config:
+        """The Config the session is on: ``cfg``, an earlier one, until the
+        REPL runs, then the one `/agent` changes. For what waited since it
+        was given ``cfg``."""
+        return cfg if self.turns is None else self.turns.cfg
 
     def config_for_turn(self, cfg: Config) -> Config:
         """The Config a turn started now runs with: ``cfg`` on the live route
@@ -133,6 +144,11 @@ class ReplState:
         turn is refused when it sends."""
         return routing.resolve(self.asks(cfg))
 
+    async def read_lists(self, cfg: Config) -> None:
+        """Fetch the model lists the route's short name still waits for
+        (`ModelRoute.unread`), off the loop."""
+        await asyncio.to_thread(routing.resolve, self.asks(cfg), fetch=True)
+
 
 def live_reasoning_effort(live_settings: dict, default: str | None) -> str | None:
     """The live EFFORT setting, normalized; ``default`` when it is unset or not a string."""
@@ -148,26 +164,6 @@ QUIT_WORDS = ("exit", "quit", ":q")  # quit without the leading '/'
 # What a command returns: what went wrong or None, or, when it has something
 # slow to wait for, a coroutine that gives that once it is over.
 Outcome = str | None | Coroutine[Any, Any, str | None]
-
-
-@dataclass(frozen=True)
-class Command:
-    """One command. ``run(arg, state, cfg)`` runs on the REPL's loop, where
-    the live state is read and changed. What would hold up the screen (a
-    program, a request, a picker) it leaves to the coroutine it returns, which
-    waits for it off the loop."""
-
-    run: Callable[[str, ReplState | None, Config], Outcome]
-    usage: str
-    doc: msgs.Message
-    complete: str | None = None  # argument completion source (see replcomplete)
-    turn_state: bool = False     # clears/rotates/compacts the live message list
-    # Reads and changes no REPL state: runs with a ``state`` of None, as an
-    # `on` handler of a run outside the REPL.
-    stands_alone: bool = False
-    # Acts on the chat of the window it is typed in: there it is called as
-    # ``run(arg, state, cfg, window)``.
-    in_window: bool = False
 
 
 def disabled_skills(state: ReplState) -> tuple[str, ...]:
@@ -211,6 +207,8 @@ def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:
     (``unset``): that takes each /set of KEY back out, and with PROVIDER or
     BASE_URL each URL and key set after it, which went with it."""
     name, value = routing.FIELDS[key], state.settings.get(key) or None
+    if name == "model":
+        state.asking = None
     if value is not None and not unset:
         typed = [*state.typed, routing.Ask(routing.SET, here=True, **{name: value})]
     else:
@@ -240,6 +238,7 @@ def reload_route(state: ReplState, cfg: Config, keys: Iterable[str]) -> None:
         return
     first, *rest = state.loaded(cfg)
     if "model" in changed:
+        state.asking = None
         first = replace(first, source=routing.CONFIG, whole=False)
     state.asked = (replace(first, **changed), *rest)
     typed = [replace(ask, **dict.fromkeys(changed)) if ask.source in (routing.SET, routing.CONFIG) else ask
