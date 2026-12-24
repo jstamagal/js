@@ -14,7 +14,16 @@ import pytest
 from jail_probe import bwrap_starts, needs_bwrap
 from test_subagent_defaults import _run, child_turns, parent_cfg  # noqa: F401 - fixtures
 
-from js import agent_catalog, agent_files, config, jail, model_roles, paths, persona
+from js import (
+    agent_catalog,
+    agent_files,
+    config,
+    jail,
+    model_roles,
+    paths,
+    persona,
+    verify,
+)
 from js.toolkit import ToolContext, call_tool, subagents
 from js.toolkit.registry import registry_for_roots
 
@@ -38,14 +47,20 @@ def _write(path: Path, text: str) -> Path:
 
 # --- the four ----------------------------------------------------------------
 
-def test_the_stock_subagents_are_four_and_each_has_a_role_and_no_model_of_its_own():
+def test_the_stock_subagents_are_four_and_only_their_roles_choose_a_model():
     assert tuple(subagents.callable_names((paths.stock_agents_dir(),))) == SHAPES
+    listed = ["cpa/claude-opus-5-6", "cpa/gpt-6.3-astra", "cpa/gpt-6.1-terra"]
+    chosen = {}
     for name in SHAPES:
         spec = _stock(name)
         assert (spec.model, spec.reasoning_effort) == ("", None), name
-        assert model_roles.BY_NAME[name].wired, name
-        # Unset, the role is no other's: the subagent runs on its parent's model.
-        assert model_roles.resolve(name, {"MODEL": "cpa/opus", "MODEL_ROLES": {"fast": "x/y"}}) is None, name
+        chosen[name] = model_roles.resolve(name, {}, known=listed)
+        # On a machine with none of the stock models the role is no other's:
+        # the subagent runs on its parent's.
+        assert model_roles.resolve(name, {"MODEL": "local/qwen"}, known=["local/qwen"]) is None, name
+    assert chosen == {"look": model_roles.Assignment("cpa/gpt-6.3-astra", "low", "look"),
+                      "do": model_roles.Assignment("cpa/claude-opus-5-6", "medium", "do"),
+                      "check": model_roles.Assignment("cpa/claude-opus-5-6", "medium", "check"), "custom": None}
 
 
 @pytest.mark.parametrize("name", SHAPES)
@@ -206,9 +221,8 @@ def test_a_bad_snippets_or_read_only_value_does_not_load(tmp_path, text):
 
 # --- the role --------------------------------------------------------------------
 
-@pytest.mark.parametrize("inherit", [False, True])
-def test_a_subagent_runs_on_the_role_of_its_name(parent_cfg, child_turns, tmp_path, inherit):  # noqa: F811
-    cfg = parent_cfg("model: testes/yaml-model\nreasoning: low\ntools: []\n", prefer_inherit=inherit)
+def test_a_subagent_runs_on_the_role_of_its_name(parent_cfg, child_turns, tmp_path):  # noqa: F811
+    cfg = parent_cfg("model: testes/yaml-model\nreasoning: low\ntools: []\n")
     cfg.settings["MODEL_ROLES"] = {"worker": {"model": "testes/role-model", "effort": "xhigh"}}
 
     _result, events = _run(cfg, tmp_path)
@@ -216,21 +230,32 @@ def test_a_subagent_runs_on_the_role_of_its_name(parent_cfg, child_turns, tmp_pa
     assert (start["model"], start["effort"]) == ("role-model", "xhigh")
     assert (start["model_from"], start["effort_from"]) == ("role", "role")
 
-    # The operator's own choice for one call beats the role, its effort too.
+    # The model one call names beats the role, its effort too.
     _result, events = _run(cfg, tmp_path, model="testes/task-model")
     (start,) = events.named("subagent_start")
     assert (start["model"], start["model_from"]) == ("task-model", "task")
     assert (start["effort"], start["effort_from"]) == ("low", "agent.yaml")
 
 
-def test_a_role_nothing_here_can_run_starts_no_subagent_on_another_model(parent_cfg, child_turns, tmp_path):  # noqa: F811
-    cfg = parent_cfg()
-    cfg.settings["MODEL_ROLES"] = {"worker": "claude-opus >= 99"}
+@pytest.mark.parametrize(("role", "inherit"), [
+    ({"model": "claude-opus >= 99", "effort": "xhigh"}, False),   # nothing here is one
+    ({"model": "testes/role-model", "effort": "xhigh"}, True),
+])
+def test_a_role_with_nothing_here_or_left_aside_leaves_the_parents_model_and_effort(parent_cfg, child_turns,  # noqa: F811
+                                                                                    tmp_path, role, inherit):
+    cfg = parent_cfg(prefer_inherit=inherit)
+    cfg.settings["MODEL_ROLES"] = {"worker": role}
 
-    result, _events = _run(cfg, tmp_path)
+    _result, events = _run(cfg, tmp_path)
+    (start,) = events.named("subagent_start")
+    assert (start["model"], start["effort"]) == ("parent-model", "low")
+    assert (start["model_from"], start["effort_from"]) == ("parent", "parent")
 
-    assert result.startswith("ERROR") and "claude-opus >= 99" in result
-    assert child_turns == []
+
+def test_verify_names_a_role_nothing_runs_but_not_a_subagents_that_has_the_main_model():
+    live = {"MODEL_ROLES": {"look": "claude-opus >= 99", "slow": "claude-opus >= 99", "do": "nowhere/model"}}
+    told = verify._idle_roles(live, None)
+    assert [line.split(":")[0].split()[-1] for line in told] == ["slow", "do"]
 
 
 def test_a_role_that_names_no_effort_leaves_it_to_the_agent_and_its_parent(parent_cfg, child_turns, tmp_path):  # noqa: F811

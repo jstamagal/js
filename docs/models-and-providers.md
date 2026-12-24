@@ -217,6 +217,7 @@ most first:
 ```json
 "MODEL_ROLES": {
   "smol": ["claude-sonnet >= 5.6", "gpt-terra >= 6.1", "gpt-luna >= 6", "claude-haiku >= 5.5"],
+  "look": {"model": "gpt-astra >= 6.3", "effort": "low"},
   "slow": {"model": "cpa/claude-opus-5-6", "effort": "high"}
 }
 ```
@@ -230,11 +231,11 @@ fewest `/` in its name, `free` routes last, then by name.
 
 js runs the first choice that is here and goes on to the next model when one
 fails or answers nothing. When none is left it says so, and never turns to the
-main model unasked: add a choice for that. A subagent stays on the first choice
-that is here, whatever happens to its requests, and does not start when none is.
-Only a role with no entry falls back, along its chain: `smol` to `fast` to
-`default`, `visual-design` to `vision`, a subagent's to the model of the agent that
-starts it, everything else to `default`. A role that falls
+main model unasked: add a choice for that. Only a role with no entry falls back,
+along its chain: `smol` to `fast` to `default`, `visual-design` to `vision`,
+everything else to `default`. A subagent is the exception: it stays on the first
+choice that is here, whatever happens to its requests, and with none here, or no
+entry, it runs on the model of the agent that starts it. A role that falls
 back to `default` runs its model at the model's own effort: `EFFORT` is the main
 chat's.
 `js --login`'s Roles tab edits the map, and `MODEL` and `EFFORT` for `default`,

@@ -129,7 +129,7 @@ message with the facts already in it.
     Model, strongest first: the call's `model` (only the main agent's call
     may set it or `reasoning`; elsewhere the call is refused), then the
     role in `MODEL_ROLES` named as the worker is, then the
-    worker's `model:` unless `SUBAGENT_INHERIT_MODEL` is on, then the
+    worker's `model:` (`SUBAGENT_INHERIT_MODEL` on skips both), then the
     parent's. Effort, strongest first: the call's `reasoning`, that role's,
     the worker's `reasoning:`, `/set EFFORT`, `-r`, `JS_EFFORT`, else the
     parent's effort.

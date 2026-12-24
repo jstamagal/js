@@ -26,7 +26,6 @@ from .. import (
     history_record,
     login_defaults,
     memory,
-    messages as msgs,
     model_roles,
     observer,
     oslock,
@@ -157,8 +156,8 @@ def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "",
     """The model a subagent runs on and where it came from, the first of:
 
     1. ``model``, the main agent's task call ("task");
-    2. ``role``, what MODEL_ROLES gives its name within `subagents/` ("role");
-    3. its agent.yaml `model:` ("agent.yaml"), unless SUBAGENT_INHERIT_MODEL;
+    2. ``role``, what MODEL_ROLES gives its name ("role", `_role_of`);
+    3. its agent.yaml `model:` ("agent.yaml"); neither under SUBAGENT_INHERIT_MODEL;
     4. the model the parent's turn runs on ("parent"): its /model switch or
        the model its own start chose included.
 
@@ -345,15 +344,12 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
 
 def _role_of(agent: str, parent_cfg: Any) -> model_roles.Assignment | None:
     """What MODEL_ROLES gives the subagent ``agent`` by its name within
-    `subagents/`, None when it has no such role. A role nothing here can run
-    is `_NotSettled`: js never turns to another model unasked."""
-    name, settings = agent.removeprefix(NAMESPACE + paths.AGENT_SEP), getattr(parent_cfg, "settings", None)
-    if name == agent or (own := model_roles.own(name, settings)) is None:
+    `subagents/`: its first choice that is here, None when none is."""
+    name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
+    if name == agent or getattr(parent_cfg, "prefer_inherit", False):
         return None
-    here = model_roles.candidates(name, settings, model_roles.listed(getattr(parent_cfg, "provider_id", None)), fallback=False)
-    if not here:
-        raise _NotSettled("ERROR " + msgs.ROLE_RUNS_NOWHERE.format(role=name, choices=", ".join(model_roles.choices(own[0]))))
-    return here[0]
+    known = model_roles.listed(getattr(parent_cfg, "provider_id", None))
+    return model_roles.resolve(name, getattr(parent_cfg, "settings", None), fallback=False, known=known)
 
 
 def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, agent: str, model: str,
@@ -1087,13 +1083,15 @@ def _resumed(worker: task_jobs.Worker, handle: str, text: str, model: str, reaso
                            model or worker.model, context, reasoning or worker.effort, "background",
                            any_agent=True, resumed=kept)
     started = _start_background(run, context, resuming=handle)
-    if not kept:
-        return started
     # Said before its handle line, which stays the last.
     lead, _, last = started.rpartition("\n")
     runs_on = ", effort ".join(part for part in (worker.model, worker.effort) if part)
-    said = (f"It continues {handle}'s chat, which holds what it did and said, on what it ran on"
-            + (f": {runs_on}." if runs_on else "."))
+    if (model or worker.model, reasoning or worker.effort) == (worker.model, worker.effort):
+        said = (f"It continues {handle}'s chat, which holds what it did and said, on what it ran on"
+                + (f": {runs_on}." if runs_on else "."))
+    else:
+        said = (f"{handle} ran on {runs_on}: on another model or effort it reads its whole chat again without the "
+                "cache. For a small follow-up a new worker with a short brief costs far less.")
     return started.with_text(f"{lead}\n{said}\n{last}")
 
 

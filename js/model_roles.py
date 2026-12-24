@@ -187,8 +187,8 @@ def chain(role: str) -> tuple[str, ...]:
 
 
 def of_subagent(role: str) -> bool:
-    """Whether ``role`` is a stock subagent's: what it does not set, its model
-    and its effort, are those of the agent that starts it."""
+    """Whether ``role`` is a stock subagent's: with nothing here to run on, it
+    runs on the model and effort of the agent that starts it."""
     return role != DEFAULT and chain(role) == (role,)
 
 

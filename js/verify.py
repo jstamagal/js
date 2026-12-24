@@ -36,7 +36,8 @@ def run_verify(args: argparse.Namespace) -> int:
 
 
 def _idle_roles(live: dict, provider: str | None) -> list[str]:
-    """A line for each role with choices of its own that nothing here can run."""
+    """A line for each role with choices of its own that nothing here can run.
+    A subagent's that names families alone has the main agent's model to run on."""
     known, models = model_roles.listed(provider), agent_catalog._Models(provider)
 
     def runs(choice: str) -> bool:
@@ -44,7 +45,8 @@ def _idle_roles(live: dict, provider: str | None) -> list[str]:
             model_roles.FAMILY.fullmatch(choice) is not None or models.check(choice)[0] is None)
 
     return [msgs.ROLE_RUNS_NOWHERE.format(role=role, choices=", ".join(wanted)) for role in model_roles.table(live)
-            if (own := model_roles.own(role, live)) and not any(map(runs, wanted := model_roles.choices(own[0])))]
+            if (own := model_roles.own(role, live)) and not any(map(runs, wanted := model_roles.choices(own[0])))
+            and not (model_roles.of_subagent(role) and all(map(model_roles.FAMILY.fullmatch, wanted)))]
 
 
 def verify(agent: str | None = None) -> list[str]:

@@ -93,8 +93,8 @@ def test_set_role_writes_model_roles_and_default_writes_model(tmp_path):
     model_roles.set_role(path, "slow", "cpa/opus", "high")
     model_roles.set_role(path, "default", "cpa/claude-opus-5-5", "xhigh")
     layer = settings_file.read(path).settings
-    # A file with no MODEL_ROLES starts from the stock roles, so smol stays.
-    assert model_roles.table(layer) == {"smol": settings.spec_for("MODEL_ROLES").default["smol"],
+    # A file with no MODEL_ROLES starts from the stock roles, so they stay.
+    assert model_roles.table(layer) == {**settings.default_value("MODEL_ROLES"),
                                         "vision": "anthropic/claude-sonnet-5-5",
                                         "slow": {"model": "cpa/opus", "effort": "high"}}
     assert model_roles.own("default", layer) == ("cpa/claude-opus-5-5", "xhigh")

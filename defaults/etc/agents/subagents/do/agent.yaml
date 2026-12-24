@@ -1,4 +1,4 @@
-description: "Make or change something: code, a machine, a document, a prompt, the filed results of a benchmark or a model test. Does it and proves it works."
+description: "Make or change something: code, a document, a prompt, a machine, the filed results of a benchmark. Does it and proves it works."
 kind: subagent
 tools:
   - shell:eager

@@ -31,9 +31,9 @@ non-blank task):
 Only the main agent's `task` tool offers `model` and
 `reasoning`, and not while `SUBAGENT_MODEL_LOCK` is on; a call passing one
 anywhere else is refused (`ERROR: model and reasoning cannot be set here:
-...`). The description tells the model to set them only when the operator
-names a model or effort, and to put routing in the fields, never in the
-prose of a task.
+...`). The description tells the model to use what the operator names, and
+unasked to set them only for a clear spec (Astra at high) or one effort up after
+a try that was too weak.
 
 The tool's description lists every agent under a `subagents/` directory of
 the agent roots, by its name there, with its `agent.yaml` `description:`
@@ -87,12 +87,13 @@ Model (`subagents.choose_model`), the first of:
 1. the call's `model` (only the main agent's call can name one);
 2. the role in `MODEL_ROLES` with the worker's name (`look`, `do`, ..., or
    `NAME` for your own `subagents/NAME`): its first choice that is here;
-3. the worker's `agent.yaml` `model:` (`inherit` counts as unset), unless
-   `SUBAGENT_INHERIT_MODEL` is on;
+3. the worker's `agent.yaml` `model:` (`inherit` counts as unset);
 4. the model the parent's turn runs on.
 
-The stock workers name no model, so `MODEL_ROLES` (`js --login`, Roles) is the one
-place theirs is set. A tree under one call runs on the model that call chose
+`SUBAGENT_INHERIT_MODEL` on skips 2 and 3. The stock workers name no model, so
+`MODEL_ROLES` (`js --login`, Roles) is the one place theirs is set: stock is Astra
+at low for `look`, Opus at medium for `do` and `check`, each family from a
+version up. A `MODEL_ROLES` of your own replaces the stock one whole. A tree under one call runs on the model that call chose
 unless a role or an `agent.yaml` names one. Each start records where its model and effort
 came from (`model_from`, `effort_from`) on its chat's first record and its
 start event.
@@ -175,7 +176,7 @@ HANDLE t1 RUNNING
 | `poll` `tN` | running: each worker's state (`waiting`, `running`, `done`, `error`, `stopped`), elapsed time, its task's start, tool-call count and the latest tool names, its last text, its session file; finished: the whole result, which also stops its reminder |
 | `poll` `tN.K` | that worker's report only |
 | `wait` | the whole job, even when given `tN.K`; with `timeout` it returns the current report when time is up (the job keeps running) |
-| `send` `tN.K` | to a running worker: `sent to tN.K; it reads it at its next tool call, or as its next turn when it makes none`; it arrives as a board reminder after the worker's next tool result. To a finished one: a new turn in its chat, on the model and effort it ran on. A bare `tN` works only for a one-worker job. |
+| `send` `tN.K` | to a running worker: `sent to tN.K; it reads it at its next tool call, or as its next turn when it makes none`; it arrives as a board reminder after the worker's next tool result. To a finished one: a new turn in its chat, on the model and effort it ran on; naming another loses the prompt cache of its whole chat, and the reply says so. A bare `tN` works only for a one-worker job. |
 | `kill` `tN.K` | `stopping tN.K; the rest of task tN carries on`; the stopped slot reads `STOPPED tN.K was stopped before it finished` |
 | `kill` `tN` | cancels the job (waits up to 5 s) |
 | `list` | your jobs: `t1 [finished] agent ..., 3 of 3 done, 67s` and one line per worker |
@@ -248,7 +249,7 @@ job id `/jobs` shows.
 | `SUBAGENT_TREE_MAX` | 12 | subagents in one tree (one main-agent call and all below it) |
 | `SUBAGENT_WORKERS_MAX` | 8 | concurrent workers, process-wide |
 | `SUBAGENT_WAKE` | on | deliver results to the top-level agent (and make its calls background) |
-| `SUBAGENT_INHERIT_MODEL` | off | an `agent.yaml` `model:` is ignored; a role still counts |
+| `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, whatever their role or `agent.yaml` says |
 | `SUBAGENT_MODEL_LOCK` | off | no call sets `model` or `reasoning` |
 | `SUBAGENT_RESULT_SHARE` | on | split the result budget among a call's workers |
 | `OBSERVER` | on | audit each finished worker of `OBSERVER_AGENTS` (below) |

@@ -913,6 +913,25 @@ def test_a_resumed_subagent_keeps_the_model_and_effort_it_ran_on(chatty, ctx, mo
     assert seen == {"model": "cpa/the-model-it-ran-on", "reasoning": "xhigh", "resumed": True}
 
 
+@pytest.mark.parametrize(("named", "told"), [
+    ({}, False), ({"model": "cpa/one", "reasoning": "xhigh"}, False),
+    ({"reasoning": "medium"}, True), ({"model": "cpa/two"}, True),
+])
+def test_a_send_that_moves_a_finished_worker_to_another_model_or_effort_says_the_cache_is_lost(
+        chatty, ctx, loop_sup, named, told):
+    job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=ctx)), ctx)
+    _until(lambda: job.workers[0].messages, "worker started")
+    [worker] = job.workers
+    worker.model, worker.effort = "cpa/one", "xhigh"
+    subagents.task(action="send", handle=job.id, message="finish", context=ctx)
+    result_of(job)
+
+    reply = subagents.task(action="send", handle=worker.handle, message="and the tests?", context=ctx, **named)
+    result_of(_job(_handle(reply), ctx))
+
+    assert ("without the cache" in reply) is told
+
+
 def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx, loop_sup):
     job = _job(_handle(subagents.task(tasks=["alpha", "beta"], agent_id="do", context=ctx)), ctx)
     _until(lambda: all(w.messages for w in job.workers), "workers started")

@@ -17,7 +17,8 @@ in it the goal, the paths and error texts, the limits, what done looks like and
 what to report. Two workers that change the same files need a copy each.
 
 A result that leaves part of the job open goes back to the worker that wrote
-it: `action="send"` continues it with all it knows.
+it: `action="send"` continues it with all it knows, on the model and effort it
+started on.
 
 Where results come to you on their own, a call returns handles at once and each
 result arrives later in a `<js-reminder>`: go on with your work, or end your
@@ -31,7 +32,15 @@ A worker runs on the model and effort MODEL_ROLES gives its name, else those its
 agent.yaml names, else yours.
 <!--if:model_override-->
 `model` and `reasoning` override that for this call's workers and every subagent
-below them. Set them only when the operator names one.
+below them. Set what the operator names. Unasked, leave them out but for this:
+- A clear spec that only has to be written well can go to GPT Astra at `high`,
+  with every change named in the task and a number for the tests it may write.
+- After a try that was too weak, start a new worker one effort up. Do not start
+  at xhigh or max.
+
+A worker keeps the model and effort it started on: sent a message on another, it
+reads its whole chat again without the cache, at many times the price. For a small
+follow-up on another effort, start a new worker with a short brief.
 <!--endif-->
 
 <!--parameters-->
@@ -62,11 +71,11 @@ What send says to the worker.
 
 ### model
 
-Model for these workers and everything they start, as --model takes it. Only when the operator names one.
+Model for these workers and everything they start, as --model takes it; `js --list-models WORD` prints the names.
 
 ### reasoning
 
-Effort for these workers and everything they start: minimal, low, medium, high, xhigh or max. Only when the operator names one.
+Effort for these workers and everything they start: minimal, low, medium, high, xhigh or max.
 
 ### session_id
 

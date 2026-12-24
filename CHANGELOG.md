@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **Four subagents in place of fifteen: `look`, `do`, `check` and `custom`.** `look` finds something out and cannot change anything: `read_only: true` in an agent.yaml keeps only what its tools do without writing, and its shell runs in a read-only sandbox with no network. `do` builds and changes, `check` judges what exists, `custom` is its brief alone. Their models are the roles of those names in `MODEL_ROLES` (`js --login`, Roles), for any subagent of yours too; an unset one runs on the main agent's model, and `SUBAGENT_INHERIT_MODEL` now skips only agent.yaml models. They share lines of prompt as `snippets:`, a list in agent.yaml of files in `etc/snippets/`. The old names, `base.md` and the roles `task-fast`, `task-medium` and `task-high`, which nothing used, are gone, and the `task` tool's text is less than half as long.
+- **Four subagents in place of fifteen: `look`, `do`, `check` and `custom`.** `look` finds something out and cannot change anything: `read_only: true` in an agent.yaml keeps only what its tools do without writing, and its shell runs in a read-only sandbox with no network. `do` builds and changes, `check` judges what exists, `custom` is its brief alone. Their models are the roles of those names in `MODEL_ROLES` (`js --login`, Roles), as for any subagent of yours: stock `look` is GPT Astra at low, `do` and `check` Claude Opus at medium, and one with nothing here runs on the main agent's model. They share lines of prompt as `snippets:`, a list in agent.yaml of files in `etc/snippets/`. The old names, `base.md` and the roles `task-fast`, `task-medium` and `task-high`, which nothing used, are gone, and the `task` tool's text is less than half as long.
+
+- **Sending to a finished subagent on another model or effort says what it costs**: it reads its whole chat again without the prompt cache.
 
 - **`browser_probe` draws a bare `.svg`**, which it refused with a canvas error, and under `js -C` the agent can read the frames it takes.
 

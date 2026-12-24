@@ -325,8 +325,9 @@ def role_cell(row: RoleRow) -> Line:
     """What a role runs on: `provider/model · effort`, and of how many
     choices, or what it falls back to."""
     if row.auto is None:
-        unset = msgs.LOGIN_ROLE_AUTO_MAIN if model_roles.of_subagent(row.name) else msgs.LOGIN_ROLE_UNSET
-        return [("quiet", unset.text())] if row.own is None else [("bad", msgs.LOGIN_CHOICE_NOTHING.text())]
+        if model_roles.of_subagent(row.name):
+            return [("quiet", msgs.LOGIN_ROLE_AUTO_MAIN.text())]
+        return [("quiet", msgs.LOGIN_ROLE_UNSET.text())] if row.own is None else [("bad", msgs.LOGIN_CHOICE_NOTHING.text())]
     if row.own is None:
         return [("quiet", msgs.LOGIN_ROLE_AUTO.text(model=row.auto.model))]
     provider, slash, bare = row.auto.model.partition("/")

@@ -1,4 +1,4 @@
-description: "Try out or judge something that exists: use a program as its user would, review a change for defects, grade or rank outputs, find out why something fails. Runs it, says what is wrong, fixes nothing."
+description: "Judge something that exists: go over a change or a branch before it is merged, try a program as its user would, grade or rank outputs, find why something fails. Runs it, says what is wrong, fixes nothing."
 kind: subagent
 tools:
   - shell:eager

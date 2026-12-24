@@ -26,17 +26,19 @@ declaring `tools:` (`NAME:modifier` entries, see
 planner: the main agent plans.
 
 **Their model** is the role of the same name in `MODEL_ROLES`, so it is set in one
-place: `js --login`'s Roles tab, or
+place: `js --login`'s Roles tab, or the settings file. Stock:
 
 ```json
-"MODEL_ROLES": {
-  "look": "cpa/gpt-6.1-terra",
-  "do": {"model": "cpa/claude-opus-5-6", "effort": "high"}
-}
+"look": {"model": "gpt-astra >= 6.3", "effort": "low"},
+"do": {"model": "claude-opus >= 5.6", "effort": "medium"},
+"check": {"model": "claude-opus >= 5.6", "effort": "medium"}
 ```
 
-An unset role runs on the model of the agent that starts it. The same holds for a
-subagent of your own: `subagents/NAME` takes the role `NAME`.
+`look` only finds, reads or lists; `do` needs judgement; for `check` being wrong
+is worse than being slow. A role with nothing here runs on the model and effort of
+the agent that starts it, and so does `custom`, which has none. A subagent of your
+own, `subagents/NAME`, takes the role `NAME`. A `MODEL_ROLES` of your own replaces
+the stock one whole, and `SUBAGENT_INHERIT_MODEL` on leaves every role aside.
 
 **Their prompt** is their own `01-prompt.md` and the snippets their `agent.yaml`
 lists, in that order:
@@ -370,7 +372,9 @@ go on; what was sent meanwhile is read then.
   everything it did before, on the model and effort it ran on (its start
   record says `model_from: resumed`). The call starts a new job with `session_id` set to
   the session directory and returns its handle. A worker whose parent session is not saved
-  has no session to continue.
+  has no session to continue. A `model` or `reasoning` other than its own makes
+  it read its whole chat again without the prompt cache; the reply says so, and a
+  new worker with a short brief is the cheaper way to a small follow-up.
 
 A job's handle reaches each of its running workers; a job of one takes `t1`
 for its worker, finished or not.
@@ -436,8 +440,8 @@ A subagent's model is the first of (`subagents.choose_model`):
 1. the `task` call's `model` (`model_from` "task");
 2. the first choice that is here of the role in `MODEL_ROLES` named as it is
    within `subagents/` ("role");
-3. its `agent.yaml` `model:` ("agent.yaml"), unless `SUBAGENT_INHERIT_MODEL`
-   is on;
+3. its `agent.yaml` `model:` ("agent.yaml"); `SUBAGENT_INHERIT_MODEL` on skips
+   this and the role;
 4. the model the parent's turn runs on ("parent"), also when `model:
    inherit`: the main agent's live model after a `/model` switch, or a
    subagent's own, whatever chose it.
