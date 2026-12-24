@@ -257,10 +257,11 @@ error.
 #### The prompt in a user file
 
 `%%PROMPT%%` in a user file is the run's `-p` text; `-p -` reads it from
-stdin. When a user exchange uses it as message text and goes ahead, the run
-sends the prompt in that exchange. The last exchange's answer is the run's
-answer. A run that attaches files (`-f`)
-still sends its prompt turn, because the attachments ride on it.
+stdin. A user file that names it in its prose, or in inline code whose output
+holds the text, carries the prompt when it is sent, and the last exchange's
+answer is the run's answer. Otherwise the prompt is a turn of its own after
+the exchanges, as it is for a run that attaches files (`-f`), because the
+attachments ride on it.
 `\%%PROMPT%%` and `` `%%PROMPT%%` `` stay literal and do not take the prompt.
 The value is substituted into inline code bodies too, unquoted: a script that
 must not see raw prompt text reads it from `%%CURRENT_SESSION_FULLPATH%%`.
@@ -279,11 +280,8 @@ turns before it left: the saved session at `%%CURRENT_SESSION_FULLPATH%%`,
 files the model wrote. When the last line of the expanded text is a control
 word, the file is a control step: nothing of it is sent, and its agent file is
 not recorded. The word is written in the file or printed by its inline code.
-The final-line check treats text inserted from `%%PROMPT%%` as data. A shell
-directive can also forward the prompt with a literal format and one quoted
-argument, as in `!{sh printf 'Seed: %s' '%%PROMPT%%'}`. The format's own text
-can still supply a control line. For other shell scripts, stdout is treated
-as script output. A separate `-p` turn carries the prompt if no exchange took it.
+A word that ends the prompt is the operator's text, not a control word, in a
+file that names `%%PROMPT%%` and does not have that word written in it.
 
 | Word | Effect |
 |---|---|

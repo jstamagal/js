@@ -219,7 +219,7 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
             if word is not None:
                 section.note = msgs.EXPAND_TURN_ENDS.text(word=word)
                 return sections
-            prompt_in_history = prompt_in_history or agent_messages.names_prompt(exchange.user)
+            prompt_in_history = prompt_in_history or agent_messages.takes_prompt(exchange.user, text, prompt)
             if exchange.agent is None:
                 took_prompt = prompt_in_history
                 section.note = msgs.EXPAND_TURN_ANSWERED.text()

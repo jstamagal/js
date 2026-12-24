@@ -214,12 +214,13 @@ def _shown(m: re.Match) -> bool:
                for group in ("literal_span", "bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick"))
 
 
-def names_variable(text: str, name: str) -> bool:
+def names_variable(text: str, name: str, *, prose: bool = False) -> bool:
     """Whether ``text`` takes built-in ``name``: one of its directives that
-    expands is it, or has it in the code it runs. What the code does with it
-    is not looked at."""
+    expands is it, or, without ``prose``, has it in the code it runs. What
+    the code does with it is not looked at."""
     return any(variable["variable"] == name and not _shown(variable)
-               for m in _DIRECTIVE.finditer(text) if not _shown(m) for variable in _VARIABLE.finditer(m[0]))
+               for m in _DIRECTIVE.finditer(text) if not _shown(m) and (m["variable"] is not None or not prose)
+               for variable in _VARIABLE.finditer(m[0]))
 
 
 def _directive_of(m: re.Match) -> Directive:

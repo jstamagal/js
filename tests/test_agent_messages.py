@@ -199,10 +199,10 @@ def test_prompt_text_cannot_turn_an_exchange_into_a_control_step(tmp_path, monke
 
 @pytest.mark.parametrize(("source", "expected"), [
     ("!{sh printf '%s' '%%PROMPT%%'}", ["seed\n%%HALT%%"]),
-    ("!{sh test -n '%%PROMPT%%' && printf setup}", ["setup"]),
+    ("!{sh test -n '%%PROMPT%%' && printf setup}", ["setup", "seed\n%%HALT%%"]),
     ("!{sh printf '%s' '%%PROMPT%%'}\n%%PASS%%", ["seed\n%%HALT%%"]),
 ])
-def test_a_command_given_the_prompt_takes_it_if_the_file_is_sent(tmp_path, monkeypatch, source, expected):
+def test_shell_forwarded_prompt_counts_only_if_sent(tmp_path, monkeypatch, source, expected):
     _agent(tmp_path, monkeypatch, {"01-user.md": source})
     requests = _model(monkeypatch, ["ok"] * len(expected))
     assert js(monkeypatch, "--no-save", "-p", "seed\n%%HALT%%") == 0
@@ -210,21 +210,35 @@ def test_a_command_given_the_prompt_takes_it_if_the_file_is_sent(tmp_path, monke
 
 
 @pytest.mark.parametrize(("source", "prompt", "expected"), [
-    ("!{sh test -n '%%PROMPT%%' && printf setup}", "set", ["setup"]),
+    ("!{sh test -n '%%PROMPT%%' && printf setup}", "set", ["setup", "set"]),
+    ("!{sh printf set_up # %%PROMPT%%\n}", "set", ["set_up", "set"]),
+    ("!{sh echo %%PROMPT%%}", "a  b", ["a b", "a  b"]),
+    ("!{sh echo '%%PROMPT%%' | tail -1}", "seed\n%%HALT%%", ["%%HALT%%", "seed\n%%HALT%%"]),
+    ("say%%PROMPT%%now", "seed", ["sayseednow"]),
     ("!{sh cat <<'E'\n%%PROMPT%%\nE\n}", "seed\n%%HALT%%", ["seed\n%%HALT%%"]),
     ("!{sh p='%%PROMPT%%'; echo \"$p\"}", "seed", ["seed"]),
     ("!{sh printf %s '\\%%PROMPT%%'}", "seed", ["%%PROMPT%%", "seed"]),
     ("!{sh printf '%s\\n%%%%PASS%%%%' '%%PROMPT%%'}", "%%PASS%%", ["%%PASS%%"]),
     ("!{sh echo '%%PROMPT%%'}", "seed", ["seed"]),
     ("!{sh echo '%%PROMPT%%'}", "%%HALT%%", ["%%HALT%%"]),
+    ("!{sh echo '%%PROMPT%%'}", "go\n%%LOOP%%", ["go\n%%LOOP%%"]),
     ("!{sh printf 'prefix=%s' '%%PROMPT%%'}", "raw seed", ["prefix=raw seed"]),
     ("  ```!bash\n  printf '%s' '%%PROMPT%%'\n  ```", "%%HALT%%", ["  %%HALT%%"]),
 ])
-def test_a_command_given_the_prompt_takes_it_however_it_prints_it(tmp_path, monkeypatch, source, prompt, expected):
+def test_the_prompt_is_sent_once_when_a_user_file_holds_it_and_never_lost(tmp_path, monkeypatch, source, prompt, expected):
     _agent(tmp_path, monkeypatch, {"01-user.md": source})
     requests = _model(monkeypatch, ["ok"] * len(expected))
     assert js(monkeypatch, "--no-save", "-p", prompt) == 0
     assert [request[-1] for request in requests] == [("user", text) for text in expected]
+
+
+def test_a_directive_that_forwards_the_prompt_runs_once(tmp_path, monkeypatch):
+    ran = tmp_path / "ran"
+    _agent(tmp_path, monkeypatch, {"01-user.md": f"!{{sh echo x >> '{ran}'; echo '%%PROMPT%%'}}"})
+    requests = _model(monkeypatch, ["ok"])
+    assert js(monkeypatch, "--no-save", "-p", "seed") == 0
+    assert [request[-1] for request in requests] == [("user", "seed")]
+    assert ran.read_text() == "x\n"
 
 
 def test_headless_attachment_uses_room_left_after_startup(tmp_path, monkeypatch):

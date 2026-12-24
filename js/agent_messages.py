@@ -25,19 +25,25 @@ def _last_word(text: str) -> str | None:
     return match[1] if match else None
 
 
-def names_prompt(user: str) -> bool:
-    """Whether user file text ``user`` takes the run's prompt: a directive of
-    it names %%PROMPT%%."""
-    return promptexpand.names_variable(user, "PROMPT")
+def takes_prompt(user: str, text: str, prompt: str) -> bool:
+    """Whether user file text ``user``, expanded to ``text``, carries the
+    run's ``prompt`` to the model: %%PROMPT%% stands in its prose, or in code
+    of it and ``text`` holds the prompt, not as a piece of a longer word. In
+    doubt it does not: a prompt sent twice does no harm, one never sent does."""
+    if promptexpand.names_variable(user, "PROMPT", prose=True):
+        return True
+    held = rf"(?<!\w){re.escape(prompt.strip())}(?!\w)"
+    return promptexpand.names_variable(user, "PROMPT") and (not prompt.strip() or re.search(held, text) is not None)
 
 
 def control_word(user: str, text: str, prompt: str = "") -> str | None:
     """The control word that user file text ``user``, expanded to ``text``,
     ends in, written there or printed by its directives. A word that ends
-    ``prompt`` and stands nowhere in a file that takes the prompt is the
+    ``prompt`` and stands nowhere in a file that names %%PROMPT%% is the
     operator's text, not a control word."""
     word = _last_word(text)
-    if word is not None and word == _last_word(prompt) and f"%%{word}%%" not in user and names_prompt(user):
+    if (word is not None and word == _last_word(prompt) and f"%%{word}%%" not in user
+            and promptexpand.names_variable(user, "PROMPT")):
         return None
     return word
 
@@ -93,7 +99,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
                 if word == PASS:
                     continue
                 return Initialization(word, took_prompt)
-            prompt_in_history = prompt_in_history or names_prompt(exchange.user)
+            prompt_in_history = prompt_in_history or takes_prompt(exchange.user, user_text, prompt)
             message = {"role": "user", "content": user_text}
             messages.append(message)
             if save:
