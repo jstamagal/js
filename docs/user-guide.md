@@ -230,7 +230,7 @@ REPL commands:
 /set EFFORT high
 /set COMPACTION_AUTO off
 /on turn_start set COMPACTION_AUTO off
-/agent prompt                  print the system prompt, up to its first 2048 characters
+/agent prompt                  print the system prompt
 /tools                         the model's tools now; /tools rules: each tool's state and the rule behind it
 /tools session *:ban, shell    this chat's tools: agent.yaml entries applied in order, a later one winning
 /session [query]               open the session picker

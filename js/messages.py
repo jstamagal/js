@@ -421,7 +421,6 @@ SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
-PERSONA_TRUNCATED = Message("System prompt cut here: {shown} of its {size} characters shown.")
 REPL_ONLY = Message("{command} is unavailable outside the REPL.")
 NO_JOBS = Message("No running jobs.")
 JOB_ROW = Message("[{id}] {kind}{label}", banner=False)
@@ -882,8 +881,7 @@ CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lis
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME starts a new conversation with that agent in this "
                     "window, or runs its benchmark suite; in the main window the main chat moves to a new "
-                    "window first. A busy window refuses. /agent prompt prints the system prompt, up to its "
-                    "first 2048 characters.")
+                    "window first. A busy window refuses. /agent prompt prints the system prompt.")
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
                      "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
                      "/window help lists every op, /window keys every key.")

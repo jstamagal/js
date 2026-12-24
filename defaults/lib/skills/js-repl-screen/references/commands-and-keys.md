@@ -45,7 +45,7 @@
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
-| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options); `prompt`: the system prompt (first 2048 characters) | `repl_window_commands._cmd_agent` |
+| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options); `prompt`: the system prompt | `repl_window_commands._cmd_agent` |
 | `/agents` | `agents [op [handle [text]]]` | the agents pane, or an action on a subagent by handle | `repl_job_commands._cmd_agents` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |

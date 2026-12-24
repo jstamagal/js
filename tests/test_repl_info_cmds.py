@@ -69,30 +69,9 @@ def test_agent_prompt_takes_nothing_after_it(tmp_path, monkeypatch, capsys):
     assert "/agent [NAME | prompt]" in out
 
 
-def test_agent_prompt_prints_system_prompt(tmp_path, monkeypatch, capsys):
-    # /agent prompt prints state.system[:2048].
-    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system="YOU ARE A HELPFUL APE")
+def test_agent_prompt_prints_the_whole_system_prompt(tmp_path, monkeypatch, capsys):
+    prompt = "YOU ARE A HELPFUL APE\n" + "A" * 5000 + "\nTHE END"
 
-    # short prompt -> the prompt and nothing after it.
-    assert out == "YOU ARE A HELPFUL APE\n"
+    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=prompt)
 
-
-def test_agent_prompt_truncates_at_2048_bytes_with_note(tmp_path, monkeypatch, capsys):
-    # state.system longer than 2048 -> only first 2048 printed + a note that
-    # carries the FULL byte length.
-    full = "A" * 2048 + "TAIL_THAT_MUST_NOT_PRINT"
-
-    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=full)
-
-    assert "A" * 2048 in out
-    assert "TAIL_THAT_MUST_NOT_PRINT" not in out
-    assert str(len(full)) in out  # the note names the full length
-
-
-def test_agent_prompt_keeps_exactly_2048_without_truncation_note(tmp_path, monkeypatch, capsys):
-    # boundary: len == 2048 is not > 2048, so no note is printed.
-    full = "B" * 2048
-
-    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=full)
-
-    assert out == "B" * 2048 + "\n"
+    assert out == prompt + "\n"

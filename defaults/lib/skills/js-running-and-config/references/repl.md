@@ -37,7 +37,7 @@ blocked.
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
 | `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js --login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
 | `/new` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
-| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/new` is). `prompt`: first 2048 chars of the system prompt. |
+| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/new` is). `prompt`: the system prompt. |
 | `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |

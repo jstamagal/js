@@ -565,14 +565,6 @@ def _current(state: ReplState) -> int:
     return state.windows.windows.current if state.windows is not None else 1
 
 
-def _print_system_prompt(state: ReplState) -> None:
-    text = state.system
-    shown = 2048
-    print(text[:shown])
-    if len(text) > shown:
-        msgs.say(msgs.PERSONA_TRUNCATED, shown=shown, size=len(text))
-
-
 def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     """`/agent [NAME]`: the agent of the window you are in, or the window goes
     on with a new conversation with NAME (`set_window_agent`). `/agent prompt`
@@ -583,7 +575,7 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     number = _current(state)
     agent = arg.strip()
     if agent == "prompt":
-        _print_system_prompt(state)
+        print(state.system)
         return None
     if not agent:
         owner = state.windows.on_screen() if state.windows is not None else None
