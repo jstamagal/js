@@ -39,6 +39,7 @@ import httpx2
 
 from . import (
     console,
+    demo_cli,
     display,
     fset,
     keys,
@@ -900,15 +901,13 @@ class Group:
     draw: Callable[[Stage], None]
 
 
-GROUPS: dict[str, Group] = {
-    "conversation": Group(msgs.DEMO_ABOUT_CONVERSATION, draw_conversation),
-    "tools": Group(msgs.DEMO_ABOUT_TOOLS, draw_tools),
-    "notices": Group(msgs.DEMO_ABOUT_NOTICES, draw_notices),
-    "chrome": Group(msgs.DEMO_ABOUT_CHROME, draw_chrome),
-    "colors": Group(msgs.DEMO_ABOUT_COLORS, draw_colours),
-}
-
-ALL = "all"
+GROUPS: dict[str, Group] = dict(zip(demo_cli.GROUPS, (
+    Group(msgs.DEMO_ABOUT_CONVERSATION, draw_conversation),
+    Group(msgs.DEMO_ABOUT_TOOLS, draw_tools),
+    Group(msgs.DEMO_ABOUT_NOTICES, draw_notices),
+    Group(msgs.DEMO_ABOUT_CHROME, draw_chrome),
+    Group(msgs.DEMO_ABOUT_COLORS, draw_colours),
+), strict=True))
 
 
 def parse_groups(words: Iterable[str]) -> tuple[list[str], msgs.Said | None]:
@@ -916,11 +915,11 @@ def parse_groups(words: Iterable[str]) -> tuple[list[str], msgs.Said | None]:
     none or `all`; or why a word names none."""
     chosen: list[str] = []
     for word in words:
-        if word.lower() == ALL:
+        if word.lower() == demo_cli.ALL:
             return list(GROUPS), None
         name = spelling.find(word, GROUPS)
         if name is None:
-            return [], msgs.DEMO_UNKNOWN_GROUP.said(group=word, groups=" ".join([*GROUPS, ALL]))
+            return [], msgs.DEMO_UNKNOWN_GROUP.said(group=word, groups=" ".join([*GROUPS, demo_cli.ALL]))
         chosen.append(name)
     return [name for name in GROUPS if name in chosen] or list(GROUPS), None
 

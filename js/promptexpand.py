@@ -62,14 +62,15 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from . import jail, messages as msgs, paths, session_store, settings
 from .capped_process import run_capped, truncation_marker
 
-__all__ = ["expand_prompt", "names_variable", "session_variables", "Directive", "Confinement"]
+__all__ = ["expand_prompt", "names_variable", "session_variables", "Directive", "Confinement", "Values"]
 
 # What a traced directive did (`Directive.status`).
 OK = "ok"              # it produced text
@@ -145,37 +146,81 @@ class Confinement:
         return any(start <= offset < end for start, end in self.spans)
 
 
-def session_variables(cfg) -> dict[str, str]:
+class Values(Mapping[str, str]):
+    """Names and what they stand for, over those of ``under``. A value given
+    as a function is worked out when it is first read: a prompt names few of
+    the variables it could."""
+
+    def __init__(self, values: Mapping[str, str | Callable[[], str]], under: Mapping[str, str] | None = None) -> None:
+        self._values = dict(values)
+        self._under = {} if under is None else under
+
+    def __getitem__(self, name: str) -> str:
+        if name not in self._values:
+            return self._under[name]
+        value = self._values[name]
+        if callable(value):
+            value = self._values[name] = value()
+        return value
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._values or name in self._under
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(dict.fromkeys((*self._under, *self._values)))
+
+    def __len__(self) -> int:
+        return len({*self._under, *self._values})
+
+    def copy(self) -> dict[str, str]:
+        return {**self._under, **{name: self[name] for name in self._values}}
+
+
+def session_variables(cfg, more: Mapping[str, str] | None = None) -> Values:
     """Built-in values for the session, effective model, directories and project
-    in ``cfg``. The run's directory is DIR under ``-C``, else the directory js
+    in ``cfg``, and ``more`` of them. The run's directory is DIR under ``-C``, else the directory js
     started in. The project is `paths.project_namespace` of it: its name is the
     last component of its root. The agent's directory is the prompt directory
     the run loaded: the one that exists, else the first place it was looked for.
     The jail directory is DIR under ``-C``, empty when no jail is active."""
-    path = Path(getattr(cfg, "session_file", os.devnull)).expanduser().absolute()
-    directory = Path(getattr(cfg, "project_dir", None) or Path.cwd()).absolute()
-    project = paths.project_namespace(directory)
-    prompts = getattr(cfg, "prompts_dir", None)
-    candidates = tuple(prompts) if isinstance(prompts, (tuple, list)) else ((prompts,) if prompts else ())
-    agent_dir = next((p for p in candidates if Path(p).is_dir()), candidates[0] if candidates else None)
-    active = jail.active()
-    return {
-        "JS_HOME": str(paths.home()),
-        "JS_WORK": str(session_store.work_dir(getattr(cfg, "agent_id", ""), path)),
-        "CURRENT_DIR": str(directory),
-        "CURRENT_AGENT_DIR": str(Path(agent_dir).absolute()) if agent_dir is not None else "",
-        "JAIL_DIR": str(active.root) if active is not None else "",
-        "CURRENT_PROJECT": project.name or str(project),
-        "CURRENT_PROJECT_ROOT": str(project),
-        "CURRENT_SESSION": session_store.display_name(path) if path != Path(os.devnull) else "",
-        "CURRENT_SESSION_FULLPATH": str(path),
+    def session() -> Path:
+        return Path(getattr(cfg, "session_file", os.devnull)).expanduser().absolute()
+
+    def directory() -> Path:
+        return Path(getattr(cfg, "project_dir", None) or Path.cwd()).absolute()
+
+    @cache
+    def project() -> Path:
+        return paths.project_namespace(directory())
+
+    def agent_dir() -> str:
+        prompts = getattr(cfg, "prompts_dir", None)
+        candidates = tuple(prompts) if isinstance(prompts, (tuple, list)) else ((prompts,) if prompts else ())
+        found = next((p for p in candidates if Path(p).is_dir()), candidates[0] if candidates else None)
+        return str(Path(found).absolute()) if found is not None else ""
+
+    def jail_dir() -> str:
+        active = jail.active()
+        return str(active.root) if active is not None else ""
+
+    return Values({
+        "JS_HOME": lambda: str(paths.home()),
+        "JS_WORK": lambda: str(session_store.work_dir(getattr(cfg, "agent_id", ""), session())),
+        "CURRENT_DIR": lambda: str(directory()),
+        "CURRENT_AGENT_DIR": agent_dir,
+        "JAIL_DIR": jail_dir,
+        "CURRENT_PROJECT": lambda: project().name or str(project()),
+        "CURRENT_PROJECT_ROOT": lambda: str(project()),
+        "CURRENT_SESSION": lambda: session_store.display_name(path) if (path := session()) != Path(os.devnull) else "",
+        "CURRENT_SESSION_FULLPATH": lambda: str(session()),
         "CURRENT_SESSION_AGENT": getattr(cfg, "agent_id", ""),
         "CURRENT_SESSION_MODEL": getattr(cfg, "model", ""),
-    }
+        **(more or {}),
+    })
 
 # One combined scanner: fenced block | code span | inline | env shorthand | built-in.
-# Explicit ```!fences win over code spans. re.sub replaces each match
-# independently and never re-scans the replacement (single pass / injection-safe).
+# Explicit ```!fences win over code spans. Each match is replaced
+# independently and the replacement is never scanned (single pass / injection-safe).
 #
 # A leading backslash escapes any form: when present the
 # whole match is emitted verbatim minus that backslash (see `_Expansion.resolve`) -- the only
@@ -204,6 +249,35 @@ _DIRECTIVE = re.compile(
     r")",
     re.DOTALL,
 )
+# Where a match of `_DIRECTIVE` can start, an indented fence by the newline
+# before it. `_DIRECTIVE` takes thousands of instructions to refuse one
+# character; a pattern whose branches all open with a literal passes over prose.
+_START = re.compile(r"`|!\{|\{\{|%%|\\[\\`!{%]|\n[ ]{1,3}\\?```!")
+# The last group of a match, which tells the form that matched.
+_KINDS = {"literal_span": SPAN, "fsub": FENCED, "fbody": FENCED, "isub": INLINE, "iargs": INLINE,
+          "env": ENV, "variable": VARIABLE}
+
+
+def has_directives(text: str) -> bool:
+    """Whether ``text`` may hold a directive; when not, it expands to itself."""
+    # One character is found many times faster than two.
+    return any(char in text and mark in text for char, mark in (("{", "{{"), ("{", "!{"), ("%", "%%"), ("`", "```!")))
+
+
+def _directives(text: str) -> Iterator[re.Match]:
+    """The matches of `_DIRECTIVE` in ``text``, left to right."""
+    at, m = 0, _DIRECTIVE.match(text)    # no newline stands before a fence that opens the text
+    while True:
+        if m is not None:
+            yield m
+            at = m.end()
+        start = _START.search(text, at)
+        if start is None:
+            return
+        at = start.start() + (start[0][0] == "\n")
+        m = _DIRECTIVE.match(text, at)
+        if m is None:
+            at += 1
 
 
 def _shown(m: re.Match) -> bool:
@@ -217,16 +291,15 @@ def names_variable(text: str, name: str, *, prose: bool = False) -> bool:
     expands is it, or, without ``prose``, has it in the code it runs. What
     the code does with it is not looked at."""
     return any(variable["variable"] == name and not any(variable.group("vbs", "vtick"))
-               for m in _DIRECTIVE.finditer(text) if not _shown(m) and (m["variable"] is not None or not prose)
+               for m in _directives(text) if not _shown(m) and (m["variable"] is not None or not prose)
                for variable in _VARIABLE.finditer(m[0]))
 
 
 def _directive_of(m: re.Match) -> Directive:
     """A match of `_DIRECTIVE` as the `Directive` it is."""
-    for kind, group in ((SPAN, "literal_span"), (FENCED, "fsub"), (INLINE, "isub"), (VARIABLE, "variable"), (ENV, "env")):
-        if m[group] is not None:
-            return Directive(m.start(), m.end(), m[0], kind, "" if kind == SPAN else m[group].strip())
-    raise AssertionError(m)
+    kind = _KINDS[m.lastgroup]
+    name = "" if kind == SPAN else (m["fsub"] or m["isub"] or m["variable"] or m["env"] or "").strip()
+    return Directive(m.start(), m.end(), m[0], kind, name)
 
 
 def _fence_body(m: re.Match) -> str:
@@ -273,7 +346,7 @@ class _Expansion:
         if self.confinement is not None:
             self.confined = self.confinement if self.confinement.holds(m.start()) else None
             self.environ = self.own_environ if self.confined is None else self.confined.environ
-        started = time.perf_counter()
+        started = 0.0 if self.trace is None else time.perf_counter()
         try:
             out = self.resolve(m, directive)
         except PromptExpansionError as exc:
@@ -315,9 +388,11 @@ class _Expansion:
         if directive.kind == INLINE:
             return self.run(directive, (m["iargs"] or "").strip())
         if directive.kind == VARIABLE:
-            if directive.name not in self.variables:
+            value = self.variables.get(directive.name)
+            if value is None:
                 directive.status = UNKNOWN
-            return self.variables.get(directive.name, m[0])
+                return m[0]
+            return value
         if not _NAME.fullmatch(directive.name):
             directive.status = LITERAL
             return m[0]  # not a real placeholder -> leave the literal alone
@@ -325,10 +400,11 @@ class _Expansion:
 
     def lookup(self, directive: Directive, name: str | None = None) -> str:
         """The environment variable ``directive`` names, or ``name``."""
-        name = directive.name if name is None else name
-        if name not in self.environ:
+        value = self.environ.get(directive.name if name is None else name)
+        if value is None:
             directive.status = UNSET
-        return self.environ.get(name, "")
+            return ""
+        return value
 
     def run(self, directive: Directive, body: str) -> str:
         """The output of the subsystem ``directive`` names, given ``body``
@@ -336,11 +412,15 @@ class _Expansion:
         def variable(m: re.Match) -> str:
             if m["vbs"] is not None:
                 return m[0][1:]
-            if m["vtick"] is None and m["variable"] not in self.variables:
+            if m["vtick"] is not None:
+                return m[0]
+            value = self.variables.get(m["variable"])
+            if value is None:
                 directive.unknown = (*directive.unknown, m[0])
-            return m[0] if m["vtick"] is not None else self.variables.get(m["variable"], m[0])
+                return m[0]
+            return value
 
-        body = _VARIABLE.sub(variable, body)
+        body = _VARIABLE.sub(variable, body) if "%%" in body else body
         name = directive.name
         if name.lower() not in _SUBSYSTEMS:
             raise PromptExpansionError(
@@ -361,7 +441,7 @@ class _Expansion:
         if self.confined is not None:
             argv = self.confined.wrap(argv, cwd)
         try:
-            proc = run_capped(argv, None, cwd=cwd, env=dict(self.environ), timeout=self.timeout_s,
+            proc = run_capped(argv, None, cwd=cwd, env=self.environ.copy(), timeout=self.timeout_s,
                               cap=self.max_output_bytes)
         except FileNotFoundError:
             raise PromptExpansionError(msgs.DIRECTIVE_NOT_ON_PATH.said(label=label, program=argv[0])) from None
@@ -421,9 +501,9 @@ def expand_prompt(
     ``confinement`` names the spans of ``text`` whose directives are resolved
     inside the `js -C` jail, and how (`Confinement`).
     """
-    if "{{" not in text and "!{" not in text and "```!" not in text and "%%" not in text:
+    if not has_directives(text):
         return text
-    return _DIRECTIVE.sub(_Expansion(
+    expansion = _Expansion(
         allow_code=allow_code,
         environ=os.environ if env is None else env,
         variables=variables or {},
@@ -431,7 +511,12 @@ def expand_prompt(
         max_output_bytes=settings.default_value("SHELL_OUTPUT_MAX") if max_output_bytes is None else max_output_bytes,
         trace=trace,
         confinement=confinement,
-    ), text)
+    )
+    pieces, end = [], 0
+    for m in _directives(text):
+        pieces += text[end:m.start()], expansion(m)
+        end = m.end()
+    return "".join((*pieces, text[end:]))
 
 
 # --------------------------------------------------------------------------- #

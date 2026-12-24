@@ -173,11 +173,17 @@ def _up(directory: Path) -> list[str]:
     return ["/".join(parts[:count]) for count in range(len(parts), 0, -1)]
 
 
+def _is_there(path: str) -> bool:
+    """`os.path.exists`, for a walk up the tree, where nearly every answer is
+    no: without an exception made and caught for each."""
+    return os.access(path, os.F_OK)
+
+
 def _git_root(current: Path) -> Path | None:
     found: Path | None = None
     for directory in _up(current):
         marker = directory + "/.git"
-        if os.path.exists(marker):
+        if _is_there(marker):
             if found is None:
                 found = Path(directory or "/")
             if not (os.path.isfile(marker) and _submodule_marker(Path(marker))):
@@ -206,9 +212,15 @@ def worktree_repository(directory: Path) -> Path | None:
 
 
 def _here(cwd: Path | None) -> Path:
-    """``cwd`` resolved; the working directory, which the kernel gives
-    resolved, when it is None."""
-    return Path.cwd() if cwd is None else cwd.resolve(strict=False)
+    """``cwd`` resolved, or the working directory when it is None, which the
+    kernel gives resolved."""
+    if cwd is None:
+        return Path.cwd()
+    try:
+        resolved = str(cwd) == os.getcwd()
+    except FileNotFoundError:
+        resolved = False
+    return cwd if resolved else cwd.resolve(strict=False)
 
 
 def project_root(cwd: Path | None = None) -> Path | None:
@@ -312,7 +324,7 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
     and its parents below `$HOME`, or every parent outside `$HOME`. The home
     profile and a directory whose `.js/` is the home are left out, since only
     stock is under the home."""
-    found = [Path(directory or "/") for directory in _up(current) for name in names if os.path.exists(f"{directory}/{name}")]
+    found = [Path(directory or "/") for directory in _up(current) for name in names if _is_there(f"{directory}/{name}")]
     if not found:
         return found
     user, homes = user_home().resolve(strict=False), _home_layers()
@@ -366,23 +378,30 @@ def project_chain(cwd: Path | None = None) -> tuple[Path, ...]:
     any repository it starts at the farthest directory at or above ``cwd``,
     below `$HOME` (`_dirs_with`), that holds a project `.js/`, and is empty
     when none does."""
-    current = _here(cwd)
-    found = isolation(current)
-    root = _git_root(current) if found is None else found.directory
-    if root is None:
-        root = next((directory for directory in reversed(_dirs_with((".js",), current)) if (directory / ".js").is_dir()), None)
-    return () if root is None else _chain_from(root, current)
+    return setup_scopes(cwd)[1]
 
 
 def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each project `.js/` from the root down to ``cwd``, lowest first, that
     exists. A `.js/` that is the home (or, under another profile or another
     $HOME, the operator's `~/.js`) is the global layer, never a project one."""
-    found = [Path(layer) for directory in project_chain(cwd) if os.path.isdir(layer := f"{directory}/.js")]
-    if found:
+    return setup_scopes(cwd)[2]
+
+
+def setup_scopes(cwd: Path | None = None) -> tuple[bool, tuple[Path, ...], tuple[Path, ...]]:
+    """`uses_home`, `project_chain` and `project_dirs` of ``cwd``, from one
+    walk up the tree."""
+    current = _here(cwd)
+    found = isolation(current)
+    root = _git_root(current) if found is None else found.directory
+    if root is None:
+        root = next((directory for directory in reversed(_dirs_with((".js",), current)) if (directory / ".js").is_dir()), None)
+    chain = () if root is None else _chain_from(root, current)
+    dirs = [Path(layer) for directory in chain if os.path.isdir(layer := f"{directory}/.js")]
+    if dirs:
         homes = _home_layers()
-        found = [layer for layer in found if layer.resolve(strict=False) not in homes]
-    return tuple(found)
+        dirs = [layer for layer in dirs if layer.resolve(strict=False) not in homes]
+    return found is None, chain, tuple(dirs)
 
 
 def project_skill_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
@@ -407,16 +426,16 @@ def stock_etc_dir() -> Path:
 def layers(cwd: Path | None = None) -> tuple[Path, ...]:
     """Setup roots, lowest priority first: stock, home, then each project
     `.js/` from the root down to ``cwd``. Project files use their existing scopes."""
-    homes = (home(),) if uses_home(cwd) else ()
-    return tuple(dict.fromkeys((defaults_dir(), *homes, *project_dirs(cwd))))
+    reads_home, _chain, dirs = setup_scopes(cwd)
+    return tuple(dict.fromkeys((defaults_dir(), *((home(),) if reads_home else ()), *dirs)))
 
 
 def agent_roots(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each layer's agents directory, lowest first: stock, home, then each
     project `.js/etc/agents` from the root down to ``cwd``."""
-    homes = (global_agents_dir(),) if uses_home(cwd) else ()
-    return (stock_agents_dir(), *homes,
-            *(directory / AGENTS_REL for directory in project_dirs(cwd)))
+    reads_home, _chain, dirs = setup_scopes(cwd)
+    return (stock_agents_dir(), *((global_agents_dir(),) if reads_home else ()),
+            *(directory / AGENTS_REL for directory in dirs))
 
 
 _AGENT_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")

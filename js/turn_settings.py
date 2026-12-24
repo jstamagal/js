@@ -242,15 +242,19 @@ def _in_range(row: TurnSetting, value: Any) -> Any:
     return INVALID if error else value
 
 
-def project(settings: dict | None, fallback: object | None = None) -> dict[str, Any]:
-    """attr -> effective value for every row, read from ``settings``. A value
+def project(settings: dict | None, fallback: object | None = None,
+            rows: tuple[TurnSetting, ...] = TURN_SETTINGS) -> dict[str, Any]:
+    """attr -> effective value for each of ``rows``, read from ``settings``. A value
     the store does not hold, or holds in a form the row cannot read, is
     ``fallback``'s attribute when a fallback is given, else the stock value."""
     store = settings if isinstance(settings, dict) else {}
+    stock = _settings.package_settings()
     values: dict[str, Any] = {}
-    for row in TURN_SETTINGS:
+    for row in rows:
         raw = store.get(row.key, _MISSING)
-        value = INVALID if raw is _MISSING else _in_range(row, row.read(raw))
+        value = INVALID if raw is _MISSING else row.read(raw)
+        if value is not INVALID and raw != stock.get(row.key):
+            value = _in_range(row, value)
         if value is INVALID:
             value = getattr(fallback, row.attr, _MISSING) if fallback is not None else _MISSING
             if value is _MISSING:

@@ -34,10 +34,13 @@ from . import (
     paths as _paths,
     setcmd,
     settings_file,
+    spelling,
 )
 from .setting_values import coerce_map_entry, coerce_value, map_spec
 from .settings import (
     REGISTRY,
+    SPEC_BY_FOLDED,
+    SPEC_BY_KEY,
     SettingSpec,
     child_key,
     env_names_for,
@@ -98,7 +101,7 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None) ->
     source = env if env is not None else os.environ
     missing = object()
     in_url = endpoint_uri.is_endpoint_form(source.get("JS_BASE_URL", ""))
-    values = {spec.key: value for spec in REGISTRY if not (in_url and spec.key == "BASE_URL")
+    values = {spec.key: value for spec in env_specs(source) if not (in_url and spec.key == "BASE_URL")
               and (value := env_value(spec, source, missing, warn=True)) is not missing}
     if in_url:
         try:
@@ -121,6 +124,18 @@ def endpoint_model(env: Mapping[str, str]) -> str | None:
     except endpoint_uri.EndpointSpecError:
         return None
     return endpoint.model if endpoint is not None else None
+
+
+# The settings an env var without the JS_<KEY> name also feeds.
+_OTHER_NAMES = [spec for spec in REGISTRY if spec.env]
+
+
+def env_specs(env: Mapping[str, str]) -> list[SettingSpec]:
+    """The settings ``env`` may hold a value of (`env_value` reads it), in the
+    registry's order: found from its JS_ names, which are few."""
+    named = [SPEC_BY_FOLDED.get(spelling.fold(name.removeprefix("JS_"))) for name in env if name.startswith("JS_")]
+    keys = {spec.key for spec in named if spec} | {spec.key for spec in _OTHER_NAMES if spec.env in env}
+    return [SPEC_BY_KEY[key] for key in sorted(keys, key=list(SPEC_BY_KEY).index)]
 
 
 def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *, warn: bool = False) -> Any:

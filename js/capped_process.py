@@ -102,8 +102,8 @@ class _StreamCapture:
     Without ``spill_path`` it keeps the first ``cap`` bytes. With one it keeps
     the first and the last ``cap // 2`` bytes in memory, and once the stream
     passes ``cap`` every byte, from the first, goes to ``spill_path`` as the
-    reader receives it. ``ensure_spilled`` writes the file for a stream that is
-    still under the cap.
+    reader receives it, and ``newlines`` counts the whole stream's.
+    ``ensure_spilled`` writes the file for a stream that is still under the cap.
     """
 
     def __init__(self, cap: int, spill_path: Path | None = None) -> None:
@@ -153,7 +153,8 @@ class _StreamCapture:
                     with contextlib.suppress(OSError):
                         self._file.close()
                     self._file = None
-            self.newlines += chunk.count(b"\n")
+            if self.spill_path is not None:
+                self.newlines += chunk.count(b"\n")
             self._total += len(chunk)
             rest = chunk
             room = self._head_cap - len(self._head)

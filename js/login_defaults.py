@@ -52,6 +52,8 @@ KEYS: tuple[str, ...] = (
     *(field.upper() for field in SAMPLING_FIELDS),
 )
 
+_TURN_ROWS = tuple(row for row in turn_settings.TURN_SETTINGS if row.key in KEYS)
+
 
 def parse(text: str) -> dict[str, Any]:
     """``NAME=value`` entries split by ',' as setting values, each checked as
@@ -148,13 +150,10 @@ _MODEL_LAYERS = frozenset({"jsrc", "model", "set"})
 def env_layer(env: Any) -> dict[str, Any]:
     """The `KEYS` values the environment sets. A value `set` would refuse is
     left out; the settings loader already warned about it."""
-    out: dict[str, Any] = {}
     missing = object()
-    for key in KEYS:
-        value = setting_layers.env_value(_settings.SPEC_BY_KEY[key], env, missing)
-        if value is not missing:
-            out[key] = value
-    return out
+    values = {spec.key: setting_layers.env_value(spec, env, missing) for spec in setting_layers.env_specs(env)
+              if spec.key in KEYS}
+    return {key: values[key] for key in KEYS if values.get(key, missing) is not missing}
 
 
 def flag_layer(extras: tuple[str, ...]) -> dict[str, Any]:
@@ -278,12 +277,11 @@ def for_turn(cfg: Any) -> Any:
 
     layers = layers_of(cfg)
     values, _sources = resolve(layers)
-    settings = {k: v for k, v in (getattr(cfg, "settings", None) or {}).items() if k not in KEYS}
+    settings = dict(getattr(cfg, "settings", None) or {})
+    for key in KEYS:
+        settings.pop(key, None)
     settings.update(values)
-    projected = turn_settings.project(settings)
-    changes: dict[str, Any] = {
-        row.attr: projected[row.attr] for row in turn_settings.TURN_SETTINGS if row.key in KEYS
-    }
+    changes = turn_settings.project(settings, rows=_TURN_ROWS)
     changes["reasoning_effort"] = _norm_effort(values.get("EFFORT"))
     return replace(
         cfg,
