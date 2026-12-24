@@ -737,13 +737,14 @@ def test_a_prompt_run_can_pick_up_explicit_background_work_mid_turn_with_wake_of
     assert turns == ["look"]
 
 
-@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM], ids=["int", "term"])
+@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=["int", "term", "hup"])
 @pytest.mark.parametrize("waiting", [False, True], ids=["in-turn", "waiting-on-tasks"])
 def test_a_stopped_prompt_run_ends_its_subagents_first(monkeypatch, tmp_path, sent, waiting):
     _prompt_agent(tmp_path, monkeypatch, {})
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 100_000)
     ended: list[str] = []
     jobs: list[task_jobs.TaskJob] = []
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)  # `nohup` has it ignored
 
     async def worker(idx, total, item, *args, **kwargs):
         if len(jobs[0].workers) == idx:
@@ -755,6 +756,7 @@ def test_a_stopped_prompt_run_ends_its_subagents_first(monkeypatch, tmp_path, se
             ended.append(item)
 
     async def turn(cfg, system, messages, telemetry, *, tool_context, **kwargs):
+        assert signal.getsignal(sent) is not signal.SIG_DFL
         started = await subagents.task_async(tasks=["alpha", "beta"], agent_id="do", context=tool_context)
         jobs.append(_job(_handle(started), tool_context))
         if not waiting:
