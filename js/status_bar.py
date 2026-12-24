@@ -176,6 +176,8 @@ CODES: dict[str, str] = {
     "g": "agent", "s": "session", "u": "keepalive", "h": "cache", "$": "cost", "t": "cap", "e": "effort",
     "k": "editing", "T": "title", "D": "directory",
 }
+# Those that show only while a turn runs, and change as it goes.
+TURN_CODES = {"b", "d", "o"}
 # The codes that start the centred group and the right-aligned one.
 CENTRE, RIGHT = "=", "|"
 # The bar js draws when STATUS_FORMAT is not set: the bar as it was before it.
@@ -424,9 +426,9 @@ def status_line(
         session_text = text_layout.elide(session_text, width - lead - 1 - (cells[1] + 1 if centre else 0))
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
-        line = " ".join(filter(None, (_cut(left, max(lead, width - text_layout.cells(tail) - 1)), tail)))
+        line = " ".join(filter(None, (text_layout.head(left, max(lead, width - text_layout.cells(tail) - 1)), tail)))
         if text_layout.cells(line) > width:
-            line = _cut(line, width)
+            line = text_layout.head(line, width)
         line += " " * (width - text_layout.cells(line))
     if clock_text and (accent := fset.fg("COLOR_STATUS_ACCENT")):
         line = line.replace(clock_text, f"{accent}{clock_text}{fset.RESET}", 1)
@@ -438,11 +440,6 @@ def session_short(session_file) -> str:
     if not session_file or str(session_file) == os.devnull:
         return ""
     return session_store.chat_label(Path(session_file))
-
-
-def _cut(text: str, room: int) -> str:
-    """The head of plain ``text`` that fits in ``room`` columns."""
-    return text[:text_layout.cut_points(text, max(room, 0), words=False)[0]] if room > 0 else ""
 
 
 async def tick(refresh: Callable[[], None], busy: Callable[[], bool]) -> None:

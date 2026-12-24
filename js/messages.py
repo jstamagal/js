@@ -24,6 +24,7 @@ Colour is the format's: `js/fset` gives some entries a coloured glyph.
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import sys
 from collections.abc import Callable
@@ -41,6 +42,12 @@ BANNER = "***"
 
 
 _FORMATTER = Formatter()
+
+
+@functools.cache  # as many as there are messages
+def _fields_of(template: str) -> tuple[tuple[str, str, str | None], ...]:
+    return tuple(dict.fromkeys((name, spec or "", conversion)
+                              for _literal, name, spec, conversion in _FORMATTER.parse(template) if name is not None))
 
 
 def _replace_key_labels(text: str, replacements: dict[str, str]) -> str:
@@ -79,14 +86,10 @@ class Message:
         channel that is not the screen, or that adds the slot itself."""
         return self.template.format(**fields)
 
-    def fields(self) -> list[tuple[str, str, str | None]]:
+    def fields(self) -> tuple[tuple[str, str, str | None], ...]:
         """The entry's fields: each distinct hole of its text, as (name,
         spec, conversion), in the order the text first uses it."""
-        found: list[tuple[str, str, str | None]] = []
-        for _literal, name, spec, conversion in _FORMATTER.parse(self.template):
-            if name is not None and (name, spec or "", conversion) not in found:
-                found.append((name, spec or "", conversion))
-        return found
+        return _fields_of(self.template)
 
     def default_format(self) -> str:
         """The /fset format this entry has when nothing sets one: `%G ` for a
@@ -209,14 +212,16 @@ def _holes(message: Message, fields: dict[str, Any]) -> list[fset.Word]:
     target (`fset.runs`)."""
     values: list[fset.Word] = []
     for name, spec, conversion in message.fields():
-        value = _FORMATTER.get_field(name, (), fields)[0]
+        value = fields[name] if name in fields else _FORMATTER.get_field(name, (), fields)[0]
         if isinstance(value, BaseException) and len(value.args) == 1 and isinstance(value.args[0], Said):
             value = value.args[0]
-        spec = _FORMATTER.vformat(spec, (), fields)
+        if "{" in spec:
+            spec = _FORMATTER.vformat(spec, (), fields)
         if isinstance(value, Said) and conversion is None:
             values.append(_said_runs(value, spec))
             continue
-        value = _FORMATTER.convert_field(value, conversion)
+        if conversion:
+            value = _FORMATTER.convert_field(value, conversion)
         values.append(format(value, spec))
     return values
 

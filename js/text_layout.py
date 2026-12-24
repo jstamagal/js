@@ -123,10 +123,13 @@ def elide(text: str, columns: int) -> str:
     """``text`` in at most ``columns`` columns, ending in … when it is cut."""
     if columns <= 0:
         return ""
-    if cells(text) <= columns:
-        return text
-    head = text[:cut_points(text, columns - 1, words=False)[0]]
-    return (head if cells(head) < columns else "") + "…"
+    return text if cells(text) <= columns else head(text, columns - 1) + "…"
+
+
+def head(text: str, columns: int) -> str:
+    """The start of plain ``text`` that fits in ``columns`` columns."""
+    start = text[:cut_points(text, columns, words=False)[0]] if columns > 0 else ""
+    return start if cells(start) <= columns else ""
 
 
 def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = True) -> list[int]:

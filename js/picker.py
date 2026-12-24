@@ -334,17 +334,16 @@ class ModelPicker:
         body = frames.lines_of(self._rows_text(pane))
         cursor = self.provider_index if pane == "providers" else self.model_index
         top = self._top[pane] = _scrolled(self._top[pane], cursor, len(body), rows - 2)
-        border, title = "class:frame.border", f" {title} "
-        inside = columns - 2
+        border, inside = "class:frame.border", max(0, columns - 2)
+        title = text_layout.head(f" {title} ", inside - 2)
         rule = max(0, inside - 2 - text_layout.cells(title))
-        out: list[frames.Line] = [((border, "┌" + "─" * (rule - rule // 2) + "|"), ("class:frame.label", title),
-                                   (border, "|" + "─" * (rule // 2) + "┐"))]
+        out: list[frames.Line] = [((border, "┌" + "─" * (rule - rule // 2) + "|"[:inside]), ("class:frame.label", title),
+                                   (border, "|"[:inside - 1] + "─" * (rule // 2) + "┐"))]
         for line in (body[top:] + [()] * rows)[: rows - 2]:
             room = inside
             shown: list[tuple[str, str]] = []
             for style, text in line:
-                while text_layout.cells(text) > room:
-                    text = text[:-1]
+                text = text_layout.head(text, room)
                 room -= text_layout.cells(text)
                 shown.append((style, text))
             out.append(((border, "│"), *shown, ("", " " * room), (border, "│")))
@@ -393,7 +392,7 @@ class ModelPicker:
             left = self._pane("providers", msgs.PICK_PROVIDERS.text(), PROVIDERS_WIDTH, rows - 2)
             right = self._pane("models", msgs.PICK_MODELS.text(), columns - PROVIDERS_WIDTH - 1, rows - 2)
             return [*((*one, ("", " "), *other) for one, other in zip(left, right)),
-                    (("class:detail", self.detail),), (("class:help", help_line),)]
+                    (("class:detail", self.detail.partition("\n")[0]),), (("class:help", help_line),)]
 
         app: Application[dict[str, Any] | None] = Application(
             layout=Layout(frames.Lines(lines)),
