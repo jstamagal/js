@@ -207,8 +207,8 @@ class _Point:
     """Where the asks read so far lead, before the login fills in. ``chosen``:
     an ask so far named a URL, or a provider itself and not in front of a
     model id; ``pinned``: the PROVIDER setting did.
-    ``general``: ``api_key`` was asked for before anything was chosen, so it
-    is the key for whichever provider a model id names. ``exact``: ``model`` was said
+    ``general``: the key asked for before anything was chosen, which goes to
+    whichever provider a model id names. ``exact``: ``model`` was said
     with its provider, or as the endpoint's own id."""
 
     model: str = ""
@@ -218,7 +218,7 @@ class _Point:
     headers: dict[str, str] = field(default_factory=dict)
     chosen: bool = False
     pinned: bool = False
-    general: bool = False
+    general: str | None = None
     exact: bool = False
     stand_in: str = endpoint_uri.DUMMY_KEY
     unlogged: str | None = None
@@ -227,7 +227,7 @@ class _Point:
 def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
     """``at`` on another provider: the URL, key and headers stay behind."""
     return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {},
-                          "general": False, **changes})
+                          **changes})
 
 
 def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
@@ -241,8 +241,9 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, st
         if provider_id != at.provider_id:
             at = _moved(at, provider_id)
         named, bare = providers.parse_model_prefix(at.model)
-        at = replace(at, model=bare if named == provider_id else at.model, unlogged=None,
-                     chosen=True, pinned=at.pinned or ask.pins, general=False)
+        at = replace(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
+        if ask.source != RESUME:  # a stamp says where the chat was, as a model id would
+            at = replace(at, chosen=True, general=None)
     if ask.base_url:
         # A key asked for together with another URL is that endpoint's, and no
         # login's or environment's key takes its place. A key typed before the
@@ -251,11 +252,11 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, st
         stays = not at.api_key or at.base_url in (None, ask.base_url) or paired
         at = replace(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in, chosen=True)
     if ask.api_key:
-        at = replace(at, api_key=ask.api_key, general=not at.chosen)
+        at = replace(at, api_key=ask.api_key, general=None if at.chosen else ask.api_key)
     if ask.headers:
         at = replace(at, headers=dict(ask.headers))
     if at.base_url:
-        at = replace(at, general=False)
+        at = replace(at, general=None)
     if not ask.model:
         return at
     named, bare = (None, None) if ask.whole else providers.parse_model_prefix(ask.model)
@@ -264,11 +265,10 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, st
         return at
     if named == at.provider_id:
         return replace(at, model=bare)
-    general = at.general and not ask.beside
+    general = None if ask.beside else at.general
     if (_saved_login(named) is not None or (general and ask.source != STOCK)
             or ((ask.strict or not at.pinned) and has_prefix_env_key(providers.get_provider(named), env))):
-        key = {"api_key": at.api_key, "general": True} if general else {}
-        return _moved(at, named, model=bare, **key)
+        return _moved(at, named, model=bare, api_key=general)
     if not ask.strict and (at.pinned or ask.here) and (at.provider_id or at.base_url):
         return at
     return replace(at, unlogged=named)

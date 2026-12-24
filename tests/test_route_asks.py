@@ -243,6 +243,14 @@ def test_a_stamp_that_cannot_route_leaves_the_configured_model(home):
     assert settled(kept, agent("beta/of-agent"), config_pins=False) == ("m", "alpha", *ALPHA)
 
 
+def test_a_general_key_still_goes_where_a_resumed_chats_subagent_does(home):
+    configure(home, MODEL="alpha/m", API_KEY="general-key")
+    cfg = stamped(start(), "x", "beta")
+    cfg = run_assembly.start_route(cfg, agent(""), run_assembly.resume(cfg, None, None), config_pins=True)
+    assert route(cfg) == ("x", "beta", *BETA)
+    assert route(run_assembly.route(cfg, "openrouter/y"))[1::2] == ("openrouter", "general-key")
+
+
 def test_a_resumed_model_id_is_the_endpoints_own(home):
     configure(home, MODEL="alpha/m")
     kept = stamped(start(), "beta/nested", "alpha")
