@@ -240,9 +240,8 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
     """The output cap a summary request to ``model`` sends:
     COMPACTION_SUMMARY_TOKENS_MAX, held to the model's own output limit where
     that is known."""
-    cap = compaction_settings.get_int(
-        cfg, "COMPACTION_SUMMARY_TOKENS_MAX",
-        max_value=compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX"))
+    cap = min(compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_TOKENS_MAX"),
+              compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX"))
     known = model_metadata.resolve_max_output(model, provider_id)
     return min(cap, known) if known else cap
 

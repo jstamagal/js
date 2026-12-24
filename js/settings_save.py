@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import fset, messages as msgs, setting_layers, settings_file
+from . import fset, setting_layers, settings_file
 from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob, seed_defaults
 
 
@@ -42,16 +42,11 @@ class Saved:
 
 def _layer_settings(files: list[Path]) -> tuple[dict, dict[str, str]]:
     """What ``files`` give over the stock settings: the settings and the
-    /fset entries. The live /fset entries and banner are left as they are."""
+    /fset entries."""
     settings = seed_defaults()
-    banner = msgs.BANNER
-    try:
-        with fset.held():
-            setting_layers.load_config_files(files, settings)
-            return settings, fset.overrides()
-    finally:
-        # A BANNER line speaks the banner as it loads; the live one stays.
-        msgs.set_banner(banner)
+    with setting_layers.aside():
+        setting_layers.load_config_files(files, settings)
+        return settings, fset.overrides()
 
 
 def save_settings(

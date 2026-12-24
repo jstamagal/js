@@ -237,6 +237,19 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
     return warnings
 
 
+@contextlib.contextmanager
+def aside() -> Iterator[None]:
+    """A block that loads config files to see what they give, and leaves the
+    live /fset entries and banner as they were (a BANNER line speaks the
+    banner as it loads)."""
+    banner = msgs.BANNER
+    try:
+        with fset.held():
+            yield
+    finally:
+        msgs.set_banner(banner)
+
+
 class _Below(str):
     """A value the layers below left, while the next one is laid over them."""
 

@@ -61,14 +61,9 @@ class SettingsWatch:
         return {path: _stamp(path) for path in self.watched}
 
     def _collect(self) -> tuple[dict, dict[str, str]]:
-        """What the files give now, the live /fset entries and banner left as they are."""
-        banner = msgs.BANNER
-        try:
-            with fset.held():
-                found = setting_layers.collect_again(self.paths)
-                return found, fset.overrides()
-        finally:
-            msgs.set_banner(banner)
+        """What the files give now."""
+        with setting_layers.aside():
+            return setting_layers.collect_again(self.paths), fset.overrides()
 
     def saw_own_write(self) -> None:
         """js wrote a settings file itself (`/save`): what is in the files now
