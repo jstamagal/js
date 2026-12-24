@@ -17,7 +17,7 @@ from ..media import IMAGE_RESULT_PREFIX
 from . import file_bytes, notebook
 from .core import Output, ToolContext, view as _view
 from .path_hints import no_such_file
-from .reads import require_read
+from .reads import require_read, shared_prefix, shared_suffix
 from .results import truncate
 from .sanitize import int_or_default
 
@@ -85,17 +85,18 @@ def changed_since_read(
         new_text = current.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    # The same line split and matcher unified_diff uses, so the hunks
-    # credited below are the hunks the model is shown.
-    old_lines = old_text.splitlines(keepends=True)
-    new_lines = new_text.splitlines(keepends=True)
+    first, old_lines, new_lines, matcher = _changed_lines(old_text, new_text)
+    old_total, new_total = file_bytes.count_lines(known), file_bytes.count_lines(current)
     coverage = context.reads.coverage(target)
     was_whole = coverage.whole
-    prior = [(1, len(old_lines))] if was_whole else coverage.ranges
+    prior = [(1, old_total)] if was_whole else coverage.ranges
     carried: list[tuple[int, int]] = []
     changed: list[tuple[int, int]] = []
-    matcher = difflib.SequenceMatcher(None, old_lines, new_lines)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in [
+        ("equal", 0, first, 0, first),
+        *((tag, i1 + first, i2 + first, j1 + first, j2 + first) for tag, i1, i2, j1, j2 in matcher.get_opcodes()),
+        ("equal", first + len(old_lines), old_total, first + len(new_lines), new_total),
+    ]:
         if tag == "equal":
             for seen_start, seen_end in prior:
                 low, high = max(seen_start, i1 + 1), min(seen_end, i2)
@@ -103,19 +104,20 @@ def changed_since_read(
                     carried.append((low - i1 + j1, high - i1 + j1))
         elif j2 > j1:
             changed.append((j1 + 1, j2))
+    # The hunks credited here are the hunks the model is shown.
     shown = [
-        (group[0][3] + 1, group[-1][4])
+        (group[0][3] + first + 1, group[-1][4] + first)
         for group in matcher.get_grouped_opcodes(3)
         if group[-1][4] > group[0][3]
     ]
-    diff = unified_diff(old_text, new_text, f"{target} (as read)", f"{target} (now)")
+    diff = _render_diff(first, old_lines, new_lines, matcher, f"{target} (as read)", f"{target} (now)")
     budget = _result_page_bytes(context)
     delivered = not budget or len(diff.encode("utf-8")) <= budget
     context.reads.replace(
         target,
         current_hash,
         carried + (shown if delivered else []),
-        len(new_lines),
+        new_total,
         whole_file=was_whole and delivered,
     )
     context.reads.remember_content(target, current_hash, current)
@@ -709,20 +711,50 @@ def remove(path: str, context: ToolContext | None = None) -> str:
     return f"removed {target}"
 
 
-def unified_diff(source: str, updated: str, fromfile: str, tofile: str) -> str:
-    """Unified diff with the standard no-final-newline marker.
+def _changed_lines(old: str, new: str) -> tuple[int, list[str], list[str], difflib.SequenceMatcher]:
+    """What a diff of ``old`` and ``new`` has to look at: how many lines both
+    start with that are left out, the lines of each from there to where they
+    are the same again, three lines of context on either side, and the
+    matcher of the two."""
+    start = shared_prefix(old, new)
+    start = old.rfind("\n", 0, start) + 1
+    for _ in range(3):
+        start = old.rfind("\n", 0, max(0, start - 1)) + 1
+    end = len(old) - shared_suffix(old, new, min(len(old), len(new)) - start)
+    for _ in range(4):
+        end = old.find("\n", end) + 1 or len(old)
+    # File lines end at LF, CRLF or CR; Unicode separators remain content.
+    old_lines, new_lines = (
+        [line.decode() for line in text.encode().splitlines(keepends=True)]
+        for text in (old[start:end], new[start:len(new) - (len(old) - end)]))
+    return (file_bytes.count_lines(old[:start].encode()), old_lines, new_lines,
+            difflib.SequenceMatcher(None, old_lines, new_lines))
 
-    difflib never emits ``\\ No newline at end of file``, so the last
-    removed/added line of a file with no trailing newline is concatenated onto
-    the next diff line, producing invalid unified-diff syntax."""
+
+def _render_diff(first: int, old: list[str], new: list[str], matcher: difflib.SequenceMatcher,
+                 fromfile: str, tofile: str) -> str:
+    """`_changed_lines` as a unified diff with the standard no-final-newline
+    marker, which `difflib.unified_diff` never writes."""
+    def span(start: int, stop: int) -> str:
+        count = stop - start
+        return f"{first + start + (count > 0)}" + (f",{count}" if count != 1 else "")
+
     chunks: list[str] = []
-    for line in difflib.unified_diff(
-        source.splitlines(keepends=True),
-        updated.splitlines(keepends=True),
-        fromfile=fromfile,
-        tofile=tofile,
-    ):
-        chunks.append(line)
-        if line and not line.endswith("\n"):
-            chunks.append("\n\\ No newline at end of file\n")
-    return "".join(chunks)
+
+    def add(sign: str, lines: list[str]) -> None:
+        for line in lines:
+            chunks.append(sign + line if line.endswith("\n") else f"{sign}{line}\n\\ No newline at end of file\n")
+
+    for group in matcher.get_grouped_opcodes(3):
+        chunks.append(f"@@ -{span(group[0][1], group[-1][2])} +{span(group[0][3], group[-1][4])} @@\n")
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                add(" ", old[i1:i2])
+            else:
+                add("-", old[i1:i2])
+                add("+", new[j1:j2])
+    return "".join([f"--- {fromfile}\n+++ {tofile}\n", *chunks]) if chunks else ""
+
+
+def unified_diff(source: str, updated: str, fromfile: str, tofile: str) -> str:
+    return _render_diff(*_changed_lines(source, updated), fromfile, tofile)
