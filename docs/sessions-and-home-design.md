@@ -106,9 +106,8 @@ branched-from: -
   it split at, not an index: indexes shift when the tool-result heal or a
   rollback rewrites the replayed list. The `.txt` shows that message's
   `#NNNN`; ids are not in the `.txt`.
-- `/name <text>` appends a pinned title record. There are no model-written
-  titles: the operator's first message is nearly always "APE", and
-  generated titles in other harnesses are usually wrong.
+- `/name <text>` appends a pinned title record. An untitled chat gets one
+  from the `smol` role after a turn (`AUTO_TITLE`, `js/chat_title.py`).
 
 **`--session`:**
 

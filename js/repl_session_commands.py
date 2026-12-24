@@ -46,7 +46,7 @@ async def _name_auto(state: ReplState, cfg: Config) -> str | None:
     try:
         title = await chat_title.title_now(state.config_for_turn(cfg), state.messages)
     except Exception as exc:  # noqa: BLE001
-        return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
+        return msgs.SESSION_AUTO_TITLE_FAILED.said(error=msgs.of_error(exc))
     if title is None:
         msgs.say(msgs.SESSION_AUTO_TITLE_NONE)
     else:

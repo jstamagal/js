@@ -235,9 +235,10 @@ def record_session_start(
     session_text.refresh(session_file, index=False)
 
 
-def append_title(session_file: Path, title: str) -> None:
-    """Pin `title` as the session's name."""
-    session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title})
+def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
+    """Pin `title` as the session's name; ``auto``: js wrote it, and may replace it."""
+    session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title,
+                                        **({"auto": True} if auto else {})})
     session_text.refresh_soon(session_file)
 
 

@@ -751,6 +751,8 @@ SESSION_TITLED = Message("Session titled: {title}")
 SESSION_TITLE = Message("{title}")
 SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one; /name auto has the smol role write one.")
 SESSION_AUTO_TITLE_NONE = Message("No title written: the smol role names no model (MODEL_ROLES), or the chat has nothing to name yet.")
+SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js --login, Roles, changes smol.")
+ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a family and its lowest version, like gpt-luna >= 6")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -1874,11 +1876,13 @@ LOGIN_KEY_UNCHANGED = Message("{name} unchanged", banner=False)
 
 # Roles
 LOGIN_FRAME_ROLES = Message("roles", banner=False)
-LOGIN_HINT_ROLES = Message("⏎ assign · e effort · n new role · d clear", banner=False)
+LOGIN_HINT_ROLES = Message("⏎ choices · e effort · n new role · d clear", banner=False)
 LOGIN_ROLES_COL_ROLE = Message("ROLE", banner=False)
 LOGIN_ROLES_COL_MODEL = Message("MODEL · EFFORT", banner=False)
 LOGIN_ROLES_COL_USE = Message("FOR", banner=False)
 LOGIN_ROLE_AUTO = Message("auto → {model}", banner=False)
+LOGIN_ROLE_CHOICES = Message("({count} choices)", banner=False)
+LOGIN_ROLE_CHOSEN = Message("Choices, in order: {choices}", banner=False)
 LOGIN_ROLE_UNSET = Message("—", banner=False)
 LOGIN_ROLE_CUSTOM = Message("a role of your own", banner=False)
 LOGIN_NEW_ROLE = Message("+ New role…", banner=False)
@@ -1886,7 +1890,7 @@ LOGIN_NEW_ROLE_HELP = Message("Name for a new role: lowercase letters, digits an
 LOGIN_FRAME_NEW_ROLE = Message("new role", banner=False)
 LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
 LOGIN_ROLE_DEFAULT_HELP = Message("The model js uses when you don't pass -m.", banner=False)
-LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs, like naming chats. Pick a cheap model.", banner=False)
+LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs, like naming chats. Pick cheap models.", banner=False)
 LOGIN_ROLE_ABOUT_VISION = Message("Looks at pictures when the main model can't.", banner=False)
 LOGIN_ROLE_ABOUT_FAST = Message("Quick answers. smol and task-fast use it when they're empty.", banner=False)
 LOGIN_ROLE_ABOUT_SLOW = Message(
@@ -1896,12 +1900,33 @@ LOGIN_ROLE_ABOUT_TASK_MEDIUM = Message("Everyday subagent work.", banner=False)
 LOGIN_ROLE_ABOUT_TASK_HIGH = Message("Subagent work that needs the best model you have.", banner=False)
 LOGIN_ROLE_ABOUT_VISUAL_DESIGN = Message("UI and design work. Uses vision when it's empty.", banner=False)
 LOGIN_ROLE_CUSTOM_HELP = Message("{role} is a role of your own; d removes it.", banner=False)
-LOGIN_ROLE_FALLS_BACK = Message("With no model of its own it runs on: {chain}", banner=False)
+LOGIN_ROLE_FALLS_BACK = Message("Left empty it runs on: {chain}", banner=False)
 LOGIN_ROLE_NOT_WIRED = Message("Nothing in js asks for this role yet: setting it is ready for when something does.",
                                banner=False)
 LOGIN_ROLE_DEFAULT_FROM = Message("{setting} here comes from {path}, which beats your home settings file.",
                                   banner=False)
 LOGIN_ROLE_NEEDS_MODEL = Message("{role} has no model of its own: ⏎ to give it one", banner=False)
+LOGIN_FRAME_CHOICES = Message("choices for {role}", banner=False)
+LOGIN_HINT_CHOICES = Message(
+    "⏎ change · f add family · m add model · K move up · J move down · d remove · e effort · esc back", banner=False)
+LOGIN_CHOICES_HELP = Message("js runs the first choice that is here, and goes on to the next when one fails.", banner=False)
+LOGIN_CHOICE_ORDER = Message("In this order: {models}", banner=False)
+LOGIN_CHOICE_ONE = Message("{model}", banner=False)
+LOGIN_CHOICE_MORE = Message("{model} +{more}", banner=False)
+LOGIN_CHOICE_HERE = Message("here", banner=False)
+LOGIN_CHOICE_UNLISTED = Message("its login does not list it", banner=False)
+LOGIN_CHOICE_NO_LOGIN = Message("no login for it", banner=False)
+LOGIN_CHOICE_NOTHING = Message("no model here", banner=False)
+LOGIN_CHOICE_RUNS = Message("runs now", banner=False)
+LOGIN_ADD_FAMILY = Message("+ Add a family, from a version up…", banner=False)
+LOGIN_ADD_MODEL = Message("+ Add one model…", banner=False)
+LOGIN_FRAME_FAMILY = Message("family for {role}", banner=False)
+LOGIN_FAMILY_PLACEHOLDER = Message("type to search the families your logins list", banner=False)
+LOGIN_FIELD_VERSION = Message("Lowest version", banner=False)
+LOGIN_VERSION_HELP = Message("js runs the newest {family} your logins list, from this version up.", banner=False)
+LOGIN_BAD_VERSION = Message("{version}: a version is numbers and dots, like 5.6", banner=False)
+LOGIN_CHOICE_THERE = Message("{role} has {choice} already", banner=False)
+LOGIN_CONFIRM_REMOVE_CHOICE = Message("Remove {choice} from {role}?", banner=False)
 LOGIN_ROLE_EXISTS = Message("{role} is a role already", banner=False)
 LOGIN_BAD_ROLE_NAME = Message("{name}: a role name is lowercase letters, digits and -", banner=False)
 LOGIN_FRAME_PICK = Message("model for {role}", banner=False)
@@ -2435,6 +2460,7 @@ STATUS_CAP = Message("cap {left}", banner=False)
 # next turn asks for, and the input's editing mode.
 STATUS_EFFORT = Message("effort {effort}", banner=False)
 STATUS_EDITING = Message("{mode}", banner=False)
+TOPBAR_NO_TITLE = Message("no title: {reason}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
@@ -3070,6 +3096,18 @@ CATALOG_MODEL_NO_PROVIDER = "model {model} names no provider and none is configu
 CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js --list-models {provider}` lists what it serves"
 
 CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js --list-models {provider}` fetches it"
+
+ROLE_EMPTY_ANSWER = "it answered nothing"
+
+ROLE_NOTHING_HERE_BRIEF = "no model here for {role}"
+
+ROLE_FAILED = "{model} failed"
+
+ROLE_MORE_FAILED = "{model} and {more} more failed"
+
+ROLE_NOTHING_HERE = "no login here lists {choices}"
+
+ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {choices}; `js --list-models` lists what your logins serve"
 
 CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
 

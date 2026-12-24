@@ -271,6 +271,10 @@ class _Transcript:
     parent: str | None = None
     branch: dict | None = None
     title: str | None = None
+    # Whether js wrote the title, not the user, and how many messages the user
+    # had written by then.
+    title_auto: bool = False
+    titled_at: int = 0
     first_model: str | None = None
     last_stamp: dict | None = None
     models: list[tuple[str, int]] = field(default_factory=list)
@@ -351,7 +355,7 @@ class _Transcript:
         elif kind == "mark" and memory.replays(record) and isinstance(record.get("marker"), str):
             self._mark(record["marker"])
         elif kind == "title" and isinstance(record.get("title"), str):
-            self.title = record["title"]
+            self.title, self.title_auto, self.titled_at = record["title"], record.get("auto") is True, self.written()
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
             self._message(record, None, record, replayed=False)
@@ -482,6 +486,27 @@ class _Transcript:
     def rows(self) -> list[Row]:
         return [self.entries[number] for number in sorted(self.entries)]
 
+    def written(self) -> int:
+        """How many messages the user has written, steered ones included."""
+        return sum(row.typed for row in list(self.entries.values()))
+
+    def prose(self) -> list[tuple[str, str]]:
+        """What the user and the model wrote, as (role, text) in order: no
+        tool call or result, and nothing js wrote. The model's text includes
+        what it wrote beside tool calls, answered or not."""
+        said: dict[int, tuple[str, list[str]]] = {}
+        # A copy: the chat is read here while a thread takes in its next records.
+        for row in list(self.entries.values()):
+            if row.typed:
+                said[row.number] = "user", _operator_lines(row.lines)
+            elif row.role == "assistant":
+                said[row.number] = "assistant", row.lines
+            elif row.said is not None:
+                said[row.said[0]] = "assistant", row.said[1]
+        said.update((call.said[0], ("assistant", call.said[1])) for call in list(self.calls.values())
+                    if call.said is not None and call.said[0] not in self.taken_out)
+        return [(role, "\n".join(lines)) for _number, (role, lines) in sorted(said.items()) if any(lines)]
+
     def turns(self) -> int:
         return sum(row.turn for row in self.entries.values())
 
@@ -529,39 +554,25 @@ class _Transcript:
             "models": models,
             "model_changes": [[model, number] for model, number in self.models],
             "last_stamp": self.last_stamp,
-            "preview": list(self.preview(rows)),
+            "preview": list(self.preview()),
             "start": self.start,
             "user_records": self.user_records,
         }
 
-    def preview(self, rows: list[Row]) -> tuple[str, str]:
+    def preview(self) -> tuple[str, str]:
         """What the picker shows under the highlighted session: the operator's
         last text without the blocks js wrote into it, and the agent's last
         status line (one that begins with SESSION_STATUS_MARK), else the last
-        line of its last text. The agent's text includes what it wrote beside
-        tool calls, answered or not. Each on one line, cut to
-        `_HEADING_WIDTH`; "" when there is none."""
-        user = ""
-        for row in reversed(rows):
-            if row.typed and (kept := _operator_lines(row.lines)):
-                user = " ".join(" ".join(kept).split())[:_HEADING_WIDTH]
-                break
-        # Each assistant message's lines once, in order: its own row, or
-        # the rows and the waiting calls of the calls it made.
-        texts: dict[int, list[str]] = {}
-        for row in rows:
-            if row.role == "assistant":
-                texts[row.number] = row.lines
-            elif row.said is not None:
-                texts[row.said[0]] = row.said[1]
-        texts.update(call.said for call in self.calls.values()
-                     if call.said is not None and call.said[0] not in self.taken_out)
-        said = [texts[number] for number in sorted(texts) if texts[number]]
+        line of its last text. Each on one line, cut to `_HEADING_WIDTH`; ""
+        when there is none."""
+        prose = self.prose()
+        user = next((text for role, text in reversed(prose) if role == "user"), "")
+        said = [text.split("\n") for role, text in prose if role == "assistant"]
         mark = settings.live_value("SESSION_STATUS_MARK")
         pinned = next((line for lines in reversed(said) for line in reversed(lines)
                        if mark and line.lstrip().startswith(mark)), None)
         agent = pinned if pinned is not None else (said[-1][-1] if said else "")
-        return user, " ".join(agent.split())[:_HEADING_WIDTH]
+        return " ".join(user.split())[:_HEADING_WIDTH], " ".join(agent.split())[:_HEADING_WIDTH]
 
     def message_rows(self) -> list[list[Any]]:
         """[number, ts, who, heading, record id] of every row, for the

@@ -190,6 +190,39 @@ def test_d_takes_a_role_back_to_auto(monkeypatch):
     assert "vision" not in _roles()
 
 
+def test_a_roles_choices_are_reordered_added_and_removed(monkeypatch):
+    logins.save_login(logins.Login("cpa-ant", provider_api_key="k"))
+    logins.save_login(logins.Login("cpa-gpt", provider_api_key="k"))
+    logins.cache_models("cpa-ant", ["claude-haiku-5-5", "claude-sonnet-5-6"])
+    logins.cache_models("cpa-gpt", ["gpt-6-luna", "gpt-6.1-terra"])
+    model_roles.set_role(paths.global_settings_file(), "smol", ["claude-opus >= 9", "claude-sonnet >= 5.6"], "low")
+    # Enter on smol, the second row, opens its choices; J moves the first
+    # down, then d removes it. f adds a family, its newest version offered and
+    # typed over; m adds a model of the list and K moves it up.
+    frames = drive(monkeypatch, "3" + DOWN + ENTER + DRAW + "J" + DRAW + "dy" + DRAW + "fluna" + DRAW + ENTER + DRAW
+                   + CLEAR_LINE + "5.9" + ENTER + DRAW + "mterra" + DRAW + ENTER + DRAW + "K" + DRAW + ESC + "q")
+
+    assert cli.main(["--login"]) == 0
+    # The effort stays the role's through every change of its choices.
+    assert _roles()["smol"] == {"model": ["claude-sonnet >= 5.6", "cpa-gpt/gpt-6.1-terra", "gpt-luna >= 5.9"],
+                                "effort": "low"}
+    now = [line for frame in frames for line in frame.splitlines() if "runs now" in line]
+    assert now and all("claude-sonnet >= 5.6" in line and "cpa-ant/claude-sonnet-5-6" in line for line in now)
+
+
+def test_a_choice_in_place_is_changed_and_the_last_one_taken_out_clears_the_role(monkeypatch):
+    logins.save_login(logins.Login("cpa-gpt", provider_api_key="k"))
+    logins.cache_models("cpa-gpt", ["gpt-6-luna"])
+    model_roles.set_role(paths.global_settings_file(), "smol", "gpt-luna >= 6")
+    drive(monkeypatch, "3" + DOWN + ENTER + DRAW + ENTER + DRAW + CLEAR_LINE + "6.5" + ENTER + DRAW + ESC + "q",
+          "3" + DOWN + ENTER + DRAW + "dy" + DRAW + ESC + "q")
+
+    assert cli.main(["--login"]) == 0
+    assert _roles()["smol"] == "gpt-luna >= 6.5"
+    assert cli.main(["--login"]) == 0
+    assert "smol" not in _roles()
+
+
 def test_a_new_role_and_the_default_model_each_get_an_effort(monkeypatch):
     # A typed id nothing cached holds is the picker's only row. The new role
     # keeps auto (no effort of its own); default, the first row, takes high,

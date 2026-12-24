@@ -106,7 +106,8 @@ TOPBAR_FORMAT
     chat's title and %D the working directory. The default,
     %{*COLOR_STATUS_ACCENT}js%C — %T%|%D, names the chat at the left and
     the directory at the right. /fset TOPBAR_FORMAT none hides the bar;
-    /fset -TOPBAR_FORMAT goes back to the default.
+    /fset -TOPBAR_FORMAT goes back to the default. While js could write no
+    title, %T is TOPBAR_NO_TITLE, with the reason as $0.
 
 COLOR_BACKGROUND
     The screen's background in the async REPL. Empty, the default, leaves

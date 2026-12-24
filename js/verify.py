@@ -9,6 +9,8 @@ from pathlib import Path
 from . import (
     agent_catalog,
     listings,
+    messages as msgs,
+    model_roles,
     paths,
     persona,
     run_assembly,
@@ -33,11 +35,24 @@ def run_verify(args: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
+def _idle_roles(live: dict, provider: str | None) -> list[str]:
+    """A line for each role with choices of its own that nothing here can run."""
+    known, models = model_roles.listed(provider), agent_catalog._Models(provider)
+
+    def runs(choice: str) -> bool:
+        return bool(model_roles.models_of(choice, known)) and (
+            model_roles.FAMILY.fullmatch(choice) is not None or models.check(choice)[0] is None)
+
+    return [msgs.ROLE_RUNS_NOWHERE.format(role=role, choices=", ".join(wanted)) for role in model_roles.table(live)
+            if (own := model_roles.own(role, live)) and not any(map(runs, wanted := model_roles.choices(own[0])))]
+
+
 def verify(agent: str | None = None) -> list[str]:
     """Every error of the configuration: the config layers (settings files
-    and jsrc files), tools.yaml, each agent's problems as the agent catalog
-    finds them (`js.agent_catalog`), the --tools entries, and the reachable
-    skills. ``agent`` checks that one agent and skips the config layers."""
+    and jsrc files), the model roles nothing here can run, tools.yaml, each
+    agent's problems as the agent catalog finds them (`js.agent_catalog`), the
+    --tools entries, and the reachable skills. ``agent`` checks that one agent
+    and skips the config layers and the roles."""
     errors: list[str] = []
     home = paths.home()
     project = Path.cwd()
@@ -71,7 +86,7 @@ def verify(agent: str | None = None) -> list[str]:
                 check(path, validate_config)
         agent_ids = None
 
-    provider = None
+    provider = live = None
     # With no settled provider, a pinned model must name one.
     with contextlib.suppress(Exception):
         cfg = run_assembly.from_env(None, save_session=False)
@@ -80,6 +95,9 @@ def verify(agent: str | None = None) -> list[str]:
             persona.check_tools_option(cfg)
         except ValueError as exc:
             errors.append(str(exc))
+        live = cfg.settings
+    if live and not agent:
+        errors.extend(_idle_roles(live, provider))
     for entry in agent_catalog.entries(roots, names=agent_ids, provider=provider):
         errors.extend(f'{entry.directory}: {problem.detail}' for problem in entry.problems)
 

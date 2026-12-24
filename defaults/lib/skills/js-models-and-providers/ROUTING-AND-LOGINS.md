@@ -228,13 +228,13 @@ the opencode-go headers. opencode-go also counts by host: any request to
 
 | Command | Effect |
 | --- | --- |
-| `js --login` / `js login` / `js auth login` | The login screen (providers, keys, roles); needs a TTY |
+| `js --login` / `js login` / `js auth login` | The login screen (providers, keys, roles and their choices in order); needs a TTY |
 | `js --login <id>` / `js auth login <id>` | The login screen on that login |
 | `js auth login [NAME] FLAGS` / `js --login [NAME] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
 | `js auth logout <id>` / `js --logout <id>` | Delete the login **and** its model cache |
 | `js auth models <id>` / `js --models-edit <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
 | `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
-| `js --list-models [TERM...]` | Cached list, else live fetch. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
+| `js --list-models [TERM...]` | Cached list, else live fetch, cached for a saved login. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
 | REPL `/set PROVIDER <name>`, `/set BASE_URL <url>`, `/set API_KEY <key>` | This session's endpoint; `PROVIDER` takes a saved login's URL, key and headers, else the provider's own |
 | REPL `/model [name]`, `/model list [N]` | Switch model (a logged-in prefix also switches provider, URL, key and headers), bare the picker; live list |

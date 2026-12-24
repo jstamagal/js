@@ -234,14 +234,21 @@
     "MODEL_ROLES": {
       "label": "Job-Specific Models",
       "help": "Only smol is used so far, to title chats.",
-      "example": "{\"smol\": \"anthropic/claude-haiku-5-5\"}",
-      "details": "Hands particular jobs to a different model, by role name; today only smol is used, to name your chats, while vision, fast, slow, task-* and visual-design are kept but unused. Each value is login/model or {\"model\": \"login/model\", \"effort\": \"low\"}, and an unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
+      "example": "{\"smol\": [\"claude-sonnet >= 5.6\", \"cpa/claude-haiku-5-5\"]}",
+      "details": "Hands particular jobs to a different model, by role name; today only smol is used, to name your chats, while vision, fast, slow, task-* and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
       "label": "Name Chats Automatically",
       "help": "Uses the smol model.",
       "details": "After the first exchange in an unnamed chat, the smol model gives it a short title the way /name does, and tries once more after the next turn if the first title was only a guess. The name shows in the top bar and the session picker. Off: chats keep only the names you give them with /name.",
+      "when": "next_turn"
+    },
+    "AUTO_TITLE_CHECK": {
+      "label": "Messages Between Title Checks",
+      "help": "Your messages, not the agent's. 0 titles a chat once.",
+      "example": "3",
+      "details": "For chats that change direction. After this many of your messages the smol model reads the title and your last 20 messages with the agent's answers, without tools, and writes a new title when another subject has clearly taken over. A side trip keeps the title. A title you typed with /name is never replaced, and /name auto hands it back.",
       "when": "next_turn"
     },
     "OUTPUT_TOKENS_MAX": {

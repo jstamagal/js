@@ -98,8 +98,9 @@ not line numbers or message-record numbers.
 
 ### `title`, `model_switch`
 
-- `{"kind":"title","ts","title"}`: `/name <text>`. The newest wins. Only the
-  operator writes titles; js never generates one.
+- `{"kind":"title","ts","title"}`: `/name <text>`. The newest wins. One js wrote
+  (`js/chat_title.py`: AUTO_TITLE, `/name auto`) has `"auto":true`; only such a
+  title is ever replaced by js.
 - `{"kind":"model_switch","ts","stamp":{model,provider,reasoning},"previous":{…}}`:
   `/model` or `/set MODEL`.
 
