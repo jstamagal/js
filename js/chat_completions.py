@@ -131,6 +131,20 @@ def _json(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
+# The last few tool lists sent, each with its JSON: a chat sends the same one
+# with every request, and so do the workers it starts.
+_tool_lists: tuple[tuple[list[dict[str, Any]], bytes], ...] = ()
+
+
+def _tools_json(tools: list[dict[str, Any]]) -> bytes:
+    global _tool_lists
+    written = next((written for known, written in _tool_lists if known == tools), None)
+    if written is None:
+        written = _json(tools)
+        _tool_lists = ((tools, written), *_tool_lists[:3])
+    return written
+
+
 class _Written:
     """What a turn's requests have written of its messages: the first
     ``count`` of them as ``json``, for a provider of this ``shape``, and the
@@ -214,7 +228,7 @@ class ChatProvider:
             head["service_tier"] = fields.pop("service_tier")
         body = {**head, "messages": None, **{name: fields[name] for name in sorted(fields)}, **extra}
         written = [(name, b"[%b]" % await self._written(messages) if name == "messages" and value is None
-                    else _json(value)) for name, value in body.items()]
+                    else _tools_json(value) if name == "tools" else _json(value)) for name, value in body.items()]
         return b"{%b}" % b",".join(b"%b:%b" % (_json(name), value) for name, value in written)
 
     async def _written(self, messages: list[ai.messages.Message]) -> bytes:
