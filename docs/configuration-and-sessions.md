@@ -341,13 +341,16 @@ A provider's own env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
 settings leave them unset (`js/providers.py`). They do not stand in for a
 login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 
-The agent a run uses is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`, default
-`defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"` in a
-`settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
-beats the config files, and `--agent` or
-`--commit` beats both. `--last` and `--session-key` resolve the agent the same
-way. The agent is read once at startup: `/set DEFAULT_AGENT` in the REPL does not switch
-the running session, and `/save` carries it to later runs. `JS_SESSION` is still
+The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,
+default `defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"`
+in a `settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
+beats the config files, and `--agent` or `--commit` beats both. `--last` and
+`--session-key` look for a chat of the agent named the same way. A saved chat opened with `--session CHAT`, `JS_SESSION` or the picker runs
+the agent it had last, unless `--agent` names another, which then takes the
+chat over. When that agent is gone, the chat opens on the default one and one line
+names the missing agent. The setting is read once at startup: `/set DEFAULT_AGENT`
+in the REPL does not switch the running session (`/agent NAME` does), and `/save`
+carries it to later runs. `JS_SESSION` is still
 read from the environment. CLI code threads the selected agent and session
 through `Config` instead of mutating `os.environ`.
 
@@ -661,10 +664,15 @@ last stamp (see below) unless the run names them with `--model` or
 the configured one nor logged in, the session runs on the configured model
 and js prints one line naming the stamped model and the one it continues on.
 `--last` resumes the agent's most recently started session, wherever it is
-filed.
+filed, with the agent that session has now; `--agent NAME --last` passes over
+the ones that went on with another agent.
 
-Two notes ride on the next user message as a `<js-reminder>`:
+Three notes ride on the next user message as a `<js-reminder>`:
 
+- **Agent switch.** When the newest assistant reply came from another agent than
+  the one the chat is with now (after `/agent`, or a resume with `--agent`), the
+  message names both and says the system prompt and tools are the current one's.
+  It comes once, in an unsaved run too.
 - **Model switch.** When the newest assistant reply in the session was stamped
   with a model or provider other than the one this turn runs on (after
   `/model`, or a resume with `--model`), the message says the model changed
@@ -918,11 +926,16 @@ already appended.
 
 `compaction:{...}` marks rebuild loaded context as one `<compaction-summary>` user message plus a safe tail.
 
-`system:{...}` records the system prompt a session was born with: a REPL chat's,
-a `-p` run's and a subagent's. Every launch of that session sends those bytes,
-so a resumed request shares its prefix with the one that built the
-conversation; a subagent's place note and ENV block are those of its first
-launch.
+`agent:{...}` says the chat goes on with another agent (`/agent NAME`, or
+`--agent OTHER` on a saved chat) and on which model. That agent's `system:` and
+`prompt_seen:` marks follow in the same write. Loading drops the signed reasoning
+of the messages before it.
+
+`system:{...}` records the system prompt the session's agent started with: a REPL
+chat's, a `-p` run's and a subagent's. The newest one counts, and every launch
+of that session with that agent sends those bytes, so a resumed request shares
+its prefix with the one that built the conversation; a subagent's place note and
+ENV block are those of its first launch.
 
 `tool_list:{...}` records the tool specs the chat's model calls send, as its
 first call sent them. Every later call and launch sends those bytes; a tool

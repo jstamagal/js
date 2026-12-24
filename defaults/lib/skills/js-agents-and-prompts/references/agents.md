@@ -130,8 +130,9 @@ repository each `.js/` from the start directory up to, not including,
 
 ## Names, `-a`, `foo/bar`
 
-`js -a NAME` / `--agent NAME` picks the agent; without it the
-`DEFAULT_AGENT` setting (`defaultagent`) does. Each `/`-separated part must
+`js -a NAME` / `--agent NAME` picks the agent; without it a
+saved chat keeps its own, and the `DEFAULT_AGENT` setting (`defaultagent`) picks
+a new chat's. Each `/`-separated part must
 match `[A-Za-z0-9_-]+`, and `foo/bar/baz` means the directory
 `foo/bar/baz/` under a root. Resolution (`paths.agent_dirs`):
 

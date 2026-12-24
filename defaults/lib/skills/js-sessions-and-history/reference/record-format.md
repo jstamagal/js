@@ -63,7 +63,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
 | `prompt_seen:<sha256[:16]>` | a saved launch (REPL, `-p`, a subagent) whose prompt files differ from the last hash; written once the model has the reminder | none; a changed hash adds the `prompt-changed` reminder |
 | `tool_list:{"version":1,"agent_id","specs"}` | the chat's first model call (again only when a surface without `tool_discovery` changes) | none; every later call and launch sends these tool specs byte for byte |
-| `agent:{"agent","stamp"}` | the chat goes on with another agent (`/agent NAME`, `--agent OTHER` on a saved chat), in one write with that agent's `system:` and `prompt_seen:` (`memory.record_agent`) | drops signed reasoning; the chat is that agent's, on the stamp's model |
+| `agent:{"agent","stamp"}` | the chat goes on with another agent (`/agent NAME`, `--agent OTHER` on a saved chat), in one write with that agent's `system:` and `prompt_seen:` (`memory.agent_marks`) | drops signed reasoning; the chat is that agent's, on the stamp's model |
 | `turn_mode:repl` / `turn_mode:-p` | when the turn mode changes | none; adds the `mode-switch` reminder |
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |

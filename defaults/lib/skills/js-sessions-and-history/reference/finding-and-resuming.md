@@ -110,7 +110,7 @@ saved. Resume unavailable.`
 | **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions, and to a chat another agent takes over (`--agent OTHER`, `/agent OTHER`); one the old agent brought goes with it |
 | reasoning effort | yes, from the stamp, unless `-r` is given |
 | system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it; an agent that takes the chat over brings its own |
-| agent | yes: the last one the file names (a start record or an `agent:` mark), unless `--agent` names another, whose chat it then is for good |
+| agent | yes: the last one the file names (a start record or an `agent:` mark), unless `--agent` names another, whose chat it then is for good. One that is gone: the default agent takes the chat, and `No such agent: X, which this session was with. Continuing with Y.` says so |
 | `-C` jail root | yes when the first launch used `-C`, however the chat is named; `-C` on the command line beats it |
 | `/jail add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
 | chat mode (`--chat`) | yes |

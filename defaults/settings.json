@@ -126,7 +126,7 @@
     "_comment": "The agent a run uses, what it reads and which skills it has.",
     "agent": {
       "_comment": "Which agent a run uses.",
-      "_DEFAULT_AGENT": "Agent a run uses when neither --agent nor --commit names one. Each directory name uses letters, digits, '_' or '-'. Join nested names with '/', as in meta/workflow-creator. Read once at startup, so a `set` here reaches later runs through /save.",
+      "_DEFAULT_AGENT": "Agent a run uses when neither --agent nor --commit names one and it opens no saved chat, which keeps its own. Each directory name uses letters, digits, '_' or '-'. Join nested names with '/', as in meta/workflow-creator. Read once at startup, so a `set` here reaches later runs through /save.",
       "DEFAULT_AGENT": "defaultagent"
     },
     "instructions": {

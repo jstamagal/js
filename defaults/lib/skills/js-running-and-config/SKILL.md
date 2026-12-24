@@ -143,7 +143,7 @@ The keys are setting names, in any case. Find them with `/set`, `/set GLOB`
 Examples: the context window is `CONTEXT_SIZE` (env `JS_CONTEXT_SIZE`;
 the older `JS_CONTEXT_WINDOW` is still read), and per model
 `"CONTEXT_SIZE_PER_MODEL": {"provider/model": 524288}`. The agent is
-`DEFAULT_AGENT`. A turn has no cap on model calls: it ends when the model stops.
+`DEFAULT_AGENT`, or the one a resumed chat had last. A turn has no cap on model calls: it ends when the model stops.
 
 ### Resume what you ran
 

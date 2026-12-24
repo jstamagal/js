@@ -540,9 +540,10 @@ you are in. The chat goes on: from the next line it has NAME's system prompt,
 tools, settings and subagents, with everything said so far. A model you chose
 with `-m` or `/model` stays; otherwise an agent with a `model:` of its own
 brings it. The chat is NAME's from then on, also when you reopen it, and
-`js --agent NAME --session CHAT` does the same to a saved chat. In an empty
-window the next line starts a conversation with NAME. An agent with benchmark
-files runs its suite in a window of its own. While a turn runs, the change is
+`js --agent NAME --session CHAT` does the same to a saved chat. If NAME is gone
+when you reopen it, the chat opens on your default agent and a line says so. In
+an empty window the next line starts a conversation with NAME. An agent with
+benchmark files runs its suite in a window of its own. While a turn runs, the change is
 refused; background tasks go on, and their results still reach the chat.
 `/agent` alone shows the window's agent.
 
@@ -1759,9 +1760,10 @@ itself by naming it: `notebooklm:eager` (or a bare `notebooklm`),
 has, each `eager` or `lazy`.
 Details: [tool-system.md](tool-system.md).
 
-A run without `--agent` uses the `DEFAULT_AGENT` setting: `"DEFAULT_AGENT": "slim"` in
-`~/.js/settings.json` or a project `.js/settings.json`, or `JS_DEFAULT_AGENT=slim`. The built-in
-value is `defaultagent`.
+A new chat without `--agent` uses the `DEFAULT_AGENT` setting:
+`"DEFAULT_AGENT": "slim"` in `~/.js/settings.json` or a project
+`.js/settings.json`, or `JS_DEFAULT_AGENT=slim`. The built-in value is
+`defaultagent`.
 
 ## Shell Expectations
 
@@ -1804,6 +1806,8 @@ The memory layer is append-only JSONL plus control marks:
 - `rollback_to:N`: future loads truncate the loaded message list to `N`.
 - `compaction:{...}`: future loads rebuild context as the unchanged system
   prompt, one `<compaction-summary>` user message, and a safe recent tail.
+- `agent:{...}`: the chat is another agent's from here on; future loads drop the
+  signed reasoning before it.
 
 Use `/compact [focus]` in the REPL or `js --compact <session>` offline to append
 a compaction mark without rewriting the JSONL file. In the REPL, `/compact`

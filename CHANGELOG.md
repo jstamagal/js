@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt, tools, settings and subagents, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot. A model you chose with `-m` or `/model` stays; otherwise an agent with a model of its own brings it. An agent with benchmark files still gets a window of its own.
 
-- **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now.
+- **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.
 
 - **`/save` writes an `OUTPUT_TOKENS_MAX` you set to the agent's own `max_tokens`.** It took your number for the agent's and left it out.
 

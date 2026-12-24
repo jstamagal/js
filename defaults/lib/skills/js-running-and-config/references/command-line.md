@@ -61,7 +61,7 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 |---|---|
 | `-h`, `--help` | Short usage guide. |
 | `--help-full` | Every option, grouped as here. |
-| `-a`, `--agent AGENT` | Agent by name; `/` separates nested directories (`-a meta/workflow-creator`). Default: setting `DEFAULT_AGENT` (stock `defaultagent`). |
+| `-a`, `--agent AGENT` | Agent by name; `/` separates nested directories (`-a meta/workflow-creator`). Default: the agent of the saved chat it opens, else setting `DEFAULT_AGENT` (stock `defaultagent`). |
 | `-m`, `--model MODEL` | Model for this run, `provider/model` or a bare id. |
 | `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. No key: `JS_API_KEY`, else a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
