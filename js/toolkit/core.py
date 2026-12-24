@@ -255,6 +255,12 @@ class Tool:
     # How the screen shows its calls and results.
     presentation: Presentation = Presentation()
 
+    @functools.cached_property
+    def takes(self) -> tuple[frozenset[str], bool]:
+        """The parameter names of `handler`, and whether it takes any others."""
+        parameters = inspect.signature(self.handler).parameters
+        return frozenset(parameters), any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+
     def reading(self) -> Tool | None:
         """This tool as an agent with `read_only: true` has it, None when it
         cannot run without writing: one that writes only under some arguments
@@ -643,9 +649,7 @@ def coerce_value(value: Any, schema_type: str | None) -> Any:
 def call_tool(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
     """Filter/coerce model args and invoke a tool handler."""
 
-    sig = inspect.signature(tool.handler)
-    known = set(sig.parameters)
-    has_var_kwargs = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+    known, has_var_kwargs = tool.takes
     # Full-schema **kwargs handlers carry model arguments, including a
     # "context" key admitted by patternProperties or additionalProperties.
     # An explicitly named context parameter remains the injection slot unless
