@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import subprocess
 
-from js import cli, commit_cli, messages as msgs, prompt_run
+from js import cli, commit_cli, messages as msgs, paths, prompt_run
 from js.config import InvocationSources
 
 
@@ -192,7 +192,7 @@ def test_run_commit_makes_no_snapshot_on_clean_tree(tmp_path, monkeypatch):
     assert _snapshots(repo) == []
 
 
-def test_the_last_ten_snapshots_are_kept(tmp_path, monkeypatch):
+def test_run_commit_snapshot_prune_keeps_ten(tmp_path, monkeypatch):
     repo = tmp_path / "messy"
     _init_repo(repo)
     old = [f"refs/js/snapshots/20200101T0000{i:02d}000000Z" for i in range(12)]
@@ -204,6 +204,31 @@ def test_the_last_ten_snapshots_are_kept(tmp_path, monkeypatch):
     *kept, newest = _snapshots(repo)
     assert kept == old[-9:]
     assert _stored(repo, newest, "new.txt") == b"fresh\n"
+
+
+def test_commit_snapshot_retention_is_per_repository(tmp_path, monkeypatch):
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
+    # What an earlier js saved outside the repository stays.
+    legacy = paths.home() / "var" / "lib" / "commit-backups" / "20200101T000000000000Z" / "tracked.patch"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("legacy recovery data")
+    repo_a, repo_b = tmp_path / "one" / "same-name", tmp_path / "two" / "same-name"
+    for repo in (repo_a, repo_b):
+        repo.parent.mkdir()
+        _init_repo(repo)
+        (repo / "new.txt").write_text("uncommitted\n")
+    assert commit_cli.run_commit(str(repo_a), save=False) == 0
+    [first_a] = _snapshots(repo_a)
+    assert commit_cli.run_commit(str(repo_b), save=False) == 0
+    [first_b] = _snapshots(repo_b)
+    for _ in range(10):
+        assert commit_cli.run_commit(str(repo_b), save=False) == 0
+    assert _snapshots(repo_a) == [first_a]
+    assert len(_snapshots(repo_b)) == 10 and first_b not in _snapshots(repo_b)
+    # An equivalent path is the same repository.
+    assert commit_cli.run_commit(str(repo_a / ".." / "same-name"), save=False) == 0
+    assert len(_snapshots(repo_a)) == 2
+    assert legacy.read_text() == "legacy recovery data"
 
 
 def test_a_failed_snapshot_does_not_stop_the_commit_run(tmp_path, monkeypatch, capsys):

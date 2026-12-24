@@ -29,7 +29,7 @@ def test_agent_expansion_keeps_ambient_environment_unchanged(monkeypatch, existi
     assert dict(os.environ) == before
 
 
-def test_code_environments_of_concurrent_expansions_are_isolated():
+def test_explicit_code_environment_is_isolated_between_concurrent_expansions():
     barrier = threading.Barrier(2)
     def expand(value):
         barrier.wait(timeout=2)
@@ -37,3 +37,13 @@ def test_code_environments_of_concurrent_expansions_are_isolated():
                                           allow_code=True, env={**os.environ, "EXPANSION_SENTINEL": value})
     with ThreadPoolExecutor(max_workers=2) as executor:
         assert list(executor.map(expand, ["one", "two"])) == ["one|one", "two|two"]
+
+
+def test_explicit_code_environment_resets_after_expansion_error(monkeypatch, capsys):
+    monkeypatch.setenv("EXPANSION_SENTINEL", "ambient")
+    private = {**os.environ, "EXPANSION_SENTINEL": "private"}
+    assert promptexpand.expand_prompt("!{sh exit 3}", allow_code=True, env=private) == ""
+    assert capsys.readouterr().err
+    assert promptexpand.expand_prompt(
+        "{{EXPANSION_SENTINEL}}|!{sh printf '%s' \"$EXPANSION_SENTINEL\"}", allow_code=True,
+    ) == "ambient|ambient"
