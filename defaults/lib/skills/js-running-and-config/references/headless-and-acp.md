@@ -249,9 +249,17 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   worker's group, SIGKILL after 1 s.
 - **Options**: selects `model` (`configured` plus every cached
   `provider/model`), `effort` (category `thought_level`) and `agent` (kind
-  chat). The choices are JSON in `<chat>/model`. With `--model X` on the
-  command line X is the only model; `-r` and `--agent` there take their
-  option away. No modes.
+  chat). `configured` is what a new chat of the agent would have. The current
+  value is what the next turn runs with, settled as a run settles it
+  (`Agent._settled`): the client's choice, else what the chat ran on last,
+  from a terminal too. The choices are JSON in `<chat>/model` and go to the
+  turn as `--model`, `--reasoning` and `--agent`; `configured` chosen in a
+  chat that has run goes as the default's own name, as a turn that names
+  nothing goes on with the chat's. A chosen agent that is gone counts as not
+  chosen. A turn that finds the chat on others than the client was told (a
+  terminal changed it) sends `config_option_update` first. With `--model X` on
+  the command line X is the only model; `-r`,
+  `--agent` and `--bare` there take their option away. No modes.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
   argument per row: `acp`, optionally `--agent=slim`, `--model=prov/model`,

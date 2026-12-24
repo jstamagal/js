@@ -155,10 +155,13 @@ machine hosting the selected environment. In **Settings → Providers → Add
 provider → Show more → Local ACP command**, enter the path from
 `command -v js` as the executable, `acp` as an argument, and `js` as the
 display name. Open a thread in the project and select the js provider. The
-model picker has the configured model, marked `(default)`, and every
-`provider/model` of the profile's saved model list; beside it are the effort
-and the agent. Choices survive a reconnect. An agent chosen after the first
-message changes the tools; the chat keeps the prompt it started with.
+model picker has the model a new chat would run on, marked `(default)`, and
+every `provider/model` of the profile's saved model list; beside it are the
+effort and the agent. Each shows what the next prompt runs with: what you
+chose there, else what the chat ran on last, in a terminal too. Choices
+survive a reconnect. An agent chosen after the first message takes over the
+chat, with its own prompt and tools, and with the model and effort its
+`agent.yaml` names unless you chose others there.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
 enter `acp`, `--agent` and `slim` in three rows. Add `--model` and your

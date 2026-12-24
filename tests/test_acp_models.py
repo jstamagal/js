@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -6,7 +7,8 @@ import pytest
 from acp import RequestError
 from acp.schema import TextContentBlock
 
-from js import acp_agent, acp_turn, logins, paths
+from js import acp_agent, acp_sessions, acp_turn, command_line, logins, paths, session_store
+from js.session_catalog import record_session_start
 
 
 @pytest.fixture
@@ -68,6 +70,109 @@ def test_model_choice_survives_cold_resume_and_switches(cached_models, monkeypat
         assert calls[-1] == ["-m", "example/old"]
 
     asyncio.run(scenario())
+
+
+@pytest.fixture
+def plain_agent(cached_models):
+    agent = paths.home() / "etc/agents/plain"
+    agent.mkdir(parents=True)
+    (agent / "agent.yaml").write_text("description: plain\nkind: chat\n", encoding="utf-8")
+    (agent / "01-prompt.md").write_text("You are plain.\n", encoding="utf-8")
+    return agent
+
+
+@pytest.fixture
+def chat_on_others(cached_models, plain_agent, monkeypatch):
+    """A chat that a terminal left on an agent, a model and an effort that are
+    not the defaults: a call that opens it here, gives its options, picks
+    ``picks``, prompts, and returns the options again with the turn's own."""
+    home = paths.home()
+    (home / "etc/auth").mkdir(parents=True, exist_ok=True)
+    (home / "etc/auth/logins.toml").write_text(
+        '["llama.cpp"]\nprovider_id = "llama.cpp"\nsdk_provider_id = "openai"\n'
+        'provider_base_url = "http://127.0.0.1:9/v1"\nprovider_api_key = "x"\n', encoding="utf-8")
+    logins.cache_models("llama.cpp", ["usual", "other"])
+    (home / "settings.json").write_text('{"MODEL": "llama.cpp/usual", "EFFORT": "medium", "DEFAULT_AGENT": "slim"}', encoding="utf-8")
+
+    def values(response):
+        return {option.id: option.current_value for option in response.config_options}
+
+    async def scenario(picks):
+        turns = []
+
+        async def run_turn(**kwargs):
+            turns.append(command_line.parser().parse_args(kwargs["options"]))
+
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        server = acp_agent.Agent([])
+        server.on_connect(SimpleNamespace(session_update=AsyncMock()))
+        session = (await server.new_session(str(cached_models))).session_id
+        record = session_store.session_file_of(acp_sessions.marker(cached_models, session))
+        record_session_start(record, cwd=cached_models, agent="plain", model="other", provider="llama.cpp")
+        session_store.append(record, {"kind": "message", "message": {"role": "assistant", "content": "hi"},
+                                      "stamp": {"model": "other", "provider": "llama.cpp", "reasoning": "high"}})
+        opened = values(await server.resume_session(session, str(cached_models)))
+        shown = opened
+        for key, value in picks.items():
+            shown = values(await server.set_config_option(key, session, value))
+        await server.prompt(session, [TextContentBlock(text="Hello")])
+        return opened, shown, turns[0]
+
+    return lambda **picks: asyncio.run(scenario(picks))
+
+
+def test_the_options_of_a_chat_are_what_it_is_on(chat_on_others):
+    opened, _, _ = chat_on_others()
+    assert opened == {"agent": "plain", "model": "llama.cpp/other", "effort": "high"}
+
+
+def test_a_default_picked_back_is_what_runs(chat_on_others):
+    # The chat's own agent, model and effort go on in a turn that names none.
+    _, shown, turn = chat_on_others(agent="configured", model="configured", effort="configured")
+    assert set(shown.values()) == {"configured"}
+    assert (turn.agent, turn.model, turn.reasoning) == ("slim", "llama.cpp/usual", "medium")
+
+
+def test_an_open_chat_a_terminal_put_on_another_agent_tells_the_client(cached_models, plain_agent, monkeypatch):
+    sent = []
+
+    async def session_update(session_id, update):
+        sent.append(update)
+
+    async def run_turn(**kwargs):
+        pass
+
+    async def scenario():
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        server = acp_agent.Agent([])
+        server.on_connect(SimpleNamespace(session_update=session_update))
+        session = (await server.new_session(str(cached_models))).session_id
+        record = session_store.session_file_of(acp_sessions.marker(cached_models, session))
+        record_session_start(record, cwd=cached_models, agent="plain")
+        await server.prompt(session, [TextContentBlock(text="Hello")])
+
+    asyncio.run(scenario())
+    told = [option.current_value for update in sent for option in getattr(update, "config_options", ()) if option.id == "agent"]
+    assert told == ["plain"]
+
+
+def test_a_chat_whose_picked_agent_is_gone_still_runs(cached_models, plain_agent, monkeypatch):
+    turns = []
+
+    async def run_turn(**kwargs):
+        turns.append(kwargs["options"])
+
+    async def scenario():
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        server = acp_agent.Agent([])
+        server.on_connect(SimpleNamespace(session_update=AsyncMock()))
+        session = (await server.new_session(str(cached_models))).session_id
+        await server.set_config_option("agent", session, "plain")
+        shutil.rmtree(plain_agent)
+        await server.prompt(session, [TextContentBlock(text="Hello")])
+
+    asyncio.run(scenario())
+    assert turns == [[]]
 
 
 def test_cache_discovery_obeys_session_isolation(cached_models, monkeypatch):
