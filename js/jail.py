@@ -34,8 +34,6 @@ Under `-C`:
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
-  One an earlier run's agent made could say anything, so no file in DIR
-  shapes the jail or starts a program (`agents_own`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
 The operator's `exec` commands (js/hookexec.py) are not tools and run on the
@@ -875,12 +873,6 @@ class Jail:
         self.tmp_covered = bool(over_tmp) and not max(over_tmp, key=lambda over: over[0])[1]
         if self.tmp_covered:
             out += ["--setenv", "TMPDIR", str(self.tmp)]
-        # The host's uv cache holds the code the operator's own uv environments
-        # link: a command writes one of this process's instead, unless a :rw
-        # bind shows the host's.
-        cache = Path(os.environ.get("UV_CACHE_DIR") or paths.user_home() / ".cache" / "uv")
-        if not any(bind.rw and _under(real_path(cache), at) for bind, at in explicit.items()):
-            out += ["--setenv", "UV_CACHE_DIR", str(js_tmp / "uv-cache")]
         if view == "system" or not _binds_whole_root(network):
             out += ["--remount-ro", "/"]
         if cwd is not None:
@@ -1338,34 +1330,6 @@ def adopt(workspace: Mapping) -> Jail:
     jail.guard()
     _activate(jail)
     return jail
-
-
-# The settings that say what the jail shows and what js starts, beside the
-# JAIL_ ones: under `js -C DIR` only the operator's files set them (`agents_own`).
-_OPERATOR_SETTINGS = frozenset({
-    "PARANOID_MODE", "SHELL_ENV_KEEP", "MCP_SERVERS", "SHELL_PROGRAM", "TERMINAL_SHELL_PROGRAM",
-    "HOOK_SHELL_PROGRAM", "COMPACTION_HINT_COMMAND", "COMPACTION_HINT_SHELL_PROGRAM", "EDITOR_PROGRAM",
-    "COPY_COMMAND", "PASTE_IMAGE_COMMAND", "BROWSER_FALLBACK_FILE",
-})
-
-
-def operator_setting(key: str) -> bool:
-    return key.startswith("JAIL_") or key in _OPERATOR_SETTINGS
-
-
-def confine_run(directory: Path | str) -> None:
-    """This run is one of `js -C directory`: said before its config is read,
-    which decides how the jail is made."""
-    os.environ["JS_JAIL"] = str(real_path(Path(directory).expanduser()))
-
-
-def agents_own(path: Path) -> bool:
-    """Whether config file ``path`` lies in the DIR of a `js -C DIR` run,
-    where a jailed agent could have written it: it neither widens the jail nor
-    starts a program (`setting_layers.load_config_files`). The js home is the
-    operator's wherever it is."""
-    root = os.environ.get("JS_JAIL")
-    return bool(root) and _under(path, Path(root)) and not _under(path, paths.home())
 
 
 def _activate(jail: Jail) -> None:

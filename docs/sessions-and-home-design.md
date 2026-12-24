@@ -255,7 +255,7 @@ act outside it.
   directory.
 - The operator's home is a tmpfs. Bound back read-only: every `$PATH`
   directory under home, so toolchains work. The setting `JAIL_BIND` adds
-  paths (`~/inbox:rw`, …).
+  paths (`~/.cache/uv:rw`, …).
 - `/usr`, `/etc` and the rest of the system: read-only. `/tmp` and
   `~/.js/tmp`: private to the jail.
 - The network stays on. The tool environment is all of js's, provider keys

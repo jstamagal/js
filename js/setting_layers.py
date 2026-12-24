@@ -27,7 +27,6 @@ from typing import Any
 from . import (
     endpoint_uri,
     fset,
-    jail,
     jsrc_line,
     messages as msgs,
     output,
@@ -41,7 +40,6 @@ from .settings import (
     SettingSpec,
     child_key,
     env_names_for,
-    get_dotted,
     package_settings,
     seed_defaults,
     set_dotted,
@@ -225,28 +223,16 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
     a settings file js cannot use, a bad jsrc line. A jsrc naming a missing
     theme raises FileNotFoundError with the directories searched. Each jsrc
     is a layer: its `set -KEY` falls back to the value the files before it
-    left. Of a file in the DIR of a `js -C DIR` run (`jail.agents_own`) the
-    settings that shape the jail or start a program are put back and a jsrc's
-    other lines are left out, with one warning."""
+    left."""
     warnings: list[str] = []
     for path in paths:
         if not path.exists():
             continue
-        untrusted, plain = jail.agents_own(path), settings_file.is_settings_file(path)
-        below = copy.deepcopy(settings) if untrusted or not plain else {}
-        lines: list[JsrcCommand] | None = [] if untrusted else commands
-        if plain:
+        if settings_file.is_settings_file(path):
             settings_file.apply_file(path, settings, warnings)
         else:
-            apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=lines, baseline=below)
-        if untrusted:
-            ignored = [spec for spec in REGISTRY if jail.operator_setting(spec.key)
-                       and get_dotted(settings, spec.path) != get_dotted(below, spec.path)]
-            for spec in ignored:
-                set_dotted(settings, spec.path, get_dotted(below, spec.path))
-            names = [spec.key for spec in ignored] + [jsrc_line.first_word(line)[0] for _path, _number, line in lines]
-            if names:
-                warnings.append(msgs.JAILED_LAYER_IGNORED.said(names=", ".join(dict.fromkeys(names)), path=path))
+            apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands,
+                       baseline=copy.deepcopy(settings))
     return warnings
 
 

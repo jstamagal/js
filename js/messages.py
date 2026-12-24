@@ -428,8 +428,6 @@ LOAD_NOT_FOUND = Message("load: no script at {path}")
 LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
-JAILED_LAYER_IGNORED = Message(
-    "ignored {names} from {path}: under js -C a file inside DIR does not shape the jail or start programs")
 LOADED = Message("Loaded {path}")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")

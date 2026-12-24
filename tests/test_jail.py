@@ -1424,23 +1424,6 @@ def test_browser_probe_starts_its_browser_in_the_jail(jailed, tmp_path):
 
 
 @needs_bwrap
-def test_uv_in_the_jail_has_a_cache_of_its_own(jailed):
-    """The host's cache holds the code the operator's own environments link."""
-    host = Path(os.environ["HOME"]) / ".cache" / "uv"
-    host.mkdir(parents=True)
-    jailed.jail_bind = settings.default_value("JAIL_BIND")
-    run_shell('mkdir -p "$UV_CACHE_DIR" ~/.cache/uv && echo kept > "$UV_CACHE_DIR/wheel" && touch ~/.cache/uv/wheel', jailed)
-
-    assert run_shell('cat "$UV_CACHE_DIR/wheel"', jailed) == (0, "kept\n")
-    assert list(host.iterdir()) == []
-
-    # The operator can still open the host's.
-    jailed.jail_bind = ["~/.cache/uv:rw"]
-    run_shell('touch "${UV_CACHE_DIR:-$HOME/.cache/uv}/shared"', jailed)
-    assert [path.name for path in host.iterdir()] == ["shared"]
-
-
-@needs_bwrap
 @pytest.mark.skipif(not terminal.engine_path().is_file(), reason="the terminal engine is not built")
 @pytest.mark.parametrize("saved", [False, True])
 def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):

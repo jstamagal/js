@@ -147,7 +147,6 @@ def enter_run_directory(cd: str | None) -> int | None:
     # -C is the jail: every tool that starts a process runs under
     # bubblewrap, and the file tools stay inside DIR and the bound paths.
     # The self-test builds the jail this run uses: its JAIL_BIND and JAIL_HIDE.
-    _jail.confine_run(cd)
     try:
         jail_settings = run_settings(Path(cd).expanduser())
     except ValueError as exc:

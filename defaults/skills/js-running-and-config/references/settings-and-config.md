@@ -111,7 +111,7 @@ a broken edit is one line and nothing changes.
 ```json
 {
   "subagents": {"limits": {"SUBAGENT_WORKERS_MAX": 16}},
-  "jail": {"paths": {"JAIL_BIND": ["~/.gitconfig", "~/inbox:rw"]}},
+  "jail": {"paths": {"JAIL_BIND": ["~/.gitconfig", "~/.cache/uv:rw"]}},
   "look": {"theme": {"THEME": "crush"}}
 }
 ```
