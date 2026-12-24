@@ -8,8 +8,8 @@ wrote, and each tool row's label and call, one row per line. Tool output is
 not in it. js writes this file; the `js-sessions` binary (`rust/sessions`)
 reads it to list, search and pick, and its README is the layout's contract.
 
-`js.session_text.refresh` stores a session here after every write, from the
-parse it already holds. `catch_up()` asks the binary which session files
+`js.session_text.refresh` stores a session here when a turn is saved, a chat
+is named or `/model` switches, from the parse it already holds. `catch_up()` asks the binary which session files
 changed since they were stored (or are not stored, or are gone) and parses
 only those, so a file written by an older js, or while the index was
 missing, is caught up before the next listing. The file is derived; a
@@ -18,14 +18,15 @@ missing or unreadable one is built again from the sessions.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
 import threading
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
-from . import archive, messages as msgs, oslock, paths, session_binary, session_text
+from . import archive, messages as msgs, oslock, paths, session_binary, session_store, session_text
 
 # 3: prefix indexes for one- to three-letter searches, message rows, and the
 # preview and `--list-sessions` fields in the summary.
@@ -60,20 +61,27 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return info.st_dev, info.st_ino
 
 
-def _rollback(connection: sqlite3.Connection) -> None:
-    # SQLite rolls a transaction back by itself on some errors (a corrupt
-    # page met at COMMIT among them); a ROLLBACK then would raise over the
-    # error that ended it.
-    if connection.in_transaction:
-        connection.execute("ROLLBACK")
+@contextlib.contextmanager
+def _writing(connection: sqlite3.Connection) -> Iterator[None]:
+    """The write lock, committed at the end of the block, or rolled back."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        # SQLite rolls a transaction back by itself on some errors (a corrupt
+        # page met at COMMIT among them); a ROLLBACK then would raise over the
+        # error that ended it.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
 
 
 def _create(connection: sqlite3.Connection) -> None:
     # Processes that open a missing index together all read user_version 0.
     # The first to take the write lock builds the tables; the others read the
     # version again under the lock and leave them alone.
-    connection.execute("BEGIN IMMEDIATE")
-    try:
+    with _writing(connection):
         if connection.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA:
             connection.execute("DROP TABLE IF EXISTS sessions")
             connection.execute("DROP TABLE IF EXISTS docs")
@@ -85,15 +93,11 @@ def _create(connection: sqlite3.Connection) -> None:
                 f"CREATE VIRTUAL TABLE docs USING fts5(text, lines UNINDEXED, tokenize='{_TOKENIZER}', "
                 "prefix='1 2 3')")
             connection.execute(f"PRAGMA user_version = {_SCHEMA}")
-        connection.execute("COMMIT")
-    except BaseException:
-        _rollback(connection)
-        raise
 
 
 def _open(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, timeout=5, isolation_level=None, check_same_thread=False)
+    connection = sqlite3.connect(path, timeout=15, isolation_level=None, check_same_thread=False)
     try:
         # WAL lets readers through while another process writes. Changing the
         # journal mode takes a lock and fails at once (busy handler skipped)
@@ -119,60 +123,10 @@ def _remove(path: Path) -> None:
         Path(f"{path}{suffix}").unlink(missing_ok=True)
 
 
-class _RebuildLock:
-    """Cross-process lock held while the index file is deleted and built
-    again: the directory that holds the index, which a rebuild never
-    replaces, so every process locks the same inode."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = Path(path).parent
-        self._fd: int | None = None
-
-    def __enter__(self) -> None:
-        self._path.mkdir(parents=True, exist_ok=True)
-        self._fd = oslock.take(self._path, oslock.EXCLUSIVE)
-
-    def __exit__(self, *exc_info) -> None:
-        os.close(self._fd)
-
-
-def _intact(connection: sqlite3.Connection) -> bool:
-    """Whether every page of the open index, and the search index's own
-    structure, check out. `_open`'s probe reads one small index and passes a
-    file whose table pages are damaged. A busy database raises: it says
-    nothing either way."""
-    try:
-        if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-            return False
-        connection.execute("INSERT INTO docs(docs) VALUES ('integrity-check')")
-    except sqlite3.DatabaseError as exc:
-        if _is_corrupt(exc):
-            return False
-        raise
-    return True
-
-
-def _recover(path: Path) -> sqlite3.Connection:
-    """A connection to the index after it failed as corrupt. Another process
-    may have rebuilt it in the meantime, so under the rebuild lock the file is
-    always opened and checked whole again first; only a file that fails that
-    check under the lock is deleted and built again. Busy or I/O errors raise
-    and delete nothing. Its (dev, ino) would not tell whether it was rebuilt:
-    file systems reuse a freed inode number."""
-    with _RebuildLock(path):
-        try:
-            connection = _open(path)
-        except sqlite3.DatabaseError as exc:
-            if not _is_corrupt(exc):
-                raise
-        else:
-            try:
-                if _intact(connection):
-                    return connection
-            except BaseException:
-                connection.close()
-                raise
-            connection.close()
+def _rebuild(path: Path) -> sqlite3.Connection:
+    """A connection to a new, empty index in place of a damaged one: it is
+    derived. The lock is on the directory, which a rebuild never replaces."""
+    with oslock.held(path.parent, oslock.EXCLUSIVE):
         _remove(path)
         return _open(path)
 
@@ -204,38 +158,23 @@ def _connection() -> sqlite3.Connection:
     except sqlite3.DatabaseError as exc:
         if not _is_corrupt(exc):
             raise
-        # Damaged: it is derived, so it is built again.
-        connection = _recover(path)
+        connection = _rebuild(path)
     _current = (*key, connection, _identity(path))
     return connection
 
 
-def reset() -> None:
-    """Close and delete the index; the next use builds it again."""
-    with _lock:
-        close()
-        path = db_path()
-        with _RebuildLock(path):
-            _remove(path)
-
-
-def _file_key(session_file: Path) -> str:
-    return str(Path(session_file).resolve(strict=False))
-
-
-def store(session_file: Path, summary: dict[str, Any], lines: list[tuple[int, str, float | None, str]],
-          rows: list[list[Any]], *, size: int, mtime_ns: int) -> None:
-    """Keep `summary`, the message `rows` and the search `lines` of one
-    session, as of `size` bytes."""
-    key = _file_key(session_file)
+def store(session_file: Path, transcript: session_text._Transcript, *, size: int, mtime_ns: int) -> None:
+    """Keep the summary, the message rows and the search lines of one
+    session's ``transcript``, as of `size` bytes."""
+    key = session_store.file_key(str(session_file))
+    lines = transcript.search_lines()
     text = "\n".join(" ".join(line[3].split()) for line in lines)
-    meta = json.dumps([[number, who, ts] for number, who, ts, _ in lines], separators=(",", ":"))
-    info = json.dumps(summary, separators=(",", ":"), default=str)
-    rows_text = json.dumps(rows, separators=(",", ":"), default=str)
+    meta = json.dumps([line[:3] for line in lines], separators=(",", ":"))
+    info = json.dumps(transcript.summary(), separators=(",", ":"), default=str)
+    rows_text = json.dumps(transcript.message_rows(), separators=(",", ":"), default=str)
     with _lock:
         connection = _connection()
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with _writing(connection):
             row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
             if row is None:
                 session_id = connection.execute(
@@ -247,40 +186,27 @@ def store(session_file: Path, summary: dict[str, Any], lines: list[tuple[int, st
                                    (size, mtime_ns, info, rows_text, session_id))
                 connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
             connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
-            connection.execute("COMMIT")
-        except BaseException:
-            _rollback(connection)
-            raise
 
 
 def forget(session_file: Path) -> None:
     """Drop one session from the index."""
-    key = _file_key(session_file)
+    key = session_store.file_key(str(session_file))
     with _lock:
         connection = _connection()
         row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
         if row is None:
             return
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with _writing(connection):
             connection.execute("DELETE FROM docs WHERE rowid = ?", (row[0],))
             connection.execute("DELETE FROM sessions WHERE id = ?", (row[0],))
-            connection.execute("COMMIT")
-        except BaseException:
-            _rollback(connection)
-            raise
-
 
 
 def _index_file(session_file: Path, info: os.stat_result) -> None:
     try:
-        transcript = session_text.parse(session_file)
+        transcript = session_text.kept(session_file) or session_text.parse(session_file)
     except (OSError, EOFError):
         return
-    store(session_file, session_text._well_formed(transcript.summary()),
-          session_text._well_formed(transcript.search_lines()),
-          session_text._well_formed(transcript.message_rows()),
-          size=info.st_size, mtime_ns=info.st_mtime_ns)
+    store(session_file, transcript, size=info.st_size, mtime_ns=info.st_mtime_ns)
 
 
 def catch_up() -> None:
@@ -290,34 +216,14 @@ def catch_up() -> None:
     `js-sessions stale` says. An index that turns out damaged is built
     again; a locked one raises."""
     try:
-        _catch_up_busy_retry()
+        _catch_up()
     except sqlite3.DatabaseError as exc:
         if not _is_corrupt(exc):
             raise
         with _lock:
             close()
-            _recover(db_path()).close()
+            _rebuild(db_path()).close()
         _catch_up()
-
-
-_BUSY_TRIES = 3
-
-
-def _is_busy(exc: sqlite3.Error) -> bool:
-    code = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF
-    return code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-
-
-def _catch_up_busy_retry() -> None:
-    """`_catch_up`, tried again when another process holds the database past
-    the 5s busy timeout; the third busy raises. Nothing is deleted."""
-    for attempt in range(_BUSY_TRIES):
-        try:
-            return _catch_up()
-        except sqlite3.OperationalError as exc:
-            if not _is_busy(exc) or attempt == _BUSY_TRIES - 1:
-                raise
-    raise AssertionError("unreachable")
 
 
 def _catch_up() -> None:

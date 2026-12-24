@@ -10,7 +10,6 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
-import sys
 import threading
 import time
 from pathlib import Path
@@ -103,12 +102,9 @@ def archived_revisions(record) -> list[int]:
     "async def sample():\n    return 1\n",
     "class sample:\n    value = 1\n",
 ])
-def test_history_source_fallback_keeps_decorators(definition, capsys, monkeypatch):
-    monkeypatch.setitem(sys.modules, "js_tools", python_kernel_client)
+def test_history_source_fallback_keeps_decorators(definition):
     source = "@decorate\n" + definition
-    namespace = {"In": [source]}
-    exec(tbmod._SOURCE_PROBE % {"name": "sample"}, namespace)
-    payload = json.loads(capsys.readouterr().out.removeprefix("__JS_SRC__"))
+    payload = json.loads(repr(python_kernel_client.export("sample", {"In": [source]})))
 
     def decorate(target):
         target.decorated = True
@@ -343,6 +339,27 @@ def test_the_shipped_example_is_seeded_once_and_an_edited_copy_is_left_alone(ctx
     tbmod.toolbox(action="list", context=ctx)
 
     assert path.read_text(encoding="utf-8") == edited
+
+    path.unlink()
+    assert "word_frequencies" not in tbmod.toolbox(action="list", context=ctx)
+    assert not path.exists()
+
+
+def test_history_and_restore_reach_a_global_tool_a_project_copy_hides(ctx):
+    cwd = Path(ctx.cwd)
+    project_toolbox(cwd)
+    save_global(cwd, "bar", "def bar():\n    return 'g1'\n")
+    save_global(cwd, "bar", "def bar():\n    return 'g2'\n")
+    tbmod.write_revision(cwd, "bar", "def bar():\n    return 'p1'\n", scope="local")
+
+    assert "bar r1 [project]" in tbmod.toolbox(action="history", name="bar", context=ctx)
+    history = tbmod.toolbox(action="history", name="bar", scope="global", context=ctx)
+    assert "bar r2 [global]" in history and history.endswith("restorable: r1")
+
+    restored = tbmod.toolbox(action="restore", name="bar", revision=1, scope="global", context=ctx)
+    assert restored.startswith("refined bar r3 [global]")
+    assert "'g1'" in (tbmod.layers(cwd)[0].directory / "bar.py").read_text()
+    assert "'p1'" in (project_toolbox(cwd) / "bar.py").read_text()
 
 
 # ---------------------------------------------------------------------------
@@ -770,7 +787,7 @@ def test_a_cell_abandoned_by_a_cancelled_turn_leaves_the_kernel_idle(ctx):
             python_kernel.kernel(code="import time\ntime.sleep(30)", context=ctx)))
     worker.start()
     for _ in range(400):
-        if python_kernel.busy_handle(ctx.kernel_session) is not None:
+        if ctx.kernel_session is not None and python_kernel.busy_handle(ctx.kernel_session) is not None:
             break
         time.sleep(0.05)
     assert python_kernel.busy_handle(ctx.kernel_session) is not None
@@ -809,7 +826,7 @@ def test_an_interrupt_sent_before_the_kernel_starts_the_cell_still_stops_it(ctx)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and not any(
             m["header"]["msg_type"] == "stream" for m in blocker.messages):
-        python_kernel.pump(session, time.monotonic() + 0.1)
+        python_kernel.collect_until(session, blocker, time.monotonic() + 0.1)
     assert not blocker.finished
     target = session.submit("import time\ntime.sleep(30)")
 
@@ -1121,7 +1138,7 @@ def test_the_toolbox_load_probe_reports_json_the_kernel_actually_produced(ctx):
     session, error, _started = python_kernel.get_session(ctx)
     assert error == ""
 
-    loaded, problems = tbmod.load_into_kernel(session, Path(ctx.cwd))
+    loaded, problems = tbmod.load_into_kernel(session, tbmod.discover(Path(ctx.cwd)))
 
     assert loaded == ["alpha"]
     assert problems == []
@@ -1189,9 +1206,9 @@ def _offline_kernel(monkeypatch, output=None, names=(), callables=None, alive=Tr
     session = _OfflineKernel()
     probe = {"callables": dict(callables or {}), "names": list(names)}
 
-    def fake_run_cell(sess, code, timeout=120, *, store_history=True, marker=""):
-        if "__js_probe" in code:
-            return python_kernel.CellOutput(marker=json.dumps(probe))
+    def fake_run_cell(sess, code, timeout=120, *, store_history=True, ask=""):
+        if ask:
+            return python_kernel.CellOutput(answer=probe)
         return output if output is not None else python_kernel.CellOutput()
 
     def fake_submit_cell(sess, code, wait, *, label=""):

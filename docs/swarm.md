@@ -82,7 +82,7 @@ python -m js.swarm send $ROOT steer kivu "pick up where you left off" --kind res
   - `recruit(name, opener)`: start a sibling under a new name with this
     agent's own agent, model and settings and a session named after the
     parent's; the opener is its first prompt. The new agent runs on the same
-    loop. A bus takes at most `SWARM_SPAWN_MAX` recruits.
+    loop, without the parent's `seat_file`. A bus takes at most `SWARM_SPAWN_MAX` recruits.
   - `post_task(title, body)`, `take_task(id)`, `finish_task(id, result)`,
     `tasks()`: the **work board**. A posted task tells everyone with a `task`
     message and sits open on the board; taking it is a claim on `task:<id>`
@@ -128,8 +128,7 @@ ROOT/<name>/subs          the kinds <name> subscribed to, one per line
 ROOT/<name>/asleep        present while <name> waits on its inbox
 ROOT/<name>/spawned       who recruited <name> and the runner's pid
 ROOT/hold                 seconds an asleep agent lets messages not addressed to it pile up
-ROOT/<name>/ping          the stamp of the last rollcall
-ROOT/<name>/pong          the answer: ping (that stamp), ts, pid, state (asleep or working), step
+ROOT/<name>/pid           the process <name> runs in; its mtime is when <name> last stepped
 ROOT/<name>/stderr        what the agent wrote to stderr under js.swarm_run, one line each
 ROOT/.seq  ROOT/.lock     the sequence counter and the lock sends and claims take
 ```
@@ -140,8 +139,9 @@ reader never sees a partial message. A message sent to a name that has not
 joined yet waits in that name's inbox, so a runner can post the opener before
 it starts the agent.
 
-The wait is a harness-side poll every quarter second. It costs no model call
-and no tool call. `python -m js.swarm quiet ROOT` exits 0 when every member
+The wait is a harness-side poll every quarter second, at the same moment for
+every agent of a process, so they are one wake-up. It costs no model call and
+no tool call. `python -m js.swarm quiet ROOT` exits 0 when every member
 is asleep with an empty inbox: the swarm has nothing to do until someone
 posts. A runner uses it to call a run over without asking a model.
 
@@ -160,21 +160,22 @@ one has waited the hold; then everything waiting is one wake. An agent in the
 middle of a turn is not affected: its inbox is read at every tool boundary.
 With no `hold` file the hold is zero.
 
-## Rollcall
+## Presence
 
-`Room.ping()` stamps a `ping` file in every member's directory. Each agent
-runs a thread that looks at its own `ping` once a second and writes
-`pong` with the stamp it answers, its pid, whether it is asleep or working,
-and `step`: when the agent last joined, crossed a tool boundary, went to sleep
-or woke. The model is not called, nothing lands in an inbox, nothing is added
-to the log. `Room.rollcall(wait)` pings and collects: an answer per member,
-`None` for one that stayed silent.
+An agent on the bus holds an flock on its directory, `ROOT/<name>`, from
+before it runs until its run ends; the kernel lets go of it when its process
+dies. The members of the bus are the names whose directory is locked. So
+`who`, `python -m js.swarm members`, `quiet` and `*` leave out a name that was
+only written to, an agent that ended (retired, stopped or failed) and one
+whose process was killed. What is sent to such a name itself waits in its
+inbox for the next agent of that name. A broadcast is also kept for a name
+that was joined (`Room.join`) and has had no agent yet.
 
-Silent means the agent's process is gone, since the thread answers while the
-agent waits on a model or a tool. An answer whose `state` is working and whose
-`step` is old is an agent that is alive and stuck inside one call. `who` and
-`python -m js.swarm members` show a silent member as `no answer at rollcall
-since <time>`. A retired agent has left the bus and is not called.
+`Room.ping()` and `Room.answered(name, stamp)` answer from the lock at once,
+with the agent's pid, whether it is asleep or working, and `step`: when it
+last joined, crossed a tool boundary, went to sleep or woke. `None` is an
+agent whose process is gone; one that is working with an old `step` is alive
+and stuck inside one call.
 
 ## Shape of a swarm
 

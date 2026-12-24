@@ -51,33 +51,13 @@ _TITLE_KIND = "title"
 _MODEL_SWITCH_KIND = "model_switch"
 
 
-class SessionLease:
-    """One independently releasable open of a session by a process: a shared
-    hold on the chat's directory (`oslock.hold_chat`)."""
-
-    def __init__(self, session_file: Path, hold: oslock.ChatHold) -> None:
-        self.session_file = session_file
-        self._hold = hold
-
-    def release(self) -> None:
-        self._hold.release()
-
-    def __enter__(self) -> SessionLease:
-        return self
-
-    def __exit__(self, _exc_type, _exc, _tb) -> None:
-        self.release()
-
-
-def acquire_session(session_file: Path) -> SessionLease:
-    """Record one open of *session_file*: hold its chat's directory shared,
-    and the home (`oslock.hold_home`). A process that holds the chat alone
+def acquire_session(session_file: Path) -> oslock.ChatHold:
+    """Record one open of *session_file*: hold its chat's directory shared
+    until the hold is released. A process that holds the chat alone
     (a rotation, a worker) is waited for, said once on stderr; the chat's
     rotated files are put back once it is held."""
     session_file = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(session_file)
-    if chat.is_relative_to(paths.home()):
-        oslock.hold_home(paths.home())
     chat.mkdir(parents=True, exist_ok=True)
     try:
         hold = oslock.ChatHold(chat, wait=False)
@@ -94,7 +74,7 @@ def acquire_session(session_file: Path) -> SessionLease:
         msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
         raise SystemExit(2)
     session_store.restore_rotated(session_file)
-    return SessionLease(session_file, hold)
+    return hold
 
 
 def holder(session_file: Path) -> int | None:
@@ -194,11 +174,6 @@ def session_in_flight(session_file: Path) -> bool | None:
     return oslock.locked(session_store.chat_of(Path(os.path.realpath(session_file))))
 
 
-def _append_record(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> None:
-    session_store.append(session_file, record, sync=sync)
-    session_text.refresh(session_file)
-
-
 def record_session_start(
     session_file: Path,
     *,
@@ -257,100 +232,50 @@ def record_session_start(
         record["branched_from"] = branched_from
     if subagent is not None:
         record["subagent"] = dict(subagent)
-    _append_record(session_file, record, sync=False)
+    session_store.append(session_file, record, sync=False)
+    session_text.refresh(session_file, index=False)
 
 
 def append_title(session_file: Path, title: str) -> None:
     """Pin `title` as the session's name."""
-    _append_record(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title})
+    session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title})
+    session_text.refresh(session_file)
 
 
 def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: dict[str, Any]) -> None:
     """Record a `/model` switch: `stamp` is what the session runs on now and
     `previous` what it ran on before, each shaped as an assistant message's
     stamp (model, provider, reasoning)."""
-    _append_record(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
-                                  "stamp": dict(stamp), "previous": dict(previous)})
-
-
-def _records(path: Path, holding: str = ""):
-    """Each record of the session with its line; with ``holding``, only the
-    lines that contain that text are parsed."""
-    try:
-        with archive.open_read(path, shared_lock=True) as stream:
-            lines = stream.readlines()
-    except (OSError, EOFError):
-        return
-    for line in lines:
-        if holding not in line:
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict):
-            yield line, record
+    session_store.append(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
+                                        "stamp": dict(stamp), "previous": dict(previous)})
+    session_text.refresh(session_file)
 
 
 def session_title(session_file: Path) -> str | None:
-    """The newest `/name` title of a session, or None. The top bar asks each
-    time the file grows, so only lines that can be a title are parsed."""
-    title = None
-    for _, record in _records(Path(session_file), holding=f'"{_TITLE_KIND}"'):
-        if record.get("kind") == _TITLE_KIND and isinstance(record.get("title"), str):
-            title = record["title"]
-    return title
+    """The newest `/name` title of a session, or None."""
+    return session_text.current(session_file).title
 
 
 def first_metadata(session_file: Path) -> dict[str, Any] | None:
     """The metadata of the session's first start, or None."""
-    for _, record in _records(Path(session_file)):
-        if record.get("kind") == _METADATA_KIND:
-            return record
-    return None
+    return session_text.current(session_file).first_start
 
 
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
     """The newest model record of a session: an assistant message's stamp, a
     `/model` switch's stamp, or a start's model, whichever was written last.
     None when none exists."""
-    last = None
-    for _, record in _records(Path(session_file)):
-        kind = record.get("kind")
-        if kind in ("message", _MODEL_SWITCH_KIND) and isinstance(record.get("stamp"), dict):
-            stamp = record["stamp"]
-            if isinstance(stamp.get("model"), str) and stamp["model"]:
-                last = stamp
-        elif kind == _METADATA_KIND and isinstance(record.get("model"), str) and record["model"]:
-            last = _metadata_stamp(record)
-    return last
-
-
-def _metadata_stamp(record: dict[str, Any]) -> dict[str, Any]:
-    """The stamp a start record stands for: its model, with its provider
-    when one was recorded."""
-    stamp: dict[str, Any] = {"model": record["model"]}
-    if isinstance(record.get("provider"), str) and record["provider"]:
-        stamp["provider"] = record["provider"]
-    return stamp
+    return session_text.current(session_file).last_stamp
 
 
 # A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
 _IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\]+)")
 
 
-def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None:
-    """Give a branch its own link of every image and every file inside the
-    parent chat (a spilled tool result) that the copied ``lines`` name,
-    before the lines are written: the branch holds what its records name."""
-    parts: list[dict] = []
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict):
-            parts.extend(media.parts_of(record))
+def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: list[dict]) -> None:
+    """Give a branch its own link of every image (``parts``) and every file
+    inside the parent chat (a spilled tool result) that the copied ``lines``
+    name, before the lines are written: the branch holds what its records name."""
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
@@ -377,20 +302,25 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     totals start at zero."""
     parent_file = Path(parent_file)
     kept: list[str] = []
-    found = False
-    for line, record in _records(parent_file):
-        if record.get("kind") in (_METADATA_KIND, _TITLE_KIND, usage_mod.RECORD_KIND):
-            continue
-        kept.append(line if line.endswith("\n") else line + "\n")
-        if record.get("id") == message and session_store.on_path(record) and record.get("kind") != "mark":
-            found = True
-            break
-    if not found:
-        raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message))
+    parts: list[dict] = []
+    try:
+        with archive.open_read(parent_file, binary=True) as stream:
+            for _, line, record in session_store.records(stream):
+                if record is None or record.get("kind") in (
+                        _METADATA_KIND, _TITLE_KIND, usage_mod.RECORD_KIND):
+                    continue
+                kept.append(line if line.endswith("\n") else line + "\n")
+                parts += media.parts_of(record)
+                if record.get("id") == message and session_store.on_path(record) and record.get("kind") != "mark":
+                    break
+            else:
+                raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message))
+    except (OSError, EOFError):
+        raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message)) from None
     parent_chat = session_store.chat_of(parent_file)
     kind = session_store.chat_kind(parent_chat.name) if not session_store.is_subagent(parent_file) else None
     branch = session_store.claim(session_store.folder_for_chat(parent_file), kind or "repl")
-    _carry_files(parent_chat, session_store.chat_of(branch), kept)
+    _carry_files(parent_chat, session_store.chat_of(branch), kept, parts)
     with branch.open("a", encoding="utf-8") as stream:
         stream.writelines(kept)
         stream.flush()

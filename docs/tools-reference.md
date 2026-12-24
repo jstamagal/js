@@ -548,7 +548,7 @@ a cost, as the command prints it. `writer` names a prompt writer under
 `media-agents/` (`h3-image` or `media-agents/h3-image`); any other agent is
 refused. Without `writer`, `enhance` picks the stock writer for the target
 (`generate_writer.stock_writer`). When ^C cancels the turn, the call's HTTP
-connections are shut down (`generate_files.Network`) and it returns
+connections are shut down (`generate_http.Network`) and it returns
 `ERROR: cancelled`, with `job ID (resume=ID fetches it)` when the provider
 already took the job.
 

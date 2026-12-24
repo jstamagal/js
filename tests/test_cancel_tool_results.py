@@ -1,6 +1,8 @@
 """Cancellation retains known outcomes without dispatching the rest of a turn."""
 import asyncio
+import queue
 import threading
+import time
 from dataclasses import replace
 
 import pytest
@@ -72,7 +74,7 @@ def test_cancel_keeps_completed_results_and_stops_forward_work(tmp_path, monkeyp
     path = tmp_path / "saved.jsonl"
     for message in messages:
         memory.append_message(path, message)
-    loaded = memory.load_messages(path)
+    loaded = memory.load_replay_messages(path)
     for call_id, result in answered.items():
         assert next(m["content"] for m in loaded if m.get("tool_call_id") == call_id) == result
 
@@ -136,36 +138,43 @@ def test_cancel_retains_completed_fan_out_and_sync_results_with_batch_cap(tmp_pa
 
 
 def test_cancel_interrupts_a_kernel_cell_left_in_flight(tmp_path, monkeypatch):
-    """A cancelled turn SIGINTs the cell before the worker running it is drained.
+    """A cancelled turn SIGINTs the cell its call waits for before the worker
+    running the call is drained.
 
     The worker thread cannot be cancelled, so without this the cell would keep
     executing in the kernel and the next `kernel` call would queue behind it.
     """
     from js.toolkit import python_kernel
 
+    entered = threading.Event()
+    handle = python_kernel.CellHandle(id="1", msg_id="m1", code="slow()", started=0.0)
+
     class StubSession:
-        def __init__(self) -> None:
+        """A kernel whose one cell goes on until it is interrupted."""
+
+        def __init__(self, stops) -> None:
+            self.stops = stops
+            self.client = self
             self.interrupts = 0
-            handle = python_kernel.CellHandle(id="1", msg_id="m1", code="slow()", started=0.0)
-            self.handles = {handle.id: handle}
-            self.current = handle.id
 
         def alive(self) -> bool:
             return True
 
+        def get_iopub_msg(self, timeout: float):
+            entered.set()
+            time.sleep(0.01)
+            raise queue.Empty
+
         def interrupt(self) -> None:
             self.interrupts += 1
+            handle.finished = True
 
-    session = StubSession()
     context = ToolContext(cwd=tmp_path)
-    context.kernel_session = session
+    session = context.kernel_session = StubSession(context.stops)
     messages = [{"role": "user", "content": "run"}]
-    entered = threading.Event()
-    release = threading.Event()
 
     def slow(n, context=None):
-        entered.set()
-        assert release.wait(3)
+        python_kernel.collect_until(context.kernel_session, handle, time.monotonic() + 30)
         return f"result {n}"
 
     registry = ToolRegistry((Tool("probe", "test", slow, {"n": {"type": "integer"}}),), {})
@@ -183,11 +192,8 @@ def test_cancel_interrupts_a_kernel_cell_left_in_flight(tmp_path, monkeypatch):
                 pytest.fail(repr(messages))
             await asyncio.sleep(0.001)
         job.cancel()
-        timer = threading.Timer(0.05, release.set)
-        timer.start()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(job, 2)
-        timer.join()
 
     asyncio.run(run())
 

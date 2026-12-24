@@ -126,13 +126,13 @@ def _value(command: str, action: argparse.Action, lists: dict[str, tuple[str, ..
 
 def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
     """Every command js parses by its name, and the lists its values name."""
-    from . import auth_cli, providers, setting_choices, settings
+    from . import logins, providers, setting_choices, settings
 
     known = sorted({provider.id for provider in providers.login_providers()})
     lists = {
         "providers": tuple(known),
         # --provider refuses the shapes, which --api takes.
-        "login-providers": tuple(name for name in known if name not in auth_cli.SHAPES),
+        "login-providers": tuple(name for name in known if name not in logins.API_SHAPES),
         "settings": tuple(f"{spec.key}=" for spec in settings.REGISTRY),
         "effort": setting_choices.for_setting("EFFORT").values,
     }

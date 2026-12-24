@@ -500,8 +500,8 @@ def _fetch(
             headers=normalized_headers,
             max_bytes=_download_limit(context),
             before_publish=lambda: context.changed(save_target),
-            stopped=lambda: opened.stopped,
-            resumes=url,
+            stoppable=context.stoppable,
+            known_as=url,
         )
         return _saved(save_target, content_type)
     except DownloadError as exc:

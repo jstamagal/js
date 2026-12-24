@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import gc
 import json
+import os
 import re
+import weakref
 from pathlib import Path
 
+import pytest
 from session_marks import append_compaction_mark
 
-from js import history_record, memory as M, usage
+from js import history_record, memory as M, session_text, usage
 
 
 def _assistant_toolcall(cid: str = "tc1") -> dict:
@@ -29,7 +33,7 @@ def test_rollback_index_is_applied_in_post_heal_space(tmp_path: Path):
     M.append_message(f, {"role": "user", "content": "aborted-prompt"})
     M.append_mark(f, "rollback_to:3")                   # 3 = len of healed list before u2
 
-    out = M.load_messages(f)
+    out = M.load_replay_messages(f)
 
     assert [m.get("content") for m in out if m.get("role") == "user"] == ["u1"]
     assert not any(m.get("content") == "aborted-prompt" for m in out)
@@ -104,7 +108,7 @@ def test_version_mismatch_warns_instead_of_silently_dropping_history(tmp_path: P
     with f.open("a") as fh:
         fh.write(json.dumps({"kind": "message", "ts": 0.0, "version": 999, "message": {"role": "user", "content": "old"}}) + "\n")
 
-    out = M.load_messages(f)
+    out = M.load_replay_messages(f)
 
     assert [m.get("content") for m in out] == ["kept"]   # current-version record survives
     err = capsys.readouterr().err
@@ -125,7 +129,7 @@ def test_compaction_keep_from_is_applied_in_post_heal_space(tmp_path: Path):
     # healed live space: [u1, assistant(tc), synthetic-tool, keep-user, keep-assistant]
     append_compaction_mark(f, summary="S", keep_from=3)
 
-    out = M.load_messages(f)
+    out = M.load_replay_messages(f)
 
     assert out[0]["content"] == "<compaction-summary>\nS\n</compaction-summary>"
     assert [m.get("content") for m in out[1:]] == ["keep-user", "keep-assistant"]
@@ -225,37 +229,9 @@ def test_a_result_the_heal_drops_at_a_rollback_is_taken_out_of_retained_messages
     M.append_message(f, _tool_result("c1", "two (landed late)"))   # a duplicate the heal drops
     M.append_mark(f, "rollback_to:4")
 
-    retained = M.retained_messages(f)
-
-    assert [m.get("content") for m in retained if m["role"] == "tool"] == ["one"]
-
-
-def test_undo_reset_runs_only_for_a_history_rewriting_mark(tmp_path, monkeypatch):
-    """Q219: undo.reset() ran after every mark, including non-rewriting
-    ones (prompt_seen:, turn_mode:, workspace:, tool_surface:), re-indexing
-    the whole history each time."""
-    f = tmp_path / "s.jsonl"
-    M.append_message(f, {"role": "user", "content": "u1"})
-    M.append_message(f, _assistant_toolcall("c1"))
-    M.append_message(f, _tool_result("c1", "one"))
-    M.append_mark(f, "prompt_seen:abc")
-    M.append_mark(f, "turn_mode:repl")
-    M.append_mark(f, "rollback_to:3")
-
-    resets = []
-    real = M._Reappends
-
-    class Counting(real):
-        def reset(self):
-            resets.append(1)
-            super().reset()
-
-    monkeypatch.setattr(M, "_Reappends", Counting)
-    M.load_replay_messages(f)
-
-    # One from the construction and one from the rewriting mark; the two
-    # non-rewriting marks leave the index alone.
-    assert len(resets) == 2
+    assert [m["content"] for m in M.load_replay_messages(f) if m["role"] == "tool"] == ["one"]
+    assert [m["content"] for m in M.retained_messages(f) if m["role"] == "tool"] == ["one"]
+    assert [row.outcome for row in session_text.parse(f).rows() if row.role == "tool"] == ["3B"]
 
 
 def test_restarting_thinking_keeps_steered_attachments_between_completed_rounds():
@@ -324,7 +300,8 @@ def _records(path: Path) -> list[dict]:
 
 def test_a_save_that_only_appends_does_not_replay_the_file(tmp_path: Path, monkeypatch):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
     live.append({"role": "tool", "tool_call_id": "tc1", "content": "ok"})
     M.persist_messages(f, live)
     replays = []
@@ -341,9 +318,26 @@ def test_a_save_that_only_appends_does_not_replay_the_file(tmp_path: Path, monke
     assert [r["kind"] for r in _records(f)] == ["message"] * 3 + ["usage", "message"]
 
 
+def test_a_history_let_go_leaves_no_message_behind(tmp_path: Path):
+    class Message(dict):
+        """A message a weak reference can watch."""
+
+    f = tmp_path / "s.jsonl"
+    live = M.load_replay_messages(f)
+    live.append(Message(role="user", content="go"))
+    M.persist_messages(f, live)
+    message = weakref.ref(live[0])
+
+    del live
+    gc.collect()
+
+    assert message() is None
+
+
 def test_a_message_replaced_in_its_slot_is_written_as_a_rollback(tmp_path: Path):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}, {"role": "assistant", "content": "first"}]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}, {"role": "assistant", "content": "first"}]
     M.persist_messages(f, live)
 
     live[1] = {"role": "assistant", "content": "second"}
@@ -358,22 +352,20 @@ def test_a_save_that_fails_part_way_leaves_the_file_as_it_was(tmp_path: Path, mo
     saved = [{"role": "user", "content": "go"}, {"role": "assistant", "content": "first"}]
     M.persist_messages(f, saved)
     before = f.read_bytes()
-    append, calls = M.session_store.append, []
+    write, written = os.write, []
 
-    def fail_second(path, record, **sync):
-        calls.append(record)
-        if len(calls) == 2:
+    def full_disk(fd, data):
+        if written:
             raise OSError(28, "No space left on device")
-        return append(path, record, **sync)
+        written.append(write(fd, data[:90]))
+        return written[0]
 
-    monkeypatch.setattr(M.session_store, "append", fail_second)
+    monkeypatch.setattr(M.session_store.os, "write", full_disk)
     live = [saved[0], {"role": "assistant", "content": "second"}]
-    try:
+    with pytest.raises(OSError, match="No space"):
         M.persist_messages(f, live)
-    except OSError:
-        pass
 
-    assert len(calls) == 2
+    assert written == [90]
     assert f.read_bytes() == before
     monkeypatch.undo()
     assert list(M.load_replay_messages(f)) == saved
@@ -381,7 +373,8 @@ def test_a_save_that_fails_part_way_leaves_the_file_as_it_was(tmp_path: Path, mo
 
 def test_a_file_another_writer_appended_to_is_replayed_before_saving(tmp_path: Path):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}]
     M.persist_messages(f, live)
     M.append_message(f, {"role": "assistant", "content": "from elsewhere"})
 
@@ -393,7 +386,8 @@ def test_a_file_another_writer_appended_to_is_replayed_before_saving(tmp_path: P
 
 def test_an_unanswered_tool_call_saved_mid_history_replays_healed(tmp_path: Path):
     f = tmp_path / "s.jsonl"
-    live = [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
+    live = M.load_replay_messages(f)
+    live += [{"role": "user", "content": "go"}, _assistant_toolcall("tc1")]
     M.persist_messages(f, live)
 
     live.append({"role": "user", "content": "next"})

@@ -954,11 +954,11 @@ GENERATE_OPERATIONS = {
     "i2v": Message("Animate a first frame."),
     "r2v": Message("Generate a shot from reference images."),
     "v2v": Message("Edit a video."),
-    "extend-video": Message("Continue a video."),
-    "music": Message("Compose a music track."),
-    "sfx": Message("Generate a sound effect."),
     "tts": Message("Speak a script."),
     "stt": Message("Transcribe a recording."),
+    "music": Message("Compose a music track."),
+    "sfx": Message("Generate a sound effect."),
+    "extend-video": Message("Continue a video."),
 }
 
 # The commands of `js.commands`, as `js --help` lists them.
@@ -1802,6 +1802,7 @@ LOGIN_NO_KEY_GIVEN = Message("this provider needs a key", banner=False)
 KEY_LINK_UNREADABLE = Message("{path}: cannot read it: {error}")
 KEY_LINK_NO_VAR = Message("{var} is not set in {path}")
 KEY_LINK_EMPTY = Message("{path} is empty")
+LOGINS_UNREADABLE = Message("{path} cannot be read: {error}. js runs without its logins until you fix it.")
 KEY_LINK_BROKEN = Message("login {name}: key link {link}: {error}")
 LOGIN_BAD_HEADER = Message("{piece} is not Name=value", banner=False)
 LOGIN_SAVED_WITHOUT_MODELS = Message("{provider} saved without models: fetch them from Models", banner=False)
@@ -1928,14 +1929,12 @@ LOGIN_FRAME_PICK_SETTING = Message("{setting}", banner=False)
 LOGIN_PICK_MODEL_PLACEHOLDER = Message("type to search, or a model id", banner=False)
 LOGIN_PICK_PROVIDER_PILLS = Message("from", banner=False)
 LOGIN_PICK_ALL = Message("all", banner=False)
-LOGIN_MODELS_OF = Message("models kept for {provider}", banner=False)
 LOGIN_PICK_TYPED = Message("use {model} as typed", banner=False)
 LOGIN_PICK_TYPED_HELP = Message("No saved login lists {model}. Use it anyway.", banner=False)
 LOGIN_PICK_TYPED_WORD = Message("{word} is not one of the known values; it is used as typed.", banner=False)
 LOGIN_PICK_NO_MODELS = Message("No kept model matches. Type a model id to use it as typed.", banner=False)
 LOGIN_PICK_OPEN = Message("Known values; type any other to use it", banner=False)
 LOGIN_HINT_MODEL_PICK = Message("type to search · ⇥ provider · ↑↓ move · ⏎ choose · esc back", banner=False)
-LOGIN_HINT_MODEL_PICK_LOCKED = Message("type to search · ↑↓ move · ⏎ choose · esc back", banner=False)
 LOGIN_FRAME_EFFORT = Message("effort for {role}", banner=False)
 LOGIN_HINT_EFFORT = Message("↑↓ effort · ⏎ save · esc back", banner=False)
 LOGIN_EFFORT_AUTO = Message("auto", banner=False)
@@ -3160,8 +3159,6 @@ SWARM_POSTED = Message("posted #{id}", banner=False)
 
 SWARM_ROSTER_YOU = '(you)'
 
-SWARM_ROSTER_SILENT = 'no answer at rollcall since {value}'
-
 SWARM_ROSTER_ASLEEP = Message('asleep', banner=False)
 
 SWARM_ROSTER_WORKING = Message('working', banner=False)
@@ -3219,8 +3216,6 @@ JAIL_SETTING_C_BUBBLEWRAP_CANNOT_START_A_JAIL = "-C: bubblewrap cannot start a j
 JAIL_SETTING_C_PRIVATE_DIRECTORY_IS_GONE = "-C: the jail's private directory is gone: {private}"
 
 MCP_CONFIG_DUPLICATE_OBJECT_KEY = "duplicate object key: {key!r}"
-
-MCP_CONFIG_MUST_BE_A_JSON_OBJECT = "{setting} must be a JSON object"
 
 MCP_CONFIG_MUST_BE_AN_OBJECT_OF_STRING_VALUES = "{field} must be an object of string values"
 

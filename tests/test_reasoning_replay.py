@@ -92,7 +92,7 @@ def test_resume_retains_reasoning_without_rewriting_the_journal(replay, mode, mo
     assert cfg.session_file.read_bytes().startswith(original)
     records = [json.loads(line) for line in cfg.session_file.read_text().splitlines()]
     assert not any(r.get("marker", "").startswith("rollback_to:") for r in records)
-    reloaded = memory.load_messages(cfg.session_file, preserve_reasoning=True)
+    reloaded = memory.load_replay_messages(cfg.session_file)
     assert [m["reasoning_content"] for m in reloaded if m["role"] == "assistant"] == [
         _THOUGHT, _THOUGHT,
     ]

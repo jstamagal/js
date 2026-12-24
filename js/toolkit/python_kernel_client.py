@@ -1,4 +1,5 @@
-"""The `tools` object a kernel cell calls js tools through.
+"""What js runs inside the kernel: the `tools` object a cell calls js tools
+through, and the answers js asks the kernel for (`names`, `export`, `load`).
 
 This file runs inside the kernel process. python_kernel.py sends its source to the
 kernel as a cell, which builds the `js_tools` module from it, registers
@@ -6,7 +7,11 @@ the class source recorder, and binds `tools` in the cell namespace. It imports
 only the standard library: the kernel under `js -C` runs in the jail, where
 the js package is not importable.
 
-Each call is one connection to the unix socket python_kernel_bridge.py serves in the
+js asks with an expression sent beside a cell (python_kernel.KernelSession.submit);
+the kernel evaluates it once the cell has run and the cell's reply carries the
+answer, so asking lands neither in `In` nor in what the cell printed.
+
+Each `tools` call is one connection to the unix socket python_kernel_bridge.py serves in the
 js process: the request is one JSON document, the connection is half-closed,
 and the reply is one JSON document. js runs the tool and answers.
 """
@@ -14,6 +19,7 @@ and the reply is one JSON document. js runs the tool and answers.
 from __future__ import annotations
 
 import ast
+import builtins
 import dis
 import hashlib
 import inspect
@@ -21,6 +27,7 @@ import json
 import linecache
 import socket
 import sys
+import textwrap
 import types
 import weakref
 
@@ -174,6 +181,178 @@ class ClassSources(ast.NodeTransformer):
 
 
 class_sources = ClassSources()
+
+# Names IPython and js put in the user namespace themselves (`tools` is the js
+# tool bridge). Reporting these as things the agent built would bury the two
+# functions it actually wrote under a dozen REPL artifacts.
+_NOT_THE_AGENTS = frozenset({"In", "Out", "get_ipython", "exit", "quit", "open", "tools"})
+
+_MISSING = object()
+
+
+class Answer:
+    """A value whose repr, the text a reply carries, is its JSON."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __repr__(self):
+        return json.dumps(self.value)
+
+
+def names(namespace):
+    """Every name the agent has bound, and the signature of each function and
+    class defined here."""
+    # A copy: a thread a cell started may bind names meanwhile.
+    visible = {name: value for name, value in list(namespace.items())
+               if not name.startswith("_") and name not in _NOT_THE_AGENTS}
+    callables = {}
+    for name, value in visible.items():
+        if not (inspect.isfunction(value) or inspect.isclass(value)):
+            continue
+        if getattr(value, "__module__", None) not in (None, "__main__"):
+            continue
+        try:
+            callables[name] = name + str(inspect.signature(value))
+        except (ValueError, TypeError):
+            callables[name] = name + "(...)"
+    return Answer({"callables": callables, "names": list(visible)})
+
+
+def _live_source(value):
+    """The source of a live function or class, "" when Python cannot name it.
+
+    `inspect.getsource` covers cells IPython registered with linecache and files
+    a previous `load` exec'd; `class_sources` covers classes made here."""
+    source = class_sources.source(value) if inspect.isclass(value) else ""
+    if source:
+        return source
+
+    def owns_definition(wrapper):
+        if not inspect.isfunction(wrapper):
+            return False
+        # A raw exec can borrow an older definition's __wrapped__.
+        inspect.findsource(wrapper.__code__)
+        # A top-level definition stays authoritative when rebound.
+        return wrapper.__code__.co_qualname == wrapper.__code__.co_name
+
+    try:
+        definition = inspect.unwrap(value, stop=owns_definition)
+        subject = definition.__code__ if inspect.isfunction(definition) else definition
+        return textwrap.dedent(inspect.getsource(subject))
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
+def _history(namespace, word):
+    """The statements of each cell that holds ``word``, newest cell first."""
+    cells = namespace.get("In")
+    for cell in reversed(cells if isinstance(cells, list) else []):
+        if isinstance(cell, str) and word in cell:
+            try:
+                yield cell, ast.parse(cell).body
+            except SyntaxError:
+                continue
+
+
+def _cell_source(name, namespace):
+    """The newest definition of ``name`` in the cells, decorators included."""
+    for cell, statements in _history(namespace, name):
+        for node in statements:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+                start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                return "".join(cell.splitlines(keepends=True)[start - 1:node.end_lineno])
+    return ""
+
+
+def _written_imports(wanted, namespace):
+    """The `from` imports the cells bound ``wanted`` names with. A public
+    re-export can live under a different name in its defining module."""
+    found = {}
+    for _, statements in _history(namespace, "import"):
+        for node in reversed(statements):
+            if not isinstance(node, ast.ImportFrom) or node.level or node.module in ("__main__", None):
+                continue
+            owner = sys.modules.get(node.module)
+            for alias in node.names:
+                name = alias.asname or alias.name
+                if (name in wanted and name not in found
+                        and getattr(owner, "__dict__", {}).get(alias.name, _MISSING) is namespace[name]):
+                    found[name] = f"from {node.module} import {ast.unparse(alias)}"
+        if len(found) == len(wanted):
+            break
+    return found
+
+
+def _derived_import(name, value):
+    """The import that binds ``name`` to ``value``, "" when none does."""
+    if inspect.ismodule(value):
+        exported = value.__name__
+        statement = f"import {exported}"
+    elif inspect.isclass(value) or inspect.isroutine(value):
+        module, exported = getattr(value, "__module__", None), getattr(value, "__name__", "")
+        owner = sys.modules.get(module)
+        if module == "__main__" or owner is None or vars(owner).get(exported) is not value:
+            return ""
+        # A loaded tool's imports are outside In. Prefer the public package
+        # re-export when it carries the same object as the defining module.
+        parent = module.rpartition(".")[0]
+        while parent:
+            package = sys.modules.get(parent)
+            if package is not None and vars(package).get(exported) is value:
+                module = parent
+            parent = parent.rpartition(".")[0]
+        statement = f"from {module} import {exported}"
+    else:
+        return ""
+    return statement if exported == name else f"{statement} as {name}"
+
+
+def export(name, namespace):
+    """``name``'s source, and the imports it needs to still run tomorrow.
+
+    A function saved bare is a function that NameErrors on load: `summarise` used
+    `statistics.fmean`, `statistics` was imported in a different cell, the saved
+    file had no import, and the tool was broken the moment the session that wrote
+    it ended. So every free name is looked up in the live namespace, and an
+    importable one becomes a line of the file. Whatever stays unbound is what
+    `save` refuses on (`toolbox.unbound_names`)."""
+    source = _live_source(namespace[name]) if name in namespace else _cell_source(name, namespace)
+    free = [name for name in external_names(source) if name in namespace
+            and namespace[name] is not vars(builtins).get(name, _MISSING)]
+    written = _written_imports(set(free), namespace) if free else {}
+    imports = [written.get(name) or _derived_import(name, namespace[name]) for name in free]
+    return Answer({"source": source, "imports": [line for line in imports if line]})
+
+
+def load(files, namespace):
+    """Exec each ``(name, path, source)`` into ``namespace``: what loaded, and
+    what did not.
+
+    A file whose module-level code raises costs exactly that tool. Every file
+    execs into the same globals, so a tool may call a sibling. One whose module
+    level needs a tool that has not loaded yet fails with NameError and is
+    retried once the rest are in: the tool's own name never decides whether it
+    loads. A round that loads nothing has no sibling coming."""
+    loaded, problems, unnamed = [], [], {}
+    while files:
+        waiting = []
+        for file in files:
+            name, path, source = file
+            try:
+                exec(class_sources.compile(source, path), namespace)
+            except NameError as exc:
+                waiting.append(file)
+                unnamed[name] = f"{name}: NameError: {exc}"
+            except BaseException as exc:
+                problems.append(f"{name}: {type(exc).__name__}: {exc}")
+            else:
+                loaded.append(name)
+        if len(waiting) == len(files):
+            problems += [unnamed[name] for name, _, _ in waiting]
+            break
+        files = waiting
+    return Answer({"loaded": loaded, "problems": problems})
 
 
 class ToolError(Exception):

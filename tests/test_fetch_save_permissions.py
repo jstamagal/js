@@ -20,7 +20,7 @@ def fake_aria(monkeypatch):
         directory = Path(next(arg[6:] for arg in argv if arg.startswith("--dir=")))
         partial = directory / next(arg[6:] for arg in argv if arg.startswith("--out="))
         partial.write_bytes(b"new payload")
-        return SimpleNamespace(returncode=0, poll=lambda: 0)
+        return SimpleNamespace(returncode=0, poll=lambda: 0, terminate=None)
 
     monkeypatch.setattr(tool_binaries.subprocess, "Popen", start)
 
@@ -107,7 +107,7 @@ else:
         directory = Path(next(arg[6:] for arg in argv if arg.startswith('--dir=')))
         partial = directory / next(arg[6:] for arg in argv if arg.startswith('--out='))
         partial.write_bytes(b'payload')
-        return SimpleNamespace(returncode=0, poll=lambda: 0)
+        return SimpleNamespace(returncode=0, poll=lambda: 0, terminate=None)
     tool_binaries.subprocess.Popen = start
     tool_binaries.download_with_aria2('fake-aria', 'https://example.test/file', target, timeout_s=5)
 assert stat.S_IMODE(target.stat().st_mode) == 0o666 & ~mask

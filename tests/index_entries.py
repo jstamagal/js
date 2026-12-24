@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from js import session_index, session_query as Q
+from js import session_index
 
 
 def entries() -> list[dict[str, Any]]:
@@ -25,8 +25,9 @@ def by_path() -> dict[str, dict[str, Any]]:
 
 def search(text: str) -> dict[str, float]:
     """Session path -> BM25 score for the words of `text`, as the picker
-    searches."""
-    expression = Q.fts_expression(Q.parse_query(text, now=0, home="/", cwd="/"))
+    searches, once the index is caught up."""
+    session_index.catch_up()
+    expression = " AND ".join(f'"{word}"*' for word in text.split())
     with closing(sqlite3.connect(session_index.db_path())) as connection:
         try:
             return dict(connection.execute(
@@ -37,7 +38,9 @@ def search(text: str) -> dict[str, float]:
 
 
 def rows(path: str) -> list[list[Any]]:
-    """The message rows stored for the session at `path`."""
+    """The message rows stored for the session at `path`, once the index is
+    caught up."""
+    session_index.catch_up()
     with closing(sqlite3.connect(session_index.db_path())) as connection:
         found = connection.execute("SELECT rows FROM sessions WHERE path = ?", (path,)).fetchone()
     return json.loads(found[0]) if found else []

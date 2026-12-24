@@ -283,6 +283,10 @@ def descendants(root_pid: int) -> list[tuple[int, int]]:
     return found
 
 
+def session_members(sid: int) -> list[int]:
+    return [pid for pid, _parent, _group, session in _processes() if session == sid]
+
+
 def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     """Append one line to KILL_LOG_FILE (unset = ~/.js/var/log/kill.log): when,
     which command, the pids hit, and the js calls that led to the kill."""
@@ -314,7 +318,7 @@ def _signal_tree(proc: subprocess.Popen) -> None:
     does, and so does any job-control shell) stays in it; killing the group
     alone left those running and the box busy. Returns without waiting for
     them to die."""
-    members = [pid for pid, _parent, _group, session in _processes() if session == proc.pid]
+    members = session_members(proc.pid)
     _log_kill(proc, members)
     for pid in members:
         with contextlib.suppress(OSError):

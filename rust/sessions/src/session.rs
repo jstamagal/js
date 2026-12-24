@@ -258,8 +258,7 @@ impl Session {
         self.command.iter().skip(1).any(|part| part == "-C" || (part.starts_with("-C") && !part.starts_with("--")))
     }
 
-    /// Subagent and script runs first, then empty, then quick
-    /// (`session_query.kind`).
+    /// Subagent and script runs first, then empty, then quick.
     pub fn kind(&self, rules: &Settings) -> Kind {
         let task = is_generated(&self.stem) && self.stem.starts_with("task-");
         if self.mode.as_deref() == Some("subagent") || self.parent.is_some() || self.filed_as_subagent || task {

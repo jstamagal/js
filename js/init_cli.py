@@ -159,16 +159,6 @@ def _template(name: str) -> Template:
     return Template(_text(name))
 
 
-def _make_file(path: Path, text: str) -> bool:
-    """Create ``path`` holding ``text``; False when something is already there."""
-    try:
-        with open(path, "x", encoding="utf-8") as handle:
-            handle.write(text)
-    except FileExistsError:
-        return False
-    return True
-
-
 def _make_dir(path: Path) -> bool:
     """Create the directory ``path``; False when something is already there."""
     try:
@@ -200,7 +190,7 @@ class _Report:
         self.kept: list[str] = []
 
     def file(self, rel: str, text: str) -> None:
-        (self.made if _make_file(self.directory / rel, text) else self.kept).append(rel)
+        (self.made if init_home.make_file(self.directory / rel, text) else self.kept).append(rel)
 
     def dir(self, rel: str) -> bool:
         made = _make_dir(self.directory / rel)
@@ -240,7 +230,7 @@ def _skeleton(report: _Report) -> None:
     for name in PROJECT_DIRS:
         (layer / name).parent.mkdir(parents=True, exist_ok=True)
         if inner.dir(name):
-            _make_file(layer / name / _KEEP, "")
+            init_home.make_file(layer / name / _KEEP, "")
     inner.made += paths.make_layer_links(layer)
     if fresh:
         report.made.append(".js/")
@@ -316,8 +306,8 @@ def run_init_agent(name: str, *, manifest: dict | None = None, prompt: str = "",
         if (paths.defaults_dir() / "agents" / rel).is_dir():
             msgs.warn(msgs.INIT_AGENT_SHADOWS_STOCK, agent=name)
         target.mkdir(parents=True)
-        _make_file(target / "agent.yaml", yaml_text)
-        _make_file(target / "01-prompt.md", prompt_text)
+        init_home.make_file(target / "agent.yaml", yaml_text)
+        init_home.make_file(target / "01-prompt.md", prompt_text)
     except FileExistsError:
         msgs.warn(msgs.INIT_AGENT_EXISTS, agent=name, path=target)
         return 1

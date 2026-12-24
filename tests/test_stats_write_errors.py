@@ -4,7 +4,7 @@ import ai
 import pytest
 from turn_driver import js
 
-from js import bench, messages, runtime, stats
+from js import atomic, bench, messages, runtime, stats
 from js.config import InvocationSources
 from js.model_client import ModelStreamResult
 
@@ -34,7 +34,7 @@ def test_prompt_stats_directory_reports_error_and_preserves_turn_result(tmp_path
     else:
         assert messages.NO_ANSWER.words() in captured.err
     assert sentinel.read_text() == "keep"
-    assert not list(tmp_path.glob(".stats-*.tmp"))
+    assert not list(tmp_path.glob(".*.tmp"))
 
 
 def test_prompt_stats_write_failure_does_not_replace_existing_file(tmp_path, monkeypatch, capsys):
@@ -43,7 +43,7 @@ def test_prompt_stats_write_failure_does_not_replace_existing_file(tmp_path, mon
     target = tmp_path / "stats.json"
     target.write_text("original")
 
-    replace = stats.os.replace
+    replace = atomic.os.replace
 
     def fail(source, destination):
         # Only the stats file's publication fails: the run's own files
@@ -52,13 +52,13 @@ def test_prompt_stats_write_failure_does_not_replace_existing_file(tmp_path, mon
             raise PermissionError("injected output failure")
         replace(source, destination)
 
-    monkeypatch.setattr(stats.os, "replace", fail)
+    monkeypatch.setattr(atomic.os, "replace", fail)
     assert js(monkeypatch, "--no-save", "--stats-json", str(target), "-p", "question") == 1
     captured = capsys.readouterr()
     assert "injected output failure" in captured.err
     assert "answer" in captured.out
     assert target.read_text() == "original"
-    assert not list(tmp_path.glob(".stats-*.tmp"))
+    assert not list(tmp_path.glob(".*.tmp"))
 
 
 def test_original_turn_failure_is_not_hidden_by_requested_stats(tmp_path, monkeypatch, capsys):

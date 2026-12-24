@@ -141,7 +141,7 @@ def test_a_turn_on_a_context_with_a_ceiling_offers_only_the_tools_within_it(tmp_
 
 def test_a_turn_on_a_context_with_a_ceiling_starts_no_mcp_server(tmp_path, monkeypatch):
     read, _ = turn_driver.recording("read")
-    monkeypatch.setattr(runtime.mcp_hosts, "MCPHost", lambda *a, **k: pytest.fail("no MCP host under a ceiling"))
+    monkeypatch.setattr("js.mcp.host.MCPHost", lambda *a, **k: pytest.fail("no MCP host under a ceiling"))
     servers = type("Servers", (), {"servers": ("files",)})()
     context = ToolContext(cwd=tmp_path)
     context.tool_ceiling = frozenset({"read"})
