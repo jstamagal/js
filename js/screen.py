@@ -565,12 +565,16 @@ class Windows:
 
     def show_reply(self) -> None:
         """Put the first line of the last reply at the top of the current
-        window. One that the end of the output shows whole stays there."""
+        window. One that the end of the output shows whole stays there, and
+        the view with it while more of the reply comes."""
         view = self._views[self.current]
-        top = view.scrollback.reply_line()
+        scrollback = view.scrollback
+        top = scrollback.reply_line()
         if top is not None and self.shown_lines(view) is not None:
             view.window.show_from(top)
-            view.scrollback.moved()
+            if scrollback.streaming() and scrollback.following():
+                scrollback.hold(scrollback.line_count - 1)
+            scrollback.moved()
             self._moved(view)
 
     def mark_folds(self) -> None:
