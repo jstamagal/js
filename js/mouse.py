@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.data_structures import Point
+from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.key_binding.bindings.mouse import typical_mouse_events, xterm_sgr_mouse_events
 from prompt_toolkit.keys import Keys
@@ -51,6 +52,7 @@ IN_USE_S = 1.0
 SENT_S = 0.1
 
 _WHEEL = {MouseEventType.SCROLL_UP: -1, MouseEventType.SCROLL_DOWN: 1}
+_UNFINISHED = re.compile(r"\x1b\[<[\d;]*\Z")
 _WORD = re.compile(r"[\w@%+~./:=?&#$-]+")
 # A place in a scrollback: a line, as its block and which of its lines, and a
 # cell of that line, counted on over the rows it wraps to.
@@ -62,6 +64,19 @@ def report_drags(output: Output) -> None:
     a button held. prompt_toolkit asks for every move of the mouse."""
     output.enable_mouse_support = lambda: output.write_raw("\x1b[?1002h\x1b[?1006h")  # type: ignore[method-assign]
     output.disable_mouse_support = lambda: output.write_raw("\x1b[?1006l\x1b[?1002l")  # type: ignore[method-assign]
+
+
+def _hold_unfinished(parser: Vt100Parser) -> None:
+    """Have ``parser`` wait for the rest of a mouse event that came in part, as
+    over a slow line, where it would soon read it as Esc and typed text."""
+    feed, flush, tail = parser.feed, parser.flush, [""]
+
+    def remember(data: str) -> None:
+        tail[0] = (tail[0] + data)[-32:]
+        feed(data)
+
+    parser.feed = remember  # type: ignore[method-assign]
+    parser.flush = lambda: None if _UNFINISHED.search(tail[0]) else flush()  # type: ignore[method-assign]
 
 
 def read(data: str) -> MouseEvent | None:
@@ -126,6 +141,8 @@ class Mouse:
         keys, feed = app.key_processor, app.key_processor.feed_multiple
         keys.feed_multiple = lambda presses, first=False: feed(self.take(presses), first)  # type: ignore[method-assign]
         keys.before_key_press += lambda _: self._clear()
+        if (parser := getattr(app.input, "vt100_parser", None)) is not None:
+            _hold_unfinished(parser)
 
     @contextlib.contextmanager
     def given_back(self) -> Iterator[None]:

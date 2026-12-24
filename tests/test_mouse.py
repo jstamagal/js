@@ -102,6 +102,22 @@ def test_a_wheel_event_inside_a_key_sequence_does_not_end_it():
     asyncio.run(test())
 
 
+def test_an_event_that_comes_in_two_pieces_is_not_read_as_escape_and_text():
+    async def test():
+        async with live_screen() as live:
+            _lines(live)
+            bottom, wheel = live.shown()[1], _sent(UP, 20, 3)
+            for cut in range(3, len(wheel)):
+                for piece in (wheel[:cut], wheel[cut:]):
+                    live.app.input.send_text(piece)
+                    await asyncio.sleep(live.app.ttimeoutlen * 2)
+            live.paint()
+            assert live.shown()[1] == bottom - 3 * (len(wheel) - 3)
+            assert live.app.current_buffer.text == ""
+
+    asyncio.run(test())
+
+
 def test_the_wheel_scrolls_the_window_it_is_over_on_a_split_screen():
     async def test():
         async with live_screen() as live:
