@@ -9,6 +9,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from js.loop_controller import _fresh_argv, _stop_child, child_argv, parse_limit
 
 
@@ -159,6 +161,29 @@ def test_stop_child_reaps_residual_process_group_member(tmp_path: Path):
         except ProcessLookupError:
             pass
         child.wait()
+
+
+@pytest.mark.parametrize("sent", [signal.SIGTERM, signal.SIGHUP], ids=["term", "hup"])
+def test_a_loop_told_to_end_ends_its_run(tmp_path: Path, sent):
+    pid_path = tmp_path / "pid"
+    controller = ("import signal,sys;signal.signal(signal.SIGHUP,signal.SIG_DFL);"  # `nohup` has it ignored
+                  "from js.loop_controller import run;"
+                  "sys.exit(run(['--loop','2'],'2',prompt='task',"
+                  "child_command=['sh','-c','echo $$ > new; mv new pid; exec sleep 30']))")
+    parent = subprocess.Popen([sys.executable, "-c", controller], cwd=tmp_path, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 10
+        while not pid_path.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        run_pid = int(pid_path.read_text())
+        os.kill(parent.pid, sent)
+        assert parent.wait(timeout=10) == 130
+        assert _ended(run_pid)
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait()
 
 
 def test_interrupt_kills_detached_group_when_js_ignores_signals(tmp_path: Path):

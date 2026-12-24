@@ -9,7 +9,7 @@ from pathlib import Path
 from repl_driver import turn_stub
 from turn_driver import config, js, one_turn, reply
 
-from js import runtime, session_store
+from js import console, runtime, session_store
 from js.memory import load_replay_messages
 from js.toolkit import ToolContext
 from js.toolkit.core import Tool
@@ -74,6 +74,7 @@ def test_prompt_mode_sigterm_keeps_the_turn(monkeypatch, tmp_path):
         os.kill(os.getpid(), signal.SIGTERM)
 
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
+    monkeypatch.setattr(console, "end_within_limit", lambda: None)
     before = signal.getsignal(signal.SIGTERM)
     assert js(monkeypatch, "--session", "termed", "-p", "look") == 130
     session = session_store.folder_for(Path.cwd()) / "termed" / "session.jsonl"
