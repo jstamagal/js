@@ -34,6 +34,7 @@ from js import (
     held,
     jail,
     media,
+    model_metadata,
     paranoid,
     paths,
     persona,
@@ -1001,7 +1002,7 @@ def test_dash_C_runs_the_model_tools_in_the_jail(monkeypatch, tmp_path, operator
         return _fake_stream_result("ok")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
-    monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
+    monkeypatch.setattr(model_metadata, "accepts_image_input", lambda *a, **k: False)
 
     assert cli.main(["-C", str(target), "-p", "hi", "-n", "-q"]) == 0
 

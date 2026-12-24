@@ -39,7 +39,7 @@ from pathlib import Path
 
 import httpx2
 
-from . import atomic, model_catalog, model_matching, paths, providers, request_params
+from . import atomic, model_catalog, model_matching, paths, providers, request_params, settings
 
 _CACHE_VERSION = 1
 FETCH_TIMEOUT_S = 30.0
@@ -145,10 +145,8 @@ def ensure_fresh() -> None:
     """Start a background refresh when there is no list, or when it is older
     than MODEL_CATALOG_AGE_MAX and auto-refresh is on; never waits on the
     network."""
-    from . import model_metadata
-
-    age_max = float(model_metadata._policy("MODEL_CATALOG_AGE_MAX"))
-    if not _cached() or (model_metadata._policy("MODEL_CATALOG_AUTO_REFRESH") and is_stale(age_max)):
+    age_max = float(settings.live_value("MODEL_CATALOG_AGE_MAX"))
+    if not _cached() or (settings.live_value("MODEL_CATALOG_AUTO_REFRESH") and is_stale(age_max)):
         model_catalog.refresh_in_background(age_max, "js.opencode_go_prices", cache_dir() / "refresh.claim")
 
 

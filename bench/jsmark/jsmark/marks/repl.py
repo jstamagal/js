@@ -712,12 +712,13 @@ def _held(s: Session) -> list[float]:
 # What Tab completes after a command of each completion kind js declares
 # (`Command.complete`): the text typed before Tab.
 COMPLETE_INPUT = {"set": ["/set WINDOW_CL", "/set ", "/set WINDOW_CLOSE "], "fset": ["/fset ", "/fset THE"],
-                  "path": ["{verb} {files}/tr", "{verb} {files}/"], "events": ["{verb} ", "{verb} t"]}
+                  "path": ["{verb} {files}/tr", "{verb} {files}/"], "events": ["{verb} ", "{verb} t"],
+                  "agents": ["{verb} ", "{verb} sub"], "models": ["{verb} ", "{verb} jsm"]}
 COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings",
                     "path": "completion-names", "events": "completion-names"}
 # Name kinds the spec asks Tab to complete; a build that declares none of
 # them for any command has nothing to time there (reported, not a case).
-SPEC_NAME_KINDS = ("agent", "model", "session", "skill")
+SPEC_NAME_KINDS = ("agents", "models", "sessions", "skills")
 
 
 def completion_cases(sf: dict) -> list[ReplCase]:
@@ -745,7 +746,7 @@ def not_offered(sf: dict) -> dict[str, str]:
     kinds = set(sf["completions"].values())
     for kind in SPEC_NAME_KINDS:
         if kind not in kinds:
-            out[f"completion of {kind} names"] = f"no command declares {kind} completion (Command.complete)"
+            out[f"completion of {kind}"] = f"no command declares {kind} completion (Command.complete)"
     if not any(verb == "window" for verb in sf["completions"]):
         out["completion of /window ops"] = "/window declares no completion"
     out["moving through the model picker"] = ("the picker lists the models of logged-in providers, and a login "
@@ -1715,6 +1716,10 @@ def prepare(bench) -> dict:
     history = home / "var" / "sessions" / "history.jsonl"
     history.parent.mkdir(parents=True, exist_ok=True)
     history.write_text("".join(json.dumps({"text": f"jsmark history {n}", "cwd": str(project)}) + "\n" for n in range(2000)))
+    # a model list for /model to complete; its provider has no login, so no run is on it
+    cache = home / "var" / "cache" / "models-cache.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"jsmark-cached": {"models": [f"model-{n}" for n in range(200)]}}))
     env = homes.child_env(bench.js_root, home, user)
     for which in ("standard", "deep"):
         chat.install(bench.python, env, home, project, f"jsmark-{which}", which)

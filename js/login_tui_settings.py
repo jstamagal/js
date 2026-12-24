@@ -665,6 +665,8 @@ class SettingsView(RowsView):
         except (OSError, settings_file.SettingsFileError) as exc:
             return msgs.LOGIN_NOT_SAVED_SETTING.text(error=exc)
         self.app.reload_settings()
+        if entry.name == "MODEL_ROLES":
+            self.app.back_to_root("roles")  # what is open there may be of a role that is gone
         source = self.app.collected.sources.get(entry.name)
         shown = shown_value(entry, self.value(entry), self.app.hidden)[0]
         if value is REMOVE and source is None:

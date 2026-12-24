@@ -3,6 +3,7 @@ headless through `cli.main`, writing the real files under the test's home."""
 
 from __future__ import annotations
 
+import json
 import sys
 
 import pytest
@@ -496,3 +497,33 @@ def test_t_in_the_checklist_tests_a_model_and_shows_its_answer(monkeypatch):
     assert cli.main(["auth", "models", "box"]) == 0
     assert tested == ["second"]
     assert any("an answer" in frame for frame in frames)
+
+
+def test_the_roles_reset_while_the_fallbacks_of_one_are_open_close_its_list():
+    model_roles.set_role(paths.global_settings_file(), "tiny", Entry("box/x", ("box/y",)))
+    screen = login_tui.LoginScreen()
+    at = list(model_roles.names(None)).index("tiny")
+    for key in ("3", *["down"] * at, "f", "4", "/", *"MODEL_ROLES", "c-r", "escape", "3"):
+        screen.key(key, key)
+    assert not _roles()
+    screen.top().body(80, 24)
+
+
+def test_the_screen_opens_on_a_role_whose_provider_name_cannot_be_and_names_it():
+    path = paths.global_settings_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"MODEL_ROLES": {"tiny": {"model": "bad!/x", "fallback": ["worse!/y"]}}}))
+    screen = login_tui.LoginScreen()
+    assert "bad!" in screen.status[1]
+    at = list(model_roles.names(None)).index("tiny")
+    for key in ("3", *["down"] * at, "f", "escape", "e", "escape", "enter"):
+        screen.key(key, key)
+        screen.top().body(80, 24)
+
+
+def test_a_typed_model_whose_provider_name_cannot_be_is_not_saved(monkeypatch):
+    # Saved, it would stop the screen itself from opening again.
+    drive(monkeypatch, _role("tiny") + ENTER + DRAW + "bad!/x" + ENTER + DRAW + ENTER + DRAW + ESC + "q" + "q", "q")
+    cli.main(["auth", "login"])
+    assert not _roles()
+    assert cli.main(["auth", "login"]) == 0

@@ -15,7 +15,7 @@ import termios
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -72,22 +72,50 @@ def leave_closed_terminals() -> None:
             os.dup2(nothing.fileno(), fd)
 
 
-# How long a js whose terminal has closed has to end by itself.
-HANGUP_LIMIT_S = 10
+# How long a js told to end, or whose terminal has closed, has to end by itself.
+STOP_LIMIT_S = 10
 
 
-def end_after_hangup() -> None:
-    """Kill this process and all it started HANGUP_LIMIT_S from now, if it is
-    still there: one that is stuck has nobody left to stop it. Called in a
-    signal handler, which may have interrupted `threading` with its lock held."""
+def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
+    """Kill this process and all it started STOP_LIMIT_S from now, after
+    ``last``, if it is still there: one that is stuck sees no signal. Called in
+    a signal handler, which may have interrupted `threading` with its lock held."""
     def end() -> None:
-        time.sleep(HANGUP_LIMIT_S)
+        time.sleep(STOP_LIMIT_S)
+        with contextlib.suppress(Exception):
+            last()
         for pid, _group in descendants(os.getpid()):
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
         os._exit(1)
 
     _thread.start_new_thread(end, ())
+
+
+@contextlib.contextmanager
+def stopped_like_ctrl_c() -> Iterator[None]:
+    """While it lasts SIGTERM (a runner, `timeout`) and SIGHUP (the terminal
+    closes) end the body like ^C. The first counts: a shell passes on the
+    SIGHUP js gets from the terminal too, and a logout sends both."""
+    previous: dict[int, Any] = {}
+
+    def stop(*_: object) -> None:
+        for number in previous:
+            signal.signal(number, lambda *_: None)
+        end_within_limit()
+        leave_closed_terminals()
+        raise KeyboardInterrupt
+
+    with contextlib.suppress(ValueError):  # not the main thread: no signal hook
+        previous[signal.SIGTERM] = signal.signal(signal.SIGTERM, stop)
+        if signal.getsignal(signal.SIGHUP) is signal.SIG_DFL:  # `nohup` has it ignored
+            previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            if handler is not None:
+                signal.signal(number, handler)
 
 
 # Seconds between redraws of a running command's output, and how long a

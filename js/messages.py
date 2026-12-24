@@ -348,6 +348,14 @@ def duration(seconds: float) -> str:
     return DURATION_SECONDS.words(s=secs)
 
 
+def size(count: float) -> str:
+    """Bytes in the largest unit they fill: `512 B`, `1.5 KB`, `2.0 GB`."""
+    unit = 0
+    while count >= 1024 and unit < 3:
+        count, unit = count / 1024, unit + 1
+    return (TOOL_SIZE_BYTES, TOOL_SIZE_KILOBYTES, TOOL_SIZE_MEGABYTES, TOOL_SIZE_GIGABYTES)[unit].words(value=count)
+
+
 # ---------------------------------------------------------------------------
 # The entries. Grouped by where the operator meets them, each group under a
 # `# --- Name ---` line, which the demo's headings read (`js.demo`).
@@ -2166,8 +2174,6 @@ CHAT_OPEN_ELSEWHERE = Message("This chat is open in pid {pid}. Close that js fir
 CHAT_READ_ONLY = Message("This chat is open read-only because pid {pid} holds it: nothing from this run is saved to it · chat {path}")
 ROTATE_BAD_AGE = Message("Not an age: {age!r}. Use 30d, >30d, <7d, 12h or 2w.")
 ROTATE_BAD_FORMAT = Message("ROTATE_FORMAT is {format!r}; it takes one of: {formats}.")
-ROTATE_SIZE_BYTES = Message("{count} B", banner=False)
-ROTATE_SIZE = Message("{value:.1f} {unit}", banner=False)
 ROTATE_WOULD = Message("{size:>10}  {path}", banner=False)
 ROTATE_WOULD_SKIP = Message("    in use  {path}", banner=False)
 ROTATE_DRY_SUMMARY = Message("Would rotate {files} files: {before} now, about {after} as {format}, freeing about {freed}.")
@@ -2858,13 +2864,7 @@ CONNECT_TIMED_OUT = "no connection after {seconds:g}s (CONNECT_TIMEOUT)"
 
 RESPONSES_STREAM_FAILED = Message("OpenAI Responses stream failed", banner=False)
 
-SAMPLING_SAMPLING_MUST_BE_A_NUMBER = Message("sampling.{key} must be a number", banner=False)
-
 SAMPLING_SAMPLING_MUST_BE_A_FINITE_NUMBER = Message("sampling.{key} must be a finite number", banner=False)
-
-SAMPLING_SAMPLING_MUST_BE_AN_INTEGER = Message("sampling.{key} must be an integer", banner=False)
-
-SAMPLING_MUST_BE_A_LIST_OF_STRINGS = Message("sampling.{key} must be a JSON list of strings", banner=False)
 
 EVENT_HANDLER_COMMAND_UNSUPPORTED = Message("unsupported event handler command: {value}", banner=False)
 
@@ -2920,11 +2920,13 @@ SETTING_VALUE_SECRET = Message("<set>", banner=False)
 
 EVENT_HANDLER_REGISTERED = Message("on {prefix}{event} = {handler}", banner=False)
 
-TOOL_SIZE_BYTES = Message("{count} B", banner=False)
+TOOL_SIZE_BYTES = Message("{value} B", banner=False)
 
 TOOL_SIZE_KILOBYTES = Message("{value:.1f} KB", banner=False)
 
 TOOL_SIZE_MEGABYTES = Message("{value:.1f} MB", banner=False)
+
+TOOL_SIZE_GIGABYTES = Message("{value:.1f} GB", banner=False)
 
 COUNT_ONE = Message("{number} {noun}", banner=False)
 

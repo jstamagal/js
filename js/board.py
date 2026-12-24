@@ -389,21 +389,17 @@ class Pickups:
         self.posted: set[str] = set()
 
     def __call__(self) -> None:
+        from . import resume_view  # its history_record loads the SDK, which `js say` does without
+
         messages = self.messages
         results = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages[self.seen:]
                    if m.get("role") == "tool"}
         loads: list[tuple[str, str]] = []
         for message in messages[self.seen:]:
             for call in message.get("tool_calls") or () if message.get("role") == "assistant" else ():
-                function = call.get("function") or {}
-                if function.get("name") != self.discovery:
-                    continue
-                try:
-                    load = str((json.loads(function.get("arguments") or "{}") or {}).get("load") or "")
-                except (ValueError, AttributeError):
-                    continue
-                if load:
-                    loads.append((load, call.get("id")))
+                if ((call.get("function") or {}).get("name") == self.discovery
+                        and (load := resume_view.call_args(call)[1].get("load"))):
+                    loads.append((str(load), call.get("id")))
         self.seen = len(messages)
         for load, call_id in loads:
             if load in self.posted or results.get(call_id, "").lstrip().startswith("ERROR"):

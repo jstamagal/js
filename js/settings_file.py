@@ -444,10 +444,11 @@ def locked(path: Path) -> Iterator[None]:
         yield
 
 
-def write_text(path: Path, text: str) -> None:
-    """Replace the file at ``path`` with ``text`` in one step, its mode kept."""
+def write_text(path: Path | str, text: str, *, mode: int | None = 0o600) -> None:
+    """Replace the file at ``path``, through any link, with ``text`` in one
+    step, its mode kept; ``mode`` is a new file's (`atomic.write`)."""
     path = Path(path).resolve(strict=False)
-    atomic.write(path, text.encode("utf-8"), mode=path.stat().st_mode & 0o7777 if path.exists() else 0o600)
+    atomic.write(path, text.encode("utf-8"), mode=path.stat().st_mode & 0o7777 if path.exists() else mode)
 
 
 def update(path: Path, values: Mapping[str, Any]) -> bool:

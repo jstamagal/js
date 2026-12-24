@@ -336,7 +336,7 @@ def _wake_due(state: ReplState, stopped: float | None = None) -> bool:
     unread or something came for it on the board; after the owner stopped a
     turn at ``stopped``, only what came on the board since."""
     main = runtime.T.STOCK_CONTEXT
-    return (state.running and bool(settings.live_bool_setting(state.settings, ("SUBAGENT_WAKE",), True))
+    return (state.running and settings.knob(state.settings, "SUBAGENT_WAKE")
             and (stopped is None and bool(task_jobs.unread(main.task_owner)) or board.wake_due(main.seat, stopped or 0.0)))
 
 
@@ -932,8 +932,10 @@ class Repl:
     _route_asks: tuple | None = field(init=False, default=None)
     # The closing of the screen, once `exit` or EOF has asked for it.
     _closing: asyncio.Future | None = field(init=False, default=None)
-    # The terminal has closed.
+    # The terminal has closed, or a SIGTERM came.
     _hung_up: bool = field(init=False, default=False)
+    # The signal that ended the session, 0 when none did.
+    stopped_by: int = field(init=False, default=0)
     # The snippet failure that ends the session.
     _failure: snippets.SnippetError | None = field(init=False, default=None)
 
@@ -984,15 +986,17 @@ class Repl:
         turns = self.turns = Turns(cfg, state, telemetry, sup)
         turns.on_end = self._after
         turns.give_back = self._give_back
-        # Python sets signal handlers on its main thread alone; `nohup` has the signal ignored.
-        if (threading.current_thread() is threading.main_thread()
-                and signal.getsignal(signal.SIGHUP) is signal.SIG_DFL):
-            def hung_up(*_: object) -> None:
-                # Not the loop's own handler: a loop that is stuck would never run it.
-                console.end_after_hangup()
-                loop.call_soon_threadsafe(self._on_hangup)
 
-            ending.callback(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, hung_up))
+        def stop(number: int, _frame: object) -> None:
+            # Not the loop's own handler: a loop that is stuck would never run it.
+            console.end_within_limit(lambda: self.windows.windows.mouse.give_back())
+            self.stopped_by = self.stopped_by or number
+            loop.call_soon_threadsafe(self._on_hangup)
+
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            # Python sets signal handlers on its main thread alone; `nohup` has SIGHUP ignored.
+            if threading.current_thread() is threading.main_thread() and signal.getsignal(number) is signal.SIG_DFL:
+                ending.callback(signal.signal, number, signal.signal(number, stop))
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
         ending.callback(lambda: repl_state.emit_session_event(state, telemetry, turns.cfg, "session_end"))
@@ -1260,10 +1264,11 @@ class Repl:
         return self._close()
 
     def _on_hangup(self) -> None:
-        """The terminal closes: the session ends as ^D ends it, and what it
-        started with it. Nobody is there to press ^D again, so a tool call
-        nothing can interrupt is waited for no longer than _HANGUP_WAIT_S."""
-        if self._hung_up:  # a shell passes the signal on that js gets from the terminal too
+        """The terminal closes, or a SIGTERM came: the session ends as ^D ends
+        it, and what it started with it. Nobody is there to press ^D again, so a
+        tool call nothing can interrupt is waited for no longer than
+        _HANGUP_WAIT_S."""
+        if self._hung_up:  # a shell passes the SIGHUP on that js gets from the terminal too
             return
         self._hung_up = True
         console.leave_closed_terminals()
@@ -1536,7 +1541,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         session_text.refresh(session.turns.cfg.session_file)
     except Exception as exc:  # noqa: BLE001 - it is derived: the summary and a switch to another chat go on
         msgs.warn(msgs.ERROR_OF_KIND, kind=type(exc).__name__, error=exc)
-    code = 0
+    code = 128 + signal.SIGTERM if session.stopped_by == signal.SIGTERM else 0
     if (cap := run_cap.active()) is not None and cap.ran_out is not None:
         message, fields = cap.ran_out_line()
         msgs.warn(message, **fields)

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import messages as msgs, paths, session_store, snippets
+from .. import messages as msgs, paths, resume_view, session_store, snippets
 from .task_jobs import task_label
 
 if TYPE_CHECKING:
@@ -64,24 +64,6 @@ class Interrupted:
     @property
     def job_id(self) -> str:
         return self.handle.partition(".")[0]
-
-
-def _text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
-    return ""
-
-
-def _arguments(call: dict) -> dict:
-    raw = (call.get("function") or {}).get("arguments")
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
 
 
 def _records(session_file: Path):
@@ -155,14 +137,14 @@ class _Reader:
         if role == "assistant":
             for call in message.get("tool_calls") or ():
                 if (call.get("function") or {}).get("name") == "task" and call.get("id"):
-                    self.calls[call["id"]] = (_arguments(call), ts)
+                    self.calls[call["id"]] = (resume_view.call_args(call)[1], ts)
         elif role == "tool":
             call = self.calls.pop(message.get("tool_call_id") or "", None)
             if call is not None:
                 # A subagent the call starts starts after the call was made.
-                self.result(_text(message.get("content")), *call)
+                self.result(resume_view.content_text(message.get("content")), *call)
         elif role == "user":
-            for job_id in _NOTE_ENDED.findall(_text(message.get("content"))):
+            for job_id in _NOTE_ENDED.findall(resume_view.content_text(message.get("content"))):
                 self.end_job(job_id)
 
 
