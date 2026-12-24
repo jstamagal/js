@@ -248,7 +248,8 @@ def directive_cases(px: Prompt) -> list[PromptCase]:
                    {"subsystem": "file", "form": "large"}),
         PromptCase("includes", "not-text", lambda: px.expand(f"[!{{file {px.work / 'not-utf8.md'}}}]"), equals("[]"),
                    {"subsystem": "file", "form": "not-text"}),
-        PromptCase("includes", "tilde-path", lambda: px.expand("[!{file ~/.gitconfig}]"), contains("JS Mark"),
+        PromptCase("includes", "tilde-path", lambda: px.expand(f"!{{file ~/{os.path.relpath(small, Path.home())}}}"),
+                   equals("jsmark-included-small\n"),
                    {"subsystem": "file", "form": "tilde"}),
     ]
     # Shell and Code: every code subsystem, inline and fenced, ok, failing, partial
@@ -337,7 +338,7 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
         for exchange in settled.prompt_spec.exchanges:
             if exchange.user is not None:
                 text = px.M.expand_user(exchange, settled.config, prompt)
-                word = px.M.control_word(text)
+                word = px.M.control_word(exchange.user, text, prompt)
                 texts.append(f"user[{word or ''}]: {text}")
                 if word == px.M.PASS:
                     continue

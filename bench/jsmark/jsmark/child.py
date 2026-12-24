@@ -54,9 +54,11 @@ def tool_env(work: Path):
     else:
         http, port = start_http(ws)
     standins.redirect_search(port)
-    from js.toolkit import jev, web_search
+    import typesafe_sdk
 
-    jev._client = standins.JevClient
+    from js.toolkit import web_search
+
+    typesafe_sdk.TypeSafeClient = standins.JevClient
     # grok_search goes through the saved cpa login; the bench home has none.
     web_search._grok_route = lambda context: (f"http://127.0.0.1:{port}", "jsmark-standin-key", "")
     # browse hands obscura a fixed settle window (a constant, not a setting);
