@@ -17,6 +17,7 @@ from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_s
 from . import (
     browser,
     bus_tools,
+    descriptions,
     discovery,
     fetch,
     fs_tools,
@@ -930,17 +931,22 @@ def _rendered_description(description: str, present: frozenset[str], tool: str) 
 
 
 @cache
-def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> ToolRegistry:
+def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> tuple[ToolRegistry, dict]:
+    """The registry, and the description files it was built from as they were."""
+    return build_default_registry(prompt_roots or None, flags=flags), descriptions.stamps()
+
+
+@lru_cache(maxsize=1)
+def _edited_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...], _stamps: frozenset) -> ToolRegistry:
     return build_default_registry(prompt_roots or None, flags=flags)
 
 
 def reload_descriptions() -> None:
     """Read every tool description file again: the registries built from
     now on carry what the files say now (`/tools edit`)."""
-    from .descriptions import reset_cache
-
-    reset_cache()
+    descriptions.reset_cache()
     _cached_registry.cache_clear()
+    _edited_registry.cache_clear()
 
 
 def registry_for_roots(
@@ -956,7 +962,19 @@ def registry_for_roots(
     Building is not free — it walks every root and reads every description file — so
     results are cached on the exact inputs that determine them.
     """
-    return _cached_registry(tuple(prompt_roots or ()), tuple(flags))
+    return _cached_registry(tuple(prompt_roots or ()), tuple(flags))[0]
+
+
+def registry_for_workers(prompt_roots: Sequence[Path] | None, flags: tuple[str, ...]) -> ToolRegistry:
+    """The registry the subagents of a task call select from, its parameters
+    described as the files say now: `registry_for_roots`'s, unless one of the
+    files it was built from was edited since or the directory is another."""
+    roots = tuple(prompt_roots or ())
+    registry, built_from = _cached_registry(roots, tuple(flags))
+    now = descriptions.stamps()
+    if all(path in now and now[path] == stamp for path, stamp in built_from.items()):
+        return registry
+    return _edited_registry(roots, tuple(flags), frozenset(now.items()))
 
 
 def build_default_registry(
@@ -967,7 +985,6 @@ def build_default_registry(
 ) -> ToolRegistry:
     """Assemble the supplied suites, using the stock surface by default; the
     agent roots give the task tool its list (`described_agents`)."""
-    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
@@ -977,7 +994,7 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
+            ("meta", (*skill.tools(), task_tool(prompts_root, flags))),
             ("media", generate.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
@@ -988,6 +1005,12 @@ def build_default_registry(
             ("board", bus_tools.board_tools()),
         )
     return _registry_from_tools(tuple(replace(tool, source=source) for source, tools in suites for tool in tools))
+
+
+def task_tool(prompts_root: Path | Sequence[Path] | None, flags: tuple[str, ...]) -> Tool:
+    """The task tool, listing the agents the agent roots hold now."""
+    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
+    return subagents.tools(flags, agents=described_agents(by_id))[0]
 
 
 def stock_registry() -> ToolRegistry:

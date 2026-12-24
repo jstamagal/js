@@ -83,23 +83,25 @@ def activity(worker: Worker, now: float | None = None) -> tuple[str, str]:
     """(state, what it is doing) for ``worker`` right now. The state is one
     of `STATES` for a node that is not running, else a running phase."""
     now = time.monotonic() if now is None else now
-    if worker.state == "queued":
+    state = worker.state
+    if state == "queued":
         gate = subagent_gate.GATE
         return "queued", f"waiting {age(now - worker.created)} for a slot: SUBAGENT_WORKERS_MAX, {gate.running} running, {gate.waiting} waiting"
-    if worker.state == "interrupted":
+    if state == "interrupted":
         if worker.session_file is None:
             return "interrupted", "it never started; a restart runs its task in a new chat"
         if not worker.interrupted.ran:
             return "interrupted", f"its chat kept none of its turn; a restart gives it its task again in its chat {worker.session_file.parent}"
         return "interrupted", f"a restart continues it in its chat {worker.session_file.parent}"
-    if not worker.running():
-        return worker.state, ""
-    if worker.paused and worker.held:
+    if state != "running":
+        return state, ""
+    paused = worker.paused
+    if paused and worker.held:
         return "paused", "held at its tool boundary; resume lets it carry on"
     if worker.asking:
         return "asking", f"asks: {_one_line(worker.asking, 160)}"
     phase, doing = _turn_phase(worker, now)
-    if worker.paused:
+    if paused:
         return "pausing", f"pauses after this {phase}" + (f": {doing}" if doing else "")
     return phase, doing
 

@@ -42,7 +42,7 @@ import weakref
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from operator import add, itemgetter
+from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -124,10 +124,11 @@ class Usage(NamedTuple):
         return self.calls > self.unpriced_calls
 
     def plus(self, other: Usage) -> Usage:
-        return Usage(*map(add, self, other))
+        return Usage(self[0] + other[0], self[1] + other[1], self[2] + other[2], self[3] + other[3], self[4] + other[4])
 
     def minus(self, other: Usage) -> Usage:
-        return Usage(*(max(0, mine - its) for mine, its in zip(self, other)))
+        return Usage(max(0, self[0] - other[0]), max(0, self[1] - other[1]), max(0, self[2] - other[2]),
+                     max(0, self[3] - other[3]), max(0, self[4] - other[4]))
 
 
 def _usage_of(tally: Any) -> Usage:
@@ -356,13 +357,13 @@ class Worker:
 
     def usage_breakdown(self) -> tuple[Usage, Usage]:
         """Own and subtree usage from one walk of the descendants."""
-        below = self._below_usage()
+        below = self._below_usage() if self.children else Usage()
         # _finish publishes the final value before clearing the live tally.
         live = self._usage_live
         own = self._usage_final
         if own is None:
             own = Usage() if live is None else _usage_of(live).minus(self._usage_base).minus(below)
-        return own, own.plus(below)
+        return own, own.plus(below) if self.children else own
 
     def usage(self) -> Usage:
         """What it and every subagent beneath it used, those still running included."""

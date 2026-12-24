@@ -12,7 +12,7 @@ import weakref
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from itertools import zip_longest
 from pathlib import Path
@@ -48,7 +48,7 @@ from ..setting_values import parse_bool
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
-from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
+from . import bus_tools, discovery, policy, subagent_budget, task_jobs, task_tree
 from .core import MESSAGE_CAME, CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -85,6 +85,8 @@ class _Call:
     resumed: bool = False
     told_no_window: bool = False
     settled: _Settled | None = None
+    # The place note by what the tree held when it was written.
+    notes: dict[tuple[int, int], str] = field(default_factory=dict)
 
 
 # Set in the coroutine each fan-out schedules, so it is the launching call's.
@@ -208,6 +210,24 @@ def _without_fan_out(registry: Any) -> Any:
 
 def _starts_subagents(registry: Any) -> bool:
     return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
+
+
+def _full_registry(cfg: Any) -> Any:
+    """The registry the subagents of a caller on ``cfg`` select from."""
+    from .registry import registry_for_workers
+
+    return registry_for_workers(getattr(cfg, "prompt_roots", None), policy.schema_flags(cfg))
+
+
+def _own_task_tool(registry: Any, roots: Any, patterns: tuple[str, ...] | None) -> Any:
+    """``registry`` with a subagent's task tool in place of the main agent's:
+    it offers no model or reasoning (`offers_model`), and lists the agents
+    ``roots`` hold now."""
+    from .registry import task_tool
+
+    mine = narrowed(task_tool(roots or None, ()), patterns)
+    return replace(registry, tools=tuple(
+        replace(mine, source=tool.source) if is_fan_out_handler(tool.handler) else tool for tool in registry.tools))
 
 
 def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegates: bool) -> str:
@@ -430,6 +450,8 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                                     tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
         registry = _without_fan_out(registry)
+    elif _starts_subagents(registry):
+        registry = _own_task_tool(registry, getattr(parent_cfg, "prompt_roots", None), prompt_spec.subagents)
     return _Settled(cfg, prompt_spec, bus_tools.with_board_tools(registry), model_from,
                     "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
@@ -440,9 +462,8 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     ``model_route`` when the owner picked a model for it. Called with the
     chat held; raises ValueError, and changes nothing, when it does not settle."""
     from .. import compaction, run_assembly
-    from .registry import build_default_registry
 
-    full_registry = build_default_registry(getattr(parent.config, "prompt_roots", None), flags=())
+    full_registry = _full_registry(parent.config)
     try:
         # Off the loop: a short name can wait for a login's model list.
         settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
@@ -542,7 +563,10 @@ async def _run_one_task_async(
         # Its system prompt opens with where it stands, so the agent's own
         # prompt stays the last word on its delivery and the task stays the
         # user message as given. Siblings of one call get the same note.
-        note = _place_note(total, parent_context, (tree_started, tree_max), _starts_subagents(registry))
+        tree = tree_started, tree_max
+        note = call.notes.get(tree)
+        if note is None:
+            note = call.notes[tree] = _place_note(total, parent_context, tree, _starts_subagents(registry))
         prompt_spec = replace(prompt_spec, system=f"{note}\n\n{prompt_spec.system}")
         system = prompt_spec.system
 
@@ -556,7 +580,9 @@ async def _run_one_task_async(
         why = {"depth": context.task_depth, "model_from": settled.model_from, "effort_from": settled.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if saved:
-            handover = ([] if agent_left(session_file, agent_id) is None
+            new = os.stat(session_file).st_size == 0
+            handover = (memory.birth_marks(system, prompt_spec.source) if new
+                        else [] if agent_left(session_file, agent_id) is None
                         else memory.agent_marks(agent_id, memory.config_stamp(cfg), system, prompt_spec.source))
             # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(session_file, cwd=context.cwd, agent=agent_id, model=cfg.model,
@@ -564,7 +590,8 @@ async def _run_one_task_async(
                                  job_id=worker.handle,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": cfg.reasoning_effort}, handover=handover)
-            system = kept_system_prompt(session_file, system, prompt_spec.source)
+            if not new:
+                system = kept_system_prompt(session_file, system, prompt_spec.source)
         telemetry = Telemetry(session_file=session_file)
         chat = Conversation(cfg, system, registry=registry, context=context, telemetry=telemetry)
         launch = _launch_fields(idx, total, agent_id, cfg, len(registry.tools), worker, why)
@@ -858,7 +885,6 @@ def _prepare_fan_out(
         raise task_jobs.Refused(f"ERROR: task recursion depth limit reached ({max_depth})")
 
     from .. import persona as P
-    from .registry import build_default_registry
 
     if any_agent:
         try:
@@ -877,9 +903,7 @@ def _prepare_fan_out(
         agent_id, refused = callable_agent(agent_id, roots)
         if refused:
             raise task_jobs.Refused(refused)
-    # The registry the new subagents select from. Their task tool offers no
-    # model or reasoning: only the main agent's do (`offers_model`).
-    full_registry = build_default_registry(getattr(parent_cfg, "prompt_roots", None), flags=())
+    full_registry = _full_registry(parent_cfg)
     limit = _subagent_worker_cap(context)
     call = _Call(kind, resumed)
     more = {**({"reasoning": reasoning} if reasoning else {}),

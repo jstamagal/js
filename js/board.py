@@ -344,7 +344,7 @@ def digest(seat: swarm.Agent | None) -> str:
     kinds: dict[str, list[str]] = {START: [], GIT: [], CHANGED: [], TOOL: []}
     # The changes outside its folder its posts counted but did not name.
     unnamed = 0
-    for msg in _logged(seat.room.log)[0]:
+    for msg in _logged(seat.room.log, sender=seat.name)[0]:
         if msg.sender != seat.name or msg.kind not in kinds:
             continue
         lines = msg.body.splitlines()
@@ -415,9 +415,10 @@ class Pickups:
 
 # -- the board log ---------------------------------------------------------------
 
-def _logged(log: Path, at: int = 0) -> tuple[list[swarm.Msg], int]:
+def _logged(log: Path, at: int = 0, sender: str = "") -> tuple[list[swarm.Msg], int]:
     """The messages of a room's log from byte ``at`` on, and where the next
-    read starts: a line still being written is left for it."""
+    read starts: a line still being written is left for it. ``sender`` leaves
+    the lines of others unparsed: a room's log is all its workers'."""
     try:
         with open(log, "rb") as f:
             f.seek(at)
@@ -426,7 +427,10 @@ def _logged(log: Path, at: int = 0) -> tuple[list[swarm.Msg], int]:
         return [], at
     end = chunk.rfind(b"\n") + 1
     found = []
+    theirs = f'"from": "{sender}"'.encode() if sender else b""
     for raw in chunk[:end].splitlines():
+        if theirs not in raw:
+            continue
         with contextlib.suppress(ValueError, KeyError):
             found.append(swarm.Msg.loads(raw.decode("utf-8", "replace")))
     return found, at + end

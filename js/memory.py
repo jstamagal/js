@@ -694,6 +694,11 @@ def agent_marks(agent: str, stamp: dict, system: str, source: str) -> list[dict]
         _system_marker(system), _PROMPT_SEEN_MARK + prompt_fingerprint(source))]
 
 
+def birth_marks(system: str, source: str) -> list[dict]:
+    """The records a new chat opens with: the prompt files it saw, the prompt it sends."""
+    return [_mark_record(_PROMPT_SEEN_MARK + prompt_fingerprint(source)), _mark_record(_system_marker(system))]
+
+
 def hand_over(memory_file: Path, messages: list[dict], left: str, marks: list[dict]) -> None:
     """The chat of the live history ``messages`` goes on as another agent than
     ``left``: its file gets ``marks`` (`agent_marks`), and the signed
