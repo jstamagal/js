@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase, translate
-from functools import cached_property
+from functools import cached_property, lru_cache
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -437,7 +437,13 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
     if match is None:
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING.format())
-    yaml_text = text[text.find("\n") + 1:3 + match.start()]
+    return _manifest(text[text.find("\n") + 1:3 + match.start()]), text[3 + match.end():]
+
+
+@lru_cache(maxsize=64)
+def _manifest(yaml_text: str) -> dict[str, Any]:
+    """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
+    then loaded, and both read it."""
     try:
         manifest = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
@@ -451,7 +457,7 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         manifest = {}
     if not isinstance(manifest, dict):
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_MUST_BE_A_MAPPING.format())
-    return manifest, text[3 + match.end():]
+    return manifest
 
 
 def _quote_plain_description(yaml_text: str) -> str:
