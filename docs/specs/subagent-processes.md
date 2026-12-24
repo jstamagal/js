@@ -4,7 +4,7 @@
 
 What would bring this plan back: `bench/swarm/repl_lag.py` showing lag again under a real load, with the time going to the agents' own work and not to something that can be skipped; or wanting a REPL that reloads while its workers run (S9).
 
-S0 to S2 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, and the config codec. S2's child bootstrap for a worker (`js/child_run.py`, `share_tmp`) was used only by the benchmark window and is folded back into `repl_benchmark.py`: `git show 5840e3f4:js/child_run.py` has it. S3, the wire, hub and worker entry, was built and never used, and is deleted: `git show 44e39c70:js/worker_hub.py` (and `worker_main.py`, `worker_wire.py`, with their tests) has it. Every subagent runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
+S0 to S2 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, and the config codec. S2's child bootstrap (`js/child_run.py`) was used only by the benchmark window and is folded back into `repl_benchmark.py`. What only a worker would have taken is deleted: `jail.adopt`, `child_workspace(share_tmp=)` and `Jail.owns_private`, with which a child process shared the REPL's private `/tmp`. A worker process has to bring those back: `git show 5840e3f4:js/child_run.py` and `git show 5840e3f4:js/jail.py` have them, `5840e3f4:tests/test_jail.py` their two tests. S3, the wire, hub and worker entry, was built and never used, and is deleted: `git show 44e39c70:js/worker_hub.py` (and `worker_main.py`, `worker_wire.py`, with their tests) has it. Every subagent runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
 
 Measured before S0, on 2026-12-19:
 - Importing `js.runtime`, `conversation`, `subagents`, `registry` and `run_assembly` takes 0.59 s and 73 MB max RSS.
@@ -49,7 +49,7 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 - `js/swarm_run.py`: swarm agents do run as processes, but up to 16 share one runner process (`AGENTS_PER_PROCESS`), events are JSON lines on stdout (`AgentEvents`), there is a control pipe, and the REPL never shows them. Reusable patterns: `Runner.run_agent`, turn cancel (`act`), `_end_runners`.
 - `js/repl_benchmark.py`: runs a child process for a window through `_payload` and `_work`; `_stop` sends SIGINT to the group, then SIGKILL to the group and its descendants.
 - `js/usage.py`: `charge` adds to in-memory `_TOTALS` and appends a `usage` record to every session in the chain, including the parent's `session.jsonl`.
-- `js/jail.py`: the jail is per Python process, not an OS namespace. `enter` makes a new private /tmp for each pid, runs a bwrap self-test and registers an atexit cleanup; `adopt` takes the parent's over instead.
+- `js/jail.py`: the jail is per Python process, not an OS namespace. `enter` makes a new private /tmp for each pid, runs a bwrap self-test and registers an atexit cleanup.
 
 ---
 
@@ -84,7 +84,7 @@ Why a socket and not the alternatives:
 
 **Payload (hub → worker, stdin)**:
 - `mode`: `task`, `turn` (a line typed in a finished window) or `compact`.
-- Bootstrap, as `repl_benchmark._payload` does: home, isolate, InvocationSources, RunOptions, live settings (`state.settings`), endpoint env, jail workspace {root, added binds, **the REPL's private dir** and the jail's `entered` time} (`jail.child_workspace(share_tmp=True)`; `entered` keeps the same `.js/` layers guarded read-only in the worker as in the REPL).
+- Bootstrap, as `repl_benchmark._payload` does: home, isolate, InvocationSources, RunOptions, live settings (`state.settings`), endpoint env, jail workspace {root, added binds, **the REPL's private dir** and the jail's `entered` time} (`jail.child_workspace` gives the first two; the private dir and `entered` come back with `share_tmp`, see S2; `entered` keeps the same `.js/` layers guarded read-only in the worker as in the REPL).
 - `plan` (a `ChildPlan`): idx, total, prompt, agent_id, handle, owner (the parent's `task_owner`), depth, wire-encoded child `cfg` (already routed and effort-layered), `reasoning`, `model_from`, `effort_from`, `resumed`, `why`, place-note numbers (left, held, cap, parent agent and depth, depth max), seat {room, name, prefix, up, live}, `usage_chain`, context settings (`turn_settings.inherit`), `tool_ceiling`, result share {`max_tool_result_bytes`, share flag}, `hooks` (does the hub have a tool_call handler), and window {columns, shown} or null.
 
 **Worker → hub** (`req` messages get a `reply` with the same id):
@@ -157,7 +157,7 @@ Why a socket and not the alternatives:
   - For an intermediate ancestor (a depth-1 worker whose depth-2 child made a call), the hub sends `charge` to that ancestor's process if it is alive, and otherwise writes the file itself, since the owner has ended and its lock is free.
   - Result: `/cost`, the status bar and the totals a resumed chat reads match today.
 - **Prompt cache.** Resumed workers send the recorded system prompt (`kept_system_prompt`, worker-side), so the prefix holds. A fresh worker builds the same bytes from the same inputs, which is pinned by the parity test in step 4.
-- **`-C` jail.** A new `jail.adopt(workspace)` in the worker reuses the REPL's **private /tmp** directory: no new mkdtemp, no self-test, no atexit cleanup, no `clear_stale`. Main agent and workers keep one `/tmp`, as today. `/add` binds made after a worker starts reach it as a `jail_add` message (step 7).
+- **`-C` jail.** `jail.adopt(workspace)`, to be brought back from `5840e3f4`, reuses in the worker the REPL's **private /tmp** directory: no new mkdtemp, no self-test, no atexit cleanup, no `clear_stale`. Main agent and workers keep one `/tmp`, as today. `/add` binds made after a worker starts reach it as a `jail_add` message (step 7).
 - **Hooks.** A subagent answers only to the parent's `tool_call` hooks (`RefusableOnly`), which are always the REPL's table. When the hub has such a handler, the worker sends `hook` for each call and the hub runs it. `approve` is only set by library callers, so a context with `tool_approval` set stays in-process.
 - **Observer.** Runs in the worker after `result`. `observing`/`observed` drive a hub-side count behind `observer.pending(owner)`, and process exit clears it. The worker exits once its observer thread ends.
 - **SUBAGENT_WAKE and completion notes.** Background jobs settle in the hub (`_settle` → `listener`), unchanged. A settle for a worker-owned job pushes `invalidate_search` and is picked up at that worker's next `boundary`.
@@ -194,7 +194,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
 - Files: `js/toolkit/subagents.py`: `ChildPlan` (JSON-able dataclass), `plan_child`, `run_child`, `ParentLink`/`LocalParent`, `WindowLink`/`LocalWindow`; `_run_one_task_async` becomes `plan_child` followed by `run_child(..., LocalParent, LocalWindow)`. `js/toolkit/subagent_gate.py`: `lend_slot` delegates to a slot object that has its own `lend`.
 - Tests: every existing suite passes untouched: `tests/test_fan_out.py test_task_background.py test_task_tree.py test_task_kill_finished.py test_task_wait_zero.py test_subagent_windows.py test_window_*.py test_observer.py test_board.py test_task_records.py test_subagent_*.py test_subagents_*.py`. New `tests/test_child_plan.py`: a plan from `plan_child` survives `json.dumps`/`loads` unchanged.
 
-**S2. Child bootstrap and codecs (built; `child_run.py` folded back into `repl_benchmark.py`, `5840e3f4` is the last commit that has it).** Parallel with S1.
+**S2. Child bootstrap and codecs (built; `child_run.py` folded back into `repl_benchmark.py` and `jail.adopt` deleted unused, `5840e3f4` is the last commit that has both).** Parallel with S1.
 - Files: new `js/child_run.py` (`payload()`/`rebuild()`, extracted from `repl_benchmark._payload/_work`; repl_benchmark switches to it); new `js/config_wire.py` (`encode`/`decode` of `Config`: Path, tuple, int-keyed dict and read-only mapping tagging; `mcp` sent whole, not re-resolved, since a run can drop its servers (exact tool surface) or add an ACP client's, which its settings do not say); `js/jail.py` `adopt(workspace)`.
 - Tests:
   - `tests/test_repl_benchmark_window.py` passes.
@@ -271,7 +271,7 @@ Order: S0 runs alongside everything. S1 ∥ S2, then S3, then S4. After S4, S5 �
 4. **The lag only partly goes away**: rendering visible windows and the main agent stay in the REPL (the 45-sample profile puts about half its samples in prompt_toolkit). Noticed by the S0 benchmark before and after. Already damped by hidden-window suppression, 50 ms op batches and SCREEN_REDRAWS_MAX.
 5. **Start latency and memory**: about 0.6 s of imports and roughly 90–130 MB per worker; 19 workers ≈ 2.5 GB (*inferred* from the measurements above). A forkserver can come later if S0 shows start time hurts.
 6. **Orphan workers spending money after a REPL crash.** Bounded by `SUBAGENT_RECONNECT_WAIT`; tested in S7.
-7. **Jail differences**: a separate `/tmp` (fixed by `jail.adopt`) and `/add` binds made after a worker starts (`jail_add`). S2 and S7 tests.
+7. **Jail differences**: a separate `/tmp` (fixed by `jail.adopt`, once it is back) and `/add` binds made after a worker starts (`jail_add`). S2 and S7 tests.
 8. **Protocol drift across a reload**: old workers keep talking the old version. Mitigation: a version in `hello`, additive changes only, the hub accepts N-1. Add a 9a test with a stub that speaks the older version.
 9. **Race between `send` and a worker's last read.** Prevented by running the last read in the hub (`last_read`); an S4 test sends exactly at the end.
 10. **Process-mode tests are slower and timing-sensitive.** Keep in-process tests as the main suite, bound every process test with `within(...)`, and never use bare sleeps.

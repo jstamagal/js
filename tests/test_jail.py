@@ -455,14 +455,6 @@ def test_tmp_is_private_and_shared_with_the_file_tools(jailed):
     assert "from-tool" in result
 
 
-def test_adopt_refuses_a_private_dir_that_is_gone(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail.shutil, "which", lambda name: "/usr/bin/bwrap")
-    gone = tmp_path / "private"
-
-    with pytest.raises(jail.JailError, match="private directory is gone"):
-        jail.adopt({"root": str(tmp_path), "added": [], "private": str(gone), "entered": time.time()})
-
-
 @pytest.mark.parametrize("source", ("root", "tmp", "js_tmp"))
 @pytest.mark.parametrize("suffix", ("", "/value"))
 def test_symlinks_into_private_tmp_use_the_jail_namespace(jailed, source, suffix):
