@@ -64,6 +64,10 @@ CONFIG, ENV, FLAG = "config", "env", "flag"
 AGENT, GIVEN = "agent", "given"
 # A typed /set, a resumed session's last stamp, a row of the /model picker.
 SET, RESUME, PICK = "set", "resume", "/model picker"
+# What the line of a run typed in the REPL names, over the asks of the chat it
+# is typed in. Not FLAG, which that chat's own can be: a key of the chat's and
+# a URL of the line's were not asked for together.
+TYPED = "command line"
 # The settings that make up a route, and the `Ask` field of each.
 FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "API_KEY": "api_key"}
 
@@ -458,7 +462,7 @@ def _stray(at: _Point, model: str, sources: Mapping[str, str]) -> bool:
     """Whether a role's entry ``model`` starts with the name of a login that
     is not here. With PROVIDER or BASE_URL set it is that server's own id."""
     return ("/" in model and providers.parse_model_prefix(model)[0] is None and not at.pinned
-            and sources.get("BASE_URL") not in (CONFIG, ENV, FLAG, SET))
+            and sources.get("BASE_URL") not in (CONFIG, ENV, FLAG, SET, TYPED))
 
 
 def _routed(provider_id: str | None, env: Mapping[str, str]) -> bool:

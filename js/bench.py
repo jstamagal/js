@@ -458,7 +458,7 @@ class _Run:
             msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
             return 2
         cfg = replace(settled.config, settings={**settled.config.settings, "DEBUG": True, "MARKDOWN": False})
-        maxout = self.maxout if self.maxout is not None else cfg.layer_chat.get("OUTPUT_TOKENS_MAX")
+        maxout = self.maxout if self.maxout is not None else (cfg.layer_chat or {}).get("OUTPUT_TOKENS_MAX")
         prompt_spec = settled.prompt_spec
         events = self.events
         if events is not None and not self.started:

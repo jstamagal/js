@@ -87,11 +87,11 @@ def _snapshot_worktree(repo_dir: Path) -> str | None:
     return ref
 
 
-def _on_commit_role(sources: InvocationSources) -> InvocationSources:
+def _on_commit_role(sources: InvocationSources, model: str | None) -> InvocationSources:
     """``sources`` on the `commit` role in place of the open chat's model, when
     the settings give that role a model other than the main chat's and the
-    command line names none."""
-    if sources.chat is None:
+    command line names none, in ``model`` (-m) or in ``sources``."""
+    if sources.chat is None or model is not None:
         return sources
     settings, asks, _layer = over_chat(sources, Path.cwd())
     roles = {name: entry for name, entry in model_roles.table(settings).items() if name != model_roles.DEFAULT}
@@ -167,7 +167,7 @@ def run_commit(target: str | None,
         save=save,
         resume_prefix=f"js commit {target_dir}",
         reasoning=reasoning,
-        sources=_on_commit_role(sources),
+        sources=_on_commit_role(sources, model),
         mode=run_assembly.COMMIT,
         tool_context=ToolContext(cwd=target_dir),
     )

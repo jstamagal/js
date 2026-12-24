@@ -250,7 +250,8 @@ class Config(_turn_settings.ConfigSettings):
     layer_jsrc: dict | None = field(default=None, compare=False)
     layer_role: dict = field(default_factory=dict, compare=False)
     layer_agent: dict = field(default_factory=dict, compare=False)
-    layer_chat: dict = field(default_factory=dict, compare=False)
+    # None in a run that no open chat started.
+    layer_chat: dict | None = field(default=None, compare=False)
     layer_asked: dict = field(default_factory=dict, compare=False)
     layer_env: dict = field(default_factory=dict, compare=False)
     layer_flag: dict = field(default_factory=dict, compare=False)
@@ -533,10 +534,9 @@ def over_chat(sources: InvocationSources, project_dir: Path) -> tuple[dict, tupl
     setting_layers.load_config_files(_preset_config_paths(own_presets, project_dir), settings)
     setting_layers.apply_cli_extras(settings, sources.extras)
     named = {key: settings[key] for key in ours if settings.get(key) is not None}
-    # A flag's: no agent.yaml `model:` takes the chat's place.
-    asks = (replace(chat.asks[0], source=_routing.FLAG), *chat.asks[1:])
+    asks = chat.asks
     if route := {name: named[key] for key, name in _routing.FIELDS.items() if key in named}:
-        asks += (_routing.Ask(_routing.FLAG, whole=sources.explicit_endpoint,
+        asks += (_routing.Ask(_routing.TYPED, whole=sources.explicit_endpoint,
                               stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"), **route),)
     layer = chat.layer | {key: value for key, value in named.items() if key in _login_defaults.KEYS}
     return ours | settings, asks, layer
@@ -666,7 +666,7 @@ def from_env(
     # The layers js.login_defaults resolves the login-default settings from.
     layer_jsrc = _login_defaults.session_values(js_root_settings)
     setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras)
-    layer_chat: dict = {}
+    layer_chat = None
     if sources.chat is not None:
         js_root_settings, asks, layer_chat = over_chat(sources, project_dir)
     agent_id = agent_from_settings(js_root_settings, agent_id)
@@ -676,7 +676,7 @@ def from_env(
     if sources.chat is None:
         asks = (configured_ask(js_root_settings, env, sources),)
     route = _routing.resolve(asks, env)
-    if asks[0].source == _routing.ENV and not route.unread:
+    if sources.chat is None and asks[0].source == _routing.ENV and not route.unread:
         # Only a model named in the environment is refused here, but for a short
         # name `looked_up` may still find. A default one whose provider has no
         # login may still give way to -m, an agent's `model:` or a /model; a

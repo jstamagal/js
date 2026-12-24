@@ -121,7 +121,7 @@ class SubagentWindow(_Launched):
         self._resume: Callable[[str], Awaitable[None]] | None = None
         self._chat: Conversation | None = None
         self.first_route: ModelRoute | None = None
-        # The last /model here while its model list is read; None once the route changed.
+        # The last /model here while its model list is read; None once a model was chosen.
         self.asking: Ask | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
@@ -249,7 +249,6 @@ class SubagentWindow(_Launched):
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
-        self.asking = None
         chat = self._chat
         if chat is None:
             self.first_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,

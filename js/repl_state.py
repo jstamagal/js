@@ -51,7 +51,7 @@ class ReplState:
     # /model asked for since.
     asked: tuple[routing.Ask, ...] | None = None
     typed: tuple[routing.Ask, ...] = ()
-    # The last /model while its model list is read; None once the route changed.
+    # The last /model while its model list is read; None once a model was chosen.
     asking: routing.Ask | None = None
     # The live settings store /set, /fset and the config files' startup run write.
     settings: dict = field(default_factory=dict)
@@ -181,7 +181,7 @@ def ask_route(state: ReplState, cfg: Config, typed: Iterable[routing.Ask]) -> No
     in the settings store too: it belongs to the endpoint it was set with. So
     is an effort when the chat moves to a role that brings its own."""
     before, was = _typed(state.typed), state.route(cfg).pick
-    state.typed, state.asking = tuple(typed), None
+    state.typed = tuple(typed)
     route = state.route(cfg)
     sources, pick = route.sources, route.pick
     state.typed = tuple(_without(state.typed, *(
@@ -201,6 +201,8 @@ def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:
     (``unset``): that takes each /set of KEY back out, and with PROVIDER or
     BASE_URL each URL and key set after it, which went with it."""
     name, value = routing.FIELDS[key], state.settings.get(key) or None
+    if name == "model":
+        state.asking = None
     if value is not None and not unset:
         typed = [*state.typed, routing.Ask(routing.SET, here=True, **{name: value})]
     else:
@@ -230,6 +232,7 @@ def reload_route(state: ReplState, cfg: Config, keys: Iterable[str]) -> None:
         return
     first, *rest = state.loaded(cfg)
     if "model" in changed:
+        state.asking = None
         first = replace(first, source=routing.CONFIG, whole=False)
     state.asked = (replace(first, **changed), *rest)
     typed = [replace(ask, **dict.fromkeys(changed)) if ask.source in (routing.SET, routing.CONFIG) else ask
