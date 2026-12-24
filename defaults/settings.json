@@ -290,7 +290,7 @@
       "EDITING_MODE": "emacs",
       "_EDITOR_PROGRAM": "Editor command and arguments for `:e`, `:n`, and `/view`. Unset: use $VISUAL, then $EDITOR, then the first of nvim, vim, vi, nano on PATH. Example: `/set EDITOR_PROGRAM nvim -f`. Env: JS_EDITOR_PROGRAM.",
       "EDITOR_PROGRAM": null,
-      "_KEYBINDS_FILE": "Key bindings file: `bind KEY... ACTION` and `unbind KEY...` lines over the defaults; a bad line is one error at startup and is skipped. Unset = ~/.js/etc/keybindings. Actions: submit, history_search, ex_open, ex_run, ex_cancel, interrupt, eof, suspend, fold_toggle, fold_previous, fold_next, fold_all, redraw, scroll_up, scroll_down, complete, the window_* keys, agents. Read when the REPL starts.",
+      "_KEYBINDS_FILE": "Key bindings file: `bind KEY... ACTION` and `unbind KEY...` lines over the defaults; a bad line is one error at startup and is skipped. Unset = ~/.js/etc/keybindings. Actions: submit, history_search, ex_open, ex_run, ex_cancel, interrupt, eof, suspend, fold_toggle, fold_previous, fold_next, fold_all, redraw, the scroll_* keys, complete, the window_* keys, agents. Read when the REPL starts.",
       "KEYBINDS_FILE": null,
       "_EXIT_ARM_TIMEOUT": "Seconds in which a second press counts as one: of an idle interrupt or end-of-file key it quits the REPL, of Esc after it stopped a tool it stops the turn.",
       "EXIT_ARM_TIMEOUT": 2.0,

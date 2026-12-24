@@ -724,6 +724,9 @@ that one.
 - At the tail the window follows everything that arrives. After PageUp it
   stays until PageDown reaches the end or you send a line; the bar says
   `▼ new output below` meanwhile.
+- **Alt-PageUp** and **Alt-PageDown** scroll half a page, **Ctrl-Up** and
+  **Ctrl-Down** one line, and **Alt-Home** (`scroll_reply`) puts the top of the
+  last reply at the top of the window.
 - **Alt-O** (`fold_all`) unfolds every block in the window, or folds them all
   back when none is folded; `/fold open` unfolds them all, `/fold close` folds
   them all, and bare `/fold` is Alt-O. If you scrolled to a page with no
@@ -893,7 +896,9 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `cancel_turn` Esc (in the input line), `eof`
 Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
 `fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
-`scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
+`scroll_up` PageUp, `scroll_down` PageDown, `scroll_half_up` Alt-PageUp,
+`scroll_half_down` Alt-PageDown, `scroll_line_up` Ctrl-Up, `scroll_line_down`
+Ctrl-Down, `scroll_reply` Alt-Home, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
 Meta-2), `window_focus_next` Ctrl-W `w` or Ctrl-W Ctrl-W, and the other
 window keys, Ctrl-W then: `window_next` n, `window_previous` p, `window_back` b,

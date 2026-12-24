@@ -389,6 +389,8 @@ class Scrollback:
         # The replies still streaming, in order: more than one only when two
         # turns draw here at once.
         self._replies: list[Reply] = []
+        # The newest reply, streaming or ended.
+        self._last_reply: _Block | None = None
         # The cursor the scroll keys move: a block and a line of it, or None
         # to follow the tail.
         self._anchor: tuple[_Block, int] | None = None
@@ -570,6 +572,10 @@ class Scrollback:
         if index is None:
             return None
         return self._current_ends()[index] - self._gone - block.rows
+
+    def reply_line(self) -> int | None:
+        """The line the newest reply starts on; None when none is here."""
+        return None if self._last_reply is None else self.first_line(self._last_reply)
 
     def folds_on_screen(self, top: int, bottom: int) -> list[_Span]:
         """The blocks that fold with a row in lines ``top`` to ``bottom``, in
@@ -808,6 +814,7 @@ class Scrollback:
         reply = Reply(self, thought)
         self._add(reply, len(self._blocks))
         self._replies.append(reply)
+        self._last_reply = reply
         return reply
 
     def _reply_ended(self, reply: Reply) -> None:
@@ -821,6 +828,8 @@ class Scrollback:
                 answer.expanded = reply.thought + answer.text
                 self._blocks[index] = answer
                 self._spans[answer] = None
+                if self._last_reply is reply:
+                    self._last_reply = answer
                 if self._anchor is not None and self._anchor[0] is reply:
                     self._anchor = (answer, self._anchor[1])
         self.flush()

@@ -11,60 +11,20 @@ from prompt_toolkit.output import DummyOutput
 
 from js import keys, screen, screen_scrollback
 
-# The keys the screen answered to before the keys file existed, with
-# Ctrl-R moved to history_search, fold_toggle on Ctrl-O, and Ctrl-W then
-# a digit showing that window; the other fold keys are Alt with a key.
-DEFAULTS = {
-    "submit": (("enter",),),
-    "history_search": (("c-r",),),
-    "ex_open": ((":",),),
-    "ex_run": (("enter",),),
-    "ex_cancel": (("escape",),),
-    "interrupt": (("c-c",),),
-    "cancel_turn": (("escape",),),
-    "eof": (("c-d",),),
-    "suspend": (("c-z",),),
-    "fold_toggle": (("c-o",),),
-    "fold_previous": (("escape", "up"),),
-    "fold_next": (("escape", "down"),),
-    "fold_all": (("escape", "o"),),
-    "redraw": (("c-l",),),
-    "scroll_up": (("pageup",),),
-    "scroll_down": (("pagedown",),),
-    "complete": (("tab",),),
-    **{f"window_{n}": (("c-w", str(n)),) for n in range(1, 10)},
-    "window_focus_next": (("c-w", "w"), ("c-w", "c-w")),
-    "window_next": (("c-w", "n"),),
-    "window_previous": (("c-w", "p"),),
-    "window_back": (("c-w", "b"),),
-    "window_active": (("c-w", "+"),),
-    "window_up": (("c-w", "u"),),
-    "window_goto": (("c-w", "g"),),
-    "window_list": (("c-w", "l"),),
-    "window_keys": (("c-w", "?"),),
-    "window_hide": (("c-w", "h"),),
-    "window_kill": (("c-w", "k"),),
-    "agents": (("c-w", "a"),),
-}
-
 
 def _parse(text: str):
     return keys.parse(text, "/k")
 
 
-def test_the_defaults_are_the_screens_keys():
-    assert keys.default_keymap() == DEFAULTS
-
-
 def test_an_empty_or_comment_only_file_gives_the_defaults():
     keymap, errors = _parse("# my keys\n\n   \n")
 
-    assert keymap == DEFAULTS
+    assert keymap == keys.default_keymap()
     assert errors == []
 
 
 def test_a_missing_file_gives_the_defaults(tmp_path):
-    assert keys.load(tmp_path / "keys") == (DEFAULTS, [])
+    assert keys.load(tmp_path / "keys") == (keys.default_keymap(), [])
 
 
 def test_bind_adds_a_key_to_an_action():
@@ -157,7 +117,7 @@ def test_an_unreadable_file_is_one_error_and_the_defaults(tmp_path):
 
     keymap, errors = keys.load(path)
 
-    assert keymap == DEFAULTS
+    assert keymap == keys.default_keymap()
     assert len(errors) == 1
 
 

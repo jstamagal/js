@@ -2899,6 +2899,16 @@ KEY_ACTION_SCROLL_UP = Message("Scroll the output up a page.", banner=False)
 
 KEY_ACTION_SCROLL_DOWN = Message("Scroll the output down a page.", banner=False)
 
+KEY_ACTION_SCROLL_HALF_UP = Message("Scroll the output up half a page.", banner=False)
+
+KEY_ACTION_SCROLL_HALF_DOWN = Message("Scroll the output down half a page.", banner=False)
+
+KEY_ACTION_SCROLL_LINE_UP = Message("Scroll the output up a line.", banner=False)
+
+KEY_ACTION_SCROLL_LINE_DOWN = Message("Scroll the output down a line.", banner=False)
+
+KEY_ACTION_SCROLL_REPLY = Message("Put the top of the last reply at the top of the window.", banner=False)
+
 KEY_ACTION_COMPLETE = Message("Complete the word at the cursor, or cycle completions.", banner=False)
 
 KEY_ACTION_WINDOW = Message("Show window {n}.", banner=False)

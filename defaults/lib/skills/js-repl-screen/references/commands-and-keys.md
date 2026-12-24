@@ -119,6 +119,9 @@ Defaults:
 | `escape o` | `fold_all` | unfold every block that folds in the current window, or fold them all when none is folded |
 | `c-l` | `redraw` | `renderer.clear()` |
 | `pageup` / `pagedown` | `scroll_up` / `scroll_down` | the current window, by its height − 2; the wheel scrolls the window it is over by 3 rows |
+| `escape pageup` / `escape pagedown` | `scroll_half_up` / `scroll_half_down` | half of that |
+| `c-up` / `c-down` | `scroll_line_up` / `scroll_line_down` | one row |
+| `escape home` | `scroll_reply` | the top of the last reply at the top of the window; one that fits on the last page stays there |
 | `tab` | `complete` | |
 | `c-w 1`…`c-w 9` | `window_1`…`window_9` | show window N |
 | `c-w w` / `c-w c-w` | `window_focus_next` | focus the next visible pane in screen order, wrapping to the top |

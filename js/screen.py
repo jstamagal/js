@@ -563,6 +563,16 @@ class Windows:
             view.window.turn(rows)
             self._moved(view)
 
+    def show_reply(self) -> None:
+        """Put the first line of the last reply at the top of the current
+        window. One that the end of the output shows whole stays there."""
+        view = self._views[self.current]
+        top = view.scrollback.reply_line()
+        if top is not None and self.shown_lines(view) is not None:
+            view.window.show_from(top)
+            view.scrollback.moved()
+            self._moved(view)
+
     def mark_folds(self) -> None:
         """Place the fold mark of each window on screen for the lines it shows."""
         for number in self.visible:
@@ -1024,6 +1034,11 @@ def build_app(
         "redraw": Handler(lambda event: event.app.renderer.clear()),
         "scroll_up": Handler(lambda event: windows.scroll(-windows.page())),
         "scroll_down": Handler(lambda event: windows.scroll(windows.page())),
+        "scroll_half_up": Handler(lambda event: windows.turn(-max(1, windows.page() // 2))),
+        "scroll_half_down": Handler(lambda event: windows.turn(max(1, windows.page() // 2))),
+        "scroll_line_up": Handler(lambda event: windows.turn(-1)),
+        "scroll_line_down": Handler(lambda event: windows.turn(1)),
+        "scroll_reply": Handler(lambda event: windows.show_reply()),
         "complete": Handler(_tab),
         **{f"window_{n}": Handler(_act(windows.switch, n)) for n in range(1, Windows.KEYED + 1)},
         "window_focus_next": Handler(_act(windows.focus_next), Condition(lambda: len(windows.visible) > 1)),
