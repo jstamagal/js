@@ -69,7 +69,8 @@ Full async, not worker threads (fork B resolved — see below).
   (`screen.Windows`): the main conversation starts in slot 1 and each subagent
   launched from the REPL gets its own (`js/subagent_windows.py`, user guide
   "Windows").
-- Cancel = `task.cancel()`. Ctrl-C or ESC cancels the active turn; the turn's
+- Cancel = `task.cancel()`. ESC cancels the running batch of tool calls and the
+  turn goes on; Ctrl-C, or ESC again, cancels the active turn, whose
   `CancelledError` handler persists partial work and heals orphaned tool_calls.
   A cancelled batch skips its queued tool calls, ends what a running call is
   blocked on (`ToolContext.stoppable`: a command, a kernel cell, a search, an

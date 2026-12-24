@@ -23,10 +23,13 @@ from pathlib import Path
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.application.current import get_app_session
+from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.data_structures import Size
+from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import BufferControl, Layout, Window
 from prompt_toolkit.output import DummyOutput
 
 from js import (
@@ -112,6 +115,9 @@ def _screen(lines, wait, screen_parts, session):
             self._exited = False
             # What the real app draws on: its size is all the REPL reads of it.
             self.output = DummyOutput()
+            # The input line, which gets the lines no turn took.
+            self.input = Buffer(name=DEFAULT_BUFFER)
+            self.layout = Layout(Window(BufferControl(self.input)))
 
         async def run_async(self):
             # The real app draws its first frame before it reads a key, by
@@ -164,7 +170,10 @@ def _screen(lines, wait, screen_parts, session):
     def build_screen(*, on_line, on_eof, on_ex, **kwargs):
         if screen_parts is not None:
             screen_parts.update(kwargs, on_line=enter, on_eof=on_eof, on_ex=on_ex)
-        return AppStub(on_eof, on_ex), VisibleScrollback(sys.stdout)
+        app = AppStub(on_eof, on_ex)
+        if screen_parts is not None:
+            screen_parts["input"] = app.input
+        return app, VisibleScrollback(sys.stdout)
 
     return build_screen
 

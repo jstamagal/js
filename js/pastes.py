@@ -88,6 +88,15 @@ def expand(line: str) -> str:
                    for part in parts(line))
 
 
+def collapse(text: str) -> str:
+    """``text`` with each paste it holds whole made its character again:
+    `expand` undone. A line loses the space around it when it is sent."""
+    for part in sorted(_kept, key=lambda part: len(part.content), reverse=True):
+        if isinstance(part, Paste) and (content := part.content.strip()):
+            text = text.replace(content, part.char)
+    return text
+
+
 def shown(line: str) -> str:
     """``line`` with each part's label in its place."""
     return "".join(parts(line))

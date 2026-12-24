@@ -346,11 +346,17 @@ Dispatch rules:
 - tool result content is capped, per result and then per batch
   (`PARALLEL_RESULTS_MAX` covers the whole batch); a result the batch cap
   clips is spilled whole to a tool-results file its preview names
-- ^C starts no queued call; calls already running finish and their results
-  are kept. What a running call is blocked on ends first: a tool wraps each
+- ^C and Esc start no queued call; calls already running finish and their
+  results are kept. ^C cancels the turn. Esc cancels the batch alone
+  (`ToolContext.stop_tools`): each result cut short, and each call that gave
+  none, carries the `tool-stopped` snippet, and the turn goes on. What a running call is blocked on ends first: a tool wraps each
   blocking wait in `with context.stoppable(stop):`, and the cancel calls every
   `stop` (kill the command, SIGINT the cell, shut the connection; `shell`
   `wait` only stops waiting, the job runs on)
+- a message for the turn (`StopScope.message_waits`) ends the waits that gave a
+  `wake` beside their `stop`: the call returns what it has and a handle, and the
+  model reads the message at the boundary. `StopScope.cut` keeps how to stop
+  what such a wait left running, for a turn that is cancelled
 - a tool error repeated `TOOL_ERRORS_MAX` times in a row steers the model off
   it once; a call made the same 3, 5 and 8 times in a row carries a reminder
   in its result; neither ends the turn
