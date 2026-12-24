@@ -91,6 +91,10 @@ class _Watched:
     pending: dict[tuple[str, str], str] = field(default_factory=dict)
     oldest: float = 0.0
     quiet_since: float = 0.0
+    log: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.log = str(log_of(self.seat))
 
 
 _lock = threading.Lock()
@@ -114,7 +118,7 @@ def own_folders(context: Any) -> list[Path]:
     if cwd not in (Path("/"), home):
         own.append(cwd)
         # The repository or worktree it works in: its build output and caches at the top are its own.
-        top = next((d for d in (cwd, *cwd.parents) if d in (Path("/"), home) or (d / ".git").exists()), None)
+        top = next((d for d in (cwd, *cwd.parents) if d in (Path("/"), home) or os.path.exists(f"{d}/.git")), None)
         if top is not None and top not in (Path("/"), home, cwd):
             own.append(top)
     share = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
@@ -163,9 +167,7 @@ def prepare() -> None:
 def watch(seat: swarm.Agent, context: Any) -> None:
     """Post the changes ``seat``'s programs and tools make outside its own folder."""
     global _reader
-    log = log_of(seat)
-    log.parent.mkdir(parents=True, exist_ok=True)
-    log.touch()
+    log_of(seat).touch()
     with _lock:
         _watched[id(seat)] = _Watched(seat, own_folders(context), kept_in(context))
         if _reader is None:
@@ -220,7 +222,9 @@ def _read_logs() -> None:
 def _take(watched: _Watched, now: float) -> bool:
     """Read what the log gained since the last look; True when it gained any."""
     try:
-        with open(log_of(watched.seat), "rb") as f:
+        if os.stat(watched.log).st_size == watched.at:
+            return False
+        with open(watched.log, "rb") as f:
             f.seek(watched.at)
             chunk = f.read()
     except OSError:

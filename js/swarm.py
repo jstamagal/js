@@ -87,6 +87,7 @@ BROADCAST = "*"
 # The file in a bus's ROOT naming the text log its messages are echoed to.
 ECHO_FILE = ".echo"
 _NAME = re.compile(r"[A-Za-z0-9_.-]+")
+_json = json.JSONEncoder(ensure_ascii=False).encode
 
 
 def check_name(name: str) -> str:
@@ -123,7 +124,7 @@ class Msg:
                 "body": self.body}
 
     def dumps(self) -> str:
-        return json.dumps(self.as_dict() | ({} if self.delivered else {"delivered": False}), ensure_ascii=False)
+        return _json(self.as_dict() | ({} if self.delivered else {"delivered": False}))
 
     @classmethod
     def loads(cls, text: str) -> Msg:
@@ -188,11 +189,17 @@ class Room:
     def present(self, name: str) -> bool:
         """Whether an agent has <name>'s seat."""
         try:
-            os.close(oslock.take(self.root / name, oslock.SHARED, wait=False))
-        except oslock.Busy:
+            home = os.open(f"{self.root}/{name}", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(home, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
             return True
         except OSError:
             pass
+        finally:
+            os.close(home)
         return False
 
     def leave(self, name: str) -> None:
@@ -218,7 +225,7 @@ class Room:
         return os.path.exists(f"{self.root}/{name}/pid")
 
     def asleep(self, name: str) -> bool:
-        return (self.root / name / "asleep").is_file()
+        return os.path.isfile(f"{self.root}/{name}/asleep")
 
     def quiet(self) -> bool:
         """True when every member is asleep with nothing waiting: the swarm has nothing to do."""
@@ -258,13 +265,19 @@ class Room:
 
     @contextlib.contextmanager
     def _locked(self):
-        self.root.mkdir(parents=True, exist_ok=True)
-        with open(self.root / ".lock", "a+") as lock:
+        path, flags = f"{self.root}/.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC
+        try:
+            lock = os.open(path, flags, 0o666)
+        except FileNotFoundError:
+            self.root.mkdir(parents=True, exist_ok=True)
+            lock = os.open(path, flags, 0o666)
+        try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+            yield
+        finally:
+            # Let go of by name: a child being forked may still hold a copy of the descriptor.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            os.close(lock)
 
     # messages
 
@@ -277,16 +290,16 @@ class Room:
         kind = check_kind(kind)
         with self._locked():
             msg = Msg(self._next_seq(), time.time(), sender, to, kind, body, deliver)
-            with open(self.log, "a", encoding="utf-8") as f:
-                f.write(msg.dumps() + "\n")
+            text = msg.dumps()
+            with open(self.log, "ab") as f:
+                f.write(f"{text}\n".encode())
             self._echo(msg)
             if deliver:
-                names = {name for name in self._names() if name != sender
-                         and (to == BROADCAST or kind in self.subs_of(name))
+                names = {name for name in (self._names() if to == BROADCAST else self._subscribers(kind))
                          # Nobody reads what lands for an agent that ended.
-                         and (self.present(name) or not self.had_agent(name))}
+                         if name != sender and (self.present(name) or not self.had_agent(name))}
                 for name in sorted(names if to == BROADCAST else names | {to}):
-                    self._drop(name, msg)
+                    self._drop(name, msg.seq, text)
         return msg
 
     # echo: every message also goes, as text, to the file ROOT/.echo names (the
@@ -298,41 +311,52 @@ class Room:
 
     def _echo(self, msg: Msg) -> None:
         try:
-            target = (self.root / ECHO_FILE).read_text(encoding="utf-8").strip()
+            target = _read_text(f"{self.root}/{ECHO_FILE}").strip()
         except OSError:
             return
         if not target:
             return
         with contextlib.suppress(OSError):
-            with open(target, "a", encoding="utf-8") as f:
-                f.write(echo_line(self.root.name, msg))
+            with open(target, "ab") as f:
+                f.write(echo_line(self.root.name, msg).encode())
 
     def _next_seq(self) -> int:
         """Under the lock. The counter file is the fast path; the log is the truth."""
-        counter = self.root / ".seq"
+        counter = f"{self.root}/.seq"
         try:
-            seq = int(counter.read_text()) + 1
+            seq = int(_read_text(counter)) + 1
         except (OSError, ValueError):
             seq = 1
             if self.log.is_file():
                 with open(self.log, encoding="utf-8", errors="replace") as f:
                     seq = sum(1 for _ in f) + 1
-        counter.write_text(str(seq))
+        with open(counter, "wb") as f:
+            f.write(str(seq).encode())
         return seq
 
-    def _drop(self, name: str, msg: Msg) -> None:
-        inbox = self.root / name / "inbox"
-        inbox.mkdir(parents=True, exist_ok=True)
-        _replace_text(inbox / f"{msg.seq:08d}.json", msg.dumps())
+    def _drop(self, name: str, seq: int, text: str) -> None:
+        inbox = f"{self.root}/{name}/inbox"
+        if not os.path.isdir(inbox):
+            os.makedirs(inbox, exist_ok=True)
+        _replace_text(f"{inbox}/{seq:08d}.json", text)
 
     # subscriptions: a message of a subscribed kind reaches the subscriber whoever it was sent to
 
     def subs_of(self, name: str) -> set[str]:
         try:
-            with open(f"{self.root}/{name}/subs", encoding="utf-8") as f:
-                return set(f.read().split())
+            return set(_read_text(f"{self.root}/{name}/subs").split())
         except OSError:
             return set()
+
+    def _subscribers(self, kind: str) -> list[str]:
+        """Every name with an inbox that subscribed to ``kind``."""
+        root = str(self.root)
+        try:
+            names = os.listdir(root)
+        except OSError:
+            return []
+        return [name for name in names if os.access(f"{root}/{name}/subs", os.F_OK)
+                and kind in self.subs_of(name) and os.path.isdir(f"{root}/{name}/inbox")]
 
     def subscribe(self, name: str, kind: str, on: bool = True) -> set[str]:
         check_name(name)
@@ -513,14 +537,16 @@ class Inbox:
             names = sorted(n for n in os.listdir(self.path) if n.endswith(".json") and not n.startswith("."))
         except FileNotFoundError:
             return []
+        if not names:
+            return []
         out = []
         before, self._read_before = self._read_before, {}
         for n in names:
-            p = self.path / n
+            p = f"{self.path}/{n}"
             try:
-                msg = before.get(n) or Msg.loads(p.read_text(encoding="utf-8"))
+                msg = before.get(n) or Msg.loads(_read_text(p))
                 if take and keep(msg):
-                    p.unlink()
+                    os.unlink(p)
             except (OSError, ValueError):
                 continue
             if keep(msg):
@@ -541,10 +567,17 @@ class Inbox:
             time.sleep(POLL_S)
 
 
-def _replace_text(path: Path, text: str) -> None:
+def _read_text(path: str) -> str:
+    with open(path, "rb") as f:
+        return f.read().decode()
+
+
+def _replace_text(path: str | os.PathLike[str], text: str) -> None:
     """Write `path` whole: a reader sees the old text or the new, never half."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
+    home, name = os.path.split(path)
+    tmp = f"{home}/.{name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(text.encode())
     os.replace(tmp, path)
 
 
