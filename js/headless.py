@@ -148,20 +148,28 @@ class OutputEvents:
                              delay=fields.get("delay"), message=str(fields.get("error", "")))
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_WARN_MARK = re.compile(r"^\*+\s*")
+
+
 class LastLine:
     """A text stream that passes writes on to `target` and keeps the last
-    non-blank line written."""
+    non-blank line written, or the whole of a js message that was written last:
+    one that quotes a parser says what is wrong in its first lines."""
 
     def __init__(self, target: TextIO) -> None:
         self.target = target
         self._last_line = ""
         self._pending = ""
+        self._message = ""
 
     @property
     def last_line(self) -> str:
-        return self._pending.strip() or self._last_line
+        return self._message or self._pending.strip() or self._last_line
 
     def write(self, text: str) -> int:
+        if text.strip():
+            self._message = text.strip() if _WARN_MARK.match(_ANSI.sub("", text)) else ""
         self._pending += text
         *done, self._pending = self._pending.split("\n")
         for line in done:
@@ -177,10 +185,6 @@ class LastLine:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.target, name)
-
-
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_WARN_MARK = re.compile(r"^\*+\s*")
 
 
 # The events of the --json run in progress (`json_run`); None outside one.

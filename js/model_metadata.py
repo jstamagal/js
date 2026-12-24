@@ -175,11 +175,15 @@ def _served_context_window(payload: Any) -> int | None:
 
 
 def _join_url(base_url: str, suffix: str) -> str:
-    return f"{base_url.rstrip('/')}/{suffix.lstrip('/')}"
+    """``suffix`` under ``base_url``, whose query stays at the end, as in the chat's own requests."""
+    base, _mark, query = base_url.partition("?")
+    url = f"{base.rstrip('/')}/{suffix.lstrip('/')}"
+    return f"{url}{'&' if '?' in url else '?'}{query}" if query else url
 
 
 def _server_root_url(base_url: str) -> str:
-    return base_url.rstrip("/").removesuffix("/v1").rstrip("/")
+    base, mark, query = base_url.partition("?")
+    return base.rstrip("/").removesuffix("/v1").rstrip("/") + mark + query
 
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
