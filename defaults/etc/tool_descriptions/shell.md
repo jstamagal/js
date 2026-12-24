@@ -16,8 +16,9 @@ private, the rest of the system is read-only, the network is on.
 {{/if}}
 {{#if read_only}}
 
-Your commands can only read: no file is writable but in `$TMPDIR`, there is no
-network, and no service, container or other process can be reached.
+Your commands can only read: no file is writable but in `$TMPDIR`, and no
+service, container or other process can be reached. They have no network, so a
+connection that fails here says nothing about the server: ask it with `fetch`.
 {{/if}}
 
 <!--parameters-->
