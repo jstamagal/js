@@ -97,7 +97,7 @@ def _write_a_step(path: Path, dice: random.Random, step: int) -> None:
 
 
 @pytest.mark.parametrize("seed", range(12))
-def test_an_entry_made_in_pieces_is_the_entry_made_whole(tmp_path, seed):
+def test_an_entry_is_the_one_a_whole_parse_makes(tmp_path, seed):
     settings.bind_live_settings({"SESSION_TEXT_AUTO_REFRESH": True})
     dice = random.Random(seed)
     path = _session(tmp_path / "proj")
@@ -121,20 +121,6 @@ def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path):
         drawing.start()
         drawing.join(10)
     assert shown == ["before"] and session_text.title_shown(path) == "after"
-
-
-def test_a_piece_is_not_added_to_an_entry_another_js_made_since(tmp_path):
-    path = _session(tmp_path / "proj")
-    _say(path, "first", "one")
-    session_index.catch_up()
-    transcript = session_text.current(path)
-    size, count = path.stat().st_size, transcript.count
-    _say(path, "second", "two")
-    piece = session_index.entry(session_text.parse(path), after=count)
-    session_index.store(path, session_index.entry(session_text.parse(path)), size=path.stat().st_size, mtime_ns=1)
-    before = _stored(path)
-    assert not session_index.store(path, piece, size=path.stat().st_size, mtime_ns=2, onto=size)
-    assert _stored(path) == before
 
 
 def test_js_leaves_no_log_beside_the_index(tmp_path):

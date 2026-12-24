@@ -128,10 +128,7 @@ def _first_line(text: str) -> str:
     """The first of the `_lines` of ``text``, "" without one."""
     if "\n" not in text and "\r" not in text:
         return text.rstrip()
-    head = _lines(text[:_ARG_WIDTH * 2])
-    if len(head) < 2 and len(text) > _ARG_WIDTH * 2:
-        head = _lines(text)
-    return head[0] if head else ""
+    return next(iter(_lines(text)), "")
 
 
 def _content_text(content: Any) -> str:
@@ -323,10 +320,6 @@ class _Transcript:
     # The rows' lines in the `.txt`, up to the message numbered `shown_to`.
     shown: bytearray = field(default_factory=bytearray)
     shown_to: int = 0
-    # A size the file had and how many messages it held then, all of whose
-    # rows, and the title, are as they were: an entry of the session index
-    # made at that size needs only what came after it.
-    standing: tuple[int, int] | None = None
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
     # reply's stamp, `_agent` the agent that wrote it. Marks rewrite it
@@ -349,8 +342,6 @@ class _Transcript:
                 if (row := self.entries.pop(light.get("_entry"), None)) is not None:
                     self.turns -= row.turn
                 self.taken_out.add(light.get("_entry"))
-                if self.standing is not None and light.get("_entry", 0) <= self.standing[1]:
-                    self.standing = None
             if dropped:
                 self.shown, self.shown_to = bytearray(), 0
             self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
@@ -401,7 +392,6 @@ class _Transcript:
             self._mark(record["marker"])
         elif kind == "title" and isinstance(record.get("title"), str):
             self.title, self.title_auto, self.titled_at = record["title"], record.get("auto") is True, self.written()
-            self.standing = None
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
             self._message(record, None, record, replayed=False)
@@ -643,17 +633,16 @@ class _Transcript:
         agent = pinned if pinned is not None else (said[-1].rpartition("\n")[2] if said else "")
         return " ".join(user.split())[:_HEADING_WIDTH], " ".join(agent.split())[:_HEADING_WIDTH]
 
-    def message_rows(self, after: int = 0) -> list[list[Any]]:
-        """[number, ts, who, heading, record id] of every row numbered above
-        ``after``, for the picker's message list; the heading cut to
-        `_HEADING_WIDTH`."""
-        return [[row.number, row.ts, row.who, row.heading()[:_HEADING_WIDTH], row.id] for row in self.rows(after)]
+    def message_rows(self) -> list[list[Any]]:
+        """[number, ts, who, heading, record id] of every row, for the
+        picker's message list; the heading cut to `_HEADING_WIDTH`."""
+        return [[row.number, row.ts, row.who, row.heading()[:_HEADING_WIDTH], row.id] for row in self.rows()]
 
-    def search_lines(self, after: int = 0) -> list[tuple[int, str, float | None, str]]:
-        """(number, who, ts, text) for every row numbered above ``after`` that
-        search reads, in order; the `/name` title first, as number 0."""
-        lines: list[tuple[int, str, float | None, str]] = [(0, "name", None, self.title)] if self.title and not after else []
-        for row in self.rows(after):
+    def search_lines(self) -> list[tuple[int, str, float | None, str]]:
+        """(number, who, ts, text) for every row search reads, in order; the
+        `/name` title first, as number 0."""
+        lines: list[tuple[int, str, float | None, str]] = [(0, "name", None, self.title)] if self.title else []
+        for row in self.rows():
             text = row.searchable()
             if text:
                 lines.append((row.number, row.who, row.ts, text))
@@ -695,8 +684,7 @@ class _Parsed:
     def catch_up(self, session_file: Path) -> None:
         """Read what was appended since the last time, up to the last whole line."""
         info = os.stat(session_file)
-        first = self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset
-        if first:
+        if self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset:
             self.file = info.st_dev, info.st_ino
             self.written = self.indexed = None
             self.transcript = _Transcript()
@@ -705,8 +693,6 @@ class _Parsed:
             with open(session_file, "rb") as stream:
                 self.transcript.read(stream)
         self.size = max(info.st_size, self.transcript.offset)
-        if first:
-            self.transcript.standing = self.size, self.transcript.count
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
@@ -756,19 +742,11 @@ def title_shown(session_file: Path) -> str | None:
 
 
 def _index(session_file: Path, parsed: _Parsed) -> None:
-    """Store the kept parse of ``session_file`` in the session index: what
-    came since the entry there was made, or all of it."""
-    # None the second time, when another js has made the entry anew meanwhile.
-    for stored in (session_index.stored_size(session_file), None):
-        with parsed.lock:
-            transcript, size, mtime_ns = parsed.transcript, parsed.size, parsed.mtime_ns
-            standing = transcript.standing
-            after = standing[1] if standing is not None and standing[0] == stored else 0
-            found = session_index.entry(transcript, after=after)
-            transcript.standing = size, transcript.count
-        if session_index.store(session_file, found, size=size, mtime_ns=mtime_ns, onto=stored if after else None):
-            parsed.indexed = size
-            return
+    """Store the kept parse of ``session_file`` in the session index."""
+    with parsed.lock:
+        found, size, mtime_ns = session_index.entry(parsed.transcript), parsed.size, parsed.mtime_ns
+    session_index.store(session_file, found, size=size, mtime_ns=mtime_ns)
+    parsed.indexed = size
 
 
 def index_kept(session_file: Path) -> bool:
