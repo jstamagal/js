@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A SIGINT sent to `jswarm` alone ends the run.** It stopped only on a ^C typed in its terminal, which reaches its runner too; after `kill -INT` the agents worked on.
+
 - **`js -p` stops what it started when its terminal closes.** Its commands ran on and its room on the board stayed; it ends as on ^C now, chat saved. `nohup js -p` runs on.
 
 - **What `/exec` started ends with js.** It went on after the terminal had closed or its window was killed, and `/quit` waited for it, up to `EXEC_TIMEOUT`. A terminal that closes now ends the REPL as `/quit` does, so a running tool's command stops too. At its timeout a command is killed with what moved to a process group of its own (`timeout`).

@@ -486,7 +486,9 @@ class Runner:
     def cancel_all(self) -> None:
         self.code = 130
         for task in self.tasks.values():
-            task.cancel()
+            # A second ^C would break off how the first one ends its turn.
+            if not task.cancelling():
+                task.cancel()
         self.wake.set()
 
     def recruiter(self, parent: AgentSpec, agent: swarm.Agent):
