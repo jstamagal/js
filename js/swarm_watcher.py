@@ -8,7 +8,7 @@ the call is read off it and nothing is sent back to the model. A reply with
 no verdict gets one reminder; a second one without is taken as done.
 
 The watcher is the agent `util/swarm-watcher`, loaded once, before the swarm
-starts, by the function every js run loads its agent with. What it is shown
+starts, from stock or the home and never the swarm's directory. What it is shown
 is the digest: the task, the goal, the run's `slices.md` (one entry per
 earlier look, which stands in for earlier digests), the board, each worker's
 last message and git's view of the directory.
@@ -82,13 +82,19 @@ def route(model: str, values: dict) -> routing.ModelRoute:
                                   missing="the watcher needs a model")
 
 
+def agent_roots() -> tuple[Path, ...]:
+    """Where the watcher's agent is looked up: stock, then the home."""
+    # Not paths.agent_roots(): the swarm can write its directory's .js/ and .isolate.
+    return (paths.stock_agents_dir(), paths.global_agents_dir())
+
+
 def agent(model: routing.ModelRoute, values: dict, work: Path) -> persona.PromptSpec:
-    """The watcher's agent as a run in ``work`` on ``model`` loads it."""
+    """The watcher's agent for a swarm in ``work``, loaded for ``model``."""
     # Loaded before the swarm starts: a directive in its prompt runs outside the swarm's jail.
     with invocation(RunOptions(agent=AGENT, no_tools=True)):
         return persona.load_configured_prompt_spec(config.Config(
             model=model.model, agent_id=AGENT, provider_id=model.provider_id, provider_base_url=model.base_url,
-            settings=values, prompt_roots=paths.agent_roots(work), project_dir=work, **turn_settings.project(values)))
+            settings=values, prompt_roots=agent_roots(), project_dir=work, **turn_settings.project(values)))
 
 
 def cut(text: str, limit: int, *, tail: bool = False) -> str:

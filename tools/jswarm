@@ -595,7 +595,7 @@ def main() -> int:
     swarm.note(f"{len(spec['agents'])} agents in {spec['jail']} (jailed): {roster}")
     swarm.note(f"run: {chat}")
     if args.watcher:
-        prompt = swarm.watcher_prompt or paths.agent_dirs(swarm_watcher.AGENT, paths.agent_roots(jail))[0]
+        prompt = swarm.watcher_prompt or paths.agent_dirs(swarm_watcher.AGENT, swarm_watcher.agent_roots())[0]
         swarm.note(f"watcher: {swarm.watcher_route.model}, prompt {prompt}")
     return swarm.run()
 

@@ -45,13 +45,13 @@ time, verdict and text to `RUN/slices.md`, which the next look gets in place
 of earlier digests, and writes a `watcher` line to `events.jsonl`.
 
 The watcher is the agent `util/swarm-watcher`
-(`defaults/etc/agents/util/swarm-watcher/`), loaded as every agent is: the
-nearest copy wins, such as `~/.js/etc/agents/util/swarm-watcher/`, directives
-in its prompt are expanded, and `reasoning:` and `max_tokens:` in its
-agent.yaml apply. `-W` picks its model. It is loaded once, before the swarm
-starts, so the swarm cannot change its own judge. `--watcher-prompt FILE` puts
-FILE's text, as it stands, in place of the prompt and reads it again at every
-look.
+(`defaults/etc/agents/util/swarm-watcher/`); a copy in
+`~/.js/etc/agents/util/swarm-watcher/` replaces it. One in DIR's `.js/` is
+ignored, unlike any other agent's, because the swarm can write there.
+Directives in its prompt are expanded, and `reasoning:` and `max_tokens:` in
+its agent.yaml apply. `-W` picks its model. It is loaded once, before the
+swarm starts. `--watcher-prompt FILE` puts FILE's text, as it stands, in place
+of the prompt and reads it again at every look.
 
 ```bash
 ROOT=/tmp/troop-42

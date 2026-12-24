@@ -225,6 +225,22 @@ def test_the_homes_copy_replaces_the_stock_agent(run, monkeypatch):
     assert (model.calls[0]["reasoning_effort"], model.calls[0]["max_output_tokens"]) == ("high", 900)
 
 
+def test_a_watcher_in_the_swarms_directory_is_ignored_and_the_homes_wins(run):
+    work = Path(run.spec["jail"])
+    stock = run.watcher_agent.system
+
+    def write(root: Path, text: str) -> None:
+        directory = root / "util" / "swarm-watcher"
+        directory.mkdir(parents=True)
+        (directory / "01-prompt.md").write_text(text, encoding="utf-8")
+
+    write(work / ".js" / "etc" / "agents", "THE SWARM'S OWN")
+    (work / ".isolate").touch()
+    assert swarm_watcher.agent(run.watcher_route, {}, work).system == stock
+    write(paths.global_agents_dir(), "THE HOME'S")
+    assert swarm_watcher.agent(run.watcher_route, {}, work).system == "THE HOME'S\n"
+
+
 def test_a_prompt_file_is_sent_as_it_stands_and_read_again_at_every_look(run, monkeypatch, tmp_path):
     run.watcher_prompt = tmp_path / "given.md"
     run.watcher_prompt.write_text("GIVEN %%CURRENT_SESSION_AGENT%%", encoding="utf-8")
