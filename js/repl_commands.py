@@ -351,7 +351,8 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                 continue
             if settings_file.is_settings_file(path):
                 # A settings file holds no commands: its settings lie under the jsrc beside it.
-                settings_file.apply_file(path, state.settings, errors)
+                with setting_layers.one_layer(layer):
+                    settings_file.apply_file(path, layer, errors)
                 continue
             try:
                 lines = path.read_text(encoding="utf-8-sig").splitlines()
@@ -360,11 +361,12 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
             stack.append(path.resolve(strict=False))
             state.rc_baseline = copy.deepcopy(state.settings)
             try:
-                for lineno, raw in enumerate(lines, 1):
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        error = _run_script_line(raw, state, cfg)
-                    if error:
-                        errors.append(msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error))
+                with setting_layers.one_layer(layer):
+                    for lineno, raw in enumerate(lines, 1):
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            error = _run_script_line(raw, state, cfg)
+                        if error:
+                            errors.append(msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error))
             finally:
                 stack.pop()
     finally:

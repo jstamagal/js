@@ -20,8 +20,10 @@ from js import (
     setting_layers,
     settings_watch,
 )
-from js.config import InvocationSources, from_env
+from js.config import InvocationSources, config_files, from_env
 from js.logins import Login, save_login
+from js.repl import live_state
+from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
 from js.routing import Ask, ProviderNotLoggedInError, resolve
 from js.setting_layers import collect_settings
@@ -199,6 +201,21 @@ def test_a_layer_that_names_another_endpoint_leaves_the_key_below(home, tmp_path
     assert route(by_file) == route(by_flag)
     if "PROVIDER" in change:
         assert route(by_file) == ("m", "beta", *BETA)
+
+
+@pytest.mark.parametrize("project", ["jsrc", "settings.json"])
+def test_a_repl_starts_on_the_same_endpoint_and_key_as_a_prompt_run(home, tmp_path, project):
+    """It runs the config files a second time, and the key of the home's URL
+    must not follow the project's URL then either."""
+    configure(home, MODEL="m", BASE_URL="http://home.test/v1", API_KEY="home-key")
+    (tmp_path / ".js").mkdir()
+    (tmp_path / ".js" / project).write_text(
+        "set BASE_URL http://project.test/v1\n" if project == "jsrc" else '{"BASE_URL": "http://project.test/v1"}', encoding="utf-8")
+    cfg = start()
+    state = live_state(cfg, agent(""), messages=[])
+    assert run_rc_commands(state, cfg, config_files(tmp_path, InvocationSources())) == []
+    assert route(state.config_for_turn(cfg)) == route(cfg) == ("m", None, "http://project.test/v1", "sk-dummy-key")
+    assert state.settings["API_KEY"] == "sk-dummy-key"
 
 
 def test_a_key_on_its_own_goes_to_the_provider_the_model_names(home):

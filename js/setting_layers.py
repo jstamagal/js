@@ -109,7 +109,7 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None) ->
         else:
             values |= {"MODEL": endpoint.model, "PROVIDER": endpoint.provider_id,
                        "BASE_URL": endpoint.base_url, "API_KEY": endpoint.api_key}
-    with _one_layer(settings):
+    with one_layer(settings):
         settings.update(values)
     return settings
 
@@ -229,11 +229,11 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
         if not path.exists():
             continue
         if settings_file.is_settings_file(path):
-            with _one_layer(settings):
+            with one_layer(settings):
                 settings_file.apply_file(path, settings, warnings)
         else:
             baseline = copy.deepcopy(settings)
-            with _one_layer(settings):
+            with one_layer(settings):
                 apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands, baseline=baseline)
     return warnings
 
@@ -256,7 +256,7 @@ class _Below(str):
 
 
 @contextlib.contextmanager
-def _one_layer(settings: dict) -> Iterator[None]:
+def one_layer(settings: dict) -> Iterator[None]:
     """The body lays one layer over ``settings``. A key belongs to the endpoint
     it was set with, so a layer that names another provider than the layers
     below it does not take their URL or key, and one that names another URL
@@ -317,7 +317,7 @@ def overlay(settings: dict, paths: list[Path], env: Mapping[str, str] | None = N
     what the config files ``paths`` gave; and remember both for ``paths``."""
     extras = tuple(extras or ())
     apply_env_overrides(settings, env=env)
-    with _one_layer(settings):
+    with one_layer(settings):
         apply_cli_extras(settings, extras)
     _COLLECTED[tuple(paths)] = (env, extras)
     return settings
