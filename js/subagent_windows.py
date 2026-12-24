@@ -367,8 +367,6 @@ class SubagentWindow(_Launched):
         if self.busy():
             if not self.benchmark or not self.task.cancelling():
                 self.task.cancel()
-            with self.writing():
-                msgs.say(msgs.TURN_STOPPING)
         elif not typed:
             return False
         if typed:

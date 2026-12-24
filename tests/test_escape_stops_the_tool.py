@@ -6,12 +6,13 @@ import asyncio
 import json
 import os
 import threading
+from types import SimpleNamespace
 
 import pytest
-from repl_driver import run_async, thread_event, within
+from repl_driver import run_async, run_on_screen, thread_event, within
 from turn_driver import config, reply
 
-from js import runtime, snippets
+from js import messages as msgs, runtime, snippets
 from js.config import from_env
 from js.toolkit import shell
 from js.toolkit.core import Tool, ToolContext
@@ -84,47 +85,70 @@ def test_an_async_call_is_cancelled_and_a_call_that_had_finished_keeps_its_resul
     assert messages[-1]["content"] == "carried on"
 
 
-@pytest.mark.parametrize("presses, model_calls, told", [
-    (1, 2, ["TOOL_STOPPING"]),
-    (2, 1, ["TOOL_STOPPING", "TURN_STOPPING"]),
-])
-def test_one_escape_leaves_the_turn_alive_and_two_stop_it(monkeypatch, tmp_path, presses, model_calls, told):
-    calls, said, parts = [], [], {}
-    entered, release = threading.Event(), threading.Event()
+@pytest.fixture
+def holding(monkeypatch, tmp_path):
+    """A turn whose first reply calls a tool that blocks until ``release``."""
+    turn = SimpleNamespace(asked=[], entered=threading.Event(), release=threading.Event())
 
     def hold() -> str:
-        entered.set()
-        assert release.wait(10)
+        turn.entered.set()
+        assert turn.release.wait(10)
         return "held"
 
     registry = ToolRegistry((Tool("hold", "Hold.", hold, {}),), {})
     run_turn = runtime.run_turn_async
 
-    async def turn(*args, **kwargs):
+    async def run(*args, **kwargs):
         await run_turn(*args, **{**kwargs, "tool_registry": registry})
 
     def model(**kwargs):
-        calls.append(kwargs)
-        return reply(("c1", "hold", "{}")) if len(calls) == 1 else reply(text="carried on")
-
-    async def script(on_line):
-        await on_line("go")
-        await thread_event(entered, "the turn to reach the tool")
-        for _ in range(presses):
-            parts["on_escape"]()
-        release.set()
+        turn.asked.append(kwargs)
+        return reply(("c1", "hold", "{}")) if len(turn.asked) == 1 else reply(text="carried on")
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    monkeypatch.setattr(runtime, "run_turn_async", run)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
-    say = runtime.msgs.say
-    monkeypatch.setattr(runtime.msgs, "say",
-                        lambda message, **fields: (said.append(message.name), say(message, **fields)))
-    run_async(monkeypatch, from_env(), script, screen_parts=parts)
+    return turn
 
-    assert len(calls) == model_calls
-    assert [name for name in said if name.endswith("_STOPPING")] == told
+
+@pytest.mark.parametrize("presses, model_calls", [(1, 2), (2, 1)])
+def test_one_escape_leaves_the_turn_alive_and_two_stop_it(monkeypatch, holding, presses, model_calls):
+    async def script(live):
+        live._pipe.send_text("go\r")
+        await thread_event(holding.entered, "the turn to reach the tool")
+        for _ in range(presses):
+            live.press("cancel_turn")
+        holding.release.set()
+        await live.idle()
+
+    run_on_screen(monkeypatch, from_env(), script)
+    assert len(holding.asked) == model_calls
+
+
+@pytest.mark.parametrize("scrolled", [False, True])
+def test_every_press_shows_at_once(monkeypatch, holding, scrolled):
+    """Under the input line, so scrolling up does not hide it."""
+    async def script(live):
+        live._pipe.send_text("go\r")
+        await thread_event(holding.entered, "the turn to reach the tool")
+        if scrolled:
+            live.scrollback.append("".join(f"line {n}\n" for n in range(200)))
+            live.paint()
+            live.press("scroll_up")
+        for action, said in (
+                ("cancel_turn", msgs.TOOL_STOPPING.words(tool="hold", key="Esc")),
+                ("cancel_turn", msgs.TURN_STOPPING.words()),
+                ("cancel_turn", msgs.TURN_STILL_STOPPING_TOOL.words(tool="hold")),
+                ("interrupt", f"{msgs.TURN_STILL_STOPPING_TOOL.words(tool='hold')} · {msgs.EXIT_ARMED.words(key='Ctrl-C')}")):
+            live.press(action)
+            assert live.screen_rows()[-1] == said
+        holding.release.set()
+        await live.idle()
+        live.press("cancel_turn")
+        assert live.screen_rows()[-1] == msgs.NO_TURN_TO_CANCEL.words()
+
+    run_on_screen(monkeypatch, from_env(), script)
 
 
 def test_an_escape_while_the_model_answers_stops_the_turn(monkeypatch, tmp_path):
@@ -143,7 +167,7 @@ def test_an_escape_while_the_model_answers_stops_the_turn(monkeypatch, tmp_path)
         entered = asyncio.Event()
         await on_line("go")
         await within(entered.wait(), "the model to be called")
-        assert parts["on_escape"]()
+        parts["on_escape"]()
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)

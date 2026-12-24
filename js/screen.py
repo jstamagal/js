@@ -228,6 +228,8 @@ class Windows:
         self.invalidate: Callable[[], None] = lambda: None
         # Redraw if a line with a clock of its own would now read otherwise.
         self.refresh: Callable[[], None] = lambda: None
+        # Says something in the row under the input line for EXIT_ARM_TIMEOUT.
+        self.hint: Callable[[str], None] = lambda text: None
         # The line under each window of a split screen.
         self.label: Callable[[View], str] = lambda view: f"[{view.number}] {view.name}"
         # The sixel pictures drawn on the terminal: the terminal's size, and
@@ -790,7 +792,7 @@ def build_app(
     on_line: Callable[[str], None],
     on_interrupt: Callable[[], bool | None],
     on_eof: Callable[[], Awaitable | None],
-    on_escape: Callable[[], bool | None] = lambda: None,
+    on_escape: Callable[[], object] = lambda: None,
     turn_active: Callable[[], bool] = lambda: False,
     status: Callable[[int], str] = lambda width: "",
     topbar: Callable[[int], str | None] | None = None,
@@ -822,8 +824,9 @@ def build_app(
     while a turn runs. The eof key quits at an empty line,
     deletes the character under the cursor inside a line, and at the end of
     a line with text arms the exit, quitting on a second press within the
-    same window. While an exit is armed a row under the input says so, as it
-    does when the cancel_turn key finds no turn to stop. A
+    same window. A row under the input says so for as long, as it says that
+    the cancel_turn key found no turn to stop and what ``windows.hint`` is
+    given. A
     sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
     scrollback echoes the line as it was drawn when ``echo`` of the expanded line is true.
     A sent line is echoed and handed to ``on_line`` as its Enter is read,
@@ -858,10 +861,15 @@ def build_app(
     # The focusable panes that put their keys on the status bar.
     panes: list[KeysPane] = []
 
+    # What the row under the input says, the loop time it goes, and the action
+    # whose next press quits until then.
+    hint: dict = {}
+
     def send() -> None:
         line = input_buffer.text
         input_buffer.append_to_history()
         input_buffer.reset()
+        hint.clear()
         sent = pastes.expand(line).strip()
         windows.scrollback().line_sent()
         if sent and echo(sent):
@@ -889,51 +897,52 @@ def build_app(
     def _ex_cancel(event) -> None:
         _ex_close(event.app)
 
-    # The action the hint row under the input speaks of, and the loop time it
-    # goes: a key whose next press quits, or an Esc that had nothing to stop.
-    armed: dict = {}
-
     def _expire(until: float) -> None:
-        if armed.get("until") == until:
-            armed.clear()
-            get_app().invalidate()
+        if hint.get("until") == until:
+            hint.clear()
+            app.invalidate()
 
-    def _arm(action: str) -> None:
+    def _hint(text: str, quits: str = "") -> None:
         loop = asyncio.get_running_loop()
         until = loop.time() + float(fset.setting_value("EXIT_ARM_TIMEOUT"))
-        armed.update(action=action, until=until)
+        hint.update(text=text, until=until, quits=quits)
         loop.call_at(until, _expire, until)
+        app.invalidate()
 
-    def _arm_or_quit(action: str):
-        armed_now = armed.get("action") == action and asyncio.get_running_loop().time() < armed["until"]
-        if armed_now:
-            armed.clear()
+    def _armed(action: str) -> bool:
+        """Whether this press of the action's key quits. The row starts anew with it."""
+        quits = hint.get("quits") == action and asyncio.get_running_loop().time() < hint["until"]
+        hint.clear()
+        return quits
+
+    def _quit_or_arm(quits: bool, action: str):
+        if quits:
             input_buffer.append_to_history()
             return on_eof()
-        _arm(action)
+        sequences = keymap.get(action, ())
+        again = msgs.EXIT_ARMED.body(key=msgs.describe_keys(sequences[0]) if sequences else "")
+        _hint(" · ".join(filter(None, (hint.get("text"), again))), action)
         return None
 
     def _ctrl_c(event):
+        quits = _armed("interrupt")
         if on_interrupt():
-            armed.clear()
             return None
         if event.current_buffer is ex_buffer:
-            armed.clear()
             _ex_close(event.app)
             return None
         if input_buffer.text and not turn_active():
             input_buffer.reset(append_to_history=True)
-            _arm("interrupt")
-            return None
-        return _arm_or_quit("interrupt")
+            quits = False
+        return _quit_or_arm(quits, "interrupt")
 
     def _cancel_turn(event):
         if input_buffer.complete_state is not None:
             input_buffer.cancel_completion()
-        elif not turn_active():
-            _arm("cancel_turn")
-        elif on_escape():
-            armed.clear()
+        elif turn_active():
+            on_escape()
+        else:
+            _hint(msgs.NO_TURN_TO_CANCEL.body())
 
     def _ctrl_d(event):
         if event.current_buffer is ex_buffer:
@@ -942,16 +951,9 @@ def build_app(
         if not input_buffer.text:
             return on_eof()
         if input_buffer.document.is_cursor_at_the_end:
-            return _arm_or_quit("eof")
+            return _quit_or_arm(_armed("eof"), "eof")
         input_buffer.delete()
         return None
-
-    def _hint():
-        if armed.get("action") == "cancel_turn":
-            return ANSI(msgs.NO_TURN_TO_CANCEL.body())
-        sequences = keymap.get(armed.get("action", ""), ())
-        key = msgs.describe_keys(sequences[0]) if sequences else ""
-        return ANSI(msgs.EXIT_ARMED.body(key=key))
 
     def _act(act: Callable[..., object], *args) -> Callable:
         # A frame follows every key's handler: prompt_toolkit asks for it.
@@ -1113,8 +1115,8 @@ def build_app(
                        height=_input_height, dont_extend_height=True, wrap_lines=True,
                        get_line_prefix=_before_input),
                 ConditionalContainer(
-                    Window(FormattedTextControl(_hint), height=1),
-                    filter=Condition(lambda: bool(armed)),
+                    Window(FormattedTextControl(lambda: ANSI(fset.tint("COLOR_WARN", hint.get("text", "")))), height=1),
+                    filter=Condition(lambda: bool(hint)),
                 ),
                 ConditionalContainer(
                     Window(BufferControl(buffer=ex_buffer, input_processors=[pastes.PartLabels()]),
@@ -1166,7 +1168,7 @@ def build_app(
     )
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
-    windows.invalidate, windows.refresh = app.invalidate, _refresh
+    windows.invalidate, windows.refresh, windows.hint = app.invalidate, _refresh, _hint
 
     def _to_terminal(text: str) -> None:
         def write() -> None:

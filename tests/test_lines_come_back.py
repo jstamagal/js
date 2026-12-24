@@ -11,7 +11,7 @@ import pytest
 from repl_driver import run_on_screen, thread_event, until
 from turn_driver import reply
 
-from js import messages as msgs, pastes, repl, runtime, subagent_windows
+from js import pastes, repl, runtime, subagent_windows
 from js.config import from_env
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
@@ -164,7 +164,6 @@ def test_ctrl_c_while_the_turn_is_still_stopping_leaves_the_input_alone(monkeypa
         live.press("interrupt")
         live.press("interrupt")
         assert input_of(live).text == "first"
-        await until(lambda: msgs.TURN_STILL_STOPPING_TOOL.words(tool="hold") in live.scrollback.text, "the press to be told")
         turn.release.set()
         await live.idle()
         input_of(live).reset()

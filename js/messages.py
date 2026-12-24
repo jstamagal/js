@@ -653,12 +653,7 @@ NO_TURN_TO_CANCEL = Message("No turn is running.")
 WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
                                "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
-# Esc and ^C while a turn runs. `key` is the key that was pressed.
-TOOL_STOPPING = Message("{tool}: stopping, {key} again stops the turn")
-TURN_STOPPING = Message("turn: stopping")
 LINES_BACK = Message("input: unsent lines are back")
-TURN_STILL_STOPPING = Message("turn: still stopping")
-TURN_STILL_STOPPING_TOOL = Message("turn: still stopping, waiting for {tool}")
 QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
 QUIT_NOT_WAITING_ON_TOOL = Message("Quitting without waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
@@ -2197,7 +2192,12 @@ KEYS_UNBIND_USAGE = Message("unbind needs a key: unbind KEY...")
 KEYS_UNKNOWN_ACTION = Message("unknown action: {action}")
 KEYS_UNKNOWN_VERB = Message("unknown command {verb!r}: expected bind or unbind")
 KEYS_UNREADABLE = Message("{path} not read: {error}")
-# Under the input line after the interrupt or eof key arms the exit.
+# In the row under the input line: what a press of Esc or ^C (`key`) stops,
+# and after the interrupt or eof key arms the exit.
+TOOL_STOPPING = Message("{tool}: stopping, {key} again stops the turn", banner=False)
+TURN_STOPPING = Message("turn: stopping", banner=False)
+TURN_STILL_STOPPING = Message("turn: still stopping", banner=False)
+TURN_STILL_STOPPING_TOOL = Message("turn: still stopping, waiting for {tool}", banner=False)
 EXIT_ARMED = Message("Press {key} again to exit", banner=False)
 
 # --- Agents, tools, skills, settings at load time ----------------------------

@@ -286,10 +286,6 @@ fset SETTINGS_FILE_SKIPPED %C04%G%C $0-. None of that file's settings are in use
 fset SETTINGS_FILE_KEPT %C04%G%C $0-. The settings stay as they were until the file is fixed.
 fset SAVE_SET_BACK %C07%G%C $0: saved, but $1- sets it back as js starts; edit that file.
 fset CANCELLING %C07%G%C Cancelling $0-
-fset TOOL_STOPPING %C07%G%C $0: stopping, $1- again stops the turn
-fset TURN_STOPPING %C07%G%C turn: stopping
-fset TURN_STILL_STOPPING %C07%G%C turn: still stopping
-fset TURN_STILL_STOPPING_TOOL %C07%G%C turn: still stopping, waiting for $0-
 fset SESSION_NOT_SAVED_TITLE %C07%G%C This session is not saved. Nothing to title.
 fset UNKNOWN_SLASH_COMMAND %C07%G%C Unknown command $0-. /help lists the commands.
 fset EXEC_EXITED %C07%G%C exec: $0 exited $1: $2-

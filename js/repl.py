@@ -517,18 +517,10 @@ class Turns:
     def interrupt(self) -> bool:
         """Cancel the running turn and drop what waits, its typed lines given
         back; true when it did either. A turn already cancelling cannot be
-        cancelled again: a press that finds it so says what it is still
-        waiting on, and counts toward exit as at an idle prompt."""
-        running = next((job.task for job in self.sup.jobs("turn") if not job.task.done()), None)
+        cancelled again: a press that finds it so counts toward exit as at an
+        idle prompt."""
         cancelled = self.sup.cancel_kind("turn")
-        if cancelled:
-            self._stopped = True
-            msgs.say(msgs.TURN_STOPPING)
-        elif running is not None:
-            if tool := runtime.T.STOCK_CONTEXT.turn_status.tool:
-                msgs.say(msgs.TURN_STILL_STOPPING_TOOL, tool=tool)
-            else:
-                msgs.say(msgs.TURN_STILL_STOPPING)
+        self._stopped = self._stopped or bool(cancelled)
         dropped = self.drop()
         typed = [line for item in dropped if (line := _typed(item))]
         if typed:
@@ -1182,21 +1174,30 @@ class Repl:
 
     def _on_interrupt(self) -> bool:
         """^C: in a subagent's window it stops what runs there."""
-        shown = self.windows.on_screen()
-        return shown.cancel() if shown is not None else self.turns.interrupt()
+        shown, turning = self.windows.on_screen(), _bar_turning(self.turns.sup, self.windows)
+        stopped = shown.cancel() if shown is not None else self.turns.interrupt()
+        if turning:
+            tool = self._context_on_screen().turn_status.tool
+            message = (msgs.TURN_STOPPING if stopped else msgs.TURN_STILL_STOPPING_TOOL if tool
+                       else msgs.TURN_STILL_STOPPING)
+            self.windows.windows.hint(message.body(tool=tool))
+        return stopped
 
-    def _on_escape(self) -> bool:
+    def _on_escape(self) -> None:
         """Esc: stop the tool the window on screen runs; its turn goes on. With
         no tool running, or pressed again within EXIT_ARM_TIMEOUT, it is ^C."""
-        shown = self.windows.on_screen()
-        context = runtime.T.STOCK_CONTEXT if shown is None else shown.context
-        if context is None or not context.stop_tools(settings.knob(self.state.settings, "EXIT_ARM_TIMEOUT")):
-            return self._on_interrupt()
+        context = self._context_on_screen()
+        if not context.stop_tools(settings.knob(self.state.settings, "EXIT_ARM_TIMEOUT")):
+            self._on_interrupt()
+            return
         keymap = self.state.keymap or keys_mod.default_keymap()
-        with contextlib.nullcontext() if shown is None else shown.writing():
-            msgs.say(msgs.TOOL_STOPPING, tool=context.turn_status.tool,
-                     key=msgs.describe_keys(keymap["cancel_turn"][0]))
-        return True
+        self.windows.windows.hint(msgs.TOOL_STOPPING.body(
+            tool=context.turn_status.tool, key=msgs.describe_keys(keymap["cancel_turn"][0])))
+
+    def _context_on_screen(self) -> runtime.ToolContext:
+        """The context of the agent whose window is on screen."""
+        shown = self.windows.on_screen()
+        return getattr(shown, "context", None) or runtime.T.STOCK_CONTEXT
 
     def _on_eof(self) -> asyncio.Future:
         self.state.running = False

@@ -758,7 +758,8 @@ Esc stops the tool that runs and the turn goes on: a command is killed, the
 calls behind it do not run, and the model is told and carries on with the lines
 typed meanwhile. Esc again within `EXIT_ARM_TIMEOUT` seconds (2), or with no
 tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
-what runs there. Subagents in the background and commands the model left running
+what runs there. Each press says what it stops in a row under the input line.
+Subagents in the background and commands the model left running
 go on (a command only your own line cut short is stopped with the turn); the
 agents pane and `/cancel ID` stop subagents.
 
