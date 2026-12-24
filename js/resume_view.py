@@ -21,7 +21,8 @@ def content_text(content: Any) -> str:
     )
 
 
-def _call_args(call: dict) -> tuple[str, dict]:
+def call_args(call: dict) -> tuple[str, dict]:
+    """A recorded tool call's name and arguments, {} for what is no JSON object."""
     function = call.get("function") or {}
     raw = function.get("arguments")
     try:
@@ -57,7 +58,7 @@ def resume_parts(messages: list[dict], count: int) -> Iterator[tuple[str, Any]]:
             if text.strip():
                 yield "answer", text + "\n"
             for call in message.get("tool_calls") or []:
-                name, args = _call_args(call)
+                name, args = call_args(call)
                 result = results.get(call.get("id"))
                 yield "call", (name, args, None if result is None else content_text(result.get("content")))
 
