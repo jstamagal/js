@@ -185,14 +185,22 @@ def _safe_label(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:50] or "step"
 
 
+def _headless_shell(chromium: str) -> Path:
+    """The browser Playwright starts when it is told none, which it does not
+    name: the headless shell installed beside the full ``chromium``, else that."""
+    build = Path(chromium).parents[1]
+    shell = build.with_name(build.name.replace("chromium", "chromium_headless_shell", 1))
+    return next(shell.glob("*/chrome-headless-shell"), Path(chromium))
+
+
 def _launch_browser(playwright: Any, context: ToolContext | None = None) -> Any:
     def launch(**program: str) -> Any:
         """Under `js -C` the browser runs in the jail, as every tool's process does."""
         if jail.active() is None:
             return playwright.chromium.launch(args=list(GL_ARGS), **program)
         env = paranoid.tool_environment(context, context.shell_env_allow)
-        path = Path(program.get("executable_path") or playwright.chromium.executable_path)
-        with jail.browser_launcher(path, context, env) as script:
+        path = program.get("executable_path") or _headless_shell(playwright.chromium.executable_path)
+        with jail.browser_launcher(Path(path), context, env) as script:
             return playwright.chromium.launch(executable_path=script, args=list(GL_ARGS), env=env)
 
     try:

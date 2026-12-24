@@ -1205,9 +1205,12 @@ def browser_launcher(program: Path, context: object, env: dict[str, str]) -> Ite
     """A script that runs the browser ``program`` in the jail with the
     arguments it is given: Playwright starts it itself, in ``env``. It is gone
     afterwards, and lies in the host's ~/.js/tmp, where no jailed command
-    can change it."""
-    argv = wrap([str(program)], context, cwd=getattr(context, "cwd", None), env=env, extra_ro=(program.parent,),
-                gpu=True)
+    can change it. It sees the operator's fonts and their caches: without
+    those it reads every font on the machine at each start, for seconds."""
+    home = paths.user_home()
+    fonts = (Path("/var/cache/fontconfig"), home / ".cache" / "fontconfig", home / ".local" / "share" / "fonts")
+    argv = wrap([str(program)], context, cwd=getattr(context, "cwd", None), env=env,
+                extra_ro=(program.parent, *fonts), gpu=True)
     fd, name = tempfile.mkstemp(prefix="jail-run-", dir=paths.tmp_dir())
     script = Path(name)
     try:

@@ -1405,10 +1405,16 @@ def test_browse_shows_the_jails_file_not_the_hosts(jailed, tmp_path, monkeypatch
 
 @needs_bwrap
 def test_browser_probe_starts_its_browser_in_the_jail(jailed, tmp_path):
-    program = tmp_path / "browsers" / "chrome"
-    program.parent.mkdir()
-    program.write_text('#!/bin/sh\necho "$1"\ncat "$HOME/notes.txt" ~/.zshrc\n')
+    """The one Playwright picks itself, the headless shell beside the full
+    browser it names, and with the host's font cache, not the rest of its home."""
+    full = tmp_path / "browsers" / "chromium-7" / "chrome-linux" / "chrome"
+    program = tmp_path / "browsers" / "chromium_headless_shell-7" / "shell-linux" / "chrome-headless-shell"
+    program.parent.mkdir(parents=True)
+    program.write_text('#!/bin/sh\necho "$1"\ncat ~/.cache/fontconfig/fonts "$HOME/notes.txt" ~/.zshrc\n')
     program.chmod(0o755)
+    fonts = Path(os.environ["HOME"]) / ".cache" / "fontconfig"
+    fonts.mkdir(parents=True)
+    (fonts / "fonts").write_text("every font\n")
     scripts = []
 
     def launch(executable_path, args, env):
@@ -1416,9 +1422,9 @@ def test_browser_probe_starts_its_browser_in_the_jail(jailed, tmp_path):
         return subprocess.run([executable_path, "a b", *args], env=env, capture_output=True, text=True)
 
     ran = browser._launch_browser(
-        SimpleNamespace(chromium=SimpleNamespace(executable_path=str(program), launch=launch)), jailed)
+        SimpleNamespace(chromium=SimpleNamespace(executable_path=str(full), launch=launch)), jailed)
 
-    assert ran.stdout == "a b\n"
+    assert ran.stdout == "a b\nevery font\n"
     assert "No such file" in ran.stderr
     assert not scripts[0].exists()
 
