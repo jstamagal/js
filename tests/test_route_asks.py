@@ -21,7 +21,7 @@ from js import (
     settings_watch,
 )
 from js.config import InvocationSources, config_files, from_env
-from js.logins import Login, save_login
+from js.logins import Login, cache_models, save_login
 from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
@@ -87,6 +87,24 @@ def stamped(cfg, model, provider):
     M.persist_messages(session, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}],
                        stamp=M.stamp_for(model, provider, None))
     return replace(cfg, session_file=session)
+
+
+@pytest.mark.parametrize("name", ["opus", "family", "short"])
+def test_a_chat_stays_on_the_model_its_name_meant_until_it_is_asked_for_again(home, name):
+    configure(home, MODEL=name, MODEL_ROLES={"family": "claude-opus >= 5", "short": "opus"})
+    cache_models("alpha", ["claude-opus-5-6"])
+    cache_models("beta", ["m"])
+    chat = Chat(start())
+    asked = Chat(start()).model("beta/m").model(name)
+    assert chat.route == asked.route == ("claude-opus-5-6", "alpha", *ALPHA)
+
+    cache_models("alpha", ["claude-opus-5-7", "claude-opus-5-6"])
+    cache_models("beta", ["claude-opus-5-8"])
+
+    assert chat.route == asked.route == ("claude-opus-5-6", "alpha", *ALPHA)
+    assert chat.model(name).route == ("claude-opus-5-7", "alpha", *ALPHA)
+    assert asked.set(f"MODEL {name}").route == ("claude-opus-5-7", "alpha", *ALPHA)
+    assert Chat(start()).route[0] == "claude-opus-5-8"
 
 
 # -- /set and /set - ----------------------------------------------------------

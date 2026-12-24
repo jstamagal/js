@@ -29,7 +29,7 @@ from . import (
     text_layout,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -234,7 +234,7 @@ def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None
     return result.error
 
 
-def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
+def cmd_set(arg: str, state: ReplState, cfg: Config) -> Outcome:
     parts = arg.split(maxsplit=1)
     spec = settings.spec_for(parts[0].removeprefix("-")) if parts else None
     model_scope = spec is not None and spec.key == "MODEL" and state.windows is not None
@@ -259,12 +259,23 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
     error = apply_settings_result(result, state, cfg, route=(
         functools.partial(repl_state.set_route, state, cfg, spec.key, unset=unset)
         if spec is not None and spec.key in routing.FIELDS else None))
-    if error is None:
+
+    def say() -> None:
         if model_scope:
             _say_model_scope(state, cfg)
         else:
             _say_reach(result.changed_keys)
-    return error
+
+    async def read() -> None:
+        await state.read_lists(cfg)
+        say()
+
+    if error is not None:
+        return error
+    if spec is not None and spec.key == "MODEL" and state.route(cfg).unread:
+        return read()
+    say()
+    return None
 
 
 def _say_model_scope(state: ReplState, cfg: Config) -> None:
@@ -314,7 +325,7 @@ def _replayed(result: setcmd.CommandResult) -> str | None:
     return result.error
 
 
-def _cmd_debug(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_debug(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/debug`: DEBUG the other way, or as ``arg`` says."""
     return cmd_set(f"DEBUG {arg.strip() or ('off' if display.debugging(state.settings) else 'on')}", state, cfg)
 

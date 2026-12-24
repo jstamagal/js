@@ -32,7 +32,6 @@ from . import (
     login_defaults,
     memory as M,
     messages as msgs,
-    model_roles,
     paths,
     persona as P,
     providers,
@@ -123,7 +122,7 @@ def unreachable_stamp(stamp: dict, cfg: Any) -> str | None:
     if not isinstance(model, str) or not model or not isinstance(provider, str) or not provider:
         return None
     if (provider == cfg.provider_id or routing._saved_login(provider) is not None
-            or provider in model_roles.logins_here() or routing.has_prefix_env_key(providers.get_provider(provider), os.environ)):
+            or routing.has_prefix_env_key(providers.get_provider(provider), os.environ)):
         return None
     return f"{provider}/{model}"
 
@@ -198,7 +197,7 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
         return config.asked(cfg, resumed.ask)
     if resumed.stamp is None:
         cfg = P.apply_agent_model(cfg, prompt_spec, resumed.model, config_pins=config_pins)
-    return route(cfg, resumed.model)
+    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model)
 
 
 def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),
@@ -239,10 +238,8 @@ def _model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
         scheme, _, host = url.partition("://")
         return ["-u", f"{routing.resolve_wire(cfg.provider_id).name}+{scheme}://{cfg.model}@{host}"]
     if cfg.provider_id is not None:
-        # A configured PROVIDER beats a prefix whose key is only in the environment,
-        # and no other environment key routes one: a short name got the run there.
-        keyed = routing._saved_login(cfg.provider_id) is None and cfg.provider_id in model_roles.logins_here()
-        return [] if keyed or routing.has_prefix_env_key(provider, os.environ) else ["--model", f"{cfg.provider_id}/{cfg.model}"]
+        # A configured PROVIDER beats a prefix whose key is only in the environment.
+        return [] if routing.has_prefix_env_key(provider, os.environ) else ["--model", f"{cfg.provider_id}/{cfg.model}"]
     # An id that starts with a provider's name would be sent to that provider.
     return [] if providers.parse_model_prefix(cfg.model)[0] else ["--model", cfg.model]
 

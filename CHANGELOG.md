@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **A short name is enough for a model: `js -m opus`, `-m sol`, `-m "glm flash"`.** It runs the newest model of that name your logins have, wherever a model's name goes: `/model opus`, `JS_MODEL`, `MODEL`, an agent.yaml, the task tool, inside `MODEL_ROLES`. `js models names` shows what each means now and what comes next; `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one. With no such model js says so and stops, never on your default model instead.
+- **A short name is enough for a model: `js -m opus`, `-m sol`, `-m "glm flash"`.** It runs the newest model of that name your logins have, wherever a model's name goes: `/model opus`, `JS_MODEL`, `MODEL`, an agent.yaml, the task tool, inside `MODEL_ROLES`. `js models names` shows what each means now and what comes next; `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one. A chat stays on the model it found until you ask for the name again. With no such model js says so and stops, never on your default model instead.
 
 - **`js models [WORD...]` lists the models**, with the same words and `--json`. `--list-models` is gone.
 

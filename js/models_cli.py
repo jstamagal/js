@@ -9,7 +9,6 @@ from . import (
     command_line,
     config,
     listings,
-    logins,
     messages as msgs,
     model_roles,
     providers,
@@ -47,29 +46,26 @@ def main(argv: list[str]) -> int:
 def _names(asks: tuple[routing.Ask, ...], *, as_json: bool) -> int:
     """Each short name with the model a run started now takes for it, and the
     next two it would take without that one."""
-    here = routing.resolve(asks).provider_id
-    rows = []
-    for name in model_roles.SHORT_NAMES:
-        found = _models(name, asks, here)
-        rows.append({"name": name, "model": found[0] if found else None, "next": found[1:3]})
+    roles = asks[0].roles if asks else None
+    models = routing.short_names(asks, tuple(model_roles.SHORT_NAMES))
+    for name in models:
+        if model_roles.is_role(name, roles):
+            models[name] = _pinned(name, asks)
+    rows = [{"name": name, "model": found[0] if found else None, "next": found[1:3]} for name, found in models.items()]
     if as_json:
         return listings.print_json({"names": rows})
-    width = max(map(len, model_roles.SHORT_NAMES))
+    width = max(map(len, models))
     for row in rows:
         line = msgs.MODELS_NAME if row["next"] else msgs.MODELS_NAME_ONLY if row["model"] else msgs.MODELS_NAME_NOWHERE
         print(line.text(name=row["name"].ljust(width), model=row["model"], next=", ".join(row["next"])))
     return 0
 
 
-def _models(name: str, asks: tuple[routing.Ask, ...], here: str | None) -> list[str]:
-    """The models of ``name`` in order for a run whose own route is on ``here``."""
+def _pinned(name: str, asks: tuple[routing.Ask, ...]) -> list[str]:
+    """The model a short name runs on that MODEL_ROLES sets, then the entries
+    that would take over from it, as written."""
     route = routing.resolve((*asks, routing.Ask("--model flag", model=name)))
     if not route.model:
         return []
-    model = providers.qualified_model_id(route.provider_id, route.model)
-    if route.pick is not None:
-        # MODEL_ROLES sets the name: what its role goes on to.
-        after = list(model_roles.entries(route.pick.role, asks[0].roles if asks else None))
-        return [model, *after[after.index(route.pick.entry) + 1:]]
-    after = model_roles.short_models(name, logins.load_model_cache(), here)
-    return [model, *(one for one in after if one != model)]
+    after = model_roles.entries(name, asks[0].roles)
+    return [providers.qualified_model_id(route.provider_id, route.model), *after[after.index(route.pick.entry) + 1:]]

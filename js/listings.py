@@ -17,7 +17,6 @@ from . import (
     logins,
     messages as msgs,
     model_metadata,
-    model_roles,
     paranoid,
     paths as _paths,
     providers,
@@ -116,7 +115,7 @@ def print_agent_catalog(entries: list[agent_catalog.Entry]) -> None:
 
 
 def run_models(words: list[str], as_json: bool, config: Callable[[], Config]) -> int:
-    """`js models [WORD...]`. The listing covers every login here and the
+    """`js models [WORD...]`. The listing covers every saved login and the
     provider of `config()`, the run's Config. The words keep only the lines
     that match them all (`search_models`), and it exits 1 when none does. A failure prints as
     an error, a JSON object ``as_json``, and exits 1."""
@@ -187,13 +186,13 @@ def logins_json() -> list[dict]:
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
     """Models for one provider, cache first (offline-friendly, fast), live on
-    miss; the live list of a login here is cached."""
+    miss; a saved login's live list is cached."""
     cached = logins.load_model_cache().get(provider_id)
     if cached is not None:
         return cached
     here = cfg is not None and provider_id == cfg.provider_id
     found = logins.models_for_provider(provider_id, *((cfg.provider_base_url, cfg.provider_api_key) if here else (None, None)))
-    if provider_id in model_roles.logins_here():
+    if provider_id in logins.load_logins():
         # Kept for what reads the lists offline: the model roles, `--verify`, the pickers.
         with contextlib.suppress(OSError, RuntimeError):
             logins.cache_models(provider_id, found)
@@ -201,11 +200,11 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
 
 
 def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
-    """Which providers `js models` covers: the logins here
-    (`model_roles.logins_here`), the active provider, and the provider a
+    """Which providers `js models` covers: every provider the operator has
+    a stake in — saved logins plus the active provider — and the provider a
     search term names, if it names one (`opencode-go`, or `^opencode-go/` as a
     line starts)."""
-    ids = set(model_roles.logins_here())
+    ids = set(logins.load_logins())
     if cfg is not None and cfg.provider_id:
         ids.add(cfg.provider_id)
     if term:

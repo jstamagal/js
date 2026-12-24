@@ -83,12 +83,13 @@ def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
     settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ))
     ask = config.configured_ask(settings, environ, config.InvocationSources())
     try:
-        route = routing.resolve([ask], environ)
+        route = routing.resolve([ask], environ, fetch=True)
     except ValueError:  # `@cf/model`: no provider can have that name
         return ask.model, False
-    if (pick := route.pick) is not None and not pick.short:
-        return pick.entry or (pick.passed[0][0] if pick.passed else None), bool(pick.entry)
-    return ask.model if pick is not None else route.model and ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
+    if (pick := route.pick) is not None:
+        passed = pick.role if pick.short else pick.passed[0][0] if pick.passed else None
+        return pick.entry or passed, bool(pick.entry)
+    return route.model and ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
 
 
 def _say_unrouted(model_id: str | None) -> None:

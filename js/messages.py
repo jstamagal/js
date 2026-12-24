@@ -757,6 +757,7 @@ ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback
 # why a role runs nothing.
 ROLE_MOVED = Message("{role}: {passed}; running on {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
+ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
 ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js --login")
@@ -764,6 +765,7 @@ SHORT_NAME_MODEL = Message("{name} → {model}", banner=False)
 SHORT_NAME_NOWHERE = Message(
     "{name}: no login lists a model of that name ({families}). `js auth login` adds a login; "
     "`js models` prints what yours serve.")
+SHORT_NAME_NO_LOGIN = Message("{name}: you have no login yet. Run `js auth login`, then `js -m {name}` runs.")
 SHORT_NAME_UNREAD = Message(
     "{name}: no login lists a model of that name ({families}), and these model lists could not be read: {unread}.")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
@@ -3137,6 +3139,12 @@ ROLE_ENTRY_NO_LOGIN = "has no login"
 
 # After a provider's refusal of a model named by one word.
 MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js models` prints every model."
+
+ROLE_ENTRY_UNREAD = "is on no list js could read ({unread})"
+
+LIST_NOT_READ = "is not read yet, `js models` reads it"
+
+LIST_TOO_SLOW = "gave no answer in {seconds:g} s"
 
 ROLE_ENTRY_UNLISTED = "is on no login's list"
 

@@ -328,7 +328,7 @@ def role_of(agent: str, parent_cfg: Any) -> str:
     if (name == agent or getattr(parent_cfg, "prefer_inherit", False)
             or model_roles.own(name, getattr(parent_cfg, "settings", None)) is None):
         return ""
-    pick = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name))).pick
+    pick = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name)), fetch=True).pick
     return name if pick is not None and pick.entry else ""
 
 
@@ -475,8 +475,10 @@ async def _run_one_task_async(
     call = _CALL.get()
     async with _one_at_a_time():
         try:
-            settled = call.settled = call.settled or _settle(
-                parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route, global_session_id)
+            # Off the loop: a short name can wait for a login's model list.
+            settled = call.settled = call.settled or await asyncio.to_thread(
+                _settle, parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route,
+                global_session_id)
         except _NotSettled as exc:
             return task_jobs.WorkerFailure(str(exc))
         cfg = _child_cfg(settled.cfg, Path(parent_cfg.session_file), agent_id, global_session_id)

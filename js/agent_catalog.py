@@ -149,8 +149,11 @@ class _Models:
                                     routing.Ask("agent", model=model)]).pick
             return None, None if pick is None or pick.entry else pick.refusal().words()
         try:
-            route = routing.require(routing.resolve(
-                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)]))
+            route = routing.resolve(
+                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)])
+            if route.unread and not route.model:
+                return None, route.pick.refusal().words()
+            routing.require(route)
         except ValueError as exc:
             return Problem("model", msgs.CATALOG_MODEL_UNROUTED.format(model=model, error=exc)), None
         if not route.provider_id:

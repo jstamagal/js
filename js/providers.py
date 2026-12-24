@@ -512,12 +512,6 @@ def login_providers() -> tuple[ProviderDef, ...]:
     return (*_BUILTINS, *_catalog_providers().values())
 
 
-def keyed_services(env: Mapping[str, str] | None = None) -> list[str]:
-    """The built-in services on the internet whose API key ``env`` holds."""
-    return sorted(provider.id for provider in _BUILTINS
-                  if provider.established and not provider.local and first_env(provider.api_key_env, env))
-
-
 def normalize_provider_id(provider_id: str | None) -> str | None:
     """``provider_id`` as the provider it names spells it; an unknown one as given."""
     name = (provider_id or "").strip()

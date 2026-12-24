@@ -60,6 +60,7 @@ Write these, not an exact version from memory.
   then the other logins, a maker's own API last.
 - `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one.
 - With no such model js refuses and names the short name. It never runs on `default` instead.
+- Looked up when asked for (chat start, `/model opus`, a changed setting); the chat then stays on that model.
 - "Newest" is the newest of the saved list: `js auth login <id> --all-models` fetches that again.
 
 ## Roles

@@ -153,7 +153,16 @@ def asked(cfg, *asks: _routing.Ask):
     """``cfg`` on the route its own asks and then ``asks`` lead to
     (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
     every = (*_routing.asks_of(cfg), *asks)
-    return apply_route(cfg, _routing.require(_routing.resolve(every)), asks=every)
+    return apply_route(cfg, _routing.require(_routing.resolve(every, fetch=True)), asks=every)
+
+
+def looked_up(cfg):
+    """``cfg`` as it is, or, on a short name that a model list not read yet
+    could change, on what it means once that is read."""
+    asks = _routing.asks_of(cfg)
+    if not _routing.resolve(asks).unread:
+        return cfg
+    return apply_route(cfg, _routing.resolve(asks, fetch=True), asks=asks)
 
 
 def on_live_entry(cfg):
@@ -613,12 +622,13 @@ def from_env(
     model_metadata.bind_settings(js_root_settings)
     ask = configured_ask(js_root_settings, env, sources)
     route = _routing.resolve((ask,), env)
-    if ask.source == _routing.ENV:
-        # Only a model named in the environment is refused here. A default one
-        # whose provider has no login may still give way to -m, an agent's
-        # `model:` or a /model; a run left on it is refused at its first
-        # request (model_client), one with no model at all as it opens
-        # (`run_opening`), or in the REPL at its first prompt.
+    if ask.source == _routing.ENV and not route.unread:
+        # Only a model named in the environment is refused here, but for a short
+        # name `looked_up` may still find. A default one whose provider has no
+        # login may still give way to -m, an agent's `model:` or a /model; a
+        # run left on it is refused at its first request (model_client), one
+        # with no model at all as it opens (`run_opening`), or in the REPL at
+        # its first prompt.
         _routing.require(route)
 
     layer_env = _login_defaults.env_layer(env)

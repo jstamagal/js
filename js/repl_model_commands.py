@@ -62,23 +62,30 @@ async def _picked_model(route: routing.ModelRoute) -> routing.Ask | None:
         headers=dict(selected.get("provider_headers") or {}))
 
 
-def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing.Ask], None]) -> Outcome:
-    """Call ``use`` with what `/model ARG` asks of a chat on ``route``. With no
-    argument that is the row chosen in the picker, and nothing follows a
-    picker left without one."""
+def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing.Ask], str | None]) -> Outcome:
+    """What ``use`` returns for what `/model ARG` asks of a chat on ``route``.
+    With no argument that is the row chosen in the picker, and nothing follows
+    a picker left without one."""
     if arg:
         # A role named again starts at its main model.
         model_roles.forget(model_roles.short_name(arg) or arg)
         ask = routing.Ask("/model command", model=arg, here=True)
-        pick = routing.resolve((*route.asks, ask)).pick
-        if pick is not None and not pick.entry:
-            return pick.refusal()
-        use(ask)
-        return None
+        asks = (*route.asks, ask)
 
-    async def pick() -> None:
-        if (ask := await _picked_model(route)) is not None:
-            use(ask)
+        def named(route: routing.ModelRoute) -> str | None:
+            if route.pick is not None and not route.pick.entry:
+                return route.pick.refusal()
+            return use(ask)
+
+        async def read() -> str | None:
+            return named(await asyncio.to_thread(routing.resolve, asks, fetch=True))
+
+        asked = routing.resolve(asks)
+        return read() if asked.unread else named(asked)
+
+    async def pick() -> str | None:
+        ask = await _picked_model(route)
+        return use(ask) if ask is not None else None
 
     return pick()
 

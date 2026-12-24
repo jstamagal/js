@@ -78,6 +78,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `model: none is set; run js --login` | fresh home: js ships no model | `js --login`, Roles, Enter on DEFAULT |
 | `Model 'box/m' has no provider and no login.` | `MODEL` names a login that is not here | `js auth login box ...`, or name another model |
 | `NAME: no login lists a model of that name` | a short name (`opus`) none of the cached lists has a model for | `js models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
+| `NAME: you have no login yet.` | a short name with no saved login; a key in the environment is none | `js auth login` |
 | `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
 | `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |
 | Requests go to `/v1/messages` and 404 | `-u` URL without `/v1` → Anthropic wire | add `/v1` or the `openai+` prefix |

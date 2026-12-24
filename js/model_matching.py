@@ -182,9 +182,15 @@ def family_version(name: str) -> tuple[str, tuple[int, ...]]:
     if found is None:
         return key, ()
     words = (key[:found.start()] + "-" + key[found.end():]).split("-")
-    family, version = "-".join(filter(None, words)), tuple(map(int, found[1].split("-")))
+    family = "-".join(filter(None, words))
+    return family, version_of(family, found[1])
+
+
+def version_of(family: str, written: str) -> tuple[int, ...]:
+    """The version ``written`` with dots or dashes, of a model of ``family``."""
+    version = tuple(map(int, re.split("[.-]", written)))
     # xAI's 4.20 is 4.2: it came out before 4.3.
-    return family, (4, 2) if family.startswith("grok") and version == (4, 20) else version
+    return (4, 2) if family.startswith("grok") and version == (4, 20) else version
 
 
 def plain_name(name: str) -> bool:

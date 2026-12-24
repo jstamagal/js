@@ -5,6 +5,7 @@ when a request fails."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
 from types import SimpleNamespace
 
@@ -234,7 +235,7 @@ def test_a_short_name_runs_the_newest_plain_model_however_its_version_is_written
                 "glm-5.3", "glm-5.5-flash"])
 
     assert _route("opus").model == "anthropic/claude-opus-5.6"
-    assert _route("grok").model == "grok-4.3"
+    assert _route("grok").model == _route("fast", fast="grok >= 4.20").model == "grok-4.3"
     assert (_route("glm").model, _route("GLM flash").model) == ("accounts/x/models/glm-5p4", "glm-5.5-flash")
 
 
@@ -242,6 +243,10 @@ def test_a_short_name_runs_the_pin_or_its_own_model_and_never_the_default_one():
     _serve(cpa=["main", "claude-opus-5-6"])
 
     assert _route("opus", opus="cpa/claude-opus-5-5").model == "claude-opus-5-5"
+    # A key and a name typed in another spelling are the same name.
+    for key, typed in itertools.product(("glm-flash", "glm flash", "GLM Flash"), repeat=2):
+        table = model_roles.table({"MODEL_ROLES": {key: "cpa/main"}})
+        assert routing.resolve([routing.Ask("config", roles=table), routing.Ask("flag", model=typed)]).model == "main"
     route = _route("sol", default="cpa/main")
     assert not route.model
     with pytest.raises(ValueError, match="sol"):

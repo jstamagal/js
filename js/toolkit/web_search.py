@@ -315,7 +315,7 @@ def _grok_route(context: ToolContext) -> tuple[ModelRoute | None, str]:
         return None, f"the {GROK_SEARCH_LOGIN} login"
     route = routing.resolve([routing.Ask(
         routing.CONFIG, model=context.grok_search_model or None, provider_id=GROK_SEARCH_LOGIN,
-        roles=model_roles.table(getattr(context.config, "settings", None)))])
+        roles=model_roles.table(getattr(context.config, "settings", None)))], fetch=True)
     return (route, "") if route.provider_id and route.model else (None, "GROK_SEARCH_MODEL")
 
 

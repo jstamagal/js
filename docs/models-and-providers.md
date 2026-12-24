@@ -225,17 +225,23 @@ model, so `claude-opus-5-6` goes before `claude-opus-5.5` and neither
 `-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
 `js/model_roles.py` says what each name covers. The provider your chat runs on
 comes first, then your other logins, and a maker's own API, which bills by the
-token, last. js reads the saved lists that `js models` prints, so a start costs
-no request; `js auth login NAME --all-models` fetches a list again when a new
-model is out. A provider that lists a model called exactly `opus` gets that one.
+token, last. js reads the saved lists that `js models` prints, and asks for one
+it has never read, for 5 seconds at most; `js auth login NAME --all-models` fetches
+a list again when a new model is out. A provider that lists a model called exactly
+`opus` gets that one.
+
+**When it is looked up.** When you ask for it: at the start of a chat, with
+`/model opus`, or when a setting that names it changes. The chat then stays on that
+model, whatever a list gains meanwhile, and so do the subagents it starts. A family
+in `MODEL_ROLES` (`gpt-luna >= 6`) works the same.
 
 **To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}`.
-A role always wins over a short name.
+A role always wins over a short name, and `glm flash`, `glm-flash` and `GLM Flash`
+are one name there too.
 
 **With no such model** js says which name it could not find and stops. It never
-runs on your default model instead. With no saved login at all, the providers whose
-key is in the environment (`ANTHROPIC_API_KEY`) count as logins for short names and
-for `js models`; js fetches such a list once and keeps it.
+runs on your default model instead. With no saved login it says to run
+`js auth login`; an API key in the environment alone is no login.
 
 The run line of `--debug` and `/model opus` show both, `opus → cpa/claude-opus-5-6`;
 the status bar and the chat's records have the model itself, and a resumed chat

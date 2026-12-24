@@ -35,9 +35,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -143,7 +143,7 @@ class Pick:
     """Where a role led: the ``entry`` a route runs on as written ("": none),
     the role's effort, and each entry before it with why it was passed over.
     With ``short``, a short name no login has a model for: ``role`` is the
-    name, and ``passed`` the logins whose list could not be read."""
+    name, and ``passed`` the logins whose list js could not read."""
 
     role: str
     entry: str = ""
@@ -153,22 +153,32 @@ class Pick:
 
     def refusal(self) -> msgs.Said:
         """Why a pick with no entry runs nothing."""
+        from . import logins
+
+        here = bool(logins.load_logins())
         if self.short:
-            said = msgs.SHORT_NAME_UNREAD if self.passed else msgs.SHORT_NAME_NOWHERE
+            said = (msgs.SHORT_NAME_UNREAD if self.passed else msgs.SHORT_NAME_NOWHERE if here
+                    else msgs.SHORT_NAME_NO_LOGIN)
             return said.said(name=self.role, families=" or ".join(SHORT_NAMES[self.role]), unread=self.passed_over())
         if self.passed:
-            return msgs.ROLE_NOTHING_HERE.said(role=self.role, passed=self.passed_over())
+            return (msgs.ROLE_NOTHING_HERE if here else msgs.ROLE_NO_LOGIN).said(role=self.role, passed=self.passed_over())
         return msgs.MODEL_NOT_SET.said() if self.role == DEFAULT else msgs.ROLE_NOT_SET.said(role=self.role)
 
     def passed_over(self) -> str:
-        return "; ".join(f"{entry} {why}" for entry, why in self.passed)
+        return reasons(self.passed)
+
+
+def reasons(passed: Iterable[tuple[str, str]]) -> str:
+    """Each of ``passed`` with why, on one line."""
+    return "; ".join(f"{name} {why}" for name, why in passed)
 
 
 def table(settings: Mapping | None) -> dict[str, Any]:
-    """MODEL_ROLES from ``settings`` (the live settings store). A plain model
-    in MODEL is the main chat's, so it stands for a `default` nothing sets."""
+    """MODEL_ROLES from ``settings`` (the live settings store), a short name
+    among its keys spelled as in SHORT_NAMES. A plain model in MODEL is the
+    main chat's, so it stands for a `default` nothing sets."""
     value = _settings.knob(settings or {}, SETTING)
-    roles = dict(value) if isinstance(value, dict) else {}
+    roles = {short_name(key) or key: given for key, given in value.items()} if isinstance(value, dict) else {}
     model = str(_settings.knob(settings or {}, "MODEL") or "").strip()
     if model and not roles.get(DEFAULT) and not is_role(model, roles):
         roles[DEFAULT] = model
@@ -183,11 +193,11 @@ def with_main(entry: Entry | None, model: str) -> Entry:
 
 
 def role_name(name: str | None, roles: Mapping[str, Any] | None) -> str | None:
-    """The role ``name`` names, None for no role. A short name is one only
-    where MODEL_ROLES sets it."""
+    """The role ``name`` names in the `table` ``roles``, None for no role. A
+    short name is one only where MODEL_ROLES sets it."""
     roles = roles or {}
     if (short := short_name(name)) is not None:
-        return next((key for key in (name, short) if _entry(roles.get(key)) is not None), None)
+        return short if _entry(roles.get(short)) is not None else None
     return name if name and (name in BY_NAME or name in roles) else None
 
 
@@ -275,13 +285,18 @@ def entries(role: str, roles: Mapping[str, Any] | None) -> tuple[str, ...]:
 
 # --- the models here ----------------------------------------------------------
 
+def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
+    """The cached model lists of the logins and of ``provider_id``."""
+    from . import logins
+
+    here = {*logins.load_logins(), provider_id}
+    return {pid: models for pid, models in sorted(logins.load_model_cache().items()) if pid in here}
+
+
 def listed(provider_id: str | None = None) -> list[str]:
     """The `provider/model` lines `js models` prints for a run on
     ``provider_id``, from the cached lists alone."""
-    from . import logins
-
-    cache = logins.load_model_cache()
-    return [f"{pid}/{model}" for pid in sorted({*logins.load_logins(), provider_id} & cache.keys()) for model in cache[pid]]
+    return [f"{pid}/{model}" for pid, models in cached_lists(provider_id).items() for model in models]
 
 
 def _newest(families: Sequence[str], models: Iterable[str], least: tuple[int, ...] = ()) -> list[str]:
@@ -344,84 +359,75 @@ def _by_login(models: Sequence[str], login: str | None) -> list[list[str]]:
 
 
 def model_of(entry: str, login: str | None = None) -> str | None:
-    """The model ``entry`` names here: an exact one as it is written, listed
-    or not (a cached list can lack a model its login serves), or the newest of
-    a family or a short name, None when no list has one. ``login``'s own comes
-    before those of the other logins (`_by_login`), and a family's from a
-    maker's own API is taken only when the chat runs there, or on nothing yet
-    and no other login has one."""
-    if (name := short_name(entry)) is not None:
-        from . import logins
-
-        return next(iter(short_models(name, logins.load_model_cache(), login)), None)
+    """The model ``entry`` names here by the cached lists: an exact one as it
+    is written, listed or not (a list can lack a model its login serves), or
+    the newest of a family or a short name, None when no list has one.
+    ``login``'s own comes before those of the other logins (`_by_login`), and
+    a family's from a maker's own API is taken only when the chat runs there,
+    or on nothing yet and no other login has one."""
+    if short_name(entry) is not None:
+        return next(iter(short_models(entry, cached_lists(login), login)), None)
     family = FAMILY.fullmatch(entry)
     if family is None:
         return entry
-    named, least = model_matching.family_version(family[1])[0], tuple(map(int, re.sub(r"(\.0+)+$", "", family[2]).split(".")))
+    named = model_matching.family_version(family[1])[0]
+    least = model_matching.version_of(named, re.sub(r"(\.0+)+$", "", family[2]))
     for models in _by_login(listed(login), login)[:2 if login else 3]:
         if found := _newest((named,), models, least):
             return found[0]
     return None
 
 
-def logins_here(env: Mapping[str, str] | None = None) -> list[str]:
-    """The logins a short name is looked up at: the saved ones, or with none
-    the services whose API key is in the environment."""
-    from . import logins, providers
-
-    return sorted(logins.load_logins()) or providers.keyed_services(env)
-
-
-def newest(name: str, models: Iterable[str]) -> list[str]:
-    """Those of ``models`` the short name ``name`` can mean, the one it means first."""
-    return _newest(SHORT_NAMES[name], models)
+def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None) -> list[str]:
+    """Every `provider/model` the short ``name`` can mean in the model
+    ``lists`` of the logins, the one it means on ``login`` first. An id that
+    ``login`` itself lists as ``name`` is that model. A maker's own API comes
+    last, but unlike for a family it is there: the model was asked for."""
+    models = [f"{provider_id}/{model}" for provider_id in sorted(lists) for model in lists[provider_id]]
+    own = [f"{login}/{name}"] if name in lists.get(login or "", ()) else []
+    return own + [model for group in _by_login(models, login) for model in _newest(SHORT_NAMES[short_name(name)], group)]
 
 
-def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None,
-                 env: Mapping[str, str] | None = None) -> list[str]:
-    """Every `provider/model` the short name ``name`` can mean in the model
-    ``lists`` of the logins here, the one it means on ``login`` first. A maker's
-    own API comes last, but unlike for a family it is there: the model was asked for."""
-    at = {*logins_here(env), *filter(None, [login])} & lists.keys()
-    models = [f"{provider_id}/{model}" for provider_id in sorted(at) for model in lists[provider_id]]
-    return [model for group in _by_login(models, login) for model in newest(name, group)]
+# Seconds the servers have to list their models while a short name waits.
+_FETCH_S = 5.0
 
 
-# Seconds a server has to list its models for a short name, and how long one
-# that did not is left alone.
-_FETCH_S = 20.0
-_UNREAD_S = 60.0
-# What each (login, URL) gave in this run: its models, or why there are none
-# and until when that stands.
-_lists: dict[tuple[str, str | None], list[str]] = {}
-_unread: dict[tuple[str, str | None], tuple[str, float]] = {}
-
-
-def fetch_list(login: Login, *, keep: bool) -> list[str]:
-    """The models ``login``'s server lists, asked once in a run. ``keep`` puts
-    them in the cached lists. Raises ValueError with why it gave none."""
+def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+    """The models the server of each login in ``asked`` lists, by provider id
+    and kept in the cached lists, and the logins it got none for, with why.
+    All are asked at once. A login with no provider id is a bare URL, whose
+    list is not kept."""
     from . import logins
 
-    key = login.provider_id, login.provider_base_url
-    if key in _lists:
-        return _lists[key]
-    if key in _unread and time.monotonic() < _unread[key][1]:
-        raise ValueError(_unread[key][0])
+    given: dict[str, tuple[list[str], dict[str, Any]] | Exception] = {}
 
-    def fetch() -> tuple[list[str], dict[str, Any]]:
-        return asyncio.run(asyncio.wait_for(logins.fetch_models_with_metadata(login), _FETCH_S))
+    def fetch(login: Login) -> None:
+        try:
+            given[login.provider_id] = asyncio.run(asyncio.wait_for(logins.fetch_models_with_metadata(login), _FETCH_S))
+        except Exception as exc:  # noqa: BLE001 - told to whoever asked for the name
+            given[login.provider_id] = exc
 
-    try:
-        # A thread of its own: the caller can be inside a running event loop.
-        with ThreadPoolExecutor(1) as pool:
-            _lists[key], metadata = pool.submit(fetch).result()
-    except Exception as exc:
-        _unread[key] = _why(exc), time.monotonic() + _UNREAD_S
-        raise ValueError(_unread[key][0]) from exc
-    if keep:
-        with contextlib.suppress(OSError, RuntimeError):
-            logins.cache_models(login.provider_id, _lists[key], metadata)
-    return _lists[key]
+    asked, end = list(asked), time.monotonic() + _FETCH_S + 0.5
+    # Threads of their own: the caller can be inside a running event loop, and
+    # a name lookup (DNS) that hangs outlasts `wait_for`.
+    threads = [threading.Thread(target=fetch, args=(login,), daemon=True) for login in asked]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, end - time.monotonic()))
+    lists: dict[str, list[str]] = {}
+    unread: list[tuple[str, str]] = []
+    for login in asked:
+        got = given.get(login.provider_id, TimeoutError())
+        if isinstance(got, Exception):
+            why = msgs.LIST_TOO_SLOW.format(seconds=_FETCH_S) if isinstance(got, TimeoutError) else _why(got)
+            unread.append((login.provider_id or login.provider_base_url or "", why))
+            continue
+        lists[login.provider_id] = got[0]
+        if login.provider_id:
+            with contextlib.suppress(OSError, RuntimeError):
+                logins.cache_models(login.provider_id, *got)
+    return lists, unread
 
 
 # --- what failed in this run --------------------------------------------------
@@ -468,8 +474,7 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     from . import settings_file
 
     current = settings_file.read(Path(settings_path)).settings if Path(settings_path).exists() else {}
-    roles = dict(current.get(SETTING) or {})
-    roles.pop(role, None)
+    roles = {key: given for key, given in (current.get(SETTING) or {}).items() if (short_name(key) or key) != role}
     if entry is not None:
         rest = {"fallback": list(entry.fallback)} if entry.fallback else {}
         rest |= {"effort": entry.effort} if entry.effort else {}
@@ -503,11 +508,11 @@ async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[
 
     asks = tuple(asks)
     while True:
-        route = routing.require(routing.resolve(asks))
+        route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
         try:
             return await request(route)
         except Exception as exc:
-            if routing.after_failure(asks, route.pick, exc) is None:
+            if await asyncio.to_thread(routing.after_failure, asks, route.pick, exc) is None:
                 raise
 
 
@@ -536,7 +541,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
             failed.append((route.model, _why(exc)))
             raise
 
-    pick = routing.resolve(asks).pick
+    pick = (await asyncio.to_thread(routing.resolve, asks, fetch=True)).pick
     if not pick.entry:
         if not pick.passed:
             return None
