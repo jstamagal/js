@@ -52,7 +52,7 @@ def is_utf8(data: bytes) -> bool:
     return True
 
 
-def _count(data: bytes, byte: bytes) -> int:
+def count(data: bytes, byte: bytes) -> int:
     """`data.count(byte)`. `bytes.count` looks at every byte in turn; `replace`
     jumps from one hit to the next, for a quarter of the instructions."""
     blocks = (data[at:at + _BLOCK] for at in range(0, len(data), _BLOCK))
@@ -61,8 +61,8 @@ def _count(data: bytes, byte: bytes) -> int:
 
 def line_ends(data: bytes) -> int:
     """How many line endings, LF, CRLF or CR, ``data`` holds."""
-    found = _count(data, b"\n")
-    return found + _count(data, b"\r") - data.count(b"\r\n") if b"\r" in data else found
+    found = count(data, b"\n")
+    return found + count(data, b"\r") - data.count(b"\r\n") if b"\r" in data else found
 
 
 def count_lines(data: bytes) -> int:
