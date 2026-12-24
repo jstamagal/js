@@ -142,7 +142,7 @@ each settings file holds the commands js runs as it starts (`on`, `alias`,
 `exec`, ...); a `set` line there still works. js never writes a config file on its
 own: one exists once you write it, run `/save`, or run `js init`.
 `defaults/settings.json` names no model: `MODEL` is the role `default`, which you
-fill on `js --login`'s Roles tab, and `EFFORT` is `medium`; `-m` and `JS_MODEL` take
+fill on `js auth login`'s Roles tab, and `EFFORT` is `medium`; `-m` and `JS_MODEL` take
 a role or a `provider/model`. Explicit
 `PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
 and `JS_API_KEY` are env overrides. A model runs through a saved login, `PROVIDER`
@@ -208,8 +208,8 @@ js init
 js init agent NAME --kind subagent --description "what it is for"
 js --list-models --json
 js --list-sessions --json
-js --list-providers --json
-js --list-logins --json
+js providers --json
+js auth list --json
 js --verify --json
 js -p "summarize this repo" --json
 js -p "summarize this repo" --json-stream
@@ -244,7 +244,7 @@ See [ACP sessions and launch options](docs/user-guide.md#agent-client-protocol).
 
 ## Provider Management
 
-`js --login` opens one full-screen app with four tabs: Providers, Keys, Roles
+`js auth login` opens one full-screen app with four tabs: Providers, Keys, Roles
 and Settings. Tab / Shift-Tab or 1-4 switch tabs; Esc or q leaves. Everything
 happens on the screen, in the theme's colours: forms, pickers, checklists and
 the wait while a server answers. A hint bar names the keys of the view you
@@ -304,16 +304,14 @@ setting by its label, name and description. Changes are saved to
 `~/.js/settings.json` at once; the labels and descriptions live in
 `defaults/etc/settings_ui.json`. Keys stay in the Keys tab.
 
-`js --login <id>` opens that login's details, or the form that adds it when it
-is not saved; `js --models-edit <id>` opens its model checklist without
-contacting the server; `js --logout <id>` removes it without a screen.
+`js auth login <id>` opens that login's details, or the form that adds it when it
+is not saved; `js auth models <id>` opens its model checklist without
+contacting the server; `js auth logout <id>` removes it without a screen.
 
 `js auth login` logs in from flags alone, with no screen, so an agent can do
 it: it saves the login where the screen does, caches the models asked for, can
-set the default model and can prove the key with one request. `js --login`,
-`js --logout` and `js --models-edit` are `js auth login`, `js auth logout` and
-`js auth models` under their short names, with the same flags; with no flags
-`js --login [NAME]` opens the screen. `js auth list` shows the saved logins.
+set the default model and can prove the key with one request. With no flags
+`js auth login [NAME]` opens the screen. `js auth list` shows the saved logins.
 
 ```bash
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \

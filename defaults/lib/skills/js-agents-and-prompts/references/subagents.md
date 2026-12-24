@@ -91,7 +91,7 @@ Model (`subagents.choose_model`), the first of:
 4. the model the parent's turn runs on.
 
 `SUBAGENT_INHERIT_MODEL` on skips 2 and 3. The stock workers name no model, so
-`MODEL_ROLES` (`js --login`, Roles) is the one place theirs is set; js ships it
+`MODEL_ROLES` (`js auth login`, Roles) is the one place theirs is set; js ships it
 empty. A role's fallbacks take over when a request fails for good. A tree under one call runs on the model that call chose
 unless a role or an `agent.yaml` names one. Each start records where its model and effort
 came from (`model_from`, `effort_from`) on its chat's first record and its

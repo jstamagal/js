@@ -212,7 +212,7 @@ fset FAILED %C04%G%C $0-
 fset MODELS_NOT_LISTED %C04%G%C Models not listed: $0-
 fset CATALOG_REFRESH_FAILED %C04%G%C Model catalog not refreshed: $0-
 fset SAVE_FAILED %C04%G%C Not saved: $0-
-fset SAVE_NO_SERVER %C04%G%C Not saved: no saved login for $0-. js --login adds one.
+fset SAVE_NO_SERVER %C04%G%C Not saved: no saved login for $0-. js auth login adds one.
 fset LOAD_UNREADABLE %C04%G%C load: $0 not read: $1-
 fset ARGUMENTS_REFUSED %C04%G%C $0-
 fset UNKNOWN_OPTION %C04%G%C unknown option $0-

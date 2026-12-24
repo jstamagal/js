@@ -11,23 +11,20 @@ OpenAI-compatible endpoint given with `-u`.
 1. `--home` stripped and the home selected.
 2. `--acp` (first word not a command) → ACP server.
 3. Startup: home skeleton made, old-layout warnings, `tmp/` sweep.
-4. First word a command (`auth generate init rotate cleanup schedule ...`) → that module.
-5. First word `--login`/`--logout`/`--models-edit` (or `login`/`logout`/`models-edit`) → `js auth`
-   with the rest of the line.
-6. argparse and the refusals (glued short options, JSON combinations).
-7. `--loop` → loop controller (re-runs js as children).
-8. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
+4. First word a command (`js/commands.py`) → that module.
+5. argparse and the refusals (glued short options, JSON combinations).
+6. `--loop` → loop controller (re-runs js as children).
+7. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
    `.env` loaded, `-C DIR` jail entered.
-9. `--verify`, `--list-sessions`, `--last`/`--session-key`, `--login`/
-   `--logout`/`--models-edit` after js options (→ `js auth`), `--list-agents|providers|logins|models`,
+8. `--verify`, `--list-sessions`, `--last`/`--session-key`, `--list-agents|models`,
    `--refresh-model-catalog`.
-10. `--bench`, `--compact`, `--commit`.
-11. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
-12. **Headless** when any of: `-p` given, `-f` given, **stdin is not a TTY**,
+9. `--bench`, `--compact`, `--commit`.
+10. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
+11. **Headless** when any of: `-p` given, `-f` given, **stdin is not a TTY**,
     or (TTY, no `-p`) the agent has `NN-user.md`/`NN-agent.md` exchanges and
     the session is fresh.
-13. `--json`/`--json-stream` with nothing to run → exit 2.
-14. REPL.
+12. `--json`/`--json-stream` with nothing to run → exit 2.
+13. REPL.
 
 **A non-TTY stdin is headless even without `-p`.** cron, CI, `subprocess`
 and agent shell tools (stdin `/dev/null`) never get a REPL; with nothing
@@ -159,8 +156,8 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 | `--list-agents` | one per line | optional: array of names | refused |
 | `--list-models [TERM...]` | matching `provider/model` lines | optional: `{"models": [...]}` | refused |
 | `--list-sessions` | refused | **required**: array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
-| `--list-providers` | refused | **required**: `[{"id","name","source"}]` | refused |
-| `--list-logins` | refused | **required** (keys masked under `PARANOID_MODE`) | refused |
+| `js providers` | id, source, name | `[{"id","name","source"}]` | refused |
+| `js auth list` | a table | one object per login (keys masked under `PARANOID_MODE`) | refused |
 | `--verify [AGENT]` | errors on stderr | optional: `{"ok", "errors"}` | refused |
 
 ## `--loop` and `--lock`
@@ -188,7 +185,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Start**: `js --acp [--agent A] [--model P/M] [-u SPEC] [--home DIR] [-r WORD] [--extra K=V] [--preset P] [--tools L] [--isolate]`.
   Refused beside it: `-C`, `-p`, `-lp`, `-f`, `--session`, `--session-key`,
   `--last`, `-n`, `--json*`, `-q`, `--debug`, `--debug-file`, `--stats-*`, every
-  mode flag, listings, `--login/--logout`, positionals. The kept options go
+  mode flag, listings, positionals. The kept options go
   to every turn.
 - **Transport**: ACP v1 JSON-RPC over stdio, 4 MiB message limit; js's own
   stdout is moved to stderr while serving.

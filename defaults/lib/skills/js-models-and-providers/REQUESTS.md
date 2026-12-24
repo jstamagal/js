@@ -246,7 +246,7 @@ Later entries win, compared case-insensitively. `X-JS-Scrub` (`paranoid.SCRUB_HE
 `PARANOID_MODE` (`off` | `on`) controls what the screen shows and what the tools' processes get; with `on`:
 - key prompts without echo;
 - `/set` shows `<set>` for secrets;
-- `--list-logins --json` nulls keys (a key link still shows as the link);
+- `js auth list --json` nulls keys (a key link still shows as the link);
 - shell commands get only `SHELL_ENV_KEEP` and their `env` names, and under `-C` the kernel and terminal sessions only `SHELL_ENV_KEEP` (with `off` they all get js's whole environment).
 
 Framing headers (`content-type`, `content-length`, `transfer-encoding`,

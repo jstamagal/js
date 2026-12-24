@@ -11,12 +11,11 @@ guide; `js --help-full` prints this list with the parser's own wording.
    `-`, exits 2 with `--home requires a directory`.
 2. `--acp` anywhere before `--` (and the first word is not a command) serves
    ACP and refuses most other options (see headless-and-acp.md).
-3. A first word in the commands table (`generate`, `init`, `rotate`,
-   `cleanup`, `schedule`) runs that command with the rest of the line. Only
-   `--home` may come before it: `js -q rotate` is not `rotate`.
-4. A first word `login`/`--login`, `logout`/`--logout`, `models-edit`/
-   `--models-edit` (no `--json`) goes to the login code before argparse.
-5. Everything else goes through argparse with `allow_abbrev=False`.
+3. A first word in the commands table (`js/commands.py`; `js help` lists it)
+   runs that command with the rest of the line. Only `--home` may come before
+   it: `js -q rotate` is not `rotate`. A command of the REPL alone (`js set`)
+   says so and exits 2.
+4. Everything else goes through argparse with `allow_abbrev=False`.
 
 ### Rules that bite
 
@@ -135,9 +134,7 @@ name for this run).
 | `--json-stream` | JSON Lines while it runs. |
 
 ### MODELS & LOGINS
-`--login [PROVIDER]` (no provider: interactive menu, needs a TTY),
-`--logout PROVIDER`, `--list-providers` (requires `--json`), `--list-logins`
-(requires `--json`), `--list-models [TERM...]` (text or `--json`
+`--list-models [TERM...]` (text or `--json`
 `{"models": [...]}`; words keep lines containing all of them, `^` anchors,
 `*` `?` glob), `--refresh-model-catalog`.
 
@@ -158,11 +155,14 @@ name for this run).
 
 ## The `js <command>` table (`js/commands.py`)
 
-Each has its own parser and `--help`. Modules are imported only when run.
+Each has its own parser and `--help`. Modules are imported only when run. The
+REPL runs the same table as `/NAME ...`.
 
 | Command | Purpose | Shape |
 |---|---|---|
 | `js generate` | Images, video, speech, STT, music, SFX on a saved login, `-u` endpoint or HF Space. No agent loop. | `js generate --t2i -p "a pelican" -o pelican.png`; op flags `--t2i --i2i --t2v --i2v --r2v --v2v --tts --stt --music --sfx --extend-video`; model from `-m` or `IMAGE_MODEL`/`VIDEO_MODEL`/`TTS_MODEL`/`STT_MODEL`/`MUSIC_MODEL`/`SFX_MODEL`; `--enhance` rewrites the prompt with a writer under `media/` first (the `generate` tool does the same for the model); `--dry-run` previews. |
+| `js auth` | Logins: `login [NAME]` (flags: no screen; none: the login screen, needs a TTY), `logout NAME`, `list`, `models NAME`. | `js auth login deepseek --api-key-env VAR --test`; `js auth list --json`. |
+| `js providers` | Every provider js knows and where its key comes from: `login`, `env`, `registry`, `custom`. | `js providers [--json]`. |
 | `js init` | In a project: `git init` if needed, then `.js/` skeleton (`jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. `js init agent NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--secondary-model` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
 | `js rotate` | Move sessions and logs older than AGE (`ROTATE_AGE`, stock `30d`) to `<home>/var/archive`, compressed; they stay listable and resume restores them. | `js rotate [--dry-run] [--restore [SESSION]] [AGE]`. Refuses an old-layout home. |
 | `js cleanup` | Archive old work in the agent workspaces (`<home>/home/<agent>`, or `CLEANUP_DIRS`, or DIR args) on a clock; a jailed `util/cleanup` agent describes what moved. | `js cleanup [--dry-run] [--no-model] [-m M] [-r R] [DIR…]`. |

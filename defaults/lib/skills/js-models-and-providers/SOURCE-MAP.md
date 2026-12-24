@@ -16,9 +16,10 @@
 | `js/sampling.py` | `SAMPLING_FIELDS`, the typed `Sampling`, `parse_template_kwargs` |
 | `js/login_defaults.py` | per-server and per-model inference parameters (`KEYS`), the layer order (`LAYERS`), `login_for`, `resolve`, `for_turn` |
 | `js/logins.py` | the `Login` dataclass, the `etc/auth/logins.toml` store (lock, atomic write, quarantine), the model cache, `test_login_with_metadata` |
-| `js/auth_cli.py` | `js auth login/logout/models/list` and their short names `js --login` / `--logout` / `--models-edit`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
+| `js/auth_cli.py` | `js auth login/logout/models/list`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | What the login screen and `js auth` share besides the store: the providers to log in to, a gateway's wire dialects, the test request |
-| `js/listings.py` | `--list-providers`, `--list-logins`, `--list-models`, `--list-sessions` printers |
+| `js/providers_cli.py` | `js providers`: every provider js knows and where its key comes from |
+| `js/listings.py` | `--list-models`, `--list-sessions` printers |
 | `js/model_metadata.py` | catalog lookups: `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |
 | `js/model_catalog.py` | the models.dev catalog file: status, staleness, download, `rows`; run as `python -m js.model_catalog`, the detached refresher |

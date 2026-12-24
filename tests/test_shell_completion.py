@@ -203,20 +203,14 @@ def test_models_and_logins_of_the_home_the_line_names(tab, tmp_path):
     _cache(paths.home(), {"cpa": ["big", "a:free"], "local": {"models": ["x"]}})
     _cache(tmp_path / "other", {"cpa": ["elsewhere"]})
     logins.save_login(logins.Login(provider_id="work-box", provider_api_key="k"))
-    models, joined, colon, other, out, short, new = tab(
+    models, joined, colon, other, out, new = tab(
         "js -m ", "js --model=lo", "js -m cpa/a:f", f"js --home {tmp_path / 'other'} -m ", "js auth logout ",
-        "js --logout ", "js --login work")
+        "js auth login work")
     assert models == {"cpa/big", "cpa/a:free", "local/x"}
     assert joined == {"--model=local/x"}
     assert colon == {"cpa/a:free"}
     assert other == {"cpa/elsewhere"}
-    assert out == short == new == {"work-box"}
-
-
-def test_the_short_auth_names_go_on_as_their_command(tab):
-    provider, option = tab("js --login deepse", "js --login deepseek --off")
-    assert "deepseek" in provider
-    assert option == {"--offline"}
+    assert out == new == {"work-box"}
 
 
 # --- the helper finds what js finds ------------------------------------------------

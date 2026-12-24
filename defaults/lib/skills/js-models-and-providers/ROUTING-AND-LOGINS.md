@@ -100,10 +100,10 @@ Rules:
 
 | Server | Easiest | Saved |
 | --- | --- | --- |
-| llama-server (llama.cpp) | `js -u http://<model>@host:8080/v1` | `js --login llama.cpp`: the base URL prompt is seeded with `http://127.0.0.1:8080/v1` (`local=True`, so it is never routed on unasked); key placeholder `x` |
-| ollama | `js -u http://qwen3:27b@host:11434/v1` | `js --login ollama` (default key `ollama`) |
-| vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js --login vllm` etc. (builtins with default local ports) |
-| Any OpenAI-compatible server | `-u http://m@host/v1` | `js --login` → `<add custom provider>` → shape `openai-completions` |
+| llama-server (llama.cpp) | `js -u http://<model>@host:8080/v1` | `js auth login llama.cpp`: the base URL prompt is seeded with `http://127.0.0.1:8080/v1` (`local=True`, so it is never routed on unasked); key placeholder `x` |
+| ollama | `js -u http://qwen3:27b@host:11434/v1` | `js auth login ollama` (default key `ollama`) |
+| vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js auth login vllm` etc. (builtins with default local ports) |
+| Any OpenAI-compatible server | `-u http://m@host/v1` | `js auth login` → `<add custom provider>` → shape `openai-completions` |
 | Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `JS_API_KEY=x js -u anthropic+http://m@host:8317` | custom provider, shape `anthropic-custom` |
 | CLIProxyAPI on the OpenAI wire | — | custom provider, shape `cliproxyapi` (adds the optional headers prompt, `include_reasoning`, `reasoning_blocks`, `prompt_cache_key`) |
 
@@ -159,7 +159,7 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 models.dev adds about 160 more ids at run time (`llama`, `opencode`,
 `google`, `groq`, `mistral`...). Each is taken from the catalog when the `ai`
 SDK registers its id or npm package, and uses the catalog's env names. A fresh
-home lists 187 providers. `js --list-providers --json` shows them all.
+home lists 187 providers. `js providers --json` shows them all.
 
 ### Every env var js reads for model access
 
@@ -229,11 +229,11 @@ the opencode-go headers. opencode-go also counts by host: any request to
 
 | Command | Effect |
 | --- | --- |
-| `js --login` / `js login` / `js auth login` | The login screen (providers, keys, roles and their choices in order); needs a TTY |
-| `js --login <id>` / `js auth login <id>` | The login screen on that login |
-| `js auth login [NAME] FLAGS` / `js --login [NAME] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
-| `js auth logout <id>` / `js --logout <id>` | Delete the login **and** its model cache |
-| `js auth models <id>` / `js --models-edit <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
+| `js auth login` | The login screen (providers, keys, roles and their choices in order); needs a TTY |
+| `js auth login <id>` | The login screen on that login |
+| `js auth login [NAME] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
+| `js auth logout <id>` | Delete the login **and** its model cache |
+| `js auth models <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
 | `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
 | `js --list-models [TERM...]` | Cached list, else live fetch, cached for a saved login. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
@@ -241,9 +241,8 @@ the opencode-go headers. opencode-go also counts by host: any request to
 | REPL `/model [name]`, `/model list [N]` | Switch model (a logged-in prefix also switches provider, URL, key and headers), bare the picker; live list |
 | REPL `/save server` | Write this session's `KEYS` values into the login's `model_defaults[<model>]` |
 
-First on the line, `--login`, `--logout`, `--models-edit` run before argparse
-and need no valid agent or config; after js options (`--extra ...`) they run
-after setup, so those options apply. Every word after one is `js auth`'s.
+`js auth` runs before js's own options are read, so it needs no valid agent or
+config; `/auth ...` in the REPL is the same command.
 
 ### `js auth login` with flags
 
@@ -281,7 +280,7 @@ exit 2.
 
 A login can carry `defaults` (server) and `model_defaults[model]` for
 `login_defaults.KEYS`: `CONTEXT_SIZE`, `OUTPUT_TOKENS_MAX`, `VISION`, `EFFORT`,
-`THINKING_BUDGET` and every sampling field in upper case. In `js --login`,
+`THINKING_BUDGET` and every sampling field in upper case. In `js auth login`,
 open a saved provider and press `p` (Parameters) for the server, or `m`
 (Models) then `p` to override them for one model. In the editor, `r` clears
 the selected parameter.
@@ -320,7 +319,7 @@ layers: above jsrc, below agent.yaml, env and flags.
 
 ## 8. Adding a provider
 
-**No code** (almost always enough): `js --login` → `<add custom provider>`
+**No code** (almost always enough): `js auth login` → `<add custom provider>`
 with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
 
 **A builtin** (a vendor that deserves a first-class id):
@@ -335,4 +334,4 @@ with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
    - `env_key_routes_prefix=True` only for a gateway whose env key alone should route its prefix.
 2. If the vendor needs request quirks, add them in `js/request_params.py` (gate on `wire.provider_name`, never the model name alone; see `Wire.deepseek`). Effort families go in `reasoning._FAMILY_EFFORTS`.
 3. Regenerate `tests/fixtures/provider_routes.json` (`UPDATE_SNAPSHOTS=1 ... tests/test_provider_routes.py`) and run `just test-file tests/test_provider_routes.py`, `tests/test_custom_login_routing.py`, `tests/test_provider_params.py`.
-4. If it is a models.dev provider the `ai` SDK already supports, nothing is needed: it appears in `--list-providers` on its own.
+4. If it is a models.dev provider the `ai` SDK already supports, nothing is needed: it appears in `js providers` on its own.

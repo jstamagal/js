@@ -387,23 +387,6 @@ def _main(argv: list[str] | None = None) -> int:
         if not _home.previous_layout():
             dotenv.load()
         return commands.run(command, dispatch_argv[1:])
-    # --login, --logout and --models-edit are `js auth login/logout/models`
-    # (`auth_cli`); the words after one are that command's own. First on the
-    # line they run before argparse, so they need no valid agent or config;
-    # none of them takes -C, so the cwd is already final and .env loads here.
-    auth = _auth_short_name(dispatch_argv)
-    if auth is not None and auth[0] == 0:
-        dotenv.load()
-        from . import auth_cli
-        return auth_cli.short_name(auth[1], auth[2])
-    if auth is not None:
-        # js options before it (--extra, --preset, ...) go through argparse
-        # and setup; the command gets its own words, and a --json among the
-        # options before it.
-        prefix = dispatch_argv[:auth[0]]
-        auth_argv = auth[2] + (["--json"] if "--json" in prefix else [])
-        dispatch_argv = [word for word in prefix if word != "--json"] + [f"--{auth[1]}="]
-
     parser = command_line.parser()
     try:
         parse_argv, pieces = command_line.take_pieces(dispatch_argv)
@@ -413,7 +396,6 @@ def _main(argv: list[str] | None = None) -> int:
     _validate_output_argv(parser, parse_argv)
     args = parser.parse_args(parse_argv)
     args.pieces = pieces
-    args.auth_argv = [] if auth is None else auth_argv
     if pieces and (args.prompt is not None or args.files or args.last_prompt is not None):
         parser.error(msgs.PIECES_MIXED.text())
     if sum(piece.value == "-" for piece in pieces) > 1:
@@ -489,31 +471,6 @@ def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Non
     run_cap.start(caps)
 
 
-# The options that are `js auth`'s commands, by dest: the command each one is.
-_AUTH_DESTS = {"login": "login", "logout": "logout", "models_edit": "models-edit"}
-
-
-def _auth_short_name(argv: list[str]) -> tuple[int, str, list[str]] | None:
-    """Where `argv` names --login, --logout or --models-edit (or, first on
-    the line, login, logout or models-edit): (the index of its first word,
-    the command, the words that are that command's own), else None."""
-    if argv and argv[0] in _AUTH_DESTS.values():
-        return 0, argv[0], argv[1:]
-    try:
-        read = command_line.read(argv)
-    except ValueError:
-        return None
-    at = 0
-    for arg in read:
-        if arg.option is None and arg.value == "--":
-            return None
-        if arg.dest in _AUTH_DESTS:
-            own = [arg.value] if arg.value is not None else []
-            return at, _AUTH_DESTS[arg.dest], own + argv[at + len(arg.words):]
-        at += len(arg.words)
-    return None
-
-
 def _startup(command: str | None = None) -> int | None:
     """Lay out the home and sweep its scratch before a run. A home in the
     layout before etc/ and var/ is neither laid out nor swept, and only
@@ -558,8 +515,7 @@ def _run_acp(dispatch_argv: list[str]) -> int:
                 "cd", "prompt", "last_prompt", "files", "session", "session_key", "last", "no_save",
                 "json", "json_stream", "quiet", "debug", "debug_file", "stats_json", "stats_csv",
                 "verify", "bench", "loop", "lock", "commit", "compact",
-                "login", "logout", "refresh_model_catalog", "list_sessions", "list_agents",
-                "list_models", "list_providers", "list_logins", "target", "cap",
+                "refresh_model_catalog", "list_sessions", "list_agents", "list_models", "target", "cap",
             )):
                 option = command_line.flag(name) if name != "target" else args.target
                 parser.error(msgs.ACP_UNSUPPORTED.text(option=option))
@@ -612,15 +568,15 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
 
 # The modes that print one JSON object or a listing under --json, and refuse
 # --json-stream; and the modes that refuse both.
-_LISTINGS = ("list_sessions", "list_providers", "list_logins", "list_agents", "list_models", "verify")
-_PLAIN_MODES = ("commit", "compact", "login", "logout", "refresh_model_catalog")
+_LISTINGS = ("list_sessions", "list_agents", "list_models", "verify")
+_PLAIN_MODES = ("commit", "compact", "refresh_model_catalog")
 # The modes that resume no chat --last, --session-key or JS_SESSION names.
-_NO_CHAT = (*_LISTINGS, "compact", "login", "logout", "models_edit", "refresh_model_catalog", "bench")
+_NO_CHAT = (*_LISTINGS, "compact", "refresh_model_catalog", "bench")
 
 
 def _validate_output_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if not args.json and (name := _first_given(args, ("list_sessions", "list_providers", "list_logins"))):
-        parser.error(msgs.LIST_REQUIRES_JSON.words(command=command_line.flag(name)))
+    if not args.json and args.list_sessions:
+        parser.error(msgs.LIST_REQUIRES_JSON.words(command="--list-sessions"))
     mode = "--json-stream" if args.json_stream else "--json" if args.json else None
     if mode and (name := _first_given(args, (*(_LISTINGS if args.json_stream else ()), *_PLAIN_MODES))):
         parser.error(msgs.JSON_UNSUPPORTED.words(mode=mode, command=command_line.flag(name)))
@@ -857,17 +813,9 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return listings.run_list_sessions(args)
     if (code := _settle_session(args, setup)) is not None:
         return code
-    if auth := _first_given(args, _AUTH_DESTS):
-        from . import auth_cli
-
-        return auth_cli.short_name(_AUTH_DESTS[auth], args.auth_argv)
     if args.list_agents is not None:
         return listings.run_list_agents(args, lambda: run_assembly.from_env(
             args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
-    if args.list_providers:
-        return listings.print_json(listings.providers_json())
-    if args.list_logins:
-        return listings.print_json(listings.logins_json())
     if args.list_models is not None:
         return listings.run_list_models(args, lambda: run_assembly.from_env(
             args.session, save_session=False, sources=setup.sources, agent_id=args.agent))

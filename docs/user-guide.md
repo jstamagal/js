@@ -52,8 +52,8 @@ an option takes.
 | `-a`, `--verify` | agents: stock, the home's, the project's |
 | `-m` | `provider/model`, from the logins' cached model lists |
 | `-s`, `--compact` | this project's chats |
-| `--login`, `js auth login` | saved logins and every provider js knows |
-| `--logout`, `--models-edit`, `js auth logout`, `js auth models` | saved logins |
+| `js auth login` | saved logins and every provider js knows |
+| `js auth logout`, `js auth models` | saved logins |
 | `--preset`, `--extra`, `-r` | presets, `KEY=` of every setting, effort words |
 | `-f` and any option that takes a file, `-C` and any that takes a directory | files, directories |
 
@@ -72,7 +72,7 @@ option completes after the next install:
 `js completions bash|zsh|fish` prints one. Open a new shell to use it.
 
 ## Basic Configuration
-js ships no model. Set the role `default` on `js --login`'s Roles tab, with as
+js ships no model. Set the role `default` on `js auth login`'s Roles tab, with as
 many fallbacks as you like; `JS_MODEL`, `MODEL` in `~/.js/settings.json` or
 `--model` for one run name another role or a plain `provider/model`
 ([Model Roles](models-and-providers.md#model-roles)).
@@ -187,26 +187,27 @@ current terminal session.
 Provider login:
 
 ```bash
-js --login                 # providers, keys, model roles and settings on one screen
-js --login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
-js --login openrouter      # offers OPENROUTER_API_KEY if set
-js --login ollama          # local Ollama defaults
-js --login llama.cpp       # local llama.cpp defaults
-js --login mimo            # Xiaomi MiMo API
-js --login mimo-token-plan # Xiaomi MiMo Token Plan
+js auth login                 # providers, keys, model roles and settings on one screen
+js auth login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
+js auth login openrouter      # offers OPENROUTER_API_KEY if set
+js auth login ollama          # local Ollama defaults
+js auth login llama.cpp       # local llama.cpp defaults
+js auth login mimo            # Xiaomi MiMo API
+js auth login mimo-token-plan # Xiaomi MiMo Token Plan
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # no screen
 js auth login --provider ollama --base-url http://127.0.0.1:11434/v1 --all-models
 js auth login mybox --api openai-completions \
   --base-url http://box:8080/v1 --api-key-env BOX_KEY --non-interactive
-js auth list               # saved logins
-js --logout deepseek       # remove saved login and cached models
+js auth list                  # saved logins
+js auth logout deepseek       # remove saved login and cached models
 ```
 
 `js auth login` with flags logs in with no screen, the way an agent does;
-`js auth login --help` lists every flag. `js --login`, `js --logout` and
-`js --models-edit` are `js auth login`, `logout` and `models` under short names.
+`js auth login --help` lists every flag. In the REPL, `/auth login` is the same
+command. `js providers` lists every provider js knows, and which have a login or
+a key in the environment.
 
-In `js --login`, open a saved provider and press `p` to set inference
+In `js auth login`, open a saved provider and press `p` to set inference
 parameters for the server. For one model, press `m` to open Models, select
 that model and press `p`. Empty values use the server's parameters.
 
@@ -247,7 +248,7 @@ quit
 ```
 
 The `/model` picker lists your saved logins, not every possible SDK provider.
-`js --logout <provider>` removes that provider and its cached models from the
+`js auth logout <provider>` removes that provider and its cached models from the
 picker.
 
 `/NAME ...` in the REPL and `js NAME ...` in a shell are the same command:
@@ -971,7 +972,8 @@ contain every word, case-insensitive, like `grep -i deepseek | grep -i flash`;
 output) / 4 dollars per million tokens at the lowest tier, is in range; an
 unpriced model drops out. A provider that cannot be
 listed is skipped, and no match prints one line saying so and exits 1.
-`--list-sessions`, `--list-providers` and `--list-logins` require `--json`.
+`--list-sessions` requires `--json`; `js providers` and `js auth list` print text
+or, with `--json`, JSON.
 `--verify --json` reports configuration errors as JSON. A command without the
 requested JSON form exits 2 and names the command.
 

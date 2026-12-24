@@ -593,7 +593,7 @@ def from_env(
     - Unknown slashy model ids pass through unchanged.
     - `JS_PROVIDER`, `JS_BASE_URL`, and `JS_API_KEY` are the override knobs.
     - Provider-specific env vars are scanned so a fresh shell with
-      `DEEPSEEK_API_KEY` works without `js --login`.
+      `DEEPSEEK_API_KEY` works without `js auth login`.
     """
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)

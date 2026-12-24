@@ -39,7 +39,7 @@ def _no_provider_env(monkeypatch, provider_id: str) -> None:
 
 
 def _fetch(monkeypatch, models=(), metadata=None) -> list[logins.Login]:
-    """Each login `js --login` checks is recorded; the endpoint lists `models`."""
+    """Each login `js auth login` checks is recorded; the endpoint lists `models`."""
     fetched: list[logins.Login] = []
 
     def fetch(login):
@@ -58,7 +58,7 @@ def _at_a_terminal(monkeypatch) -> None:
 def test_login_flags_log_in_to_the_named_provider(monkeypatch):
     _no_provider_env(monkeypatch, "deepseek")
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "deepseek", "--api-key", "sk-typed", "--non-interactive"]) == 0
+    assert cli.main(["auth", "login", "deepseek", "--api-key", "sk-typed", "--non-interactive"]) == 0
     assert [(login.provider_id, login.provider_api_key) for login in fetched] == [("deepseek", "sk-typed")]
 
 
@@ -149,15 +149,15 @@ def test_auth_login_stdin_and_prompt_accept_links_but_env_is_literal(monkeypatch
 def test_login_shape_changes_only_when_explicit(monkeypatch):
     fetched = _fetch(monkeypatch)
     flags = ["--offline", "--non-interactive"]
-    assert cli.main(["--login", "box", "--provider", "deepseek", "--api-key", "k", *flags]) == 0
+    assert cli.main(["auth", "login", "box", "--provider", "deepseek", "--api-key", "k", *flags]) == 0
     assert logins.load_logins()["box"].shape_provider_id == "deepseek"
-    assert cli.main(["--login", "box", "--api", "openai-completions", "--base-url", "http://box.test/v1",
+    assert cli.main(["auth", "login", "box", "--api", "openai-completions", "--base-url", "http://box.test/v1",
                      *flags]) == 0
     assert logins.load_logins()["box"].shape_provider_id == "openai-completions"
-    assert cli.main(["--models-edit", "box", "--add-model", "m", *flags]) == 0
+    assert cli.main(["auth", "models", "box", "--add-model", "m", *flags]) == 0
     assert logins.load_logins()["box"].shape_provider_id == "openai-completions"
     assert logins.load_model_cache()["box"] == ["m"]
-    assert cli.main(["--login", "box", "--provider", "deepseek", *flags]) == 0
+    assert cli.main(["auth", "login", "box", "--provider", "deepseek", *flags]) == 0
     assert logins.load_logins()["box"].shape_provider_id == "deepseek"
     assert not fetched
 
@@ -221,7 +221,7 @@ def test_run_login_caches_server_model_metadata(monkeypatch):
     }
     _fetch(monkeypatch, ["served-model"], metadata)
 
-    assert cli.main(["--login", "vllm", "--base-url", "http://127.0.0.1:8000/v1", "--non-interactive"]) == 0
+    assert cli.main(["auth", "login", "vllm", "--base-url", "http://127.0.0.1:8000/v1", "--non-interactive"]) == 0
     assert logins.load_model_cache()["vllm"] == ["served-model"]
     cached = logins.cached_metadata("vllm")["served-model"]
     assert cached.context_window == 32768
@@ -234,7 +234,7 @@ def test_login_typed_extras_survive_cache_and_list_models(monkeypatch, capsys):
     _fetch(monkeypatch, ["gpt-5.5", "gpt-5.3-codex-spark"])
 
     typed = ["--add-model", "gpt-5.4", "--add-model", "gpt-5.3-codex-spark", "--add-model", "gpt-5.4-mini"]
-    assert cli.main(["--login", "openai", "--api-key", "sk", "--all-models", *typed]) == 0
+    assert cli.main(["auth", "login", "openai", "--api-key", "sk", "--all-models", *typed]) == 0
     kept = ["gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5"]
     assert sorted(logins.load_model_cache()["openai"]) == kept
 
@@ -249,61 +249,23 @@ def test_run_logout_reports_corrupt_logins_file_cleanly_instead_of_raising(monke
         raise logins.LoginsCorruptError("logins.toml is broken")
 
     monkeypatch.setattr(logins, "remove_login", boom)
-    assert cli.main(["--logout", "deepseek"]) == 1
+    assert cli.main(["auth", "logout", "deepseek"]) == 1
     assert "logins.toml is broken" in capsys.readouterr().err
 
 
 def test_logout_requires_a_provider():
-    assert cli.main(["--logout"]) == 2
+    assert cli.main(["auth", "logout"]) == 2
 
 
 def test_logout_removes_the_login():
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
-    assert cli.main(["--logout", "deepseek"]) == 0
+    assert cli.main(["auth", "logout", "deepseek"]) == 0
     assert "deepseek" not in logins.load_logins()
-
-
-def test_top_level_cli_dispatches_login(monkeypatch):
-    captured = {}
-
-    def fake_short_name(command, argv):
-        captured["args"] = (command, argv)
-        return 0
-
-    monkeypatch.setattr(auth_cli, "short_name", fake_short_name)
-    assert cli.main(["--login", "deepseek"]) == 0
-    assert captured == {"args": ("login", ["deepseek"])}
-
-
-def test_top_level_cli_dispatches_models_edit(monkeypatch):
-    captured = {}
-
-    def fake_short_name(command, argv):
-        captured["args"] = (command, argv)
-        return 0
-
-    monkeypatch.setattr(auth_cli, "short_name", fake_short_name)
-    assert cli.main(["--models-edit", "deepseek"]) == 0
-    assert captured == {"args": ("models-edit", ["deepseek"])}
-
-
-def test_top_level_cli_dispatches_models_edit_from_console_argv(monkeypatch):
-    captured = {}
-
-    def fake_short_name(command, argv):
-        captured["args"] = (command, argv)
-        return 0
-
-    monkeypatch.setattr(auth_cli, "short_name", fake_short_name)
-    monkeypatch.setattr(sys, "argv", ["js", "--models-edit", "deepseek"])
-
-    assert cli.main() == 0
-    assert captured == {"args": ("models-edit", ["deepseek"])}
 
 
 def test_login_without_a_terminal_fails_with_one_clear_error(monkeypatch, capsys):
     """The login screen needs stdin and stdout to be a terminal; without one
-    `js --login` exits 2 with a message instead of a traceback."""
+    `js auth login` exits 2 with a message instead of a traceback."""
 
     class Stream:
         def __init__(self, tty):
@@ -321,7 +283,7 @@ def test_login_without_a_terminal_fails_with_one_clear_error(monkeypatch, capsys
     for stdin_tty, stdout_tty in ((False, True), (True, False)):
         monkeypatch.setattr(sys, "stdin", Stream(stdin_tty))
         monkeypatch.setattr(sys, "stdout", Stream(stdout_tty))
-        assert cli.main(["--login"]) == 2
+        assert cli.main(["auth", "login"]) == 2
         err = capsys.readouterr().err
         assert err.strip() and "Traceback" not in err
 
@@ -335,7 +297,7 @@ def test_run_login_saves_a_server_whose_model_list_cannot_be_fetched(monkeypatch
     monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
 
     # Saved anyway; the exit says the listing failed.
-    assert cli.main(["--login", "vllm", "--base-url", "http://down.example:8000/v1", "--non-interactive"]) == 1
+    assert cli.main(["auth", "login", "vllm", "--base-url", "http://down.example:8000/v1", "--non-interactive"]) == 1
     assert logins.load_logins()["vllm"].provider_base_url == "http://down.example:8000/v1"
 
 
@@ -422,21 +384,22 @@ def test_select_models_non_tty_keeps_all(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     models = ["glm-5.2", "glm-5.1", "kimi-k2.7-code"]
     _fetch(monkeypatch, models)
-    assert cli.main(["--login", "opencode-go", "--api-key", "sk"]) == 0
+    assert cli.main(["auth", "login", "opencode-go", "--api-key", "sk"]) == 0
     assert sorted(logins.load_model_cache()["opencode-go"]) == sorted(models)
 
 
 def test_login_without_a_terminal_keeps_every_fetched_model(monkeypatch):
     _no_provider_env(monkeypatch, "deepseek")
     _fetch(monkeypatch, ["m1", "m2"])
-    assert cli.main(["--login", "deepseek", "--api-key", "sk"]) == 0
+    assert cli.main(["auth", "login", "deepseek", "--api-key", "sk"]) == 0
     assert sorted(logins.load_model_cache()["deepseek"]) == ["m1", "m2"]
 
 
 def test_registered_local_placeholder_is_used_for_keyless_login(monkeypatch):
     _no_provider_env(monkeypatch, "vllm")
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--extra", "LOCAL_API_KEY_PLACEHOLDER=local-token", "--login", "vllm",
+    monkeypatch.setenv("JS_LOCAL_API_KEY_PLACEHOLDER", "local-token")
+    assert cli.main(["auth", "login", "vllm",
                      "--base-url", "http://127.0.0.1:8000/v1", "--non-interactive"]) == 0
     [login] = fetched
     assert login.provider_api_key == "local-token"
@@ -453,7 +416,7 @@ def test_the_update_form_changes_a_custom_endpoints_api_shape(monkeypatch):
     # Enter opens mybox, u its form: API (anthropic-custom is two to the
     # right), address, key, headers, Save.
     drive(monkeypatch, ENTER + DRAW + "u" + DRAW + "\x1b[C\x1b[C" + DOWN * 4 + ENTER + DRAW + ESC + DRAW + "q")
-    assert cli.main(["--login"]) == 0
+    assert cli.main(["auth", "login"]) == 0
     login = logins.load_logins()["mybox"]
     assert login.shape_provider_id == "anthropic-custom"
     assert login.sdk_provider_id == "anthropic"

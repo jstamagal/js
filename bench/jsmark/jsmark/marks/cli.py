@@ -259,10 +259,10 @@ def listing_cases() -> list[CliCase]:
         CliCase(T, "models-provider-json", P("--list-models", "openai-compatible", "--json"), exits=(0, 1)),
         CliCase(T, "sessions-json", P("--list-sessions", "--json"), contains="jsmark-standard"),
         CliCase(T, "sessions-text", P("--list-sessions"), exits=(0, 2)),
-        CliCase(T, "providers-json", P("--list-providers", "--json")),
-        CliCase(T, "providers-text", P("--list-providers"), exits=(0, 2)),
-        CliCase(T, "logins-json", P("--list-logins", "--json")),
-        CliCase(T, "logins-text", P("--list-logins"), exits=(0, 2)),
+        CliCase(T, "providers-json", P("providers", "--json")),
+        CliCase(T, "providers-text", P("providers")),
+        CliCase(T, "logins-json", P("auth", "list", "--json")),
+        CliCase(T, "logins-text", P("auth", "list")),
         CliCase(T, "sessions-empty-home", P("--list-sessions", "--json"), home="empty"),
         CliCase(T, "agents-empty-home", P("--list-agents", "--json"), home="empty"),
     ]
@@ -276,9 +276,9 @@ def command_cases() -> list[CliCase]:
         # stock agents name models this home has no login for: verify reports them and exits 1
         CliCase(T, "verify", P("--verify"), exits=(0, 1)), CliCase(T, "verify-agent", P("--verify", WORKER)),
         CliCase(T, "bench", P("--bench", "jsmark-bench"), contains="jsmark-answer", copy_home=True),
-        CliCase(T, "login-list", P("--login"), exits=(0, 1, 2), copy_home=True),
-        CliCase(T, "logout", P("--logout", "openai"), exits=(0, 1, 2), copy_home=True),
-        CliCase(T, "models-edit", P("--models-edit", "openai"), exits=(0, 1, 2), copy_home=True),
+        CliCase(T, "login-list", P("auth", "login"), exits=(0, 1, 2), copy_home=True),
+        CliCase(T, "logout", P("auth", "logout", "openai"), exits=(0, 1, 2), copy_home=True),
+        CliCase(T, "models-edit", P("auth", "models", "openai"), exits=(0, 1, 2), copy_home=True),
         # js auth login from flags alone, the endpoint never contacted
         CliCase(T, "auth-login", P("auth", "login", "jsmark-box", "--api", "openai-completions",
                                    "--base-url", "http://127.0.0.1:9/v1", "--api-key", "jsmark-key",
@@ -296,6 +296,19 @@ def command_cases() -> list[CliCase]:
                                        "--header", "X-Jsmark=1", "--add-model", "m1", "--remove-model", "m1",
                                        "--offline", "--non-interactive", "--json"),
                 contains="jsmark-box", copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
+        # the same flags on a login this home does not have: refused, nothing sent
+        CliCase(T, "auth-models-flags", P("auth", "models", "jsmark-box", "--api", "openai-completions",
+                                          "--base-url", "http://127.0.0.1:9/v1", "--api-key", "jsmark-key",
+                                          "--default-model", "m1", "--all-models", "--test",
+                                          "--non-interactive"), exits=(1, 2), copy_home=True),
+        CliCase(T, "auth-models-env", P("auth", "models", "jsmark-box", "--provider", "deepseek",
+                                        "--api-key-env", "JSMARK_KEY", "--header", "X-Jsmark=1",
+                                        "--add-model", "m1", "--remove-model", "m1", "--offline",
+                                        "--non-interactive", "--json"),
+                exits=(1, 2), copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
+        CliCase(T, "logout-json", P("auth", "logout", "openai", "--json"), exits=(0, 1), copy_home=True),
+        *(CliCase(T, f"auth-{word}-help", P("auth", word, "--help")) for word in ("logout", "list", "models")),
+        CliCase(T, "providers-help", P("providers", "--help")),
         CliCase(T, "refresh-model-catalog", P("--refresh-model-catalog"), exits=(0, 1), copy_home=True),
         CliCase(T, "compact", P("--compact", "jsmark-standard"), copy_home=True, exits=(0,)),
         CliCase(T, "acp", P("--acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -351,7 +364,7 @@ def command_cases() -> list[CliCase]:
     ]
     # js completions: the script of each shell
     out += [
-        *(CliCase(T, f"completions-{shell}", P("completions", shell), contains="--models-edit")
+        *(CliCase(T, f"completions-{shell}", P("completions", shell), contains="providers")
           for shell in ("bash", "zsh", "fish")),
         CliCase(T, "completions-help", P("completions", "--help")),
         CliCase(T, "completions-unknown-shell", P("completions", "tcsh"), exits=(2,)),
@@ -852,8 +865,8 @@ def listing(bench) -> dict:
         parser = made[0] if isinstance(made, tuple) else made
         options[name] = [s for a in parser._actions for s in a.option_strings] + [
             f"<{a.dest}>" for a in parser._actions if not a.option_strings]
-        if hasattr(mod, "agent_parser"):
-            options[f"{name} agent"] = [s for a in mod.agent_parser()._actions for s in a.option_strings]
+        for word, sub in getattr(mod, "subcommands", dict)().items():
+            options[f"{name} {word}"] = [s for a in sub._actions for s in a.option_strings]
     _ = generate_cli
     fake_setup = Setup(bench, Path("/S"), Path("/S/full"), Path("/S/empty"), Path("/S/user"),
                        Path("/S/project"), Path("/S/repo"), Path("/S/files"), Path("/S/stubs"), Path("/S/m.json"))
@@ -872,7 +885,7 @@ def gaps(found: dict) -> list[str]:
     no case's command line names."""
     out = []
     lines = [c["covers"]["argv"] for c in found["cases"]]
-    for command in ["js", *found["commands"], *[k for k in found["options"] if k.endswith(" agent")]]:
+    for command in ["js", *found["commands"], *[k for k in found["options"] if " " in k]]:
         if command == "js":
             mine = [w for w in lines if not w or w[0] not in found["commands"]]
         else:

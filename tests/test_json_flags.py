@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import cli, listings, logins, paths, providers
+from js import cli, listings, logins, paths, providers, providers_cli
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def _stdout_json(capsys) -> object:
 
 
 # --------------------------------------------------------------------------
-# --list-providers --json
+# js providers --json
 # --------------------------------------------------------------------------
 
 def test_providers_json_shape_and_sources(monkeypatch, tmp_logins_dir):
@@ -36,7 +36,7 @@ def test_providers_json_shape_and_sources(monkeypatch, tmp_logins_dir):
     monkeypatch.delenv("MIMO_API_KEY", raising=False)
     logins.save_login(logins.Login(provider_id="mimo", provider_api_key="sk-mimo"))
 
-    rows = listings.providers_json()
+    rows = providers_cli.rows()
 
     assert isinstance(rows, list)
     # Every row is exactly {id, name, source}.
@@ -64,27 +64,24 @@ def test_providers_json_custom_saved_only_provider_appended(monkeypatch, tmp_log
         logins.Login(provider_id=custom_id, provider_base_url="http://proxy.test/v1", provider_api_key="sk-x")
     )
 
-    rows = listings.providers_json()
+    rows = providers_cli.rows()
 
     by_id = {row["id"]: row for row in rows}
     assert by_id[custom_id] == {"id": custom_id, "name": custom_id, "source": "custom"}
 
 
 # --------------------------------------------------------------------------
-# --list-logins --json  (secret masking is the point of this flag)
+# js auth list --json
 # --------------------------------------------------------------------------
 
-def test_logins_json_empty_store(tmp_logins_dir):
-    assert listings.logins_json() == []
-
-
-def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, capsys):
+def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, monkeypatch, capsys):
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
     logins.save_login(logins.Login(
         provider_id="private-proxy", provider_api_key="key-secret",
         provider_headers={"Authorization": "Bearer header-secret"},
     ))
 
-    assert cli.main(["--extra", "PARANOID_MODE=on", "--list-logins", "--json"]) == 0
+    assert cli.main(["auth", "list", "--json"]) == 0
     rows = _stdout_json(capsys)
 
     assert rows[0]["provider_id"] == "private-proxy"
@@ -94,27 +91,18 @@ def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, 
     ))
 
 
-def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir):
+def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir, capsys):
     path = tmp_logins_dir / "keys"
     path.write_text("FOO=sk-real\n")
     link = f"file:{path}:FOO"
     logins.save_login(logins.Login("box", provider_api_key_link=link))
 
-    rows = listings.logins_json()
+    assert cli.main(["auth", "list", "--json"]) == 0
+    rows = _stdout_json(capsys)
 
     assert rows[0]["provider_api_key"] == link
     assert rows[0]["has_api_key"] is True
     assert "sk-real" not in json.dumps(rows)
-
-
-def test_json_flags_print_their_payload_as_one_json_line(monkeypatch, capsys):
-    monkeypatch.setattr(listings, "providers_json", lambda: [{"id": "p"}])
-    monkeypatch.setattr(listings, "logins_json", lambda: [{"provider_id": "l"}])
-
-    assert cli.main(["--list-providers", "--json"]) == 0
-    assert _stdout_json(capsys) == [{"id": "p"}]
-    assert cli.main(["--list-logins", "--json"]) == 0
-    assert _stdout_json(capsys) == [{"provider_id": "l"}]
 
 
 # --------------------------------------------------------------------------
@@ -339,8 +327,8 @@ def test_list_models_words_stop_at_the_next_option(searchable, capsys):
 
 @pytest.mark.parametrize("argv,missing", [
     (["--json", "--json-stream", "-p", "hello"], "--json-stream"),
-    *[([flag], "--json") for flag in ("--list-sessions", "--list-providers", "--list-logins")],
-    *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--list-agents", "--list-sessions", "--list-providers", "--list-logins", "--verify")],
+    *[([flag], "--json") for flag in ("--list-sessions",)],
+    *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--list-agents", "--list-sessions", "--verify")],
     *[([flag, "--json"], flag) for flag in ("--commit", "--compact", "--refresh-model-catalog") if flag != "--compact"],
     (["--compact", "session", "--json"], "--compact"),
     *[([flag, mode], flag) for flag in ("--help", "--help-full", "-h") for mode in ("--json", "--json-stream")],

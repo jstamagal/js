@@ -86,7 +86,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `FOLD_HINT_EXPAND` |
 | Output sanitiser (NOT key parsing) | `js/control_sequences.py` | `StreamCleaner`, `clean` |
 | Cell widths, wrapping | `js/text_layout.py` | `cells`, `wrap_words`, `block_width` |
-| Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js --login` app) | |
+| Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js auth login` app) | |
 | MOTD, resume replay | `js/motd.py`, `js/resume_view.py` | |
 
 ## Input loop, turn queue, steering
@@ -314,7 +314,7 @@ js/fset.py                 formats, palette, colours, themes
 js/messages.py             every printed message (the fset formats)
 js/control_sequences.py    output sanitiser
 js/text_layout.py          cells, wrapping, width
-js/picker.py js/session_picker.py js/skill_picker.py js/login_tui*.py   pickers, js --login
+js/picker.py js/session_picker.py js/skill_picker.py js/login_tui*.py   pickers, js auth login
 js/motd.py js/resume_view.py   MOTD, resume replay
 defaults/etc/fset              stock fset entries
 defaults/etc/themes/           bitchx claude crush github paper splash3

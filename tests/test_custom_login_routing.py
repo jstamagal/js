@@ -1,4 +1,4 @@
-"""Custom `js --login` providers must be first-class routing citizens.
+"""Custom `js auth login` providers must be first-class routing citizens.
 
 A custom login (a local llama.cpp box, say) is visible to /model and
 --list-models and to routing. It used to be invisible to routing:
@@ -358,7 +358,7 @@ def test_openrouter_saved_login_uses_builtin_and_appears_once(monkeypatch, tmp_p
     assert (route.base_url, route.api_key) == (base_url, "openrouter-saved-key")
     assert providers.get_provider(route.provider_id).transport == "openai_compatible"
 
-    assert js(monkeypatch, "--list-providers", "--json") == 0
+    assert js(monkeypatch, "providers", "--json") == 0
     rows = json.loads(capsys.readouterr().out)
     [provider] = [row for row in rows if row["id"] == "openrouter"]
     assert provider["source"] == "login"

@@ -1,6 +1,6 @@
 """Server and per-model setting defaults saved with a login.
 
-A login (`js --login`) can carry values for `KEYS`: one table for the server
+A login (`js auth login`) can carry values for `KEYS`: one table for the server
 (`Login.defaults`) and one per model id (`Login.model_defaults`). A run that
 routes to the server takes them, in this order:
 

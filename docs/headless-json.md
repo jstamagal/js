@@ -64,7 +64,8 @@ anchors at the start); `--json` prints `{"models": [...]}` with the same lines.
 `kind_declared`, `model`, `tools`, `benchmarks`, `healthy`, `problems` (each
 `code` and `detail`) and `notes` (see the user guide, "Prompt-Directory
 Agents").
-`--list-sessions`, `--list-providers` and `--list-logins` require `--json`.
+`--list-sessions` requires `--json`; `js providers` and `js auth list` print text, or
+JSON with `--json`.
 `--verify --json` returns verification findings as a JSON object.
 
 `--json-stream` requires a run, such as a prompt, agent or benchmark; it cannot

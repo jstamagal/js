@@ -1,4 +1,4 @@
-"""The `--list-*` printers: sessions, providers, logins and models, as text or JSON."""
+"""The `--list-*` printers: sessions, agents and models, as text or JSON."""
 
 from __future__ import annotations
 
@@ -10,14 +10,12 @@ import operator
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import asdict
 
 from . import (
     agent_catalog,
     logins,
     messages as msgs,
     model_metadata,
-    paranoid,
     paths as _paths,
     providers,
     session_binary,
@@ -153,35 +151,6 @@ def print_session_list() -> int:
     session_index.catch_up()
     sys.stdout.write(session_binary.run_text(["list", "--home", str(_paths.home())]))
     return 0
-
-
-def providers_json() -> list[dict]:
-    saved = logins.load_logins()
-    known_ids = {p.id for p in providers.login_providers()}
-    rows: list[dict] = []
-    for provider in providers.login_providers():
-        env_configured = providers.first_env(provider.api_key_env + provider.base_url_env + provider.model_env) is not None
-        source = "login" if provider.id in saved else ("env" if env_configured else "registry")
-        rows.append({"id": provider.id, "name": provider.display_name, "source": source})
-    for provider_id in sorted(set(saved) - known_ids):
-        rows.append({"id": provider_id, "name": provider_id, "source": "custom"})
-    return rows
-
-
-def logins_json() -> list[dict]:
-    rows: list[dict] = []
-    masked = paranoid.masks(paranoid.mode())
-    for provider_id, login in sorted(logins.load_logins().items()):
-        item = asdict(login)
-        item["provider_id"] = provider_id
-        item["has_api_key"] = bool(item.get("provider_api_key"))
-        if masked:
-            item["provider_api_key"] = None
-            item["provider_headers"] = {}
-        if item.get("provider_api_key_link"):
-            item["provider_api_key"] = item["provider_api_key_link"]
-        rows.append(item)
-    return rows
 
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:

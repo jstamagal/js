@@ -8,7 +8,6 @@ import pytest
 
 from js import (
     agent_lock,
-    auth_cli,
     bench,
     cli,
     commit_cli,
@@ -33,10 +32,7 @@ def ran(monkeypatch, tmp_path):
 
     monkeypatch.setattr(verify, "verify", lambda agent: calls.append("verify") or [])
     monkeypatch.setattr(listings, "print_session_list", record("list-sessions"))
-    monkeypatch.setattr(auth_cli, "short_name", lambda command, argv: calls.append((command, *argv)) or 0)
     monkeypatch.setattr(listings, "run_list_agents", lambda *args: calls.append("list-agents") or 0)
-    monkeypatch.setattr(listings, "providers_json", lambda: calls.append("list-providers") or [])
-    monkeypatch.setattr(listings, "logins_json", lambda: calls.append("list-logins") or [])
     monkeypatch.setattr(listings, "print_model_list", record("list-models"))
     monkeypatch.setattr(listings, "models_json", lambda *args: calls.append("list-models") or {})
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: calls.append("refresh") or True)
@@ -55,12 +51,7 @@ def ran(monkeypatch, tmp_path):
     (["--last", "-s", "named"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--session-key", "k"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--list-agents"], msgs.NO_PREVIOUS_SESSION, 2),
-    (["--list-agents", "--login", "deepseek"], ("login", "deepseek"), 0),
-    (["--list-agents", "--login"], ("login",), 0),
-    (["--list-agents", "--logout", "deepseek"], ("logout", "deepseek"), 0),
-    (["--list-agents", "--list-providers", "--json"], "list-agents", 0),
-    (["--list-providers", "--list-logins", "--json"], "list-providers", 0),
-    (["--list-logins", "--list-models", "--json"], "list-logins", 0),
+    (["--list-agents", "--list-models", "--json"], "list-agents", 0),
     (["--list-models", "openai", "--refresh-model-catalog"], "list-models", 0),
     (["--refresh-model-catalog", "--debug", "--debug-file", "trace"], "refresh", 0),
     (["--list-agents", "--debug", "--debug-file", "trace"], "list-agents", 0),

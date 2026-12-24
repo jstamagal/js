@@ -26,7 +26,7 @@ declaring `tools:` (`NAME:modifier` entries, see
 planner: the main agent plans.
 
 **Their model** is the role of the same name in `MODEL_ROLES`, so it is set in one
-place: `js --login`'s Roles tab, or the settings file. js sets none. For example:
+place: `js auth login`'s Roles tab, or the settings file. js sets none. For example:
 
 ```json
 "look": {"model": "gpt-astra >= 6.3", "effort": "low"},

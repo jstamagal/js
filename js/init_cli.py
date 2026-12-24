@@ -117,6 +117,10 @@ def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[s
     return name, keys, prompt
 
 
+def subcommands() -> dict[str, argparse.ArgumentParser]:
+    return {"agent": agent_parser()}
+
+
 def main(argv: list[str]) -> int:
     """`js init [--full]`, or `js init agent ...` when the first word is `agent`."""
     if argv[:1] == ["agent"]:

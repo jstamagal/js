@@ -407,7 +407,7 @@ SAVED = Message("Saved {lines} to {path}")
 SAVE_SET_BACK = Message("{key}: saved, but {path} sets it back as js starts; edit that file.")
 SAVE_NOTHING = Message("Nothing changed this session. Nothing saved.")
 SAVED_SERVER = Message("Saved {settings} as the {model} defaults of login {provider}")
-SAVE_NO_SERVER = Message("Not saved: no saved login for {provider}. js --login adds one.")
+SAVE_NO_SERVER = Message("Not saved: no saved login for {provider}. js auth login adds one.")
 NO_ALIASES = Message("No aliases.")
 ALIAS_ROW = Message("alias {name} {body}", banner=False)
 NO_ALIAS = Message("No alias {name}.")
@@ -749,17 +749,17 @@ RUN_MODELS_MANY = Message("{count} models", banner=False)
 SESSION_TITLED = Message("Session titled: {title}")
 SESSION_TITLE = Message("{title}")
 SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one; /name auto has the tiny role write one.")
-SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no model (js --login, Roles), or the chat has nothing to name yet.")
-SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js --login, Roles, changes tiny.")
+SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no model (js auth login, Roles), or the chat has nothing to name yet.")
+SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js auth login, Roles, changes tiny.")
 ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a family and its lowest version, like gpt-luna >= 6")
 ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
 # A chat's model role (js/model_roles.py): the turn's move past an entry, and
 # why a role runs nothing.
 ROLE_MOVED = Message("{role}: {passed}; running on {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
-ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
+ROLE_NOT_SET = Message("{role}: no model is set; run js auth login")
 NO_MODEL = Message("no model", banner=False)
-MODEL_NOT_SET = Message("model: none is set; run js --login")
+MODEL_NOT_SET = Message("model: none is set; run js auth login")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -1000,6 +1000,11 @@ COMMAND_SAY = Message("Send a message to a running main agent, or to one of its 
 COMMAND_AUTH = Message("Log in to a provider from flags with no screen, log out, list the logins.", banner=False)
 COMMAND_COMPLETIONS = Message("Print the script that completes js at Tab in bash, zsh or fish.", banner=False)
 
+PROVIDERS_DESCRIPTION = Message("List the providers js knows: which have a saved login or a key in the environment.",
+                                banner=False)
+PROVIDERS_OPT_JSON = Message("print one JSON array: id, name, and source, which is login, env, registry or custom",
+                             banner=False)
+
 # `js completions` (`js.shell_completion`).
 COMPLETIONS_DESCRIPTION = Message("Print the script that completes js command lines at Tab: commands, options, and "
                                   "what an option takes (agents, models, logins, sessions, settings, files). "
@@ -1090,9 +1095,6 @@ UNEXPECTED_ARGUMENT = Message("unexpected argument '{word}'")
 OPT_HELP_THIS = Message("Show this help and exit.")
 OPT_HELP = Message("Show the short usage guide and exit.")
 OPT_HELP_FULL = Message("Show the complete option reference and exit.")
-OPT_LOGIN = Message("js auth login under its short name. With no other flag it opens the login screen; with flags it logs in with no screen. js --login --help shows them.")
-OPT_LOGOUT = Message("js auth logout under its short name: remove a saved login and its cached models.")
-OPT_MODELS_EDIT = Message("js auth models under its short name: a saved login's models, on the login screen or from flags.")
 OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin when the value is omitted or '-'. "
                      "Numbered, -p1 TEXT, it repeats: each -pN and -fN goes in the message by its number, lowest first.")
 OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes. "
@@ -1210,8 +1212,6 @@ OPT_LIST_AGENTS = Message(
     "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
     "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
     "unhealthy; NS: for a namespace; or a glob over names.")
-OPT_LIST_PROVIDERS = Message("List providers; requires --json.")
-OPT_LIST_LOGINS = Message("List saved logins; requires --json.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
 JSON_UNSUPPORTED = Message("{mode} is not supported with {command}")
 LIST_REQUIRES_JSON = Message("{command} requires --json")
@@ -1382,7 +1382,7 @@ SURVEY_EXITED = Message("commit_helper survey exited {code}")
 
 # --- Model listing, presets, binaries ---------------------------------------
 
-NO_LOGINS = Message("No providers logged in. Run js --login <provider>.")
+NO_LOGINS = Message("No providers logged in. Run js auth login <provider>.")
 MODEL_LIST_FAILED = Message("{provider}: models not listed: {error}")
 MODEL_NO_MATCH = Message("No model matches {term!r}.")
 MODEL_NO_MATCH_SKIPPED = Message("No model matches {term!r} (not searched: {skipped}).")
@@ -1554,9 +1554,7 @@ AUTH_DESCRIPTION = Message(
     "  login [NAME]   save a login, or open the login screen\n"
     "  logout NAME    remove a login and its cached models\n"
     "  list           the saved logins\n"
-    "  models NAME    edit a saved login's models\n"
-    "\n"
-    "js --login, --logout, --models-edit = js auth login, logout, models", banner=False)
+    "  models NAME    edit a saved login's models", banner=False)
 AUTH_EPILOG = Message(
     "examples:\n"
     "  js auth login deepseek --api-key-env DEEPSEEK_API_KEY\n"
@@ -1662,7 +1660,7 @@ AUTH_PICK_FIRST_CHAT = Message("the first chat model cached for {name}", banner=
 AUTH_PICK_FIRST = Message("the first model cached for {name}", banner=False)
 AUTH_DEFAULT_SAME = Message("Default model stays {model}.")
 AUTH_DEFAULT_KEPT = Message("Default model stays {model}, picked as {why}.")
-AUTH_DEFAULT_NONE = Message("model: none is set; give one with --default-model ID, or run js --login")
+AUTH_DEFAULT_NONE = Message("model: none is set; give one with --default-model ID, or run js auth login")
 AUTH_DEFAULT_NOT_SET = Message("Could not set the default model to {model}: {error}")
 AUTH_DEFAULT_OVERRIDDEN = Message("Here MODEL is still {model}: a project setting, a jsrc or JS_MODEL sets it "
                                   "over the home settings.")
@@ -1687,7 +1685,7 @@ LOGIN_TEST_USER = Message("[user] {prompt}")
 LOGIN_TEST_FAILED = Message("Test call to {model} failed: {error}")
 LOGIN_TEST_ANSWER = Message("[assistant] {answer}")
 LOGIN_PLACEHOLDER_KEY = Message("No key given. Storing placeholder '{key}'; local endpoints ignore it.")
-# js --login's screen: Providers, Keys, Roles and Settings.
+# js auth login's screen: Providers, Keys, Roles and Settings.
 LOGIN_SCREEN_TITLE = Message("login", banner=False)
 LOGIN_TAB_PROVIDERS = Message("Providers", banner=False)
 LOGIN_TAB_KEYS = Message("Keys", banner=False)
@@ -2340,7 +2338,7 @@ EXTRA_NOT_KEY_VALUE = Message("--extra expects KEY=VALUE. Got {arg!r}")
 EXTRA_EMPTY_KEY = Message("--extra key is empty: {arg!r}")
 EXTRA_EMPTY_VALUE = Message("--extra value is empty: {arg!r}")
 EXTRA_BAD_VALUE = Message("--extra {key}: {error}")
-UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {nearest}. Pick a known id or add a custom one with js --login.")
+UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {nearest}. Pick a known id or add a custom one with js auth login.")
 
 # --- What a setting or /fset entry takes (js/setting_choices.py) --------------
 
@@ -2382,25 +2380,25 @@ CHOICE_JAIL_ROOT_SYSTEM = Message("only JAIL_SYSTEM_DIRS of the host's /", banne
 # --- Provider failures -------------------------------------------------------
 
 # Raised as exception text and shown through FAILED.
-NO_PROVIDER_SET = Message("No provider set: prefix the model with one, as provider/model, set PROVIDER, or run js --login.")
+NO_PROVIDER_SET = Message("No provider set: prefix the model with one, as provider/model, set PROVIDER, or run js auth login.")
 PROVIDER_NOT_LOGGED_IN = Message(
-    "Provider {provider!r} is not logged in. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
+    "Provider {provider!r} is not logged in. Run `js auth login {provider}`. `js --list-models` lists what is runnable.")
 MODEL_UNCONFIGURED = Message(
-    "Model {model!r} has no provider and no login. Set PROVIDER or JS_PROVIDER, run `js --login`, "
+    "Model {model!r} has no provider and no login. Set PROVIDER or JS_PROVIDER, run `js auth login`, "
     "or prefix a logged-in provider. `js --list-models` lists what is runnable.")
 PROVIDER_NEEDS_KEY = Message(
-    "Provider {provider!r} needs an API key. Run `js --login {provider}` or `set API_KEY <value>`.")
+    "Provider {provider!r} needs an API key. Run `js auth login {provider}` or `set API_KEY <value>`.")
 PROVIDER_NO_AUTH_METHOD = Message(
     "Provider {provider!r} needs an API key: the SDK found no way to authenticate. "
-    "Run `js --login {provider}` or `set API_KEY <value>`.")
+    "Run `js auth login {provider}` or `set API_KEY <value>`.")
 PROVIDER_UNKNOWN = Message(
-    "Unknown provider {provider!r}. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
+    "Unknown provider {provider!r}. Run `js auth login {provider}`. `js --list-models` lists what is runnable.")
 PROVIDER_AUTH_FAILED = Message(
     "Provider {provider!r} authentication failed: {detail}. "
-    "Run `js --login {provider}` or `set API_KEY <value>`.")
+    "Run `js auth login {provider}` or `set API_KEY <value>`.")
 PROVIDER_NOT_CONFIGURED = Message(
     "Provider {provider!r} is not configured: {detail}. "
-    "Run `js --login {provider}` or `set API_KEY <value>`.")
+    "Run `js auth login {provider}` or `set API_KEY <value>`.")
 
 # --- Tool policy table (/tools) ----------------------------------------------
 
@@ -2540,12 +2538,12 @@ SETTINGS_FILE_NEW_COMMENT = Message("Your js settings. Every setting, what it do
 
 # --- The model picker --------------------------------------------------------
 
-PICK_HELP = Message("tab panes • ↑↓ move • enter select • f fetch • js --login adds providers • esc/q quit")
-PICK_NO_LOGINS = Message("No logged-in providers. Use js --login.")
+PICK_HELP = Message("tab panes • ↑↓ move • enter select • f fetch • js auth login adds providers • esc/q quit")
+PICK_NO_LOGINS = Message("No logged-in providers. Use js auth login.")
 PICK_NO_MODELS = Message("No cached models. Press f to fetch.")
 PICK_NO_CACHED = Message("{provider}: no cached models. Press f to fetch.")
 PICK_PROVIDER_DETAIL = Message("{provider} [{source}]: {models}")
-PICK_NOT_LOGGED_IN = Message("{provider}: not logged in. Use js --login first.")
+PICK_NOT_LOGGED_IN = Message("{provider}: not logged in. Use js auth login first.")
 PICK_FETCH_FAILED = Message("Fetch failed: {error}")
 PICK_FETCHING = Message("Fetching…")
 PICK_PROVIDERS = Message("Providers")
@@ -3020,7 +3018,7 @@ LOGIN_SHAPE_ANTHROPIC = "Anthropic-compatible endpoint"
 
 LOGIN_SHAPE_PROXY = "CLIProxyAPI / OpenAI-compatible proxy with optional headers"
 
-PROVIDER_ENDPOINT_PROVIDER_HAS_NO_BASE_URL_CONFIGURED_REFUSING = "provider {id!r} has no base URL configured; refusing to fall back to the {sdk!r} SDK default endpoint and credentials. Run `js --login {id2}` or {hint}."
+PROVIDER_ENDPOINT_PROVIDER_HAS_NO_BASE_URL_CONFIGURED_REFUSING = "provider {id!r} has no base URL configured; refusing to fall back to the {sdk!r} SDK default endpoint and credentials. Run `js auth login {id2}` or {hint}."
 
 PROVIDER_ENDPOINT_ENV_HINT = Message("set {value}", banner=False)
 
