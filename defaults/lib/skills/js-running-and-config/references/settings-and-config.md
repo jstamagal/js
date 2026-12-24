@@ -278,7 +278,7 @@ are read. `CLAUDE.md` is
 never read (add it to a `PROJECT_INSTRUCTION_FILES` entry to change that).
 Off with `--no-agents-md`, and also under `--chat`, `--you-are`,
 `--system-prompt-file`. A REPL session keeps the system prompt it started
-with; changed files on disk give the model a prompt-changed notice.
+with until `/agent NAME`; changed files on disk give the model a prompt-changed notice.
 
 ## Hooks
 

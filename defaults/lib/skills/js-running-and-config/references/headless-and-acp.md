@@ -71,7 +71,8 @@ piped they get `Prompt is empty.` and exit 2.
   caller without picking names.
 - `--last` / `-lp` are per agent (`var/cache/agents/<agent>/latest.json`).
 - A resumed session keeps the model and effort it last ran with unless the
-  run names `-m`/`-r`: env, `--extra` and `-u` do not move it.
+  run names `-m`/`-r`: env, `--extra` and `-u` do not move it. It keeps its
+  agent too; `--agent OTHER` hands it to OTHER, with OTHER's prompt and model.
 - `JS_SESSION=NAME` in the environment acts like `--session NAME`.
 
 ## What goes where

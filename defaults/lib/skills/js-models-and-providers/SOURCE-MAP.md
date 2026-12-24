@@ -35,7 +35,7 @@
 | `js/paranoid.py` | `PARANOID_MODE`, `X-JS-Scrub` header, key masking, tool process environment |
 | `js/dotenv.py` | `.env` discovery and parsing |
 | `js/model_profiles.py` | agent.yaml `models:` / `TOOL_PROFILES` per-model profiles (tools, prompt, sampling, reasoning); `coerce_reasoning_effort` |
-| `js/persona.py` | agent.yaml keys (`model`, `reasoning`, `max_tokens`, `sampling`...), `apply_agent_model` |
+| `js/persona.py` | agent.yaml keys (`model`, `reasoning`, `max_tokens`, `sampling`...), `agent_ask` |
 | `js/cli.py` | `SETTING_FLAGS` (flags → `--extra`), login dispatch before argparse, `--list-*` validation |
 | `js/command_line.py` | the argparse definition (`MODELS & LOGINS`, `SAMPLING` groups) |
 | `js/settings.py` | every setting's spec (env aliases such as `JS_MAX_OUTPUT_TOKENS`, `JS_CONTEXT_WINDOW`, `JS_REASONING`) |

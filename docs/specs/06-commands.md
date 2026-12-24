@@ -26,7 +26,7 @@ Stay flags: `-p`, `--agent`, `--model`, `-r`, `-C`, `--session`, `--json`, `--js
 
 ## Windows
 
-Window 1 is a window. `/agent NAME` means "set the agent of the window I am in"; `/window agent` is the same thing. Built: in window 1 `/agent NAME` starts a new chat with that agent. Not done: changing window 1's agent in the middle of a chat (a chat keeps the prompt it started with).
+Window 1 is a window. `/agent NAME` means "set the agent of the window I am in"; `/window agent` is the same thing. Built on branch `agent-switch`: the chat in the window goes on with that agent, and its file says so.
 
 ## Names decided
 

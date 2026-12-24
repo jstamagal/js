@@ -80,7 +80,8 @@ every saved claim, every saved `--session` resolve and by `/new`, so it is the
 most recently **used** session of that agent across every project. The chats js
 opens for subagents and swarm agents are not recorded. No record →
 `No previous session for agent: X`, exit 2. `--last` with `--session` or
-`--session-key` exits 2. A chat that was opened and left empty is passed over for the newest one with messages.
+`--session-key` exits 2. With `--agent NAME` a chat that has gone on with another
+agent is passed over for the newest one that is NAME's now. A chat that was opened and left empty is passed over for the newest one with messages.
 
 ### `-n` with `--session NAME`
 
@@ -94,10 +95,8 @@ saved. Resume unavailable.`
 - At every exit (answer, error, ^C), unless `-q` or `-n`, it prints on stderr
   `Continue: <command>`, built from the settled run:
   `js [--agent A] (--model provider/model | -u …) -r <effort|off> [sampling flags] [--chat --no-tools --no-env --no-agents-md --no-skills --no-mcp --tools … --pi --you-are --system-prompt* --append-system-prompt] [--home DIR] [--isolate|--no-isolate] --session <display name>`.
-  `--agent` appears when the agent differs from the stock `DEFAULT_AGENT`
-  (`defaultagent`); a run of `defaultagent` under a jsrc that sets another
-  `DEFAULT_AGENT` gets no `--agent`, and resuming from the line would switch
-  agents.
+  `--agent` is left out only when the agent and `DEFAULT_AGENT` are both the stock
+  `defaultagent`; without it the chat keeps its agent.
 - **Not** carried: `--extra`, `--preset`, `--max-out`, `--template-kwargs`,
   `-f`, `--debug*`, `--json*`. `-C` is, with the jail's root.
 - The REPL prints `Resume: js [--agent A] [--model M] [--home] [--isolate] --session NAME`
@@ -108,10 +107,10 @@ saved. Resume unavailable.`
 | thing | restored? |
 |---|---|
 | messages | yes: `memory.load_replay_messages` (marks applied). The REPL prints `Resumed: N prior messages.` and redraws the last `RESUME_EXCHANGES` (3) exchanges |
-| **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions only |
+| **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions, and to a chat another agent takes over (`--agent OTHER`, `/agent OTHER`); one the old agent brought goes with it |
 | reasoning effort | yes, from the stamp, unless `-r` is given |
-| system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it |
-| agent | **no** for `--session NAME` (it runs `--agent` or `DEFAULT_AGENT`; that is why Continue lines carry `--agent`). Yes through the picker, `/session`, `/new`, and for `--chat` sessions |
+| system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it; an agent that takes the chat over brings its own |
+| agent | yes: the last one the file names (a start record or an `agent:` mark), unless `--agent` names another, whose chat it then is for good |
 | `-C` jail root | yes when the first launch used `-C`, however the chat is named; `-C` on the command line beats it |
 | `/jail add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
 | chat mode (`--chat`) | yes |

@@ -130,6 +130,7 @@ command output as `<\/js-reminder>`.
 | turn cut off | `turn-cut-off.md` | queued onto the next user message |
 | tool call stopped with Esc | `tool-stopped.md` | after the call's result |
 | mode switch (REPL ↔ `-p`) | `mode-switch.md` + `mode-presence-*.md` | appended to the user message |
+| agent switch (`/agent NAME`, `--agent` on a chat of another) | `agent-changed.md` | appended to the user message |
 | model switch | `model-changed.md` | appended to the user message |
 | `/cd`, `/jail add`, `/jail drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
 | `/exec`, `on EVENT exec` output | `hookexec.reminder` | queued (REPL) |

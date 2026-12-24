@@ -108,7 +108,7 @@ message with the facts already in it.
    were saved; the system prompt expands once at the start; `-p` text, REPL
    input and `task` text are never expanded. A resumed chat keeps the
    system prompt it was recorded with (unless an option replaces the
-   prompt) and never reruns its exchanges.
+   prompt or another agent takes the chat over) and never reruns its exchanges.
 9. **`%%PROMPT%%` in any user file consumes the `-p` text.** Otherwise the
    `-p` text is sent as one more turn after the exchanges (an extra model
    call, and an orchestrator may redo its work on it). What counts is where
@@ -207,7 +207,7 @@ checkout), `JS_SHELL` and the full process environment.
 | File | Holds |
 |---|---|
 | `js/agent_files.py` | which filenames are prompt, env, user/agent, benchmark, manifest |
-| `js/persona.py` | `load_prompt_spec` (assembly), `load_agent_manifest` (agent.yaml keys), `load_benchmarks`, `expand_agent_text` (variables and env for inline code), `apply_agent_model` |
+| `js/persona.py` | `load_prompt_spec` (assembly), `load_agent_manifest` (agent.yaml keys), `load_benchmarks`, `expand_agent_text` (variables and env for inline code), `agent_ask` (its `model:`) |
 | `js/promptexpand.py` | the directive scanner, subsystems, single pass, escapes, failure handling, `session_variables` |
 | `js/agent_messages.py` | exchanges at conversation start, `%%PROMPT%%`, control words |
 | `js/loop_controller.py` | `--loop`, LOOP/HALT exits 75/76, retries and backoff |

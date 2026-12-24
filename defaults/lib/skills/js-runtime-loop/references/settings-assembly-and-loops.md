@@ -130,8 +130,9 @@ config_pins=False, agent_reasoning=True, layered=True, expand_recorded=False,
 tools=None, expand_prompt=True) -> SettledRun`, step by step:
 
 1. `load_spec(cfg)` loads the agent prompt spec, unexpanded.
-2. For a fresh session, `persona.apply_agent_model` applies agent.yaml's
-   `model:`. A resumed session stays on its stamped model unless the run names one.
+2. For a fresh session, `persona.agent_ask` is agent.yaml's `model:`. A resumed
+   session stays on its stamped model unless the run names one, or another agent
+   takes it over (`Resume.left`) and brings its own.
 3. `start_route(cfg, spec, resumed)` adds the agent's, the stamp's and the run's
    own ask to `cfg.asks`; `routing.resolve` → `config.apply_route`.
 4. `for_model(spec, cfg)` reloads the spec when the routed model matches
@@ -141,7 +142,8 @@ tools=None, expand_prompt=True) -> SettledRun`, step by step:
 6. With `layered`, `login_defaults.for_turn(login_defaults.with_agent(...))`
    runs, plus the resume layer (the stamp's effort).
 7. The system prompt is the agent's prompt, expanded last. A resumed session
-   sends its recorded prompt instead, unless the prompt is replaced or the run is a chat.
+   sends its recorded prompt instead, unless the prompt is replaced, the run is a
+   chat, or another agent takes it over.
 
 `SettledRun(config, system, prompt_spec, registry, resume, recorded_system,
 effort)`. `turn_kwargs(**more)` gives the run_turn_async kwargs.
@@ -175,8 +177,8 @@ context=None, telemetry=None, on_notice=print, run_turn=None, messages=None)`:
 - One Conversation keeps one `ToolContext`, which holds token state and read
   coverage across turns.
 
-`note_mode_switch` and `note_model_switch` add the reminder notes when a
-session moves between REPL and `-p`, or changes model. `maybe_auto_compact_async`
+`note_mode_switch` and `switch_notes` give the reminder notes when a session
+moves between REPL and `-p`, or changes model or agent. `maybe_auto_compact_async`
 and `idle_compact_async` are the REPL's between-turn and idle compaction.
 
 ## Driving a turn from Python

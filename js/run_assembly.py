@@ -250,8 +250,8 @@ def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] 
     command in place of `js` and the agent. ``flags`` are what the mode adds
     after the model. ``explicit_endpoint`` says the run was given -u."""
     words = shlex.split(prefix) if prefix else ["js"]
-    # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the agent is
-    # named unless both this run and that setting are on the stock default.
+    # The command says which agent it runs, unless both this run and the
+    # `DEFAULT_AGENT` setting are on the stock default.
     stock = settings.default_value("DEFAULT_AGENT")
     if not prefix and (cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock):
         words += ["--agent", cfg.agent_id]

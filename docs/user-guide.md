@@ -535,10 +535,16 @@ shows that op with its argument and an example.
 `/window keys`, `/help window` and Ctrl-W `?` list every window key as the
 keymap binds it and every op.
 
-Use `/agent NAME` or `/window agent NAME` to select an agent in the
-current slot. The next line starts a conversation with that agent. If the
-slot contains the original chat, the chat moves to a free slot with its
-history and any work in progress. `/agent` alone shows the selected agent.
+Use `/agent NAME` or `/window agent NAME` to change the agent of the window
+you are in. The chat goes on: from the next line it has NAME's system prompt,
+tools, settings and subagents, with everything said so far. A model you chose
+with `-m` or `/model` stays; otherwise an agent with a `model:` of its own
+brings it. The chat is NAME's from then on, also when you reopen it, and
+`js --agent NAME --session CHAT` does the same to a saved chat. In an empty
+window the next line starts a conversation with NAME. An agent with benchmark
+files runs its suite in a window of its own. While a turn runs, the change is
+refused; background tasks go on, and their results still reach the chat.
+`/agent` alone shows the window's agent.
 
 Use `/window model MODEL` (or `/model MODEL`) to choose the model for the
 focused chat, before its first prompt or between turns. `/window 2 model MODEL`
@@ -559,7 +565,7 @@ to rerun it.
 |---|---|
 | `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
-| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME` |
+| `agent NAME` | Go on with agent NAME, as `/agent NAME` |
 | `model [MODEL]` | Show the selected chat's model or choose it for the next turn |
 | `kill` | Stop what runs in the window and close it; the original conversation stays |
 | `kill_others` | Kill every window but this one and the original conversation |

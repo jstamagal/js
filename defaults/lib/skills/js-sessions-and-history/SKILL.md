@@ -102,7 +102,7 @@ Every line: `{"id":<8 hex>,"parent":<id|null>,"kind":…,"ts":<epoch float>,…}
 |---|---|
 | `session_metadata` | one per launch/resume: `version` 3, `cwd`, `home`, `agent`, `model`, `provider`, `mode` (`repl -p pipe commit subagent swarm bench`), `command`, `caller_key`, `parent_session`, `branched_from` |
 | `message` | `version` 1, `message` (OpenAI-shaped: `role`, `content`, `tool_calls[].function.arguments` as a JSON string, `tool_call_id`, `name`, `media`, `author`, `steered`, `resume_nudge`, reasoning keys), `stamp` `{model,provider,reasoning}` on assistant messages |
-| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
+| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `agent:{…}` (the chat goes on with another agent), `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
 | `usage` | per model call: `call` tokens/cost, `totals` running (the last one is the session total; subagent calls are also charged to every parent) |
 | `title`, `model_switch` | `/name`, `/model` |
 
@@ -118,19 +118,19 @@ lines: `reference/record-format.md`.
   named chat. A generated-looking name that misses is an error.
 - Bare `js --session` (or `/session [query]` in the REPL) opens the picker:
   search, browse messages, branch, resume.
-- `js --last` / `-lp "…"`: the agent's most recently used session. The
+- `js --last` / `-lp "…"`: the default agent's most recently used session, whichever
+  agent it is with now; with `--agent NAME`, the last one that is NAME's now. The
   chats js opens for subagents and swarm agents do not count.
   `--session-key KEY`: a stable `derived-<sha256>` name per agent + cwd + key.
 - No `--continue`, `--resume`, `--new` or `--fork` flags exist. No lookup by hash.
 - `-p` prints `Continue: js … --session NAME` on stderr at exit (it carries
   agent, model, effort, sampling, run options, `-C`; **not** `--extra`, `-f`).
-  It omits `--agent` when the agent is the stock `defaultagent`, so where jsrc
-  sets another `DEFAULT_AGENT`, add `--agent defaultagent` yourself.
 - A resume continues on **the model it last ran on** (the last stamp or
   `/model` switch), its effort, its recorded system prompt byte for byte, and its
   `/cd`/`/jail add` workspace. `-C` comes back from the chat's own record, however it is named.
-  `--session NAME` does **not** restore the agent: pass `--agent` yourself (the
-  picker restores it). `/set` changes are
+  The agent is the one it had last (`session_catalog.last_agent`); `--agent OTHER`
+  hands the chat to OTHER for good, as `/agent OTHER` does in the REPL: OTHER's
+  prompt, tools and own model. `/set` changes are
   not restored (`/save` writes them to settings.json), except `/set MODEL`, which records
   a `model_switch` like `/model`.
 - `-n`/`--no-save` skips saving a resumable chat. With `--session` it reads
@@ -156,7 +156,7 @@ reloads. Details: `reference/finding-and-resuming.md`.
   (`max(window // 2, window − min(max_out, 20000) − 4096)`); in-turn when a request
   would exceed it; on provider overflow; and in an idle REPL when the cache
   keepalive gives up. `/compact [-m MODEL] [focus]`, `js --compact SESSION`
-  (offline; uses `--agent`/`DEFAULT_AGENT`'s configured model, not the session's,
+  (offline; uses the chat's agent's configured model, not the session's,
   so pass `-m`). Summary model: `-m`, else `COMPACTION_EXTERNAL_MODEL` (`same`).
 - Every attempt that runs leaves an `event:{"kind":"compaction",…}` mark with its
   trigger, outcome, error and the summarizer's reply; silent automatic skips

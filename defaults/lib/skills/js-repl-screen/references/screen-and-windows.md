@@ -194,7 +194,7 @@ window name means `refnum`.
 |---|---|---|
 | `list` | | a heading with the counts, then one row per window as the tree of who started whom: number, `*` current / `+` active mark, who, state (`idle`, `running 1m14s`, `new: ...`, `finished after ...`, `failed after ...`, `cancelled after ...`), on screen, what it is doing (its tool or its wait, the lines queued for it) and its task; then how many closed windows are kept |
 | `new` | | open a window on screen under the current one; its first typed line launches the current agent as a subagent there |
-| `agent` | agent | the current window goes on in a new conversation with that agent (not while busy); in window 1 it is a new chat, as `/agent NAME` is, refused while a turn or subagent runs |
+| `agent` | agent | the chat in the current window goes on with that agent, refused while a turn runs in it; in an empty window the next line starts a conversation with it. Window 1: `repl_agent_commands.go_on_as`; a subagent's: `SubagentWindow.set_agent` |
 | `model` | optional model | show the current chat's model or switch it for its first or next turn; `/window N model MODEL` selects window N first |
 | `kill` | | stop what runs in the current window and close it (window 1 refuses) |
 | `kill_others` | | kill every window except 1 and the current |
