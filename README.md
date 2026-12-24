@@ -193,7 +193,7 @@ home's `etc/` replaces the stock file of the same relative path.
 Agents and skills replace a whole directory by name. Nested agents use `/`
 between directory names, so `js -a meta/workflow-creator` selects
 `etc/agents/meta/workflow-creator/`. The `task` tool runs only the agents
-under a `subagents/` directory (`js init agent subagents/NAME` makes one). Names in listings are the union of the layers.
+under a `subagents/` directory (`js agents new subagents/NAME` makes one). Names in listings are the union of the layers.
 Project `.js/` overrides agents (`.js/etc/agents`), skills (`.js/lib/skills`),
 commands (`.js/etc/commands`), tools (`.js/bin`), settings.json and jsrc.
 Themes, tool descriptions, help, snippets and scaffold templates use stock and home.
@@ -202,10 +202,11 @@ Settings files and jsrc files layer settings, and `defaults/etc/fset` loads befo
 ```bash
 js --home ~/profiles/review -p "review this change"
 JS_HOME=~/profiles/chat js --chat -p "hello"
-js --list-agents
-js --list-agents subagent,healthy
+js agents
+js agents subagent,healthy
+js agents show defaultagent
+js agents new NAME --kind subagent --description "what it is for"
 js init
-js init agent NAME --kind subagent --description "what it is for"
 js --list-models --json
 js --list-sessions --json
 js providers --json

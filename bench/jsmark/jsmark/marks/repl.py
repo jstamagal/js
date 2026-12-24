@@ -829,7 +829,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
           for verb in sf["shell_commands"]),
         L("job-commands", "jobs", "/jobs", c, covers={"command": ["jobs"]}),
         L("job-commands", "cancel", "/cancel", c, covers={"command": ["cancel"]}),
-        L("job-commands", "agents", "/agents", lambda sc, b: agents_open(sc), covers={"command": ["agents"]},
+        L("job-commands", "agents-pane", "/jobs open", lambda sc, b: agents_open(sc),
           reset=_close_agents),
         L("shell-commands", "cd", f"/cd {sf['files']}", c, covers={"command": ["cd"]}),
         L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),

@@ -1,6 +1,6 @@
 """Which layer directories and files each agent is assembled from, seen through
 the public entries: `config.from_env` with `persona.load_configured_prompt_spec`,
-`--list-agents`, `--verify` and the tool registry a run selects from."""
+`js agents`, `--verify` and the tool registry a run selects from."""
 from __future__ import annotations
 
 import json
@@ -105,7 +105,7 @@ def test_missing_agent_names_every_directory_searched(layers):
 
 
 def test_list_agents_is_every_agent_directory_of_every_layer(layers, capsys):
-    assert cli.main(["--list-agents", "--json"]) == 0
+    assert cli.main(["agents", "--json"]) == 0
     stock = {name for name, _ in paths.walk_agent_dirs(layers[STOCK])}
     assert sorted(_listed(capsys)) == sorted(stock | set(AGENTS))
 
@@ -121,7 +121,7 @@ def test_nested_agents_resolve_by_full_name_across_layers(layers, capsys):
     (leaf / "user.md").write_text("leaf exchange")
     (project_child / "notes.txt").write_text("resource")
 
-    assert cli.main(["--list-agents", "--json"]) == 0
+    assert cli.main(["agents", "--json"]) == 0
     assert sorted(name for name in _listed(capsys) if name.startswith("meta")) == ["meta/worker", "meta/worker/group/leaf"]
     roots = tuple(layers.values())
     assert paths.agent_dirs("meta/worker", roots) == (child,)

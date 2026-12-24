@@ -24,7 +24,7 @@ read through: its entry carries a note and no checks.
 
 `entries()` builds the catalog, `about()` reads one directory's description and
 kind cheaply (the task tool's list of subagents uses it), and `matches()`
-is the `--list-agents FILTER` grammar: `matches(entry, parse_filter(
+is the `js agents FILTER` grammar: `matches(entry, parse_filter(
 "subagent,healthy"))` keeps the agents written to be delegated to that work.
 """
 
@@ -41,7 +41,7 @@ from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
 STOCK, HOME, PROJECT = "stock", "home", "project"
-# `--list-agents` filter words besides the kinds: the health words, and the
+# `js agents` filter words besides the kinds: the health words, and the
 # word for an agent whose kind is neither declared nor shown by its files.
 HEALTHY, UNHEALTHY, NO_KIND = "healthy", "unhealthy", "none"
 
@@ -292,7 +292,7 @@ def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None 
 
 
 def matches(entry: Entry, terms: Sequence[str]) -> bool:
-    """Whether ``entry`` passes a `--list-agents` filter: comma-separated
+    """Whether ``entry`` passes a `js agents` filter: comma-separated
     terms, each a kind (or `none`), `healthy` or `unhealthy`, a namespace
     written `NS/` (it and every namespace below it), or a glob over the
     name. Terms of one sort are alternatives; an entry passes each sort the

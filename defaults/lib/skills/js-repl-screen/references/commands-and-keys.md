@@ -43,11 +43,10 @@
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
 | `/tools` | `tools [session ENTRY... \| show NAME \| edit NAME \| reset \| rules]` | bare: the verbs and the model's tools now; `session` changes this chat's tools with agent.yaml's entries (`NAME`, `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, commas and/or spaces), applied in order over the tools now, a later entry winning (`*:ban, shell` keeps only shell), printing what was removed, added and made lazy, journaled and told to the model; `show` what the model is sent for a tool; `edit` the home copy of its description; `reset` the agent's own set; `rules` each tool's state and the rule that decided it | `repl_agent_commands._cmd_tools` |
 | `/skill` | `skill [name [request]]` | bare opens the skill picker, where Enter sets `SKILLS_DISABLED`; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
-| `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
+| `/jobs` | `jobs [op [handle [text]]]` | supervisor jobs, then the main agent's subagent tree; or an action on a subagent by handle (`stop pause resume restart send open new`); bare `open` gives the agents pane the focus | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
 | `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options); `prompt`: the system prompt | `repl_window_commands._cmd_agent` |
-| `/agents` | `agents [op [handle [text]]]` | the agents pane, or an action on a subagent by handle | `repl_job_commands._cmd_agents` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |
 | `/jail` | `jail add <path>[:ro\|:rw] \| drop <path>` | under `-C` only: bind a path into the jail, or remove a `/jail add` bind | `repl_workspace_commands._cmd_jail` |
@@ -57,7 +56,7 @@ Flags on the rows:
 - `turn_state`: new, session, compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
 - `stands_alone`: exec, name, stats.
 - `in_window`: model, stats, copy, view, compact.
-- `/jobs`, `/cancel` and `/window` print "… is unavailable outside the REPL." when there is no screen.
+- `/cancel`, `/window` and bare `/jobs open` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:
 - bare `exit`, `quit`, `:q`;

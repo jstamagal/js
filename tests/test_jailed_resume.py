@@ -261,7 +261,7 @@ def test_the_env_file_in_the_jail_does_not_configure_the_run_that_resumes_it(jai
     monkeypatch.delenv("ABOVE")
 
 
-@pytest.mark.parametrize("options", [["--bench", "voice"], ["--list-agents"]])
+@pytest.mark.parametrize("options", [["--bench", "voice"], ["--list-models"]])
 def test_a_mode_that_opens_no_chat_does_not_enter_the_jail_of_js_session(jails, monkeypatch, options):
     _resume(jails, monkeypatch, "JS_SESSION")
     js(monkeypatch, *options)

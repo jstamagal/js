@@ -33,7 +33,7 @@ REPL mode:
 - every key binding in the keymap, and typing;
 - every slash command, with every op and every kind of argument it takes
   (`/window` and each of its ops, `/set` and `/fset` showing, setting,
-  clearing and listing, `/agents`, `/help` on everything, and the rest);
+  clearing and listing, `/jobs`, `/help` on everything, and the rest);
 - everything the screen draws: an answer in every markdown element,
   reasoning, each tool's exchange at each display level and in each state,
   every kind of notice, the status bar's states, pickers;

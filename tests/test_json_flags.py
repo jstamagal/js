@@ -328,7 +328,7 @@ def test_list_models_words_stop_at_the_next_option(searchable, capsys):
 @pytest.mark.parametrize("argv,missing", [
     (["--json", "--json-stream", "-p", "hello"], "--json-stream"),
     *[([flag], "--json") for flag in ("--list-sessions",)],
-    *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--list-agents", "--list-sessions", "--verify")],
+    *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--list-sessions", "--verify")],
     *[([flag, "--json"], flag) for flag in ("--commit", "--compact", "--refresh-model-catalog") if flag != "--compact"],
     (["--compact", "session", "--json"], "--compact"),
     *[([flag, mode], flag) for flag in ("--help", "--help-full", "-h") for mode in ("--json", "--json-stream")],
@@ -352,9 +352,9 @@ def test_agent_listing_has_text_and_json_forms(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     agent = tmp_path / ".js" / "etc" / "agents" / "local-agent"
     agent.mkdir(parents=True)
-    assert cli.main(["--list-agents"]) == 0
+    assert cli.main(["agents"]) == 0
     assert "local-agent" in capsys.readouterr().out.split()
-    assert cli.main(["--list-agents", "--json"]) == 0
+    assert cli.main(["agents", "--json"]) == 0
     assert "local-agent" in [agent["name"] for agent in _stdout_json(capsys)["agents"]]
 
 

@@ -32,7 +32,6 @@ def ran(monkeypatch, tmp_path):
 
     monkeypatch.setattr(verify, "verify", lambda agent: calls.append("verify") or [])
     monkeypatch.setattr(listings, "print_session_list", record("list-sessions"))
-    monkeypatch.setattr(listings, "run_list_agents", lambda *args: calls.append("list-agents") or 0)
     monkeypatch.setattr(listings, "print_model_list", record("list-models"))
     monkeypatch.setattr(listings, "models_json", lambda *args: calls.append("list-models") or {})
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: calls.append("refresh") or True)
@@ -50,11 +49,10 @@ def ran(monkeypatch, tmp_path):
     (["--list-sessions", "--json", "-s", "named"], msgs.LIST_EXCLUSIVE, 2),
     (["--last", "-s", "named"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--session-key", "k"], msgs.LAST_WITH_SESSION, 2),
-    (["--last", "--list-agents"], msgs.NO_PREVIOUS_SESSION, 2),
-    (["--list-agents", "--list-models", "--json"], "list-agents", 0),
+    (["--last", "--list-models"], msgs.NO_PREVIOUS_SESSION, 2),
     (["--list-models", "openai", "--refresh-model-catalog"], "list-models", 0),
     (["--refresh-model-catalog", "--debug", "--debug-file", "trace"], "refresh", 0),
-    (["--list-agents", "--debug", "--debug-file", "trace"], "list-agents", 0),
+    (["--list-models", "--debug", "--debug-file", "trace"], "list-models", 0),
     (["--debug", "--debug-file", "trace", "--commit", "--compact", "s"], msgs.DEBUG_FLAGS_EXCLUSIVE, 2),
     (["--commit", "--compact", "s"], msgs.MODES_EXCLUSIVE, 2),
     (["--compact", "s", "-f", "x"], msgs.FILE_NEEDS_PROMPT_MODE, 2),
@@ -87,8 +85,8 @@ def test_lock_is_taken_after_the_listings_and_before_a_run(ran, monkeypatch):
         raise agent_lock.Busy(agent)
 
     monkeypatch.setattr(agent_lock, "acquire", busy)
-    assert cli.main(["--lock", "--list-agents"]) == 0
-    assert ran == ["list-agents"]
+    assert cli.main(["--lock", "--list-models"]) == 0
+    assert ran == ["list-models"]
     assert cli.main(["--lock", "-p", "hi"]) == 2
     assert ran[1:] == [msgs.FAILED]
 

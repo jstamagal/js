@@ -52,6 +52,8 @@ VALUES = {
 }
 # The same for a word with no option before it: (command, its dest).
 WORDS = {
+    ("js agents", "filter"): ("+agents",),
+    ("js agents show", "name"): ("+agents",),
     ("js auth login", "target"): ("+logins", "%providers"),
     ("js auth logout", "name"): ("+logins",),
     ("js auth models", "target"): ("+logins",),

@@ -515,7 +515,7 @@ def _run_acp(dispatch_argv: list[str]) -> int:
                 "cd", "prompt", "last_prompt", "files", "session", "session_key", "last", "no_save",
                 "json", "json_stream", "quiet", "debug", "debug_file", "stats_json", "stats_csv",
                 "verify", "bench", "loop", "lock", "commit", "compact",
-                "refresh_model_catalog", "list_sessions", "list_agents", "list_models", "target", "cap",
+                "refresh_model_catalog", "list_sessions", "list_models", "target", "cap",
             )):
                 option = command_line.flag(name) if name != "target" else args.target
                 parser.error(msgs.ACP_UNSUPPORTED.text(option=option))
@@ -568,7 +568,7 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
 
 # The modes that print one JSON object or a listing under --json, and refuse
 # --json-stream; and the modes that refuse both.
-_LISTINGS = ("list_sessions", "list_agents", "list_models", "verify")
+_LISTINGS = ("list_sessions", "list_models", "verify")
 _PLAIN_MODES = ("commit", "compact", "refresh_model_catalog")
 # The modes that resume no chat --last, --session-key or JS_SESSION names.
 _NO_CHAT = (*_LISTINGS, "compact", "refresh_model_catalog", "bench")
@@ -813,9 +813,6 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return listings.run_list_sessions(args)
     if (code := _settle_session(args, setup)) is not None:
         return code
-    if args.list_agents is not None:
-        return listings.run_list_agents(args, lambda: run_assembly.from_env(
-            args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
     if args.list_models is not None:
         return listings.run_list_models(args, lambda: run_assembly.from_env(
             args.session, save_session=False, sources=setup.sources, agent_id=args.agent))

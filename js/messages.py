@@ -424,9 +424,8 @@ WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
 REPL_ONLY = Message("{command} is unavailable outside the REPL.")
 NO_JOBS = Message("No running jobs.")
 JOB_ROW = Message("[{id}] {kind}{label}", banner=False)
-JOBS_TASKS = Message("Subagents: {summary}. /agents shows them.", banner=False)
 
-# The agents view (`js.agents_view`, `/agents`): one row per subagent of the
+# The agents view (`js.agents_view`, `/jobs open`): one row per subagent of the
 # main agent's tasks, nested under the one that started it.
 AGENTS_HEADER = Message("Agents  {counts}   {tokens}   new work: {defaults}", banner=False)
 AGENTS_NONE = Message("no subagents", banner=False)
@@ -493,18 +492,18 @@ AGENTS_HELP = Message(
     "x x       stop the agent and everything beneath it\n"
     "n         start a new task on the input line: agent, then what to do\n"
     "esc       back to the input line; the view stays up and keeps updating\n"
-    "q         close the view; /agents or Ctrl-W a brings it back\n"
+    "q         close the view; Ctrl-W a or /jobs open brings it back\n"
     "?         these keys", banner=False)
 AGENTS_STOP_ARMED = Message("Press x again to stop {handle}.", banner=False)
 AGENTS_NOTHING_TO_STOP = Message("{handle} is not running ({state}); nothing to stop.", banner=False)
 AGENTS_STOP_ARMED_TREE = Message("Press x again to stop {handle} and the {subagents} beneath it.", banner=False)
 AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
 AGENTS_WINDOW_SHUT = Message("{handle}'s window is closed; /window reopen {handle} opens it again.", banner=False)
-AGENTS_WINDOW_GONE = Message("{handle}'s window was closed and is no longer kept; /agents list shows its session.", banner=False)
+AGENTS_WINDOW_GONE = Message("{handle}'s window was closed and is no longer kept; /jobs shows its session.", banner=False)
 AGENTS_NO_WINDOWS = Message("{handle} has no window.", banner=False)
 AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
-AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
+JOBS_USAGE = Message("/jobs [stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open [handle] | new <agent> <task>]")
 BOARD_FOLLOW = Message("Subagents post to the board: js board {room} follows it; every board is in {log}")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
@@ -873,11 +872,10 @@ CMD_VIEW = Message("Open the last answer, or the one N back, in the editor witho
 CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
                       "restarts js in it, in that session's directory.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the tiny role write one from the whole chat.")
-CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) with the ids /cancel takes, then "
-                   "how the subagents stand.")
-CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where there is none. list prints the "
-                     "tree; stop, pause, resume or open HANDLE acts on one; send HANDLE text messages it; "
-                     "restart [HANDLE] reruns interrupted ones; new AGENT task starts one in the background.")
+CMD_JOBS = Message("List the running jobs with the ids /cancel takes, then the tree of subagents. stop, pause or "
+                   "resume HANDLE acts on one; send HANDLE TEXT messages it; restart [HANDLE] reruns "
+                   "interrupted ones; open [HANDLE] shows its window, or the agents pane; new AGENT TASK "
+                   "starts one in the background.")
 CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
@@ -987,6 +985,7 @@ COMMANDS_HEADING = Message("COMMANDS", banner=False)
 COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
+COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1043,7 +1042,7 @@ SHORT_HELP = Message(
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
     '  js --list-sessions --json            Inspect saved sessions.\n'
-    '  js --list-agents                     List agents: what each is for, and whether it works.\n'
+    '  js agents                            List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
     '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
     '                                       3 x input + output, over 4, $ per million tokens.\n'
@@ -1208,10 +1207,6 @@ ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")
 OPT_JSON = Message("Print the completed run or listing as one JSON object.")
 OPT_JSON_STREAM = Message("Stream JSON Lines while the run executes.")
 OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
-OPT_LIST_AGENTS = Message(
-    "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
-    "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
-    "unhealthy; NS: for a namespace; or a glob over names.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
 JSON_UNSUPPORTED = Message("{mode} is not supported with {command}")
 LIST_REQUIRES_JSON = Message("{command} requires --json")
@@ -1234,11 +1229,72 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
-# `js init` and `js init agent NAME`.
+# `js agents`.
+AGENTS_USAGE = Message("js agents [FILTER] [--json]", banner=False)
+AGENTS_DESCRIPTION = Message(
+    "List the agents: what each is for, its kind, the layer it comes from and whether it works.\n"
+    "\n"
+    "commands:\n"
+    "  show NAME   one agent: its files, model, tools and problems\n"
+    "  new NAME    make an agent in the home", banner=False)
+AGENTS_EPILOG = Message(
+    "examples:\n"
+    "  js agents subagent,healthy\n"
+    "  js agents benchmarks/\n"
+    "  js agents show defaultagent\n"
+    "  js agents new reviewer --kind subagent --description \"Reviews a diff.\"", banner=False)
+AGENTS_OPT_FILTER = Message("comma-separated: a kind (subagent, chat, benchmark, stage, none), healthy or unhealthy, "
+                            "a namespace as NAME/, or a glob over the name", banner=False)
+AGENTS_OPT_JSON = Message("print one JSON object, its agents a list", banner=False)
+AGENTS_SHOW_DESCRIPTION = Message("Print what one agent is: its files, model, tools, problems and notes.", banner=False)
+AGENTS_SHOW_OPT_NAME = Message("the agent, as js agents lists it", banner=False)
+AGENTS_SHOW_OPT_JSON = Message("print it as one JSON object", banner=False)
+AGENTS_SHOW_KIND = Message("kind", banner=False)
+AGENTS_SHOW_HEALTH = Message("health", banner=False)
+AGENTS_SHOW_LAYER = Message("layer", banner=False)
+AGENTS_SHOW_PATH = Message("path", banner=False)
+AGENTS_SHOW_SHADOWS = Message("shadows", banner=False)
+AGENTS_SHOW_FILES = Message("files", banner=False)
+AGENTS_SHOW_MODEL = Message("model", banner=False)
+AGENTS_SHOW_TOOLS = Message("tools", banner=False)
+AGENTS_SHOW_BENCHMARKS = Message("benchmarks", banner=False)
+AGENTS_NEW_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
+                                 "scaffold template and an empty 01-prompt.md.")
+AGENTS_NEW_EPILOG = Message("Examples: js agents new -t shell,kernel,toolbox -p \"You review diffs.\" "
+                            "reviewer; js agents new -j '{{\"agent\": \"reviewer\", \"tools\": [\"shell\", \"fetch:lazy\"], "
+                            "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
+AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent a. With -j it may come from the "
+                              "object's agent key instead.")
+AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
+                               "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
+                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
+AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
+AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
+AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")
+AGENTS_NEW_OPT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
+AGENTS_NEW_OPT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
+AGENTS_NEW_OPT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
+                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
+                              "aliases). tools is a list of entries as in agent.yaml, e.g. [\"*:ban\", \"shell\", "
+                              "\"fetch:lazy\"]. Goes alone, without the other flags.")
+AGENTS_NEW_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
+AGENTS_NEW_JSON_ALONE = Message("-j carries the whole order; put {flags} in the JSON object instead")
+AGENTS_NEW_JSON_INVALID = Message("-j is not JSON: {error}")
+AGENTS_NEW_JSON_NOT_OBJECT = Message("-j must be a JSON object")
+AGENTS_NEW_JSON_NAME_DIFFERS = Message("NAME {name} and the -j agent {agent} differ")
+AGENTS_NEW_JSON_PROMPT_NOT_TEXT = Message("the -j prompt must be a string")
+AGENTS_NEW_OPT_KIND = Message(
+    "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
+    "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
+AGENTS_NEW_OPT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
+AGENTS_NEW_EXISTS = Message("Agent {agent} already exists, nothing made: {path}")
+AGENTS_NEW_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
+AGENTS_NEW_MADE = Message("Made agent {agent} at {path}")
+
+# `js init`.
 INIT_DESCRIPTION = Message("Make the current directory a js project: git init outside a repository, and a .js/ "
                            "with a settings.json, an empty jsrc, etc/agents/, etc/commands/, lib/skills/, bin/ and the links "
-                           "agents -> etc/agents and skills -> lib/skills. Never overwrites. "
-                           "js init agent NAME makes a new agent in the home instead.")
+                           "agents -> etc/agents and skills -> lib/skills. Never overwrites.")
 INIT_EPILOG = Message("In the js home, in the directory holding it as .js, or with --home naming it, js init "
                       "makes the home's directories, a settings.json and an empty jsrc instead; it never runs git there and "
                       "copies no stock files: the shipped defaults/ are read where they are, and a file put "
@@ -1248,35 +1304,6 @@ INIT_OPT_ARCHIVE = Message("For the home: what --backup does, then HOME-YYYY-MM-
                            "beside the home or in DIR, by tar czvf. Then it asks before deleting the moved home.")
 INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then make a new, empty home. "
                           "Sessions, logs, logins and everything else stay in the old one.")
-INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
-                                 "scaffold template and an empty 01-prompt.md.")
-INIT_AGENT_EPILOG = Message("Examples: js init agent -t shell,kernel,toolbox -p \"You review diffs.\" "
-                            "reviewer; js init agent -j '{{\"agent\": \"reviewer\", \"tools\": [\"shell\", \"fetch:lazy\"], "
-                            "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
-INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a. With -j it may come from the "
-                              "object's agent key instead.")
-INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
-                               "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
-                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
-INIT_OPT_AGENT_MODEL = Message("The agent.yaml model.")
-INIT_OPT_AGENT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
-INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
-INIT_OPT_AGENT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
-INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
-INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
-                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
-                              "aliases). tools is a list of entries as in agent.yaml, e.g. [\"*:ban\", \"shell\", "
-                              "\"fetch:lazy\"]. Goes alone, without the other flags.")
-INIT_AGENT_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
-INIT_AGENT_JSON_ALONE = Message("-j carries the whole order; put {flags} in the JSON object instead")
-INIT_AGENT_JSON_INVALID = Message("-j is not JSON: {error}")
-INIT_AGENT_JSON_NOT_OBJECT = Message("-j must be a JSON object")
-INIT_AGENT_JSON_NAME_DIFFERS = Message("NAME {name} and the -j agent {agent} differ")
-INIT_AGENT_JSON_PROMPT_NOT_TEXT = Message("the -j prompt must be a string")
-INIT_OPT_AGENT_KIND = Message(
-    "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
-    "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
-INIT_OPT_AGENT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
 INIT_MADE = Message("Made {made} in {directory}")
 INIT_MADE_LEFT_ALONE = Message("Made {made}, left alone: {kept}. In: {directory}")
 INIT_NOTHING_MADE = Message("Nothing to make, already there: {kept}. In: {directory}")
@@ -1297,9 +1324,6 @@ INIT_HOME_KEPT = Message("Kept {moved}.")
 INIT_HOME_ARCHIVE_FAILED = Message("tar did not finish {path}: {error}. {moved} is as it was.")
 INIT_HOME_REMOVE_FAILED = Message("Removing {moved} stopped: {error}")
 INIT_TEMPLATE_MISSING = Message("Scaffold template missing: {path}")
-INIT_AGENT_EXISTS = Message("Agent {agent} already exists, nothing made: {path}")
-INIT_AGENT_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
-INIT_AGENT_MADE = Message("Made agent {agent} at {path}")
 OPT_IM_A_PUSSY = Message(
     "Opt out of inline-code execution for this run: !{{sh|python|c|node ...}} directives and ```!lang fences "
     "stay as written instead of running. Inline code runs by default. Set INLINE_CODE off or "
@@ -1447,7 +1471,7 @@ EMPTY_SESSION = Message("Empty session. Nothing to resume: {path}")
 # One line per subagent the chat's killed process left mid-turn (`task_records`).
 SUBAGENT_INTERRUPTED = Message("Interrupted subagent {handle} · {label} · {agent} · {folder}")
 SUBAGENT_INTERRUPTED_NO_CHAT = "no chat yet"
-SUBAGENTS_INTERRUPTED_HINT = Message("/agents restart restarts them all, /agents restart <handle> one; the agent was told too.")
+SUBAGENTS_INTERRUPTED_HINT = Message("/jobs restart restarts them all, /jobs restart <handle> one; the agent was told too.")
 PROMPT_CHANGED = Message("Agent prompt changed on disk. Session keeps the one it started with.")
 NO_SUCH_AGENT = Message(
     "No such agent: {agent}. Looked in project .js/etc/agents, {agents_dir}, and repo prompts. "
@@ -2651,7 +2675,7 @@ DEMO_WINDOW_LIST = Message("/window list: the tree of who started whom", banner=
 DEMO_WINDOW_CLOSED = Message("/window closed", banner=False)
 DEMO_WINDOW_KEYS = Message("/window keys", banner=False)
 DEMO_WINDOW_HELP = Message("/window help, and /window help OP", banner=False)
-DEMO_AGENTS = Message("the agents pane, /agents: the subagent tree", banner=False)
+DEMO_AGENTS = Message("the agents pane, /jobs open: the subagent tree", banner=False)
 DEMO_AGENTS_HELP = Message("the agents pane with its keys, ?", banner=False)
 DEMO_PICKER_SKILLS = Message("the skill picker, /skill", banner=False)
 DEMO_PICKER_MODELS = Message("the model picker, /model", banner=False)

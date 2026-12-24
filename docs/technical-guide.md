@@ -44,7 +44,8 @@ persists each completed turn.
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
 | `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
 | `js/commit_cli.py` | `--commit`: snapshot the worktree to `refs/js/snapshots/`, then run the commit agent over it |
-| `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/etc/scaffold/`, never overwriting; in the home, `js.init_home` |
+| `js/agents_cli.py` | `js agents`: the agent catalog as a table or JSON; `show NAME`: one agent; `new [flags \| -j JSON] NAME`: an agent in the home, from `defaults/etc/scaffold/` |
+| `js/init_cli.py` | `js init [--full]`: a project `.js/` skeleton, a README/LICENSE/.gitignore, from `defaults/etc/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories, a settings.json holding its comment and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
 | `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
@@ -66,7 +67,7 @@ persists each completed turn.
 | `js/repl_shell_commands.py`, `js/child_process.py` | a shell command typed in the REPL: `js NAME ...` in a process of its own, a job of the supervisor, its output in the window |
 | `js/repl_agent_commands.py` | `/tools`, `/skill`: the tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
-| `js/repl_job_commands.py` | `/jobs`, `/cancel`: the supervisor's jobs and the queued prompts; `/agents`: the subagent tree |
+| `js/repl_job_commands.py` | `/jobs`: the supervisor's jobs and the subagent tree; `/cancel`: a job, the turn or the queued prompts |
 | `js/agents_view.py` | The agents pane: the subagent tree as rows, its keys |
 | `js/toolkit/task_tree.py` | The subagent tree as the `task` tool's text: live state, tokens, kill reports |
 | `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/agent`, a window's agent and the system prompt; `/demo`, the demo's window |
@@ -129,7 +130,7 @@ persists each completed turn.
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |
-| `js/agent_catalog.py` | the agent catalog: each agent's description, kind, layer and health, for `--list-agents`, `--verify` and the task tool's list |
+| `js/agent_catalog.py` | the agent catalog: each agent's description, kind, layer and health, for `js agents`, `--verify` and the task tool's list |
 | `js/events.py` | event names, `on` handler table, handler refusals, the approval a program passes to `run_turn_async` |
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
 | `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
@@ -139,7 +140,7 @@ persists each completed turn.
 | `js/clipboard.py` | the clipboard `/copy` and a mouse selection go to |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
-| `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js init agent -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
+| `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js agents new -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
 | `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and patch results |
 | `js/toolkit/fs.py` | read, write and remove tools; the file byte and text helpers and the stale-read guard patch and the searches share |
 | `js/toolkit/patch.py` | patch tool: exact and fuzzy string replacement behind the read guard |
@@ -230,7 +231,7 @@ spaces. `kind` is what its prompt is written for: `subagent` (another agent
 delegates to it and reads its reply), `chat` (it talks with the operator),
 `benchmark` (its `*benchmark.md` turns run with `--bench`) or `stage` (one step
 of a pipeline js or a script runs, such as the `js generate` writers). Another
-value fails the load. Neither key changes how the agent runs: `--list-agents`
+value fails the load. Neither key changes how the agent runs: `js agents`
 shows them, and the task tool lists each agent under `subagents/` with its
 description. What may call an agent is its directory, not its kind:
 `subagents/` for the task tool, `media/` for `js generate` and the

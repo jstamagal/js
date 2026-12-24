@@ -259,7 +259,7 @@ references/jail-and-home.md.
 | `js/cli.py` | `main`: home, startup, commands, login words, refusals, `_setup` (`-u`, `.env`, jail), mode dispatch (`_run_args`), `_run_headless`. |
 | `js/command_line.py` | The argparse parser (every option, groups, help) and argv re-writing helpers. |
 | `js/cli_options.py` | `RunOptions`: the prompt-shaping switches (`--chat`, `--you-are`, `--tools` …) and what each turns off. |
-| `js/commands.py` | The `js <command>` table → `generate_cli`, `init_cli`, `rotate_cli`, `cleanup_cli`, `schedule_cli`. |
+| `js/commands.py` | The one table of commands, `js NAME` and `/NAME` → `agents_cli`, `auth_cli`, `generate_cli`, `init_cli`, `rotate_cli`, ... |
 | `js/home_cli.py` | `--home` extraction. |
 | `js/prompt_run.py` | The `-p` run: prompt assembly, the turns, the answer, the Continue line. |
 | `js/headless.py` | `--json` / `--json-stream` event writer and final object. |

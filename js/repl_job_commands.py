@@ -1,6 +1,6 @@
-"""The REPL's job commands: /jobs and /cancel over the supervisor's jobs and
-the prompts queued behind the turn, and /agents over the main agent's
-subagent tree."""
+"""The REPL's job commands: /jobs over the supervisor's jobs and the main
+agent's subagent tree, and /cancel over the jobs and the prompts queued behind
+the turn."""
 
 from __future__ import annotations
 
@@ -11,20 +11,16 @@ from .repl_state import Outcome, ReplState
 from .toolkit import ToolContext, subagents, task_jobs, task_tree
 
 
-def _cmd_jobs(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _list_jobs() -> None:
     sup = supervisor.get_current()
-    if sup is None:
-        msgs.say(msgs.REPL_ONLY, command="/jobs")
-        return None
-    jobs = sup.jobs()
+    jobs = sup.jobs() if sup is not None else []
     tasks = task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)
     if not jobs and not tasks:
         msgs.say(msgs.NO_JOBS)
     for j in jobs:
         msgs.say(msgs.JOB_ROW, id=j.id, kind=j.kind, label=f"  {j.label}" if j.label else "")
     if tasks:
-        msgs.say(msgs.JOBS_TASKS, summary=task_tree.header(tasks))
-    return None
+        msgs.say(msgs.AGENTS_TREE, tree=task_tree.listing(tasks))
 
 
 def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
@@ -42,7 +38,7 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
         return None
     if arg:
         if agents_view.find(arg, task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)) is not None:
-            return _cmd_agents(f"stop {arg}", state, cfg)
+            return _cmd_jobs(f"stop {arg}", state, cfg)
         if not arg.isdigit():
             return msgs.USAGE.said(usage="/cancel [id | queued]. Bare cancels the active turn.")
         targets = [j for j in sup.jobs() if j.id == int(arg)]
@@ -70,7 +66,7 @@ def _main_context(state: ReplState) -> ToolContext:
 
 
 def _why_no_window(state: ReplState, target, handle: str) -> str:
-    """Why `/agents open` showed nothing: the same words o says in the pane."""
+    """Why `/jobs open HANDLE` showed nothing: the same words o says in the pane."""
     if not isinstance(target, task_jobs.Worker):
         return msgs.AGENTS_NO_WINDOWS.words(handle=handle)
     if state.windows is not None and state.windows.window_of(target)[0] == agents_view.WINDOW_CLOSED:
@@ -78,36 +74,35 @@ def _why_no_window(state: ReplState, target, handle: str) -> str:
     return agents_view.no_window(target, windows=state.windows is not None)
 
 
-# What each /agents op does through the `task` tool's own action.
+# What each /jobs op does through the `task` tool's own action.
 _TOOL_OPS = {"stop": "kill", "kill": "kill", "pause": "pause", "resume": "resume"}
 
 
-def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> Outcome:
+def _cmd_jobs(arg: str, state: ReplState, cfg: Config) -> Outcome:
     words = arg.split(maxsplit=2)
     op = words[0].lower() if words else ""
-    view = state.agents_view
     if not op:
-        if view is None or getattr(view, "focus_pane", None) is None:
-            op = "list"
+        _list_jobs()
+        return None
+    view = state.agents_view
+    if op == "open" and len(words) == 1:
+        if getattr(view, "focus_pane", None) is None:
+            msgs.say(msgs.REPL_ONLY, command="/jobs open")
         else:
             view.focus_pane()
-            return None
-    context = _main_context(state)
-    if op == "list":
-        jobs = task_jobs.jobs(context.task_owner)
-        msgs.say(msgs.AGENTS_TREE, tree=task_tree.listing(jobs) if jobs else msgs.AGENTS_EMPTY.words())
         return None
+    context = _main_context(state)
     if op == "restart":
         # Interrupted subagents run again; all of them without a handle.
         handle = words[1] if len(words) > 1 else subagents.INTERRUPTED
         call = dict(action="resume", handle=handle)
     elif op == "new":
         if len(words) < 3:
-            return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
+            return msgs.USAGE.said(usage=msgs.JOBS_USAGE.words())
         call = dict(tasks=[words[2]], agent_id=words[1], background=True)
     elif op in _TOOL_OPS or op in ("send", "open"):
         if len(words) < 2 or (op == "send" and len(words) < 3):
-            return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
+            return msgs.USAGE.said(usage=msgs.JOBS_USAGE.words())
         handle = words[1]
         target = agents_view.find(handle, task_jobs.jobs(context.task_owner))
         if target is None:
@@ -122,7 +117,7 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> Outcome:
         else:
             call = dict(action=_TOOL_OPS[op], handle=handle)
     else:
-        return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
+        return msgs.USAGE.said(usage=msgs.JOBS_USAGE.words())
     return _task_tool(call, context, view)
 
 

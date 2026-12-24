@@ -8,7 +8,7 @@ and Continue commands go to stderr, keeping stdout machine readable.
 js -p "summarize README.md" --json
 js -p "summarize README.md" --json-stream | jq -c 'select(.type == "tool_call")'
 js --bench slim --json
-js --list-agents --json
+js agents --json
 js --verify --json
 ```
 
@@ -56,14 +56,14 @@ cost and unpriced calls. See [Configuration And Sessions](configuration-and-sess
 
 ## Listings and refusals
 
-`--list-models [TERM...]` and `--list-agents [FILTER]` have text and JSON forms.
+`--list-models [TERM...]` and `js agents [FILTER]` have text and JSON forms.
 A `--list-models` search keeps the lines that contain every word (`^word`
 anchors at the start); `--json` prints `{"models": [...]}` with the same lines.
-`--list-agents --json` prints `{"agents": [...]}`: each agent's `name`,
+`js agents --json` prints `{"agents": [...]}`: each agent's `name`,
 `namespace`, `layer`, `path`, `shadows`, `description`, `kind`,
 `kind_declared`, `model`, `tools`, `benchmarks`, `healthy`, `problems` (each
 `code` and `detail`) and `notes` (see the user guide, "Prompt-Directory
-Agents").
+Agents"). `js agents show NAME --json` prints one of them, with its `files`.
 `--list-sessions` requires `--json`; `js providers` and `js auth list` print text, or
 JSON with `--json`.
 `--verify --json` returns verification findings as a JSON object.

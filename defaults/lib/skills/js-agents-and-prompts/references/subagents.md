@@ -234,10 +234,11 @@ Typing in a worker's window steers it while it runs, or starts another turn
 on its session after it ends (that turn does not change the parent's
 result). A window closes by itself once its agent has ended, as
 `WINDOW_CLOSE` says (`ended`, the default: at once off screen; `seen`: once
-its output was on screen; `never`); a named window stays. `/agents` (Ctrl-W
+its output was on screen; `never`); a named window stays. `/jobs open` (Ctrl-W
 a) is the agents pane: every subagent of the main agent's tasks at every
 depth, live, with keys to open, message, pause and stop one. `/jobs` lists
-running jobs and main-agent handles; `/cancel ID` cancels by the numeric
+the running jobs and prints the tree, and `/jobs stop|pause|resume|restart|send
+HANDLE` acts on one; `/cancel ID` cancels by the numeric
 job id `/jobs` shows.
 
 ## Settings

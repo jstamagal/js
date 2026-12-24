@@ -12,7 +12,6 @@ import sys
 from collections.abc import Callable
 
 from . import (
-    agent_catalog,
     logins,
     messages as msgs,
     model_metadata,
@@ -45,71 +44,6 @@ def run_list_sessions(args: argparse.Namespace) -> int:
         msgs.warn(msgs.LIST_EXCLUSIVE)
         return 2
     return print_session_list()
-
-
-def run_list_agents(args: argparse.Namespace, config: Callable[[], Config] | None = None) -> int:
-    """`js --list-agents [FILTER]`: the agent catalog (`js.agent_catalog`)
-    as a table grouped by namespace, each unhealthy agent's problems under
-    it, or with --json one {agents: [...]} object. `config()`, the run's
-    Config, names the provider a pinned model without a prefix goes to. A
-    FILTER no agent matches warns and exits 1."""
-    provider = settings = None
-    if config is not None:
-        with contextlib.suppress(Exception):  # a listing with no settled provider still lists
-            cfg = config()
-            provider, settings = cfg.provider_id, cfg.settings
-    terms = agent_catalog.parse_filter(args.list_agents)
-    entries = [entry for entry in agent_catalog.entries(provider=provider, settings=settings) if agent_catalog.matches(entry, terms)]
-    if args.json:
-        print_json({"agents": [entry.as_json() for entry in entries]})
-    elif entries:
-        print_agent_catalog(entries)
-    if terms and not entries:
-        msgs.warn(msgs.CATALOG_NO_MATCH, filter=args.list_agents)
-        return 1
-    return 0
-
-
-def _kind_cell(entry: agent_catalog.Entry) -> str:
-    if not entry.kind:
-        return "-"
-    return entry.kind if entry.kind_declared else f"({entry.kind})"
-
-
-def print_agent_catalog(entries: list[agent_catalog.Entry]) -> None:
-    """The catalog as a table: the top-level agents, then each namespace's
-    under a heading. A kind in parentheses comes from the agent's files, not
-    its agent.yaml. Under an unhealthy agent each problem is a `!` line;
-    what could not be checked is a `?` line."""
-    headings = tuple(msgs.CATALOG_HEADINGS.text().split())
-    rows = [(entry.name, _kind_cell(entry), entry.layer,
-             (msgs.CATALOG_HEALTHY if entry.healthy else msgs.CATALOG_UNHEALTHY).text(),
-             entry.description or "-") for entry in entries]
-    widths = [max(len(value) for value in column) for column in zip(headings, *rows, strict=False)]
-
-    def line(values) -> str:
-        cells = [value.ljust(width) for value, width in zip(values[:-1], widths, strict=False)]
-        return "  ".join([*cells, values[-1]])
-
-    families: dict[str, list[tuple[agent_catalog.Entry, tuple]]] = {}
-    for entry, row in zip(entries, rows, strict=True):
-        families.setdefault(entry.name.partition(_paths.AGENT_SEP)[0] if entry.namespace else "", []).append((entry, row))
-    print(line(headings))
-    for family in sorted(families):
-        if family:
-            print()
-            print(msgs.CATALOG_NAMESPACE.text(namespace=family, count=len(families[family])))
-        for entry, row in families[family]:
-            print(line(row))
-            for problem in entry.problems:
-                print(f"    ! {problem.detail}")
-            for note in entry.notes:
-                print(f"    ? {note}")
-    print()
-    print(msgs.CATALOG_SUMMARY.text(
-        count=len(entries), healthy=sum(entry.healthy for entry in entries),
-        unhealthy=sum(not entry.healthy for entry in entries),
-        undescribed=sum(not entry.description for entry in entries)))
 
 
 def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> int:

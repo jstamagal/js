@@ -47,9 +47,9 @@ blocked.
 | `/view [N]` | That answer opened in the editor; nothing is sent or saved. |
 | `/tools [verb [NAME...]]` | Bare: the verbs and the model's tools now (and each MCP server, eager or lazy). `session ENTRY...` changes this chat's tools with agent.yaml's entries, matched as the agent's tool policy matches them (name, aliases, or the name the model sees); `show NAME` prints what the model is sent; `edit NAME` edits a description; `reset` goes back to the agent's own; `rules` prints the policy table. |
 | `/skill [name [request]]` | Bare: the skill picker (`SKILLS_DISABLED`); with a name, run it as a turn. |
-| `/jobs`, `/cancel [id \| queued]` | Background jobs and task handles; cancel the turn, a job or a task by its handle; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
+| `/jobs [op [handle [text]]]` | The running jobs, then the subagent tree; `stop\|pause\|resume\|send\|open HANDLE`, `restart [HANDLE]`, `new AGENT TASK`; bare `open` (or Ctrl-W a) is the agents pane. |
+| `/cancel [id \| queued]` | Cancel the turn, a job or a task by its handle; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
 | `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`), each its whole word. |
-| `/agents` | The agents pane (Ctrl-W a): the subagent tree, live; `/agents send\|pause\|stop\|new …` by handle. |
 | `/demo [group]...` | A window drawing one of everything js shows, in the theme in force; `/set` and `/fset` redraw it, `q` closes it. |
 | `/cd [dir]`, `/jail add PATH[:rw]`, `/jail drop PATH` | Working dir; jail binds (`-C` only). |
 | `/quit [note]` | Quit; the note joins the last user message. |

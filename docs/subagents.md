@@ -187,7 +187,7 @@ Each child says when it starts and when it ends, one line each, on stderr in
 
 After `Subagent` comes its name, the same everywhere a subagent shows (its
 lines, its window, the task tree, the agents pane; `task_jobs.agent_name`):
-its handle in the task tree, `t2.1`, which the task tool and `/agents` take,
+its handle in the task tree, `t2.1`, which the task tool and `/jobs` take,
 then the run's path from the chat, its `agents/` directories left out:
 `subagents__do-02/subagents__look-01` is `subagents__look-01`, started
 by `subagents__do-02`, which the main conversation started, and its session
@@ -392,12 +392,12 @@ outlives the turn, so a background job does too. Under the REPL a
 background job is one `subagent` job of `/jobs`, and each worker of a
 waited-on job is one, labelled with its handle.
 
-**The operator's view.** `/agents` and Ctrl-W `a` bring up the agents pane
+**The operator's view.** Ctrl-W `a` and `/jobs open` bring up the agents pane
 (`js/agents_view.py`) over the same jobs: one row per worker nested under
 the one that started it, grouped by the state of the main agent's own
-workers, with keys and `/agents` ops to open a window, message, pause,
+workers, with keys and `/jobs` ops to open a window, message, pause,
 resume and stop any of them by handle (user guide, "The agents view").
-`/jobs` gives the counts line.
+`/jobs` prints the tree under the running jobs.
 
 **Results.** The REPL's main agent and `-p` runs can receive unread job
 results in a `<js-reminder>` after the tree summary. Each result is capped

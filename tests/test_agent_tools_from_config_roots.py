@@ -378,7 +378,7 @@ def test_an_unlistable_project_agent_does_not_fall_back(tmp_path):
 
 
 def _listed(root: Path) -> tuple[list[str], set[str]]:
-    """What `--list-agents` lists and what the registry finds, which must agree."""
+    """What `js agents` lists and what the registry finds, which must agree."""
     return paths.agent_names((root,)), set(_agent_directories(root))
 
 

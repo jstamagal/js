@@ -248,11 +248,11 @@ def json_cases() -> list[CliCase]:
 def listing_cases() -> list[CliCase]:
     T = "listings"
     return [
-        CliCase(T, "agents", P("--list-agents")),
-        CliCase(T, "agents-filter", P("--list-agents", "*/worker"), contains=WORKER),
-        CliCase(T, "agents-json", P("--list-agents", "--json"), contains=WORKER),
-        CliCase(T, "agents-filter-json", P("--list-agents", "jsmark/", "--json"), contains=WORKER),
-        CliCase(T, "agents-filter-none", P("--list-agents", "zz-no-such-agent", "--json"), exits=(1,)),
+        CliCase(T, "agents", P("agents")),
+        CliCase(T, "agents-filter", P("agents", "*/worker"), contains=WORKER),
+        CliCase(T, "agents-json", P("agents", "--json"), contains=WORKER),
+        CliCase(T, "agents-filter-json", P("agents", "jsmark/", "--json"), contains=WORKER),
+        CliCase(T, "agents-filter-none", P("agents", "zz-no-such-agent", "--json"), exits=(1,)),
         CliCase(T, "models", P("--list-models")),
         CliCase(T, "models-provider", P("--list-models", "openai-compatible"), exits=(0, 1)),
         CliCase(T, "models-json", P("--list-models", "--json")),
@@ -264,7 +264,12 @@ def listing_cases() -> list[CliCase]:
         CliCase(T, "logins-json", P("auth", "list", "--json")),
         CliCase(T, "logins-text", P("auth", "list")),
         CliCase(T, "sessions-empty-home", P("--list-sessions", "--json"), home="empty"),
-        CliCase(T, "agents-empty-home", P("--list-agents", "--json"), home="empty"),
+        CliCase(T, "agents-help", P("agents", "--help")),
+        CliCase(T, "agents-show", P("agents", "show", WORKER), contains=WORKER),
+        CliCase(T, "agents-show-json", P("agents", "show", WORKER, "--json"), contains="01-"),
+        CliCase(T, "agents-show-none", P("agents", "show", "zz-no-such-agent"), exits=(1,)),
+        CliCase(T, "agents-show-help", P("agents", "show", "--help")),
+        CliCase(T, "agents-empty-home", P("agents", "--json"), home="empty"),
     ]
 
 
@@ -328,17 +333,17 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "init-home-archive", lambda s, slot, home: ["init", "-a", str(_made(slot.fresh("archive")))], cwd="home",
                 copy_home=True),
         CliCase(T, "init-home-archive-long", lambda s, slot, home: ["init", "--archive"], cwd="home", copy_home=True),
-        CliCase(T, "init-agent", lambda s, slot, home: ["init", "agent", f"jsmark-new-{slot.index}-{slot.n}",
+        CliCase(T, "agents-new", lambda s, slot, home: ["agents", "new", f"jsmark-new-{slot.index}-{slot.n}",
                                                         "--kind", "subagent", "--description", "a new agent"],
                 cwd="scratch", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "init-help", P("init", "--help")),
         CliCase(T, "help", P("help")),
         CliCase(T, "help-setting", P("help", "set", "MODEL"), contains="MODEL"),
         CliCase(T, "help-help", P("help", "--help")),
-        CliCase(T, "init-agent-help", P("init", "agent", "--help")),
-        CliCase(T, "init-agent-help-short", P("init", "agent", "-h")),
+        CliCase(T, "agents-new-help", P("agents", "new", "--help")),
+        CliCase(T, "agents-new-help-short", P("agents", "new", "-h")),
     ]
-    out += init_agent_cases()
+    out += new_agent_cases()
     out += demo_cases()
     # js rotate
     out += [
@@ -441,11 +446,7 @@ def command_cases() -> list[CliCase]:
     return out
 
 
-def init_agent_cases() -> list[CliCase]:
-    from js import init_cli
-
-    if "--json" not in {option for action in init_cli.agent_parser()._actions for option in action.option_strings}:
-        return []
+def new_agent_cases() -> list[CliCase]:
     prompt = "Review the benchmark output."
     expected = {"tools": ["shell:eager", "read:lazy"], "model": "fake", "secondary_model": "fake-small",
                 "reasoning": "low", "max_tokens": 512}
@@ -465,8 +466,8 @@ def init_agent_cases() -> list[CliCase]:
         return check
 
     def make(name: str, *options: str) -> CliCase:
-        return CliCase("commands", f"init-agent-{name}",
-                       lambda s, slot, home: ["init", "agent", *options, f"jsmark-{name}-{slot.index}-{slot.n}"],
+        return CliCase("commands", f"agents-new-{name}",
+                       lambda s, slot, home: ["agents", "new", *options, f"jsmark-{name}-{slot.index}-{slot.n}"],
                        cwd="scratch", check_files=checker(expected if "json" in name else typed))
 
     order = json.dumps({**expected, "prompt": prompt})

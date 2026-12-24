@@ -65,25 +65,10 @@ def test_a_command_word_after_an_option_is_the_js_command_line(word):
     assert args.commit and args.target == word
 
 
-def test_init_full_with_an_agent_is_refused(project):
-    with pytest.raises(SystemExit) as refused:
-        entry.main(["init", "--full", "agent", "dan"])
-    assert refused.value.code == 2
-    assert _tree(project) == set()
-    assert not (paths.global_agents_dir() / "dan").exists()
-
-
-def test_init_agent_refuses_full(project):
-    with pytest.raises(SystemExit) as refused:
-        entry.main(["init", "agent", "dan", "--full"])
-    assert refused.value.code == 2
-    assert not (paths.global_agents_dir() / "dan").exists()
-
-
 @pytest.mark.parametrize("before", [True, False])
 def test_home_works_before_and_after_the_command(project, tmp_path, before):
     other = tmp_path / "other-home"
-    argv = ["init", "agent", "dan"]
+    argv = ["agents", "new", "dan"]
     argv = ["--home", str(other), *argv] if before else [*argv, "--home", str(other)]
     assert entry.main(argv) == 0
     assert (other / "agents/dan/agent.yaml").is_file()

@@ -151,18 +151,20 @@ match `[A-Za-z0-9_-]+`, and `foo/bar/baz` means the directory
 
 `description:` and `kind:` say what an agent is for. The `task` tool's
 description lists the agents with a `description:` for delegated work, and
-the agent catalog (`js/agent_catalog.py`) reads both for `--list-agents`
+the agent catalog (`js/agent_catalog.py`) reads both for `js agents`
 and `--verify`, with each agent's problems (no prompt, a `model:` no
 `--list-models` lists, a `tools:` entry that selects nothing, a
 `kind: benchmark` with nothing to run, ...). An agent with benchmark files and no
 `kind:` is a benchmark by its files.
 
-`js --list-agents [FILTER]` prints the catalog as a table grouped by
+`js agents [FILTER]` prints the catalog as a table grouped by
 namespace (`fanout`, `fanout/judge`, `fanout/writer`, ...): name, kind,
 description, and each unhealthy agent's problems under it. FILTER takes
 kinds and health words (`subagent,healthy` keeps the agents written to be
 delegated to that work); one no agent matches warns and exits 1.
-`--list-agents --json` is one `{"agents": [...]}` object. Top-level
+`--json` gives one `{"agents": [...]}` object. `js agents show NAME`
+prints one agent (files, model, tools, problems, notes), `js agents new NAME`
+makes one in the home. Top-level
 directories and symlinks always list; nested ones list when they hold agent
 files.
 
@@ -199,7 +201,7 @@ reasoning: low
 tools:
   - read:eager
 EOF
-js --list-agents | grep summarize           # it is found
+js agents show summarize                     # it is found
 js --verify summarize                       # it loads
 js -a summarize -p "Summarize README.md"    # it runs
 ```

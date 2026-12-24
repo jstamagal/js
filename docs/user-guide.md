@@ -810,7 +810,7 @@ The terminal must send bracketed paste, which every common terminal does.
 
 ### The agents view
 
-`/agents` (or **Ctrl-W `a`**) brings up a pane above the status bar with
+**Ctrl-W `a`** (or `/jobs open`) brings up a pane above the status bar with
 every subagent the main agent's tasks started, at every depth, live:
 
 ```
@@ -845,9 +845,9 @@ folds it: an opened row lists its task, tools, latest text (drawn as
 Markdown, a few rows), session and window, one a line, each after its
 label; `window: N` shows only while that window is open. `o` shows its
 window, or says it is closed and `/window reopen HANDLE` opens it again,
-`m` puts `/agents send HANDLE ` on the input line, `p` pauses it and everything beneath it at their next tool call (they give up
+`m` puts `/jobs send HANDLE ` on the input line, `p` pauses it and everything beneath it at their next tool call (they give up
 their slots while held) and again resumes them, `x` twice stops it and
-everything beneath it, `n` puts `/agents new ` on the input line, Esc goes
+everything beneath it, `n` puts `/jobs new ` on the input line, Esc goes
 back to the input line with the pane still up and updating, `q` closes it,
 `?` lists the keys. Ctrl-W `a` moves between the pane and the input line.
 
@@ -855,14 +855,15 @@ Every key is a command too, by the handle the pane shows:
 
 | Command | |
 |---|---|
-| `/agents list` | Print the tree as the main agent's `task` list gives it |
-| `/agents stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
-| `/agents pause HANDLE`, `/agents resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
-| `/agents send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
-| `/agents open HANDLE` | Show its window |
-| `/agents new AGENT TASK` | Start a background task as the main agent's; its result reaches the main agent |
+| `/jobs` | The running jobs, then the tree as the main agent's `task` list gives it |
+| `/jobs stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
+| `/jobs pause HANDLE`, `/jobs resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
+| `/jobs send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
+| `/jobs open HANDLE` | Show its window |
+| `/jobs restart [HANDLE]` | Run an interrupted subagent again; with no handle, all of them |
+| `/jobs new AGENT TASK` | Start a background task as the main agent's; its result reaches the main agent |
 
-The view, `/jobs`' count and the main agent's `task` list read the same
+The view, `/jobs` and the main agent's `task` list read the same
 live jobs, so what you see and what the agent is told agree.
 
 ### Prompt history and keys
@@ -964,7 +965,7 @@ effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with
 `end` events. The final event contains the same result as `--json`. Other output
 goes to stderr. The flags are mutually exclusive. See [Headless JSON](headless-json.md).
 
-`--list-models` and `--list-agents` print text, or JSON with `--json`.
+`--list-models` and `js agents` print text, or JSON with `--json`.
 `js --list-models deepseek flash` keeps the `provider/model` lines that
 contain every word, case-insensitive, like `grep -i deepseek | grep -i flash`;
 `^cpa` matches the line's start and `*`, `?` glob. A quoted `'<1.00'`,
@@ -1464,9 +1465,9 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 ```bash
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
-js init agent NAME       # a new agent in the home
-js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
-js init agent -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
+js agents new NAME       # a new agent in the home
+js agents new -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
+js agents new -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
 ```
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
@@ -1509,7 +1510,7 @@ that is unset), and a `.gitignore` for secrets (`.env`, `.env.*` but not
 `.env.example`), `.js/jsrc.local`, `.js/settings.local.json`, editor and OS files, Python and Node caches,
 build output and logs.
 
-`js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
+`js agents new NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAME`
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
 keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
@@ -1681,7 +1682,7 @@ generate` and the `generate` tool run, and `util/` the agents js commands run
 by name (`util/commit`, `util/cleanup`, `util/swarm-watcher`). Every other
 agent is yours to run with `-a`, `/agent` or `--bench`; no agent is a tool.
 
-`js --list-agents` is the agent catalog: every agent across those layers, grouped
+`js agents` is the agent catalog: every agent across those layers, grouped
 by namespace, with its kind, its layer, what it is for and whether it works.
 Under an agent that does not work, each `!` line is a reason: an empty
 directory, no prompt (naming the `.md` files js does not read), a symlink to
@@ -1695,10 +1696,11 @@ in parentheses comes from the agent's benchmark files, not its agent.yaml.
 the same problems as errors.
 
 ```bash
-js --list-agents subagent,healthy   # what to delegate to
-js --list-agents unhealthy          # what is broken, and why
-js --list-agents benchmarks/        # one namespace and those below it
-js --list-agents 'troop-*' --json
+js agents subagent,healthy   # what to delegate to
+js agents unhealthy          # what is broken, and why
+js agents benchmarks/        # one namespace and those below it
+js agents 'troop-*' --json
+js agents show NAME          # one agent: its files, model, tools and problems
 ```
 
 The filter is comma-separated terms: a kind (`subagent`, `chat`, `benchmark`,
@@ -1729,7 +1731,7 @@ and a bare `NAME` is `NAME:eager`. Names can be globs (`"*:ban"`,
 `terminal_*:lazy`) and `tag:NAME` pulls in a tag from `~/.js/tools.yaml`. A tool no
 entry matches is not available; no entries means the model gets no tools.
 `/tools rules` shows the resolved table. The same entries are what
-`js --tools LIST` (replacing the agent's list for one run), `js init agent -t`
+`js --tools LIST` (replacing the agent's list for one run), `js agents new -t`
 and `/tools session` take.
 
 The tools of the `MCP_SERVERS` servers are the other way round: every agent
