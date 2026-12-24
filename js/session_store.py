@@ -170,7 +170,7 @@ def restore_rotated(session_file: Path) -> bool:
     It holds the chat's directory while it does, so a rotation of the chat
     under way is waited for, not raced."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         return False
     chat = chat_of(session_file)
     if not chat.is_dir() or oslock.holds_chat(chat):
@@ -719,7 +719,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
     leaves it to the next append that has one, which covers the whole file:
     for bookkeeping a message always follows."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         return [dict(record) for record in records]
     session_file.parent.mkdir(parents=True, exist_ok=True)
     parts = [part for record in records for part in media.parts_of(record)]
@@ -770,7 +770,7 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     is replaced by a new claim. A run that saves no chat works in the agent's
     own `home/<agent>/`."""
     agent = agent_id or "none"
-    if session_file is None or Path(session_file) == Path(os.devnull):
+    if session_file is None or str(session_file) == os.devnull:
         directory = paths.work_dir() / paths.agent_slug(agent)
         directory.mkdir(parents=True, exist_ok=True)
         return directory
