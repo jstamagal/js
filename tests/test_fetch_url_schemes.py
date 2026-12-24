@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 import pytest
+from test_fetch import FakeResponse
 
 from js import jail
 from js.toolkit import fetch
@@ -66,7 +67,7 @@ def test_unsupported_scheme_never_reaches_backends(tmp_path, monkeypatch, url, s
 def test_wrapped_http_download_receives_normalized_url(tmp_path, monkeypatch, url):
     download = Mock(side_effect=lambda _binary, _url, target, **_kwargs: target.write_bytes(b"downloaded"))
     monkeypatch.setattr(fetch, "download_with_aria2", download)
-    monkeypatch.setattr(fetch, "_saved_content_type", lambda *_args: "text/plain")
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(b"", {"Content-Length": "4000000"}))
 
     result = fetch.fetch(
         "  <URL:" + url + ">  ", save="output.bin", context=ToolContext(cwd=tmp_path),

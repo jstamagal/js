@@ -11,6 +11,7 @@ import threading
 import time
 
 import pytest
+from test_fetch import FakeResponse
 
 from js import runtime, tool_calls, tool_errors, turn_dispatch
 from js.toolkit import fetch, shell
@@ -90,6 +91,7 @@ def test_cancelling_a_turn_stops_an_aria2_download(tmp_path, monkeypatch):
     aria2c.write_text(f"#!/bin/sh\necho $$ > {started}\nexec sleep 30\n")
     aria2c.chmod(0o755)
     monkeypatch.setattr(fetch, "resolve_binary", lambda _name: str(aria2c))
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(b"", {"Content-Length": "4000000"}))
 
     took, result = cancel_when(ToolContext(cwd=tmp_path), fetch.tools(), "fetch",
                                {"url": "http://127.0.0.1:9/file", "save": "file"},

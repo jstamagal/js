@@ -111,10 +111,12 @@ Behaviour:
 - The inline ceiling is 32 MiB: `ERROR: response exceeds 33554432 byte inline read limit; use save= to stream the full response to disk`. Text over the inline cap spills like any result.
 - `FETCH_TIMEOUT` (15 s) bounds the whole unsaved request.
 
-**`save=PATH`** streams the body to disk, through the managed `aria2c` when present (segmented, resumable) or else urllib. It is bounded by `DOWNLOAD_MAX` and `DOWNLOAD_TIMEOUT` (300 s). The result is `SAVED_RESPONSE path=… size=… content-type=…`.
+**`save=PATH`** streams the body to disk: 2 MiB or more through the managed `aria2c` when present (segmented, resumable), otherwise urllib. It is bounded by `DOWNLOAD_MAX` and `DOWNLOAD_TIMEOUT` (300 s). The result is `SAVED_RESPONSE path=… size=… content-type=…`.
 
 **Other details**
 - `file://` accepts only an empty host or localhost, and GET only. The path is checked like any tool path.
+- A redirect to another server leaves the credential headers behind (auth, cookie, token, key, secret or credential in the name).
+- Text is recognised by media type, or by its bytes when the type does not say.
 - fetch runs in-process, so `-C` confines its paths but not its network.
 
 ## browse (`js/toolkit/web_search.py`, obscura)

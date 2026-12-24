@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from unittest.mock import Mock
-
 import pytest
+from test_fetch import FakeResponse
 
 from js.toolkit import fetch
 from js.toolkit.core import ToolContext
@@ -62,10 +61,7 @@ def test_extensionless_file_fetch_preserves_text_classification(tmp_path, charac
     (b"a" * 4095 + b"\xc3", "application/octet-stream"),
 ], ids=["accent", "cjk", "emoji", "invalid-eof"])
 def test_saved_download_fallback_knows_if_sniff_window_is_truncated(tmp_path, monkeypatch, payload, expected):
-    """An aria2c download whose HEAD probe fails takes its type from its bytes."""
-    monkeypatch.setattr(fetch, "download_with_aria2",
-                        lambda _binary, _url, target, **_kwargs: target.write_bytes(payload))
-    monkeypatch.setattr(fetch, "urlopen", Mock(side_effect=OSError("no HEAD response")))
-    result = fetch.fetch("https://example.test/item", save="download", context=ToolContext(cwd=tmp_path),
-                         download_resolver=lambda _name: "/fake/aria2c")
+    """A download the server names no type for takes its type from its bytes."""
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(payload))
+    result = fetch.fetch("https://example.test/item", save="download", context=ToolContext(cwd=tmp_path))
     assert f"content-type={expected}" in result

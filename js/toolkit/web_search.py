@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,11 +33,29 @@ from .presentation import Presentation
 from .results import truncate
 from .sanitize import int_or_default, text_or_default
 
+# A header that carries a credential, by its name.
+_CREDENTIAL_HEADER = re.compile(r"auth|cookie|token|key|secret|credential", re.IGNORECASE)
 
-class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+
+def credentials(headers: Mapping[str, str]) -> set[str]:
+    """The names in ``headers`` that carry a credential."""
+    return {name for name in headers if _CREDENTIAL_HEADER.search(name)}
+
+
+def same_server(url: str, other: str) -> bool:
+    """Whether credentials sent to ``url`` may go to ``other``: the same
+    scheme, host and port, or the https of a plain http host."""
+    (scheme, host, port), there = (
+        (part.scheme, part.hostname, part.port or {"http": 80, "https": 443}.get(part.scheme))
+        for part in map(urllib.parse.urlsplit, (url, other)))
+    return there in ((scheme, host, port), ("https", host, 443 if port == 80 else port))
+
+
+class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
     """Opens the http and https URLs of one tool call on connections `stop`
     can end from another thread, whether they are connecting, in the TLS
-    handshake or waiting for the server."""
+    handshake or waiting for the server. A redirect to another server leaves
+    the request's credentials behind."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -75,6 +93,14 @@ class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
 
     def https_open(self, req: urllib.request.Request) -> Any:
         return self.do_open(self._opened(http.client.HTTPSConnection), req, context=self._context)
+
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
+                         newurl: str) -> urllib.request.Request | None:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not same_server(req.full_url, newurl):
+            for name in credentials(new.headers):
+                del new.headers[name]
+        return new
 
     def stop(self) -> None:
         """Shut every connection down, and each opened from now on."""

@@ -59,9 +59,10 @@ class _TransferHandler(BaseHTTPRequestHandler):
         with self.state.lock:
             self.state.requests.append((self.path, requested_range))
             self.state.headers.append((self.path, dict(self.headers)))
-        if self.path == "/redirect":
+        if self.path in {"/redirect", "/elsewhere"}:
+            here = "" if self.path == "/redirect" else f"http://localhost:{self.server.server_port}"
             self.send_response(302)
-            self.send_header("Location", "/file")
+            self.send_header("Location", f"{here}/file")
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -99,7 +100,7 @@ class _TransferHandler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 with self.state.lock:
                     self.state.bytes_sent += len(chunk)
-                if self.path == "/slow" and self.state.slow:
+                if self.path.startswith("/slow") and self.state.slow:
                     time.sleep(0.03)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -165,7 +166,55 @@ def test_fetch_saved_response_uses_segmented_aria2_transfer(
     assert len(_ranges(state, "/file")) >= 2
 
 
-def test_unsaved_binary_response_uses_aria2_and_keeps_descriptor_contract(
+@pytest.mark.parametrize("save", [None, "saved.bin"])
+@pytest.mark.parametrize(("path", "kept"), [("redirect", True), ("elsewhere", False)])
+def test_a_redirect_to_another_server_leaves_the_credentials_behind(
+    transfer_server, tmp_path: Path, path: str, kept: bool, save: str | None
+) -> None:
+    base_url, state = transfer_server
+    _clear_server_state(state)
+    secrets = {"Authorization": "Bearer SECRET", "Cookie": "id=SECRET", "X-Api-Key": "SECRET"}
+
+    result = fetch.fetch(
+        f"{base_url}/{path}",
+        headers=secrets | {"X-Plain": "yes"},
+        save=save,
+        context=ToolContext(cwd=tmp_path, download_timeout_s=10),
+    )
+
+    assert f"size={len(_PAYLOAD)} bytes" in result
+    if save:
+        assert (tmp_path / save).read_bytes() == _PAYLOAD
+    asked = [headers for requested, headers in state.headers if requested == f"/{path}"]
+    answered = [headers for requested, headers in state.headers if requested == "/file"]
+    assert all(headers["Authorization"] == "Bearer SECRET" for headers in asked)
+    assert len(answered) >= (3 if save else 1)
+    for headers in answered:
+        assert headers["X-plain" if "X-plain" in headers else "X-Plain"] == "yes"
+        assert ("SECRET" in str(headers)) is kept
+
+
+def test_a_download_resumes_though_its_url_is_another_each_time(
+    transfer_server, aria2c: str, tmp_path: Path
+) -> None:
+    """A redirect to a signed URL names another URL at every attempt."""
+    base_url, state = transfer_server
+    state.slow = True
+    target = tmp_path / "signed.bin"
+    with pytest.raises(tool_binaries.DownloadError, match="timed out"):
+        tool_binaries.download_with_aria2(aria2c, f"{base_url}/slow?signed=1", target, timeout_s=0.6,
+                                          resumes=f"{base_url}/file")
+    with (tmp_path / ".signed.bin.aria2-part").open("r+b") as left:
+        left.write(b"KEPT!")
+    state.slow = False
+
+    tool_binaries.download_with_aria2(aria2c, f"{base_url}/slow?signed=2", target, timeout_s=10,
+                                      resumes=f"{base_url}/file")
+
+    assert target.read_bytes() == b"KEPT!" + _PAYLOAD[5:]
+
+
+def test_unsaved_binary_response_is_asked_for_once_and_described(
     transfer_server,
 ) -> None:
     base_url, state = transfer_server
@@ -180,10 +229,10 @@ def test_unsaved_binary_response_uses_aria2_and_keeps_descriptor_contract(
         f"BINARY_RESPONSE content-type=application/octet-stream size={len(_PAYLOAD)} bytes "
         "[truncated]"
     )
-    assert len(_ranges(state, "/file")) >= 2
+    assert state.requests == [("/file", "")]
 
 
-def test_unsaved_large_text_uses_aria2_and_keeps_spill_contract(
+def test_unsaved_large_text_is_asked_for_once_and_spilled(
     transfer_server, monkeypatch, tmp_path: Path
 ) -> None:
     base_url, state = transfer_server
@@ -202,7 +251,7 @@ def test_unsaved_large_text_uses_aria2_and_keeps_spill_contract(
     pointer = re.search(r"the full text is at (.+) — read it", result)
     assert pointer is not None
     assert Path(pointer.group(1)).read_bytes() == _TEXT_PAYLOAD
-    assert len(_ranges(state, "/text")) >= 2
+    assert state.requests == [("/text", "")]
 
 
 def test_interrupted_transfer_resumes_hidden_partial(
@@ -293,7 +342,7 @@ def test_http_404_returns_plain_error_and_preserves_complete_destination(
         context=ToolContext(cwd=tmp_path, download_timeout_s=5),
     )
 
-    assert result.startswith("ERROR: aria2c exited 3 downloading ")
+    assert result == "ERROR: HTTP 404 Not Found\nmissing"
     assert target.read_bytes() == b"known-complete-file"
 
 
@@ -444,7 +493,7 @@ def test_aria2c_is_stopped_when_the_caller_gives_up(
     assert started and started[0].poll() is not None
 
 
-def test_missing_aria2_fallback_is_visible_and_preserves_binary_result(
+def test_missing_aria2_fallback_is_visible_and_saves_the_same_file(
     transfer_server, monkeypatch, tmp_path: Path, capsys
 ) -> None:
     base_url, _state = transfer_server
@@ -453,13 +502,16 @@ def test_missing_aria2_fallback_is_visible_and_preserves_binary_result(
 
     result = fetch.fetch(
         f"{base_url}/file",
+        save="saved.bin",
         context=ToolContext(cwd=tmp_path),
     )
 
     assert capsys.readouterr().err.strip() == msgs.URLLIB_FALLBACK.line(
-        colour=False, purpose="fetch() response transfer")
+        colour=False, purpose="fetch(save=...)")
 
+    target = tmp_path / "saved.bin"
+    assert target.read_bytes() == _PAYLOAD
     assert result == (
-        f"BINARY_RESPONSE content-type=application/octet-stream size={len(_PAYLOAD)} bytes "
-        "[truncated]"
+        f"SAVED_RESPONSE path={target} size={len(_PAYLOAD)} bytes "
+        "content-type=application/octet-stream"
     )

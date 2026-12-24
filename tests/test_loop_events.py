@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from test_fetch import FakeResponse
 
 from js import output, setting_layers, stream_transport
 
@@ -85,10 +86,7 @@ def test_fetch_fallback_warning_is_an_event(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(tool_binaries, "_URLLIB_FALLBACK_REPORTED", set())
     monkeypatch.setattr(fetch, "resolve_binary", lambda name: None)
-    def unavailable(*args, **kwargs):
-        raise OSError("offline")
-
-    monkeypatch.setattr(fetch, "urlopen", unavailable)
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(b"", {"Content-Length": "4000000"}))
     events = []
     with output.using_sink(SimpleNamespace(emit=events.append)):
         fetch.fetch("https://example.invalid/file", save="file", context=ToolContext(cwd=tmp_path))

@@ -203,9 +203,11 @@ def download_with_aria2(
     max_bytes: int | None = None,
     before_publish: Callable[[], None] | None = None,
     stopped: Callable[[], bool] = lambda: False,
+    resumes: str | None = None,
 ) -> None:
     """Download to a resumable hidden partial and atomically publish on success.
-    It is given up, the partial kept, once ``stopped()`` is true."""
+    It is given up, the partial kept, once ``stopped()`` is true. ``resumes``
+    names the download where ``url`` is another at each attempt."""
     started = time.monotonic()
     destination.parent.mkdir(parents=True, exist_ok=True)
     # The lock is on the directory the download is published into: it covers
@@ -226,7 +228,8 @@ def download_with_aria2(
                     ) from None
                 time.sleep(min(0.05, remaining))
         _download_with_aria2(binary, url, destination, timeout_s=timeout_s, headers=headers,
-                             max_bytes=max_bytes, before_publish=before_publish, started=started, stopped=stopped)
+                             max_bytes=max_bytes, before_publish=before_publish, started=started, stopped=stopped,
+                             resumes=resumes or url)
     finally:
         os.close(lock)
 
@@ -242,12 +245,13 @@ def _download_with_aria2(
     before_publish: Callable[[], None] | None,
     started: float,
     stopped: Callable[[], bool],
+    resumes: str,
 ) -> None:
     partial = _partial_download_path(destination)
     control = Path(f"{partial}.aria2")
     metadata = Path(f"{partial}.js-meta")
     identity_payload = json.dumps(
-        [url, sorted((headers or {}).items())], ensure_ascii=False, separators=(",", ":")
+        [resumes, sorted((headers or {}).items())], ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
     identity = hashlib.sha256(identity_payload).hexdigest()
     try:

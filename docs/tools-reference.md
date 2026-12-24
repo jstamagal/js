@@ -281,12 +281,19 @@ HTML is converted to text unless `raw=true`. Inline output is capped by
 `SAVED_RESPONSE path=... size=...`; it is bounded by
 `DOWNLOAD_MAX`, which defaults to `0`, meaning unlimited.
 
-Saved GET responses, binary responses, and bodies over the inline result budget
-are transferred through the managed aria2c (`tools/bin/aria2c`, see
-[managed-toolkit.md](managed-toolkit.md)) with segmentation, retry, resume,
-and atomic destination replacement. Missing aria2c prints a `URLLIB_FALLBACK`
-line on stderr, once per purpose per process, before urllib handles the
-transfer.
+Every request goes out once, through urllib. A saved GET whose answer is 2 MiB
+or more is then handed to the managed aria2c (`tools/bin/aria2c`, see
+[managed-toolkit.md](managed-toolkit.md)), which downloads it in pieces, retries,
+and resumes what an earlier call left unfinished. Missing aria2c prints one
+`URLLIB_FALLBACK` line per process on stderr, and urllib saves the body. Either
+way the file appears under its name only when it is complete.
+
+A redirect to another server (scheme, host or port) leaves behind the headers
+that carry a credential: those with auth, cookie, token, key, secret or
+credential in their name. The https of a plain http host counts as the same.
+
+Whether a body is text is decided by its media type, and by its bytes when the
+type does not say (`application/x-sh`, a `.ts` file).
 
 ## Search And Docs
 

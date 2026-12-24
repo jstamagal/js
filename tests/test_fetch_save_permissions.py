@@ -1,6 +1,5 @@
 """Atomic fetch publication preserves existing regular-file permissions."""
 
-import io
 import stat
 import subprocess
 import sys
@@ -8,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_fetch import FakeResponse
 
 from js import tool_binaries
 from js.toolkit import fetch
@@ -41,7 +41,7 @@ def test_fetch_existing_save_preserves_mode(tmp_path, monkeypatch, fake_aria, mo
     if backend == "file":
         url = source.as_uri()
     else:
-        monkeypatch.setattr(fetch, "_saved_content_type", lambda *args: "text/plain")
+        monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(b"", {"Content-Length": "4000000"}))
         url = "https://example.test/file"
 
     result = fetch.fetch(url, save=str(save_path), context=context, download_resolver=lambda name: "fake-aria")
@@ -69,7 +69,9 @@ def test_failed_mode_copy_leaves_destination_and_cleans_partial(tmp_path, monkey
 
     monkeypatch.setattr(fetch.os, "fchmod", fail)
     if backend == "stream":
-        result = fetch._stream_download(io.BytesIO(b"new payload").read, target, "text/plain", context, None)
+        source = tmp_path / "source.txt"
+        source.write_bytes(b"new payload")
+        result = fetch.fetch(source.as_uri(), save=str(target), context=context)
         assert result.startswith("ERROR:")
     else:
         with pytest.raises(PermissionError, match="mode copy denied"):
@@ -85,7 +87,7 @@ def test_failed_mode_copy_leaves_destination_and_cleans_partial(tmp_path, monkey
 @pytest.mark.parametrize("backend", ["stream", "aria"])
 def test_new_download_retains_kernel_umask_policy(tmp_path, mask, backend):
     script = r'''
-import io, os, stat, sys
+import os, stat, sys
 from pathlib import Path
 from types import SimpleNamespace
 from js import tool_binaries
@@ -96,7 +98,9 @@ target = Path(sys.argv[1]) / 'new.txt'
 mask = int(sys.argv[2])
 os.umask(mask)
 if sys.argv[3] == 'stream':
-    result = fetch._stream_download(io.BytesIO(b'payload').read, target, 'text/plain', ToolContext(cwd=target.parent), None)
+    source = target.with_name('source.txt')
+    source.write_bytes(b'payload')
+    result = fetch.fetch(source.as_uri(), save=str(target), context=ToolContext(cwd=target.parent))
     assert result.startswith('SAVED_RESPONSE'), result
 else:
     def start(argv, **kwargs):
