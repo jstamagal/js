@@ -42,6 +42,8 @@ from pathlib import Path
 
 import pyte
 
+from . import counters
+
 FOOT = Path.home() / "Repos" / "foot"
 EVAL_TERMINAL_DOC = FOOT / "EVAL-TERMINAL.md"
 EVAL_TERMINAL_BINARY = FOOT / "build-eval" / "foot"
@@ -123,7 +125,10 @@ class PtyTerminal:
     name = "pty"
     renders = False
 
-    def __init__(self, timeline: Path | None = None) -> None:
+    def __init__(self, timeline: Path | None = None, *, counting: bool = False) -> None:
+        self.counting = counting
+        self.counter: counters.Counter | None = None
+        self.costs: list[tuple[int, tuple[int, int]]] = []      # js's count at each key sent, and when
         self.proc: subprocess.Popen | None = None
         self.master = -1
         self.screen = Screen(80, 24)
@@ -145,6 +150,8 @@ class PtyTerminal:
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
+        if self.counting:
+            self.counter = counters.Counter(started=True)
         started = time.monotonic_ns()
         self.timeline.record("start", started, cols=cols, rows=rows, backend=self.name)
         self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
@@ -170,8 +177,16 @@ class PtyTerminal:
                 self._pending.append((t, data))
                 self._ready.notify_all()
 
+    def _count(self) -> None:
+        if self.counter:
+            cost = self.counter.read()
+            self.costs.append((time.monotonic_ns(), cost))
+
     def close(self, timeout: float = 5.0) -> int | None:
         self.timeline.close()
+        if self.counter:
+            self.counter.close()
+            self.counter = None
         if self.proc is None:
             return None
         if self.proc.poll() is None:
@@ -205,6 +220,7 @@ class PtyTerminal:
         if drain:
             self.drain()
         data = data.encode() if isinstance(data, str) else data
+        self._count()
         t = time.monotonic_ns()
         os.write(self.master, data)
         self.timeline.record("key", t, key=label or data.decode("utf-8", "replace")[:40])
@@ -213,6 +229,7 @@ class PtyTerminal:
 
     def resize(self, cols: int, rows: int) -> int:
         self.drain()
+        self._count()
         t = time.monotonic_ns()
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         if self.proc is not None:
