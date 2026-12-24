@@ -21,6 +21,7 @@ from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input import Input, create_input
 from prompt_toolkit.input.typeahead import get_typeahead
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
@@ -29,7 +30,7 @@ from prompt_toolkit.output import Output, create_output
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Frame
 
-from . import fset, keys, logins, messages as msgs, providers
+from . import frame as frames, fset, keys, logins, messages as msgs, providers
 
 MODEL_KEYMAP: keys.Keymap = {
     "up": (("up",), ("k",)), "down": (("down",), ("j",)),
@@ -144,8 +145,10 @@ def list_application(state: Any, style: Style, *,
             Window(body, wrap_lines=False, always_hide_cursor=True),
         ]
     )
-    return Application(layout=Layout(root), key_bindings=kb, style=style, full_screen=True,
-                       input=input, output=output)
+    app: Application[Any] = Application(layout=Layout(root), key_bindings=kb, style=style, full_screen=True,
+                                        input=input, output=output)
+    app.key_processor = KeyProcessor(frames.Bindings(app))
+    return app
 
 
 def _provider_rows() -> list[ProviderRow]:
@@ -406,7 +409,7 @@ class ModelPicker:
                 Window(FormattedTextControl([("class:help", msgs.PICK_HELP.with_keymap(keymap, MODEL_KEYMAP).text())]), height=1),
             ]
         )
-        return Application(
+        app: Application[dict[str, Any] | None] = Application(
             layout=Layout(root),
             key_bindings=kb,
             style=_style(),
@@ -414,6 +417,8 @@ class ModelPicker:
             input=input,
             output=output,
         )
+        app.key_processor = KeyProcessor(frames.Bindings(app))
+        return app
 
 
 def pick_model(

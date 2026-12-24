@@ -7,10 +7,11 @@ written."""
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterator
 
 from prompt_toolkit import renderer
-from prompt_toolkit.application import get_app
+from prompt_toolkit.application import application, get_app
 from prompt_toolkit.application.application import _CombinedRegistry
 from prompt_toolkit.cache import SimpleCache
 from prompt_toolkit.data_structures import Point
@@ -19,6 +20,7 @@ from prompt_toolkit.key_binding.key_bindings import Binding, _MergedKeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Container, HSplit, Window
 from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.screen import Screen
 
 from .screen_scrollback import Row, _rows_of
 
@@ -31,10 +33,10 @@ _write_frame = renderer._output_screen_diff
 
 def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last_style, is_done, full_screen,
                         attrs_for_style_string, style_string_has_style, size, previous_width):
-    """`_write_frame`, which goes over every cell, for a frame that has one of
-    its size before it: the same bytes from the rows that are other objects."""
+    """`_write_frame`, which goes over every cell, for a frame that fills the
+    screen: the same bytes from the rows that are other objects."""
     columns, height = size.columns, size.rows
-    if previous is None or is_done or not full_screen or previous_width != columns:
+    if is_done or not full_screen:
         return _write_frame(app, output, screen, cursor, color_depth, previous, last_style, is_done, full_screen,
                             attrs_for_style_string, style_string_has_style, size, previous_width)
     output.hide_cursor()
@@ -74,6 +76,15 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last
             x -= 1
         return x
 
+    if previous is None:
+        output.reset_attributes()
+        output.disable_autowrap()
+    if previous is None or previous_width != columns:
+        move(0, 0)
+        output.reset_attributes()
+        last_style = None
+        output.erase_down()
+        previous = Screen()
     rows, before = screen.data_buffer, previous.data_buffer
     for y in sorted(rows.keys() | before.keys()):
         row, old = rows.get(y, _NOTHING), before.get(y, _NOTHING)
@@ -117,6 +128,10 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last
 
 
 renderer._output_screen_diff = _write_changed_rows
+
+# prompt_toolkit makes its own 1,100 bindings again for each application; a
+# picker over the REPL has the REPL's.
+application.load_key_bindings = functools.cache(application.load_key_bindings)
 
 
 class Stack(HSplit):
