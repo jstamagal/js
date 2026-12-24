@@ -483,7 +483,7 @@ def start_capped(
     )
     captures = {
         name: _StreamCapture(
-            cap, None if spill_prefix is None else spill_prefix.with_name(f"{spill_prefix.name}-{name}.log"))
+            cap, None if spill_prefix is None else Path(f"{spill_prefix}-{name}.log"))
         for name in ("stdout", "stderr")
     }
     return CappedProcess(proc, captures, pipe_idle)

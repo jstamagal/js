@@ -326,8 +326,8 @@ def export(name, namespace):
 
 
 def load(files, namespace):
-    """Exec each ``(name, path, source)`` into ``namespace``: what loaded, and
-    what did not.
+    """Exec each ``(name, path, source)`` into ``namespace``: what loaded,
+    what did not, and the `names` there are then (None when they raise).
 
     A file whose module-level code raises costs exactly that tool. Every file
     execs into the same globals, so a tool may call a sibling. One whose module
@@ -352,7 +352,11 @@ def load(files, namespace):
             problems += [unnamed[name] for name, _, _ in waiting]
             break
         files = waiting
-    return Answer({"loaded": loaded, "problems": problems})
+    try:
+        listing = names(namespace).value
+    except Exception:
+        listing = None
+    return Answer({"loaded": loaded, "problems": problems, "names": listing})
 
 
 class ToolError(Exception):

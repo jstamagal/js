@@ -63,7 +63,7 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
     _, env = shell_environment(context)
     cfg = context.config
     if cfg is not None:
-        if cfg.session_file and cfg.session_file != Path(os.devnull):
+        if cfg.session_file and str(cfg.session_file) != os.devnull:
             env["PI_SESSION_FILE"] = str(cfg.session_file)
             env["PI_SESSION_ID"] = session_store.display_name(cfg.session_file)
         for key, value in (("PI_MODEL", cfg.model), ("PI_PROVIDER", cfg.provider_id),
