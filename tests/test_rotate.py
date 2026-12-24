@@ -184,7 +184,7 @@ def test_last_resumes_a_rotated_session_with_its_history(project, monkeypatch):
         lambda cfg, system, messages, *a, **k: messages.append({"role": "assistant", "content": "ok"})))
     stub_screen(monkeypatch, ["first run"], wait=True)
     assert cli.main([]) == 0
-    [session] = archive.files_under(paths.sessions_root(), session_store.SESSION_FILE)
+    [session] = paths.sessions_root().rglob(session_store.SESSION_FILE)
     for each in (session, session_store.text_path(session)):
         os.utime(each, (OLD, OLD))
     _rotate()
@@ -198,7 +198,7 @@ def test_last_resumes_a_rotated_session_with_its_history(project, monkeypatch):
 
     assert seen == [["first run", "ok", "second run"]]
     assert session.is_file()
-    assert archive.files_under(paths.sessions_root(), session_store.SESSION_FILE) == [session]
+    assert not archive.archives_of(session)
 
 
 # --- what is left alone -------------------------------------------------------

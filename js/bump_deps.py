@@ -302,13 +302,10 @@ def _log_hint() -> str:
 def note(path: Path, line: str) -> None:
     """Append `line` to the threads file, on a line of its own."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+", encoding="utf-8") as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell():
-            handle.seek(handle.tell() - 1)
-            if handle.read(1) != "\n":
-                handle.write("\n")
-        handle.write(line + "\n")
+    before = path.read_bytes() if path.exists() else b""
+    start = "" if before.endswith(b"\n") or not before else "\n"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"{start}{line}\n")
 
 
 # --- the checkout ---------------------------------------------------------
@@ -326,15 +323,10 @@ def checkout(repo: Path | None = None) -> Path:
     return repo
 
 
-def _common_dir(repo: Path) -> Path:
-    found = Path(git(repo, "rev-parse", "--git-common-dir"))
-    return found if found.is_absolute() else repo / found
-
-
 def hold(repo: Path):
     """The open lock file when this run holds the checkout's bump lock, else
     None: a run is going, and its pid is on stderr."""
-    handle = (_common_dir(repo) / LOCK_FILE).open("a+", encoding="utf-8")
+    handle = (repo / git(repo, "rev-parse", "--git-common-dir") / LOCK_FILE).open("a+", encoding="utf-8")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
