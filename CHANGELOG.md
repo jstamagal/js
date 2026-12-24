@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A short name is enough for a model: `js -m opus`, `-m sol`, `-m "glm flash"`.** It runs the newest model of that name your logins have, wherever a model's name goes: `/model opus`, `JS_MODEL`, `MODEL`, an agent.yaml, the task tool, inside `MODEL_ROLES`. `js models names` shows what each means now and what comes next; `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one. With no such model js says so and stops, never on your default model instead.
+
+- **`js models [WORD...]` lists the models**, with the same words and `--json`. `--list-models` is gone.
+
 - **js ships no model: you name yours, by role.** A role is a main model, fallbacks in order, as many as you like, and an effort: `"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"}` in `MODEL_ROLES`, or `"tiny": "cpa/gpt-6-luna"`. Its name works wherever a model's does: `js -m tiny -p "say hi"`, `/model tiny`, `JS_MODEL`, `model:` in an agent.yaml, the task tool. `MODEL` is now the role `default`; a plain model there still works, without fallbacks. With nothing set a prompt says `model: none is set; run js --login`, and chats get no title. `js --login` shows each role's main model and fallbacks: Enter sets the first, `f` opens the rest, and the first login you save offers to fill `default`.
 
 - **When a model fails for good, js goes on with the next one of its role**: at once when it has no credit, no valid key or does not exist, else after the retries, in the main chat and in subagents too. One line says what failed, why, and what runs now, and the role stays there for the rest of the run.

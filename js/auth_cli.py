@@ -574,9 +574,14 @@ def pick_default(name: str, cached: list[str], current: str | None) -> tuple[str
 def resolve_default(raw: str, name: str) -> tuple[str, str | None]:
     """--default-model's value as MODEL takes it, and the id of the model on
     this login when it is one of its models (None when it names another
-    provider's). A bare id is ``name``/id; an id led by a provider js knows
-    is used as written; any other id is this login's own."""
+    provider's). A short name (`opus`) stays one. A bare id is ``name``/id; an
+    id led by a provider js knows is used as written; any other id is this
+    login's own."""
+    from . import model_roles
+
     raw = raw.strip()
+    if model_roles.short_name(raw):
+        return raw, None
     if raw.startswith(name + "/"):
         return raw, raw[len(name) + 1:]
     try:

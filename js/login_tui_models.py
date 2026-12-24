@@ -148,7 +148,8 @@ class ModelPicker(SearchList):
         self.pool = [c for c in self.all if self.provider is None or c.startswith(self.provider + "/")]
         rows = [c for c in self.pool if matches(c, query)] if query else self.pool
         # A model id no login listed goes under what matched it.
-        typed = query and query not in rows and (" " not in query or model_roles.FAMILY.fullmatch(query))
+        typed = query and query not in rows and (
+            " " not in query or model_roles.FAMILY.fullmatch(query) or model_roles.short_name(query))
         return [*rows, query] if typed else rows
 
     def _pills(self, room: int) -> Line:

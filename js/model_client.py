@@ -453,7 +453,7 @@ async def _stream_async(
             if first_byte:
                 raise provider_errors.StreamIdleError(limits.idle, provider=provider) from exc
             raise provider_errors.FirstByteTimeoutError(limits.first_byte, provider=provider) from exc
-        failure = provider_errors.request_failure(exc, provider=provider, limits=limits)
+        failure = provider_errors.request_failure(exc, provider=provider, limits=limits, model_id=model.id)
         if failure is exc:
             raise
         raise failure from exc

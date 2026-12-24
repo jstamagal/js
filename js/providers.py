@@ -512,6 +512,12 @@ def login_providers() -> tuple[ProviderDef, ...]:
     return (*_BUILTINS, *_catalog_providers().values())
 
 
+def keyed_services(env: Mapping[str, str] | None = None) -> list[str]:
+    """The built-in services on the internet whose API key ``env`` holds."""
+    return sorted(provider.id for provider in _BUILTINS
+                  if provider.established and not provider.local and first_env(provider.api_key_env, env))
+
+
 def normalize_provider_id(provider_id: str | None) -> str | None:
     """``provider_id`` as the provider it names spells it; an unknown one as given."""
     name = (provider_id or "").strip()
@@ -532,7 +538,7 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
     """Synthesize a ProviderDef for a provider that exists only as a saved
     login — a custom ``js --login`` endpoint like a local llama.cpp box.
 
-    Without this, a custom login is visible to ``/model`` and ``--list-models``
+    Without this, a custom login is visible to ``/model`` and ``js models``
     but invisible to routing: its ``provider/model`` prefix never splits and
     model_client hands the raw js id to the SDK, which rejects it. The stored
     SDK shape picks the transport; the stored base URL and key are defaults, so

@@ -1,5 +1,5 @@
 """A role's entries: a family with its lowest version picks among the models
-`js --list-models` has cached, and `model_roles.ask` goes on to the next entry
+`js models` has cached, and `model_roles.ask` goes on to the next entry
 when a request fails."""
 
 from __future__ import annotations
@@ -222,9 +222,35 @@ def test_a_resumed_untitled_chat_is_titled_whatever_opens_it(monkeypatch, tmp_pa
     assert sum(map(len, re.findall("x{9,}", prompt))) <= chat_title.MAX_CONTEXT
 
 
+# --- short names ------------------------------------------------------------
+
+def _route(name: str, **roles) -> routing.ModelRoute:
+    return routing.resolve([routing.Ask("config", model="cpa/main", roles=roles), routing.Ask("flag", model=name)])
+
+
+def test_a_short_name_runs_the_newest_plain_model_however_its_version_is_written():
+    _serve(cpa=["claude-opus-4-20250514", "claude-opus-5-5", "claude-opus-5.6-fast", "anthropic/claude-opus-5.6",
+                "claude-opus-5-6-20261020", "grok-4.20", "grok-4.3", "grok-5-voice", "accounts/x/models/glm-5p4",
+                "glm-5.3", "glm-5.5-flash"])
+
+    assert _route("opus").model == "anthropic/claude-opus-5.6"
+    assert _route("grok").model == "grok-4.3"
+    assert (_route("glm").model, _route("GLM flash").model) == ("accounts/x/models/glm-5p4", "glm-5.5-flash")
+
+
+def test_a_short_name_runs_the_pin_or_its_own_model_and_never_the_default_one():
+    _serve(cpa=["main", "claude-opus-5-6"])
+
+    assert _route("opus", opus="cpa/claude-opus-5-5").model == "claude-opus-5-5"
+    route = _route("sol", default="cpa/main")
+    assert not route.model
+    with pytest.raises(ValueError, match="sol"):
+        routing.require(route)
+
+
 # --- the lists and --verify -------------------------------------------------
 
-def test_a_list_fetched_for_list_models_is_there_for_the_pick(monkeypatch):
+def test_a_list_js_models_fetched_is_there_for_the_pick(monkeypatch):
     logins.save_login(logins.Login("cpa-gpt", provider_base_url="http://127.0.0.1:9/v1", provider_api_key="k"))
     monkeypatch.setattr(logins, "test_login", lambda login: ["gpt-6-luna"])
     assert _models(LUNA) == []

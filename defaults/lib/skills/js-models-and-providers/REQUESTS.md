@@ -162,11 +162,11 @@ uv run python -c "from js import model_metadata as m; print(m.lookup_limits('tot
 # None
 ```
 
-The row's `provider_id` and `model_id` say what matched. There is no CLI listing that marks each `--list-models` entry as
-matched or unmatched. Loop over `js --list-models --json` with `lookup_limits`:
+The row's `provider_id` and `model_id` say what matched. There is no CLI listing that marks each `js models` entry as
+matched or unmatched. Loop over `js models --json` with `lookup_limits`:
 
 ```sh
-js --list-models --json | uv run python -c "
+js models --json | uv run python -c "
 import json, sys
 from js import model_metadata as m
 for q in json.load(sys.stdin)['models']:

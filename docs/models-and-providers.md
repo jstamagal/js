@@ -203,6 +203,45 @@ this session:
 /model list 50
 ```
 
+## Short Names
+
+`opus`, `sonnet`, `haiku`, `fable`, `astra`, `sol`, `terra`, `luna`, `gemini`,
+`gemini-flash`, `argon`, `hydrogen`, `carbon`, `grok`, `deepseek`, `glm`,
+`glm-flash`, `kimi`, `minimax` and `qwen` each stand for the newest model of
+that line. `glm flash` is `glm-flash`. They need no setup beyond a login:
+
+```bash
+js -m opus -p "say hi"
+js models names            # each name, the model it means now and the next two
+js models names --json
+```
+
+A short name works wherever a model's name does: `-m`, `/model opus`,
+`JS_MODEL`, `MODEL`, `model:` in an agent.yaml, the task tool's `model`, and as
+an entry in `MODEL_ROLES`: `"default": "opus"`.
+
+**Which model it takes.** js compares the versions in the names of the plain chat
+model, so `claude-opus-5-6` goes before `claude-opus-5.5` and neither
+`-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
+`js/model_roles.py` says what each name covers. The provider your chat runs on
+comes first, then your other logins, and a maker's own API, which bills by the
+token, last. js reads the saved lists that `js models` prints, so a start costs
+no request; `js auth login NAME --all-models` fetches a list again when a new
+model is out. A provider that lists a model called exactly `opus` gets that one.
+
+**To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}`.
+A role always wins over a short name.
+
+**With no such model** js says which name it could not find and stops. It never
+runs on your default model instead. With no saved login at all, the providers whose
+key is in the environment (`ANTHROPIC_API_KEY`) count as logins for short names and
+for `js models`; js fetches such a list once and keeps it.
+
+The run line of `--debug` and `/model opus` show both, `opus → cpa/claude-opus-5-6`;
+the status bar and the chat's records have the model itself, and a resumed chat
+stays on it. A model name js never heard of goes to the provider as you typed it;
+when the provider does not know it either, the error lists the short names.
+
 ## Model Roles
 
 A role is a name for a main model, the models that take over from it, in order,
@@ -236,10 +275,10 @@ name a model. It wins over a model of the same bare name. It brings its effort,
 unless one is given with it: `-r`, `JS_EFFORT`, or `reasoning:` in the agent.yaml
 that names the role. `routing.resolve` is the one place that reads it.
 
-**An entry** is `provider/model`, or a family with its lowest version. A family is
+**An entry** is `provider/model`, a short name, or a family with its lowest version. A family is
 the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
-among the models `js --list-models` prints, read from the cached lists: nothing is
+among the models `js models` prints, read from the cached lists: nothing is
 fetched for it. The login your chat runs on comes first, then your other logins,
 and a maker's own API (api.anthropic.com, api.openai.com), which bills by the
 token, only when your chat runs on it or no other login has the family and the
@@ -291,7 +330,7 @@ js -m "model/id" -p "prompt"
 ```
 
 `-m` / `--model` overrides the effective configured/env model for that run:
-layered config and `JS_MODEL`. It takes a role's name too: `js -m tiny -p "say hi"`.
+layered config and `JS_MODEL`. It takes a short name and a role's name too: `js -m opus`, `js -m tiny`.
 
 Agent manifests may also declare `model:` and `reasoning:` in `agent.yaml`.
 Either may be `inherit`, which means the same as leaving the key out: the
@@ -309,6 +348,7 @@ REPL:
 ```text
 /model                     # open the picker for the focused chat
 /model model/id            # set the focused chat's model directly
+/model opus                # or by a short name
 /model tiny                # or move it to a role, at the role's effort
 /window 2 model model/id   # select window 2 and set its model
 /window 2 model            # select window 2 and show its model
@@ -643,9 +683,9 @@ word must appear in a line, so `^opencode-go/` keeps only opencode-go's models
 (a bare `opencode-go` also matches `opencode-go-anthropic/...`):
 
 ```bash
-js --list-models ^opencode-go/ --json
+js models ^opencode-go/ --json
 # {"models": ["opencode-go/model-name", ...]}
-js --list-models ^opencode-go/ '<1.00'
+js models ^opencode-go/ '<1.00'
 # opencode-go's models whose blended price is under $1 per million tokens
 ```
 
@@ -667,10 +707,10 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
-- `python -m js --list-models [TERM...] --json` — `{"models": [...]}`, one
+- `python -m js models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live
-  list. TERM words narrow it: each kept line contains every word, ignoring
+  list. The words narrow it: each kept line contains every word, ignoring
   case; `^word` anchors a word to the line's start; `*`, `?` and `[...]` glob;
   a word naming a provider brings that provider in; `<1.00`, `<=`, `>`, `>=`
   keep models by blended price, (3 x input + output) / 4 dollars per million

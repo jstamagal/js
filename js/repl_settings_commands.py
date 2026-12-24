@@ -134,8 +134,10 @@ def _rc_lines(state: ReplState) -> list[str]:
 
 def _model_said(route: routing.ModelRoute | Config) -> str:
     """The model of ``route`` (a route or a Config) as MODEL takes it: its
-    role's name, else `provider/model`."""
-    return route.pick.role if route.pick is not None else providers.qualified_model_id(route.provider_id, route.model)
+    role's or its short name, else `provider/model`."""
+    if route.pick is not None:
+        return route.pick.role
+    return route.short or providers.qualified_model_id(route.provider_id, route.model)
 
 
 def mark_saved(state: ReplState, cfg: Config) -> None:

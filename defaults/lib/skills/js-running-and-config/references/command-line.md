@@ -137,9 +137,10 @@ name for this run).
 ### MODELS & LOGINS
 `--login [PROVIDER]` (no provider: interactive menu, needs a TTY),
 `--logout PROVIDER`, `--list-providers` (requires `--json`), `--list-logins`
-(requires `--json`), `--list-models [TERM...]` (text or `--json`
-`{"models": [...]}`; words keep lines containing all of them, `^` anchors,
-`*` `?` glob), `--refresh-model-catalog`.
+(requires `--json`), `--refresh-model-catalog`. The models are
+`js models [WORD...]`'s (text or `--json` `{"models": [...]}`; words keep lines
+containing all of them, `^` anchors, `*` `?` glob), the short names
+`js models names`'s.
 
 ### MODES
 | Option | Meaning |

@@ -254,7 +254,7 @@ def test_model_refetch_cancel_preserves_cache_bytes(monkeypatch, tmp_path):
     assert (tmp_path / "models-cache.json").read_bytes() == before
 
 
-def test_deselect_all_keeps_list_models_empty_without_network(monkeypatch, capsys):
+def test_deselect_all_keeps_the_model_list_empty_without_network(monkeypatch, capsys):
     logins.save_login(logins.Login("mine", sdk_provider_id="openai"))
     logins.cache_models("mine", ["old"])
     assert js_login(monkeypatch, "a" + ENTER + DRAW + LEAVE, "--models-edit", "mine") == 0

@@ -206,7 +206,7 @@ js --list-agents
 js --list-agents subagent,healthy
 js init
 js init agent NAME --kind subagent --description "what it is for"
-js --list-models --json
+js models --json
 js --list-sessions --json
 js --list-providers --json
 js --list-logins --json

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import ai
 import httpx2
 
-from . import display, fset, messages as msgs, provider_errors, routing
+from . import display, fset, messages as msgs, model_roles, provider_errors, routing
 from .text_bytes import elide
 
 
@@ -233,7 +233,10 @@ def error_text(e: BaseException) -> str:
     if isinstance(e, routing.ProviderNotLoggedInError):
         return said
     if isinstance(e, ai.ProviderStatusError) and (status := provider_errors.error_status(e)) is not None:
-        return msgs.ERROR_OF_STATUS.said(status=status, error=provider_errors.error_message(e))
+        message = provider_errors.error_message(e)
+        if word := getattr(e, "refused_word", None):
+            message = msgs.ERROR_NO_MODEL.said(error=message.rstrip("."), model=word, names=model_roles.short_names_line())
+        return msgs.ERROR_OF_STATUS.said(status=status, error=message)
     return msgs.ERROR_OF_KIND.said(kind=type(e).__name__, error=said)
 
 

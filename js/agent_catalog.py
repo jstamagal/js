@@ -13,7 +13,7 @@ not run as written, with the code that names the check.
     unreadable  the directory cannot be listed
     load        the prompt files or agent.yaml do not load
     kind        `kind: benchmark` with no benchmark to run
-    model       the pinned `model:` is no role and not one `js --list-models` lists
+    model       the pinned `model:` is no role and not one `js models` lists
     tool        a `tools:` entry selects no tool, or names an unknown tag
 
 An agent with no `kind:` and benchmark files is a benchmark by its files
@@ -134,7 +134,7 @@ def _found(roots: Sequence[Path]) -> dict[str, list[tuple[Path, Path]]]:
 
 
 class _Models:
-    """What `js --list-models` would list, from the saved logins and the
+    """What `js models` would list, from the saved logins and the
     cached model lists, for the provider the run is configured with."""
 
     def __init__(self, provider: str | None, settings: dict | None = None) -> None:

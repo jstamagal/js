@@ -984,7 +984,7 @@ is found there by its `id` or `canonical_id`. js caches that list in
 on the models.dev catalog's schedule, only when an opencode-go login exists or
 a call went through opencode-go; offline the cached list is used. A rule
 with a condition js does not know (only `utc_days.in`, `utc_hours`
-`gte`/`gt`/`lt`/`lte`, `all` and `any`) does not apply. `--list-models`
+`gte`/`gt`/`lt`/`lte`, `all` and `any`) does not apply. `js models`
 price filters use the base, off-peak price.
 
 Each call appends a `usage` record holding the call and the session's totals

@@ -143,6 +143,7 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
             route.model, settings, provider_id=route.provider_id, base_url=route.base_url),
         asks=asks,
         pick=route.pick,
+        short=route.short,
         layer_role=effort if standing else {},
         layer_asked={} if standing else effort,
     )
@@ -222,6 +223,8 @@ class Config(_turn_settings.ConfigSettings):
     asks: tuple[_routing.Ask, ...] = ()
     # The role entry the route is on; None for a model named itself.
     pick: model_roles.Pick | None = None
+    # The short name `model` was asked for by, like `opus`.
+    short: str | None = None
     vision_enabled: bool = False
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)

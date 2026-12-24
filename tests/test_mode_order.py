@@ -37,8 +37,6 @@ def ran(monkeypatch, tmp_path):
     monkeypatch.setattr(listings, "run_list_agents", lambda *args: calls.append("list-agents") or 0)
     monkeypatch.setattr(listings, "providers_json", lambda: calls.append("list-providers") or [])
     monkeypatch.setattr(listings, "logins_json", lambda: calls.append("list-logins") or [])
-    monkeypatch.setattr(listings, "print_model_list", record("list-models"))
-    monkeypatch.setattr(listings, "models_json", lambda *args: calls.append("list-models") or {})
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: calls.append("refresh") or True)
     monkeypatch.setattr(bench, "run_bench", record("bench"))
     monkeypatch.setattr(cli, "_run_compact_offline", record("compact"))
@@ -60,8 +58,7 @@ def ran(monkeypatch, tmp_path):
     (["--list-agents", "--logout", "deepseek"], ("logout", "deepseek"), 0),
     (["--list-agents", "--list-providers", "--json"], "list-agents", 0),
     (["--list-providers", "--list-logins", "--json"], "list-providers", 0),
-    (["--list-logins", "--list-models", "--json"], "list-logins", 0),
-    (["--list-models", "openai", "--refresh-model-catalog"], "list-models", 0),
+    (["--list-agents", "--refresh-model-catalog"], "list-agents", 0),
     (["--refresh-model-catalog", "--debug", "--debug-file", "trace"], "refresh", 0),
     (["--list-agents", "--debug", "--debug-file", "trace"], "list-agents", 0),
     (["--debug", "--debug-file", "trace", "--commit", "--compact", "s"], msgs.DEBUG_FLAGS_EXCLUSIVE, 2),

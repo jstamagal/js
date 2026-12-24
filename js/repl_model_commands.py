@@ -68,7 +68,7 @@ def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing
     picker left without one."""
     if arg:
         # A role named again starts at its main model.
-        model_roles.forget(arg)
+        model_roles.forget(model_roles.short_name(arg) or arg)
         ask = routing.Ask("/model command", model=arg, here=True)
         pick = routing.resolve((*route.asks, ask)).pick
         if pick is not None and not pick.entry:
@@ -130,7 +130,7 @@ def _cmd_model(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
 def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
                pick: bool = True) -> Outcome:
     def say_model(stamp: dict) -> None:
-        model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
+        model = routing.shown_model(state.route(cfg), providers.qualified_model_id(stamp.get("provider"), stamp["model"]))
         if number is None:
             msgs.say(msgs.MODEL_SET, model=model)
         else:

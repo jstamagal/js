@@ -9,7 +9,9 @@ never stored among the asks, so they cannot follow the run to another provider.
 
 A model id that is a role's name (`js.model_roles`) is read here and nowhere
 else: the route is that of the role's first entry that is here and has not
-failed in this run, and says so in `ModelRoute.pick`.
+failed in this run, and says so in `ModelRoute.pick`. So is a short name
+(`opus`, `model_roles.SHORT_NAMES`): the route is that of the newest model of
+that name, and `ModelRoute.short` says it.
 
 ``model_client.resolve_model`` stays the final ``ai`` provider factory and
 nothing more: all routing decisions live here.
@@ -33,8 +35,9 @@ class ModelRoute:
     which `Ask.source` decided MODEL, PROVIDER, BASE_URL and API_KEY; one the
     login or the provider filled in is not in it. ``pick`` is the role the
     model was asked for by, None for a model named itself; a role with no
-    entry to run on has no ``model``, and `require` refuses it too. ``asks`` are
-    what it was resolved from."""
+    entry to run on has no ``model``, and `require` refuses it too, as it does
+    a short name no login has a model for. ``short`` is the short name
+    ``model`` was asked for by. ``asks`` are what it was resolved from."""
 
     model: str
     provider_id: str | None
@@ -44,6 +47,7 @@ class ModelRoute:
     unlogged: str | None = field(default=None, compare=False)
     sources: dict[str, str] = field(default_factory=dict, compare=False)
     pick: model_roles.Pick | None = field(default=None, compare=False)
+    short: str | None = field(default=None, compare=False)
     asks: tuple[Ask, ...] = field(default=(), compare=False, repr=False)
 
 
@@ -191,7 +195,7 @@ def unconfigured_model_message(model: str) -> str:
     prefix_provider, _ = providers.parse_model_prefix(str(model))
     if prefix_provider is not None:
         return not_logged_in_message(prefix_provider)
-    return msgs.MODEL_UNCONFIGURED.said(model=model)
+    return msgs.MODEL_UNCONFIGURED.said(model=model, names=model_roles.short_names_line())
 
 
 def _saved_login(provider_id: str | None):
@@ -239,11 +243,12 @@ class _Point:
     unlogged: str | None = None
     roles: Mapping[str, Any] | None = None
     pick: model_roles.Pick | None = None
+    short: str | None = None
 
 
-def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
+def _moved(at: _Point, provider_id: str | None, **changes: Any) -> _Point:
     """``at`` on another provider: the URL, key and headers stay behind."""
-    return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {},
+    return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {}, "short": None,
                           **changes})
 
 
@@ -252,39 +257,104 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, st
     first entry that leads to a provider here and has not failed."""
     if ask.roles is not None:
         at = replace(at, roles=ask.roles)
-    role = ask.role or (ask.model if not ask.whole and model_roles.is_role(ask.model, at.roles) else None)
+    role = ask.role or (None if ask.whole else model_roles.role_name(ask.model, at.roles))
     if role is None:
+        if not ask.whole and (short := model_roles.short_name(ask.model)):
+            return _short(at, ask, short, env, sources)
         return _named(at, ask, env, sources)
     written = model_roles.lookup(role, at.roles)
-    models = written.models if written is not None else ()
+    models = model_roles.entries(role, at.roles)
     login = providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models)
-    # Each way to go on: the entry as written, the model it is here (None:
-    # no login lists one), and what is asked for it.
-    ways: list[tuple[str, str | None, Ask]] = []
+    # Each entry as written, and what is asked for it: a stamp's own model
+    # first, then the role's. `here` would send a provider/model with no login
+    # to the provider in use.
+    lead = providers.qualified_model_id(ask.provider_id, ask.model) if ask.role else None
+    ways = [(lead, ask)] if lead else []
     if ask.role:
-        lead = providers.qualified_model_id(ask.provider_id, ask.model)
-        ways.append((lead, lead, ask))
         ask = replace(ask, provider_id=None, whole=False)
-    found = [(entry, model_roles.model_of(entry, login)) for entry in models]
-    # `here` would send a provider/model with no login to the provider in use.
-    ways += [(entry, model, replace(ask, model=model, here=False)) for entry, model in found
-             if not ways or model != ways[0][0]]
+    ways += [(entry, replace(ask, model=entry, here=False)) for entry in models if entry != lead]
     effort, passed = written.effort if written is not None else None, []
-    for entry, model, asked in ways:
-        why = model_roles.why_failed(role, entry) or (msgs.ROLE_ENTRY_UNLISTED if model is None else None)
+    for entry, asked in ways:
+        why = model_roles.why_failed(role, entry)
         if why is None:
-            to = _named(at, asked, env, sources)
-            if to.unlogged is None and (asked.role or not _stray(at, model, sources)) and (to.provider_id or to.base_url):
+            to, why = _entry(at, asked, login, env, sources)
+            if to is not None:
+                if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
+                    continue
                 return replace(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
-            why = msgs.ROLE_ENTRY_NO_LOGIN
         passed.append((entry, why))
     at = _named(at, replace(ask, model=None), env, sources)
     if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
         # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
         model = providers.first_env(provider.model_env, env)
         if model:
-            return replace(at, model=model, unlogged=None, pick=None)
-    return replace(at, model="", unlogged=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
+            return replace(at, model=model, unlogged=None, pick=None, short=None)
+    return replace(at, model="", unlogged=None, short=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
+
+
+def _entry(at: _Point, ask: Ask, login: str | None, env: Mapping[str, str],
+           sources: Mapping[str, str]) -> tuple[_Point | None, str]:
+    """``at`` on the role's entry ``ask`` names, or None and why it cannot be."""
+    if not ask.role and (short := model_roles.short_name(ask.model)):
+        to = _short(at, ask, short, env, sources, login)
+        return (to, "") if to.model else (None, msgs.ROLE_ENTRY_UNLISTED)
+    model = ask.model if ask.role else model_roles.model_of(ask.model, login)
+    if model is None:
+        return None, msgs.ROLE_ENTRY_UNLISTED
+    to = _named(at, replace(ask, model=model), env, sources)
+    if to.unlogged is None and (ask.role or not _stray(at, model, sources)) and (to.provider_id or to.base_url):
+        return to, ""
+    return None, msgs.ROLE_ENTRY_NO_LOGIN
+
+
+def _short(at: _Point, ask: Ask, name: str, env: Mapping[str, str], sources: Mapping[str, str],
+           login: str | None = None) -> _Point:
+    """`_step` for an ask that names its model by the short name ``name``: the
+    newest one on the provider in use, or on ``login`` with none in use, else
+    on the other logins (`model_roles.short_models`). A list that is not cached
+    is fetched when it is the provider's in use or no other has the model. An
+    id the provider in use lists as it was asked for is that model."""
+    at = _named(at, replace(ask, model=None), env, sources)
+    unread: list[tuple[str, str]] = []
+
+    def read(provider_ids: Iterable[str]) -> None:
+        for provider_id in provider_ids:
+            if provider_id not in cached:
+                try:
+                    key = at.api_key if provider_id == at.provider_id else None
+                    cached[provider_id] = model_roles.fetch_list(
+                        _logins.login_for_provider(provider_id, None, key), keep=True)
+                except ValueError as exc:
+                    unread.append((provider_id, str(exc)))
+
+    to = at
+    if at.base_url:
+        # The URL asked for may not be the provider's own: its list is not kept.
+        try:
+            own = model_roles.fetch_list(_logins.Login(
+                at.provider_id or "", resolve_wire(at.provider_id).sdk, None, *_filled(at, env)), keep=False)
+        except ValueError:
+            # Only that server can say whether it has the model.
+            return replace(at, model=ask.model, unlogged=None, pick=None, short=None)
+        if ask.model in own:
+            return replace(at, model=ask.model, unlogged=None, pick=None, short=None)
+        if found := model_roles.newest(name, own):
+            return replace(at, model=found[0], unlogged=None, pick=None, short=name)
+        to = _moved(at, at.provider_id)
+    cached, here = _logins.load_model_cache(), at.provider_id or login
+    if here:
+        read([here])
+        if at.provider_id and ask.model in cached.get(here, ()):
+            return replace(to, model=ask.model, unlogged=None, pick=None, short=None)
+    if not (found := model_roles.short_models(name, cached, here, env)):
+        read(provider_id for provider_id in model_roles.logins_here(env) if provider_id != here)
+        found = model_roles.short_models(name, cached, here, env)
+    if not found:
+        return replace(at, model="", unlogged=None, short=None, pick=model_roles.Pick(name, passed=tuple(unread), short=True))
+    provider_id, _, model = found[0].partition("/")
+    if provider_id != at.provider_id:
+        to = _moved(at, provider_id, api_key=None if ask.beside else at.general)
+    return replace(to, model=model, unlogged=None, pick=None, short=name)
 
 
 def _stray(at: _Point, model: str, sources: Mapping[str, str]) -> bool:
@@ -331,7 +401,7 @@ def _named(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, s
     if not ask.model:
         return at
     named, bare = (None, None) if ask.whole else providers.parse_model_prefix(ask.model)
-    at = replace(at, model=ask.model, unlogged=None, pick=None)
+    at = replace(at, model=ask.model, unlogged=None, pick=None, short=None)
     if named is None:
         return at
     if named == at.provider_id:
@@ -359,6 +429,8 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
     - Otherwise, with PROVIDER set, such an id goes whole to the provider in
       use, as a gateway's own id, unless the ask says otherwise (`Ask.here`,
       `strict`); or the route is `ModelRoute.unlogged`.
+    - A short name goes to the newest model it means (`_short`), or the route
+      is one `require` refuses.
     - A role goes through its entries in order (`_step`), each read as a model
       id asked for there, and stops at the first that is not `unlogged`.
     - The provider's login, then its environment and defaults, fill in the
@@ -380,15 +452,32 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
         # The model id goes on as it was asked for, with no provider.
         return ModelRoute(at.model, None, at.base_url, at.api_key, at.headers, unlogged=at.unlogged, sources=sources,
                           pick=at.pick, asks=asks)
+    return ModelRoute(at.model, at.provider_id, *_filled(at, source), sources=sources, pick=at.pick, short=at.short,
+                      asks=asks)
+
+
+def _filled(at: _Point, env: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:
+    """The URL, key and headers of ``at``, those nobody asked for from the
+    provider's login, then its environment and defaults."""
     base_url, api_key, headers = at.base_url, at.api_key, at.headers
     if (saved := _saved_login(at.provider_id)) is not None:
         base_url = base_url or saved.provider_base_url
         api_key = api_key or saved.provider_api_key
         headers = headers or dict(saved.provider_headers)
     if (provider := providers.get_provider(at.provider_id)) is not None:
-        base_url = providers.provider_base_url(provider, base_url, source)
-        api_key = providers.provider_api_key(provider, api_key, source)
-    return ModelRoute(at.model, at.provider_id, base_url, api_key, headers, sources=sources, pick=at.pick, asks=asks)
+        base_url = providers.provider_base_url(provider, base_url, env)
+        api_key = providers.provider_api_key(provider, api_key, env)
+    return base_url, api_key, headers
+
+
+def shown_model(route: Any, model: str, provider_id: str | None = None) -> str:
+    """``model``, which ``route`` (a route or a Config) runs on, as js says it:
+    as it is, or with its provider after the short name it was asked for by."""
+    pick = getattr(route, "pick", None)
+    name = getattr(route, "short", None) or (model_roles.short_name(pick.role) if pick is not None else None)
+    if name is None:
+        return model
+    return msgs.SHORT_NAME_MODEL.words(name=name, model=providers.qualified_model_id(provider_id, model))
 
 
 def require(route: ModelRoute) -> ModelRoute:

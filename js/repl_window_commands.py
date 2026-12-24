@@ -539,7 +539,8 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
 
         def say_model(cfg: Config) -> None:
-            repl_model_commands.say_window_model(view.number, providers.qualified_model_id(cfg.provider_id, cfg.model))
+            model = routing.shown_model(cfg, providers.qualified_model_id(cfg.provider_id, cfg.model))
+            repl_model_commands.say_window_model(view.number, model)
 
         try:
             active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))

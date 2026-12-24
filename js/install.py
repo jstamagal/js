@@ -86,9 +86,9 @@ def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
         route = routing.resolve([ask], environ)
     except ValueError:  # `@cf/model`: no provider can have that name
         return ask.model, False
-    if (pick := route.pick) is not None:
+    if (pick := route.pick) is not None and not pick.short:
         return pick.entry or (pick.passed[0][0] if pick.passed else None), bool(pick.entry)
-    return route.model and ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
+    return ask.model if pick is not None else route.model and ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
 
 
 def _say_unrouted(model_id: str | None) -> None:

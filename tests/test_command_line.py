@@ -44,8 +44,6 @@ def _run(command: str):
     ["-qn", "--last", "-d"], ["--commit", "--", "--last"], ["--commit", "msg"], ["--you-are"],
     ["--you-are", "--chat"], ["--you-are", "voice"], ["--loop", "2h", "-p", "two words"], ["--loop"],
     ["--system-prompt", "--last x"], ["--extra", "x=--loop", "--loop=3"], ["--home", "/h", "--json"],
-    ["--list-models"], ["--list-models", "deepseek", "flash", "--json"], ["--list-models=^cpa"],
-    ["--list-models", "gpt", "--", "hi"],
 ])
 def test_read_takes_the_values_the_parser_takes(argv):
     js = command_line.parser()

@@ -248,7 +248,8 @@ class SubagentWindow(_Launched):
         chat = self._chat
         if chat is None:
             self.first_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
-                                          cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, asks=cfg.asks)
+                                          cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, short=cfg.short,
+                                          asks=cfg.asks)
         else:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg
