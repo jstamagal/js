@@ -6,7 +6,7 @@ import asyncio
 import functools
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from prompt_toolkit.styles import Style
@@ -18,6 +18,7 @@ TICK_BUSY_S = 0.1
 TICK_IDLE_S = 1.0
 
 
+@fset.kept
 def status_style() -> str:
     """The bar's prompt_toolkit style: COLOR_STATUS_TEXT on COLOR_STATUS_BACKGROUND."""
     if not fset.colour_on():
@@ -159,7 +160,7 @@ def number_ranges(numbers: list[int]) -> list[str]:
 ACTIVITY_RUNS_SHORT = 3
 
 
-def activity_numbers(numbers: list[int], runs: int | None = None) -> str:
+def activity_numbers(numbers: Sequence[int], runs: int | None = None) -> str:
     """The `[Act: ...]` list's numbers: every run, or the first ``runs`` of
     them and how many windows the rest holds."""
     parts = number_ranges(numbers)
@@ -239,6 +240,7 @@ def parse_format(fmt: str) -> tuple[list[_Piece], list[_Piece], list[_Piece]]:
     return groups
 
 
+@functools.lru_cache(8)
 def codes(fmt: str) -> set[str]:
     """The letters of ``fmt``'s %-codes."""
     return {match[4] for match in _FORMAT_TOKEN.finditer(fmt) if match[4]}
@@ -291,6 +293,7 @@ def status_format() -> str:
     return fset.lookup("STATUS_FORMAT") or DEFAULT_FORMAT
 
 
+@fset.kept
 def topbar_format() -> str | None:
     """The format the top bar is drawn in: TOPBAR_FORMAT, else
     `TOPBAR_DEFAULT_FORMAT`; None when TOPBAR_FORMAT is `none`."""
@@ -313,7 +316,7 @@ def status_line(
     cache_pct: int | None,
     cost: str | None = None,
     window: int | None = None,
-    activity: list[int] | None = None,
+    activity: Sequence[int] | None = None,
     keepalive: str | None = None,
     below: str | None = None,
     cap: str | None = None,
@@ -435,6 +438,7 @@ def status_line(
     return line
 
 
+@functools.lru_cache(32)
 def session_short(session_file) -> str:
     """The session as the bar names it: its chat's name."""
     if not session_file or str(session_file) == os.devnull:

@@ -885,6 +885,9 @@ def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentW
     return shown.busy() if shown is not None else sup.turn_active()
 
 
+_status_line = fset.kept(status_bar.status_line)
+
+
 def _top_title(session_file: Path) -> str | None:
     """What the top bar shows as the chat's title: without one, why js could write none."""
     title = session_text.title_shown(session_file)
@@ -1059,7 +1062,7 @@ class Repl:
             # background: ask it for that once, before the screen reads the keys.
             terminal_background.query()
         app, scrollback = build_screen(
-            prompt=display_mod.prompt,
+            prompt=fset.kept(display_mod.prompt),
             history=self.history,
             completer=self.completer,
             on_line=self._on_line,
@@ -1376,7 +1379,7 @@ class Repl:
         if windows.below():
             default = keys_mod.default_keymap()
             below = msgs.STATUS_BELOW.with_keymap(state.keymap or default, default).line()
-        return status_bar.status_line(
+        return _status_line(
             width,
             clock=time.strftime("%H:%M"),
             provider=provider,
@@ -1391,7 +1394,7 @@ class Repl:
             cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
             cap=run_cap.status_text(),
             window=windows.current if len(windows.numbers()) > 1 else None,
-            activity=windows.activity(),
+            activity=tuple(windows.activity()),
             keepalive=keepalive,
             below=below,
             effort=effort,
