@@ -680,11 +680,11 @@ def split_lines(parts: list[Run]) -> list[list[Run]]:
     """Runs cut at each newline into the runs of each line."""
     lines: list[list[Run]] = [[]]
     for colour, text in parts:
-        for index, piece in enumerate(text.split("\n")):
-            if index:
-                lines.append([])
-            if piece:
-                lines[-1].append((colour, piece))
+        first, *rest = text.split("\n")
+        if first:
+            lines[-1].append((colour, first))
+        for piece in rest:
+            lines.append([(colour, piece)] if piece else [])
     return lines
 
 

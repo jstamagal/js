@@ -31,7 +31,6 @@ from .pieces import (
     look,
     painted,
     run_pieces,
-    theme,
     with_codes,
     wrapped,
 )
@@ -459,7 +458,7 @@ def render_run(calls: list[RunCall]) -> str:
     command that has run for a while with the tail of its own, and each picture."""
     if not calls:
         return ""
-    colours = theme()
+    colours = Theme()
     room = block_width() - 6
     rows: list[Row] = [[("", "  "), *row] for row in wrapped(_run_words(calls, colours), block_width() - 2, marks=True)]
     for call in calls:
@@ -579,7 +578,7 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, width: 
     cut. `result` None is a call still running: `live` is the tail of its
     output so far, `elapsed` how long it has run. `pictures`, for the screen,
     draws the images a finished call wrote under it (`_pictures`)."""
-    colours = theme()
+    colours = Theme()
     args = args if isinstance(args, dict) else {}
     if result is None:
         block = _Block(width or block_width(), colours, MARK)

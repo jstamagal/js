@@ -14,7 +14,7 @@ from markdown_it.token import Token
 from . import fset, settings as _settings
 from .control_sequences import CODE_ROW
 from .copy_rows import LINE, marked
-from .pieces import Row, look, painted, theme, with_codes, wrapped
+from .pieces import Row, Theme, look, painted, with_codes, wrapped
 from .text_layout import cells, char_width
 
 # commonmark with HTML off, so a tag is text; text_join off, so an escape or
@@ -67,7 +67,7 @@ class _Page:
 
     def __init__(self, tokens: list[Token]) -> None:
         self._tokens, self._at = tokens, 0
-        self._theme, self._colour = theme(), fset.colour_on()
+        self._theme, self._colour = Theme(), fset.colour_on()
         self._padding = _settings.display_value(None, "MARKDOWN_INLINE_PADDING")
         self._hard_breaks = _settings.display_value(None, "MARKDOWN_HARD_BREAKS")
 
@@ -271,7 +271,7 @@ def _column_widths(grid: list[list[Row]], width: int) -> list[int] | None:
         widths = list(map(min, widths, whole))
     widths = [each - (number < last) for number, each in enumerate(widths)]
     for column, each in zip(columns, widths, strict=True):
-        if each < max((char_width(char) for text in column for char in text if not char.isspace()), default=0):
+        if each < 2 and each < max((char_width(char) for text in column for char in text if not char.isspace()), default=0):
             return None
     return widths
 

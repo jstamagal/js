@@ -193,12 +193,4 @@ def coloured(code: str, language: str, style: str, back: str = "", tab: int = 0)
                 return [[("", line)] for line in (code.expandtabs(tab) if tab else code).split("\n")]
             lexer = _lexer("text", stripnl=False, ensurenl=False, tabsize=tab)
         codes = _codes(style, back, fset.colour_on())
-        lines: list[Row] = [[]]
-        for token, text in lexer.get_tokens(code):
-            look = codes[token]
-            for index, piece in enumerate(text.split("\n")):
-                if index:
-                    lines.append([])
-                if piece:
-                    lines[-1].append((look, piece))
-        return lines[:code.count("\n") + 1]
+        return fset.split_lines([(codes[token], text) for token, text in lexer.get_tokens(code)])[:code.count("\n") + 1]
