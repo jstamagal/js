@@ -235,8 +235,7 @@ class _Page:
             for cell in drawn:
                 # Headings stand on the rule under them, other cells hang from the top.
                 blank: list[Row] = [[] for _ in range(height - len(cell))]
-                cell[:0 if index else 0] = [] if index else blank
-                cell += blank if index else []
+                cell[:] = cell + blank if index else blank + cell
             for pieces in zip(*drawn, strict=True):
                 row: Row = [(border, " ")]
                 for number, (piece, room) in enumerate(zip(pieces, widths, strict=True)):
