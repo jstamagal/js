@@ -21,7 +21,7 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import IO, Any
 
@@ -139,6 +139,14 @@ def _balanced(messages: list[dict]) -> int:
             following += len(ids)
         at = following
     return at
+
+
+def whole(messages: list[dict], start: int = 0) -> bool:
+    """Whether `balance_orphaned_tool_calls` leaves ``messages`` from ``start``
+    on as they are."""
+    rest = messages[start:]
+    healed = balance_orphaned_tool_calls(rest)
+    return len(healed) == len(rest) and all(a is b for a, b in zip(healed, rest))
 
 
 def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
@@ -572,31 +580,35 @@ def append_message(memory_file: Path, message: dict, stamp: dict | None = None) 
 
 
 def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None = None, *,
-                     refresh_text: bool = True) -> None:
+                     refresh_text: bool = True, earlier: Sequence[list[dict]] = ()) -> None:
     """Append the live suffix, retaining replaced records in the journal.
     Each appended assistant message carries `stamp`. A loaded snapshot with
     unseen history changes raises ESTALE before any replacement is written.
-    ``refresh_text`` brings the session's `.txt` and index up to date after."""
+    ``refresh_text`` brings the session's `.txt` and index up to date after.
+    ``earlier`` are what ``messages`` was since its last save, oldest first:
+    the records are those of a save of each, in one write. Only for histories
+    that are `whole`."""
     memory_file = Path(memory_file)
     if memory_file == Path(os.devnull):
         return
     with session_store.journal(memory_file) as stream:
         saved = _on_disk(memory_file, stream, messages)
-        common = next((index for index, (old, new) in enumerate(zip(saved, messages))
-                       if old is not new and _compared(old) != _compared(new)), min(len(saved), len(messages)))
-        rollback = common < len(saved)
-        records = [_mark_record(_rollback_marker(common))] if rollback else []
-        records += [_message_record(message, stamp) for message in messages[common:]]
+        records, unchecked = [], len(messages)
+        for history in (*earlier, messages):
+            common = next((index for index, (old, new) in enumerate(zip(saved, history))
+                           if old is not new and _compared(old) != _compared(new)), min(len(saved), len(history)))
+            if common < len(saved):
+                records.append(_mark_record(_rollback_marker(common)))
+            records += [_message_record(message, stamp) for message in history[common:]]
+            unchecked = 0 if common < len(saved) else min(unchecked, common)
+            saved = history
         if records:
             _append(memory_file, records)
         if isinstance(messages, _Snapshot) and (records or stream is not None):
             messages.path, messages.revision = _file_key(memory_file), _revision(memory_file)
             # The file replays to this very list unless it leaves a tool call
             # without its result, or a result without its call.
-            unchecked = messages[0 if rollback else common:]
-            healed = balance_orphaned_tool_calls(unchecked)
-            clean = len(healed) == len(unchecked) and all(a is b for a, b in zip(healed, unchecked))
-            messages.saved = list(messages) if clean else None
+            messages.saved = list(messages) if whole(messages, unchecked) else None
     if refresh_text:
         session_text.refresh_soon(memory_file)
 

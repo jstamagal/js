@@ -174,6 +174,10 @@ class TurnBudget:
         tail. ``force`` is a provider rejection: compact whatever the budget
         believes, keeping half as much tail for each ``overflow_round``.
         Returns True when the history changed."""
+        with self._tokens.counting():
+            return await self._fit(phase, specs, force, overflow_round)
+
+    async def _fit(self, phase: str, specs: list[dict], force: bool, overflow_round: int) -> bool:
         cfg, context = self._cfg, self._context
         system, messages = self._convo.system, self._convo.messages
         if not force and not compaction_settings.get_bool(cfg, "COMPACTION_AUTO"):
@@ -283,12 +287,8 @@ class TurnBudget:
         compaction.history_rewritten(self._context)
 
     def _over_budget(self, check: _Check) -> bool:
-        """Whether the history as it is now is still over the input limit. A
-        rewrite puts new records in place of the ones it changes, so only
-        those are estimated."""
-        before = {id(message): message for message in check.history}
-        added = [message for message in self._convo.messages if before.pop(id(message), None) is None]
-        return check.excess > self._tokens.estimate(list(before.values())) - self._tokens.estimate(added)
+        """Whether the history as it is now is still over the input limit."""
+        return check.excess > self._tokens.estimate(check.history) - self._tokens.estimate(self._convo.messages)
 
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request

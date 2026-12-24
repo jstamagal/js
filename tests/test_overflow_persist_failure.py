@@ -13,15 +13,19 @@ from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
 
-def signed_history():
+def signed_history(saves=1):
+    """A history whose clearing is saved in one write or, one of its calls
+    being without a result, in two ``saves``."""
     messages = _tool_history(30)
     messages[2]["reasoning_blocks"] = [{"type": "thinking", "thinking": "thought", "signature": "signed"}]
+    if saves == 2:
+        messages.remove(next(message for message in reversed(messages) if message["role"] == "tool"))
     return messages
 
 
 @pytest.mark.parametrize("fail_at", [1, 2])
 def test_direct_recovery_restores_original_objects_when_required_persist_fails(tmp_path, monkeypatch, fail_at):
-    setup = _Setup(tmp_path, signed_history())
+    setup = _Setup(tmp_path, signed_history(saves=fail_at))
     before = list(setup.messages)
     expected = deepcopy(before)
     real_persist = microcompact.M.persist_messages
@@ -46,7 +50,7 @@ def test_direct_recovery_restores_original_objects_when_required_persist_fails(t
 
 @pytest.mark.parametrize("fail_at", [1, 2])
 def test_turn_recovery_does_not_rebuild_or_summarize_after_required_persist_failure(tmp_path, monkeypatch, fail_at):
-    setup = _Setup(tmp_path, signed_history())
+    setup = _Setup(tmp_path, signed_history(saves=fail_at))
     before = list(setup.messages)
     ai_before = setup.convo.ai
     setup.convo.traced()

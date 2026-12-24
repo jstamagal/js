@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import ai
+import pytest
+import turn_driver
 from test_compaction_rehydration import compaction_rehydration
 
-from js import compaction, microcompact, provider_errors, result_caps, snippets
+from js import compaction, memory, microcompact, provider_errors, result_caps, snippets
 from js.toolkit import ToolContext
 
 
@@ -189,6 +191,29 @@ def test_recovery_records_failure_with_original_tool_bodies(monkeypatch, tmp_pat
     assert (record["operation"], record["stage"]) == ("tool-result-clearing", "failure")
     assert "clear failed" in record["detail"]
     assert record["id"] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_chat_cleared_in_several_rounds_reloads_as_it_is_live(tmp_path, capsys, answered):
+    cfg = turn_driver.config(tmp_path, {"COMPACTION_KEEP_TOOL_RESULTS": 8})
+    call = {"id": "early", "type": "function", "function": {"name": "read", "arguments": "{}"}}
+    messages = [{"role": "assistant", "content": "", "tool_calls": [call]}]
+    if answered:
+        messages.append({"role": "tool", "tool_call_id": "early", "name": "read", "content": "short"})
+    for i in range(12):
+        messages.append({"role": "assistant", "content": f"step {i}", "tool_calls": [{**call, "id": f"c{i}"}]})
+        messages.append({"role": "tool", "tool_call_id": f"c{i}", "name": "read", "content": f"{i} " * 500})
+    memory.persist_messages(cfg.session_file, messages)
+    live = memory.load_replay_messages(cfg.session_file)
+    if not answered:
+        live[:] = [message for message in live if message.get("tool_call_id") != "early"]
+    live.append({"role": "user", "content": "not saved yet"})
+    rounds = iter([True, True, False])
+
+    cleared, _ = microcompact.clear_for_budget(live, cfg=cfg, trigger={}, over_budget=lambda: next(rounds))
+
+    assert cleared == 10
+    assert memory.load_replay_messages(cfg.session_file) == memory.balance_orphaned_tool_calls(live)
 
 
 def test_recovery_records_no_eligible_results(tmp_path, capsys):
