@@ -326,7 +326,7 @@ class ChatProvider:
 
     def _refused(self, response: httpx2.Response, model_id: str) -> ai.ProviderAPIError:
         message, body = f"Error code: {response.status_code}", response.text.strip()
-        with suppress(ValueError):
+        with suppress(ValueError, RecursionError):
             body = json.loads(body)
         if isinstance(body, dict):
             body = body.get("error", body)
@@ -414,11 +414,12 @@ def _without_none(value: Any) -> Any:
 
 
 def _usage(sent: dict[str, Any]) -> ai.types.usage.Usage:
+    completion, prompt = sent.get("completion_tokens_details"), sent.get("prompt_tokens_details")
     return ai.types.usage.Usage(
         input_tokens=sent.get("prompt_tokens") or 0,
         output_tokens=sent.get("completion_tokens") or 0,
-        reasoning_tokens=(sent.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-        cache_read_tokens=(sent.get("prompt_tokens_details") or {}).get("cached_tokens"),
+        reasoning_tokens=completion.get("reasoning_tokens") if isinstance(completion, dict) else None,
+        cache_read_tokens=prompt.get("cached_tokens") if isinstance(prompt, dict) else None,
         raw=_without_none(sent),
     )
 
