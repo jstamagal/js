@@ -287,13 +287,38 @@ def test_a_tick_redraws_only_when_a_line_on_screen_reads_otherwise():
         async with live_screen(status=lambda width: f"clock {clock['now']}") as live:
             live.paint()
             asked: list[int] = []
-            live.windows.invalidate = lambda: asked.append(1)
+            live.app.invalidate = lambda: asked.append(1)
             for _ in range(5):
                 live.windows.refresh()
             assert not asked
             clock["now"] = "12:01"
             live.windows.refresh()
             assert asked
+
+    asyncio.run(main())
+
+
+def test_what_changes_while_a_tick_reads_the_screen_is_in_its_frame():
+    said = {"status": "old", "topbar": "old"}
+
+    def status(width: int) -> str:
+        if said["status"] == "new" and said["topbar"] == "old":
+            # Another thread's work, after the tick has read the top bar.
+            said["topbar"] = "new"
+            live_now[0].windows.invalidate()
+        return said["status"]
+
+    live_now: list = []
+
+    async def main() -> None:
+        async with live_screen(status=status, topbar=lambda width: said["topbar"]) as live:
+            live_now.append(live)
+            live.paint()
+            said["status"] = "new"
+            live.windows.refresh()
+            live.paint()
+            rows = live.app.renderer.last_rendered_screen.data_buffer
+            assert "".join(rows[0][x].char for x in range(3)) == "new"
 
     asyncio.run(main())
 

@@ -355,3 +355,14 @@ def test_x_on_an_agent_that_has_ended_says_so_and_asks_nothing():
     note = view.stop()
 
     assert view.armed is None and job.workers[0].handle in note
+
+
+def test_a_pane_that_fails_leaves_the_rest_of_the_screen():
+    view = agents_view.AgentsView(lambda: [_job()])
+    view.fragments = lambda *_args: 1 / 0
+    frames: list[list[str]] = []
+
+    lines, _shown = _drive(["\x17a", "\x1b", "hello", "\r"], view, frames)
+
+    assert lines == ["hello"]
+    assert _status_bar(frames[-1])

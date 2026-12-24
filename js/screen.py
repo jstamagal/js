@@ -1060,8 +1060,8 @@ def build_app(
         now = {text: text() for text in list(drawn)}
         if now != drawn:
             drawn.update(now)
-            windows.invalidate()
-            frame["asked"], frame["read"] = False, True
+            frame["read"] = True
+            app.invalidate()
 
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
@@ -1299,10 +1299,11 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         # line and a row of the window above it stay on screen.
         return max(3, rows - 4)
 
-    @watched
     def _lines() -> list[frames.Line]:
         size = _screen_size()
         return frames.lines_of(agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows)))
+
+    lines = watched(_lines, [])
 
     def _title() -> str:
         # A rule across the pane's top naming it, as a window's label names
@@ -1311,7 +1312,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         return lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead))
 
     kb = KeyBindings()
-    pane = frames.Lines(lambda _columns, _rows: _lines(), kb, lambda: _most(_screen_size().rows))
+    pane = frames.Lines(lambda _columns, _rows: lines(), kb, lambda: _most(_screen_size().rows))
 
     def focus_pane() -> None:
         agents.shown = True
