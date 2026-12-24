@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import weakref
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -58,6 +59,17 @@ def _asyncgen_shutdown_filter(previous: Callable[..., None] | None) -> Callable[
             loop.default_exception_handler(context)
 
     return handler
+
+
+_in_line: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+async def one_per_pass() -> None:
+    """Return to one waiting coroutine per pass of the loop, in the order they
+    came. For a step that takes milliseconds and that many subagents reach at
+    once: between two passes the loop reads the keys and draws the screen."""
+    async with _in_line.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
+        await asyncio.sleep(0)
 
 
 @contextlib.contextmanager

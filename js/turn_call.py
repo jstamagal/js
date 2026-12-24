@@ -36,6 +36,7 @@ from . import (
     model_client,
     model_metadata,
     output,
+    owning_loop,
     provider_errors,
     retry,
     settings as _settings,
@@ -311,6 +312,7 @@ class ModelCaller:
         """The tool specs the next request sends, with the convo made ready
         for them. ``phase`` names the budget check a call's first request
         gets; None for a request sent again."""
+        await owning_loop.one_per_pass()
         if self._mcp_host is not None:
             await self._mcp_host.refresh()
         self._tell_definitions()
@@ -416,6 +418,7 @@ class ModelCaller:
         # stub patched onto stream_model_async that returns a result directly)
         # so the seam accepts either shape.
         result = await pending if inspect.isawaitable(pending) else pending
+        await owning_loop.one_per_pass()
         self._sink.close(getattr(result.usage, "reasoning_tokens", None))
         return result
 
