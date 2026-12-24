@@ -61,7 +61,12 @@ Wrong text
 - [ ] settings_ui.json says a deleted example tool comes back. Since 549f0c64 it does not.
 
 Tool changes under discussion
-- read, write, edit: a Rust version that matches Pi 1.11.0 exactly is being written outside the repo. **Comparison pending**: the same 3,732 calls through real Pi 1.11.0 and the Rust tools, comparing replies and saved files. Results go here.
+- read, write, edit: a Rust version matching Pi 1.11.0 is written and compared, not yet in the repo. Code: /tmp/claude-1008/s/467295354075/scratchpad/pi-rust (a temp folder; a reboot can clear it), comparison in pi-parity beside it.
+  - Result, 2026-12-24: 49,353 calls through real Pi 1.11.0 and the Rust program, replies and saved files compared. 12 differ: 11 are image contents, which the Rust version only names, and one is /proc/cpuinfo, which changes by itself.
+  - Edits of one file started together wait for each other, as in Pi: 0 of 1,200 lost.
+  - Milliseconds on a 1,375-line file, js now / Pi / Rust inside a process / Rust started for each call: whole read 0.67 / 0.41 / 0.04 / 0.53, exact edit 0.47 / 0.58 / 0.42 / 0.58, loose edit 2.78 / 1.42 / 0.46 / 0.73, write 0.45 / 0.39 / 0.38 / 0.55.
+  - Not in it: opening and resizing images, the diff Pi shows on screen, js's jail and its check for files changed since they were read.
+  - icu_normalizer is locked to 2.3.0 (Unicode 17, as in Node 26.15); 2.4 differs from Pi on 71 characters.
 - js's own Pi tools, same calls: `pi_read` and `pi_write` behave as Pi 1.7.0 does, apart from error wording. `pi_edit` has not since 9018348d, which made it follow `patch`: Pi rewrites the lines of a loose match in plain quotes and dashes, js keeps the file's own. 1.11.0 also takes file names exactly as written, a leading @ included.
 - What Pi's tools lack and js has: refusing to overwrite a file changed since it was read, PDFs, notebooks, refusing binaries, refusing to edit invalid UTF-8 (Pi damages it), skills offered by path, files re-attached after compaction.
 - Speed is not a reason for Rust: a read or an edit takes 0.3 to 0.5 ms in Python now, about what starting a process costs.
