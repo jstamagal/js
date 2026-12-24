@@ -644,7 +644,8 @@ def vi_cases(sf: dict) -> list[ReplCase]:
     mode on and back off through the ex line, which works from any vi state."""
     out: list[ReplCase] = []
     # vi mode: a multi-line input and the ex line
-    vi = lambda s: s.line("/set EDITING_MODE vi", None)  # noqa: E731
+    # said by js, or keys typed at once go to the mode before it
+    vi = lambda s: s.line("/set EDITING_MODE vi", shows_to("to: vi", "to: vi"))  # noqa: E731
     # ggdG: every line a sample left in the input, where `clear` empties one
     emacs = lambda s: (s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
                        s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"), s.settle(120, 3),
@@ -807,8 +808,8 @@ def _calls(*calls: tuple[str, dict]) -> str:
 
 def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
     """A turn started; ``key`` timed to js saying the turn is interrupted:
-    the notice below this turn's own prompt, not one an earlier sample left
-    on screen (hammered, a running row's timer changes the screen before it)."""
+    the notice below this turn's own prompt or answer, not one an earlier
+    sample left on screen (hammered, a running row's timer changes the screen before it)."""
     tid = s.token()
     tag = f"tag={tid}"
     mine = re.compile(rf"{tid}r?-\d{{4}}")
@@ -830,9 +831,10 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
     s.term.drain()
 
     def interrupted(sc: Screen, before: Snapshot) -> bool:
-        # rows are the screen's width, so joined they put a wrapped prompt back together
+        # its first mention on screen: each chunk of the answer names the turn too, and a slow js
+        # has scrolled the prompt away
         text = "".join(transcript(sc.lines))
-        asked = text.rfind(tag)
+        asked = text.find(tid)
         return asked >= 0 and stopped in text[asked:]
 
     ms = s.key(key, interrupted)
