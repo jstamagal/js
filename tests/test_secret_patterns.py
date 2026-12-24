@@ -61,9 +61,10 @@ def test_an_older_checkout_runs_its_own_envctx(tmp_path):
 
 @needs_cc
 def test_envctx_puts_a_tilde_only_for_the_home_itself(tmp_path):
-    result = run_envctx(tmp_path, ["cd /home/u2/x", "cd /home/u.old/x", "cd /home/u/x"],
+    others = ["cd /home/u2/x", "cd /home/u.old/x", "cd /home/u+old", "cd /mnt/home/u/x"]
+    result = run_envctx(tmp_path, [*others, "cp box:/home/u/x /home/u", "cc -I/home/u/x"],
                         HOME="/home/u", JS_HOME=str(tmp_path / ".js"))
-    assert history(result.stdout) == ["cd /home/u2/x", "cd /home/u.old/x", "cd ~/x"]
+    assert history(result.stdout) == [*others, "cp box:~/x ~", "cc -I~/x"]
 
 
 def history(out: str) -> list[str]:

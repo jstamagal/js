@@ -462,9 +462,21 @@ static void scrub_token(const char *t, char *out, size_t cap) {
 
 /* whether a file name goes on at p: /home/u2 and /home/u.old are not in /home/u */
 static int name_goes_on(const char *p) {
-  if (*p == '.')
+  while (*p == '.')
     p++;
-  return isalnum((unsigned char)*p) || *p == '_' || *p == '-' || (*p & 0x80);
+  return isalnum((unsigned char)*p) || (*p && strchr("_-+@~", *p)) || (*p & 0x80);
+}
+
+/* whether the path at p starts there, not in /mnt/home/u: after a space or a
+   mark that ends a word, and in file:///home/u and -I/home/u */
+static int path_starts(const char *line, const char *p) {
+  const char *w = p;
+  while (w > line && isalnum((unsigned char)w[-1]))
+    w--;
+  if (w < p)
+    return w > line && w[-1] == '-' && (w - 1 == line || isspace((unsigned char)w[-2]));
+  return p == line || isspace((unsigned char)p[-1]) || strchr("\"'`=:,;(<>|&{[@", p[-1]) ||
+         (p - line > 2 && !strncmp(p - 3, "://", 3));
 }
 
 static void scrub(const char *in, char *out, size_t cap) {
@@ -473,7 +485,7 @@ static void scrub(const char *in, char *out, size_t cap) {
   if (HOMELEN) {
     size_t o = 0;
     for (const char *p = in; *p && o < sizeof home_folded - 2;) {
-      if (!strncmp(p, HOMEDIR, HOMELEN) && !name_goes_on(p + HOMELEN)) {
+      if (!strncmp(p, HOMEDIR, HOMELEN) && !name_goes_on(p + HOMELEN) && path_starts(in, p)) {
         home_folded[o++] = '~';
         p += HOMELEN;
       } else
