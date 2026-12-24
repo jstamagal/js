@@ -4,14 +4,14 @@ import sqlite3
 
 import pytest
 
-from js import session_index
+from js import session_index, session_text
 
 
 @pytest.mark.parametrize("statement", ["DELETE FROM docs", "DELETE FROM sessions", "COMMIT"])
 @pytest.mark.parametrize("error_type", [sqlite3.OperationalError, KeyboardInterrupt])
 def test_failed_forget_rolls_back_on_same_connection(tmp_path, monkeypatch, statement, error_type):
     path = tmp_path / "session.jsonl"
-    session_index.store(path, {"title": "keep"}, [(1, "user", None, "searchable text")], [], size=1, mtime_ns=1)
+    session_index.store(path, session_text._Transcript(title="searchable text"), size=1, mtime_ns=1)
     connection = session_index._connection()
     original_sessions = connection.execute("SELECT * FROM sessions").fetchall()
     original_docs = connection.execute("SELECT rowid, * FROM docs").fetchall()
@@ -42,7 +42,7 @@ def test_failed_forget_rolls_back_on_same_connection(tmp_path, monkeypatch, stat
 
     assert session_index._connection() is connection
     neighbor = tmp_path / "neighbor.jsonl"
-    session_index.store(neighbor, {"title": "next"}, [(1, "user", None, "neighbor")], [], size=2, mtime_ns=2)
+    session_index.store(neighbor, session_text._Transcript(title="neighbor"), size=2, mtime_ns=2)
     session_index.forget(path)
     assert not connection.in_transaction
     assert connection.execute("SELECT path FROM sessions").fetchall() == [(str(neighbor.resolve()),)]

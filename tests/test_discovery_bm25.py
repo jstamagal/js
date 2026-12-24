@@ -98,6 +98,9 @@ def test_mcp_input_schema_is_searched(tmp_path):
     from js.mcp_config import MCPConfiguration, MCPServer
 
     class Client:
+        capabilities = {'tools': {}}
+        instructions = ''
+
         def __init__(self, factory, **kwargs):
             self.initialized = False
 

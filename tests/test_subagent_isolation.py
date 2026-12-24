@@ -13,7 +13,7 @@ from tool_loading import after_loading, callable_names
 from js import context_window, runtime, snippets
 from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
@@ -217,7 +217,7 @@ def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
         messages.append({"role": "tool", "tool_call_id": "read-1", "name": "read", "content": "found"})
         checkpoint()
         # What a kill here would leave behind.
-        on_disk.append([m["role"] for m in load_messages(cfg.session_file)])
+        on_disk.append([m["role"] for m in load_replay_messages(cfg.session_file)])
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
@@ -504,7 +504,7 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
     assert "WORKERX SYSTEM" in str(seen["system"])
     assert "---" not in str(seen["system"])
     assert session_file.exists()
-    history = load_messages(session_file)
+    history = load_replay_messages(session_file)
     # The catalog search and the load, then the loaded tool's definition.
     assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant", "tool", "user", "assistant"]
     assert "jev" in discovery.told_definitions(history[5:6])
@@ -534,7 +534,7 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     assert len(seen_tools) == 2
     assert all(set(names) == {"jev", "tool_discovery", *BOARD_TOOLS} for names in seen_tools)
     assert seen_message_counts[1] > seen_message_counts[0]
-    history = load_messages(session_file)
+    history = load_replay_messages(session_file)
     # The load and the loaded tool's definition, then the resumed turn.
     assert [m["role"] for m in history] == ["user", "assistant", "tool", "user", "assistant", "user", "assistant"]
     # The first turn loads the child tool; resume retains it without reloading.
@@ -568,7 +568,7 @@ def test_a_resumed_subagent_sends_the_prompt_and_tools_it_started_with(monkeypat
     assert "WORKER" in sent[0][0] and "1" in sent[0][0]
     assert sent[1] == sent[0]
     session_file = tmp_path / ".js" / "var" / "sessions" / "defaultagent" / "auto" / "agents" / "resume-me" / "session.jsonl"
-    users = [m["content"] for m in load_messages(session_file) if m["role"] == "user"]
+    users = [m["content"] for m in load_replay_messages(session_file) if m["role"] == "user"]
     assert users == ["first", snippets.render("prompt-changed"), "second"]
 
 

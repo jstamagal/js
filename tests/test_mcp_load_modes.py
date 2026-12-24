@@ -14,7 +14,6 @@ import pytest
 
 from js import mcp_config, runtime
 from js.mcp.host import MCPHost
-from js.mcp.types import CallToolResult
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import discovery
 from js.toolkit.core import ToolContext
@@ -25,9 +24,11 @@ class Client:
     """A server with two tools; `broken` names servers that do not start."""
     started: list[str] = []
     broken: set[str] = set()
+    capabilities = {"tools": {}}
+    instructions = ""
 
     def __init__(self, factory, **kwargs):
-        self.name = factory()._name
+        self.name = factory().name
         self.initialized = False
 
     async def initialize(self, *, timeout=None):
@@ -40,8 +41,8 @@ class Client:
         return [{"name": "term_start", "description": "run a command", "inputSchema": {"type": "object"}},
                 {"name": "term_stop", "description": "stop it", "inputSchema": {"type": "object"}}]
 
-    async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
-        return CallToolResult(content=[{"type": "text", "text": f"{self.name} ran {name}"}])
+    async def call_tool(self, name, arguments, *, timeout=None):
+        return {"content": [{"type": "text", "text": f"{self.name} ran {name}"}]}
 
     async def close(self):
         pass

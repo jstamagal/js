@@ -785,7 +785,7 @@ class TurnToolSurface:
                                or (not folded_kind and host.is_server_source(source, self._reach))):
                 # The host applies source aliases and MCP query scoping.
                 entries: Iterable[CatalogEntry] = self._alias_mcp_catalog(await host.discover(
-                    query=query, rank=False, aliases=self.public_aliases,
+                    query=query, aliases=self.public_aliases,
                     source="" if folded_source == "mcp" else source, reach=self._reach,
                 ))
                 if everything:

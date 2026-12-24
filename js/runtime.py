@@ -53,7 +53,6 @@ from . import (
     usage as usage_mod,
 )
 from .config import Config, vision_enabled_for_model
-from .mcp import host as mcp_hosts
 from .reasoning_display import ReasoningDisplay
 from .sampling import Sampling
 from .toolkit import policy as tool_policy
@@ -617,7 +616,9 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     active_context = tool_context or T.STOCK_CONTEXT
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):
-        mcp_host = mcp_hosts.MCPHost(cfg.mcp, telemetry=telemetry)
+        from .mcp.host import MCPHost  # only a run with servers pays for the client
+
+        mcp_host = MCPHost(cfg.mcp, telemetry=telemetry)
     try:
         # A fresh registry rechecks current policy and aliases while restoring the
         # session's visibility. Marks survive compaction and process restarts.

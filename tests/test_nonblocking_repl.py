@@ -17,7 +17,7 @@ from js.config import from_env
 from js.mcp.client import MCPClient
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
-from js.memory import load_messages
+from js.memory import load_replay_messages
 
 
 def _session_file(tmp_path):
@@ -41,7 +41,7 @@ def test_nonblocking_repl_runs_a_turn_and_persists(monkeypatch, tmp_path):
 
     _drive_async_repl(monkeypatch, tmp_path, ["please do the thing"], run_turn_async_stub)
 
-    reloaded = load_messages(_session_file(tmp_path))
+    reloaded = load_replay_messages(_session_file(tmp_path))
     assert [m["role"] for m in reloaded] == ["user", "assistant"]
     assert reloaded[0]["content"] == "please do the thing"
     assert reloaded[1]["content"] == "did the thing"
@@ -52,7 +52,7 @@ def test_nonblocking_repl_empty_line_then_eof_is_clean(monkeypatch, tmp_path):
         raise AssertionError("no turn should run for a blank line")
 
     _drive_async_repl(monkeypatch, tmp_path, ["   "], run_turn_async_stub)
-    assert load_messages(_session_file(tmp_path)) == []
+    assert load_replay_messages(_session_file(tmp_path)) == []
 
 
 def test_nonblocking_repl_skill_line_sends_user_only_skill(monkeypatch, tmp_path):
@@ -72,7 +72,7 @@ def test_nonblocking_repl_skill_line_sends_user_only_skill(monkeypatch, tmp_path
     assert len(turns) == 1
     assert "user-only body" in turns[0]
     assert "check the plan" in turns[0]
-    reloaded = load_messages(_session_file(tmp_path))
+    reloaded = load_replay_messages(_session_file(tmp_path))
     assert [m["role"] for m in reloaded] == ["user", "assistant"]
     assert "user-only body" in str(reloaded[0]["content"])
 
@@ -131,7 +131,7 @@ def test_mcp_channel_wakes_idle_repl_and_persists_literal_content(monkeypatch, t
     assert len(turns) == (2 if busy else 1)
     assert content in turns[-1]
     assert "42" in turns[-1]
-    reloaded = load_messages(_session_file(tmp_path))
+    reloaded = load_replay_messages(_session_file(tmp_path))
     assert [m["role"] for m in reloaded] == ["user", "assistant"] * len(turns)
     assert reloaded[-2]["content"] == turns[-1]
     assert host.channel_sink is None

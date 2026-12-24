@@ -38,7 +38,7 @@ NO = "no"
 ERROR = "error"
 
 # The last line of a finished shell command's result: its exit and how long it ran.
-SHELL_EXIT = re.compile(r"\[exit (-?\d+), \d+(?:\.\d+)?s\]")
+SHELL_EXIT = re.compile(r"\[exit (-?\d+), \d+(?:\.\d+)?s\]\n?\Z")
 # How the result of a shell job stopped with action="kill" opens.
 KILLED = "killed handle "
 
@@ -52,10 +52,10 @@ class Outcome:
 def shell_exit(text: str) -> tuple[int, str] | None:
     """A finished shell result's exit and the text before its exit line; None
     for text that does not end with one."""
-    end = len(text) - text.endswith("\n")
-    start = text.rfind("\n", 0, end) + 1
-    found = SHELL_EXIT.fullmatch(text, start, end)
-    return None if found is None else (int(found.group(1)), text[:start])
+    found = SHELL_EXIT.match(text, text.rfind("\n", 0, max(0, len(text) - 1)) + 1)
+    if found is None:
+        return None
+    return int(found.group(1)), text[:found.start()]
 
 
 def _answer_table() -> Any:

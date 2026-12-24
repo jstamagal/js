@@ -6,8 +6,7 @@ import textwrap
 
 import pytest
 
-from js.mcp.client import MCPClient, MCPClientError, TransportError
-from js.mcp.protocol import PeerClosedError
+from js.mcp.client import Connection, MCPClient, MCPClientError
 from js.mcp.transports import StdioTransport
 
 SERVER = textwrap.dedent("""
@@ -56,7 +55,7 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
         client = MCPClient(factory, reconnect_backoff=0, reconnect_attempts=2)
         try:
             await client.initialize(timeout=2)
-            original_peer = client.peer
+            original_peer = client.connection
             process = transports[0].process
             assert process is not None
             if method == "tools/call":
@@ -65,14 +64,14 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
                 call = client.list_prompts(timeout=0.05)
             with pytest.raises(MCPClientError, match="timed out"):
                 await call
-            assert client.peer is original_peer
+            assert client.connection is original_peer
             assert client.initialized
             assert process.returncode is None
             assert original_peer.requests_in_flight == 0
             result = await client.call_tool("stats", {}, timeout=2)
-            assert result.structured_content[method] == 1
+            assert result["structuredContent"][method] == 1
             assert await client.list_tools(timeout=2) == []
-            assert client.peer is original_peer
+            assert client.connection is original_peer
             assert transports[0].process is process
             assert len(transports) == 1
             assert original_peer.requests_in_flight == 0
@@ -83,6 +82,35 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("error", [TransportError("timeout"), PeerClosedError(), ConnectionError(), OSError()])
-def test_real_transport_failures_still_reconnect(error):
-    assert MCPClient._is_transport_failure(error)
+def test_a_progress_report_for_a_request_that_ran_out_leaves_the_connection_up():
+    class Transport:
+        protocol_version = "2025-06-18"
+
+        def __init__(self):
+            self.incoming = asyncio.Queue()
+
+        async def send(self, message):
+            if message["method"] == "notifications/cancelled":
+                self.incoming.put_nowait({"jsonrpc": "2.0", "method": "notifications/progress",
+                                          "params": {"progressToken": "t", "progress": 1}})
+                await asyncio.sleep(0.02)   # a POST takes a round trip
+            elif message["method"] == "tools/list":
+                self.incoming.put_nowait({"jsonrpc": "2.0", "id": message["id"], "result": {"tools": []}})
+
+        async def receive(self):
+            return await self.incoming.get()
+
+        async def close(self):
+            self.incoming.put_nowait(None)
+
+        def output_tail(self):
+            return ""
+
+    async def scenario():
+        connection = Connection(Transport(), lambda method, params: None)
+        with pytest.raises(MCPClientError, match="timed out"):
+            await connection.request("tools/call", {}, timeout=0.02, progress_token="t")
+        assert await connection.request("tools/list", {}, timeout=2) == {"tools": []}
+        await connection.close()
+
+    asyncio.run(scenario())

@@ -33,10 +33,10 @@ def test_unsupported_resource_subscription_is_explicit_error(resources, method):
         client = MCPClient(server.factory)
         try:
             await client.initialize()
-            peer = client.peer
+            peer = client.connection
             with pytest.raises(CapabilityError):
                 await getattr(client, method)("file:///item")
-            assert client.peer is peer
+            assert client.connection is peer
             assert client.initialized
             assert not server.subscriptions
             assert all(message.get("method") not in {"resources/subscribe", "resources/unsubscribe"}

@@ -201,7 +201,7 @@ async def wire(mode):
         {
             "finishes": error is None and messages[-1]["content"] == "finished",
             "effects_once": len(effects) == expected_effects,
-            "reload_matches": M.load_messages(cfg.session_file) == messages,
+            "reload_matches": M.load_replay_messages(cfg.session_file) == messages,
             "cache_input_inclusive": all(
                 s["prompt_tokens"] == 63000 and s["cached_tokens"] == 62900 for s in stats
             )

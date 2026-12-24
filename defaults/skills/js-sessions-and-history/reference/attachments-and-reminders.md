@@ -145,7 +145,8 @@ queue.
 Reminders are message content, so they are stored in `session.jsonl` and shown in
 `session.txt`. `memory.HARNESS_USER_TAGS` = `js-reminder`, `compaction-summary`,
 `post-compaction-files`: a user message whose content **starts** with `<tag>` is
-harness text. Only the picker preview and `memory.turn_cut_off` filter on it.
+harness text. Only the picker preview, the turn counts and `memory.turn_cut_off` filter
+on it.
 When mining, strip `<js-reminder>…</js-reminder>` blocks from user text and skip
 messages that start with one of those tags.
 
