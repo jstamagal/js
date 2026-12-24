@@ -506,3 +506,11 @@ def test_the_roles_reset_while_the_fallbacks_of_one_are_open_close_its_list():
         screen.key(key, key)
     assert not _roles()
     screen.top().body(80, 24)
+
+
+def test_a_typed_model_whose_provider_name_cannot_be_is_not_saved(monkeypatch):
+    # Saved, it would stop the screen itself from opening again.
+    drive(monkeypatch, _role("tiny") + ENTER + DRAW + "bad!/x" + ENTER + DRAW + ENTER + DRAW + ESC + "q" + "q", "q")
+    cli.main(["auth", "login"])
+    assert not _roles()
+    assert cli.main(["auth", "login"]) == 0

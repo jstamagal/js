@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`js auth login` saves no model whose provider name cannot be.** One such as `bad!/x`, typed in the model picker, was written to the settings file, and neither the screen nor a run started after that.
+
 - **`js auth login`: the Roles tab survives a reset of all roles.** With the fallbacks of one open, `^R` on the setting left its list open over nothing, and going back there blanked the screen.
 
 - **A query in a base URL stays at the end of what js asks the server.** The model list and the context window and vision probes put their path after it, so a server behind `?key=...` told js nothing.
