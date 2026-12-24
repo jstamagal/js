@@ -159,7 +159,8 @@ none free says `no window: WINDOW_MAX (N) windows are open`, the rest say
 nothing of a window. The end line says `ok`, `error` or `cancelled`. The
 lines are the output events `subagent_start` and `subagent_end`
 (`js/output.py`), formatted through the `SUBAGENT_STARTED` and
-`SUBAGENT_FINISHED` entries. A subagent with no window to show it draws
+`SUBAGENT_FINISHED` entries. In the REPL window of the agent that started it a
+subagent has one dim row, which the end line replaces (red for `error`). A subagent with no window to show it draws
 nothing else, kernel cells included. Swarm agents run on
 their own path (`js/swarm_run.py`) and report through the swarm's event
 stream instead.

@@ -97,5 +97,5 @@ def _row(args: dict, text: str | None) -> Row:
 def tools() -> tuple[Tool, ...]:
     return (
         Tool("skill", load_description("skill"), skill, {"name": {"type": "string", "description": load_parameter_description('skill', 'name')}}, required=("name",), read_only=True,
-             presentation=Presentation(key=("name",), row=_row)),
+             presentation=Presentation(key=("name",), row=_row, counts="skill")),
     )

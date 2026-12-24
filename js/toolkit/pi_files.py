@@ -345,7 +345,7 @@ def tools() -> tuple[Tool, ...]:
             "path": parameter("pi_read", "path"),
             "offset": parameter("pi_read", "offset", "number"),
             "limit": parameter("pi_read", "limit", "number"),
-        }, required=("path",), read_only=True, presentation=Presentation(key=("path",), fold_noun="read")),
+        }, required=("path",), read_only=True, presentation=Presentation(key=("path",), counts="read")),
         Tool("pi_edit", load_description("pi_edit"), pi_edit, {
             "path": parameter("pi_edit", "path"),
             "edits": {
@@ -359,9 +359,9 @@ def tools() -> tuple[Tool, ...]:
                 },
             },
         }, required=("path", "edits"), prepare_args=_prepare_edits,
-            presentation=Presentation(key=("path",), unlisted=("edits",), note="edits")),
+            presentation=Presentation(key=("path",), unlisted=("edits",), note="edits", counts="edit")),
         Tool("pi_write", load_description("pi_write"), pi_write, {
             "path": parameter("pi_write", "path"),
             "content": parameter("pi_write", "content"),
-        }, required=("path", "content"), presentation=Presentation(key=("path",), unlisted=("content",))),
+        }, required=("path", "content"), presentation=Presentation(key=("path",), unlisted=("content",), counts="edit")),
     )

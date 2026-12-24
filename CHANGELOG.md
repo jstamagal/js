@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The REPL is calm.** The tool calls between two pieces of text are one dim row that says what they did: `read 3 files, edited 2 files +12 −3, ran 4 commands · 1 failed`. A call that failed has its command and the end of its error under it, a command that runs for more than a second its last lines, a subagent one row that changes when it ends; a kernel cell is counted, not drawn as a panel; Ctrl-O opens the row to every call, whole (`TOOLS_DISPLAY` 1, the default). Reasoning is hidden unless `REASONING_DISPLAY` says otherwise. The start is one line, the run line shows at `NET_DISPLAY` 3, code has no rules around it and inline code no padding, and links and code are drawn in colours that read on a dark and on a light terminal. A resumed chat leaves out the reminders js wrote itself, and `/new` no longer calls its new chat an empty session.
+
+- **The board panel has one row a subagent**, its newest note, in white on teal, and the row goes once the subagent has ended and the main agent has its result. `COLOR_BOARD_BACKGROUND` and `COLOR_BOARD_TEXT` change it.
+
 - **`--debug` shows everything**, in the REPL too: tool calls, requests and reasoning at 3. `-d` is ignored.
 
 - **Tokens per second count the time the model wrote**, from its first token to its last, reasoning and tool calls included. The wait for the first token was in it, so a slow start read as a slow model.

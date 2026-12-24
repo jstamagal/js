@@ -255,6 +255,7 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
     span = scroll.exchange(folded)
     span.close(folded, expanded=whole)
     scroll.append("after\n")
+    scroll.mark_on_screen(0, scroll.line_count)
 
     def rows() -> list[str]:
         return [row for row in SGR.sub("", scroll.text).splitlines() if row.strip()]
@@ -273,7 +274,7 @@ def test_a_folded_long_result_keeps_no_parsed_copy_of_it(monkeypatch):
     closed, parsed = [], []
 
     class Exchange:
-        def open(self, rendered):
+        def update(self, rendered, expanded=None):
             pass
 
         def close(self, rendered, expanded=None):
@@ -293,6 +294,7 @@ def test_a_folded_long_result_keeps_no_parsed_copy_of_it(monkeypatch):
     result = "".join(f"line {n}\n" for n in range(500)) + "[exit 0, 0.1s]"
     opened = console.trace_call(telemetry, context, "shell", args)
     console.trace_result(telemetry, context, "shell", result, args=args, exchange=opened)
+    console.settle_tool_trace(telemetry)
     gc.collect()
 
     assert parsed and all(screen() is None for screen in parsed)

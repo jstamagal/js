@@ -13,6 +13,7 @@ stops startup with one line naming the path. The layers over it are
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import os
 import sys
@@ -717,8 +718,24 @@ def display_value(settings: dict | None, key: str) -> Any:
     holds it, so a `/set` reaches what every running agent, at any depth,
     draws next. Any other setting, or one that store does not hold, is read
     from ``settings``, the store of the agent drawing; its `defaults/settings.json`
-    value when that does not hold it either."""
+    value when that does not hold it either. ``settings`` comes first while
+    the demo draws (`drawing_samples`)."""
+    if _samples.get() and settings and key in settings:
+        return knob(settings, key)
     return knob(_screen_settings if _screen_settings and key in _screen_settings and is_display(key) else settings, key)
+
+
+_samples: ContextVar[bool] = ContextVar("js_drawing_samples", default=False)
+
+
+@contextlib.contextmanager
+def drawing_samples():
+    """The body draws samples, each under the settings it names."""
+    token = _samples.set(True)
+    try:
+        yield
+    finally:
+        _samples.reset(token)
 
 
 _live_settings: ContextVar[dict | None] = ContextVar("js_live_settings", default=None)

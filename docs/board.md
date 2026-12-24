@@ -154,11 +154,12 @@ Every room echoes its messages, as text, to `var/log/board.log` (`Room.set_echo`
 
     06:29:41 repl-2026-12-18-06-29-573611 t1.1 -> main changed: outside its folder: wrote ~/.config/app/settings.txt
 
-The REPL pins what the main agent's seat received at the top of its screen,
-in the board panel (`js/board_panel.py`): one row a message, newest at the
-bottom, its sender's handle, kind and first line, the latest
-`BOARD_LINES_MAX` of them (default 4; 0 hides it), hidden until the first
-one comes. A message counts when it was delivered to `main` (the log line
+The REPL pins the newest note of each of the main agent's subagents at the
+top of its screen, in the board panel (`js/board_panel.py`): one row a
+subagent, its handle, the note's kind and first line, for the
+`BOARD_LINES_MAX` heard from last (default 4; 0 hides it). The row goes once
+the subagent has ended and the main agent has its result
+(`task_jobs.result_due`). A message counts when it was delivered to `main` (the log line
 of one logged for the board alone carries `"delivered": false`), and so
 does a worker's `result` line: when a worker's run ends js posts how it
 ended, after how long, and its result's first line (`finished after 4m12s:

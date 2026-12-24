@@ -53,6 +53,12 @@ def test_every_stock_tool_is_drawn_at_each_tools_display_level():
         assert stage.drawn[f"tools {level}"] == names
 
 
+def test_each_level_is_drawn_as_itself_whatever_the_operators_own_level():
+    alone, _stage = _render("tools")
+    settings.bind_screen_settings({"TOOLS_DISPLAY": 1})
+    assert _render("tools")[0] == alone
+
+
 def test_the_tools_draw_a_call_of_each_outcome():
     _text, stage = _render("tools")
 

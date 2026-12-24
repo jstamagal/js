@@ -103,7 +103,7 @@ persists each completed turn.
 | `js/output.py` | output events (`OutputEvent`), the `Sink` a turn emits them to (`Telemetry.sink`), the list of the loop's events and their fields |
 | `js/display.py` | answer text on its way to the terminal: the speakers' marks, the answer stream (`Display`), the colours (`Theme`) |
 | `js/rich_text.py` | what is drawn with rich: Markdown (`render_markdown`), the colours (`Theme`), a console that renders to a string; loaded only when something is drawn |
-| `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`, `render_fold`) |
+| `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`), and a run of them as one row (`render_run`) |
 | `js/resume_view.py` | a resumed session's last exchanges, in the order a turn drew them (`resume_parts`) |
 | `js/text_layout.py` | text in terminal columns: `cells`, `cut_points`, wrapping, the terminal's width |
 | `js/control_sequences.py` | model and tool text kept from acting as terminal control sequences (`StreamCleaner`, `clean`) |

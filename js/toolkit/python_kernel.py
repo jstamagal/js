@@ -1008,6 +1008,6 @@ def tools() -> tuple[Tool, ...]:
                 "restart": {"type": "boolean", "default": False},
                 "verbosity": {"type": "string", "enum": list(VERBOSITY_LEVELS)},
             },
-            presentation=Presentation(key=("code",), body="code", lexer="python", kind="command"),
+            presentation=Presentation(key=("code",), body="code", lexer="python", kind="command", counts="cell"),
         ),
     )

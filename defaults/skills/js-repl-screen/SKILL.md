@@ -44,8 +44,8 @@ start_repl (js/repl.py)                    once per process
 ```
 
 The screen has these regions, top to bottom (`screen.build_app`):
-the board panel (what the main agent's seat received on the board, only
-once something came; `js/board_panel.py`) → scrollback windows (one or more `Windows` panes) → status bar (1 row) →
+the board panel (each of the main agent's subagents' newest note, only
+while there is one; `js/board_panel.py`) → scrollback windows (one or more `Windows` panes) → status bar (1 row) →
 input buffer (wraps, grows to half the screen) → exit-armed hint (only while
 armed) → `:` ex line (vi, only while focused) → search toolbar. A
 `MultiColumnCompletionsMenu` floats at the cursor. `full_screen=True`,

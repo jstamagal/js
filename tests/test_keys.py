@@ -220,25 +220,17 @@ def test_the_screen_binds_the_history_search_keys():
         assert [binding.handler for binding in bound] == [keys.history_search], key
 
 
-def test_the_marked_block_names_the_toggle_key_and_the_first_other_the_keys_that_move_the_mark():
+def test_only_the_marked_block_names_the_toggle_key():
     scroll = screen_scrollback.Scrollback()
-    scroll.toggle_key, scroll.choose_keys = screen_scrollback.fold_key_names(
-        keys.parse("bind c-t fold_toggle\nunbind c-o\nunbind escape up\nbind c-up fold_previous\n", "/k")[0])
-    first, second, third = scroll.reasoning(1), scroll.reasoning(1), scroll.reasoning(1)
-    for block in (first, second, third):
+    scroll.toggle_key = screen_scrollback.fold_key_name(keys.parse("bind c-t fold_toggle\nunbind c-o\n", "/k")[0])
+    blocks = [scroll.reasoning(1) for _ in range(2)]
+    for block in blocks:
         block.append("thinking")
         block.finish()
-
-    def shown(block) -> str:
-        return "\n".join(block.lines)
-
     assert scroll.step_mark(1)
-    assert "Ctrl-T" in shown(first) and "Ctrl-T" not in shown(second)
-    # The keys that move the mark are named once, by the first block that
-    # named them, whichever other block the mark is on.
-    assert "c-up" not in shown(second) and "c-up" not in shown(third)
+    assert ["Ctrl-T" in "\n".join(block.lines) for block in blocks] == [True, False]
     assert scroll.step_mark(1)
-    assert "Ctrl-T" in shown(second) and "c-up" in shown(first) and "c-up" not in shown(third)
+    assert ["Ctrl-T" in "\n".join(block.lines) for block in blocks] == [False, True]
 
 
 def test_pseudo_keys_are_not_bindable():

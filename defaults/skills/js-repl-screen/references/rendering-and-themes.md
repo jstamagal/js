@@ -93,17 +93,17 @@
 - `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, writes nowhere (`>`), runs nothing else (`&`, `$(...)`, backticks) and no argument makes it change something, as `find -delete` or `git branch -D`);
 - otherwise `Presentation.kind` (`loud`, `command` or `diff`).
 
-### Folding (`console.ToolTrace`)
+### A run of calls (`console.ToolTrace`)
 
-- **When it folds:** only at level 1, only on the screen, and only for quiet calls with well-formed arguments.
-- **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row; a quiet answer of no stays in it, its label in `COLOR_WARN`.
-- **When a fold ends:** `settle()` closes it before an answer, before reasoning, and before any call that is not quiet.
-- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as a `screen_scrollback.Whole`, drawn the first time it is unfolded (a short preview at level 2 at once, to see whether it hides anything). The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it; `FOLD_HINT_CHOOSE` (`{keys} to choose`) shows on one other row only, the first that showed it.
+- **When calls share a row:** at level 1, on the screen, for every call but those `tool_screen.stands_alone` names (a message said, pictures).
+- **The row:** `render_run` counts the calls by `Presentation.counts`, in the words of `tool_display.COUNTED` (`read 3 files, ran 4 commands · 1 failed`). Under it each failed call shows the last `_FAILURE_LINES` lines of its error, and a command that has run a while the tail of its output.
+- **When a run ends:** `settle()` closes it before an answer, before reasoning, before a call that stands alone, and before a subagent's row (`ConsoleSink._subagent`: one row, redrawn when it ends).
+- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as a `screen_scrollback.Whole`, drawn the first time it is unfolded (a short preview at level 2 at once, to see whether it hides anything). The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it.
 - **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
 
 ### Per-tool declaration (`js/toolkit/presentation.py`)
 
-`Presentation` has these fields: `key`, `body`, `lexer`, `body_is_file`, `unlisted`, `said`, `note` (`range|lines|edits`), `kind` (`loud|command|diff`), `quiet_when`, `result` (`text|command|file|diff`), `fold_noun`, `fold_by_program` and `live`.
+`Presentation` has these fields: `key`, `body`, `lexer`, `body_is_file`, `unlisted`, `said`, `note` (`range|lines|edits`), `kind` (`loud|command|diff`), `quiet_when`, `result` (`text|command|file|diff`), `counts` and `live`.
 
 - Each tool declares one on its `Tool(...)` row (`js/toolkit/core.py`). `tool_screen.declared(name)` looks it up, and an unknown name gets `GENERIC`.
 - Stock examples:
@@ -122,7 +122,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 ### Kernel and network
 
-- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `Pane.folded`.
+- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). On the screen at `TOOLS_DISPLAY` 1 the run's row stands for it unless it is `verbose` (`ToolTrace.counts_cell`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `Pane.folded`.
 - **Network** (`network_display`): a line shows when `NET_DISPLAY` ≥ its level. In `-p`, the countdown is one stderr row redrawn with `\r\033[2K`.
 
 ## Reasoning
@@ -165,10 +165,10 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 | `DIFF_HUNK_GAP` | `⋯` | row between hunks |
 | `EXCHANGE_RAIL`, `EXCHANGE_MARK_RUNNING/OK/NO/FAILED` | `▌` `…` `✓` `−` `✗` | rail and marks |
 | `EXCHANGE_HEADER_STYLE`, `EXCHANGE_ARGUMENT_STYLE` | bold, bold | rich styles |
-| `REASONING_DISPLAY` | 1 | see above |
+| `REASONING_DISPLAY` | 0 | see above |
 | `MARKDOWN` | on | pretty vs plain answer |
 | `MARKDOWN_HARD_BREAKS` | on | single newline breaks |
-| `MARKDOWN_INLINE_PADDING` | `" "` | inline-code padding |
+| `MARKDOWN_INLINE_PADDING` | `""` | inline-code padding |
 | `MARKDOWN_HEADING_TWO/THREE/FOUR_STYLE` | underline, bold, italic | heading styles |
 | `TABLE_RULE` | `─` | row rule for row-by-row tables |
 | `NET_DISPLAY` | 2 | network lines; ≥3 shows call stats in the REPL |

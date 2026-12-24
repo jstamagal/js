@@ -187,17 +187,14 @@ COLOR_PANE_BG
     terminal's own, as in the chat.
 
 COLOR_BOARD_TEXT
-    The text of the board panel at the top of the screen, the messages
-    the main agent's seat received on the board (BOARD_LINES_MAX). Empty,
-    the default, is the terminal's own text colour. BOARD_PANEL_LINE draws
-    each line.
+    The text of the board panel at the top of the screen, each running
+    subagent's newest note (BOARD_LINES_MAX): white. Empty is the
+    terminal's own text colour. BOARD_PANEL_LINE draws each line.
 
 COLOR_BOARD_BACKGROUND
-    The board panel's background, every row of it, the full width.
-    Empty, the default, is a hair lighter than the screen's background:
-    off COLOR_BACKGROUND when it is set, else off the background the
-    terminal reports, else #1c1c24; darker instead on a light background
-    (#ebebef under a light theme).
+    The board panel's background, every row of it, the full width: teal,
+    apart from the bars and from a dark or a light screen. Empty is a hair
+    off the screen's background, as an empty COLOR_PANE_BG is.
 
 COLOR_SUMMARY_FRAME
     The session summary's frame: its top, divider, bottom and left edge,

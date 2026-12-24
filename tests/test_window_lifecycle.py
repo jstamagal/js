@@ -441,8 +441,9 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
                 await _until(lambda: windows.view(3) and windows.view(3).owner.ended_here())
                 assert windows.visible == [1, 2]
                 worker = windows.view(3).owner
-                await _until(lambda: counts(frame(app), worker.who()) == (1, 1))
-                assert counts(_text(windows.main.scrollback), worker.who()) == (1, 1)
+                # In the chat that started it a subagent has one row, which now says how it ended.
+                await _until(lambda: counts(frame(app), worker.who()) == (0, 1))
+                assert counts(_text(windows.main.scrollback), worker.who()) == (0, 1)
                 painted = app.render_counter
                 pipe.send_text("\x173")
                 await _until(lambda: windows.visible == [3, 2] and app.render_counter > painted)
@@ -457,7 +458,7 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
                 for owner, prompt in ((typed, "typed work"), (worker, "model work")):
                     records = load_replay_messages(Path(owner.launch["session_file"]))
                     assert [row["content"] for row in records if row.get("role") == "user"] == [prompt]
-                assert counts(_text(windows.main.scrollback), worker.who()) == (1, 1)
+                assert counts(_text(windows.main.scrollback), worker.who()) == (0, 1)
                 assert counts(_text(windows.main.scrollback), typed.who()) == (0, 0)
             finally:
                 if app is not None and app.is_running:

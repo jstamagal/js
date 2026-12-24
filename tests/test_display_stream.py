@@ -323,7 +323,9 @@ def test_the_resumed_tail_leaves_out_jss_own_request_to_go_on():
         {"role": "assistant", "content": "part one"},
         {"role": "user", "content": "NUDGE", "resume_nudge": True},
         {"role": "assistant", "content": "part two"},
+        {"role": "user", "content": "a task finished: WAKE", "author": "js"},
+        {"role": "assistant", "content": "part three"},
     ]
-    shown = "".join(text for kind, text in resume_view.resume_parts(messages, 1, width=80) if kind == "text")
-    assert "write the report" in shown and "part one" in shown and "part two" in shown
-    assert "NUDGE" not in shown
+    shown = "".join(text for kind, text in resume_view.resume_parts(messages, 2, width=80) if kind == "text")
+    assert "write the report" in shown and all(f"part {n}" in shown for n in ("one", "two", "three"))
+    assert "NUDGE" not in shown and "WAKE" not in shown

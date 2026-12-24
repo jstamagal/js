@@ -71,7 +71,7 @@ the life of the app, for what is printed without a pane in hand:
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
 - **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
   - **`Exchange`**: one tool exchange.
-    - One closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); `FOLD_HINT_CHOOSE` (`{keys} to choose`) is shown once, by the first block that folds other than the marked one (`_chooser`), and every other block shows no hint (it keeps the rows one would take).
+    - One closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); every other block shows none (it keeps the rows one would take).
     - Ctrl-O swaps the marked span to `expanded`.
   - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
     - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
@@ -219,19 +219,20 @@ There is no `close` op. The op is `kill`. Window ops run on the loop through
 
 ### The board panel (`js/board_panel.py`)
 
-Pinned at the top of the screen, over every window: what the main agent's
-seat received on the board, one row a message, newest at the bottom, each
-`BOARD_PANEL_LINE` (sender handle, kind, first line of the body), cut to the
-width with `…`. A message counts when it was delivered to `main` (posts,
-asks, observer flags, `js say`) or is a worker's `result` line (`board.ended`,
+Pinned at the top of the screen, over every window: the newest note of each
+of the main agent's subagents, one row a subagent in the order they started,
+each `BOARD_PANEL_LINE` (sender handle, kind, first line of the body), cut to
+the width with `…`. A row goes once its subagent has ended and the main agent
+has its result (`task_jobs.result_due`). A message counts when it was delivered to `main` (posts,
+asks, observer flags) or is a worker's `result` line (`board.ended`,
 telemetry posted when a worker's run ends). `board.Received` reads the
 room's `log.jsonl` as it grows (a line logged undelivered carries
 `"delivered": false`), never the inbox, so the model gets every message as
 before. `board_panel.tick` polls every `swarm.POLL_S` and invalidates when
 one came.
 
-- Rows: `BOARD_LINES_MAX` (`/set`, default 4, 0 hides it), at most a quarter of the screen; no rows until the first message.
-- Colours: `COLOR_BOARD_TEXT` on `COLOR_BOARD_BACKGROUND` (`status_bar.board_style`, read each frame). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
+- Rows: `BOARD_LINES_MAX` (`/set`, default 4, 0 hides it), at most a quarter of the screen: the subagents heard from last.
+- Colours: `COLOR_BOARD_TEXT` (white) on `COLOR_BOARD_BACKGROUND` (teal) (`status_bar.board_style`, read each frame). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
 
 ### The agents pane (`js/agents_view.py`, `/agents`, Ctrl-W a)
 
@@ -281,6 +282,6 @@ not change existing workers.
 
 ## Startup banner and resume
 
-- **The banner** (`repl._startup_banner`) is printed into the scrollback when `run` starts: the MOTD (`motd.pick(MOTD_FILE, MOTD_DIR)`), `STARTUP_TITLE`, agent, model, prompt dirs, session file, the isolation line, a hint, notices (resumed, prompt changed, empty session), then the rc and keybinding errors.
+- **The banner** (`repl._startup_banner`) is printed into the scrollback when `run` starts: the MOTD (`motd.pick(MOTD_FILE, MOTD_DIR)`), `STARTUP_TITLE` (model, agent, `/help`), the isolation line, notices (resumed, prompt changed, empty session), then the rc and keybinding errors.
 - **Resume.** `_show_resume` then redraws the last `RESUME_EXCHANGES` exchanges with the screen's exchange factory, so the replayed tool rows fold and unfold like live ones.
 - **Leaving.** On exit, `print_resume_hint` prints the `js … --session …` command that reopens the chat.

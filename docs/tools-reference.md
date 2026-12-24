@@ -793,6 +793,10 @@ rich — code, output, elapsed, the namespace, save/load activity. stderr so
 - `normal` — code, merged output, elapsed, namespace, defined/gone.
 - `verbose` — stdout/stderr/display split apart, plus kernel lifecycle events.
 
+On the REPL screen at `TOOLS_DISPLAY 1` (the default) a cell is counted in the
+row of its run instead (`ran 2 cells · 1 failed`, the end of a traceback under
+it, the whole cell behind Ctrl-O); only `verbose` still draws it.
+
 Set the baseline with `set KERNEL_VERBOSITY <level>` (or `JS_KERNEL_VERBOSITY`);
 override one call with the tool's `verbosity` parameter. `set
 KERNEL_LINES_MAX <n>` (default 24) caps each rendered section so a

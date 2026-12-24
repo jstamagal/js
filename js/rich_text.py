@@ -22,7 +22,7 @@ from rich.theme import Theme as _RichTheme
 
 from . import fset, settings as _settings
 from .control_sequences import CODE_ROW
-from .text_layout import block_width, cells, char_width, cut_points
+from .text_layout import cells, char_width, cut_points
 
 
 @dataclass(frozen=True)
@@ -249,25 +249,19 @@ def _with_source(children: list[Token], padding: str, hard_breaks: bool) -> list
 
 
 def render_code_fence(code: str, info: str) -> str:
-    """A top-level code block as drawn: a dim rule naming its language
-    (``info``, the fence's info string) above, a dim rule below, and between
-    them every line at column 0, coloured by Pygments when it knows the
-    language. No indent, no padding, no background, and a line is never
-    broken: the terminal wraps a long one and a copy joins it again, so a copy
-    holds the code as written. ``code`` is the fence's raw source; its ```
-    lines are dropped."""
+    """A top-level code block as drawn: every line at column 0, coloured by
+    Pygments when it knows the language (``info``, the fence's info string).
+    No indent, no padding, no background, and a line is never broken: the
+    terminal wraps a long one and a copy joins it again, so a copy holds the
+    code as written. ``code`` is the fence's raw source; its ``` lines are
+    dropped."""
     lines = code.split("\n")
     fence = ("```", "~~~")
     if lines and lines[0].lstrip().startswith(fence):
         lines = lines[1:]
         if lines and lines[-1].lstrip().startswith(fence):
             lines = lines[:-1]
-    width = max(1, block_width())
-    language = info.split()[0] if info else ""
-    top = (f"── {language} " if language else "").ljust(width, "─")[:width]
-    body = _highlighted("\n".join(lines), info).split("\n") if lines else []
-    rows = [fset.paint("COLOR_DIM", top), *body, fset.paint("COLOR_DIM", "─" * width)]
-    return "\n".join(CODE_ROW + row for row in rows)
+    return "\n".join(CODE_ROW + row for row in _highlighted("\n".join(lines), info).split("\n"))
 
 
 def _highlighted(code: str, info: str) -> str:

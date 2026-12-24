@@ -16,6 +16,7 @@ import os
 import re
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from rich.syntax import Syntax
@@ -426,53 +427,111 @@ def _hidden(count: int) -> list[fset.Run]:
     return msgs.TOOL_MORE_LINES.body_runs(count=count)
 
 
-_URL_HOST = re.compile(r"^[a-z][a-z0-9+.-]*://([^/?#]+)", re.I)
+# What the row of a run of calls says of the calls that count as one thing
+# (`Presentation.counts`): while one runs, once all are done, then the thing, one and several.
+COUNTED = {
+    "search": ("searching for", "searched for", "pattern", "patterns"),
+    "web": ("searching the web for", "searched the web for", "question", "questions"),
+    "page": ("fetching", "fetched", "page", "pages"),
+    "list": ("listing", "listed", "directory", "directories"),
+    "read": ("reading", "read", "file", "files"),
+    "edit": ("editing", "edited", "file", "files"),
+    "cell": ("running", "ran", "cell", "cells"),
+    "run": ("running", "ran", "command", "commands"),
+    "skill": ("loading", "loaded", "skill", "skills"),
+    "agent": ("starting", "started", "subagent", "subagents"),
+}
+# Lines of a failed call's output shown under the row of its run.
+_FAILURE_LINES = 6
 
 
-def fold_label(name: str, args: dict | None) -> str:
-    """One call's name on a fold row: a path's last part, a URL's host, a
-    shell command's own name, anything else the head of its key argument."""
-    key = _key_name(name, args)
-    if key is None:
+def _counted_as(name: str, args: dict | None) -> str:
+    counts = declared(name).counts
+    return counts(args or {}) if callable(counts) else counts
+
+
+@dataclass
+class RunCall:
+    """One call of a run, as the run's rows need it: what it did, and of its
+    output only the tail of a command still running or of a call that failed."""
+
+    name: str
+    args: dict | None
+    running: bool = True
+    elapsed: str = ""
+    failed: bool = False
+    error: str = ""                    # what a kernel cell raised, which its result does not mark
+    exit_code: int | None = None
+    tail: list[str] = field(default_factory=list)
+    changed: tuple[int, int] = (0, 0)  # lines added and removed
+    whole: Any = None                  # the call as TOOLS_DISPLAY 3 draws it
+
+    def finish(self, output: ScreenResult, whole: Any) -> None:
+        self.failed = output.failed or bool(self.error)
+        self.running, self.exit_code, self.whole = False, output.exit_code, whole
+        lines = clean(self.error).split("\n") if self.error else [line for line, _ in output.lines]
+        self.tail = [line for line in lines if line.strip()][-_FAILURE_LINES:] if self.failed else []
+        if output.diff is not None:
+            roles = [role for _, _, role in output.diff[0]]
+            self.changed = roles.count("added"), roles.count("removed")
+
+
+def _run_words(calls: list[RunCall], colours: Theme) -> Text:
+    """`read 3 files, edited 2 files +12 −3, ran 4 commands · 1 failed`."""
+    running = any(call.running for call in calls)
+    named = [_counted_as(call.name, call.args) or call.name for call in calls]
+    row = Text(style=colours.dim)
+    for kind in sorted(set(named), key=(*COUNTED, *named).index):
+        # One task call starts several subagents.
+        count = sum(len(call.args["tasks"]) if kind == "agent" else 1  # type: ignore[index]
+                    for call, name in zip(calls, named, strict=True) if name == kind)
+        if kind in COUNTED:
+            doing, did, one, many = COUNTED[kind]
+            words = f"{doing if running else did} {count} {one if count == 1 else many}"
+        else:
+            words = f"{'calling' if running else 'called'} {clean(display_name(kind))}" + (f" {count} times" if count > 1 else "")
+        row.append((", " if row.plain else "") + words)
+        if kind == "edit":
+            for sign, role, lines in zip("+−", ("added", "removed"), map(sum, zip(*(call.changed for call in calls))), strict=True):
+                if lines:
+                    row.append(f" {sign}{lines}", getattr(colours, role))
+    if running:
+        row.append(fset.setting_value("DISPLAY_ELLIPSIS"))
+    if failed := sum(call.failed for call in calls):
+        row.append(f" · {failed} failed", colours.error)
+    return row
+
+
+def render_run(calls: list[RunCall]) -> str:
+    """The calls between two things that are not calls, as TOOLS_DISPLAY 1
+    shows them on the screen: one row counting what they did; under it each
+    call that failed with the end of its output, and each command that has
+    run for a while with the tail of its own."""
+    if not calls:
         return ""
-    text = clean(args[key]).strip().split("\n", 1)[0].strip()  # type: ignore[index]
-    if key in PATH_ARGS:
-        return os.path.basename(text.rstrip("/")) or text
-    host = _URL_HOST.match(text)
-    if host is not None:
-        return host.group(1)
-    if declared(name).fold_by_program:
-        words = text.split()
-        return " ".join(words[:2]) if words[:1] == ["git"] else (words[0] if words else "")
-    return elide(text, 24)
+    colours = theme()
+    console = render_console(block_width())
+    room = block_width() - 6
+    rows = [Text("  ") + row for row in _run_words(calls, colours).wrap(console, block_width() - 2)]
+    for call in calls:
+        if not call.failed and not (call.running and call.elapsed):
+            continue
+        state = call.elapsed if call.running else msgs.TOOL_EXIT_CODE.words(exit_code=call.exit_code) if call.exit_code else "failed"
+        name = "" if declared(call.name).kind == "command" else clean(display_name(call.name))
+        about = f"{name} {key_argument(call.name, _undirected(call.args), room - len(state) - len(name))}".strip() or call.name
+        rows.append(Text.assemble("    ", (about, colours.panel_text), "  ", (state, colours.error if call.failed else colours.dim)))
+        rows += [Text("      " + elide(clean(line).expandtabs(TAB), room), colours.dim) for line in call.tail]
+    console.print(Text("\n").join(rows), soft_wrap=True)
+    return console.file.getvalue()  # type: ignore[attr-defined]
 
 
-def render_fold(name: str, calls: list[dict | None], *, running: int = 0,
-                answered: list[bool] | None = None) -> str:
-    """Finished quiet calls of one tool as one row: `mark [name] N things
-    label · label · +K`. `running` of them have not returned. `answered`
-    says, call by call, which answered no: their labels are drawn in
-    COLOR_WARN, and a row whose every call answered no has that mark."""
-    answered = answered if answered is not None and len(answered) == len(calls) else [False] * len(calls)
-    state = MARK if running else NO if calls and all(answered) else OK
-    block = _Block(block_width(), theme(), state)
-    one, many = msgs.TOOL_FOLD_NOUNS[declared(name).fold_noun]
-    about = msgs.TOOL_FOLD_COUNT.words(value=len(calls), value2=one if len(calls) == 1 else many)
-    labels = [(label, no) for label, no in ((fold_label(name, args), no) for args, no in zip(calls, answered, strict=True))
-              if label]
-    room = block.inner - len(display_name(name)) - len(about) - 10
-    shown: list[tuple[str, bool]] = []
-    for index, (label, no) in enumerate(labels):
-        more = len(labels) - index - 1
-        line = " · ".join([*(text for text, _ in shown), label]) + (f" · +{more}" if more else "")
-        if len(line) > room and shown:
-            shown.append((f"+{len(labels) - index}", False))
-            break
-        shown.append((label, no))
-    colours = block.theme
-    rest = Text(" · ", colours.dim).join(Text(text, colours.warn if no else colours.dim) for text, no in shown)
-    block.header(name, None, about=about, rest=rest)
-    return block.render()
+def _undirected(args: dict | None) -> dict | None:
+    """``args`` without the `cd DIR &&` a shell command starts with."""
+    command = (args or {}).get("command")
+    return {**args, "command": _CD.sub("", command, count=1)} if isinstance(command, str) else args  # type: ignore[dict-item]
+
+
+_CD = re.compile(r"\A\s*cd\s+[^&|;\n]+&&\s*")
 
 
 def _read_view(output: ScreenResult, args: dict | None, *, limit: int | None = None) -> tuple[list[tuple[str, Text]], int | None] | None:
@@ -673,7 +732,8 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
     that declares them wrote (`Presentation.pictures`) under its exchange,
     while GENERATE_PREVIEW is on.
 
-    TOOLS_DISPLAY  1  what `call_kind` says of the call: a quiet call is one
+    TOOLS_DISPLAY  1  what `call_kind` says of the call (on the screen most
+                      calls share a `render_run` row instead): a quiet call is one
                       row, a bookkeeping call one row of its own, a command
                       its last line, a patch its diff, anything else its
                       result; a failure shows its error

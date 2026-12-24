@@ -11,7 +11,7 @@
 fset COLOR_BACKGROUND ""
 fset COLOR_DIM 14
 fset COLOR_USER ""
-fset COLOR_USER_MARK $HOST_COLOR|11
+fset COLOR_USER_MARK $HOST_COLOR|59
 fset COLOR_AGENT 13
 fset COLOR_AGENT_MARK $HOST_COLOR|$COLOR_AGENT
 fset COLOR_WARN 07
@@ -20,10 +20,10 @@ fset COLOR_OK 03
 fset COLOR_TOOL 10
 fset COLOR_TOOL_OUTPUT ""
 fset COLOR_PANEL ""
-fset COLOR_ACCENT 12
+fset COLOR_ACCENT 59
 fset COLOR_ADDED 03
 fset COLOR_REMOVED 04
-fset COLOR_CODE 06
+fset COLOR_CODE 59
 fset COLOR_REASONING 94
 fset COLOR_SEPARATOR 93
 fset COLOR_STATUS_BACKGROUND 02
@@ -34,13 +34,11 @@ fset COLOR_TURN_RULE $HOST_COLOR|$COLOR_SEPARATOR
 # Empty is a hair off COLOR_BACKGROUND, else off the background the terminal
 # reports, else #1c1c24 (#ebebef under a light theme): see `/help fset`.
 fset COLOR_PANE_BG ""
-# The board panel at the top of the screen (what came for the main agent on
-# the board): its text, and its background. Empty text is the terminal's
-# own; an empty background is a hair lighter than the screen's, as
-# COLOR_PANE_BG's is: see `/help fset`.
-fset COLOR_BOARD_TEXT ""
-fset COLOR_BOARD_BACKGROUND ""
-# The session summary's box and -p -d lines (js/session_summary.py).
+# The board panel at the top of the screen (each running subagent's newest
+# note): its text, and its background.
+fset COLOR_BOARD_TEXT 98
+fset COLOR_BOARD_BACKGROUND 34
+# The session summary's box and -p --debug lines (js/session_summary.py).
 fset COLOR_SUMMARY_FRAME #3c6edc
 fset COLOR_SUMMARY_TITLE #8cebf5
 fset COLOR_SUMMARY_LABEL #50c8dc
@@ -50,7 +48,7 @@ fset COLOR_SUMMARY_MONEY #d6b26e
 fset COLOR_SUMMARY_GOOD #5ad28c
 fset COLOR_SUMMARY_BAD #f05f5f
 fset COLOR_SUMMARY_BAR $COLOR_SUMMARY_FRAME
-fset CODE_STYLE default
+fset CODE_STYLE solarized-dark
 
 # The speaker marks, alone in column 0, and the spaces before their text.
 fset MARK_USER ❯
@@ -67,9 +65,9 @@ fset STATUS_FORMAT "%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t"
 # colours: `/help fset TOPBAR_FORMAT`. none hides it.
 fset TOPBAR_FORMAT "%{*COLOR_STATUS_ACCENT}js%C — %T%|%D"
 
-# A board panel line: the sender's handle in bold, the kind dimmed, then the
-# first line of the message.
-fset BOARD_PANEL_LINE "%{*COLOR_BOARD_TEXT}$0%C %{COLOR_DIM}$1:%C $2-"
+# A board panel line: the sender's handle in bold, the kind, then the first
+# line of the message.
+fset BOARD_PANEL_LINE "%{*COLOR_BOARD_TEXT}$0%C $1: $2-"
 
 # The mIRC 99-colour palette, each slot sent as 24-bit colour.
 fset PALETTE_00 #FFFFFF
@@ -201,11 +199,7 @@ fset RUN_TOOL_CALLS_ONE "%{*COLOR_SUMMARY_VALUE}$0- %{COLOR_SUMMARY_QUIET}tool c
 fset RUN_TOOL_CALLS_MANY "%{*COLOR_SUMMARY_VALUE}$0- %{COLOR_SUMMARY_QUIET}tool calls"
 
 # REPL startup.
-fset STARTUP_TITLE %C11me%C — js agent
-fset STARTUP_AGENT %C13Agent:%C  $0-
-fset STARTUP_MODEL %C13Model:%C  $0-
-fset STARTUP_PROMPT %C13Prompt:%C $0-
-fset STARTUP_MEMORY %C13Memory:%C $0-
+fset STARTUP_TITLE %C14js · $0 · $1- · /help
 
 # The demo's headings and the label over each sample.
 fset DEMO_GROUP %C12━━ $0 ━━%C $1-

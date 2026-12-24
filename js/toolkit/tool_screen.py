@@ -60,9 +60,10 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
 def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
-    """What TOOLS_DISPLAY 1 shows of a call.
+    """What TOOLS_DISPLAY 1 shows of a call drawn on its own, as `js -p`
+    draws each (on the screen most join a run: `stands_alone`).
 
-    quiet        one row, and a run of them folds into one row per tool
+    quiet        one row
     bookkeeping  one row of its own (`Presentation.row`), its result folded
     command      its output while it runs, one row once it ends
     diff         the change it made
@@ -81,6 +82,14 @@ def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
     if shown.row is not None and shown.row(args, None) is not None:
         return "bookkeeping"
     return shown.kind
+
+
+def stands_alone(name: str, args: dict | None, settings: Any = None) -> bool:
+    """Whether a call keeps a row of its own on the screen at TOOLS_DISPLAY 1
+    instead of joining the run of calls around it: one that says something or
+    draws a picture."""
+    shown = declared(name)
+    return bool(shown.said or shown.pictures) and call_kind(name, args, settings) != "quiet"
 
 
 def bookkeeping_row(name: str, args: dict | None, output: ScreenResult | None = None) -> Row | None:

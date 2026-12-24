@@ -24,7 +24,7 @@ from ..control_sequences import SGR, StreamCleaner
 from ..tool_binaries import TOOLS_DIR
 from .core import Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation, looks_around
+from .presentation import Presentation, command_counts, looks_around
 from .sanitize import int_or_default, text_or_default
 
 # The stock SHELL_ENV_KEEP, for a context whose own value is not a list.
@@ -416,6 +416,6 @@ def tools() -> tuple[Tool, ...]:
             required=(),
             presentation=Presentation(key=("command",), body="command", lexer="bash", unlisted=("description",),
                                       kind="command", quiet_when=looks_around, result="command",
-                                      fold_noun="look", fold_by_program=True, live=True),
+                                      counts=command_counts, live=True),
         ),
     )

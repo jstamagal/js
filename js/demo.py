@@ -58,7 +58,7 @@ from .toolkit import policy, task_jobs
 from .toolkit.core import ToolResult, TurnStatus
 from .toolkit.fs import unified_diff
 from .toolkit.presentation import PATH_ARGS
-from .toolkit.tool_screen import outcome_of, stock_tools
+from .toolkit.tool_screen import outcome_of, stock_tools, tool_output
 
 # ---------------------------------------------------------------------------
 # Where it draws
@@ -117,10 +117,12 @@ class Stage:
         self.say(msgs.DEMO_GROUP, group=name, about=about.words())
 
     def section(self, message: msgs.Message, /, **fields: Any) -> None:
+        _settle(self)
         self.write("\n")
         self.say(msgs.DEMO_SECTION, title=message.words(**fields))
 
     def item(self, message: msgs.Message, /, **fields: Any) -> None:
+        _settle(self)
         self.say(msgs.DEMO_ITEM, label=message.words(**fields))
 
     def setting(self, key: str) -> Any:
@@ -388,13 +390,13 @@ def draw_tools(stage: Stage) -> None:
         for tool in tools:
             args, result = tool_call(tool)
             _exchange(stage, context, tool.name, args, result)
+            _settle(stage)
             stage.drawn[f"tools {level}"].add(tool.name)
-        _settle(stage)
         stage.section(msgs.DEMO_TOOLS_STATES, level=level)
         _states(stage, context, level)
         if level == 1:
-            stage.section(msgs.DEMO_TOOLS_QUIET)
-            _quiet(stage, context)
+            stage.section(msgs.DEMO_TOOLS_RUN)
+            _run(stage)
         if level < 3:
             stage.section(msgs.DEMO_TOOLS_LONG, level=level)
             lines = "\n".join(f"test_demo.py::test_{n:02d} PASSED" for n in range(1, 41))
@@ -411,10 +413,11 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     settings = context.config.settings
     command = {"command": "just test"}
     stage.item(msgs.DEMO_STATE_LIVE)
-    stage.pane.exchange().open(tool_display.render_exchange(
-        "shell", command, None, level=level, preview=tool_display.preview_lines(settings), settings=settings,
-        live=["tests/test_display.py ........", "tests/test_fset.py ......", "tests/test_demo.py ..."],
-        elapsed="12s"))
+    live = ["tests/test_display.py ........", "tests/test_fset.py ......", "tests/test_demo.py ..."]
+    stage.pane.exchange().open(
+        tool_display.render_run([tool_display.RunCall("shell", command, elapsed="12s", tail=live)]) if level == 1
+        else tool_display.render_exchange("shell", command, None, level=level, settings=settings, live=live,
+                                          preview=tool_display.preview_lines(settings), elapsed="12s"))
     stage.item(msgs.DEMO_STATE_OK)
     _exchange(stage, context, "shell", command, shell_result("412 passed in 9.80s"))
     stage.item(msgs.DEMO_STATE_NO)
@@ -458,16 +461,20 @@ def _states(stage: Stage, context: Any, level: int) -> None:
                                        "agent_id": "explore"}, finish=False)
 
 
-def _quiet(stage: Stage, context: Any) -> None:
-    for path in ("js/display.py", "js/fset.py", "js/tool_display.py"):
-        _exchange(stage, context, "read", {"file_path": path}, read_result(_SOURCE[:2]))
-    for pattern in ("COLOR_OK", "COLOR_ERROR"):
-        _exchange(stage, context, "fs_search", {"pattern": pattern, "path": "defaults"}, "defaults/fset:20:fset ...")
-    _exchange(stage, context, "shell", {"command": "git status --short"}, shell_result(" M js/demo.py"))
-    _exchange(stage, context, "shell", {"command": "rg -l COLOUR_ defaults"},
-              shell_result("", exit_code=1))
-    _exchange(stage, context, "read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")
-    _settle(stage)
+def _run(stage: Stage) -> None:
+    """The row of a run of calls, which `js demo` too shows folded."""
+    calls = []
+    for name, args, result in (
+            *(("read", {"file_path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
+            ("fs_search", {"pattern": "COLOR_OK", "path": "defaults"}, "defaults/fset:20:fset ..."),
+            ("shell", {"command": "rg -l COLOUR_ defaults"}, shell_result("", exit_code=1)),
+            ("patch", *SAMPLES["patch"]),
+            ("shell", {"command": "just lint"}, shell_result("All checks passed!")),
+            ("shell", {"command": "just test"}, shell_result("FAILED tests/test_demo.py", exit_code=1)),
+            ("read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")):
+        calls.append(tool_display.RunCall(name, args))
+        calls[-1].finish(tool_output(name, result, args), None)
+    stage.pane.exchange().open(tool_display.render_run(calls))
 
 
 _TRACEBACK = """Traceback (most recent call last):
@@ -479,7 +486,7 @@ KeyError: 'paper'"""
 
 
 def _kernel(stage: Stage, verbosity: str) -> None:
-    context = stage.context(KERNEL_VERBOSITY=verbosity)
+    context = stage.context(KERNEL_VERBOSITY=verbosity, TOOLS_DISPLAY=2)
     base = dict(context=context, level=verbosity, stderr="", display="", error="", elapsed=0.42, added=[],
                 removed=[], namespace=["Path", "paths"], images=[])
     stage.emit("kernel_note", context=context, kind="entry", level=verbosity,
@@ -557,9 +564,10 @@ def draw_notices(stage: Stage) -> None:
     nested = _subagent(1, "task", None, total=1, handle="t3.1", path="me-01/explore-02/coder-01")
     stage.emit("subagent_start", **nested)
     stage.item(msgs.DEMO_SUBAGENT_ENDS)
-    for fields, outcome, calls in ((one, "ok", True), (fan_out[0], "error", True), (fan_out[1], "cancelled", True),
-                                   (nested, "ok", False)):
-        stage.emit("subagent_end", **fields, outcome=outcome, elapsed_s=74.0 * fields["index"],
+    for n, (fields, outcome, calls) in enumerate(((one, "ok", True), (fan_out[0], "error", True),
+                                                  (fan_out[1], "cancelled", True), (nested, "ok", False)), 1):
+        # A handle of its own: the end of one shown above would change that row.
+        stage.emit("subagent_end", **{**fields, "handle": f"t4.{n}"}, outcome=outcome, elapsed_s=74.0 * fields["index"],
                    prompt_tokens=18234, output_tokens=2210, calls=calls)
     stage.section(msgs.DEMO_COMPACTION)
     stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.72, start=0.8)
@@ -960,11 +968,12 @@ def draw(stage: Stage, groups: Iterable[str], *, interactive: bool) -> None:
     if interactive:
         defaults = keys.default_keymap()
         stage.say(msgs.DEMO_HINT.with_keymap(stage.keymap or defaults, defaults))
-    for name in groups:
-        group = GROUPS[name]
-        stage.group(name, group.about)
-        group.draw(stage)
-        _settle(stage)
+    with _settings.drawing_samples():
+        for name in groups:
+            group = GROUPS[name]
+            stage.group(name, group.about)
+            group.draw(stage)
+            _settle(stage)
 
 
 def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,

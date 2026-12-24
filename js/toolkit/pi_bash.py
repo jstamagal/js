@@ -12,7 +12,7 @@ from .. import jail, session_store
 from ..capped_process import start_capped
 from .core import Tool, ToolContext, ToolResult, view
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, command_counts
 from .shell import shell_environment
 
 _MAX_BYTES = 50 * 1024
@@ -107,4 +107,4 @@ def tools() -> tuple[Tool, ...]:
     }
     return (Tool("pi_bash", load_description("pi_bash"), bash, params, required=("command",),
                  presentation=Presentation(key=("command",), body="command", lexer="bash",
-                                           kind="command", result="command", live=True)),)
+                                           kind="command", result="command", counts=command_counts, live=True)),)

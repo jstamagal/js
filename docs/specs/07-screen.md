@@ -5,7 +5,7 @@
 - **Red means an error and nothing else.** Yellow is an aside. A search that finds nothing is not an error. Built: branch `tool-row-states` (three states: ok, an answer of "no" in the warning colour with words such as `no match`, error).
 - js's stock error red (`#FF0000`) is right for errors. A theme `dark-soft` was made in `~/.js/config/themes/` (softer ok green and warning yellow).
 - `COLOUR` and `COLOR` both accepted. Built: branch `colour-spelling`.
-- Settings show their choices (`/fset CODE_STYLE` lists 20 dark and 30 light styles; the stock `default` is a light style on a dark terminal). Built: branch `value-choices`.
+- Settings show their choices (`/fset CODE_STYLE` lists 20 dark and 30 light styles; the stock `solarized-dark` reads on both). Built: branch `value-choices`.
 
 ## Code blocks
 
