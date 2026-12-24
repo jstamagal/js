@@ -7,6 +7,7 @@ import asyncio
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import (
     jsrc_line,
@@ -20,8 +21,11 @@ from . import (
     routing,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState, ask_route
+from .repl_state import Outcome, ReplState, ask_route
 from .session_catalog import record_model_switch
+
+if TYPE_CHECKING:
+    from .subagent_windows import SubagentWindow
 
 
 def live_stamp(cfg: Config, state: ReplState) -> dict:
@@ -62,23 +66,36 @@ async def _picked_model(route: routing.ModelRoute) -> routing.Ask | None:
         headers=dict(selected.get("provider_headers") or {}))
 
 
-def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing.Ask], None]) -> Outcome:
-    """Call ``use`` with what `/model ARG` asks of a chat on ``route``. With no
-    argument that is the row chosen in the picker, and nothing follows a
-    picker left without one."""
+def with_asked_model(arg: str, route: routing.ModelRoute, chat: ReplState | SubagentWindow,
+                     use: Callable[[routing.Ask], str | None]) -> Outcome:
+    """What ``use`` returns for what `/model ARG` asks of ``chat``, which is on
+    ``route``. With no argument that is the row chosen in the picker, and
+    nothing follows a picker left without one, or a name whose model list
+    comes only when the chat has been asked for another model."""
     if arg:
         # A role named again starts at its main model.
-        model_roles.forget(arg)
+        model_roles.forget(model_roles.short_name(arg) or arg)
         ask = routing.Ask("/model command", model=arg, here=True)
-        pick = routing.resolve((*route.asks, ask)).pick
-        if pick is not None and not pick.entry:
-            return pick.refusal()
-        use(ask)
-        return None
+        asks = (*route.asks, ask)
 
-    async def pick() -> None:
-        if (ask := await _picked_model(route)) is not None:
-            use(ask)
+        def named(route: routing.ModelRoute) -> str | None:
+            if route.pick is not None and not route.pick.entry:
+                return route.pick.refusal()
+            return use(ask)
+
+        async def read() -> str | None:
+            route = await asyncio.to_thread(routing.resolve, asks, fetch=True)
+            return named(route) if chat.asking is ask else None
+
+        asked = routing.resolve(asks)
+        if not asked.unread:
+            return named(asked)
+        chat.asking = ask
+        return read()
+
+    async def pick() -> str | None:
+        ask = await _picked_model(route)
+        return use(ask) if ask is not None else None
 
     return pick()
 
@@ -130,7 +147,7 @@ def _cmd_model(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
 def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
                pick: bool = True) -> Outcome:
     def say_model(stamp: dict) -> None:
-        model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
+        model = routing.shown_model(state.route(cfg), providers.qualified_model_id(stamp.get("provider"), stamp["model"]))
         if number is None:
             msgs.say(msgs.MODEL_SET, model=model)
         else:
@@ -143,15 +160,10 @@ def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = 
         say_model(switch(state, cfg, lambda: ask_route(state, cfg, (*state.typed, ask))))
 
     if arg or pick:
-        return with_asked_model(arg, state.route(cfg), use)
+        return with_asked_model(arg, state.route(cfg), state, use)
     say_model(live_stamp(cfg, state))
     return None
 
 
 def say_window_model(number: int, model: str) -> None:
     msgs.say(msgs.WINDOW_MODEL, number=number, selection=msgs.MODEL_SET.words(model=model))
-
-
-COMMANDS: dict[str, Command] = {
-    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, in_window=True),
-}

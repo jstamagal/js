@@ -3,6 +3,8 @@ it, and a jsrc may hold any command line."""
 
 from __future__ import annotations
 
+import asyncio
+import importlib
 import json
 import os
 from dataclasses import replace
@@ -10,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from repl_driver import (
+    WAIT_TIMEOUT,
     handled_while_a_turn_runs,
     output_of,
     record_turns,
@@ -19,6 +22,7 @@ from repl_driver import (
 )
 
 from js import (
+    commands,
     fset,
     messages as msgs,
     model_metadata,
@@ -26,9 +30,10 @@ from js import (
     repl_commands,
     setting_layers,
     settings,
+    supervisor,
 )
 from js.config import config_files, from_env
-from js.repl_state import Command
+from js.repl_state import ReplState
 
 
 def _repl_cfg(tmp_path, monkeypatch):
@@ -236,15 +241,50 @@ def test_skill_with_a_name_is_a_turn_and_bare_skill_is_a_command(tmp_path, monke
     assert type_into_js(monkeypatch, ["/skill js-tools check the plan"]) == 0
 
     assert len(turns) == 1
-    assert "skill" in repl_commands.COMMANDS
+    assert "skill" in commands.COMMANDS
 
 
 def test_turn_state_commands_come_from_the_table(tmp_path, monkeypatch):
-    command = Command(lambda arg, state, cfg: None, "scrub", "test entry", turn_state=True)
-    monkeypatch.setitem(repl_commands.COMMANDS, "scrub", command)
+    monkeypatch.setattr(repl_commands, "_cmd_scrub", lambda arg, state, cfg: None, raising=False)
+    monkeypatch.setitem(commands.COMMANDS, "scrub", replace(
+        commands.COMMANDS["new"], usage="scrub", repl="repl_commands._cmd_scrub"))
 
     assert handled_while_a_turn_runs(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/scrub now", "/stats"]) == [
         "/stats"]
+
+
+@pytest.mark.parametrize("name", commands.COMMANDS)
+def test_every_command_runs_somewhere_and_the_other_side_says_why_not(name):
+    """The table names its code by string: each name is there to run."""
+    command = commands.COMMANDS[name]
+    if command.in_shell:
+        assert callable(importlib.import_module(f"js.{command.shell}").main)
+    if command.repl is not None:
+        assert callable(command.handler())
+    assert command.in_shell or command.in_repl
+    assert (command.why is None) == (command.in_shell and command.in_repl)
+
+
+def test_a_shell_command_typed_in_the_repl_is_a_job_that_cancel_stops(tmp_path, monkeypatch):
+    async def typing(enter):
+        await enter("/board")
+        [job] = supervisor.get_current().jobs("command")
+        await enter(f"/cancel {job.id}")
+        await asyncio.wait([job.task], timeout=WAIT_TIMEOUT)
+        assert job.task.cancelled()
+
+    run_async(monkeypatch, _repl_cfg(tmp_path, monkeypatch), typing)
+
+
+def test_a_loaded_file_stops_at_a_shell_command_that_fails(tmp_path):
+    script = tmp_path / "script"
+    script.write_text("rotate --no-such-option\nalias after set DEBUG on\n")
+    state = ReplState()
+
+    _, outcome = repl_commands.run_command(f"load {script}", state, None)
+
+    assert repl_commands.finished_here(outcome)
+    assert state.aliases == {}
 
 
 @pytest.mark.parametrize("line", ["/no-such-command", "/no-such-command /tmp"])

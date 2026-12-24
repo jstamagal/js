@@ -414,7 +414,7 @@ def activate_saved_session(
     session_leases.items.append(lease)
     record_session_start(
         cfg.session_file,
-        cwd=Path.cwd(),
+        cwd=start.get("cwd") or Path.cwd(),
         caller_key=effective_key,
         agent=agent_of(cfg),
         model=cfg.model,

@@ -26,7 +26,7 @@ declaring `tools:` (`NAME:modifier` entries, see
 planner: the main agent plans.
 
 **Their model** is the role of the same name in `MODEL_ROLES`, so it is set in one
-place: `js --login`'s Roles tab, or the settings file. js sets none. For example:
+place: `js auth login`'s Roles tab, or the settings file. js sets none. For example:
 
 ```json
 "look": {"model": "gpt-astra >= 6.3", "effort": "low"},
@@ -80,10 +80,10 @@ An agent's place decides who runs it:
 - `media/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js
-  cleanup`), `util/commit` (`js --commit`) and `util/swarm-watcher`
+  cleanup`), `util/commit` (`js commit`) and `util/swarm-watcher`
   (`jswarm -W MODEL`).
 - Every other agent (`defaultagent`, `slim`, the home's personas and
-  benchmarks) is for the operator: `js -a`, `/agent`, `js --bench`. No agent
+  benchmarks) is for the operator: `js -a`, `/agent`, `js bench`. No agent
   is a tool.
 
 The operator's own launches are not limited: `/agent NAME` and `/window new
@@ -187,7 +187,7 @@ Each child says when it starts and when it ends, one line each, on stderr in
 
 After `Subagent` comes its name, the same everywhere a subagent shows (its
 lines, its window, the task tree, the agents pane; `task_jobs.agent_name`):
-its handle in the task tree, `t2.1`, which the task tool and `/agents` take,
+its handle in the task tree, `t2.1`, which the task tool and `/jobs` take,
 then the run's path from the chat, its `agents/` directories left out:
 `subagents__do-02/subagents__look-01` is `subagents__look-01`, started
 by `subagents__do-02`, which the main conversation started, and its session
@@ -269,7 +269,7 @@ What exists today:
 - bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
   top; `subagents/` (the agents `task` runs); `media/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
-  --commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
+  commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
 - `js cleanup` runs its rules as code, then the `util/cleanup` agent only to
   describe archived work and settle the checkouts the rules left.
 
@@ -392,12 +392,12 @@ outlives the turn, so a background job does too. Under the REPL a
 background job is one `subagent` job of `/jobs`, and each worker of a
 waited-on job is one, labelled with its handle.
 
-**The operator's view.** `/agents` and Ctrl-W `a` bring up the agents pane
+**The operator's view.** Ctrl-W `a` and `/jobs open` bring up the agents pane
 (`js/agents_view.py`) over the same jobs: one row per worker nested under
 the one that started it, grouped by the state of the main agent's own
-workers, with keys and `/agents` ops to open a window, message, pause,
+workers, with keys and `/jobs` ops to open a window, message, pause,
 resume and stop any of them by handle (user guide, "The agents view").
-`/jobs` gives the counts line.
+`/jobs` prints the tree under the running jobs.
 
 **Results.** The REPL's main agent and `-p` runs can receive unread job
 results in a `<js-reminder>` after the tree summary. Each result is capped
@@ -490,7 +490,7 @@ Top-level `js --agent <id>` also applies that agent's manifest through the same
 route resolver. A one-shot `-p` run applies `model:` and `reasoning:` over the
 jsrc files; `-m` / `--model`, `--reasoning`, a `JS_*` env var or `--extra` win
 over the manifest, and a resumed session stays on its last stamp. The REPL
-and `--bench` apply `model:` and `reasoning:`; `--commit` applies `model:`
+and `js bench` apply `model:` and `reasoning:`; `js commit` applies `model:`
 only. In those three a configured non-default `MODEL` also leaves the
 manifest model unused.
 

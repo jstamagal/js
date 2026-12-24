@@ -65,7 +65,7 @@ Text pasted into the REPL is expanded before the attachment split, so a pasted
 - Any `-f` makes the run headless. With no `-p`, the files **are** the prompt
   (plus piped stdin text, if any).
 - The `-p` text comes first, then the `-f` files in order, all in one user message.
-- Refused with `--commit`/`--compact`: `-f/--file works only with a prompt or a
+- Refused with `--compact`: `-f/--file works only with a prompt or a
   pipe. Use @path in the REPL.` In the REPL use `@path`.
 
 ```bash

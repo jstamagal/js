@@ -19,7 +19,7 @@ from . import (
     supervisor,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import ReplState
 
 
 def _access(bind: _jail.Bind) -> str:
@@ -145,9 +145,3 @@ def restore_workspace(cfg: Config) -> None:
     setting = settings.knob(getattr(cfg, "settings", None), "JAIL_BIND")
     if cwd.is_absolute() and cwd.is_dir() and (jail is None or jail.bound(cwd, setting)):
         set_working_dir(cwd)
-
-
-COMMANDS: dict[str, Command] = {
-    "cd": Command(_cmd_cd, "cd [dir]", msgs.CMD_CD, complete="path", turn_state=True),
-    "jail": Command(_cmd_jail, "jail add <path>[:ro|:rw] | drop <path>", msgs.CMD_JAIL, complete="path"),
-}

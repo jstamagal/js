@@ -1,6 +1,6 @@
 """The `DEFAULT_AGENT` setting picks the agent a run uses when no flag names one.
 
-Precedence: --agent/--commit beats env JS_DEFAULT_AGENT, which beats the jsrc layers,
+Precedence: --agent and js commit beat env JS_DEFAULT_AGENT, which beats the jsrc layers,
 which beat js/jsrc. The paths that need the agent before the Config exists
 (--last, --session-key) resolve it the same way.
 """

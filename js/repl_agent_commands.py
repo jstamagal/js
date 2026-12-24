@@ -39,7 +39,7 @@ from . import (
     turn_settings,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .toolkit import discovery, policy as tool_policy
 from .toolkit.registry import (
     ToolRegistry,
@@ -112,7 +112,7 @@ def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.Settl
     if cli_options.current().chat:
         cli_options.restore_chat(agent)
     now = state.config_for_turn(cfg)
-    first, *rest = state.loaded(cfg)
+    first, rest = now.asks[0], state.loaded(cfg)[1:]
     chosen = (any(ask.source == routing.MODEL_FLAG for ask in rest)
               or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed))
     if not chosen:
@@ -518,11 +518,3 @@ async def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
     if chosen is None or tuple(chosen) == current:
         return None
     return repl_settings_commands.cmd_set(f"SKILLS_DISABLED {json.dumps(list(chosen))}", state, cfg)
-
-
-COMMANDS: dict[str, Command] = {
-    "tools": Command(_cmd_tools, "tools [verb [NAME...]]",
-                     msgs.CMD_TOOLS),
-    "skill": Command(_cmd_skill, "skill [name [request]]",
-                     msgs.CMD_SKILL),
-}

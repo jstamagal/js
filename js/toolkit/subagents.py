@@ -321,15 +321,15 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
     return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
-def role_of(agent: str, parent_cfg: Any) -> str:
-    """The role the subagent ``agent`` runs on: its name within `subagents/`,
-    when MODEL_ROLES sets that role and something here runs it; else ""."""
+def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
+    """The route of the role the subagent ``agent`` runs on: its name within
+    `subagents/`, when MODEL_ROLES sets that role and something here runs it."""
     name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
     if (name == agent or getattr(parent_cfg, "prefer_inherit", False)
             or model_roles.own(name, getattr(parent_cfg, "settings", None)) is None):
-        return ""
-    pick = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name))).pick
-    return name if pick is not None and pick.entry else ""
+        return None
+    route = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name)), fetch=True)
+    return route if route.pick is not None and route.pick.entry else None
 
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
@@ -353,8 +353,9 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.load_spec(prompt_cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
-    role = "" if model or model_route is not None else role_of(agent, parent_cfg)
-    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role)
+    role = None if model or model_route is not None else role_of(agent, parent_cfg)
+    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role.pick.role if role is not None else "")
+    # A window that changes its agent (`go_on_as`) names no model and has no call.
     resumed = bool(model) and _CALL.get().resumed
     if resumed:
         model_from = "resumed"
@@ -362,6 +363,8 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     if model_route is not None:
         routed = config.apply_route(parent_cfg, model_route, asks=model_route.asks)
         model_from = "window"
+    elif role is not None:
+        routed = config.apply_route(parent_cfg, role, asks=role.asks)
     elif model_from != "parent":
         try:
             if resumed and (stamped := _stamped_role(parent_cfg, session_id)):
@@ -441,7 +444,8 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
 
     full_registry = build_default_registry(getattr(parent.config, "prompt_roots", None), flags=())
     try:
-        settled = _settle(parent, parent.config, full_registry, agent, "", "", model_route)
+        # Off the loop: a short name can wait for a login's model list.
+        settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
     except _NotSettled as exc:
         raise ValueError(str(exc).removeprefix("ERROR ")) from exc
     cfg = replace(settled.cfg, session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
@@ -512,8 +516,10 @@ async def _run_one_task_async(
     call = _CALL.get()
     async with _one_at_a_time():
         try:
-            settled = call.settled = call.settled or _settle(
-                parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route, global_session_id)
+            # Off the loop: a short name can wait for a login's model list.
+            settled = call.settled = call.settled or await asyncio.to_thread(
+                _settle, parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route,
+                global_session_id)
         except _NotSettled as exc:
             return task_jobs.WorkerFailure(str(exc))
         cfg = _child_cfg(settled.cfg, Path(parent_cfg.session_file), agent_id, global_session_id)
@@ -1183,7 +1189,7 @@ async def _act(action: str, handle: Any, message: Any, timeout: Any, model: str,
 
 
 def task(*args: Any, **call: Any) -> str:
-    """`task_async` for a caller off any loop (`/agents` on its worker
+    """`task_async` for a caller off any loop (`/jobs` on its worker
     thread): run on the REPL's loop when there is one, else on its own."""
     sup = supervisor.get_current()
     if sup is not None:
@@ -1216,7 +1222,7 @@ async def task_async(
     """The task tool. Child turns are awaited on the caller's loop, which
     holds no dispatch thread (see ``turn_dispatch.dispatch_batch``).
     ``sender`` names who a message is from on the board when it is not the
-    caller (the owner's `/agents send`). ``any_agent`` is
+    caller (the owner's `/jobs send`). ``any_agent`` is
     `_prepare_fan_out`'s, for the operator's own launches."""
     assert context is not None
     action = _job_action(action)

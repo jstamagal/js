@@ -19,7 +19,7 @@ asked is in the needs-you section. o shows its
 window, m puts a message to it on the input line, p pauses or resumes it
 and everything beneath it, x twice stops it and everything beneath it, n
 starts a new task from the input line. Every action is also a command
-(`/agents`), by handle.
+(`/jobs`), by handle.
 """
 
 from __future__ import annotations
@@ -475,7 +475,7 @@ class AgentsView:
     def message_line(self) -> str:
         """The input line that sends the selected row a message."""
         row = self.current()
-        return f"/agents send {row.worker.handle} " if row is not None else ""
+        return f"/jobs send {row.worker.handle} " if row is not None else ""
 
     def disarm(self) -> None:
         """Forget a stop asked for once: any key but x between the two

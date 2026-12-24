@@ -8,7 +8,7 @@ spec is reloaded for the model it settled on (`for_model`), the registry is
 narrowed to the spec's tools, the agent and login layers resolve, and the
 system prompt is expanded last (`expand`). The run's tools and persona follow
 the model it settled on. `settle` composes these steps for -p, the REPL,
---bench and swarm agents; a subagent composes the same steps with its own
+`js bench` and swarm agents; a subagent composes the same steps with its own
 model choice, its own layers and the registry its parent hands it.
 
 `resume` and `settle` read the agent files, the session's last stamp and its
@@ -32,6 +32,7 @@ from . import (
     login_defaults,
     memory as M,
     messages as msgs,
+    model_roles,
     paths,
     persona as P,
     providers,
@@ -201,17 +202,21 @@ def _go_on_as(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pi
         old = load_spec(as_agent(cfg, resumed.left))
     except (RunNotSettled, ValueError):
         old = P.PromptSpec(system="", tool_selectors=())
+    efforts = {old.reasoning_effort}
     if ask is not None:
         named = P.agent_ask(cfg, prompt_spec, None, config_pins=config_pins)
         theirs = P.agent_ask(as_agent(cfg, resumed.left), old, None, config_pins=config_pins)
         if theirs is not None:
             route = routing.resolve((*routing.asks_of(cfg), theirs))
             if ((route.model, route.provider_id) != (ask.model, ask.provider_id)
-                    and (route.pick is None or route.pick.role != ask.role)):
+                    and (route.pick is None or route.pick.role != ask.role)
+                    and not model_roles.can_mean(theirs.model, ask.model)):
                 theirs = None
+            elif route.pick is not None:
+                efforts.add(route.pick.effort)
         if named is not None or theirs is not None:
             ask = None
-    if prompt_spec.reasoning_effort is not None or (layer and layer.get("EFFORT") == old.reasoning_effort):
+    if prompt_spec.reasoning_effort is not None or layer.get("EFFORT") in efforts:
         layer = {}
     return replace(resumed, ask=ask, layer=layer,
                    **({"model": None, "from_stamp": False} if ask is None and resumed.from_stamp else {}))
@@ -239,7 +244,7 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
         ask = P.agent_ask(cfg, prompt_spec, resumed.model, config_pins=config_pins)
         if ask is not None:
             return config.asked(cfg, ask)
-    return route(cfg, resumed.model)
+    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model)
 
 
 def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),

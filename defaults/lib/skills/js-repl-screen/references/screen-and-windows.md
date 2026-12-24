@@ -248,7 +248,7 @@ one came.
 - Rows: `BOARD_LINES_MAX` (`/set`, default 4, 0 hides it), at most a quarter of the screen: the subagents heard from last.
 - Colours: `COLOR_BOARD_TEXT` (white) on `COLOR_BOARD_BACKGROUND` (teal) (`status_bar.board_style`, read each frame). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
 
-### The agents pane (`js/agents_view.py`, `/agents`, Ctrl-W a)
+### The agents pane (`js/agents_view.py`, `/jobs open`, Ctrl-W a)
 
 A pane above the status bar, half the screen at most (all but four rows while
 the `?` help or the selected row opened needs more), that stays up while you
@@ -268,19 +268,19 @@ N` shows only while the window is open, so o can show it; a finished
 agent's window closes by itself (`WINDOW_CLOSE`), and then the row and o both
 say `/window reopen HANDLE` opens it again.
 
-Bare `/agents` and Ctrl-W a give the pane the focus; it keeps it once the
+Bare `/jobs open` and Ctrl-W a give the pane the focus; it keeps it once the
 command is done (`screen.KeysPane.asked`, re-applied after `on_line`) until
 esc, q or Ctrl-W a. While it has the focus the status bar is replaced by its
 keys, `AGENTS: ↑↓ move · enter fold · o window · m message · p pause · x stop
 · n new · esc input · q close · ? keys`, built from the same table that binds
 them (`screen._agents_pane`, `screen.pane_keys`); the normal bar comes back
 when the focus leaves. Another focusable pane gets the same by adding a
-`screen.KeysPane` to `build_app`'s ``panes``. k/j move too, m puts `/agents
+`screen.KeysPane` to `build_app`'s ``panes``. k/j move too, m puts `/jobs
 send HANDLE ` on the input line, p pauses or resumes it and what is beneath
 it, x twice stops them (any other key between the two calls the stop off; x
-on an agent that has ended says so), n puts `/agents new ` on the input line,
+on an agent that has ended says so), n puts `/jobs new ` on the input line,
 ? shows the long keys list in the pane (`agents_view.help_lines`, wrapped under
-its text column, never cut). Every action is also an `/agents` command, by
+its text column, never cut). Every action is also a `/jobs` command, by
 handle.
 
 A window is the original conversation, a subagent chat or a demo. Each chat
@@ -290,9 +290,9 @@ not change existing workers.
 ## Pickers
 
 - **Bare `/model`, in any window:** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
-- **`/session` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
+- **`/sessions search`, `js sessions search` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
 - **Bare `/skill`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
-- **`js --login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
+- **`js auth login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
 
 ## Startup banner and resume
 

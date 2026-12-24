@@ -316,7 +316,7 @@ def test_a_no_save_repl_writes_no_session_and_lists_none(monkeypatch, tmp_path, 
     assert models  # the turn ran
     assert _all_sessions() == []
     capsys.readouterr()
-    assert cli.main(["--list-sessions", "--json"]) == 0
+    assert cli.main(["sessions", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == []
 
 
@@ -515,9 +515,23 @@ def test_name_pins_a_title_on_the_session(monkeypatch, tmp_path, capsys):
 
     session = session_store.folder_for(Path.cwd()) / "titled" / "session.jsonl"
     assert session_title(session) == "fbcon lag"
-    assert cli.main(["--list-sessions", "--json"]) == 0
+    assert cli.main(["sessions", "--json"]) == 0
     [record] = json.loads(capsys.readouterr().out)
     assert record["title"] == "fbcon lag"
+
+
+def test_sessions_rename_titles_only_the_chat_it_names(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(_dir(tmp_path, "work"))
+    _repl(monkeypatch, ["--session", "kept"], ["hello"], [])
+    before = _all_sessions()
+
+    assert cli.main(["sessions", "rename", "kept", "fbcon", "lag"]) == 0
+    assert cli.main(["sessions", "rename", "missing", "fbcon"]) == 1
+    with pytest.raises(SystemExit):
+        cli.main(["sessions", "rename", "kept", " "])
+
+    assert _all_sessions() == before
+    assert session_title(session_store.folder_for(Path.cwd()) / "kept" / "session.jsonl") == "fbcon lag"
 
 
 # --- --session lookup ------------------------------------------------------------------

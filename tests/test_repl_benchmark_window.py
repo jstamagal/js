@@ -111,7 +111,9 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
     (suite / "1-benchmark.md").write_text("---\nmax_tokens: 15\n---\nCASE-ONE !{sh pwd}")
     (suite / "2-benchmark.md").write_text("CASE-TWO !{sh pwd}")
 
-    (work / ".js" / "etc" / "agents" / "suite" / "benchmark.md").write_text("WRONG SUITE")
+    (work / ".js" / "etc" / "agents" / "suite" / "benchmark.md").write_text(
+        f"TYPED !{{sh cat {tmp_path}/outside || echo hidden}}")
+    (tmp_path / "outside").write_text("seen")
 
     def prompt():
         return requests.get(timeout=15)[-1]["content"]
@@ -158,7 +160,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert authorization == f"Bearer {key}"
                 assert "Persona from start." in body["messages"][0]["content"]
                 child = next(proc for proc in psutil.Process(repl.pid).children()
-                             if "js.repl_benchmark" in proc.cmdline())
+                             if "js.repl_child" in proc.cmdline())
                 assert key not in " ".join(child.cmdline())
                 assert key not in child.environ().values()
 
@@ -188,7 +190,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert "CASE-ONE" in prompt()
                 if jailed:
                     stopped = next(proc for proc in psutil.Process(repl.pid).children()
-                                   if "js.repl_benchmark" in proc.cmdline())
+                                   if "js.repl_child" in proc.cmdline())
                     jail_root = home / paths.jail_private_root().relative_to(paths.home())
                     private = list(jail_root.glob(f"{stopped.pid}-*"))
                     assert private
@@ -205,6 +207,18 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert "after-cancel" in after[-1]["content"]
                 assert any("original-history" in str(message["content"]) for message in after[:-1])
                 drawn.wait("offline reply")
+
+                # A command that starts a run has the chat's model of now, its cap, its key and its jail.
+                repl.sendline("/set MODEL switched")
+                drawn.wait("switched")
+                repl.sendline("/bench suite -q")
+                typed = prompt()
+                assert "TYPED" in typed and ("hidden" in typed, "seen" in typed) == (jailed, not jailed)
+                body, authorization = seen[-1]
+                assert body["model"] == "switched"
+                assert (body.get("max_completion_tokens") or body.get("max_tokens")) == 91
+                assert authorization == f"Bearer {key}"
+                drawn.wait("wall")
                 repl.sendline("exit")
                 repl.expect(pexpect.EOF)
                 repl.close()

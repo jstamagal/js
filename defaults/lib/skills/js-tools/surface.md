@@ -36,7 +36,7 @@ aliases:                   # canonical -> name the model sees
 
 ### Entry grammar: `NAME[:modifier]`
 
-This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml tags, `models:`/`TOOL_PROFILES`, `--tools`, `js init agent -t`, `/tools session` and `python -m js.tooldiag --surface` all parse it with `policy.parse_entry`. Written on one line (`--tools`, `-t`, `/tools session`), entries are separated by commas, spaces or both (`policy.parse_text`).
+This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml tags, `models:`/`TOOL_PROFILES`, `--tools`, `js agents new -t`, `/tools session` and `python -m js.tooldiag --surface` all parse it with `policy.parse_entry`. Written on one line (`--tools`, `-t`, `/tools session`), entries are separated by commas, spaces or both (`policy.parse_text`).
 
 **Modifier**
 - `eager`: the tool is in `tools=` from the first call.

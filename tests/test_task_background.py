@@ -1083,7 +1083,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
 
 @pytest.mark.parametrize(("senders", "author"), [
     (["main"], "main"),                # its caller's `task` send
-    ([board.OWNER], None),             # the user's own words: `/agents`, `js say`
+    ([board.OWNER], None),             # the user's own words: `/jobs`, `js say`
     (["main", board.OWNER], None),     # his among them
     (["main", "reviewer"], "js"),      # js hands it what several agents wrote
 ])

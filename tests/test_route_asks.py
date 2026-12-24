@@ -22,7 +22,7 @@ from js import (
     settings_watch,
 )
 from js.config import InvocationSources, config_files, from_env
-from js.logins import Login, save_login
+from js.logins import Login, cache_models, save_login
 from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
@@ -88,6 +88,26 @@ def stamped(cfg, model, provider):
     M.persist_messages(session, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}],
                        stamp=M.stamp_for(model, provider, None))
     return replace(cfg, session_file=session)
+
+
+@pytest.mark.parametrize("name", ["opus", "family", "short"])
+def test_a_chat_stays_on_the_model_its_name_meant_until_it_is_asked_for_again(home, name):
+    roles = {"family": "claude-opus >= 5", "short": "opus"}
+    configure(home, MODEL=name, MODEL_ROLES={**roles, "default": "alpha/m"})
+    cache_models("alpha", ["claude-opus-5-6"])
+    cache_models("beta", ["m"])
+    chat = Chat(start())
+    asked = Chat(start("MODEL=default")).model(name)
+    assert chat.route == asked.route == ("claude-opus-5-6", "alpha", *ALPHA)
+
+    cache_models("alpha", ["claude-opus-5-7", "claude-opus-5-6"])
+    cache_models("beta", ["claude-opus-5-8"])
+    asked.set("MODEL_ROLES " + json.dumps({**roles, "default": "beta/m"}))
+
+    assert chat.route == asked.route == ("claude-opus-5-6", "alpha", *ALPHA)
+    assert chat.model(name).route == ("claude-opus-5-7", "alpha", *ALPHA)
+    assert asked.set(f"MODEL {name}").route == ("claude-opus-5-7", "alpha", *ALPHA)
+    assert Chat(start()).route[0] == "claude-opus-5-8"
 
 
 # -- /set and /set - ----------------------------------------------------------
@@ -257,9 +277,11 @@ def test_the_flag_beats_the_stamp_and_the_stamp_beats_the_agent(home):
     ("chosen", "beta/of-old", "beta/of-new", "of-new"),  # the agent brings its own
     ("chosen", "beta/of-old", None, "chosen"),           # a model picked for the chat stays with it
     ("of-old", "beta/of-old", None, None),               # the one the old agent brought goes with it
+    ("claude-opus-5-5", "opus", None, None),             # also by a name that means a newer one now
 ])
 def test_a_chat_another_agent_takes_over_runs_that_agents_model_live_as_reopened(home, ran_on, old, new, goes_on):
     """`/agent NAME` and `--agent NAME --session X` answer alike."""
+    cache_models("beta", ["claude-opus-5-5", "claude-opus-5-9"])
     for name, model in (("old", old), ("new", new)):
         (home / "etc" / "agents" / name).mkdir(parents=True)
         (home / "etc" / "agents" / name / "01-prompt.md").write_text(name)

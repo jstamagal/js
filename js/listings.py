@@ -1,126 +1,32 @@
-"""The `--list-*` printers: sessions, providers, logins and models, as text or JSON."""
+"""The printers of `js models`, as text or JSON."""
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import fnmatch
 import json
 import operator
 import re
-import sys
 from collections.abc import Callable
-from dataclasses import asdict
 
 from . import (
-    agent_catalog,
     logins,
     messages as msgs,
     model_metadata,
-    paranoid,
-    paths as _paths,
     providers,
-    session_binary,
-    session_index,
 )
 from .config import (
     Config,
 )
 
 
-def run_list_sessions(args: argparse.Namespace) -> int:
-    """`js --list-sessions --json`. It names no session and runs nothing, so a
-    prompt, session, agent or other mode beside it exits 2."""
-    ambiguous = any(
-        (
-            args.prompt is not None,
-            args.session is not None,
-            args.session_key is not None,
-            args.agent is not None,
-            args.commit,
-            args.compact is not None,
-            args.bench is not None,
-            args.target is not None,
-        )
-    )
-    if ambiguous:
-        msgs.warn(msgs.LIST_EXCLUSIVE)
-        return 2
-    return print_session_list()
-
-
-def run_list_agents(args: argparse.Namespace, config: Callable[[], Config] | None = None) -> int:
-    """`js --list-agents [FILTER]`: the agent catalog (`js.agent_catalog`)
-    as a table grouped by namespace, each unhealthy agent's problems under
-    it, or with --json one {agents: [...]} object. `config()`, the run's
-    Config, names the provider a pinned model without a prefix goes to. A
-    FILTER no agent matches warns and exits 1."""
-    provider = settings = None
-    if config is not None:
-        with contextlib.suppress(Exception):  # a listing with no settled provider still lists
-            cfg = config()
-            provider, settings = cfg.provider_id, cfg.settings
-    terms = agent_catalog.parse_filter(args.list_agents)
-    entries = [entry for entry in agent_catalog.entries(provider=provider, settings=settings) if agent_catalog.matches(entry, terms)]
-    if args.json:
-        print_json({"agents": [entry.as_json() for entry in entries]})
-    elif entries:
-        print_agent_catalog(entries)
-    if terms and not entries:
-        msgs.warn(msgs.CATALOG_NO_MATCH, filter=args.list_agents)
-        return 1
-    return 0
-
-
-def _kind_cell(entry: agent_catalog.Entry) -> str:
-    if not entry.kind:
-        return "-"
-    return entry.kind if entry.kind_declared else f"({entry.kind})"
-
-
-def print_agent_catalog(entries: list[agent_catalog.Entry]) -> None:
-    """The catalog as a table: the top-level agents, then each namespace's
-    under a heading. A kind in parentheses comes from the agent's files, not
-    its agent.yaml. Under an unhealthy agent each problem is a `!` line;
-    what could not be checked is a `?` line."""
-    headings = tuple(msgs.CATALOG_HEADINGS.text().split())
-    rows = [(entry.name, _kind_cell(entry), entry.layer,
-             (msgs.CATALOG_HEALTHY if entry.healthy else msgs.CATALOG_UNHEALTHY).text(),
-             entry.description or "-") for entry in entries]
-    widths = [max(len(value) for value in column) for column in zip(headings, *rows, strict=False)]
-
-    def line(values) -> str:
-        cells = [value.ljust(width) for value, width in zip(values[:-1], widths, strict=False)]
-        return "  ".join([*cells, values[-1]])
-
-    families: dict[str, list[tuple[agent_catalog.Entry, tuple]]] = {}
-    for entry, row in zip(entries, rows, strict=True):
-        families.setdefault(entry.name.partition(_paths.AGENT_SEP)[0] if entry.namespace else "", []).append((entry, row))
-    print(line(headings))
-    for family in sorted(families):
-        if family:
-            print()
-            print(msgs.CATALOG_NAMESPACE.text(namespace=family, count=len(families[family])))
-        for entry, row in families[family]:
-            print(line(row))
-            for problem in entry.problems:
-                print(f"    ! {problem.detail}")
-            for note in entry.notes:
-                print(f"    ? {note}")
-    print()
-    print(msgs.CATALOG_SUMMARY.text(
-        count=len(entries), healthy=sum(entry.healthy for entry in entries),
-        unhealthy=sum(not entry.healthy for entry in entries),
-        undescribed=sum(not entry.description for entry in entries)))
-
-
-def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> int:
-    """`js --list-models [TERM...]`. The listing covers every saved login and the
-    provider of `config()`, the run's Config. TERM's words keep only the lines
-    that match them all (`search_models`) and exits 1 when none does. A failure prints as
-    an error, a JSON object under --json, and exits 1."""
+def run_models(words: list[str], as_json: bool, config: Callable[[], Config]) -> int:
+    """`js models [WORD...]`. The listing covers every saved login and the
+    provider of `config()`, the run's Config. The words keep only the lines
+    that match them all (`search_models`), and it exits 1 when none does. A failure prints as
+    an error, a JSON object ``as_json``, and exits 1."""
     try:
-        term = (args.list_models or "").strip() or None
+        term = " ".join(words).strip() or None
         if term is None:
             cfg = config()
         else:
@@ -128,60 +34,23 @@ def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> i
                 cfg = config()
             except Exception:  # noqa: BLE001 - a search with no settled run still searches the logins
                 cfg = None
-        if term is not None and args.json:
+        if term is not None and as_json:
             found, skipped = search_models(term, cfg)
             print_json({"models": found})
             return _no_match(term, found, skipped)
-        return print_json(models_json(term, cfg)) if args.json else print_model_list(term, cfg)
+        return print_json(models_json(term, cfg)) if as_json else print_model_list(term, cfg)
     except PriceFilterError as e:
-        if args.json:
+        if as_json:
             print_json({"error": str(e)})
         else:
             msgs.warn(msgs.FAILED, error=str(e))
         return 2
     except Exception as e:  # noqa: BLE001
-        if args.json:
+        if as_json:
             print_json({"error": f"{type(e).__name__}: {e}"})
         else:
             msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
         return 1
-
-
-def print_session_list() -> int:
-    """Every session as one JSON array, newest file first: the index caught
-    up, then `js-sessions list` (its README names the fields)."""
-    session_index.catch_up()
-    sys.stdout.write(session_binary.run_text(["list", "--home", str(_paths.home())]))
-    return 0
-
-
-def providers_json() -> list[dict]:
-    saved = logins.load_logins()
-    known_ids = {p.id for p in providers.login_providers()}
-    rows: list[dict] = []
-    for provider in providers.login_providers():
-        env_configured = providers.first_env(provider.api_key_env + provider.base_url_env + provider.model_env) is not None
-        source = "login" if provider.id in saved else ("env" if env_configured else "registry")
-        rows.append({"id": provider.id, "name": provider.display_name, "source": source})
-    for provider_id in sorted(set(saved) - known_ids):
-        rows.append({"id": provider_id, "name": provider_id, "source": "custom"})
-    return rows
-
-
-def logins_json() -> list[dict]:
-    rows: list[dict] = []
-    masked = paranoid.masks(paranoid.mode())
-    for provider_id, login in sorted(logins.load_logins().items()):
-        item = asdict(login)
-        item["provider_id"] = provider_id
-        item["has_api_key"] = bool(item.get("provider_api_key"))
-        if masked:
-            item["provider_api_key"] = None
-            item["provider_headers"] = {}
-        if item.get("provider_api_key_link"):
-            item["provider_api_key"] = item["provider_api_key_link"]
-        rows.append(item)
-    return rows
 
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
@@ -199,8 +68,8 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
     return found
 
 
-def _list_models_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
-    """Which providers `--list-models` covers: every provider the operator has
+def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
+    """Which providers `js models` covers: every provider the operator has
     a stake in — saved logins plus the active provider — and the provider a
     search term names, if it names one (`opencode-go`, or `^opencode-go/` as a
     line starts)."""
@@ -216,7 +85,7 @@ def _list_models_provider_ids(term: str | None, cfg: Config | None) -> list[str]
 
 
 def _line_matches(words: list[str], line: str) -> bool:
-    """Whether a `--list-models` line matches every search word, the way
+    """Whether a `js models` line matches every search word, the way
     `grep -i` would: a word matches anywhere in the line, a leading `^`
     anchors it to the line's start, and `*`, `?` and `[...]` glob."""
     line = line.casefold()
@@ -280,7 +149,7 @@ def _not_searched(provider_id: str, error: Exception) -> str:
 
 
 def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
-    """The `--list-models` lines that match every word of `term`
+    """The `js models` lines that match every word of `term`
     (`_line_matches`), in listing order and format, and one note per provider
     that could not be searched (`deepseek needs a key`). A word that names a
     provider brings that provider into the search; a provider that cannot be
@@ -289,7 +158,7 @@ def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
     words, price_filters = _split_price_filters(term.split())
     found: list[str] = []
     skipped: list[str] = []
-    for pid in _list_models_provider_ids(term, cfg):
+    for pid in _listed_provider_ids(term, cfg):
         try:
             model_ids = _models_cached_or_live(pid, cfg)
         except Exception as e:  # noqa: BLE001 - one unlistable provider does not stop a search
@@ -329,7 +198,7 @@ def print_model_list(term: str | None, cfg: Config | None) -> int:
         for line in found:
             print(line)
         return _no_match(term, found, skipped)
-    provider_ids = _list_models_provider_ids(None, cfg)
+    provider_ids = _listed_provider_ids(None, cfg)
     if not provider_ids:
         msgs.warn(msgs.NO_LOGINS)
         return 0
@@ -349,7 +218,7 @@ def models_json(term: str | None, cfg: Config | None = None) -> dict:
     if term:
         return {"models": search_models(term, cfg)[0]}
     models = []
-    for provider in _list_models_provider_ids(None, cfg):
+    for provider in _listed_provider_ids(None, cfg):
         models.extend(f"{provider}/{model}" if provider else model
                       for model in _models_cached_or_live(provider, cfg))
     return {"models": models}

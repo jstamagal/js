@@ -1,7 +1,7 @@
 """Tool policy: the operator's tool entry chains and `tools.yaml`.
 
 This is js's one grammar for a list of tools: agent.yaml `tools:`, tools.yaml
-tags, `models:` profiles, `--tools`, `js init agent -t` and `/tools session`
+tags, `models:` profiles, `--tools`, `js agents new -t` and `/tools session`
 all read it here. A chain entry is `NAME` or `NAME:modifier`. NAME is a tool
 name or a glob over tool names; the modifier is `eager` (in the boot
 surface), `lazy` (loadable through tool_discovery) or `ban` (absent for this

@@ -1296,7 +1296,7 @@ tools: []
 Run:
 
 ```sh
-js --bench quiz --stats-json work/quiz-stats.json
+js bench quiz --stats-json work/quiz-stats.json
 ```
 
 What happened:

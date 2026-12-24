@@ -1,6 +1,6 @@
 """Server and per-model setting defaults saved with a login.
 
-A login (`js --login`) can carry values for `KEYS`: one table for the server
+A login (`js auth login`) can carry values for `KEYS`: one table for the server
 (`Login.defaults`) and one per model id (`Login.model_defaults`). A run that
 routes to the server takes them, in this order:
 
@@ -13,14 +13,15 @@ Where a `KEYS` value comes from is never stored: each source is a layer, a
 dict of only the keys it sets, kept on the Config (`Config.layer_*`) or read
 from the login, and `resolve` merges them every time a value is needed:
 
-    agent default < jsrc < server < model < role < agent < asked < env < flag < resume < /set
+    agent default < jsrc < server < model < role < agent < chat < asked < env < flag < resume < /set
 
 The agent default is agent.yaml's `max_tokens`, which applies only when
 nothing else sets OUTPUT_TOKENS_MAX; agent.yaml's reasoning and sampling are
 the agent layer. A model role's effort (`js.model_roles`) is the role layer
 when the settings or an agent.yaml named the role, and the asked layer, above
-the agent's, when the run or `/model` did. The resume layer is a resumed session's stamped effort; a
-typed `/set` of the key replaces it. A subagent takes its parent's resume
+the agent's, when the run or `/model` did. The chat layer is what the open
+chat had when a command typed in it started the run (`chat_layer`). The resume
+layer is a resumed session's stamped effort; a typed `/set` of the key replaces it. A subagent takes its parent's resume
 layer as agent-level effort (`for_child`), so the child's agent.yaml beats it. A model switch changes only which login and model the
 server and model layers come from. `for_turn` is the one place a Config gets
 the resolved values.
@@ -137,8 +138,8 @@ def login_for(provider_id: str | None, base_url: str | None) -> Any:
 
 
 # The layers `resolve` merges, lowest first.
-LAYERS: tuple[str, ...] = ("agent default", "jsrc", "server", "model", "role", "agent", "asked", "env", "flag",
-                           "resume", "set")
+LAYERS: tuple[str, ...] = ("agent default", "jsrc", "server", "model", "role", "agent", "chat", "asked", "env",
+                           "flag", "resume", "set")
 # The layers `/save server` writes: the rest belong to this run, the agent or
 # the server, not the model.
 _MODEL_LAYERS = frozenset({"jsrc", "model", "set"})
@@ -242,7 +243,17 @@ def with_own_effort(cfg: Any) -> Any:
     if getattr(cfg, "layer_jsrc", None) is None:
         return cfg
     return replace(cfg, **{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
-                           for name in ("env", "flag", "resume", "set")})
+                           for name in ("chat", "env", "flag", "resume", "set")})
+
+
+def chat_layer(cfg: Any) -> dict[str, Any]:
+    """The `KEYS` values a chat on ``cfg`` hands a run started from it: what
+    its operator chose, and the effort its agent.yaml names. The rest follows
+    the model the run goes to."""
+    values, sources = resolve(layers_of(cfg))
+    chosen = LAYERS[LAYERS.index("env"):]
+    return {key: value for key, value in values.items()
+            if sources[key] in chosen or (key == "EFFORT" and sources[key] == "agent")}
 
 
 def for_child(cfg: Any) -> Any:

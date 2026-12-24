@@ -315,7 +315,7 @@ def _grok_route(context: ToolContext) -> tuple[ModelRoute | None, str]:
         return None, f"the {GROK_SEARCH_LOGIN} login"
     route = routing.resolve([routing.Ask(
         routing.CONFIG, model=context.grok_search_model or None, provider_id=GROK_SEARCH_LOGIN,
-        roles=model_roles.table(getattr(context.config, "settings", None)))])
+        roles=model_roles.table(getattr(context.config, "settings", None)))], fetch=True)
     return (route, "") if route.provider_id and route.model else (None, "GROK_SEARCH_MODEL")
 
 
@@ -344,7 +344,7 @@ def grok_search(
         return "ERROR: question is required"
     route, missing = _grok_route(context)
     if route is None:
-        return f"ERROR: {missing} is not set; add it with js --login"
+        return f"ERROR: {missing} is not set; add it with js auth login"
     web_tool: dict[str, Any] = {"type": "web_search"}
     filters: dict[str, list[str]] = {}
     for name, raw in (("allowed_domains", allowed_domains), ("excluded_domains", excluded_domains)):

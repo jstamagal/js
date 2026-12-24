@@ -27,22 +27,6 @@ def name_key(value: str) -> str:
     return key.replace("_", "-").replace(".", "-")
 
 
-_DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
-_VERSION = re.compile(r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])")
-
-
-def family_version(name: str) -> tuple[str, tuple[int, ...]]:
-    """The family a model belongs to, its name without version and date, and
-    its version: `cpa/x/gpt-5.6-luna` is ("gpt-luna", (5, 6)) and
-    `claude-haiku-4-5-20251001` ("claude-haiku", (4, 5)). () for no version."""
-    key = _DATE.sub("", name_key(name))
-    found = _VERSION.search(key)
-    if found is None:
-        return key, ()
-    words = (key[:found.start()] + "-" + key[found.end():]).split("-")
-    return "-".join(filter(None, words)), tuple(map(int, found[1].split("-")))
-
-
 def without_effort(value: str) -> str:
     return _EFFORT.sub("", value)
 
@@ -178,6 +162,54 @@ def _date(value: str | None) -> str:
     month = parts[1].zfill(2) if len(parts) > 1 else "01"
     day = parts[2].zfill(2) if len(parts) > 2 else "01"
     return f"{year}-{month}-{day}"
+
+
+_DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
+_VERSION = re.compile(r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])")
+# What a route puts behind the name of a model it always serves the newest of,
+# and Ollama's mark of one that runs on its own servers.
+_ROUTE_END = re.compile(r"(-latest|:cloud)$")
+
+
+def family_version(name: str) -> tuple[str, tuple[int, ...]]:
+    """The family a model belongs to, its name without version and date, and
+    its version: `cpa/x/gpt-5.6-luna` is ("gpt-luna", (5, 6)) and
+    `claude-haiku-4-5-20251001` ("claude-haiku", (4, 5)). () for no version."""
+    # Fireworks writes 5.3 as `5p3`.
+    key = re.sub(r"(?<=\d)p(?=\d)", "-", same_model(name)[0])
+    key = _DATE.sub("", _ROUTE_END.sub("", _SPELLINGS.get(key, (key,))[0]))
+    found = _VERSION.search(key)
+    if found is None:
+        return key, ()
+    words = (key[:found.start()] + "-" + key[found.end():]).split("-")
+    family = "-".join(filter(None, words))
+    return family, version_of(family, found[1])
+
+
+def version_of(family: str, written: str) -> tuple[int, ...]:
+    """The version ``written`` with dots or dashes, of a model of ``family``."""
+    version = tuple(map(int, re.split("[.-]", written)))
+    # xAI's 4.20 is 4.2: it came out before 4.3.
+    return (4, 2) if family.startswith("grok") and version == (4, 20) else version
+
+
+def plain_name(name: str) -> bool:
+    """Whether a model's name has no date in it and is no `-latest`."""
+    key = name_key(name)
+    return not key.endswith("-latest") and _DATE.search(key) is None
+
+
+def released(name: str, rows: tuple[Any, ...]) -> str:
+    """When the model ``name`` came out, YYYY-MM-DD: its maker's date among the
+    catalog ``rows``, else the earliest of a reseller's, else the date in the
+    name as it is written there. "" for none of them."""
+    key = name_key(name)
+    dated = [row for row in rows if row.release_date and name_key(row.model_id) == key]
+    if dated:
+        best = max(map(issuer_rank, dated))
+        return min(_date(row.release_date) for row in dated if issuer_rank(row) == best)
+    found = _DATE.search(key)
+    return found[0].strip("-") if found else ""
 
 
 def _pick(rows: list[Any], requested: set[str]) -> Any:

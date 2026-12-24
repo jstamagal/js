@@ -9,25 +9,23 @@ OpenAI-compatible endpoint given with `-u`.
 `entry.main` → `cli._main`. First match wins:
 
 1. `--home` stripped and the home selected.
-2. `--acp` (first word not a command) → ACP server.
-3. Startup: home skeleton made, old-layout warnings, `tmp/` sweep.
-4. First word a command (`auth generate init rotate cleanup schedule ...`) → that module.
-5. First word `--login`/`--logout`/`--models-edit` (or `login`/`logout`/`models-edit`) → `js auth`
-   with the rest of the line.
-6. argparse and the refusals (glued short options, JSON combinations).
-7. `--loop` → loop controller (re-runs js as children).
-8. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
+2. Startup: home skeleton made, old-layout warnings, `tmp/` sweep.
+3. First word a command (`js/commands.py`) → that module. `js acp` is the ACP
+   server; `js bench` and `js commit` parse their own line, take steps 5, 6
+   and 7 (their `--last`, `--session-key`) and then run.
+4. argparse and the refusals (glued short options, JSON combinations).
+5. `--loop` → loop controller (re-runs js as children).
+6. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
    `.env` loaded, `-C DIR` jail entered.
-9. `--verify`, `--list-sessions`, `--last`/`--session-key`, `--login`/
-   `--logout`/`--models-edit` after js options (→ `js auth`), `--list-agents|providers|logins|models`,
+7. `--verify`, `--last`/`--session-key`,
    `--refresh-model-catalog`.
-10. `--bench`, `--compact`, `--commit`.
-11. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
-12. **Headless** when any of: `-p` given, `-f` given, **stdin is not a TTY**,
+8. `--compact`.
+9. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
+10. **Headless** when any of: `-p` given, `-f` given, **stdin is not a TTY**,
     or (TTY, no `-p`) the agent has `NN-user.md`/`NN-agent.md` exchanges and
     the session is fresh.
-13. `--json`/`--json-stream` with nothing to run → exit 2.
-14. REPL.
+11. `--json`/`--json-stream` with nothing to run → exit 2.
+12. REPL.
 
 **A non-TTY stdin is headless even without `-p`.** cron, CI, `subprocess`
 and agent shell tools (stdin `/dev/null`) never get a REPL; with nothing
@@ -53,7 +51,7 @@ piped they get `Prompt is empty.` and exit 2.
   typed prompt from `"$(cat x)"` or a pipe), and directives do not run.
 - `-f -` needs a `-p TEXT`; with `-p -` it is `stdin cannot be both the
   prompt and an attachment.` (exit 2).
-- `-f` is refused only with `--commit`/`--compact` (`-f/--file works only
+- `-f` is refused only with `--compact` (`-f/--file works only
   with a prompt or a pipe`). `-f FILE` alone is a valid run.
 
 ## Sessions from a script
@@ -102,7 +100,7 @@ piped they get `Prompt is empty.` and exit 2.
 | 130 | ^C, **or SIGTERM** during a turn (so `timeout 60 js …` looks like ^C); the session is saved. A SIGTERM before the turn starts gives 143. |
 | 124 | `--cap` ran out: the run stopped as on ^C (turn and running subagents cancelled, session saved) and `*** --cap X ran out …` is the last line before the Continue line. The REPL exits 124 too. |
 | 75 / 76 | `%%LOOP%%` / `%%HALT%%` control words (agent user files), returned raw only by a `--loop` child. |
-| 143 | `--acp` server ended by SIGTERM. |
+| 143 | `js acp` server ended by SIGTERM. |
 
 ## `--json`: one object
 
@@ -157,19 +155,19 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 
 | Flag | Text | `--json` | `--json-stream` |
 |---|---|---|---|
-| `--list-agents` | one per line | optional: array of names | refused |
-| `--list-models [TERM...]` | matching `provider/model` lines | optional: `{"models": [...]}` | refused |
-| `--list-sessions` | refused | **required**: array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
-| `--list-providers` | refused | **required**: `[{"id","name","source"}]` | refused |
-| `--list-logins` | refused | **required** (keys masked under `PARANOID_MODE`) | refused |
+| `js models [WORD...]` | matching `provider/model` lines | optional: `{"models": [...]}` | refused |
+| `js sessions [WORD...]` | a table, newest first | array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
+| `js agents [FILTER]` | a table by namespace | `{"agents": [...]}`, each with `name`, `kind`, `healthy`, `problems`, ... | refused |
+| `js providers` | id, source, name | `[{"id","name","source"}]` | refused |
+| `js auth list` | a table | one object per login (keys masked under `PARANOID_MODE`) | refused |
 | `--verify [AGENT]` | errors on stderr | optional: `{"ok", "errors"}` | refused |
 
 ## `--loop` and `--lock`
 
 - `--loop 10` / `--loop 45M` / `--loop 3H` / `--loop`: each repeat is a fresh
   `python -m js <argv minus --loop>` with `JS_LOOP_CHILD` set; piped stdin is
-  read once and fed to every child. With no `-p`/stdin/`--bench`/`--commit`
-  it adds a fresh-session snippet as the prompt. Its `LOOP_ATTEMPT` lines go
+  read once and fed to every child. With no `-p`/stdin, a run that is not
+  `js bench` or `js commit` gets a fresh-session snippet as the prompt. Its `LOOP_ATTEMPT` lines go
   to **stdout**, mixed with answers. Failure backoff:
   `LOOP_FAILURES_MAX` (5), `LOOP_BACKOFF_MAX` (8 s),
   `LOOP_ATTEMPTS_MULTIPLIER` (3).
@@ -184,13 +182,12 @@ assembly exists (`js/run_assembly.py` turns config + agent + model into a
 settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 (the home, the jail, live settings), so one process runs one js.
 
-## ACP (`js --acp`)
+## ACP (`js acp`)
 
-- **Start**: `js --acp [--agent A] [--model P/M] [-u SPEC] [--home DIR] [-r WORD] [--extra K=V] [--preset P] [--tools L] [--isolate]`.
-  Refused beside it: `-C`, `-p`, `-lp`, `-f`, `--session`, `--session-key`,
-  `--last`, `-n`, `--json*`, `-q`, `--debug`, `--debug-file`, `--stats-*`, every
-  mode flag, listings, `--login/--logout`, positionals. The kept options go
-  to every turn.
+- **Start**: `js acp [--agent A] [--model P/M] [-u SPEC] [--home DIR] [-r WORD] [--extra K=V] [--preset P] [--tools L] [--isolate]`.
+  It has no `-C`, `-p`, `-lp`, `-f`, `--session`, `--session-key`,
+  `--last`, `-n`, `--json*`, `-q`, `--debug`, `--debug-file` or `--stats-*`. The
+  options go to every turn.
 - **Transport**: ACP v1 JSON-RPC over stdio, 4 MiB message limit; js's own
   stdout is moved to stderr while serving.
 - **Methods**: `initialize`, `session/new`, `session/resume`,
@@ -224,7 +221,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   only choice. No modes.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
-  argument per row: `--acp`, optionally `--agent=slim`, `--model=prov/model`,
+  argument per row: `acp`, optionally `--agent=slim`, `--model=prov/model`,
   `--home=/abs/dir`. The `~/.local/bin/js` launcher runs `uv sync` first, so
   `uv` must be on the client's PATH.
 
@@ -232,12 +229,13 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 
 | Signal | Value |
 |---|---|
-| `JS_MODE` env | `headless` for `-p`, pipes, `-f`, exchanges and every ACP turn; `repl` in the REPL. Unset for `--commit`, `--bench`, the ACP server process, listings. Inherited by tools. |
+| `JS_MODE` env | `headless` for `-p`, pipes, `-f`, exchanges and every ACP turn; `repl` in the REPL. Unset for `js commit`, `js bench`, the ACP server process, listings. Inherited by tools. |
 | envctx line | ` mode=<JS_MODE>` in the `user=… shell=… pkg=…` line when set; ` confined=DIR` under `-C`. |
 | `JS_JAIL` | DIR under `-C`, in js's own env (the shell tool's env filter drops it). |
 | `JS_NOENV=1` | env context skipped (`--no-env`, `--chat`, `--you-are`, `--system-prompt-file`). |
 | `JS_LOOP_CHILD` | set for `--loop` children (js removes it at start): the file a run ending on LOOP writes its jail's root to, or `fresh`. |
+| `JS_STOPPED` | the commands `/new` stopped, for the js it starts to name (js removes it at start). |
 | `JS_HOME`, `JS_WORK`, `JS_SHELL` | always set for prompts and tools. |
-| session record | `session_metadata.mode` (`-p`, `pipe`, `repl`, `commit`, `bench`, `subagent`, `swarm`); `--list-sessions --json` shows it as `mode`. |
+| session record | `session_metadata.mode` (`-p`, `pipe`, `repl`, `commit`, `bench`, `subagent`, `swarm`); `js sessions --json` shows it as `mode`. |
 
 No `Config` field holds the mode.

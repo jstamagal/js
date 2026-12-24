@@ -39,7 +39,7 @@ from . import (
     text_layout,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .screen import View, Windows
 from .subagent_windows import SubagentWindow
 
@@ -69,7 +69,6 @@ class _Run:
     lines: list[Line] = field(default_factory=list)
     state: ReplState | None = None
     cfg: Config | None = None
-    slow: list[Coroutine] = field(default_factory=list)  # what the ops leave to wait for
 
     @property
     def screen(self):
@@ -109,11 +108,7 @@ def _op_new(run: _Run, arg):
 
 
 def _op_agent(run: _Run, agent: str):
-    outcome = set_window_agent(run.state, run.cfg, run.screen.current, agent)
-    if inspect.iscoroutine(outcome):
-        run.slow.append(outcome)
-        return None
-    return outcome
+    return set_window_agent(run.state, run.cfg, run.screen.current, agent)
 
 
 def _op_model(run: _Run, model: str | None):
@@ -327,18 +322,32 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
     return steps, None
 
 
-def _apply(run: _Run, steps: list[tuple[str, Any]]) -> msgs.Said | None:
-    """Run ``steps`` in order; the first refusal stops the rest."""
+async def _finish(slow: list[Coroutine], refused: str | None) -> str | None:
+    """``refused``, or what the ``slow`` parts of the ops before it say."""
+    for part in slow:
+        refused = await part or refused
+    return refused
+
+
+def _apply(run: _Run, steps: list[tuple[str, Any]]) -> Outcome:
+    """Run ``steps`` in order; the first refusal stops the rest. The coroutine
+    returned waits for a `model` op's model list, or for the `agent` op."""
+    slow: list[Coroutine] = []
+    refused = None
     for op, arg in steps:
         if OPS[op].arg == WINDOW or op == "refnum":
             number = _ref(run, arg)
             if number is None:
-                return msgs.NO_SUCH_WINDOW.said(number=arg)
+                refused = msgs.NO_SUCH_WINDOW.said(number=arg)
+                break
             arg = number
-        refused = OPS[op].run(run, arg)
-        if refused is not None:
-            return refused
-    return None
+        outcome = OPS[op].run(run, arg)
+        if inspect.iscoroutine(outcome):
+            slow.append(outcome)
+        elif outcome is not None:
+            refused = outcome
+            break
+    return _finish(slow, refused) if slow else refused
 
 
 # --- what the ops that show something say --------------------------------
@@ -550,7 +559,8 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
 
         def say_model(cfg: Config) -> None:
-            repl_model_commands.say_window_model(view.number, providers.qualified_model_id(cfg.provider_id, cfg.model))
+            model = routing.shown_model(cfg, providers.qualified_model_id(cfg.provider_id, cfg.model))
+            repl_model_commands.say_window_model(view.number, model)
 
         try:
             active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))
@@ -561,14 +571,17 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             return None
         asks = routing.asks_of(active)
 
-        def use(ask: routing.Ask) -> None:
+        def use(ask: routing.Ask) -> str | None:
+            if owner.busy():  # a line was typed here while a model list was read
+                return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
             asked = (*asks, ask)
             now = config_mod.apply_route(active, routing.resolve(asked), asks=asked)
             now = login_defaults.for_turn(login_defaults.with_own_effort(now) if now.layer_asked else now)
             owner.set_model_config(now)
             say_model(now)
+            return None
 
-        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), use)
+        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), owner, use)
 
 
 def _current(state: ReplState) -> int:
@@ -611,11 +624,6 @@ def keymap_of(state: ReplState | None) -> keys_mod.Keymap:
     return keymap if keymap is not None else keys_mod.default_keymap()
 
 
-async def _one_by_one(slow: list[Coroutine]) -> str | None:
-    """What went wrong in ``slow``, each run once the one before it is over."""
-    return "\n".join([error for each in slow if (error := await each)]) or None
-
-
 def _cmd_window(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/window [op [arg]]...`: the ops in order (see `OPS`); bare, `list`."""
     windows = state.windows if state is not None else None
@@ -636,10 +644,6 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> Outcome:
     run = _Run(windows, agent, keymap_of(state), state=state, cfg=cfg)
     refused = _apply(run, steps)
     say_lines(run.lines)
-    if run.slow and refused is None:
-        return _one_by_one(run.slow)
-    for each in run.slow:
-        each.close()
     return refused
 
 
@@ -678,11 +682,3 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> Outcome:
         sys.stdout.flush()
         return None
     return demo.open_window(state, groups)
-
-
-COMMANDS: dict[str, Command] = {
-    "agent": Command(_cmd_agent, "agent [NAME | prompt]", msgs.CMD_AGENT),
-    "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
-    "fold": Command(_cmd_fold, "fold [open|close]", msgs.CMD_FOLD),
-    "demo": Command(_cmd_demo, "demo [group]...", msgs.CMD_DEMO, complete="demo"),
-}

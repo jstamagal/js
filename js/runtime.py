@@ -270,7 +270,7 @@ def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolCont
         thinking_budget=request.thinking_budget, provider_extra=request.extra,
         sampling=request.sampling, cache_key=request.cache_key, settings=request.settings))
     bits = [f"host={socket.gethostname()}",
-            f"model={model}",
+            f"model={routing.shown_model(context.config, model, provider_id)}",
             f"key={key_state}",
             f"wire={routing.resolve_wire(provider_id).name}",
             f"provider={provider_label}",

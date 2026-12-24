@@ -4,9 +4,10 @@ carries live settings into the state, and the `on` events a state emits."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +51,8 @@ class ReplState:
     # /model asked for since.
     asked: tuple[routing.Ask, ...] | None = None
     typed: tuple[routing.Ask, ...] = ()
+    # The last /model while its model list is read; None once the route changed.
+    asking: routing.Ask | None = None
     # The live settings store /set, /fset and the config files' startup run write.
     settings: dict = field(default_factory=dict)
     # The `/set` and resumed-session layers of the login-default settings.
@@ -92,8 +95,10 @@ class ReplState:
     # The main turns and the sent lines that wait for one, while the REPL runs.
     turns: Turns | None = None
     running: bool = True
-    # The session `/session` chose to continue in.
+    # The session `/sessions search` chose to continue in.
     switch_session: SessionTarget | None = None
+    # The commands that still ran when the REPL ended, which it stopped.
+    stopped: list[str] = field(default_factory=list)
     # When this REPL run started (epoch): what /stats and the exit summary cover.
     started: float = field(default_factory=time.time)
     # The run named its endpoint (-u): the resume command names it too.
@@ -139,6 +144,11 @@ class ReplState:
         turn is refused when it sends."""
         return routing.resolve(self.asks(cfg))
 
+    async def read_lists(self, cfg: Config) -> None:
+        """Fetch the model lists the route's short name still waits for
+        (`ModelRoute.unread`), off the loop."""
+        await asyncio.to_thread(routing.resolve, self.asks(cfg), fetch=True)
+
 
 def live_reasoning_effort(live_settings: dict, default: str | None) -> str | None:
     """The live EFFORT setting, normalized; ``default`` when it is unset or not a string."""
@@ -154,26 +164,6 @@ QUIT_WORDS = ("exit", "quit", ":q")  # quit without the leading '/'
 # What a command returns: what went wrong or None, or, when it has something
 # slow to wait for, a coroutine that gives that once it is over.
 Outcome = str | None | Coroutine[Any, Any, str | None]
-
-
-@dataclass(frozen=True)
-class Command:
-    """One command. ``run(arg, state, cfg)`` runs on the REPL's loop, where
-    the live state is read and changed. What would hold up the screen (a
-    program, a request, a picker) it leaves to the coroutine it returns, which
-    waits for it off the loop."""
-
-    run: Callable[[str, ReplState | None, Config], Outcome]
-    usage: str
-    doc: msgs.Message
-    complete: str | None = None  # argument completion source (see replcomplete)
-    turn_state: bool = False     # clears/rotates/compacts the live message list
-    # Reads and changes no REPL state: runs with a ``state`` of None, as an
-    # `on` handler of a run outside the REPL.
-    stands_alone: bool = False
-    # Acts on the chat of the window it is typed in: there it is called as
-    # ``run(arg, state, cfg, window)``.
-    in_window: bool = False
 
 
 def disabled_skills(state: ReplState) -> tuple[str, ...]:
@@ -197,7 +187,7 @@ def ask_route(state: ReplState, cfg: Config, typed: Iterable[routing.Ask]) -> No
     in the settings store too: it belongs to the endpoint it was set with. So
     is an effort when the chat moves to a role that brings its own."""
     before, was = _typed(state.typed), state.route(cfg).pick
-    state.typed = tuple(typed)
+    state.typed, state.asking = tuple(typed), None
     route = state.route(cfg)
     sources, pick = route.sources, route.pick
     state.typed = tuple(_without(state.typed, *(

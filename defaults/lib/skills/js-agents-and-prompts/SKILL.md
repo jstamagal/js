@@ -1,6 +1,6 @@
 ---
 name: js-agents-and-prompts
-description: js agent directories and inline directives: agent.yaml, NN-prompt/env/user/agent/benchmark.md files, `!{sh ...}` `!{py ...}` `!{file ...}` and ```!sh fences, `%%VAR%%` variables such as `%%JAIL_DIR%%` `%%JS_WORK%%` `%%PROMPT%%`, control words `%%PASS%%` `%%LOOP%%` `%%HALT%%`, `--bench` cases, `--loop`, startup exchanges, task workers and swarms. Load before writing, polishing or debugging any text that contains `!{` or `%%`, or any file in an agents/ directory.
+description: js agent directories and inline directives: agent.yaml, NN-prompt/env/user/agent/benchmark.md files, `!{sh ...}` `!{py ...}` `!{file ...}` and ```!sh fences, `%%VAR%%` variables such as `%%JAIL_DIR%%` `%%JS_WORK%%` `%%PROMPT%%`, control words `%%PASS%%` `%%LOOP%%` `%%HALT%%`, `js bench` cases, `--loop`, startup exchanges, task workers and swarms. Load before writing, polishing or debugging any text that contains `!{` or `%%`, or any file in an agents/ directory.
 paths:
   - agent.yaml
   - "*-prompt.md"
@@ -33,7 +33,7 @@ moving; the references hold the detail:
 | [references/examples.md](references/examples.md) | ten complete agents, from one inline to a supervisor and a three-model relay, each run, with what happened |
 | [references/subagents.md](references/subagents.md) | the `task` tool contract, model/effort precedence, inheritance, results, handles, worker chats, windows, swarm |
 | [references/agents.md](references/agents.md) | files that count, agent.yaml keys, layers, `foo/bar`, tool entries, flags |
-| [references/bench.md](references/bench.md) | `--bench`: selectors, setup exchange, cases, saved runs and resume, stats files |
+| [references/bench.md](references/bench.md) | `js bench`: selectors, setup exchange, cases, saved runs and resume, stats files |
 
 ## An agent in one screen
 
@@ -44,7 +44,7 @@ moving; the references hold the detail:
   01-user.md        turn 1, live       (unpaired user file: the model answers it)
   02-user.md        turn 2, live       (expanded only after turn 1 finished)
   03-user.md        + 03-agent.md: a fabricated pair, no model call
-  01-benchmark.md   makes it a --bench agent (cases, not turns)
+  01-benchmark.md   makes it a js bench agent (cases, not turns)
   agent.yaml        model, reasoning, max_tokens, sampling, tools, models, aliases, skills, secondary_model
   helper.sh         ignored by the loader; call it from inline code
 ```
@@ -167,7 +167,7 @@ message with the facts already in it.
 | model-written parallel prompts, then a merge | `task` with `tasks: [...]`, then another `task` | 7 |
 | long workers you steer or stop | `background=true`, `wait`, `poll`, `send`, `kill` | 8 |
 | different models or efforts per role | one agent per role, each with its own `agent.yaml` | 9 |
-| a scored suite | `--bench` | 10 |
+| a scored suite | `js bench` | 10 |
 | peers that message each other | swarm (`python -m js.swarm run SPEC.json`) | subagents.md |
 
 ## Variables
@@ -215,7 +215,7 @@ checkout), `JS_SHELL` and the full process environment.
 | `js/cli.py`, `js/command_line.py` | flags; implicit bench; exchanges as the prompt |
 | `js/run_assembly.py` | settling a run: agent model, route, tool surface, prompt expansion, resume |
 | `js/paths.py` | `agent_roots`, `agent_dirs`, `agent_path` (`foo/bar`), `walk_agent_dirs`, project chain, isolation, chat and workspace paths |
-| `js/bench.py` | `--bench`: setup, cases, fresh dirs, stats |
+| `js/bench.py` | `js bench`: setup, cases, fresh dirs, stats |
 | `js/toolkit/subagents.py` | `task`, `callable_agent` (only `subagents/`), worker runs, model/effort choice, results, `session_id` |
 | `js/toolkit/task_jobs.py` | background jobs, handles, poll/wait/send/kill, reminders, result files |
 | `js/toolkit/subagent_gate.py` | `SUBAGENT_WORKERS_MAX` pool |

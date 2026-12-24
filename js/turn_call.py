@@ -15,6 +15,7 @@ looked up on the module at each call.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import itertools
 import time
@@ -290,7 +291,7 @@ class ModelCaller:
                     if e.is_retryable and limits.retry.too_long(asked):
                         telemetry.event("retry_after_too_long", model=model,
                                         retry_after=asked, limit=limits.retry.max_wait)
-                    self._fail(e, partial_shown)
+                    await self._fail(e, partial_shown)
                     raise
                 if partial_shown:
                     # Printed text cannot be taken back: say that the cut
@@ -303,7 +304,7 @@ class ModelCaller:
                 partial_shown = self._sink.shown
                 self._sink.close()
                 telemetry.event("fatal_error", model=model, error=f"{type(e).__name__}: {e}")
-                self._fail(e, partial_shown)
+                await self._fail(e, partial_shown)
                 raise
 
     async def _prepare(self, phase: str | None) -> list[dict]:
@@ -500,9 +501,10 @@ class ModelCaller:
             self._convo.append(message_times.note_time(history_record.js_message(note, steered=True)))
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
-    def _fail(self, error: Exception, partial_shown: bool) -> None:
+    async def _fail(self, error: Exception, partial_shown: bool) -> None:
         """End the turn on ``error``, or move it to its role's next model."""
-        if self._after_failure is not None and (cfg := self._after_failure(error)) is not None:
+        cfg = None if self._after_failure is None else await asyncio.to_thread(self._after_failure, error)
+        if cfg is not None:
             if partial_shown:
                 stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
             raise ModelMovedError(cfg, self._events) from error

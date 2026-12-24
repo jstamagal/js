@@ -62,7 +62,7 @@ from . import (
 )
 from .config import Config, apply_route
 from .conversation import Conversation, compact_and_say
-from .routing import ModelRoute
+from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs
 
@@ -124,6 +124,8 @@ class SubagentWindow(_Launched):
         self._chat: Conversation | None = None
         # The route the owner picked here (`/model`), None when he has not.
         self.picked_route: ModelRoute | None = None
+        # The last /model here while its model list is read; None once the route changed.
+        self.asking: Ask | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
         self.benchmark_dirs: tuple[Path, ...] = ()
@@ -243,14 +245,18 @@ class SubagentWindow(_Launched):
         if self.picked_route is not None:
             return apply_route(parent, self.picked_route, asks=self.picked_route.asks)
         spec = run_assembly.load_spec(subagents.agent_prompt_config(parent, self.agent))
-        model, source = subagents.choose_model(parent, spec, role=subagents.role_of(self.agent, parent))
+        if (role := subagents.role_of(self.agent, parent)) is not None:
+            return apply_route(parent, role, asks=role.asks)
+        model, source = subagents.choose_model(parent, spec)
         return parent if source == "parent" else run_assembly.route(parent, model)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
+        self.asking = None
         chat = self._chat
         self.picked_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
-                                       cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, asks=cfg.asks)
+                                       cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, short=cfg.short,
+                                       asks=cfg.asks)
         if chat is not None:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg
