@@ -63,9 +63,8 @@ def new_parser() -> argparse.ArgumentParser:
     return p
 
 
-# `js agents new` flags that set an agent.yaml key, by argparse dest and key.
-_MANIFEST_FLAGS = (("tools", "tools"), ("model", "model"), ("secondary_model", "secondary_model"),
-                   ("reasoning", "reasoning"), ("max_tokens", "max_tokens"))
+# `js agents new` flags that set the agent.yaml key of the same name.
+_MANIFEST_FLAGS = ("tools", "model", "secondary_model", "reasoning", "max_tokens")
 
 
 def _order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, dict, str]:
@@ -77,7 +76,7 @@ def _order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, d
     if args.json is None:
         if args.name is None:
             p.error(msgs.AGENTS_NEW_NAME_MISSING.text())
-        keys = {key: getattr(args, dest) for dest, key in _MANIFEST_FLAGS if getattr(args, dest) is not None}
+        keys = {key: value for key in _MANIFEST_FLAGS if (value := getattr(args, key)) is not None}
         if "tools" in keys:
             # `-t "*:ban, shell fetch:lazy"`: the tool policy's one-line list,
             # written to agent.yaml entry by entry as typed.
@@ -86,8 +85,8 @@ def _order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, d
             except policy.ToolPolicyError as exc:
                 p.error(str(exc))
         return args.name, keys, args.prompt or ""
-    others = [flag for flag, dest in (("-p", "prompt"), ("--kind", "kind"), ("--description", "description"), *(("--" + d.replace("_", "-"), d) for d, _ in _MANIFEST_FLAGS))
-              if getattr(args, dest) is not None]
+    others = ["-p" if dest == "prompt" else "--" + dest.replace("_", "-")
+              for dest in ("prompt", "kind", "description", *_MANIFEST_FLAGS) if getattr(args, dest) is not None]
     if others:
         p.error(msgs.AGENTS_NEW_JSON_ALONE.text(flags=", ".join(others)))
     try:

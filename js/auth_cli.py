@@ -215,28 +215,29 @@ def list_main(argv: list[str]) -> int:
     from . import listings
 
     args = list_parser().parse_args(argv)
+    saved = logins.load_logins()
     cache = logins.load_model_cache()
     model = _home_model() or ""
+    default = model.split("/", 1)[0]
     if args.json:
         return listings.print_json([{
             **_login_json(provider_id, login),
             "cached_models": len(cache.get(provider_id, [])),
-            "default": model.split("/", 1)[0] == provider_id,
-        } for provider_id, login in sorted(logins.load_logins().items())])
-    saved = logins.load_logins()
+            "default": provider_id == default,
+        } for provider_id, login in sorted(saved.items())])
     if not saved:
         msgs.say(msgs.AUTH_LIST_EMPTY)
         return 0
     rows = [(msgs.AUTH_LIST_HEAD_NAME.words(), msgs.AUTH_LIST_HEAD_SHAPE.words(), msgs.AUTH_LIST_HEAD_URL.words(),
              msgs.AUTH_LIST_HEAD_KEY.words(), msgs.AUTH_LIST_HEAD_MODELS.words())]
     for name, login in sorted(saved.items()):
-        rows.append((name + (msgs.AUTH_LIST_DEFAULT_MARK.words() if model.split("/", 1)[0] == name else ""),
+        rows.append((name + (msgs.AUTH_LIST_DEFAULT_MARK.words() if name == default else ""),
                      _shape_of(login), login.provider_base_url or msgs.BUILTIN_VALUE.words(),
                      _key_shown(login, always=True), str(len(cache.get(name, [])))))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     for row in rows:
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
-    if model and model.split("/", 1)[0] in saved:
+    if model and default in saved:
         msgs.say(msgs.AUTH_LIST_DEFAULT, model=model)
     elif model:
         msgs.say(msgs.AUTH_LIST_DEFAULT_ELSEWHERE, model=model)
@@ -299,10 +300,9 @@ class _Out:
 
     def done(self, code: int, **fields: Any) -> int:
         if self.json_mode:
-            body = {"ok": code == 0, **self.result, **{k: str(v) if isinstance(v, BaseException) else v
-                                                        for k, v in fields.items()}}
-            body["warnings"] = self.warnings
-            body["exit"] = code
+            body = {"ok": code == 0, **self.result,
+                    **{k: str(v) if isinstance(v, BaseException) else v for k, v in fields.items()},
+                    "warnings": self.warnings, "exit": code}
             print(json.dumps(body, ensure_ascii=False), flush=True)
         return code
 
