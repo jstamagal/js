@@ -20,9 +20,11 @@ from prompt_toolkit.key_binding.key_bindings import Binding, _MergedKeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Container, HSplit, Window
 from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.layout.screen import Screen
+from prompt_toolkit.layout.screen import _CHAR_CACHE, Screen
 
-from .screen_scrollback import Row, _rows_of
+from .screen_scrollback import _HALF, Row, _rows_of
+
+Line = tuple[tuple[str, str], ...]
 
 # A screen row nothing is drawn on.
 _NOTHING = _rows_of("", 0, "")[0]
@@ -199,6 +201,40 @@ class Text(Container):
         rows = [row.copy() for row in self._rows] if get_app().current_buffer.complete_state else self._rows
         screen.data_buffer.update(enumerate(rows, write_position.ypos))
         screen.height = max(screen.height, write_position.ypos + write_position.height)
+
+
+class Lines(Window):
+    """A whole screen of lines, each (style, text) pieces cut at the last
+    column. Given the columns and rows there are, ``lines`` returns them; one
+    that was in the last frame is the same row again."""
+
+    def __init__(self, lines: Callable[[int, int], list[Line]]) -> None:
+        super().__init__(always_hide_cursor=True)
+        self._lines = lines
+        self._drawn: dict[tuple[Line, int], Row] = {}
+
+    def write_to_screen(self, screen, mouse_handlers, write_position, parent_style, erase_bg, z_index) -> None:
+        columns, height = write_position.width, write_position.height
+        last, self._drawn = self._drawn, {}
+        for y, line in enumerate(self._lines(columns, height)[:height], write_position.ypos):
+            key = line, columns
+            self._drawn[key] = screen.data_buffer[y] = last.get(key) or self._drawn.get(key) or _row(line, columns)
+        screen.height = max(screen.height, write_position.ypos + height)
+        screen.visible_windows_to_write_positions[self] = write_position
+
+
+def _row(line: Line, columns: int) -> Row:
+    row = _NOTHING.copy()
+    x = 0
+    for style, text in line:
+        for char in text:
+            if x >= columns:
+                return row
+            cell = row[x] = _CHAR_CACHE[char, style]
+            for half in range(x + 1, x + cell.width):
+                row[half] = _HALF
+            x += cell.width
+    return row
 
 
 class Input(Window):

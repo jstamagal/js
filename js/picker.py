@@ -15,22 +15,21 @@ from typing import Any
 
 from prompt_toolkit.application import Application, in_terminal
 from prompt_toolkit.application.current import get_app_or_none
-from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
-from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.formatted_text import StyleAndTextTuples, split_lines
 from prompt_toolkit.input import Input, create_input
 from prompt_toolkit.input.typeahead import get_typeahead
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
-from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout import Layout
 from prompt_toolkit.output import Output, create_output
 from prompt_toolkit.styles import Style
-from prompt_toolkit.widgets import Frame
 
-from . import frame as frames, fset, keys, logins, messages as msgs, providers
+from . import frame as frames, fset, keys, logins, messages as msgs, providers, text_layout
+
+# The columns of the provider pane; the models have the rest.
+PROVIDERS_WIDTH = 38
 
 MODEL_KEYMAP: keys.Keymap = {
     "up": (("up",), ("k",)), "down": (("down",), ("j",)),
@@ -133,22 +132,31 @@ def list_application(state: Any, style: Style, *,
                 if len(sequence) > 1:
                     kb.add(*sequence)(dispatch)
 
-    body = FormattedTextControl(
-        lambda: state.body()[0],
-        get_cursor_position=lambda: Point(0, state.body()[1]),
-        show_cursor=False,
-    )
-    root = HSplit(
-        [
-            Window(FormattedTextControl(state.title), height=1),
-            Window(FormattedTextControl(state.subtitle), height=lambda: Dimension.exact(state.subtitle_height())),
-            Window(body, wrap_lines=False, always_hide_cursor=True),
-        ]
-    )
-    app: Application[Any] = Application(layout=Layout(root), key_bindings=kb, style=style, full_screen=True,
-                                        input=input, output=output)
+    top = 0
+
+    def lines(columns: int, rows: int) -> list[frames.Line]:
+        nonlocal top
+        head = [state.title(), state.subtitle()][: 1 + state.subtitle_height()]
+        fragments, cursor = state.body()
+        body = _lines(fragments)
+        top = _scrolled(top, cursor, len(body), rows - len(head))
+        return [tuple(line) for line in head] + body[top:]
+
+    app: Application[Any] = Application(
+        layout=Layout(frames.Lines(lines)), key_bindings=kb, style=style, full_screen=True, erase_when_done=True,
+        input=input, output=output)
     app.key_processor = KeyProcessor(frames.Bindings(app))
     return app
+
+
+def _lines(fragments: StyleAndTextTuples) -> list[frames.Line]:
+    return [tuple(line) for line in split_lines(fragments)]
+
+
+def _scrolled(top: int, cursor: int, count: int, rows: int) -> int:
+    """The first line in view of ``count`` on ``rows`` rows, ``top`` before:
+    as near it as shows the cursor's line and leaves no row empty."""
+    return max(0, min(max(min(top, count - rows), cursor + 1 - rows), cursor))
 
 
 def _provider_rows() -> list[ProviderRow]:
@@ -213,6 +221,8 @@ class ModelPicker:
         self.provider_index = 0
         self.model_index = 0
         self.focus = "providers"
+        # The first line in view of each pane.
+        self._top = {"providers": 0, "models": 0}
         self.detail = ""
         self._initial_model = model
         self._override_provider_id = (
@@ -348,15 +358,26 @@ class ModelPicker:
             out.append(("", "\n"))
         return out
 
-    def _pane(self, pane: str, title: str, width: Dimension | None) -> Frame:
-        control = FormattedTextControl(
-            lambda: self._rows_text(pane),
-            get_cursor_position=lambda: Point(
-                0, self.provider_index if pane == "providers" else self.model_index
-            ),
-            show_cursor=False,
-        )
-        return Frame(Window(control, always_hide_cursor=True), title=title, width=width)
+    def _pane(self, pane: str, title: str, columns: int, rows: int) -> list[frames.Line]:
+        """The lines of a pane in its frame, ``columns`` wide and ``rows`` high."""
+        body = _lines(self._rows_text(pane))
+        cursor = self.provider_index if pane == "providers" else self.model_index
+        top = self._top[pane] = _scrolled(self._top[pane], cursor, len(body), rows - 2)
+        border, title = "class:frame.border", f" {title} "
+        inside = columns - 2
+        rule = max(0, inside - 2 - text_layout.cells(title))
+        out: list[frames.Line] = [((border, "┌" + "─" * (rule - rule // 2) + "|"), ("class:frame.label", title),
+                                   (border, "|" + "─" * (rule // 2) + "┐"))]
+        for line in (body[top:] + [()] * rows)[: rows - 2]:
+            room = inside
+            shown: list[tuple[str, str]] = []
+            for style, text in line:
+                while text_layout.cells(text) > room:
+                    text = text[:-1]
+                room -= text_layout.cells(text)
+                shown.append((style, text))
+            out.append(((border, "│"), *shown, ("", " " * room), (border, "│")))
+        return [*out, ((border, "└" + "─" * inside + "┘"),)]
 
     def application(
         self, *, input: Input | None = None, output: Output | None = None,
@@ -395,25 +416,20 @@ class ModelPicker:
             for sequence in sequences:
                 kb.add(*sequence, eager=sequence == ("escape",))(actions[action])
 
-        body = VSplit(
-            [
-                self._pane("providers", msgs.PICK_PROVIDERS.text(), Dimension.exact(38)),
-                self._pane("models", msgs.PICK_MODELS.text(), None),
-            ],
-            padding=1,
-        )
-        root = HSplit(
-            [
-                body,
-                Window(FormattedTextControl(lambda: [("class:detail", self.detail)]), height=1),
-                Window(FormattedTextControl([("class:help", msgs.PICK_HELP.with_keymap(keymap, MODEL_KEYMAP).text())]), height=1),
-            ]
-        )
+        help_line = msgs.PICK_HELP.with_keymap(keymap, MODEL_KEYMAP).text()
+
+        def lines(columns: int, rows: int) -> list[frames.Line]:
+            left = self._pane("providers", msgs.PICK_PROVIDERS.text(), PROVIDERS_WIDTH, rows - 2)
+            right = self._pane("models", msgs.PICK_MODELS.text(), columns - PROVIDERS_WIDTH - 1, rows - 2)
+            return [*((*one, ("", " "), *other) for one, other in zip(left, right)),
+                    (("class:detail", self.detail),), (("class:help", help_line),)]
+
         app: Application[dict[str, Any] | None] = Application(
-            layout=Layout(root),
+            layout=Layout(frames.Lines(lines)),
             key_bindings=kb,
             style=_style(),
             full_screen=True,
+            erase_when_done=True,
             input=input,
             output=output,
         )
