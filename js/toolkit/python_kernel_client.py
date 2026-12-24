@@ -376,17 +376,11 @@ class Tools:
         self._token = token
 
     def call(self, name: str, /, *args, **kwargs):
-        reply = self._request({"op": "call", "tool": name, "args": list(args), "kwargs": kwargs})
-        if reply.get("error") is not None:
-            raise ToolError(reply["error"])
-        return reply.get("value")
+        return self._request({"op": "call", "tool": name, "args": list(args), "kwargs": kwargs})
 
     def names(self) -> list[str]:
         """The tools a cell can call now."""
-        reply = self._request({"op": "names"})
-        if reply.get("error") is not None:
-            raise ToolError(reply["error"])
-        return list(reply.get("value") or [])
+        return list(self._request({"op": "names"}) or [])
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -408,22 +402,19 @@ class Tools:
     def __repr__(self) -> str:
         return "<js tools: tools.<name>(...) calls a js tool; tools.names() lists them>"
 
-    def _request(self, payload: dict) -> dict:
+    def _request(self, payload: dict):
         payload["token"] = self._token
         data = json.dumps(payload, default=str).encode("utf-8")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.connect(self._socket_path)
             conn.sendall(data)
             conn.shutdown(socket.SHUT_WR)
-            chunks = []
-            while True:
-                chunk = conn.recv(1 << 16)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-        if not chunks:
+            answer = b"".join(iter(lambda: conn.recv(1 << 16), b""))
+        if not answer:
             raise ToolError("ERROR: js closed the tool bridge without an answer")
-        reply = json.loads(b"".join(chunks).decode("utf-8"))
+        reply = json.loads(answer.decode("utf-8"))
         if not isinstance(reply, dict):
             raise ToolError("ERROR: the js tool bridge sent a malformed reply")
-        return reply
+        if reply.get("error") is not None:
+            raise ToolError(reply["error"])
+        return reply.get("value")
