@@ -50,7 +50,7 @@ class _Idle:
         self.busy = False
         self.route = ("claude-opus-5-5", "cliproxyapi", "http://box:8999/v1", None, {})
         self.sent: list[CachedRequest] = []
-        self.said: list[str] = []
+        self.stops: list[str] = []
         self.compactions = 0
         self.replies = list(replies or [])
         self.context = ToolContext()
@@ -71,18 +71,18 @@ class _Idle:
 
         self.keepalive = CacheKeepalive(
             context=self.context, live=lambda: self.live, busy=lambda: self.busy, route=lambda: self.route,
-            compact=compact, say=lambda said: self.said.append(str(said)), clock=lambda: self.now, send=send,
+            compact=compact, clock=lambda: self.now, send=send,
+            telemetry=SimpleNamespace(event=self.event),
         )
+
+    def event(self, name: str, **fields) -> None:
+        if name == "cache_keepalive_stop":
+            self.stops.append(fields["reason"])
 
     def at(self, seconds: float) -> None:
         """Step the keepalive with the clock ``seconds`` after the request went out."""
         self.now = 1000.0 + seconds
         asyncio.run(self.keepalive.step())
-
-
-@pytest.fixture(autouse=True)
-def quiet_network(monkeypatch):
-    monkeypatch.setattr(cache_keepalive.stream_transport, "say", lambda level, line: None)
 
 
 def test_the_defaults_refresh_for_an_hour_and_then_compact():
@@ -153,7 +153,7 @@ def test_a_due_refresh_resends_the_request_and_renews_the_cache_clock():
     assert len(idle.sent) == 1
     idle.at(2 * DELAY)
     assert len(idle.sent) == 2
-    assert idle.said == []
+    assert idle.stops == []
 
 
 def test_nothing_goes_out_while_a_turn_runs():
@@ -184,7 +184,7 @@ def test_the_idle_limit_ends_the_refreshing_and_compacts_a_large_context():
     idle.at(3 * DELAY)
     assert len(idle.sent) == 2
     assert idle.compactions == 1
-    assert len(idle.said) == 1
+    assert len(idle.stops) == 1
     assert idle.keepalive.next_at is None
     idle.at(4 * DELAY)
     assert len(idle.sent) == 2
@@ -205,17 +205,17 @@ def test_compaction_off_leaves_the_history_whole_at_the_idle_limit():
     assert idle.compactions == 0
 
 
-def test_a_zero_idle_limit_sends_nothing_and_says_nothing():
+def test_a_zero_idle_limit_sends_nothing():
     idle = _Idle(CACHE_KEEPALIVE_IDLE_MAX=0)
     idle.at(DELAY)
-    assert (idle.sent, idle.said, idle.compactions) == ([], [], 0)
+    assert (idle.sent, idle.stops, idle.compactions) == ([], [], 0)
 
 
 def test_a_refresh_that_misses_the_cache_stops_the_refreshing():
     idle = _Idle([_reply(prompt=100_000, read=0)])
     idle.at(DELAY)
     assert len(idle.sent) == 1
-    assert len(idle.said) == 1
+    assert len(idle.stops) == 1
     idle.at(2 * DELAY)
     assert len(idle.sent) == 1
 
@@ -237,7 +237,7 @@ def test_cache_writes_count_toward_the_full_prompt_when_deciding_if_it_is_warm()
 def test_a_failed_refresh_stops_the_refreshing():
     idle = _Idle([RuntimeError("502 bad gateway")])
     idle.at(DELAY)
-    assert "502 bad gateway" in idle.said[0]
+    assert "502 bad gateway" in idle.stops[0]
     idle.at(2 * DELAY)
     assert len(idle.sent) == 1
 
@@ -246,7 +246,7 @@ def test_a_cache_that_expires_during_sleep_still_compacts_at_the_idle_deadline()
     idle = _Idle()
     idle.at(TTL + 60)
     assert idle.sent == []
-    assert len(idle.said) == 1
+    assert len(idle.stops) == 1
     assert idle.keepalive.next_at is None
     idle.at(3599)
     assert idle.compactions == 0

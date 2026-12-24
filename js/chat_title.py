@@ -34,6 +34,7 @@ from . import (
     history_record,
     messages as msgs,
     model_roles,
+    output,
     paths,
     session_catalog,
     session_text,
@@ -422,7 +423,8 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
 
     async def run() -> None:
         try:
-            await (_title(cfg, list(messages), session_file in _REFINE) if untitled else _check(cfg))
+            with output.using_sink(output.Unattended()):
+                await (_title(cfg, list(messages), session_file in _REFINE) if untitled else _check(cfg))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a title is a nicety; never break the REPL

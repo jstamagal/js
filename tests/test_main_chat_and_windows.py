@@ -10,7 +10,7 @@ import pytest
 from repl_driver import run_on_screen, until
 from test_subagent_windows import _worker
 
-from js import history_record, memory, messages as msgs, runtime, subagent_windows
+from js import display, fset, history_record, memory, runtime, subagent_windows
 from js.config import from_env
 from js.toolkit import subagents
 
@@ -64,8 +64,9 @@ def test_main_is_saved_and_woken_while_another_window_is_shown(monkeypatch, tmp_
         await live.idle()
         woken = chats.of("main")[1][-1]
         assert "worker answer 1" in woken  # the note its result rides on
-        assert msgs.TASK_WAKE.words() in main.scrollback.text
-        assert msgs.TASK_WAKE.words() not in second.scrollback.text
+        rule = fset.plain(display.turn_rule()).strip()
+        assert fset.plain(main.scrollback.text).count(rule) == 2
+        assert rule not in fset.plain(second.scrollback.text)
 
     state = run_on_screen(monkeypatch, cfg, script)
 

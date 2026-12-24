@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 from . import (
     messages as msgs,
     model_client,
+    output,
     request_params,
     retry,
     routing,
@@ -144,12 +145,12 @@ class CacheKeepalive:
     ``busy`` is true while a turn runs or waits in the queue; ``route``
     returns what names the live model and provider, so a switch stops the
     refreshing; ``compact`` queues the idle compaction and is called at most
-    once per idle stretch. ``say`` prints a line to the scrollback.
+    once per idle stretch. Nothing of it shows in the chat: the status
+    bar has the next refresh, the trace why the refreshing stopped.
     """
 
     def __init__(self, *, context: Any, live: Callable[[], dict], busy: Callable[[], bool],
                  route: Callable[[], Any], compact: Callable[[], None],
-                 say: Callable[[msgs.Said], None] = msgs.say_said,
                  clock: Callable[[], float] = time.time,
                  send: Callable[[CachedRequest], Any] = replay,
                  telemetry: Any = None) -> None:
@@ -158,7 +159,6 @@ class CacheKeepalive:
         self._busy = busy
         self._route = route
         self._compact = compact
-        self._say = say
         self._clock = clock
         self._send = send
         self._telemetry = telemetry
@@ -179,11 +179,7 @@ class CacheKeepalive:
         self._stopped = True
         self.next_at = None
         if reason is not None:
-            self._report_stop(reason)
-
-    def _report_stop(self, reason: str) -> None:
-        self._event("cache_keepalive_stop", reason=reason)
-        self._say(msgs.KEEPALIVE_STOPPED.said(reason=reason))
+            self._event("cache_keepalive_stop", reason=reason)
 
     def _event(self, name: str, **fields: Any) -> None:
         if self._telemetry is not None:
@@ -230,7 +226,8 @@ class CacheKeepalive:
         if now >= self._read_at + ttl:
             self._expired = True
             self.next_at = None
-            self._report_stop(msgs.KEEPALIVE_WHY_EXPIRED.words(seconds=int(now - self._read_at)))
+            self._event("cache_keepalive_stop",
+                        reason=msgs.KEEPALIVE_WHY_EXPIRED.words(seconds=int(now - self._read_at)))
             return
         await self._refresh(cached, now)
 
@@ -249,7 +246,7 @@ class CacheKeepalive:
         meter_token = usage_mod.start(usage_mod.Meter(cached.meter.sessions)) if cached.meter else None
         try:
             try:
-                with stream_transport.net_role(msgs.KEEPALIVE_ROLE.words()):
+                with stream_transport.net_role(msgs.KEEPALIVE_ROLE.words()), output.using_sink(output.Unattended()):
                     result = await self._send(cached)
             except asyncio.CancelledError:
                 raise
@@ -278,9 +275,6 @@ class CacheKeepalive:
         self._context.last_request_at = now
         delay = refresh_delay(int(_settings.knob(self._live(), "COMPACTION_CACHE_TTL") or 0))
         self.next_at = now + delay if delay is not None else None
-        cost = usage_mod.format_dollars(call.cost) if call.cost is not None else msgs.KEEPALIVE_UNPRICED.words()
-        stream_transport.say(2, msgs.NET_CACHE_KEEPALIVE.said(
-            read=read, cost=cost, next=clock_text(self.next_at)))
 
 
 def clock_text(at: float | None) -> str:

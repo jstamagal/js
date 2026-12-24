@@ -67,7 +67,7 @@ Have the prompt writer for the target model turn `prompt` into the model's promp
 
 ### writer
 
-The prompt writer to use instead of the stock one for the target, by its name under media-agents/ (`h3-image`, `gpt-image`, `grok-video`, `media-writer`, ...). Implies `enhance`.
+The prompt writer to use instead of the stock one for the target, by its name under media/ (`h3-image`, `gpt-image`, `grok-video`, `media-writer`, ...). Implies `enhance`.
 
 ### enhance_model
 

@@ -43,8 +43,8 @@ jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 ```
 
 `-W MODEL` adds a watcher that, each time the swarm goes quiet, ends the run or
-posts the next step; its prompt is `defaults/etc/swarm/watcher.md`, replaced by
-`~/.js/etc/swarm/watcher.md`.
+posts the next step; it is the agent `util/swarm-watcher`, replaced by your
+copy in `~/.js/etc/agents/util/swarm-watcher/`.
 
 ## What `just install` Sets Up
 
@@ -87,7 +87,7 @@ Start here:
 - [docs/technical-guide.md](docs/technical-guide.md): architecture and runtime internals.
 - [docs/tool-system.md](docs/tool-system.md): registry, schemas, dispatch, and descriptions.
 - [docs/tools-reference.md](docs/tools-reference.md): all public tools.
-- [docs/subagents.md](docs/subagents.md): `task`, which agents may call which (`subagents/`, `media-agents/`, `util/`), creating global/project agents, `agent.yaml`, isolation, and limits.
+- [docs/subagents.md](docs/subagents.md): `task`, which agents may call which (`subagents/`, `media/`, `util/`), creating global/project agents, `agent.yaml`, isolation, and limits.
 - [docs/inline-directives.md](docs/inline-directives.md): `{{VAR}}` / `!{sub}` / `` ```!lang `` expansion and the inline-code flag.
 - [docs/configuration-and-sessions.md](docs/configuration-and-sessions.md): config precedence, full key reference, env vars, sessions, memory, and compaction.
 - [docs/models-and-providers.md](docs/models-and-providers.md): ai-python routing, proxies, Claude naming, reasoning, vision.

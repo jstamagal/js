@@ -66,7 +66,7 @@ markers = [
 [tool.setuptools.package-data]
 "js" = ["board_shim.c"]
 "js.toolkit" = ["toolbox_examples/*.py"]
-"defaults" = ["settings.json", "jsrc", "etc/settings_ui.json", "etc/fset", "etc/secret-patterns", "etc/themes/*", "etc/help/*", "etc/agents/**/*", "etc/tool_descriptions/*", "etc/snippets/*.md", "etc/scaffold/*", "etc/schedule/*", "etc/swarm/*", "lib/skills/**/*"]
+"defaults" = ["settings.json", "jsrc", "etc/settings_ui.json", "etc/fset", "etc/secret-patterns", "etc/themes/*", "etc/help/*", "etc/agents/**/*", "etc/tool_descriptions/*", "etc/snippets/*.md", "etc/scaffold/*", "etc/schedule/*", "lib/skills/**/*"]
 
 # dev tooling for agents hacking this code (and for the justfile quality
 # recipes). synced into the project env by `uv sync`, so ruff lands on the

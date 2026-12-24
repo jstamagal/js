@@ -28,11 +28,10 @@ _MISSING = object()
 @dataclass
 class Reload:
     """What one change of the settings files brings: ``error``, the one line
-    naming why nothing is taken; else the files that changed, the settings
-    whose value changed with ``settings`` holding their new values, and the
-    /fset entries that changed, None for one no file sets now."""
+    naming why nothing is taken; else the settings whose value changed with
+    ``settings`` holding their new values, and the /fset entries that
+    changed, None for one no file sets now."""
 
-    paths: list[Path] = field(default_factory=list)
     error: str | None = None
     keys: list[str] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
@@ -76,20 +75,19 @@ class SettingsWatch:
         now = self._now()
         if now == self._stamps:
             return None
-        changed = [path for path in self.watched if now[path] != self._stamps.get(path)]
         self._stamps = now
         for path in self.watched:
             try:
                 settings_file.read(path)
             except settings_file.SettingsFileError as exc:
-                return Reload(paths=changed, error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
+                return Reload(error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
         try:
             found, entries = self._collect()
         except (FileNotFoundError, ValueError) as exc:
-            return Reload(paths=changed, error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
+            return Reload(error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
         keys = [spec.key for spec in _s.REGISTRY
                 if found.get(spec.key, _MISSING) != self._settings.get(spec.key, _MISSING)]
         names = {name: entries.get(name) for name in set(entries) | set(self._entries)
                  if entries.get(name) != self._entries.get(name)}
         self._settings, self._entries = found, entries
-        return Reload(paths=changed, keys=keys, settings=found, entries=names)
+        return Reload(keys=keys, settings=found, entries=names)

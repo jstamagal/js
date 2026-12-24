@@ -49,7 +49,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | meta | `skill` `task` | `toolkit/skill.py`, `subagents.py` | Load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
 | pi | `pi_read` `pi_write` `pi_edit` `pi_bash` | `toolkit/pi_files.py`, `pi_bash.py` | Ports of Pi's four tools, with no read gate. `--pi` publishes them as read/write/edit/bash |
 | swarm | `send` `who` `claim` `release` `subscribe` `wake_me` `retire` `recruit` `post_task` `take_task` `finish_task` `tasks` | `toolkit/bus_tools.py` | Message bus. Swarm members get these automatically |
-| media | `generate` | `toolkit/generate.py` | Images, video, speech, transcripts, music, sfx through `js generate`'s pipeline; its prompt writers are the agents under `media-agents/` |
+| media | `generate` | `toolkit/generate.py` | Images, video, speech, transcripts, music, sfx through `js generate`'s pipeline; its prompt writers are the agents under `media/` |
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:

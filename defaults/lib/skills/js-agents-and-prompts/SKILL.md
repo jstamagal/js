@@ -222,5 +222,5 @@ checkout), `JS_SHELL` and the full process environment.
 | `js/subagent_windows.py`, `js/supervisor.py`, `js/repl_job_commands.py` | REPL windows, job tracking, `/jobs` |
 | `js/swarm.py`, `js/swarm_run.py`, `js/toolkit/bus_tools.py` | swarm bus, runner, bus tools |
 | `defaults/etc/tool_descriptions/task.md` | what the model is told about `task` |
-| `defaults/etc/agents/` | stock agents (`defaultagent`, `slim`, `commit`, media agents) |
+| `defaults/etc/agents/` | stock agents: `defaultagent`, `slim`, `subagents/`, `media/`, `util/` |
 | `defaults/settings.json` | defaults of `INLINE_CODE*`, `SUBAGENT_*`, `LOOP_*`, `BENCH_FRESH_DIR`, `SHELL_WAIT` |

@@ -608,7 +608,6 @@ def draw_notices(stage: Stage) -> None:
     stage.section(msgs.DEMO_BACKGROUND)
     stage.emit("subagent_end", **_subagent(3, "background", None), outcome="ok", elapsed_s=212.0,
                prompt_tokens=40211, output_tokens=3022, calls=True)
-    stage.notice(msgs.TASK_WAKE)
     for section, names in message_sections():
         stage.section(msgs.DEMO_ENTRIES, section=section)
         for name in names:
