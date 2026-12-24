@@ -886,7 +886,7 @@ the cache was last read (at least 10 seconds before it runs out) it resends
 the main context's recorded request with `max_output_tokens=1`. The replay is
 the same prefix the provider cached, so it is a cache read that renews the
 entry; it bills that read plus one output token, charged to the sessions the
-request was charged to, and prints `NET_CACHE_KEEPALIVE` at `NET_DISPLAY` 2.
+request was charged to. It prints nothing (`output.Unattended`).
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 
@@ -906,7 +906,7 @@ Refreshing stops for the rest of the idle stretch when the session has been
 idle `CACHE_KEEPALIVE_IDLE_MAX` seconds (0: no refreshes), when a refresh reads
 less than half its prompt from the cache (including cache writes in the total
 prompt size), when a refresh fails, when the cache had already run out (the
-machine slept), and silently when the live model or
+machine slept), and when the live model or
 provider changed. If the cache expires before the idle limit, the original
 compaction deadline still applies. A history rewrite (`compaction.history_rewritten`) forgets
 the recorded request. A turn records a new one and starts a new stretch.

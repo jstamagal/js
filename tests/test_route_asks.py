@@ -231,7 +231,7 @@ def test_a_reloaded_key_stays_with_the_configured_provider(home):
     chat = Chat(start())
     chat.model("beta/n")
     chat.state.settings["API_KEY"] = "two"
-    reload = settings_watch.Reload(paths=(), settings=dict(chat.state.settings), keys=("API_KEY",), entries={}, error=None)
+    reload = settings_watch.Reload(settings=dict(chat.state.settings), keys=("API_KEY",), entries={}, error=None)
     repl_settings_commands.apply_reload(reload, chat.state, chat.cfg)
     assert chat.route == ("n", "beta", *BETA)
     assert chat.model("alpha/m").route[1:] == ("alpha", *ALPHA)

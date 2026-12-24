@@ -541,8 +541,8 @@ async def _run_one_task_async(
             window.notice(telemetry, start)
         else:
             # Shown nowhere: its kernel cells are not drawn, as its answers
-            # and tool calls are not.
-            telemetry.sink = _Unshown(output.sink_of(telemetry))
+            # and tool calls are not, and in the REPL nor are its retries.
+            telemetry.sink = output.Unattended() if opener is not None else _Unshown(output.sink_of(telemetry))
         started = time.monotonic()
         call_stats: list[dict] = []
         # Its answers to the turns before the one it ended on.

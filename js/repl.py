@@ -331,55 +331,6 @@ def _take_pending_notes(cfg: Config, state: ReplState, message: dict) -> list[st
     return [*queued, *_finished_task_notes(cfg, state, _with_notes(message, queued))]
 
 
-class _Asked:
-    """Whether what lands in the main window now is what the owner asked for:
-    what a line he sent prints (its command, the turn it starts or steers),
-    the rest of a turn his ^C stops, and js's own startup. What lands while he
-    asked for nothing (a board wake, a background task's result, a subagent's
-    line while he is idle) is unasked: it leaves his view where it is
-    (`Scrollback.unasked`), and the status bar says there is output below."""
-
-    def __init__(self, sup: supervisor.Supervisor) -> None:
-        self._sup = sup
-        # Owner actions whose output may still be on its way to the screen.
-        self._acting = 0
-        # Whether the turn that runs now is the owner's; js's startup counts as one.
-        self.turn = True
-        # The main window's `Scrollback.release`: a view held while the
-        # owner asked for nothing follows the tail again when his turn starts.
-        self.release: Callable[[], None] = lambda: None
-
-    def unasked(self) -> bool:
-        return not (self._acting or self.turn)
-
-    @contextlib.contextmanager
-    def acting(self):
-        """An owner action: what it prints is asked for, the writes it queued
-        on the loop included, which land before the count goes down."""
-        self._acting += 1
-        try:
-            yield
-        finally:
-            self._sup.loop.call_soon(self._done_acting)
-
-    def _done_acting(self) -> None:
-        self._acting -= 1
-
-    def turn_starts(self, asked: bool) -> None:
-        """A turn starts, the owner's or not."""
-        self.turn = asked
-        if asked:
-            self.release()
-
-    def turn_ended(self) -> None:
-        """A turn, or js's startup, has ended: once the writes it queued on
-        the loop have landed, what arrives with no turn running is unasked."""
-        self._sup.loop.call_soon(self._none_runs)
-
-    def _none_runs(self) -> None:
-        self.turn = self.turn and self._sup.turn_active()
-
-
 def _wake_due(state: ReplState) -> bool:
     """SUBAGENT_WAKE is on, and a background task of the main agent finished
     unread or something came for it on the board."""
@@ -435,7 +386,6 @@ class _Prompt:
     message: str | dict
     # Typed at STEER_MODE=now while a turn ran: that turn takes it at its next tool boundary.
     steers: bool = False
-    asked: bool = True
 
 
 @dataclass(eq=False)
@@ -445,8 +395,6 @@ class _Work:
 
     run: Callable[[], Coroutine]
     label: str
-    # Whether the owner asked for it, as he does for what js starts with.
-    asked: bool = False
 
 
 @dataclass(eq=False)
@@ -488,7 +436,6 @@ class Turns:
         self.cfg, self.state, self.telemetry, self.sup = cfg, state, telemetry, sup
         self.waiting: list[_Prompt | _Work | _Command] = []
         self.thread = threading.get_ident()
-        self.asked = _Asked(sup)
         # Whether the starting turn's `input` event is with its handlers.
         self._greeting = False
         # Called after each turn and command, with what it raised.
@@ -529,9 +476,6 @@ class Turns:
         waits for it, per STEER_MODE, or starts one."""
         self._stopped = False
         prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
-        if prompt.steers:
-            # The rest of the turn answers it: the owner asked for it.
-            self.asked.turn = True
         self._add(prompt)
         if prompt in self.waiting and not prompt.steers:
             msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
@@ -554,7 +498,7 @@ class Turns:
                 text += f"Server instructions: {instructions}\n"
         if isinstance(params.get("meta"), dict):
             text += f"Metadata: {json.dumps(params['meta'], ensure_ascii=False)}\n"
-        self._add(_Prompt(history_record.js_message(text + "\n" + content), asked=False))
+        self._add(_Prompt(history_record.js_message(text + "\n" + content)))
 
     def task_ended(self) -> None:
         """A background task of the main agent has ended."""
@@ -576,25 +520,21 @@ class Turns:
         cancelled again: a press that finds it so says what it is still
         waiting on, and counts toward exit as at an idle prompt."""
         running = next((job.task for job in self.sup.jobs("turn") if not job.task.done()), None)
-        if running is not None:
-            # What the stopped turn says as it ends is the owner's to see.
-            self.asked.turn = True
-        with self.asked.acting():
-            cancelled = self.sup.cancel_kind("turn")
-            if cancelled:
-                self._stopped = True
-                msgs.say(msgs.TURN_STOPPING)
-            elif running is not None:
-                if tool := runtime.T.STOCK_CONTEXT.turn_status.tool:
-                    msgs.say(msgs.TURN_STILL_STOPPING_TOOL, tool=tool)
-                else:
-                    msgs.say(msgs.TURN_STILL_STOPPING)
-            dropped = self.drop()
-            typed = [line for item in dropped if (line := _typed(item))]
-            if typed:
-                self.give_back("\n".join(typed))
-            if len(dropped) > len(typed):
-                msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped) - len(typed), "queued prompt"))
+        cancelled = self.sup.cancel_kind("turn")
+        if cancelled:
+            self._stopped = True
+            msgs.say(msgs.TURN_STOPPING)
+        elif running is not None:
+            if tool := runtime.T.STOCK_CONTEXT.turn_status.tool:
+                msgs.say(msgs.TURN_STILL_STOPPING_TOOL, tool=tool)
+            else:
+                msgs.say(msgs.TURN_STILL_STOPPING)
+        dropped = self.drop()
+        typed = [line for item in dropped if (line := _typed(item))]
+        if typed:
+            self.give_back("\n".join(typed))
+        if len(dropped) > len(typed):
+            msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped) - len(typed), "queued prompt"))
         return bool(cancelled or dropped)
 
     def drop(self) -> list[_Prompt | _Work | _Command]:
@@ -635,14 +575,13 @@ class Turns:
         runs. A line the running turn is to take ends what its tool waits on."""
         if self._context is not None:
             if not self.sup.turn_active() and (turn := self._next_turn()) is not None:
-                self.asked.turn_starts(turn.asked)
                 run, label = ((turn.run(), turn.label) if isinstance(turn, _Work)
                               else (self._run_message(turn.message), ""))
                 job = self._context.copy().run(self.sup.spawn, run, kind="turn", label=label)
                 job.task.add_done_callback(self._turn_ended)
             command = next((item for item in self.waiting if isinstance(item, _Command)), None)
             if command is not None and command.task is None:
-                command.task = self.sup.loop.create_task(self._run_command(command), context=command.context)
+                command.task = self.sup.loop.create_task(command.slow, context=command.context)
                 command.task.add_done_callback(functools.partial(self._command_ended, command))
         if self.steering():
             runtime.T.STOCK_CONTEXT.stops.wake()
@@ -689,26 +628,18 @@ class Turns:
         return _Prompt("\n".join(lines))
 
     async def _wake(self) -> None:
+        # What came is the board panel's and the agents pane's to show: the
+        # chat gets only the agent's answer to it.
         finished = task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
-        # What came on the board is the agents pane's and `js board`'s
-        # to show: the chat gets only the agent's answer to it.
-        if finished:
-            msgs.say(msgs.TASK_WAKE)
         await self._run_message(history_record.js_message(snippets.render(
             "background-task-wake" if finished else "board-wake").strip()))
 
     def _turn_ended(self, task: asyncio.Task) -> None:
-        self.asked.turn_ended()
         self.on_end(None if task.cancelled() else task.exception())
         self.advance()
 
-    async def _run_command(self, command: _Command) -> None:
-        with self.asked.acting() if command.main else contextlib.nullcontext():
-            await command.slow
-
     def _command_ended(self, command: _Command, task: asyncio.Task) -> None:
         self.waiting.remove(command)
-        command.slow.close()  # cancelled before it started, it never ran
         self.on_end(None if task.cancelled() else task.exception())
         self.advance()
 
@@ -1064,7 +995,6 @@ class Repl:
         ending.enter_context(screen.capture_stdio(pane))
         ending.callback(network_display.install_sink, None)
         self._print_startup(pane.width())
-        turns.asked.turn_ended()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
                       self._settings_changes(), self._keepalive.run()]
@@ -1083,7 +1013,7 @@ class Repl:
         if self.prompt_spec.exchanges and not state.messages:
             # The first turn, so its output streams into the scrollback
             # instead of being drawn after the fact.
-            turns.waiting.append(_Work(self._startup_exchanges, "startup", asked=True))
+            turns.waiting.append(_Work(self._startup_exchanges, "startup"))
         # From inside `_registered`, so every turn has its window opener.
         turns.start()
 
@@ -1119,8 +1049,6 @@ class Repl:
         )
         self.app = app
         windows.windows.set_main(scrollback)
-        scrollback.unasked = turns.asked.unasked
-        turns.asked.release = scrollback.release
         windows.attach(app)
         agents.invalidate = panel.invalidate = app.invalidate
         if typed := terminal_background.typed():
@@ -1224,9 +1152,8 @@ class Repl:
         text = pastes.shown(line)
         try:
             if shown is None:
-                with self.turns.asked.acting():
-                    if not self._command(text, None):
-                        self.turns.send(line)
+                if not self._command(text, None):
+                    self.turns.send(line)
             else:
                 with screen.writing(shown.pane):
                     handled = self._command(text, shown)
@@ -1266,7 +1193,7 @@ class Repl:
         if context is None or not context.stop_tools(settings.knob(self.state.settings, "EXIT_ARM_TIMEOUT")):
             return self._on_interrupt()
         keymap = self.state.keymap or keys_mod.default_keymap()
-        with self.turns.asked.acting() if shown is None else shown.writing():
+        with contextlib.nullcontext() if shown is None else shown.writing():
             msgs.say(msgs.TOOL_STOPPING, tool=context.turn_status.tool,
                      key=msgs.describe_keys(keymap["cancel_turn"][0]))
         return True
