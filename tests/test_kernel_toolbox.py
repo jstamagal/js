@@ -38,6 +38,8 @@ def ctx(tmp_path, monkeypatch):
     context = ToolContext(cwd=work)
     context.model = "test-model"
     context.kernel_wait_seconds = 1
+    # Each test says itself which packages there are.
+    monkeypatch.setattr(python_kernel, "_installed", set())
     yield context
     session = getattr(context, "kernel_session", None)
     if session is not None:
