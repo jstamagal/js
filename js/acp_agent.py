@@ -177,6 +177,14 @@ def _select(option_id: str, name: str, category: str | None, current: str,
         options=[acp.SessionConfigSelectOption(value=value, name=label) for value, label in choices.items()])
 
 
+class TurnFailed(RequestError):
+    """A turn's failure, told in its message alone: the library sends
+    `"data": null`, which Zed shows as ": null" behind the message."""
+
+    def to_error_obj(self) -> dict[str, Any]:
+        return {"code": self.code, "message": str(self)}
+
+
 class Agent:
     def __init__(self, options: list[str]):
         self.options = options
@@ -479,7 +487,7 @@ class Agent:
             await updates.finish_pending("Turn failed")
             if steers.holding:
                 return acp.PromptResponse(stop_reason="cancelled")
-            raise RequestError(-32603, str(exc)[:ERROR_CHARS] or "js turn failed") from exc
+            raise TurnFailed(-32603, str(exc)[:ERROR_CHARS] or "js turn failed") from exc
         finally:
             held.cancel()
             if session.turn is turn and turn.done():

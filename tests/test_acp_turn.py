@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from acp import schema as acp
+from acp import RequestError, schema as acp
 from test_acp_stdio import acp_provider as acp_provider, model_server
 
 from js import acp_agent, acp_turn, headless, history_record, memory
@@ -452,3 +452,11 @@ def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_who
     child, = {each.session_id for each in updates if isinstance(each, acp.SessionUpdateSubagentUpdate)}
     done = [each for each in updates if getattr(each, "tool_call_id", None) == task.tool_call_id][-1]
     assert [each.session_id for each in done.content if each.type == "session"] == [child]
+
+
+def test_a_failed_turn_tells_its_message_and_no_null(tmp_path, monkeypatch):
+    with model_server(lambda _body, _number: None) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+        with pytest.raises(RequestError) as failed:
+            _drive(workspace, "fail")
+    assert set(failed.value.to_error_obj()) == {"code", "message"}
