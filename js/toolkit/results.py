@@ -12,6 +12,7 @@ from typing import Any
 from .. import atomic, paths, settings as _settings
 from ..capped_process import truncation_marker
 from ..text_bytes import byte_prefix, byte_size, cap_text
+from . import file_bytes
 from .core import Output, ToolResult
 from .outcome import shell_exit
 
@@ -129,7 +130,7 @@ def spill_oversized_result(
             atomic.write(path, data)
     except OSError:
         return result  # cannot spill -> the byte cap downstream still applies
-    line_count = len(result.splitlines())
+    line_count = file_bytes.count_lines(data)
     multiline = line_count > 1
 
     available = registry.by_name if registry is not None else {}
@@ -159,9 +160,8 @@ def spill_oversized_result(
     widest = spill_notice(total_bytes, line_count + 1)
     room = min(inline_cap // 2, max(0, inline_cap - byte_size(widest) - 2))
     head = data[:room].decode("utf-8", "ignore")
-    head_lines = head.splitlines(keepends=True)
+    shown = byte_size(head)
     # The line the preview stops inside, or the next one when it ends on a break.
-    next_line = len(head_lines) + (1 if head_lines and head_lines[-1] != head_lines[-1].rstrip("\r\n") else 0)
-    notice = spill_notice(byte_size(head), max(1, next_line))
+    notice = spill_notice(shown, file_bytes.line_ends(data[:shown]) + 1)
     text = f"{head}\n\n{notice}" if head else notice
     return cls(text, spill_notice(0, 1))

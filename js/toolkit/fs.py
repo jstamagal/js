@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import io
 import json
 import re
 import shutil
@@ -260,36 +261,22 @@ def _read_byte_range(target: Path, context: ToolContext, start_byte: int, end_by
 def _remember_byte_read(target: Path, context: ToolContext, data: bytes, start: int, end: int) -> None:
     """Record the lines that bytes start..end of *data* show whole, numbered
     the way the line reader numbers them."""
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
+    if not file_bytes.is_utf8(data):
         return
     content_hash = file_bytes.hash_bytes(data)
-    lines = text.splitlines(keepends=True)
-    shown: list[tuple[int, int]] = []
-    offset = 0
-    for number, line in enumerate(lines, start=1):
-        line_end = offset + len(line.encode("utf-8"))
-        if offset >= start and line_end <= end:
-            if shown and shown[-1][1] == number - 1:
-                shown[-1] = (shown[-1][0], number)
-            else:
-                shown.append((number, number))
-        offset = line_end
-        if offset >= end:
-            break
-    if shown:
-        first, last = shown[0]
+    total = file_bytes.count_lines(data)
+    first, last = file_bytes.whole_lines(data, start, end)
+    if first <= last:
         context.reads.remember(
             target,
             content_hash,
             start_line=first,
             end_line=last,
-            total_lines=len(lines),
-            whole_file=first == 1 and last == len(lines),
+            total_lines=total,
+            whole_file=first == 1 and last == total,
         )
     else:
-        context.reads.remember(target, content_hash, total_lines=len(lines), whole_file=False)
+        context.reads.remember(target, content_hash, total_lines=total, whole_file=False)
     context.reads.remember_content(target, content_hash, data)
 
 
@@ -513,19 +500,11 @@ def fs_read(
         data = file_bytes.read_regular_bytes(target)
     except OSError as exc:
         return f"ERROR: {exc}"
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
+    if not file_bytes.is_utf8(data):
         note += _NOT_UTF8
 
     content_hash = file_bytes.hash_bytes(data)
-
-    # File lines end at LF, CRLF or CR; Unicode separators remain content.
-    all_lines = file_bytes.lf(text).split("\n")
-    if not all_lines[-1]:
-        all_lines.pop()
-    total = len(all_lines)
+    total = file_bytes.count_lines(data)
     if total == 0:
         context.reads.remember(target, content_hash, total_lines=0, whole_file=True)
         context.reads.remember_content(target, content_hash, data)
@@ -536,7 +515,9 @@ def fs_read(
         return f"{target} has {total} total lines; requested start_line={start} is past EOF (hash {content_hash}){note}"
     end = min(total, last)
 
-    selected = all_lines[start - 1:end]
+    whole = start == 1 and end == total
+    # File lines end at LF, CRLF or CR; Unicode separators remain content.
+    selected = file_bytes.lines_of(data if whole else file_bytes.read_lines(io.BytesIO(data), start, end)[1])
     read_key = (content_hash, start, end, numbered)
     earlier = context.reads.shown_by(target, read_key)
     context.reads.remember(
@@ -545,7 +526,7 @@ def fs_read(
         start_line=start,
         end_line=end,
         total_lines=total,
-        whole_file=start == 1 and end == total,
+        whole_file=whole,
     )
     context.reads.remember_content(target, content_hash, data)
     _view(path=str(target), start_line=start, end_line=end, total_lines=total, lines=selected)
@@ -568,28 +549,20 @@ def fs_read(
 
 
 def _read_streamed_lines(target: Path, size: int, start: int, last: int, numbered: bool, note: str) -> str:
-    """Lines start..last of a text file over FILE_BYTES_MAX, read one line at
-    a time and never held whole. Lines end at LF, CRLF or CR, as in the
-    whole-file reader. The read records no coverage: the file is never hashed."""
-    selected: list[str] = []
-    more = False
-    count = 0
+    """Lines start..last of a text file over FILE_BYTES_MAX, which is never
+    held whole. Lines end at LF, CRLF or CR, as in the whole-file reader. The
+    read records no coverage: the file is never hashed."""
     try:
-        with open(target, encoding="utf-8", errors="surrogateescape", newline="") as handle:
-            for count, line in enumerate(handle, start=1):
-                if count > last:
-                    more = True
-                    break
-                if count >= start:
-                    selected.append(line.rstrip("\r\n"))
+        with open(target, "rb") as handle:
+            before, data = file_bytes.read_lines(handle, start, last)
+            more = bool(handle.read(1))
     except OSError as exc:
         return f"ERROR: {exc}"
-    shown = [line.encode("utf-8", "surrogateescape").decode("utf-8", "replace") for line in selected]
-    if shown != selected:
-        selected = shown
+    if not file_bytes.is_utf8(data):
         note += _NOT_UTF8
+    selected = file_bytes.lines_of(data)
     if not selected:
-        return f"{target} has {count} total lines; requested start_line={start} is past EOF{note}"
+        return f"{target} has {before} total lines; requested start_line={start} is past EOF{note}"
     end = start + len(selected) - 1
     _view(path=str(target), start_line=start, end_line=end, total_lines=None, lines=selected)
     footer = ""
@@ -700,14 +673,13 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     except OSError as exc:
         return f"ERROR: {exc}"
     _view(path=str(target), before=current.decode("utf-8", errors="replace") if replacing else None,
-         after=written.decode("utf-8", errors="replace"), bytes=len(written))
+         after=written.decode("utf-8", errors="replace") if appending else content, bytes=len(written))
     content_hash = file_bytes.hash_bytes(written)
     if appending:
         # Carry coverage forward when it describes the bytes we appended to.
         coverage = context.reads.coverage(target)
         if coverage.content_hash == current_hash:
-            total = len(written.decode("utf-8", errors="replace").splitlines())
-            old_total = len(current.decode("utf-8", errors="replace").splitlines())
+            total, old_total = file_bytes.count_lines(written), file_bytes.count_lines(current)
             if data and old_total < total:
                 coverage.ranges.append((old_total + 1, total))
             context.reads.replace(target, content_hash, coverage.ranges, total, whole_file=coverage.whole)
@@ -715,7 +687,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
         return f"appended {len(data)} bytes to {target} (hash {content_hash})"
     # The model wrote every byte of the new content, so the file counts as
     # fully read: a patch can follow without a read in between.
-    context.reads.replace(target, content_hash, [], len(data.decode("utf-8").splitlines()), whole_file=True)
+    context.reads.replace(target, content_hash, [], file_bytes.count_lines(data), whole_file=True)
     context.reads.remember_content(target, content_hash, written)
     return f"wrote {len(data)} bytes to {target} (hash {content_hash})"
 
