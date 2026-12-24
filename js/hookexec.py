@@ -8,6 +8,7 @@ the refusal line is what the model reads as the call's result.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -79,19 +80,13 @@ def run(command: str, *, cwd: str, timeout: float, cap: int,
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    try:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
     for stream in (proc.stdin, proc.stdout, proc.stderr):
-        try:
+        with contextlib.suppress(OSError):
             stream.close()
-        except OSError:
-            pass
-    try:
+    with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(5)
-    except subprocess.TimeoutExpired:
-        pass
 
 
 def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: int) -> ExecOutcome:
@@ -123,9 +118,9 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
                 if stream is proc.stdin:
                     try:
                         pending = pending[os.write(stream.fileno(), pending[:65536]):]
-                    except (BrokenPipeError, BlockingIOError) as e:
-                        if isinstance(e, BlockingIOError):
-                            continue
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
                         pending = pending[:0]
                     if not pending:
                         selector.unregister(stream)
@@ -149,13 +144,9 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
         except subprocess.TimeoutExpired:
             timed_out = True
     if timed_out:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait()
-        return ExecOutcome(None, _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
-    return ExecOutcome(proc.wait(), _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
+        _kill_group(proc)
+    return ExecOutcome(None if timed_out else proc.wait(),
+                       _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
 
 
 def event_json(call: events.HandlerCall) -> str:

@@ -33,9 +33,11 @@ are task workers, and are.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import os
 import threading
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -56,7 +58,7 @@ REFUSED = "ERROR: refused: this reply runs jev alone; every other tool is switch
 
 _lock = threading.Lock()
 # Observers still running, by the task owner of the agent they report to.
-_pending: dict[str, int] = {}
+_pending: Counter[str] = Counter()
 
 
 def wanted(cfg: Any, agent: str) -> bool:
@@ -98,7 +100,7 @@ def clean(flag: str) -> bool:
 def pending(owner: str) -> bool:
     """An observer is still reading a worker of the agent whose task owner is ``owner``."""
     with _lock:
-        return _pending.get(owner, 0) > 0
+        return _pending[owner] > 0
 
 
 async def wait(owner: str, poll_s: float = 0.1) -> None:
@@ -129,7 +131,7 @@ def observe(seat: Any, owner: str, chat: Any, turn_kwargs: dict | None = None) -
             if key in ("sampling", "reasoning_effort_override")}
     prompt = snippets.render("observer")
     with _lock:
-        _pending[owner] = _pending.get(owner, 0) + 1
+        _pending[owner] += 1
     threading.Thread(target=_run, args=(seat, owner, chat, session_file, messages, context, kept, prompt),
                      name=f"observer {seat.name}", daemon=True).start()
     return True
@@ -160,16 +162,12 @@ def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[di
         else:
             body = f"js's observer ({model}) could not audit this worker's chat: {problem}\nreport: {path}"
             kind = board.OBSERVER
-        try:
+        # The room may have gone with the run it belonged to; the report is saved.
+        with contextlib.suppress(OSError):
             board.post(seat, body, kind, deliver=deliver)
-        except OSError:
-            # The room went with the run it belonged to; the report is saved.
-            pass
     finally:
         with _lock:
             _pending[owner] -= 1
-            if _pending[owner] <= 0:
-                del _pending[owner]
 
 
 def _footer(model: str, stats: list[dict], problem: str) -> str:

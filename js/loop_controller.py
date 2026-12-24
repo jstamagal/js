@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import os
 import re
 import signal
@@ -125,29 +126,17 @@ def _detached_descendant_groups(root_pid: int) -> set[int]:
 
 
 def _stop_child(child: subprocess.Popen) -> None:
-    group = child.pid
-    detached = _detached_descendant_groups(group)
-    for sig, grace in ((signal.SIGINT, 3), (signal.SIGTERM, 2)):
-        detached.update(_detached_descendant_groups(group))
-        for owned_group in (group, *detached):
-            try:
-                os.killpg(owned_group, sig)
-            except ProcessLookupError:
-                pass
-        try:
+    detached: set[int] = set()
+    for sig, grace in ((signal.SIGINT, 3), (signal.SIGTERM, 2), (signal.SIGKILL, None)):
+        # Looked up again before each signal: a run that is told to end can start more.
+        detached |= _detached_descendant_groups(child.pid)
+        for group in (child.pid, *detached):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
             child.wait(timeout=grace)
-        except subprocess.TimeoutExpired:
-            pass
-        else:
             if sig == signal.SIGTERM:
                 time.sleep(0.2)
-    detached.update(_detached_descendant_groups(group))
-    for owned_group in (group, *detached):
-        try:
-            os.killpg(owned_group, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    child.wait()
 
 
 def run(argv: list[str], limit: str, *, prompt: str | None,
