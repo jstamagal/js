@@ -538,7 +538,7 @@ class Agent:
                 await run_turn(
                     cwd=session.cwd, session_id=marker.name, text=text, options=session.flags,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
-                    steers=steers, files=files, typed=typed,
+                    steers=steers, files=files, typed=typed, subagents="subagents" in self.shows,
                 )
                 if not steers.waiting:
                     return
