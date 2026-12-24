@@ -463,47 +463,49 @@ def _fetch(
             content_type = resp.headers.get("Content-Type", "")
             length = _content_length(resp.headers) if method_name != "HEAD" else None
             response_url = str(getattr(resp, "geturl", lambda: url)() or url)
-            if save_target is None:
-                chunks: list[bytes] = []
-                size = length or 0
-                if size <= _DOWNLOAD_MAX_BYTES:
-                    size = 0
-                    for chunk in _body(resp, deadline):
-                        chunks.append(chunk)
-                        size += len(chunk)
-                        if size > _DOWNLOAD_MAX_BYTES:
-                            break
-                if size > _DOWNLOAD_MAX_BYTES:
-                    return (f"ERROR: response exceeds {_DOWNLOAD_MAX_BYTES} byte inline read limit; "
-                            "use save= to stream the full response to disk")
-                return _format_payload(data=b"".join(chunks), content_type=content_type, raw=raw, context=context,
-                                       truncated=size > context.max_tool_result_bytes, base_url=response_url)
+            too_large = (f"ERROR: response exceeds {_DOWNLOAD_MAX_BYTES} byte inline read limit; "
+                         "use save= to stream the full response to disk")
+            if save_target is None and (length or 0) > _DOWNLOAD_MAX_BYTES:
+                return too_large
             aria2c = None
             if method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES:
                 aria2c = resolver(ARIA2_EXECUTABLE)
                 if aria2c is None:
-                    warn_urllib_fallback("fetch(save=...)", emit=output.notice)
-            if aria2c is None:
+                    warn_urllib_fallback("fetch(save=...)" if save else "fetch() response transfer", emit=output.notice)
+            if aria2c is None and save_target is not None:
                 return _stream_download(_body(resp, deadline), save_target, content_type, context,
                                         expected_size=length)
-        # aria2c downloads in pieces and resumes what an earlier call left
-        # unfinished. It sends its headers wherever it is redirected, so it is
-        # given the URL that answered, and only what that server may see.
-        if not same_server(url, response_url):
-            for name in credentials(normalized_headers):
-                del normalized_headers[name]
-        download_with_aria2(
-            aria2c,
-            response_url,
-            save_target,
-            timeout_s=timeout_s,
-            headers=normalized_headers,
-            max_bytes=_download_limit(context),
-            before_publish=lambda: context.changed(save_target),
-            stoppable=context.stoppable,
-            known_as=url,
-        )
-        return _saved(save_target, content_type)
+            payload = bytearray()
+            for chunk in _body(resp, deadline) if aria2c is None else ():
+                payload += chunk
+                if len(payload) > _DOWNLOAD_MAX_BYTES:
+                    return too_large
+        if aria2c is not None:
+            # aria2c downloads in pieces, faster where a server limits each
+            # connection, and resumes what an earlier save left unfinished. It
+            # sends its headers wherever it is redirected, so it is given the
+            # URL that answered, and only what that server may see.
+            if not same_server(url, response_url):
+                for name in credentials(normalized_headers):
+                    del normalized_headers[name]
+            with tempfile.TemporaryDirectory(prefix="js-fetch-", dir=paths.tmp_dir()) as unsaved:
+                target = save_target or Path(unsaved) / "response"
+                download_with_aria2(
+                    aria2c,
+                    response_url,
+                    target,
+                    timeout_s=timeout_s if save_target else deadline - time.monotonic(),
+                    headers=normalized_headers,
+                    max_bytes=_download_limit(context) if save_target else _DOWNLOAD_MAX_BYTES,
+                    before_publish=lambda: context.changed(save_target) if save_target else None,
+                    stoppable=context.stoppable,
+                    known_as=url,
+                )
+                if save_target is not None:
+                    return _saved(save_target, content_type)
+                payload += target.read_bytes()
+        return _format_payload(data=bytes(payload), content_type=content_type, raw=raw, context=context,
+                               truncated=len(payload) > context.max_tool_result_bytes, base_url=response_url)
     except DownloadError as exc:
         return f"ERROR: {exc}"
     except urllib.error.HTTPError as exc:

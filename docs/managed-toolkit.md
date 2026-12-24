@@ -14,7 +14,7 @@ first, then PATH while `TOOL_BINARY_PATH_FALLBACK` is on (the default). `shell`
 puts `tools/bin` first on PATH (`SHELL_MANAGED_PATH`), so a command reaches the
 tools by name.
 
-`fetch(save=...)` hands a file of 2 MiB or more to `tools/bin/aria2c`
+`fetch` hands a GET answered with 2 MiB or more to `tools/bin/aria2c`
 (`download_with_aria2`): a segmented, resumable transfer into a hidden partial
 that is published atomically on success. Without aria2c it falls back to urllib and says so once
 per process.

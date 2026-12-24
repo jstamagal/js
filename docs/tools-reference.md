@@ -281,12 +281,13 @@ HTML is converted to text unless `raw=true`. Inline output is capped by
 `SAVED_RESPONSE path=... size=...`; it is bounded by
 `DOWNLOAD_MAX`, which defaults to `0`, meaning unlimited.
 
-Every request goes out once, through urllib. A saved GET whose answer is 2 MiB
-or more is then handed to the managed aria2c (`tools/bin/aria2c`, see
-[managed-toolkit.md](managed-toolkit.md)), which downloads it in pieces, retries,
-and resumes what an earlier call left unfinished. Missing aria2c prints one
-`URLLIB_FALLBACK` line per process on stderr, and urllib saves the body. Either
-way the file appears under its name only when it is complete.
+A request goes out through urllib, and is answered from that one response when
+it is under 2 MiB. A GET whose answer is 2 MiB or more is handed to the managed
+aria2c (`tools/bin/aria2c`, see [managed-toolkit.md](managed-toolkit.md)), which
+downloads it in pieces and retries, and for a save resumes what an earlier call
+left unfinished. Missing aria2c prints one `URLLIB_FALLBACK` line per process
+and kind on stderr, and urllib reads the body. Either way a saved file appears
+under its name only when it is complete.
 
 A redirect to another server (scheme, host or port) leaves behind the headers
 that carry a credential: those with auth, cookie, token, key, secret or

@@ -214,7 +214,7 @@ def test_a_download_resumes_though_its_url_is_another_each_time(
     assert target.read_bytes() == b"KEPT!" + _PAYLOAD[5:]
 
 
-def test_unsaved_binary_response_is_asked_for_once_and_described(
+def test_unsaved_binary_response_uses_aria2_and_keeps_descriptor_contract(
     transfer_server,
 ) -> None:
     base_url, state = transfer_server
@@ -229,10 +229,10 @@ def test_unsaved_binary_response_is_asked_for_once_and_described(
         f"BINARY_RESPONSE content-type=application/octet-stream size={len(_PAYLOAD)} bytes "
         "[truncated]"
     )
-    assert state.requests == [("/file", "")]
+    assert len(_ranges(state, "/file")) >= 2
 
 
-def test_unsaved_large_text_is_asked_for_once_and_spilled(
+def test_unsaved_large_text_uses_aria2_and_keeps_spill_contract(
     transfer_server, monkeypatch, tmp_path: Path
 ) -> None:
     base_url, state = transfer_server
@@ -251,7 +251,7 @@ def test_unsaved_large_text_is_asked_for_once_and_spilled(
     pointer = re.search(r"the full text is at (.+) — read it", result)
     assert pointer is not None
     assert Path(pointer.group(1)).read_bytes() == _TEXT_PAYLOAD
-    assert state.requests == [("/text", "")]
+    assert len(_ranges(state, "/text")) >= 2
 
 
 def test_interrupted_transfer_resumes_hidden_partial(
@@ -506,4 +506,25 @@ def test_missing_aria2_fallback_is_visible_and_saves_the_same_file(
     assert result == (
         f"SAVED_RESPONSE path={target} size={len(_PAYLOAD)} bytes "
         "content-type=application/octet-stream"
+    )
+
+
+def test_missing_aria2_fallback_is_visible_and_preserves_binary_result(
+    transfer_server, monkeypatch, tmp_path: Path, capsys
+) -> None:
+    base_url, _state = transfer_server
+    monkeypatch.setattr(fetch, "resolve_binary", lambda _name: None)
+    monkeypatch.setattr(tool_binaries, "_URLLIB_FALLBACK_REPORTED", set())
+
+    result = fetch.fetch(
+        f"{base_url}/file",
+        context=ToolContext(cwd=tmp_path),
+    )
+
+    assert capsys.readouterr().err.strip() == msgs.URLLIB_FALLBACK.line(
+        colour=False, purpose="fetch() response transfer")
+
+    assert result == (
+        f"BINARY_RESPONSE content-type=application/octet-stream size={len(_PAYLOAD)} bytes "
+        "[truncated]"
     )
