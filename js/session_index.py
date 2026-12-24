@@ -104,10 +104,8 @@ def _open(path: Path) -> sqlite3.Connection:
         # when another opener races it, so it is best-effort: the loser stays
         # in rollback mode, which works. fetchone() steps the cursor so it
         # does not keep holding a shared lock.
-        try:
+        with contextlib.suppress(sqlite3.OperationalError):
             connection.execute("PRAGMA journal_mode = WAL").fetchone()
-        except sqlite3.OperationalError:
-            pass
         connection.execute("PRAGMA synchronous = OFF")
         if connection.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA:
             _create(connection)
@@ -181,16 +179,12 @@ def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mt
     with _lock:
         connection = _connection()
         with _writing(connection):
-            row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
-            if row is None:
-                session_id = connection.execute(
-                    "INSERT INTO sessions (path, size, mtime_ns, info, rows) VALUES (?, ?, ?, ?, ?)",
-                    (key, size, mtime_ns, info, rows_text)).lastrowid
-            else:
-                session_id = row[0]
-                connection.execute("UPDATE sessions SET size = ?, mtime_ns = ?, info = ?, rows = ? WHERE id = ?",
-                                   (size, mtime_ns, info, rows_text, session_id))
-                connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
+            [(session_id,)] = connection.execute(
+                "INSERT INTO sessions (path, size, mtime_ns, info, rows) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns, "
+                "info = excluded.info, rows = excluded.rows RETURNING id",
+                (key, size, mtime_ns, info, rows_text)).fetchall()
+            connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
             connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
 
 
@@ -205,14 +199,6 @@ def forget(session_file: Path) -> None:
         with _writing(connection):
             connection.execute("DELETE FROM docs WHERE rowid = ?", (row[0],))
             connection.execute("DELETE FROM sessions WHERE id = ?", (row[0],))
-
-
-def _index_file(session_file: Path, info: os.stat_result) -> None:
-    try:
-        transcript = session_text.kept(session_file) or session_text.parse(session_file)
-    except (OSError, EOFError):
-        return
-    store(session_file, entry(transcript), size=info.st_size, mtime_ns=info.st_mtime_ns)
 
 
 def catch_up() -> None:
@@ -244,8 +230,9 @@ def _catch_up() -> None:
             session_file = Path(name)
             try:
                 info = archive.stat(session_file)
-            except OSError:
+                transcript = session_text.kept(session_file) or session_text.parse(session_file)
+            except (OSError, EOFError):
                 continue
-            _index_file(session_file, info)
+            store(session_file, entry(transcript), size=info.st_size, mtime_ns=info.st_mtime_ns)
         for name in gone:
             forget(Path(name))
