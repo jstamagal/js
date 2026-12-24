@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import ai
 import httpx2
@@ -326,3 +327,29 @@ def test_tool_lists_python_calls_equal_each_go_out_as_they_are():
         sent.append(json.dumps(json.loads(body)["tools"][0]["function"]["parameters"]["n"]))
     assert sent == ['{"default": 1, "type": "integer"}', '{"default": true, "type": "integer"}',
                     '{"default": 1.0, "type": "integer"}', '{"type": "integer", "default": 1}']
+
+
+def _chat_reply():
+    chunk = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "test",
+             "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                           content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+
+@pytest.mark.parametrize(("key", "headers", "sent"), [
+    ("k", {"X-Team": "a"}, "Bearer k"),
+    ("", {"Authorization": "Bearer mine"}, "Bearer mine"),
+    ("k", {}, "Basic dXNlcjpwdw=="),
+    ("", {"X-Team": "a"}, "Basic dXNlcjpwdw=="),
+])
+def test_a_login_in_the_url_does_not_replace_the_key_of_a_login_with_headers(key, headers, sent):
+    requests = []
+
+    async def drive():
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda r: requests.append(r) or _chat_reply())) as client:
+            provider = chat_completions.ChatProvider(
+                base_url="http://user:pw@offline.test/v1", api_key=key, headers=headers, http_client=client)
+            return [event async for event in provider.stream(SimpleNamespace(id="m"), [ai.user_message("q")])]
+
+    assert asyncio.run(drive())
+    assert [request.headers.get_list("authorization") for request in requests] == [[sent]]

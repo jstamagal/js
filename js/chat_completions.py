@@ -280,8 +280,11 @@ class ChatProvider:
                      params: Any = None) -> AsyncGenerator[ai.events.Event]:
         headers = getattr(params, "extra_headers", None)
         request = self._request(await self._body(model.id, messages, tools, params), headers)
+        # httpx2 lays a login in the URL over the header; a login with headers of its own sends what they or its key say.
+        named = self.headers and (self.api_key or "authorization" in map(str.lower, self.headers))
         try:
-            response = await self.http_client.send(request, stream=True)
+            response = await self.http_client.send(
+                request, stream=True, auth=httpx2.Auth() if named else httpx2.USE_CLIENT_DEFAULT)
         except _TRANSPORT_ERRORS as exc:
             raise self._lost(exc) from exc
         try:
