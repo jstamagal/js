@@ -661,7 +661,11 @@ def _write(stream: IO[bytes], data: bytes) -> None:
 
 # The thread that puts saved records on the disk, so a turn sends its next
 # request meanwhile, and what went wrong there, by `file_key`.
-_disk = ThreadPoolExecutor(1, "js-disk")
+@functools.cache
+def _disk() -> ThreadPoolExecutor:
+    return ThreadPoolExecutor(1, "js-disk")
+
+
 _disk_errors: dict[str, OSError] = {}
 
 
@@ -728,7 +732,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
         chain.offset = size + len(data)
     if sync:
         try:
-            _disk.submit(_sync, session_file, key)
+            _disk().submit(_sync, session_file, key)
         except RuntimeError:    # the interpreter is ending: its threads take no more work
             _sync(session_file, key)
     return written

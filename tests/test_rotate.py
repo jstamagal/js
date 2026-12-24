@@ -85,7 +85,7 @@ def _tree(root: Path) -> dict[str, tuple[int, int, str]]:
 
 
 def _rotate(age: str = "30d") -> rotate.Tally:
-    session_store._disk.submit(lambda: None).result()    # an old chat's saves reached the disk long ago
+    session_store._disk().submit(lambda: None).result()    # an old chat's saves reached the disk long ago
     return rotate.rotate(rotate.parse_age(age), "xz")
 
 

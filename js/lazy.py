@@ -78,8 +78,23 @@ def dataclass_methods(builder) -> None:
     builder.add_fns_to_class = add_fns_to_class
 
 
+def dataclass_annotations(type_of) -> None:
+    """Has ``type_of``, with which `dataclasses` looks up the name a field's
+    annotation starts with, leave alone every one that cannot be one of the
+    three it looks for: the look would load a lazy module for its type."""
+    marks = ("ClassVar", "InitVar", "KW_ONLY")
+
+    def _get_type_from_annotation(annotation, cls):
+        return type_of(annotation, cls) if any(mark in annotation for mark in marks) else None
+
+    dataclasses._get_type_from_annotation = _get_type_from_annotation
+
+
 def set_up() -> None:
     sys.meta_path.insert(0, LazyImports)
     # Python 3.12 has no such class and compiles every method at once.
     if builder := getattr(dataclasses, "_FuncBuilder", None):
         dataclass_methods(builder)
+    # Before 3.15 it only looks at names in modules that are loaded.
+    if type_of := getattr(dataclasses, "_get_type_from_annotation", None):
+        dataclass_annotations(type_of)

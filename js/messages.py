@@ -48,7 +48,9 @@ def _replace_key_labels(text: str, replacements: dict[str, str]) -> str:
     return re.sub(pattern, lambda match: replacements[match[0]], text)
 
 
-@dataclass(frozen=True)
+# Not frozen, although nothing changes one: js makes a thousand of them as it
+# starts, and a frozen one takes three times as long.
+@dataclass(unsafe_hash=True)
 class Message:
     template: str
     banner: bool = True
@@ -3388,4 +3390,4 @@ MCP_CONFIG_MCP_TIMEOUT_MUST_BE_A_POSITIVE_NUMBER = "MCP_TIMEOUT must be a positi
 # Every entry by name; each knows its own, for its /fset format.
 ENTRIES: dict[str, Message] = {name: value for name, value in globals().items() if isinstance(value, Message)}
 for _name, _entry in ENTRIES.items():
-    object.__setattr__(_entry, "name", _name)
+    _entry.name = _name
