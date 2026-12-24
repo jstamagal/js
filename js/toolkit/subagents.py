@@ -557,6 +557,7 @@ async def _run_one_task_async(
 
     with worker_session(session_file):
         prompt_spec = await asyncio.to_thread(prepared)
+        await owning_loop.one_per_pass()
         # How full its tree is: on its place note, its chat's first record
         # and its start event.
         tree_started, tree_max = subagent_budget.held(worker, subagent_budget.tree_cap(parent_context))

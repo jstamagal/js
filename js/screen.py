@@ -11,6 +11,7 @@ import contextlib
 import functools
 import subprocess
 import sys
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -1203,6 +1204,16 @@ def build_app(
     )
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
+    # A frame is drawn when it is due, not once the loop has nothing else to do.
+    app.max_render_postpone_time = None
+
+    def _key_draws_now(_processor: object) -> None:
+        # SCREEN_REDRAWS_MAX paces text that arrives: a key does not wait for
+        # the frame that is held back, it gets its own.
+        if app.min_redraw_interval and time.time() - app._last_redraw_time < app.min_redraw_interval:
+            app._last_redraw_time, app._invalidated = 0.0, False
+
+    app.key_processor.before_key_press += _key_draws_now
     windows.invalidate, windows.refresh, windows.hint = app.invalidate, _refresh, _hint
     windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
