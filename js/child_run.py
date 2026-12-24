@@ -22,23 +22,20 @@ ENDPOINT_SETTINGS = ("API_KEY", "BASE_URL", "EXTRA_HEADERS")
 
 
 def payload(sources: config.InvocationSources, options: cli_options.RunOptions, live: dict,
-            env: dict[str, str], *, keys: Iterable[str] | None = None, share_tmp: bool = False) -> dict:
+            env: dict[str, str], *, keys: Iterable[str]) -> dict:
     """The JSON-able bootstrap `rebuild` takes up in a child whose environment
     is ``env``. The endpoint variables are popped from ``env``, so they reach
-    the child only in the payload. ``live`` goes whole, or with ``keys`` only
-    those settings and, under a jail, every JAIL_ one. Under a jail the
-    child enters one of its own at the same DIR with the same `/jail add` binds;
-    ``share_tmp`` has it adopt this process's instead (`jail.adopt`), the same
-    /tmp included."""
+    the child only in the payload. Of ``live`` go the settings ``keys`` and,
+    under a jail, every JAIL_ one. Under a jail the child enters one of its
+    own at the same DIR with the same `/jail add` binds."""
     names = [name for key in ENDPOINT_SETTINGS for name in settings.env_names_for(settings.SPEC_BY_KEY[key])]
     endpoint_env = {name: env.pop(name) for name in names if name in env}
     active = jail.active()
-    workspace = None if active is None else jail.child_workspace(active, share_tmp=share_tmp)
-    if keys is not None:
-        keys = list(keys)
-        if workspace is not None:
-            keys.extend(spec.key for spec in settings.REGISTRY if spec.key.startswith("JAIL_"))
-        live = {key: settings.knob(live, key) for key in keys}
+    workspace = None if active is None else jail.child_workspace(active)
+    keys = list(keys)
+    if workspace is not None:
+        keys.extend(spec.key for spec in settings.REGISTRY if spec.key.startswith("JAIL_"))
+    live = {key: settings.knob(live, key) for key in keys}
     return {
         "home": str(paths.home()),
         "isolate": paths.isolate_override(),
@@ -76,11 +73,8 @@ class Child:
         if self.workspace is None:
             return None
         bound = settings.knob(cfg.settings, "JAIL_BIND")
-        if "private" in self.workspace:
-            active = jail.adopt(self.workspace)
-        else:
-            active = jail.enter(self.workspace["root"], setting=bound, hide=settings.knob(cfg.settings, "JAIL_HIDE"),
-                                added=jail.parse_binds(self.workspace["added"]))
+        active = jail.enter(self.workspace["root"], setting=bound, hide=settings.knob(cfg.settings, "JAIL_HIDE"),
+                            added=jail.parse_binds(self.workspace["added"]))
         active.confine(cwd, setting=bound, hide=cfg.jail_hide)
         return active
 

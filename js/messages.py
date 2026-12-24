@@ -3210,8 +3210,6 @@ JAIL_SETTING_C_IS_INSIDE_A_PATH_HIDDEN_IN = "-C {directory} is inside {inside}, 
 
 JAIL_SETTING_C_BUBBLEWRAP_CANNOT_START_A_JAIL = "-C: bubblewrap cannot start a jail: {failure}"
 
-JAIL_SETTING_C_PRIVATE_DIRECTORY_IS_GONE = "-C: the jail's private directory is gone: {private}"
-
 MCP_CONFIG_DUPLICATE_OBJECT_KEY = "duplicate object key: {key!r}"
 
 MCP_CONFIG_MUST_BE_AN_OBJECT_OF_STRING_VALUES = "{field} must be an object of string values"
