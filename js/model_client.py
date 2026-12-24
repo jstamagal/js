@@ -33,6 +33,7 @@ from ai.providers.openai.provider import OpenAICompatibleProvider
 from . import (
     chat_completions,
     debug_trace,
+    history_record,
     owning_loop,
     paranoid,
     provider_errors,
@@ -350,6 +351,8 @@ async def _open_stream(
                 timeout={"connect": connect_timeout, "read": None},
                 request_hooks=(_lay_headers(sdk_client, headers),) if headers else (),
             ))
+        if isinstance(model.provider, chat_completions.ChatProvider) and isinstance(messages, history_record.SentMessages):
+            model.provider.sent = messages
         async with ai.stream(model=model, messages=messages, tools=tools, params=params) as stream:
             yield stream
 

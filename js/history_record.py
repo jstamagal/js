@@ -285,6 +285,14 @@ def media_label(tool_call_id: str, text: str) -> str:
     return f'[media of tool result {byte_prefix(tool_call_id, MEDIA_LABEL_ID_MAX)}: {head}]'
 
 
+class SentMessages(list):
+    """The SDK messages of one turn. It only grows: a rewrite of the history
+    makes a new one, and no message in it changes. ``written`` is what the
+    provider keeps of the messages it has written out (`chat_completions`)."""
+
+    written: Any = None
+
+
 def history_to_ai_messages(
     system: str, messages: list[dict], *, provider_id: str | None = None,
     model_id: str | None = None, vision: bool = False,

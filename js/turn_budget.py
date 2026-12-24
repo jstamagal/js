@@ -55,13 +55,12 @@ class TurnConvo:
         self._model = model
         self._vision = vision
         self._tool_aliases = tool_aliases or {}
-        self.ai: list[Any] = []
         self.rebuild()
 
     def rebuild(self) -> None:
         """Build ``ai`` again from the history, and trace the next request
         from its first message with the tool schemas."""
-        self.ai = self._render_history(self.system, self.messages)
+        self.ai = history_record.SentMessages(self._render_history(self.system, self.messages))
         self.sent = 0
         self.schemas = True
 

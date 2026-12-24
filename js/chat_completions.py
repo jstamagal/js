@@ -33,6 +33,7 @@ from ai.providers.openai.protocol import (
     _tools_to_openai,
 )
 
+from . import history_record
 from .history_record import JS_METADATA_KEY, valid_reasoning_blocks
 
 BASE_URL = "https://api.openai.com/v1"
@@ -127,6 +128,27 @@ def _sdk_headers() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     }
 
 
+def _json(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
+class _Written:
+    """What a turn's requests have written of its messages: the first
+    ``count`` of them as ``json``, for a provider of this ``shape``, and the
+    tool call and result ids in them."""
+
+    def __init__(self, shape: tuple[bool, bool]) -> None:
+        self.shape = shape
+        self.count = 0
+        self.json = bytearray()
+        self.ids: set[tuple[str, str]] = set()
+
+
+def _call_ids(messages: list[ai.messages.Message]) -> set[tuple[str, str]]:
+    return {(message.role, part.tool_call_id) for message in messages for part in message.parts
+            if isinstance(part, (ai.types.messages.ToolCallPart, ai.types.messages.ToolResultPart))}
+
+
 class ChatProvider:
     """One login's chat-completions endpoint: the provider of the model
     `model_client.resolve_model` returns (`ai`'s ModelLike shape).
@@ -135,9 +157,11 @@ class ChatProvider:
     llama.cpp parses before it applies its chat template, and not as
     `reasoning`. ``reasoning_blocks`` is for a CLIProxyAPI route: an assistant
     message that carries Claude's thinking blocks sends them back as
-    `reasoning_blocks` instead."""
+    `reasoning_blocks` instead. ``sent`` is the turn's list of the messages
+    the next `stream` is given a copy of."""
 
     name = "openai"
+    sent: history_record.SentMessages | None = None
 
     def __init__(self, *, base_url: str | None, api_key: str | None, headers: dict[str, str],
                  http_client: httpx2.AsyncClient | None, reasoning_content: bool = False,
@@ -154,7 +178,7 @@ class ChatProvider:
         if self._owns_client:
             await self.http_client.aclose()
 
-    def _request(self, body: dict[str, Any], extra_headers: dict[str, Any] | None) -> httpx2.Request:
+    def _request(self, body: bytes, extra_headers: dict[str, Any] | None) -> httpx2.Request:
         before, custom, after = _sdk_headers()
         auth = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         headers = httpx2.Headers({**auth, **before})
@@ -168,7 +192,7 @@ class ChatProvider:
             raise TypeError("Could not resolve authentication method")
         request = self.http_client.build_request(
             "POST", self.base_url.rstrip("/") + "/chat/completions", headers=headers.multi_items(), timeout=_TIMEOUT,
-            content=json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode())
+            content=body)
         if self.headers:
             # Each name goes out once, the login's value over the SDK's and the key over both.
             for name, value in {**self.headers, **auth}.items():
@@ -176,8 +200,8 @@ class ChatProvider:
         return request
 
     async def _body(self, model_id: str, messages: list[ai.messages.Message],
-                    tools: Sequence[ai.types.tools.Tool] | None, params: Any) -> dict[str, Any]:
-        """The request's fields, in the order the SDK writes them."""
+                    tools: Sequence[ai.types.tools.Tool] | None, params: Any) -> bytes:
+        """The request's JSON, its fields in the order the SDK writes them."""
         fields: dict[str, Any] = {}
         if params is not None:
             _apply_common_openai_params(fields, params, provider=self.name, responses=False)
@@ -188,10 +212,43 @@ class ChatProvider:
         head = {"model": model_id, "stream": True}
         if "service_tier" in fields:
             head["service_tier"] = fields.pop("service_tier")
+        body = {**head, "messages": None, **{name: fields[name] for name in sorted(fields)}, **extra}
+        written = [(name, b"[%b]" % await self._written(messages) if name == "messages" and value is None
+                    else _json(value)) for name, value in body.items()]
+        return b"{%b}" % b",".join(b"%b:%b" % (_json(name), value) for name, value in written)
+
+    async def _written(self, messages: list[ai.messages.Message]) -> bytes:
+        """The entries of ``messages`` as JSON, a comma between two.
+
+        Of a turn's `history_record.SentMessages`, what an earlier request
+        wrote is kept and not converted again: all before the newest user or
+        assistant message. That one closes the tool calls ahead of it, so no
+        later message changes how they are sent."""
+        sent = self.sent
+        if sent is None:
+            return await self._entries(messages)
+        shape = self.reasoning_content, self.reasoning_blocks
+        if sent.written is None or sent.written.shape != shape:
+            sent.written = _Written(shape)
+        kept = sent.written
+        end = next((at for at in range(len(messages) - 1, kept.count, -1)
+                    if messages[at].role in ("user", "assistant")), kept.count)
+        closed, open_ = messages[kept.count:end], messages[end:]
+        closed_ids = _call_ids(closed)
+        if not kept.ids.isdisjoint(closed_ids | _call_ids(open_)):
+            return await self._entries(messages)  # refuses the repeated id
+        if closed:
+            entries = await self._entries(closed)
+            kept.json += b"," + entries if kept.json and entries else entries
+            kept.ids |= closed_ids
+            kept.count = end
+        return b",".join(filter(None, (kept.json, await self._entries(open_))))
+
+    async def _entries(self, messages: list[ai.messages.Message]) -> bytes:
         entries = await _messages_to_openai(messages)
         if self.reasoning_content:
             self._name_reasoning(entries, messages)
-        return {**head, "messages": entries, **{name: fields[name] for name in sorted(fields)}, **extra}
+        return _json(entries)[1:-1]
 
     def _name_reasoning(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> None:
         # Each assistant message the history keeps is one assistant entry, in

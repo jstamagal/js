@@ -820,6 +820,39 @@ def test_blocks_are_never_sent_off_cpa(monkeypatch):
     assert assistant["reasoning_content"] == "plan"
 
 
+@pytest.mark.parametrize("provider_id", [None, "cliproxyapi"])
+def test_a_growing_turn_sends_what_its_history_sent_whole_would(monkeypatch, provider_id):
+    """Each request of a turn keeps the JSON of the messages before; a call
+    left without its result, a second result and thinking blocks included."""
+    from ai.providers import history_utils
+
+    from js.turn_budget import TurnConvo
+
+    def calls(*ids):
+        return {"role": "assistant", "content": "", "reasoning_content": "plan", "reasoning_blocks": _BLOCKS,
+                "reasoning_from": {"provider": provider_id, "model": "claude"},
+                "tool_calls": [{"id": i, "type": "function", "function": {"name": "read", "arguments": "{}"}} for i in ids]}
+
+    def result(i):
+        return {"role": "tool", "tool_call_id": i, "name": "read", "content": f"é {i}"}
+
+    convo = TurnConvo("sys", [{"role": "user", "content": "go"}], provider_id=provider_id, model="claude")
+    sent = _answering(monkeypatch, [_cpa_chunk({"content": "ok"}, "stop")])
+    for batch in ([], [calls("a", "b"), result("a")], [result("b")], [calls("c")], [{"role": "user", "content": "on"}],
+                  [calls("d"), result("d"), {"role": "user", "content": "and"}], [{"role": "assistant", "content": "done"}]):
+        convo.append(*batch)
+        for messages in (convo.ai, list(convo.ai)):
+            model_client.stream_model(
+                model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+                messages=messages, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+        assert sent[-2] == sent[-1]
+    convo.append(calls("a"), result("a"))
+    with pytest.raises(history_utils.IntegrityError, match="duplicate-tool-call"):
+        model_client.stream_model(
+            model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+            messages=convo.ai, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+
+
 def _reply(monkeypatch, chunks, **kwargs):
     """What js makes of a chat-completions reply of ``chunks``."""
     _answering(monkeypatch, chunks)
