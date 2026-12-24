@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ HEX64 = SHA + "0123456789abcdef01234567"
 BLOB = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gH"
 
 
-def run_envctx(home: Path, commands: list[str], **env: str) -> subprocess.CompletedProcess:
+def run_envctx(home: Path, commands: list[str], script: Path = ENVCTX, **env: str) -> subprocess.CompletedProcess:
     hist = home / "hist"
     hist.write_text("".join(f"{c}\n" for c in commands))
     full = {
@@ -33,7 +34,7 @@ def run_envctx(home: Path, commands: list[str], **env: str) -> subprocess.Comple
         "ENVCTX_HIST": "12",
         **env,
     }
-    return subprocess.run(["sh", str(ENVCTX)], env=full, capture_output=True, text=True,
+    return subprocess.run(["sh", str(script)], env=full, capture_output=True, text=True,
                           timeout=60, cwd=home)
 
 
@@ -43,6 +44,25 @@ def test_envctx_runs_with_a_bare_binary_filename(tmp_path):
     assert result.returncode == 0, result.stderr
     binary = tmp_path / "envctx.bin"
     assert binary.is_file() and os.access(binary, os.X_OK)
+
+
+@needs_cc
+def test_an_older_checkout_runs_its_own_envctx(tmp_path):
+    """Checkouts share the cache, where the newest build ran for all of them."""
+    for checkout, age in (("newer", 100), ("older", 200)):
+        script = tmp_path / checkout / "envctx.c"
+        script.parent.mkdir()
+        script.write_text(ENVCTX.read_text().replace("recent_shell", f"{checkout}_shell"))
+        os.utime(script, (time.time() - age,) * 2)
+        result = run_envctx(tmp_path, ["ls"], script, JS_SECRET_PATTERNS=str(STOCK))
+        assert f"{checkout}_shell" in result.stdout, result.stderr
+
+
+@needs_cc
+def test_envctx_puts_a_tilde_only_for_the_home_itself(tmp_path):
+    result = run_envctx(tmp_path, ["cd /home/u2/x", "cd /home/u.old/x", "cd /home/u/x"],
+                        HOME="/home/u", JS_HOME=str(tmp_path / ".js"))
+    assert history(result.stdout) == ["cd /home/u2/x", "cd /home/u.old/x", "cd ~/x"]
 
 
 def history(out: str) -> list[str]:
