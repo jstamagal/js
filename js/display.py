@@ -22,7 +22,7 @@ from markdown_it.token import Token
 from . import fset, messages as msgs, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
 from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
-from .rich_text import Reading, render_markdown
+from .rich_text import Reading, render_code_fence, render_markdown
 from .text_layout import (
     TAB,
     block_width,
@@ -268,6 +268,10 @@ class _PlainFlow:
 # rendered: what a window shown again has to draw at once.
 HIDDEN_TEXT_MAX = 16_000
 
+# The lines of an open code block that are drawn anew at every redraw; from
+# there on the first of them are committed, all but the last half as many.
+CODE_LINES_MAX = 400
+
 
 class Display:
     """One stream of answer text.
@@ -309,7 +313,8 @@ class Display:
         self._refreshed = 0.0
         self._trailing: asyncio.TimerHandle | None = None
         self._told = False  # drawn once since the surface was hidden
-        self._committed_any = False
+        self._gap = ""  # what parts the next block from the committed text
+        self._code_max = CODE_LINES_MAX  # the lines of an open code block before `_commit_code` tries to part it
         self._speaker: tuple[str, int] | None = None
         self._flow: _PlainFlow | None = None
         self._spoke = False
@@ -380,18 +385,17 @@ class Display:
 
     def _draw_held_back(self) -> None:
         """Draw the text the last redraw did not include. The model may go on
-        to stream a tool call for minutes with no further text chunk. Commits
-        nothing: a finished block is committed from `chunk` or `finish`, which
-        the caller has wrapped. While the surface is not shown it looks
-        again an interval later, and leaves the last redraw's time alone so
-        the next chunk still commits the blocks that have finished."""
+        to stream a tool call for minutes with no further text chunk. While
+        the surface is not shown it looks again an interval later, and leaves
+        the last redraw's time alone so the next chunk still commits the
+        blocks that have finished."""
         self._trailing = None
         if self.live is None:
             return
         if not self.live.shown():
             self._hold(self.refresh_s)
             return
-        self._draw_live(self._source)
+        self._refresh()
         self._refreshed = time.monotonic()
 
     def _cancel_trailing(self) -> None:
@@ -402,25 +406,43 @@ class Display:
     def _rendered(self, source: str, tokens: list[Token] | None, *, keep: bool) -> str:
         measure = joined_cells if isinstance(self.live, TtyLive) else cells
         rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source), measure), keep=keep)
-        return "\n" + rendered if self._committed_any else rendered
+        return self._gap + rendered
 
     def _commit(self, source: str, tokens: list[Token] | None = None) -> None:
         assert self.live is not None
         self.live.commit(self._rendered(source, tokens, keep=True))
-        self._committed_any = True
+        self._gap, self._code_max = "\n", CODE_LINES_MAX
 
     def _refresh(self) -> None:
         value = self._source
         tokens = self._reading.parse(value)
-        starts = [index for index, token in enumerate(tokens) if token.level == 0 and token.map]
-        if len(starts) > 1:
-            open_block = tokens[starts[-1]:]
-            self._commit(value, tokens[:starts[-1]])
+        if finished := self._reading.finished(tokens):
+            self._commit(value, tokens[:finished])
+            tokens = tokens[finished:]
             # markdown-it numbers lines by "\n" only; splitlines() would also
             # split on U+2028/U+2029, which clean() keeps, and cut mid-block.
-            self._source = "\n".join(value.split("\n")[open_block[0].map[0]:])  # type: ignore[index]
-            tokens = open_block
+            self._source = "\n".join(value.split("\n")[tokens[0].map[0]:])  # type: ignore[index]
+        if len(tokens) == 1 and tokens[0].type == "fence" and self._commit_code(tokens[0].info.strip()):
+            value, tokens = self._source, None
         self._draw_live(value, tokens)
+
+    def _commit_code(self, info: str) -> bool:
+        """Commit the first lines of the long code block that is open, where
+        the two parts are coloured as the whole is; whether it did."""
+        source = self._source.lstrip("\n")
+        opening, *code = source.split("\n")
+        if len(code) <= self._code_max or not opening.lstrip().startswith(("```", "~~~")):
+            return False
+        cut = len(code) - CODE_LINES_MAX // 2
+        while cut and not code[cut - 1].strip():  # Markdown drops the blank lines a text ends in
+            cut -= 1
+        first, rest = "\n".join([opening, *code[:cut]]), "\n".join([opening, *code[cut:]])
+        if f"{render_code_fence(first, info)}\n{render_code_fence(rest, info)}" != render_code_fence(source, info):
+            self._code_max = len(code) * 5 // 4
+            return False
+        self._commit(first)
+        self._source, self._gap = rest, ""
+        return True
 
     def _draw_live(self, value: str, tokens: list[Token] | None = None) -> None:
         assert self.live is not None
@@ -441,8 +463,7 @@ class Display:
             value = self._source + held
             if value.strip():
                 self._commit(value)
-            self._source = ""
-            self._committed_any = False
+            self._source = self._gap = ""
         elif held:
             self._write_plain(held)
         if self._wrote:
