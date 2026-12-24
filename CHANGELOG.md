@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **These settings are gone:** `TOOLS_DISPLAY`, `TOOLS_QUIET`, `TOOLS_PREVIEW_LINES`, `REASONING_DISPLAY`, `NET_DISPLAY`, `SHELL_QUIET`, `ARGUMENT_CHARACTERS_MAX`, `TRACE`, `KERNEL_VERBOSITY` and `KERNEL_LINES_MAX`, and the `verbosity` parameter of the `kernel` and `toolbox` tools. `DEBUG` (off) is what `/debug` sets.
 
+- **A failed request is said once.** The REPL printed it twice, with and without `***`.
+
 - **A name js does not know in a `settings.json` costs only itself.** js left the whole file out; now it says which name it ignored, and uses the rest.
 
 - **The board panel has one row a subagent**, its newest note, in white on teal, and the row goes once the subagent has ended and the main agent has its result. `COLOR_BOARD_BACKGROUND` and `COLOR_BOARD_TEXT` change it.

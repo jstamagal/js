@@ -142,11 +142,7 @@ def announce(n: int, budget: Budget, delay: float, exc: BaseException) -> None:
 
 def gave_up(retries: int, exc: BaseException) -> None:
     """Tell the sink the caller stopped retrying a retryable failure, and
-    which failure was the last. The give-up line names it, so the role's
-    held failure line is dropped."""
-    hold = stream_transport._role.get().hold
-    if hold is not None:
-        hold.pending = None
+    which failure was the last."""
     output.emit(output.event("retry_gave_up", n=retries, error=exc, label=stream_transport._role.get().label))
 
 

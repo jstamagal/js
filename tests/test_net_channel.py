@@ -305,6 +305,16 @@ def test_a_turn_off_the_screen_names_its_requests_on_stderr_only_while_debugging
     assert ("https://nowhere.invalid" in capsys.readouterr().err) is debug
 
 
+def test_a_failure_that_ends_the_turn_is_left_to_its_caller_to_say(monkeypatch, sink, tmp_path):
+    refused = ai.ProviderStatusError("no such model", provider="openai", code="400", is_retryable=False)
+    calls = _flaky_model(monkeypatch, [refused])
+
+    with pytest.raises(type(refused)):
+        _turn(tmp_path, ToolContext(cwd=tmp_path), cfg=_retrying(tmp_path, 2))
+
+    assert len(calls) == 1 and sink == []
+
+
 def test_turn_that_recovers_by_retry_prints_the_retry(monkeypatch, sink, tmp_path):
     lines = sink
     calls = _flaky_model(monkeypatch, [_dns_failure()])

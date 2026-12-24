@@ -259,7 +259,7 @@ transcript, it is the loop, not the operator.
   - cancel the turn's `Approval` (pending decisions are revoked)
   - `sink.close()`
   - **CancelledError / KeyboardInterrupt**: `sink.commit_partial(messages)`, then `turn_end cancelled`
-  - **Exception**: `stream_transport.report_held_failure()`, then `turn_end error` (unless already ended)
+  - **Exception**: `turn_end error` (unless already ended); the caller says what failed
   - re-raise
 - `finally`: `close_reasoning`, `console.settle_tool_trace`, reset the usage
   meter / network role / output sink, `turn_status.reset()`, close an owned MCP host.

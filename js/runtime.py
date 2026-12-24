@@ -746,7 +746,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             if not events.ended:
                 events.end("cancelled")
         else:
-            stream_transport.report_held_failure()
             if not events.ended:
                 events.end("error", error=f"{type(_turn_exc).__name__}: {_turn_exc}")
         raise

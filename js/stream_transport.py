@@ -30,25 +30,16 @@ from . import messages as msgs, network_display, output
 from .network_display import Failure, LabelledLine, describe_failure  # noqa: F401 — public failure formatter
 
 
-class FailureHold:
-    """The last failed request of a caller that retries: its failure line waits
-    here until the caller gives up (`report_held_failure`) or the next request
-    starts, which drops it."""
-
-    def __init__(self) -> None:
-        self.pending: BaseException | None = None
-
-
 @dataclass(frozen=True)
 class NetRole:
     """Who is calling: the main turn (label ""), "Subagent N", or "Compacting".
-    `status` is the TurnStatus that shows the wait for a first byte. With a
-    `hold`, failures wait for the caller's verdict instead of printing."""
+    `status` is the TurnStatus that shows the wait for a first byte. One that
+    `retries` says itself what failed."""
 
     label: str = ""
     agent: str = ""
     status: Any = None
-    hold: FailureHold | None = None
+    retries: bool = False
 
 
 _role: contextvars.ContextVar[NetRole] = contextvars.ContextVar("js_net_role", default=NetRole())
@@ -67,19 +58,8 @@ def reset_output(token: contextvars.Token) -> None:
 def set_role(label: str = "", *, agent: str = "", status: Any = None,
              retries: bool = False) -> contextvars.Token:
     """Name the caller of the model requests this task makes from here on.
-    `retries` means the caller retries failed requests and reports the one it
-    gives up on with `report_held_failure`."""
-    hold = FailureHold() if retries else None
-    return _role.set(NetRole(label=label, agent=agent, status=status, hold=hold))
-
-
-def report_held_failure() -> None:
-    """The caller gave up: print its last request failure."""
-    hold = _role.get().hold
-    if hold is None or hold.pending is None:
-        return
-    exc, hold.pending = hold.pending, None
-    say_for_caller(Failure(exc))
+    `retries` means the caller retries failed requests and says itself what failed."""
+    return _role.set(NetRole(label=label, agent=agent, status=status, retries=retries))
 
 
 def say_or_print(line: str) -> None:
@@ -148,8 +128,6 @@ class NetCall:
         self._started = time.perf_counter()
         self._connected = False
         self._sent = False
-        if role.hold is not None:
-            role.hold.pending = None
         # A compaction request changes the session; every other request's
         # line is chatter.
         compacting = role.label == msgs.COMPACTING_ROLE.words()
@@ -183,10 +161,8 @@ class NetCall:
             say(msgs.NET_CONNECTED.said(host=host, ms=ms), debug=True)
 
     def failed(self, exc: BaseException) -> None:
-        if self._role.hold is not None:
-            self._role.hold.pending = exc
-            return
-        say(_labelled(self._role, Failure(exc)))
+        if not self._role.retries:
+            say(_labelled(self._role, Failure(exc)))
 
     async def trace(self, event: str, _info: dict[str, Any]) -> None:
         """httpcore2's `trace` request extension: the handshake is the connect."""

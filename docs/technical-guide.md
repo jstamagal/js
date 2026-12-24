@@ -520,14 +520,13 @@ feeds the channel's handshake line, and a
 first token stands in when the transport cannot say). Who is calling (main
 turn, `Subagent N`, `Compacting`) is a context variable set by
 `run_turn_async` and the compaction call sites. `run_turn_async` retries, so
-its role holds each request failure instead of printing it: the next request
-drops it, and the turn prints it only when it gives up. The retry
+the channel leaves its request failures to it (`NetRole.retries`): the one that ends
+the turn is said by the turn's caller. The retry
 itself prints a line (`retry.wait` emits `retry_wait`, a
 `retry_tick` per second and `retry_done`; `retry_gave_up` with the last
 failure when the budget is spent): the console prints the failure and the
 wait, and counts it down on stderr under `-p` or on the status bar through
-`TurnStatus`. The give-up line names the last failure, so the held one is
-dropped. After each
+`TurnStatus`. After each
 response `compaction.note_response` compares its cache-read tokens with the
 previous response of the same conversation and model; a drop of more than 5%
 and at least 2000 tokens prints one cache-break line. A compaction or
