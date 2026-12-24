@@ -187,7 +187,7 @@ Why a socket and not the alternatives:
 Each step lands on its own worktree branch. Each ends with `just lint`, the focused tests below (`uv run --extra test pytest -q -n0 …`) and `just test`. The REPL stays on the in-process path until step 8 flips the default, so it is usable after every step.
 
 **S0. Lag benchmark (built).** Can run in parallel with everything.
-- Files: `bench/swarm/fake_llm.py` gets a `--fan-out N` mode: when it is offered `task` in a main-agent request, it answers with one `task` call of N tasks, and subagent requests stream long replies with tool rounds. New `bench/swarm/repl_lag.py` drives a real `js` REPL in a pty (pattern: `defaults/skills/js-repl-screen/examples/drive_repl_pty.py`) pointed at the fake endpoint, types a character every 100 ms, and reports p50/p95/max keystroke-to-echo latency for N = 0, 8, 16.
+- Files: `bench/swarm/fake_llm.py` gets a `--fan-out N` mode: when it is offered `task` in a main-agent request, it answers with one `task` call of N tasks, and subagent requests stream long replies with tool rounds. New `bench/swarm/repl_lag.py` drives a real `js` REPL in a pty (pattern: `defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py`) pointed at the fake endpoint, types a character every 100 ms, and reports p50/p95/max keystroke-to-echo latency for N = 0, 8, 16.
 - Done: run it with `SUBAGENT_PROCESS` off and record the baseline in `bench/swarm/README.md`. No GPU.
 
 **S1. Split the worker body behind seams, no behaviour change (built).** Parallel with S2 and S3.

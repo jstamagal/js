@@ -27,8 +27,8 @@ def test_snippets_resolve_each_call_and_report_all_locations(monkeypatch, tmp_pa
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(paths, "defaults_dir", lambda: stock)
     monkeypatch.setattr(paths, "etc_dir", lambda: home)
-    (stock / "snippets").mkdir(parents=True)
-    (stock / "snippets/fixture.md").write_text("stock")
+    (stock / "etc/snippets").mkdir(parents=True)
+    (stock / "etc/snippets/fixture.md").write_text("stock")
     assert snippets.render("fixture") == "stock"
 
     (home / "snippets").mkdir(parents=True)
@@ -36,7 +36,7 @@ def test_snippets_resolve_each_call_and_report_all_locations(monkeypatch, tmp_pa
     assert snippets.render("fixture") == "home"
     with pytest.raises(snippets.SnippetError) as exc:
         snippets.render("absent")
-    assert str(stock / "snippets/absent.md") in str(exc.value)
+    assert str(stock / "etc/snippets/absent.md") in str(exc.value)
     assert str(home / "snippets/absent.md") in str(exc.value)
 
 
@@ -142,7 +142,7 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
     assert cli.main(["--commit", str(target), "--no-save"]) == 2
     error = capsys.readouterr().err
     assert "commit-task" in error
-    assert str(paths.defaults_dir() / "snippets/commit-task.md") in error
+    assert str(paths.stock_etc_dir() / "snippets/commit-task.md") in error
     assert str(tmp_path / "home/snippets/commit-task.md") in error
 
 

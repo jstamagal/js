@@ -178,14 +178,12 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
     """Take a change of the settings files (`settings_watch.Reload`) into the
     live state: each setting and /fset entry it changed gets its new value in
     the live settings, in the values `set -KEY` goes back to and in what
-    `/save` compares against, then follows as a `/set` of it does. A file js
-    cannot use is named in one line and nothing changes."""
-    shown = ", ".join(settings_file.shown(path) for path in reload.paths) or "settings"
+    `/save` compares against, then follows as a `/set` of it does, but says
+    nothing. A file js cannot use is named in one line and nothing changes."""
     if reload.error is not None:
         msgs.say_said(reload.error)
         return
     if not reload.keys and not reload.entries:
-        msgs.say(msgs.SETTINGS_FILE_RELOADED_NOTHING, path=shown)
         return
     missing = object()
     stores = [state.settings]
@@ -193,18 +191,13 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
         stores.append(cfg.settings)
     if state.saved is not None:
         stores.append(state.saved["settings"])
-    masked = setcmd.masks_secrets(reload.settings)
-    lines: list[str] = []
     for key in reload.keys:
-        spec = settings.SPEC_BY_KEY[key]
         value = reload.settings.get(key, missing)
         for store in stores:
             if value is missing:
                 store.pop(key, None)
             else:
                 store[key] = copy.deepcopy(value)
-        lines.append(msgs.line_for(msgs.SETTING_CHANGED, key=key, value=setcmd.render_value(
-            spec, None if value is missing else value, masked=masked)))
     for name, value in reload.entries.items():
         if value is None:
             fset.unset_entry(name)
@@ -215,12 +208,7 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
                 state.saved["fset"].pop(name, None)
             else:
                 state.saved["fset"][name] = value
-        lines.extend(setcmd.fset_rows(name))
-    count = len(reload.keys) + len(reload.entries)
-    msgs.say(msgs.SETTINGS_FILE_RELOADED, path=shown, count=msgs.plural(count, "setting"))
-    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, lines=lines,
-                                        changed_keys=list(reload.keys)), state, cfg)
-    _say_reach(reload.keys)
+    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, changed_keys=list(reload.keys)), state, cfg)
 
 
 def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None:

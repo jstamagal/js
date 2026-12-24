@@ -501,7 +501,7 @@ def test_both_tools_are_registered_with_their_model_facing_descriptions():
 
     assert registry.resolve("kernel").name == "kernel"
     assert registry.resolve("toolbox").name == "toolbox"
-    descriptions = Path(python_kernel.__file__).resolve().parents[2] / "defaults" / "tool_descriptions"
+    descriptions = Path(python_kernel.__file__).resolve().parents[2] / "defaults" / "etc" / "tool_descriptions"
     for name in ("kernel", "toolbox"):
         expected = (descriptions / f"{name}.md").read_text().strip()
         assert registry.resolve(name).description == expected

@@ -6,7 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/jstamagal/js/main/install.sh | sh -s -- --full --yes
 #   just install [--full] [--update] [--no-sudo] [--yes]
 #
-#   --full      also the nice-to-haves agents reach for (defaults/tools/full);
+#   --full      also the nice-to-haves agents reach for (defaults/etc/tools/full);
 #               a box that had --full keeps it on later runs
 #   --no-sudo   never touch the package manager; everything is rootless
 #   --yes       ask nothing; API keys come from the environment and are saved
@@ -18,8 +18,8 @@
 #   1. git, a C compiler and bash from the package manager, through sudo unless
 #      --no-sudo (^C in the one second it waits to go rootless). Without root:
 #      git from conda-forge through pixi, cc as Zig's clang through `uv tool`.
-#   2. eget, then every tool listed in defaults/tools/base (and full), each the
-#      latest release, into ~/js/tools/bin. defaults/tools/README.md says how to
+#   2. eget, then every tool listed in defaults/etc/tools/base (and full), each the
+#      latest release, into ~/js/tools/bin. defaults/etc/tools/README.md says how to
 #      add one. rustup + cargo (stable) into ~/.cargo.
 #   3. js: clone to ~/js (or use this checkout), build it, put `js` on PATH,
 #      run each tool's install hook (MCP servers, skills), write js's Tab
@@ -39,7 +39,7 @@ ONELINER="curl -fsSL https://raw.githubusercontent.com/jstamagal/js/main/install
 # Run from a checkout (`just install`, ./install.sh): install that checkout.
 here=""
 case "$0" in */install.sh | install.sh) here="$(cd "$(dirname "$0")" && pwd -P)" ;; esac
-if [ -n "$here" ] && [ -f "$here/justfile" ] && [ -d "$here/defaults/tools" ]; then
+if [ -n "$here" ] && [ -f "$here/justfile" ] && [ -d "$here/defaults/etc/tools" ]; then
     JS_DIR="$here"
 else
     JS_DIR="${JS_DIR:-$HOME/js}"
@@ -256,22 +256,22 @@ if [ ! -d "$JS_DIR/.git" ]; then
     git -C "$JS_DIR" fetch -q origin "$JS_BRANCH"
     git -C "$JS_DIR" checkout -q -B "$JS_BRANCH" FETCH_HEAD
     git -C "$JS_DIR" branch -q --set-upstream-to="origin/$JS_BRANCH" 2>/dev/null || true
-elif [ "$update" = 1 ] || [ ! -d "$JS_DIR/defaults/tools" ]; then
+elif [ "$update" = 1 ] || [ ! -d "$JS_DIR/defaults/etc/tools" ]; then
     # --update, or a checkout from before the tool list: bring it up to date.
     git -C "$JS_DIR" pull -q --ff-only || warn "js: git pull did not fast-forward; installing what is checked out"
 fi
-[ -d "$JS_DIR/defaults/tools/base" ] || die "$JS_DIR has no defaults/tools/base: not a js checkout this installer knows"
+[ -d "$JS_DIR/defaults/etc/tools/base" ] || die "$JS_DIR has no defaults/etc/tools/base: not a js checkout this installer knows"
 
 # ── 3. the tool list → eget ─────────────────────────────────────────────────
 [ "$full" = 1 ] && : > "$TOOLS/eget/full"
 tiers=base
 [ -f "$TOOLS/eget/full" ] && tiers="base full"
 
-# NAME.toml / NAME.sh / NAME.off in defaults/tools/TIER, each replaced by the
+# NAME.toml / NAME.sh / NAME.off in defaults/etc/tools/TIER, each replaced by the
 # same name in $JS_HOME/etc/tools/TIER.
 pick() { # pick TIER NAME EXT -> the file to use, or nothing
     if [ -e "$JS_HOME/etc/tools/$1/$2.$3" ]; then echo "$JS_HOME/etc/tools/$1/$2.$3"
-    elif [ -e "$JS_DIR/defaults/tools/$1/$2.$3" ]; then echo "$JS_DIR/defaults/tools/$1/$2.$3"; fi
+    elif [ -e "$JS_DIR/defaults/etc/tools/$1/$2.$3" ]; then echo "$JS_DIR/defaults/etc/tools/$1/$2.$3"; fi
 }
 # The file with this platform's #@TAG lines switched on and @VARS@ filled in.
 render() {
@@ -289,8 +289,8 @@ state="$TOOLS/eget/.run"
 rm -rf "$state"; mkdir -p "$state"
 : > "$state/links"; : > "$state/sdks"; : > "$state/hooks"; : > "$state/names"; : > "$state/skipped"; : > "$state/pkgs"
 cat > "$EGET_CONFIG_DIR/eget.toml" <<EOF
-# Written by js's install.sh from defaults/tools on every run; edits here are
-# lost. Add a tool there or in $JS_HOME/etc/tools (see defaults/tools/README.md).
+# Written by js's install.sh from defaults/etc/tools on every run; edits here are
+# lost. Add a tool there or in $JS_HOME/etc/tools (see defaults/etc/tools/README.md).
 [global]
   target = "$BIN"
   cache_dir = "$TOOLS/cache"
@@ -302,7 +302,7 @@ cat > "$EGET_CONFIG_DIR/eget.toml" <<EOF
 
 EOF
 for tier in $tiers; do
-    names="$(for d in "$JS_DIR/defaults/tools/$tier" "$JS_HOME/etc/tools/$tier"; do
+    names="$(for d in "$JS_DIR/defaults/etc/tools/$tier" "$JS_HOME/etc/tools/$tier"; do
         [ -d "$d" ] && ls "$d"; done | sed -En 's/\.(toml|sh|off)$//p' | sort -u)"
     for name in $names; do
         [ -n "$(pick "$tier" "$name" off)" ] && continue

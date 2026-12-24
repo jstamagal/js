@@ -127,14 +127,25 @@ def using_sink(sink: Sink):
         reset_sink(token)
 
 
+class Unattended:
+    """The sink of work js does by itself (a title, a cache refresh, an idle
+    compaction, the observer): the chat shows none of it, its retries
+    included, but the request lines `NET_DISPLAY` 3 asks for."""
+
+    def emit(self, event: OutputEvent) -> None:
+        if event.name == "network" and event.fields["level"] >= 3:
+            _console().emit(event)
+
+
+def _console() -> Sink:
+    from .console import ConsoleSink
+
+    return ConsoleSink(None)
+
+
 def emit(event: OutputEvent) -> None:
     """Hand library output to the current sink, or js's console by default."""
-    sink = _sink.get()
-    if sink is None:
-        from .console import ConsoleSink
-
-        sink = ConsoleSink(None)
-    sink.emit(event)
+    (_sink.get() or _console()).emit(event)
 
 
 def notice(message: Any, /, *, stderr: bool = True, flush: bool = True, **fields: Any) -> None:

@@ -160,7 +160,7 @@ js exports these variables before it expands a prompt:
 | `JS_HOME` | The resolved profile home; available as `{{JS_HOME}}`, `%%JS_HOME%%` and `$JS_HOME` in shell commands. |
 | `JS_WORK` | The chat's workspace (see above); also `$JS_WORK` in the shell tool's commands. |
 | `JS_SHELL` | The shell the shell tool runs commands in (`SHELL_PROGRAM`, resolved on PATH). |
-| `JS_SECRET_PATTERNS` | The secret-patterns file envctx's scrubber reads: `<home>/etc/secret-patterns` when it exists, else `defaults/secret-patterns` in `JS_ROOT`. |
+| `JS_SECRET_PATTERNS` | The secret-patterns file envctx's scrubber reads: `<home>/etc/secret-patterns` when it exists, else `defaults/etc/secret-patterns` in `JS_ROOT`. |
 
 ### `!{subsystem args}` — inline directive
 

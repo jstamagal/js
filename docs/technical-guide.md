@@ -21,7 +21,7 @@ One normal prompt run follows this path:
 2. `js.run_opening.open_run()` opens the run, as every mode does: it builds
    `Config`, settles the agent and model, holds the chat and reads its history.
 3. `js.persona.load_prompt_spec()` loads the selected agent from repo
-   `defaults/agents/`, global `~/.js/etc/agents/`, and project `.js/etc/agents/`.
+   `defaults/etc/agents/`, global `~/.js/etc/agents/`, and project `.js/etc/agents/`.
 4. `ToolRegistry.select()` filters the default registry by prompt selectors.
 5. Existing session messages are loaded through `js.memory.load_replay_messages()`,
    which keeps every assistant's reasoning for replay.
@@ -44,7 +44,7 @@ persists each completed turn.
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
 | `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
 | `js/commit_cli.py` | `--commit`: snapshot the worktree to `refs/js/snapshots/`, then run the commit agent over it |
-| `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
+| `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/etc/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories, a settings.json holding its comment and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
 | `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
@@ -223,7 +223,7 @@ of a pipeline js or a script runs, such as the `js generate` writers). Another
 value fails the load. Neither key changes how the agent runs: `--list-agents`
 shows them, and the task tool lists each agent under `subagents/` with its
 description. What may call an agent is its directory, not its kind:
-`subagents/` for the task tool, `media-agents/` for `js generate` and the
+`subagents/` for the task tool, `media/` for `js generate` and the
 `generate` tool, `util/` for the js commands that name it (docs/subagents.md).
 
 ### The agent catalog
@@ -740,7 +740,7 @@ passes the values for their holes (`msgs.say(msgs.MODEL_SET, model=m)`,
 A banner entry prints behind the `BANNER` slot (`***` today); no template
 spells the slot. Each entry is shown through its /fset format (`js/fset.py`):
 its fields become the words `$0`, `$1`, ... and the format adds colour only
-where it writes `%Cnn`; `defaults/fset` draws a failure's glyph red and a warning's
+where it writes `%Cnn`; `defaults/etc/fset` draws a failure's glyph red and a warning's
 orange.
 `say` paints only a stream that is a terminal, so a pipe gets plain lines.
 
@@ -770,7 +770,7 @@ carries a paren aside or one of `error:`, `warning:`, `js:`, `note:`, `(no `,
 
 This project intentionally does not preserve old tool aliases. The canonical
 surface is the contract: the tools `build_default_registry()` assembles, each
-with its model-facing text in `defaults/tool_descriptions/<name>.md`.
+with its model-facing text in `defaults/etc/tool_descriptions/<name>.md`.
 
 Tests should protect current behavior, not old names.
 
@@ -886,7 +886,7 @@ the cache was last read (at least 10 seconds before it runs out) it resends
 the main context's recorded request with `max_output_tokens=1`. The replay is
 the same prefix the provider cached, so it is a cache read that renews the
 entry; it bills that read plus one output token, charged to the sessions the
-request was charged to, and prints `NET_CACHE_KEEPALIVE` at `NET_DISPLAY` 2.
+request was charged to. It prints nothing (`output.Unattended`).
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 
@@ -906,7 +906,7 @@ Refreshing stops for the rest of the idle stretch when the session has been
 idle `CACHE_KEEPALIVE_IDLE_MAX` seconds (0: no refreshes), when a refresh reads
 less than half its prompt from the cache (including cache writes in the total
 prompt size), when a refresh fails, when the cache had already run out (the
-machine slept), and silently when the live model or
+machine slept), and when the live model or
 provider changed. If the cache expires before the idle limit, the original
 compaction deadline still applies. A history rewrite (`compaction.history_rewritten`) forgets
 the recorded request. A turn records a new one and starts a new stretch.

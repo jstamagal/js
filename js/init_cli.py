@@ -16,7 +16,7 @@ the agent definition as one JSON object.
 Nothing that exists is written to: a file is created with exclusive mode and
 a directory with a plain mkdir, so a path that is already there (a dangling
 symlink included) is left as it is and reported as left alone. The texts
-written come from `defaults/scaffold/`, found through the setup layers, so a
+written come from `defaults/etc/scaffold/`, found through the setup layers, so a
 home `etc/scaffold/` file replaces the stock one. agent.yaml, README.md and
 LICENSE have `${...}` holes. gitignore is copied as it is.
 """
@@ -150,7 +150,7 @@ def _text(name: str) -> str:
     """Scaffold file ``name`` as written."""
     found = paths.find(Path("scaffold") / name)
     if found is None:
-        raise ValueError(msgs.INIT_TEMPLATE_MISSING.text(path=paths.defaults_dir() / "scaffold" / name))
+        raise ValueError(msgs.INIT_TEMPLATE_MISSING.text(path=paths.stock_etc_dir() / "scaffold" / name))
     return found.read_text(encoding="utf-8")
 
 
@@ -303,7 +303,7 @@ def run_init_agent(name: str, *, manifest: dict | None = None, prompt: str = "",
     try:
         yaml_text = _agent_yaml(manifest or {}, target / "agent.yaml", kind=kind, description=description)
         prompt_text = prompt if not prompt or prompt.endswith("\n") else prompt + "\n"
-        if (paths.defaults_dir() / "agents" / rel).is_dir():
+        if (paths.stock_agents_dir() / rel).is_dir():
             msgs.warn(msgs.INIT_AGENT_SHADOWS_STOCK, agent=name)
         target.mkdir(parents=True)
         init_home.make_file(target / "agent.yaml", yaml_text)

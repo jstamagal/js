@@ -78,7 +78,7 @@ class SettingSpec:
 
 # `/help fset NAME` text, one entry per /fset entry that is not a format or a
 # palette slot.
-FSET_HELP_FILE = paths.defaults_dir() / "help" / "fset.txt"
+FSET_HELP_FILE = paths.stock_etc_dir() / "help" / "fset.txt"
 _help_cache: dict[Path, dict[str, str]] = {}
 
 

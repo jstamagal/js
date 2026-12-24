@@ -44,9 +44,16 @@ run started (`start_head` in `spec.json`). Every look appends its number,
 time, verdict and text to `RUN/slices.md`, which the next look gets in place
 of earlier digests, and writes a `watcher` line to `events.jsonl`.
 
-The prompt is `defaults/swarm/watcher.md`, short and plain; a copy at
-`~/.js/etc/swarm/watcher.md` replaces it, and `--watcher-prompt FILE` picks
-another. It is read again at every look.
+The watcher is the agent `util/swarm-watcher`
+(`defaults/etc/agents/util/swarm-watcher/`); a copy in
+`~/.js/etc/agents/util/swarm-watcher/` replaces it. Its settings are the stock
+ones, the home's and the `JS_` environment variables. Neither an agent nor a
+setting in DIR's `.js/` reaches the watcher, because the swarm can write there;
+the swarm's own agents read both. Directives in the watcher's prompt are
+expanded, and `reasoning:` and `max_tokens:` in its agent.yaml apply. `-W`
+picks its model. It is loaded once, before the swarm starts.
+`--watcher-prompt FILE` puts FILE's text, as it stands, in place of the prompt
+and reads it again at every look.
 
 ```bash
 ROOT=/tmp/troop-42

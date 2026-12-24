@@ -14,7 +14,7 @@ from pathlib import Path
 import ai
 import pytest
 
-from js import routing, swarm, swarm_watcher
+from js import paths, routing, swarm, swarm_run, swarm_watcher
 from js.model_client import ModelStreamResult, ModelToolCall
 
 JSWARM = Path(__file__).resolve().parent.parent / "tools" / "jswarm"
@@ -41,15 +41,17 @@ def _text(text: str) -> ModelStreamResult:
 
 class Model:
     """The watcher's model: each call answers the next of ``replies`` and
-    keeps the messages it was sent."""
+    keeps what it was called with."""
 
     def __init__(self, monkeypatch, *replies: ModelStreamResult) -> None:
         self.replies = list(replies)
         self.sent: list[list] = []
+        self.calls: list[dict] = []
         monkeypatch.setattr(swarm_watcher.model_client, "stream_model", self)
 
     def __call__(self, **kwargs):
         self.sent.append(kwargs["messages"])
+        self.calls.append(kwargs)
         assert {t.name for t in kwargs["tools"]} == {"done", "next", "goal"}
         return self.replies.pop(0)
 
@@ -79,7 +81,7 @@ def run(tmp_path, monkeypatch):
     args = argparse.Namespace(watcher="stub/model", minutes=None, debug=False)
     s = jswarm.Swarm(args, spec, chat)
     s.watcher_route = routing.ModelRoute("model", "stub", None, None)
-    s.watcher_prompt = swarm_watcher.prompt_file()
+    s.watcher_agent = swarm_watcher.agent(s.watcher_route, {}, work)
     s.log = open(chat / "events.jsonl", "a", encoding="utf-8")
     s.began = 0.0
     seats = [swarm.Agent(s.room.root / name) for name in ("a1", "a2")]
@@ -202,22 +204,76 @@ def test_slices_grow_one_entry_per_look(run, monkeypatch):
     assert [line.rsplit(": ", 1)[1] for line in _slices(run)] == ["next", "next", "next", "done"]
 
 
-def test_the_home_prompt_file_replaces_the_shipped_one(run, monkeypatch, tmp_path):
-    shipped = swarm_watcher.prompt_file()
-    assert shipped.read_text(encoding="utf-8").startswith("# You watch a swarm")
-    own = swarm_watcher.paths.etc_dir() / "swarm" / "watcher.md"
-    own.parent.mkdir(parents=True)
-    own.write_text("MY WATCHER", encoding="utf-8")
-    assert swarm_watcher.prompt_file() == own
-    given = tmp_path / "given.md"
-    given.write_text("GIVEN", encoding="utf-8")
-    assert swarm_watcher.prompt_file(str(given)) == given
-
-    run.watcher_prompt = swarm_watcher.prompt_file()
+def test_the_stock_agent_is_sent_as_its_file_reads(run, monkeypatch):
     model = Model(monkeypatch, _call("done", evidence="ok"))
     _sleep_all(run)
     run.watch(None)
-    assert model.system(0) == "MY WATCHER"
+    stock = paths.stock_agents_dir() / "util" / "swarm-watcher" / "01-prompt.md"
+    assert model.system(0) == stock.read_text(encoding="utf-8")
+
+
+def test_the_homes_copy_replaces_the_stock_agent(run, monkeypatch):
+    own = paths.global_agents_dir() / "util" / "swarm-watcher"
+    own.mkdir(parents=True)
+    (own / "01-prompt.md").write_text("MY WATCHER, %%CURRENT_SESSION_AGENT%%\n", encoding="utf-8")
+    (own / "agent.yaml").write_text("reasoning: high\nmax_tokens: 900\n", encoding="utf-8")
+    run.watcher_agent = swarm_watcher.agent(run.watcher_route, {}, Path(run.spec["jail"]))
+    model = Model(monkeypatch, _call("done", evidence="ok"))
+    _sleep_all(run)
+    run.watch(None)
+    assert model.system(0) == "MY WATCHER, util/swarm-watcher\n"
+    assert (model.calls[0]["reasoning_effort"], model.calls[0]["max_output_tokens"]) == ("high", 900)
+
+
+def test_a_watcher_in_the_swarms_directory_is_ignored_and_the_homes_wins(run):
+    work = Path(run.spec["jail"])
+    stock = run.watcher_agent.system
+
+    def write(root: Path, text: str) -> None:
+        directory = root / "util" / "swarm-watcher"
+        directory.mkdir(parents=True)
+        (directory / "01-prompt.md").write_text(text, encoding="utf-8")
+
+    write(work / ".js" / "etc" / "agents", "THE SWARM'S OWN")
+    (work / ".isolate").touch()
+    assert swarm_watcher.agent(run.watcher_route, {}, work).system == stock
+    write(paths.global_agents_dir(), "THE HOME'S")
+    assert swarm_watcher.agent(run.watcher_route, {}, work).system == "THE HOME'S\n"
+
+
+def test_the_swarms_directorys_settings_reach_its_agents_and_not_the_watcher(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    (work / ".js").mkdir(parents=True)
+    (work / ".isolate").touch()
+    (work / ".js" / "settings.json").write_text(json.dumps({
+        "BASE_URL": "http://swarm.test/v1", "EFFORT": "high",
+        "TOOL_PROFILES": [{"match": "*", "prompt": "slim"}]}), encoding="utf-8")
+    paths.home().mkdir(exist_ok=True)
+    paths.global_settings_file().write_text(json.dumps({
+        "BASE_URL": "http://home.test/v1", "EFFORT": "low"}), encoding="utf-8")
+    jswarm, made = _jswarm(), []
+    monkeypatch.setattr(jswarm.Swarm, "run", lambda self: made.append(self) or 0)
+    monkeypatch.setattr("sys.argv", ["jswarm", "-n", "1", "-W", "judge", "-C", str(work), "-p", "write hello.py"])
+    assert jswarm.main() == 0
+    [s] = made
+    assert (s.watcher_route.base_url, s.watcher_values["EFFORT"]) == ("http://home.test/v1", "low")
+    assert s.watcher_agent.system.startswith("# You watch a swarm")
+
+    seat = swarm_run._agent_config(swarm_run.AgentSpec(name="a1", opener="", model="m", cwd=str(work)),
+                                   save_session=False)
+    assert (seat.settings["BASE_URL"], seat.settings["EFFORT"]) == ("http://swarm.test/v1", "high")
+
+
+def test_a_prompt_file_is_sent_as_it_stands_and_read_again_at_every_look(run, monkeypatch, tmp_path):
+    run.watcher_prompt = tmp_path / "given.md"
+    run.watcher_prompt.write_text("GIVEN %%CURRENT_SESSION_AGENT%%", encoding="utf-8")
+    model = Model(monkeypatch, _call("next", prompt="go on"), _call("done", evidence="ok"))
+    _sleep_all(run)
+    run.watch(None)
+    run.watcher_prompt.write_text("CHANGED", encoding="utf-8")
+    _sleep_all(run)
+    run.watch(None)
+    assert [model.system(0), model.system(1)] == ["GIVEN %%CURRENT_SESSION_AGENT%%", "CHANGED"]
 
 
 def test_the_digest_shows_the_board_and_the_commits_since_the_start(run, monkeypatch):

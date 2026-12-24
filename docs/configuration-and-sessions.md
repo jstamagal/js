@@ -124,7 +124,7 @@ layer set. The `/fset` entries go in the `look` tab: `THEME`, `HOST_COLOR`,
 `CODE_STYLE`, `TURN_RULE`, `MARK_*`, `COLOR_*`, `PALETTE_nn` and a message
 format by its name. They are how js looks, so they sit with the display
 settings and the settings screen shows them there; their stock values stay
-in `defaults/fset`. js reads a setting in whichever section it sits;
+in `defaults/etc/fset`. js reads a setting in whichever section it sits;
 `/save` puts one where `defaults/settings.json` has
 it, its help above it, and leaves every other key, comment and section as
 they are.
@@ -133,8 +133,8 @@ A file js cannot use (not JSON, a value its setting does not take, an
 unknown or misspelled name, a name set twice) is left out whole: js says
 why in one line naming the file and line, and runs on the other layers. In
 the REPL an edit of a settings file is picked up within a second: each
-setting and `/fset` entry it changed is applied as a `/set` of it would be
-(`*** ~/.js/settings.json changed: 1 setting.`, then the change), and
+setting and `/fset` entry it changed is applied as a `/set` of it would be,
+without a word in the chat, and
 nothing else moves, so a `/set` of this session on another setting stays. A
 broken edit says so in one line and the settings stay as they were until
 the file is fixed. env vars and `--extra` still win over the file.
@@ -581,7 +581,7 @@ directory is created, so a bad id never leaves stray files.
 
 ### Agent prompts
 
-Agent prompts are discovered from stock `defaults/agents/`, global `~/.js/etc/agents/`,
+Agent prompts are discovered from stock `defaults/etc/agents/`, global `~/.js/etc/agents/`,
 and each project `.js/etc/agents/` in the chain. The nearest layer holding an agent's
 directory supplies the whole agent; lower copies of it are not read.
 
@@ -1134,7 +1134,7 @@ and has a job of its own beside the default home's.
   carrying that tag; every other line is kept byte for byte. A crontab that
   cannot be read is not written. Output goes to `<home>/var/log/schedule/<job>.log`.
 
-What is installed comes from `defaults/schedule/service`, `timer` and `cron`,
+What is installed comes from `defaults/etc/schedule/service`, `timer` and `cron`,
 found through the setup layers, so `~/.js/etc/schedule/service` (and `timer`,
 `cron`) replaces the stock file. They are `${NAME}` templates with `JOB`,
 `COMMAND`, `PATH`, `AT`, `HOUR`, `MINUTE`, `DAY` (`*` every day, `1` for

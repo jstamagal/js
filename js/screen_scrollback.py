@@ -360,15 +360,10 @@ class Scrollback:
         # The cursor the scroll keys move: a block and a line of it, or None
         # to follow the tail.
         self._anchor: tuple[_Block, int] | None = None
-        # Whether the anchor is one set while it followed the tail, by a fold
-        # (`hold`) or by output the owner did not ask for (`unasked`), which
-        # a sent line lets go (`line_sent`).
+        # Whether a fold set the anchor while it followed the tail (`hold`):
+        # the next output lets it go (`_arriving`).
         self._fold_held = False
-        # Whether output the owner did not ask for is arriving now: while it
-        # is, output that lands under a view following the tail leaves the
-        # view where it was, held at the line it ended on.
-        self.unasked: Callable[[], bool] = lambda: False
-        # Whether output has landed under the view since it last followed the tail.
+        # Whether output has landed under a view the scroll keys moved up.
         self.below = False
         # Counts every change to what it shows: its window lays its rows out
         # again when it has moved.
@@ -469,16 +464,13 @@ class Scrollback:
         self._fold_held = self.below = False
 
     def _arriving(self, index: int) -> None:
-        """Output lands in block ``index`` or right after it: a view following
-        the tail while it is output the owner did not ask for is held, as a
-        fold holds it (`hold`), on the last line the text ended, so nothing
-        on screen moves (the open line after it may fill, and wrap, under
-        it); and output lands under a view that does not follow."""
+        """Output lands in block ``index`` or right after it: a view a fold
+        held follows the tail again, and one the scroll keys moved up stays,
+        with output below it."""
+        if self._fold_held:
+            self._follow()
         if self._anchor is None:
-            if not self._newlines or not self.unasked():
-                return
-            self._place(self._newlines - 1)
-            self._fold_held = True
+            return
         held = self._index(self._anchor[0])
         if held is not None and index >= held:
             self.below = True
@@ -521,7 +513,7 @@ class Scrollback:
         """Keep the cursor on line ``row``, or follow the tail with None or a
         row at the last line: where the screen puts the cursor after a fold, so
         the view stays where it was. A hold that stops it following the tail
-        lasts until a line is sent (`line_sent`) or a scroll key moves it."""
+        lasts until output arrives (`_arriving`) or a scroll key moves it."""
         if row is None or row >= self._newlines:
             self._follow()
             return
@@ -531,16 +523,9 @@ class Scrollback:
 
     def line_sent(self) -> None:
         """A line was sent from the input: the mark is the screen's again, and
-        a view held while it followed the tail follows it again."""
+        the view follows the tail."""
         self._pinned = False
-        self.release()
-
-    def release(self) -> None:
-        """A view held while it followed the tail, by a fold or by output the
-        owner did not ask for, follows it again; a view the scroll keys moved
-        stays."""
-        if self._fold_held:
-            self._follow()
+        self._follow()
 
     # --- folds ---------------------------------------------------------
 
@@ -656,9 +641,12 @@ class Scrollback:
 
     def _change(self, block: _Block, draw: Callable[[], None]) -> None:
         """Run ``draw``, which changes what ``block`` shows, and keep the
-        rows, the cursor and the window in step."""
-        self._arriving(block.seq - self._first)
+        rows, the cursor and the window in step. A span redrawn on the rows
+        it has (a running command's clock) is no output."""
+        rows = block.rows
         self._draw(block, draw)
+        if block.rows > rows or not isinstance(block, _Span):
+            self._arriving(block.seq - self._first)
         self._done()
 
     def _draw(self, block: _Block, draw: Callable[[], None]) -> None:

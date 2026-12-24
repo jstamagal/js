@@ -13,7 +13,7 @@ The backend is the first that works here: a systemd user manager
 backend that holds it. With neither, the cron line to add by hand is printed
 and the exit is 1.
 
-What gets installed comes from `defaults/schedule/` through the setup layers
+What gets installed comes from `defaults/etc/schedule/` through the setup layers
 (`paths.find`), so a home `schedule/service`, `schedule/timer` or
 `schedule/cron` replaces the stock one. The templates are filled with
 `${JOB}`, `${COMMAND}`, `${PATH}`, `${AT}`, `${HOUR}`, `${MINUTE}`, `${DAY}`
@@ -198,7 +198,7 @@ def parse_at(at: str) -> tuple[int, int]:
 def _template(name: str) -> Template:
     found = paths.find(Path("schedule") / name)
     if found is None:
-        raise ScheduleError(msgs.SCHEDULE_TEMPLATE_MISSING.text(path=paths.defaults_dir() / "schedule" / name))
+        raise ScheduleError(msgs.SCHEDULE_TEMPLATE_MISSING.text(path=paths.stock_etc_dir() / "schedule" / name))
     text = found.read_text(encoding="utf-8")
     if not text.strip():
         raise ScheduleError(msgs.SCHEDULE_TEMPLATE_EMPTY.text(path=found))

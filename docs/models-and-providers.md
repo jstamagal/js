@@ -1,7 +1,7 @@
 # Models And Providers
 
 `js` uses the Vercel AI Python SDK (`ai`) as the provider adapter. The built-in
-default model is `cpa/claude-opus-5-5`, at effort `medium`. Model routing follows two
+default model is `cpa/claude-opus-5-6`, at effort `medium`. Model routing follows two
 patterns: a slash prefix (`provider/model-id`) routes directly to the named provider
 when it has a saved login or is the pinned `PROVIDER`; an unprefixed id goes to
 `PROVIDER`, or with none set, to `BASE_URL` as an OpenAI-compatible endpoint.
@@ -21,7 +21,7 @@ Configuration precedence is:
 Model env vars:
 
 ```bash
-export JS_MODEL=cpa/claude-opus-5-5
+export JS_MODEL=cpa/claude-opus-5-6
 ```
 
 Optional explicit provider config in `settings.json`:
@@ -40,7 +40,7 @@ Optional explicit provider config in `settings.json`:
 
 When `PROVIDER` is set, the provider is constructed explicitly with the given
 base URL and API key. When unset, js routes the model id as follows: a slash prefix
-(e.g. `cpa/claude-opus-5-5`) naming a saved login goes directly to that
+(e.g. `cpa/claude-opus-5-6`) naming a saved login goes directly to that
 provider. OpenRouter also routes by prefix when `OPENROUTER_API_KEY` is set.
 Other known providers without a login require an explicit provider. An unprefixed
 id with a `BASE_URL` goes there as an OpenAI-compatible endpoint, and with
@@ -73,7 +73,7 @@ Provider env overrides (always win over the config files):
   chat-completions and anything else is Anthropic. The prefix is stripped from
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
-  last colon is the key when `secret-patterns` (`defaults/secret-patterns`, or
+  last colon is the key when `secret-patterns` (`defaults/etc/secret-patterns`, or
   `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
   stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
@@ -129,7 +129,7 @@ js --login mimo-token-plan # Xiaomi MiMo Token Plan endpoint (SGP)
 js --models-edit deepseek      # curate only DeepSeek's already-cached model list
 js --logout deepseek           # remove saved DeepSeek login and cached models
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
-  --api-key-env CPA_KEY --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5
+  --api-key-env CPA_KEY --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-6
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
   --api-key-env CPA_KEY --all-models --default-model deepseek-v4.1-1214
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \

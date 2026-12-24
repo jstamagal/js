@@ -32,6 +32,7 @@ from . import (
     memory,
     message_times,
     messages as msgs,
+    output,
     runtime,
     snippets,
     stream_transport,
@@ -247,13 +248,14 @@ async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emi
 async def idle_compact_async(cfg: Config, state: ReplState) -> None:
     """The compaction the idle cache keepalive asks for as it stops
     (CACHE_KEEPALIVE_COMPACTION): the history summarized while nobody
-    waits on it, so the next turn writes a small prompt to the cache."""
+    waits on it, so the next turn writes a small prompt to the cache. The
+    status bar shows it running; only a failure is said in the chat."""
     active_cfg = state.config_for_turn(cfg)
     context = runtime.T.STOCK_CONTEXT
     turn_status = context.turn_status
     turn_status.compacting = True
     try:
-        with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
+        with stream_transport.net_role(msgs.COMPACTING_ROLE.words()), output.using_sink(output.Unattended()):
             result = await compaction.compact_now(
                 active_cfg, state.system, state.messages, context=context,
                 trigger={"phase": "idle", "context_tokens": context.last_prompt_tokens + context.last_output_tokens},
@@ -269,7 +271,6 @@ async def idle_compact_async(cfg: Config, state: ReplState) -> None:
     if compaction.compacted(result):
         context.last_prompt_tokens = 0
         context.last_output_tokens = 0
-    msgs.say(msgs.COMPACTION_DONE, result=result)
 
 
 async def maybe_auto_compact_async(cfg: Config, state: ReplState) -> None:

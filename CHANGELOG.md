@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A prompt over 100k tokens is charged at its long-prompt price** where the model has one. The price list has them under a new key, which js did not read.
 
+- **The stock agents that write media prompts are under `media/`, and the swarm's watcher is one of `util/`.** The media ones are named like the other groups (`subagents/`, `util/`): `js generate -a media/gpt-image`, and your own copy goes in `~/.js/etc/agents/media/`. The folder was `media-agents/`; that name no longer works. The watcher of `jswarm -W` is the agent `util/swarm-watcher`: your own is a copy in `~/.js/etc/agents/util/swarm-watcher/`, no longer `~/.js/etc/swarm/watcher.md`, and its `agent.yaml` can set `reasoning:` and `max_tokens:`. It is loaded when jswarm starts; a `--watcher-prompt FILE` is still read at every look.
+
+- **At the bottom the screen follows everything again**, answers in turns js starts itself included, and a fold no longer ends that. Scrolled up it stays put until you reach the end or send a line, which now goes to the bottom. What js does by itself no longer prints in the chat: a finished background task (the board panel says it), a changed settings file, the idle compaction, cache refreshes, and retries for a chat title or the observer.
+
 - **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.
 
 - **`js -p` starts faster on Python 3.15.** It loads the modules a run uses, a third fewer than before: nothing that draws a screen or renders Markdown when the answer goes to a pipe.

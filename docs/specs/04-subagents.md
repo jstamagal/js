@@ -2,7 +2,7 @@
 
 ## A. A namespace of real subagents
 
-**State:** built. Fifteen stock agents live in `defaults/agents/subagents/`, each with `kind: subagent` and a `description:`. `task` runs only agents under `subagents/`, and an agent's `subagents:` list says which ones it may start.
+**State:** built. Fifteen stock agents live in `defaults/etc/agents/subagents/`, each with `kind: subagent` and a `description:`. `task` runs only agents under `subagents/`, and an agent's `subagents:` list says which ones it may start.
 
 Why a namespace: `--list-agents` gave 150 bare names, the main agent picked `defaultagent` (a large personal persona) for sixteen workers, and they copied it for their helpers.
 

@@ -466,7 +466,7 @@ def _run(stage: Stage) -> None:
     calls = []
     for name, args, result in (
             *(("read", {"file_path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
-            ("fs_search", {"pattern": "COLOR_OK", "path": "defaults"}, "defaults/fset:20:fset ..."),
+            ("fs_search", {"pattern": "COLOR_OK", "path": "defaults"}, "defaults/etc/fset:20:fset ..."),
             ("shell", {"command": "rg -l COLOUR_ defaults"}, shell_result("", exit_code=1)),
             ("patch", *SAMPLES["patch"]),
             ("shell", {"command": "just lint"}, shell_result("All checks passed!")),
@@ -566,8 +566,10 @@ def draw_notices(stage: Stage) -> None:
     stage.item(msgs.DEMO_SUBAGENT_ENDS)
     for n, (fields, outcome, calls) in enumerate(((one, "ok", True), (fan_out[0], "error", True),
                                                   (fan_out[1], "cancelled", True), (nested, "ok", False)), 1):
-        # A handle of its own: the end of one shown above would change that row.
-        stage.emit("subagent_end", **{**fields, "handle": f"t4.{n}"}, outcome=outcome, elapsed_s=74.0 * fields["index"],
+        # A row of its own: the end of one shown above would change that one.
+        fields = {**fields, "handle": f"t4.{n}"}
+        stage.emit("subagent_start", **fields)
+        stage.emit("subagent_end", **fields, outcome=outcome, elapsed_s=74.0 * fields["index"],
                    prompt_tokens=18234, output_tokens=2210, calls=calls)
     stage.section(msgs.DEMO_COMPACTION)
     stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.72, start=0.8)
@@ -614,9 +616,9 @@ def draw_notices(stage: Stage) -> None:
     stage.notice(msgs.CONTINUE_HINT, command="js -c repl-2026-11-29-12-57 -p 'and the warnings?'")
     stage.notice(msgs.RESUME_HINT, command="js --session repl-2026-11-29-12-57")
     stage.section(msgs.DEMO_BACKGROUND)
+    stage.emit("subagent_start", **_subagent(3, "background", None))
     stage.emit("subagent_end", **_subagent(3, "background", None), outcome="ok", elapsed_s=212.0,
                prompt_tokens=40211, output_tokens=3022, calls=True)
-    stage.notice(msgs.TASK_WAKE)
     for section, names in message_sections():
         stage.section(msgs.DEMO_ENTRIES, section=section)
         for name in names:

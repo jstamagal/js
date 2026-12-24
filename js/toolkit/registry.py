@@ -895,7 +895,7 @@ def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
     """Each agent id of the roots, ordered least- to most-specific, and the
     directory that defines it: a later root shadows an earlier one.
 
-    ``from_env`` passes stock ``defaults/agents/``, then ``~/.js/etc/agents/``,
+    ``from_env`` passes stock ``defaults/etc/agents/``, then ``~/.js/etc/agents/``,
     then project ``.js/etc/agents/``."""
     def unreadable(exc: OSError) -> None:
         output.notice(msgs.AGENT_DIR_UNREADABLE, path=exc.filename, error=exc.strerror)
@@ -962,7 +962,7 @@ def build_default_registry(
 ) -> ToolRegistry:
     """Assemble the supplied suites, using the stock surface by default; the
     agent roots give the task tool its list (`described_agents`)."""
-    by_id = _agent_directories(paths.defaults_dir() / "agents" if prompts_root is None else prompts_root)
+    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
