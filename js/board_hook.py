@@ -48,12 +48,10 @@ def git_command(pid: int) -> str:
             return ""
         words = [word.decode("utf-8", "replace") for word in argv if word]
         if words and Path(words[0]).name == "git":
-            skip = False
-            for word in words[1:]:
-                if skip:
-                    skip = False
-                elif word in _VALUED:
-                    skip = True
+            rest = iter(words[1:])
+            for word in rest:
+                if word in _VALUED:
+                    next(rest, None)
                 elif not word.startswith("-"):
                     return word
             return ""
@@ -71,9 +69,13 @@ def _subject(sha: str) -> str:
         return ""
 
 
+def shown(path: str, home: str) -> str:
+    """``path`` as the board names it: under ``home`` as `~/…`."""
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
 def _where() -> str:
-    here, home = os.getcwd(), str(Path.home())
-    return "~" + here[len(home):] if here == home or here.startswith(home + "/") else here
+    return shown(os.getcwd(), str(Path.home()))
 
 
 def ref_lines(lines: list[str], command: str) -> list[str]:
@@ -106,12 +108,8 @@ def ref_lines(lines: list[str], command: str) -> list[str]:
 
 def push_lines(lines: list[str], url: str) -> list[str]:
     """What a pre-push to a bare URL says for the board."""
-    said = []
-    for line in lines:
-        parts = line.split()
-        if len(parts) == 4 and parts[1] != ZERO:
-            said.append(f"pushing {parts[1][:8]} to {url} {parts[2]} from {_where()}")
-    return said
+    return [f"pushing {parts[1][:8]} to {url} {parts[2]} from {_where()}"
+            for line in lines if len(parts := line.split()) == 4 and parts[1] != ZERO]
 
 
 def main(argv: list[str]) -> int:

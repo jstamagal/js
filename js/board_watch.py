@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from . import board, paths, session_store, swarm
-from .board_hook import OWN, WRITES
+from .board_hook import OWN, WRITES, shown
 
 # How often the logs are read, and how long a burst of changes is gathered
 # before it is posted (one line for a whole `sed -i *.yaml`).
@@ -223,24 +223,15 @@ def _read_logs() -> None:
 
 def _take(watched: _Watched, now: float) -> bool:
     """Read what the log gained since the last look; True when it gained any."""
-    try:
-        if os.stat(watched.log).st_size == watched.at:
-            return False
-        with open(watched.log, "rb") as f:
-            f.seek(watched.at)
-            chunk = f.read()
-    except OSError:
-        return False
-    end = chunk.rfind(b"\n") + 1
-    watched.at += end
-    for line in chunk[:end].decode("utf-8", "replace").splitlines():
-        op, _, path = line.partition("\t")
+    lines, watched.at = board.grown(watched.log, watched.at)
+    for line in lines.splitlines():
+        op, _, path = line.decode("utf-8", "replace").partition("\t")
         if path:
             if not watched.pending:
                 watched.oldest = now
             kind = op if op in (OWN, "mkdir") else "file"
             watched.pending[kind, os.path.normpath(path)] = op
-    return end > 0
+    return bool(lines)
 
 
 def _skipped(path: str, home: str, private: tuple[str, str]) -> bool:
@@ -252,10 +243,6 @@ def _skipped(path: str, home: str, private: tuple[str, str]) -> bool:
     if name.endswith(".pyc") and name != ".pyc":
         return True
     return (parent or "/") == home and name.startswith(_NOISE)
-
-
-def _shown(path: str, home: str) -> str:
-    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
 def post_changes(watched: _Watched) -> None:
@@ -289,7 +276,7 @@ def post_changes(watched: _Watched) -> None:
                 if not mine and _may_own(path, js_home, work):
                     gained.append(path)
                     mine = True
-                (mine_lines if mine else foreign_lines).append(f"made {_shown(path, home)}/")
+                (mine_lines if mine else foreign_lines).append(f"made {shown(path, home)}/")
             continue
         final.append((path, op))
     own.extend(gained)
@@ -303,9 +290,9 @@ def post_changes(watched: _Watched) -> None:
         except OSError:
             changed = exists = False
         if op == "remove" and not exists:
-            line = f"removed {_shown(path, home)}"
+            line = f"removed {shown(path, home)}"
         elif op == "write" and exists and changed:
-            line = f"wrote {_shown(path, home)}"
+            line = f"wrote {shown(path, home)}"
         else:
             continue
         (mine_lines if _within(path, own) else foreign_lines).append(line)

@@ -24,6 +24,7 @@ Herdr never holds a turn up. A js started by a command inside a reporting js
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -108,10 +109,8 @@ class Reporter:
             client.settimeout(SOCKET_TIMEOUT)
             client.connect(self.socket_path)
             client.sendall((json.dumps(request) + "\n").encode())
-            try:
+            with contextlib.suppress(OSError):
                 client.recv(4096)
-            except OSError:
-                pass
 
     def _put(self, method: str, params: dict) -> None:
         with self._lock:

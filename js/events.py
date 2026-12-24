@@ -123,9 +123,8 @@ def current_call() -> HandlerCall | None:
 def refusal_of(emission: object) -> str | None:
     """The first refusal a handler of ``emission`` recorded; None when none did."""
     for result in getattr(emission, "results", ()) or ():
-        refusal = getattr(result, "refusal", None)
-        if refusal:
-            return refusal
+        if result.refusal:
+            return result.refusal
     return None
 
 
@@ -133,12 +132,10 @@ def arguments_of(emission: object) -> str | None:
     """The arguments a handler of ``emission`` rewrote the call to, as JSON
     text; None when no handler rewrote them. Handlers run in order and each
     reads the arguments the one before it left, so the last rewrite wins."""
-    rewritten = None
-    for result in getattr(emission, "results", ()) or ():
-        arguments = getattr(result, "arguments", None)
-        if arguments is not None:
-            rewritten = arguments
-    return rewritten
+    for result in reversed(getattr(emission, "results", ()) or ()):
+        if result.arguments is not None:
+            return result.arguments
+    return None
 
 
 def normalize_event_name(raw: str) -> str | None:
@@ -411,4 +408,4 @@ class Approval:
 
 
 def _failed(call: dict, exc: BaseException) -> str:
-    return 'ERROR: {call_get_name} was not run: the approval failed: {type_exc___name}: {msgs_of_error_exc}'.format(call_get_name=call.get('name'), type_exc___name=type(exc).__name__, msgs_of_error_exc=msgs.of_error(exc))
+    return f"ERROR: {call.get('name')} was not run: the approval failed: {type(exc).__name__}: {msgs.of_error(exc)}"

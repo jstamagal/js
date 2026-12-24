@@ -58,14 +58,14 @@ import os
 import re
 import shutil
 import sys
-import threading
 import time
 import weakref
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import oslock
+from . import atomic, oslock
 
 POLL_S = 0.25
 COALESCE_S = 0.3
@@ -241,8 +241,7 @@ class Room:
             return 0.0
 
     def set_hold(self, seconds: float) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        _replace_text(self.root / "hold", repr(max(0.0, float(seconds))))
+        atomic.write(self.root / "hold", repr(max(0.0, float(seconds))).encode())
 
     # rollcall: presence is the lock, so nobody is asked and nobody answers
 
@@ -279,6 +278,13 @@ class Room:
             fcntl.flock(lock, fcntl.LOCK_UN)
             os.close(lock)
 
+    def _stored(self, name: str, empty: Any) -> Any:
+        """The JSON in ROOT/<name>, ``empty`` when there is none."""
+        try:
+            return json.loads(_read_text(f"{self.root}/{name}"))
+        except (OSError, ValueError):
+            return empty
+
     # messages
 
     def send(self, sender: str, to: str, body: str, kind: str = "say", *, deliver: bool = True) -> Msg:
@@ -290,24 +296,23 @@ class Room:
         kind = check_kind(kind)
         with self._locked():
             msg = Msg(self._next_seq(), time.time(), sender, to, kind, body, deliver)
-            text = msg.dumps()
+            text = msg.dumps().encode()
             with open(self.log, "ab") as f:
-                f.write(f"{text}\n".encode())
+                f.write(text + b"\n")
             self._echo(msg)
             if deliver:
                 names = {name for name in (self._names() if to == BROADCAST else self._subscribers(kind))
                          # Nobody reads what lands for an agent that ended.
                          if name != sender and (self.present(name) or not self.had_agent(name))}
                 for name in sorted(names if to == BROADCAST else names | {to}):
-                    self._drop(name, msg.seq, text)
+                    atomic.write(f"{self.root}/{name}/inbox/{msg.seq:08d}.json", text)
         return msg
 
     # echo: every message also goes, as text, to the file ROOT/.echo names (the
     # home's board log, which `js board` follows), tagged with the bus's name
 
     def set_echo(self, path: str | os.PathLike[str]) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        _replace_text(self.root / ECHO_FILE, str(path))
+        atomic.write(self.root / ECHO_FILE, str(path).encode())
 
     def _echo(self, msg: Msg) -> None:
         try:
@@ -334,12 +339,6 @@ class Room:
             f.write(str(seq).encode())
         return seq
 
-    def _drop(self, name: str, seq: int, text: str) -> None:
-        inbox = f"{self.root}/{name}/inbox"
-        if not os.path.isdir(inbox):
-            os.makedirs(inbox, exist_ok=True)
-        _replace_text(f"{inbox}/{seq:08d}.json", text)
-
     # subscriptions: a message of a subscribed kind reaches the subscriber whoever it was sent to
 
     def subs_of(self, name: str) -> set[str]:
@@ -364,9 +363,7 @@ class Room:
         with self._locked():
             kinds = self.subs_of(name)
             (kinds.add if on else kinds.discard)(kind)
-            path = self.root / name / "subs"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _replace_text(path, "".join(k + "\n" for k in sorted(kinds)))
+            atomic.write(self.root / name / "subs", "".join(k + "\n" for k in sorted(kinds)).encode())
         return kinds
 
     # claims: one holder per key, for a while
@@ -415,16 +412,12 @@ class Room:
             return self._claims()
 
     def _claims(self) -> dict[str, dict]:
-        try:
-            raw = json.loads((self.root / "claims.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = {}
         now = time.time()
-        return {k: v for k, v in raw.items()
+        return {k: v for k, v in self._stored("claims.json", {}).items()
                 if isinstance(v, dict) and (v.get("expires") is None or float(v["expires"]) > now)}
 
     def _write_claims(self, claims: dict[str, dict]) -> None:
-        _replace_text(self.root / "claims.json", json.dumps(claims, ensure_ascii=False))
+        atomic.write(self.root / "claims.json", json.dumps(claims, ensure_ascii=False).encode())
 
     # the work board: cells posted, taken, finished
 
@@ -469,9 +462,8 @@ class Room:
                 raise PermissionError(f'ERROR: task #{cell_id} is not held by you; take it before finishing')
             done = replace(done, status="done", holder=who, result=result)
             self._write_cells([done if c.id == cell_id else c for c in cells])
-            if done.key in claims:
-                del claims[done.key]
-                self._write_claims(claims)
+            del claims[done.key]
+            self._write_claims(claims)
         self.send(who, BROADCAST, f'done #{done.id}: {done.title}' + (f'\n{result}' if result.strip() else ""), DONE)
         return done
 
@@ -495,14 +487,10 @@ class Room:
         return sorted(live, key=lambda c: (c.status == "done", c.id))
 
     def _cells(self) -> list[Cell]:
-        try:
-            raw = json.loads((self.root / "cells.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = []
-        return [Cell(**d) for d in raw]
+        return [Cell(**d) for d in self._stored("cells.json", [])]
 
     def _write_cells(self, cells: list[Cell]) -> None:
-        _replace_text(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False))
+        atomic.write(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False).encode())
 
 
 class Inbox:
@@ -513,11 +501,15 @@ class Inbox:
         # written once, and the REPL looks at its inbox four times a second.
         self._read_before: dict[str, Msg] = {}
 
-    def pending(self) -> bool:
+    def _files(self) -> list[str]:
+        """The names of the waiting messages' files, in seq order."""
         try:
-            return any(n.endswith(".json") and not n.startswith(".") for n in os.listdir(self.path))
+            return sorted([n for n in os.listdir(self.path) if n.endswith(".json") and not n.startswith(".")])
         except FileNotFoundError:
-            return False
+            return []
+
+    def pending(self) -> bool:
+        return bool(self._files())
 
     def drain(self, *, skip: frozenset[str] = frozenset()) -> list[Msg]:
         """Every waiting message in seq order, each handed over once; those of
@@ -532,26 +524,21 @@ class Inbox:
         """The waiting messages of ``kinds``, in seq order, each handed over once."""
         return self._read(take=True, keep=lambda m: m.kind in kinds)
 
-    def _read(self, take: bool, keep=lambda _m: True) -> list[Msg]:
-        try:
-            names = sorted(n for n in os.listdir(self.path) if n.endswith(".json") and not n.startswith("."))
-        except FileNotFoundError:
-            return []
-        if not names:
-            return []
+    def _read(self, take: bool, keep: Callable[[Msg], bool]) -> list[Msg]:
         out = []
         before, self._read_before = self._read_before, {}
-        for n in names:
+        for n in self._files():
             p = f"{self.path}/{n}"
             try:
                 msg = before.get(n) or Msg.loads(_read_text(p))
-                if take and keep(msg):
+                wanted = keep(msg)
+                if take and wanted:
                     os.unlink(p)
             except (OSError, ValueError):
                 continue
-            if keep(msg):
+            if wanted:
                 out.append(msg)
-            if not (take and keep(msg)):
+            if not (take and wanted):
                 self._read_before[n] = msg
         return out
 
@@ -572,15 +559,6 @@ def _read_text(path: str) -> str:
         return f.read().decode()
 
 
-def _replace_text(path: str | os.PathLike[str], text: str) -> None:
-    """Write `path` whole: a reader sees the old text or the new, never half."""
-    home, name = os.path.split(path)
-    tmp = f"{home}/.{name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp, "wb") as f:
-        f.write(text.encode())
-    os.replace(tmp, path)
-
-
 async def next_look() -> None:
     """Wait for the next look at an inbox, at most ``POLL_S`` away. The looks
     fall on multiples of ``POLL_S`` of the clock every process shares, so
@@ -597,8 +575,7 @@ def render(msgs: list[Msg], me: str) -> str:
         to = 'you' if m.to == me else m.to
         kind = "" if m.kind == 'say' else f' {m.kind}'
         seq = f'#{m.seq}' if m.seq else ""
-        stamp = time.strftime('%H:%M:%S', time.localtime(m.ts))
-        lines.append(f'[{seq}{kind} {m.sender} -> {to} {stamp}]'.replace('[ ', '['))
+        lines.append(f'[{seq}{kind} {m.sender} -> {to} {clock(m.ts)}]'.replace('[ ', '['))
         lines.append(m.body.rstrip())
         lines.append("")
     return "\n".join(lines).rstrip()
@@ -705,9 +682,7 @@ class Agent:
     def steer(self) -> dict | None:
         """``run_turn_async``'s steer: the inbox as a user message at a tool boundary."""
         msgs = self._take(self.inbox.drain(skip=RUNNER_KINDS))
-        if not msgs:
-            return None
-        return self._message(msgs, steered=True)
+        return self.wake_message(msgs, steered=True) if msgs else None
 
     async def sleep_async(self) -> list[Msg]:
         """Wait until something lands, or the alarm set by `wake_me` goes off.
@@ -745,10 +720,7 @@ class Agent:
         self.alarm = None
         return Msg(0, time.time(), CLOCK, self.name, TICK, 'The time you asked to be woken after has passed.')
 
-    def wake_message(self, msgs: list[Msg]) -> dict:
-        return self._message(msgs)
-
-    def _message(self, msgs: list[Msg], **flags: bool) -> dict:
+    def wake_message(self, msgs: list[Msg], **flags: bool) -> dict:
         """``msgs`` as one user message, from their sender when they have one, else from js."""
         from . import history_record  # `js.swarm send` never needs the SDK it loads
 
@@ -805,12 +777,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("to", help=msgs.SWARM_SEND_TO.words())
     s.add_argument("text", nargs="?")
     s.add_argument("--kind", default="say", help=msgs.SWARM_SEND_KIND.words())
-    m = sub.add_parser("members", help=msgs.SWARM_MEMBERS.words())
-    m.add_argument("root")
-    q = sub.add_parser("quiet", help=msgs.SWARM_QUIET.words())
-    q.add_argument("root")
-    c = sub.add_parser("cells", help=msgs.SWARM_CELLS.words())
-    c.add_argument("root")
+    for name, about in ("members", msgs.SWARM_MEMBERS), ("quiet", msgs.SWARM_QUIET), ("cells", msgs.SWARM_CELLS):
+        sub.add_parser(name, help=about.words()).add_argument("root")
     p = sub.add_parser("post", help=msgs.SWARM_POST.words())
     p.add_argument("root")
     p.add_argument("by")

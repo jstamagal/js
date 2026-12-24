@@ -8,6 +8,7 @@ the refusal line is what the model reads as the call's result.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -79,19 +80,13 @@ def run(command: str, *, cwd: str, timeout: float, cap: int,
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    try:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
     for stream in (proc.stdin, proc.stdout, proc.stderr):
-        try:
+        with contextlib.suppress(OSError):
             stream.close()
-        except OSError:
-            pass
-    try:
+    with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(5)
-    except subprocess.TimeoutExpired:
-        pass
 
 
 def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: int) -> ExecOutcome:
@@ -123,9 +118,9 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
                 if stream is proc.stdin:
                     try:
                         pending = pending[os.write(stream.fileno(), pending[:65536]):]
-                    except (BrokenPipeError, BlockingIOError) as e:
-                        if isinstance(e, BlockingIOError):
-                            continue
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
                         pending = pending[:0]
                     if not pending:
                         selector.unregister(stream)
@@ -149,13 +144,9 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
         except subprocess.TimeoutExpired:
             timed_out = True
     if timed_out:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait()
-        return ExecOutcome(None, _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
-    return ExecOutcome(proc.wait(), _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
+        _kill_group(proc)
+    return ExecOutcome(None if timed_out else proc.wait(),
+                       _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
 
 
 def event_json(call: events.HandlerCall) -> str:
@@ -176,23 +167,22 @@ def reminder(stdout: str) -> str | None:
     return f"<js-reminder>{text}</js-reminder>" if text else None
 
 
+def _error(text: str) -> str:
+    return text if text.startswith("ERROR") else f"ERROR: {text}"
+
+
 def refusal(outcome: ExecOutcome, tool: str) -> str:
     """The one ERROR line a refused call returns: the first non-blank line of
     stderr, else of stdout."""
-    for stream in (outcome.stderr, outcome.stdout):
-        for line in stream.splitlines():
-            line = line.strip()
-            if line:
-                return line if line.startswith("ERROR") else f"ERROR: {line}"
-    return f'ERROR: an on tool_call handler refused {tool}.'
+    said = (line.strip() for stream in (outcome.stderr, outcome.stdout) for line in stream.splitlines())
+    return _error(next(filter(None, said), f"an on tool_call handler refused {tool}."))
 
 
 def refuse_unfinished(call: events.HandlerCall | None, reason: str) -> bool:
     """Refuse a gated event when its handler could not complete."""
     if call is None or call.emission.event not in events.REFUSABLE_EVENTS:
         return False
-    text = str(reason).strip()
-    call.refusal = text if text.startswith("ERROR") else f"ERROR: {text}"
+    call.refusal = _error(str(reason).strip())
     return True
 
 

@@ -21,7 +21,7 @@ from typing import Any
 
 from ..usage_display import format_dollars, format_tokens
 from . import subagent_gate
-from .task_jobs import TaskJob, Usage, Worker, _one_line
+from .task_jobs import TaskJob, Usage, Worker, _one_line, total_usage
 
 # States a node is in, as its line and the counts name them. The running ones
 # first, in the order the counts list them.
@@ -54,8 +54,7 @@ def tokens(usage: Usage) -> str:
 
 def _current_call(worker: Worker, tool: str) -> str:
     """The argument of the running ``tool`` call that says most of what it does."""
-    calls = worker.tool_calls()
-    for call in reversed(calls):
+    for call in reversed(worker.tool_calls()):
         function = call.get("function") or call
         if (function.get("name") or "") != tool:
             continue
@@ -116,9 +115,7 @@ def _turn_phase(worker: Worker, now: float) -> tuple[str, str]:
     if status.tool:
         below = waiting_on(worker)
         if below:
-            named = ", ".join(child.handle for child in below[:HANDLES_NAMED])
-            more = f" and {len(below) - HANDLES_NAMED} more" if len(below) > HANDLES_NAMED else ""
-            return "waiting", f"on {len(below)} subagent{'s' if len(below) != 1 else ''} ({named}{more})"
+            return "waiting", f"on {len(below)} subagent{'s' if len(below) != 1 else ''} ({_named(below)})"
         extra = f" +{status.tool_extra}" if status.tool_extra else ""
         what = _current_call(worker, status.tool)
         return "tool", f"{status.tool}{extra}{' ' + what if what else ''}, {age(now - status.tool_started)}"
@@ -183,14 +180,6 @@ def counts(workers: list[Worker], now: float | None = None) -> str:
             text += " (" + ", ".join(f"{phases[p]} {p}" for p in RUNNING_PHASES if phases[p]) + ")"
         parts.append(text)
     return ", ".join(parts)
-
-
-def total_usage(jobs: list[TaskJob]) -> Usage:
-    total = Usage()
-    for job in jobs:
-        for worker in list(job.workers):
-            total = total.plus(worker.usage())
-    return total
 
 
 def header(jobs: list[TaskJob], now: float | None = None) -> str:
@@ -266,10 +255,14 @@ def worker_text(worker: Worker) -> str:
     return "\n".join(out)
 
 
+def _some(names: list[str]) -> str:
+    """The first HANDLES_NAMED of ``names``, and how many more there are."""
+    more = f" and {len(names) - HANDLES_NAMED} more" if len(names) > HANDLES_NAMED else ""
+    return ", ".join(names[:HANDLES_NAMED]) + more
+
+
 def _named(workers: list[Worker], *, with_state: bool = False) -> str:
-    shown = [f"{w.handle} ({w.state})" if with_state else w.handle for w in workers[:HANDLES_NAMED]]
-    more = f" and {len(workers) - HANDLES_NAMED} more" if len(workers) > HANDLES_NAMED else ""
-    return ", ".join(shown) + more
+    return _some([f"{w.handle} ({w.state})" if with_state else w.handle for w in workers])
 
 
 def tree_held_line(job: TaskJob) -> str:
@@ -289,10 +282,8 @@ def summary_line(job: TaskJob) -> str:
     below = len(nodes) - len(job.workers)
     line = f"tree: {len(nodes)} subagent{'s' if len(nodes) != 1 else ''}"
     if below:
-        starters = [(w, len(w.descendants())) for w in job.workers if w.children]
-        each = ", ".join(f"{w.handle} {n}" for w, n in starters[:HANDLES_NAMED])
-        more = f" and {len(starters) - HANDLES_NAMED} more" if len(starters) > HANDLES_NAMED else ""
-        line += f" ({below} started by its own: {each}{more})"
+        starters = _some([f"{w.handle} {len(w.descendants())}" for w in job.workers if w.children])
+        line += f" ({below} started by its own: {starters})"
     held = tree_held_line(job)
     if held:
         line += f", {held}"
@@ -341,12 +332,10 @@ def pause_text(target: TaskJob | Worker, changed: list[Worker], paused: bool) ->
     name = f"task {target.id}" if isinstance(target, TaskJob) else target.handle
     if not changed:
         return f"{name}: nothing running to {'pause' if paused else 'resume'}"
+    one = len(changed) == 1
+    who = f"{len(changed)} subagent{'' if one else 's'} ({_named(changed)})"
     if paused:
-        if len(changed) == 1:
-            return (f"pausing {name}: 1 subagent ({_named(changed)}); "
-                    "it holds at its next tool boundary, giving up its slot, until resumed")
-        return (f"pausing {name}: {len(changed)} subagents ({_named(changed)}); "
-                "they hold at their next tool boundary, giving up their slots, until resumed")
-    if len(changed) == 1:
-        return f"resumed {name}: 1 subagent ({_named(changed)}) carries on"
-    return f"resumed {name}: {len(changed)} subagents ({_named(changed)}) carry on"
+        holds = "it holds at its next tool boundary, giving up its slot" if one else \
+            "they hold at their next tool boundary, giving up their slots"
+        return f"pausing {name}: {who}; {holds}, until resumed"
+    return f"resumed {name}: {who} {'carries' if one else 'carry'} on"

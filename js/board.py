@@ -49,7 +49,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import paths, swarm
+from . import atomic, paths, swarm
 from .messages import duration
 from .text_bytes import elide
 
@@ -115,9 +115,9 @@ def open_main(context: Any, cfg: Any = None) -> swarm.Agent:
 
 def write_seat(seat: swarm.Agent, context: Any, agent: str) -> None:
     """Say in the seat file who sits there: this process, as ``agent``."""
-    swarm._replace_text(seat.room.root / MAIN / SEAT_FILE, json.dumps({
+    atomic.write(seat.room.root / MAIN / SEAT_FILE, json.dumps({
         "pid": os.getpid(), "cwd": str(getattr(context, "cwd", "") or Path.cwd()), "started": time.time(),
-        "agent": agent}))
+        "agent": agent}).encode())
 
 
 def close(seat: swarm.Agent | None) -> None:
@@ -266,8 +266,7 @@ async def ask(seat: swarm.Agent, question: str) -> list[swarm.Msg] | None:
     from below that needs this agent. None when the seat it asked is gone."""
     post(seat, question, ASK)
     while True:
-        waiting = seat.inbox.peek(skip=swarm.RUNNER_KINDS)
-        if any(m.sender in (seat.up, OWNER) or m.kind == ASK for m in waiting):
+        if urgent(seat):
             return seat.inbox.drain(skip=swarm.RUNNER_KINDS)
         if seat.up != OWNER and not seat.room.present(seat.up):
             return None
@@ -415,25 +414,38 @@ class Pickups:
 
 # -- the board log ---------------------------------------------------------------
 
-def _logged(log: Path, at: int = 0, sender: str = "") -> tuple[list[swarm.Msg], int]:
-    """The messages of a room's log from byte ``at`` on, and where the next
-    read starts: a line still being written is left for it. ``sender`` leaves
-    the lines of others unparsed: a room's log is all its workers'."""
+def grown(log: str | Path, at: int) -> tuple[bytes, int]:
+    """The whole lines ``log`` holds from byte ``at`` on, and where the next
+    read starts: a line still being written is left for it, and a log that was
+    cut short is read from its start."""
     try:
+        size = os.stat(log).st_size
+        if size == at:
+            return b"", at
+        if size < at:
+            at = 0
         with open(log, "rb") as f:
             f.seek(at)
             chunk = f.read()
     except OSError:
-        return [], at
-    end = chunk.rfind(b"\n") + 1
+        return b"", at
+    whole = chunk[:chunk.rfind(b"\n") + 1]
+    return whole, at + len(whole)
+
+
+def _logged(log: Path, at: int = 0, sender: str = "") -> tuple[list[swarm.Msg], int]:
+    """The messages of a room's log from byte ``at`` on, and where the next
+    read starts (`grown`). ``sender`` leaves the lines of others unparsed: a
+    room's log is all its workers'."""
+    lines, at = grown(log, at)
     found = []
     theirs = f'"from": "{sender}"'.encode() if sender else b""
-    for raw in chunk[:end].splitlines():
+    for raw in lines.splitlines():
         if theirs not in raw:
             continue
         with contextlib.suppress(ValueError, KeyError):
             found.append(swarm.Msg.loads(raw.decode("utf-8", "replace")))
-    return found, at + end
+    return found, at
 
 
 class Recent:

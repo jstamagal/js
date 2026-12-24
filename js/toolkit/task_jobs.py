@@ -60,7 +60,7 @@ from .. import (
     swarm,
     usage,
 )
-from ..text_bytes import byte_size, cap_text
+from ..text_bytes import byte_size, cap_text, elide
 from . import subagent_budget, subagent_gate
 
 if TYPE_CHECKING:
@@ -74,8 +74,7 @@ POLL_TEXT_CHARS = 600
 
 
 def _one_line(text: str, width: int) -> str:
-    flat = " ".join(str(text).split())
-    return flat if len(flat) <= width else flat[: width - 1] + "…"
+    return elide(" ".join(str(text).split()), width)
 
 
 # The most columns a subagent's label takes on its lines.
@@ -134,6 +133,14 @@ class Usage(NamedTuple):
 def _usage_of(tally: Any) -> Usage:
     return Usage(int(tally.calls), int(tally.input_tokens), int(tally.output_tokens),
                  float(tally.cost), int(tally.unpriced_calls))
+
+
+def total_usage(jobs: list[TaskJob]) -> Usage:
+    total = Usage()
+    for job in list(jobs):
+        for worker in list(job.workers):
+            total = total.plus(worker.usage())
+    return total
 
 
 @dataclass(frozen=True)
@@ -270,20 +277,10 @@ class Worker:
 
     def descendants(self) -> list[Worker]:
         """Every worker beneath this one, depth first, in start order."""
-        found: list[Worker] = []
-        for job in list(self.children):
-            for worker in list(job.workers):
-                found.append(worker)
-                found.extend(worker.descendants())
-        return found
+        return [worker for job in list(self.children) for worker in job.nodes()]
 
     def descendant_jobs(self) -> list[TaskJob]:
-        found: list[TaskJob] = []
-        for job in list(self.children):
-            found.append(job)
-            for worker in list(job.workers):
-                found.extend(worker.descendant_jobs())
-        return found
+        return [each for job in list(self.children) for each in job.subtree_jobs()]
 
     # -- what it is told -------------------------------------------------------
 
@@ -344,20 +341,13 @@ class Worker:
         self._usage_base = _usage_of(live)
         self._usage_live = live
 
-    def _below_usage(self) -> Usage:
-        below = Usage()
-        for job in list(self.children):
-            for child in list(job.workers):
-                below = below.plus(child.usage())
-        return below
-
     def own_usage(self) -> Usage:
         """This worker's own model calls, excluding its subagents."""
         return self.usage_breakdown()[0]
 
     def usage_breakdown(self) -> tuple[Usage, Usage]:
         """Own and subtree usage from one walk of the descendants."""
-        below = self._below_usage() if self.children else Usage()
+        below = total_usage(self.children) if self.children else Usage()
         # _finish publishes the final value before clearing the live tally.
         live = self._usage_live
         own = self._usage_final
@@ -513,14 +503,16 @@ class TaskJob:
         found: list[Worker] = []
         for worker in list(self.workers):
             found.append(worker)
-            found.extend(worker.descendants())
+            for job in list(worker.children):
+                found += job.nodes()
         return found
 
     def subtree_jobs(self) -> list[TaskJob]:
         """This job and every job beneath it."""
         found = [self]
         for worker in list(self.workers):
-            found.extend(worker.descendant_jobs())
+            for job in list(worker.children):
+                found += job.subtree_jobs()
         return found
 
     def tree_running(self) -> bool:
