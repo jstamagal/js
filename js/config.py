@@ -129,9 +129,8 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
     source = route.sources.get("MODEL", "")
     standing = source == _routing.CONFIG or source.startswith(_routing.AGENT)
     if effort and cfg.layer_jsrc is None:
-        cfg = replace(cfg, reasoning_effort=route.pick.effort)
-    return replace(
-        cfg,
+        cfg = cfg.changed(reasoning_effort=route.pick.effort)
+    return cfg.changed(
         model=route.model,
         provider_id=route.provider_id,
         provider_base_url=route.base_url,
@@ -264,6 +263,13 @@ class Config(_turn_settings.ConfigSettings):
         # would be read by nothing; refuse it as `set` does.
         if unknown := self.settings.keys() - _settings.SPEC_BY_KEY.keys():
             raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(sorted(map(str, unknown)))))
+
+    def changed(self, **changes: Any) -> Config:
+        """`dataclasses.replace`, with the hundred fields that stay taken over in one step."""
+        new = object.__new__(type(self))
+        vars(new).update(vars(self), **changes)
+        new.__post_init__()
+        return new
 
 
 # The chat kind of each start mode a run records (`session_catalog.session_leases`).

@@ -332,13 +332,13 @@ def _child_cfg(cfg: Any, parent_file: Path, agent: str, session_id: str | None) 
         session_file = _session_file_for_id(cfg.sessions_dir, session_id)
     else:
         session_file = session_store.claim_subagent(session_store.chat_of(parent_file), agent)
-    return replace(cfg, session_file=session_file)
+    return cfg.changed(session_file=session_file)
 
 
 def agent_prompt_config(cfg: Any, agent: str) -> Any:
     from .. import persona
 
-    return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
+    return cfg.changed(agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
 def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
@@ -402,8 +402,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     # from the merged settings instead of copying the parent's already-resolved
     # policy.
     parent_file = Path(parent_cfg.session_file)
-    cfg = replace(
-        routed,
+    cfg = routed.changed(
         agent_id=agent,
         agent_dir=parent_cfg.agent_dir.parent / agent,
         sessions_dir=(parent_cfg.sessions_dir if parent_file == Path(os.devnull)
@@ -419,7 +418,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
     if model_from == "parent":
         # The effort the parent runs at is passed on below, under the agent's own.
-        cfg = replace(cfg, layer_role={}, layer_asked={})
+        cfg = cfg.changed(layer_role={}, layer_asked={})
     # Effort, the first of: the main agent's task call `reasoning` (the turn
     # is told it too); the role's, below the agent.yaml's when that names the
     # role; the child's agent.yaml `reasoning:`; EFFORT from env, a flag or
@@ -429,7 +428,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     # layer so it cannot beat agent.yaml.
     cfg = login_defaults.for_child(cfg)
     inherited = {} if cfg.layer_role else {"EFFORT": parent_cfg.reasoning_effort}
-    cfg = replace(cfg, layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
+    cfg = cfg.changed(layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
     cfg = login_defaults.with_agent(cfg, prompt_spec, inherit=True)
     if prompt_spec.reasoning_effort is not None or cfg.layer_asked or cfg.layer_role:
         # An agent.yaml or a role that names its effort beats the operator's,
@@ -440,12 +439,12 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         # A Config with no layers resolves nothing: agent.yaml's reasoning is
         # its effort, and its max_tokens its cap when it has none.
         if prompt_spec.reasoning_effort is not None and not cfg.layer_asked:
-            cfg = replace(cfg, reasoning_effort=prompt_spec.reasoning_effort)
+            cfg = cfg.changed(reasoning_effort=prompt_spec.reasoning_effort)
         if prompt_spec.max_output_tokens is not None and cfg.max_output_tokens is None:
-            cfg = replace(cfg, max_output_tokens=prompt_spec.max_output_tokens)
+            cfg = cfg.changed(max_output_tokens=prompt_spec.max_output_tokens)
     if reasoning:
         # The tool call's reasoning wins, as its model does.
-        cfg = replace(cfg, reasoning_effort=reasoning)
+        cfg = cfg.changed(reasoning_effort=reasoning)
     registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                     tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
@@ -469,7 +468,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
         settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
     except _NotSettled as exc:
         raise ValueError(str(exc).removeprefix("ERROR ")) from exc
-    cfg = replace(settled.cfg, session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
+    cfg = settled.cfg.changed(session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
     prompt_spec = await asyncio.to_thread(run_assembly.expand, settled.prompt_spec, cfg)
     context, registry = chat.context, settled.registry
     worker = context.task_worker
