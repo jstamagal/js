@@ -86,7 +86,7 @@ def _arguments(call: dict) -> dict:
 
 def _records(session_file: Path):
     try:
-        with open(session_file, encoding="utf-8") as stream:
+        with open(session_file, encoding="utf-8", errors="replace") as stream:
             for line in stream:
                 # Only starts, task calls, their results and the reminders matter.
                 if '"task' not in line and "Background task" not in line and '"session_metadata"' not in line:

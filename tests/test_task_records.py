@@ -72,6 +72,14 @@ def test_a_started_subagent_with_no_result_is_interrupted_with_its_chat(tmp_path
     assert task_records.interrupted(session)[0].ran
 
 
+def test_a_byte_that_is_not_utf8_does_not_stop_the_resume(tmp_path):
+    session = _left_running(tmp_path)
+    folder = _worker_chat(session, "subagents__do-01", (110.2, "t1.1"))
+    with open(session, "ab") as stream:
+        stream.write(b'{"kind": "note", "text": "\xff"}\n')
+    assert [found.folder for found in task_records.interrupted(session)] == [folder]
+
+
 def test_a_result_reminder_settles_it(tmp_path):
     note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/do`, 1 task) finished after 3s."}
     session = _left_running(tmp_path, _start(200.0), _line({"kind": "message", "ts": 120.0, "message": note}))
