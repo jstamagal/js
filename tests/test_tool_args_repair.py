@@ -70,6 +70,8 @@ def test_recursion_depth_spam_is_safe():
     assert sdk_safe_tool_args(raw) == "{}"
     raw_dict = "{" * 200000
     assert sdk_safe_tool_args(raw_dict) == "{}"
+    # Python refuses to read a number of over 4300 digits.
+    assert sdk_safe_tool_args('{"n": ' + "9" * 5000 + "}") == "{}"
 
 
 def test_coerce_does_not_mutate_the_schema():

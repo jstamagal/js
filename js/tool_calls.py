@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 from dataclasses import dataclass, field, replace
@@ -123,9 +124,23 @@ class PendingToolCall:
     # Position of the call in the model's batch, set by normalization: the
     # model can give two calls one id, and the position still tells them apart.
     source_index: int | None = None
+    # A text that is a JSON object as it stands, and that object.
+    parsed: tuple[str, dict] | None = field(default=None, repr=False, compare=False)
 
     def arguments(self) -> str:
         return "".join(self.arg_chunks)
+
+    def parsed_arguments(self) -> dict:
+        """`tool_args.repair_jsonish` of its arguments."""
+        raw = self.arguments()
+        if self.parsed is None or self.parsed[0] != raw:
+            return tool_args.repair_jsonish(raw)
+        return self.parsed[1]
+
+    def canonical_arguments(self) -> str:
+        """`tool_args.canonical_tool_args` of its arguments."""
+        raw = self.arguments()
+        return raw if self.parsed is not None and self.parsed[0] == raw else tool_args.canonical_tool_args(raw)
 
 
 @dataclass(frozen=True)
@@ -144,8 +159,9 @@ def _sorted_json(arguments: Any) -> str:
     return json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-def _fitted(tool: Any, arguments: Any, schema: Any) -> Any:
-    """``arguments`` as ``tool`` (None for one js does not know) takes them.
+def _fitted(tool: Any, arguments: Any, schema: Any) -> tuple[Any, bool]:
+    """``arguments`` as ``tool`` (None for one js does not know) takes them,
+    and whether they are known to fit its schema already.
 
     Before validation, not after: a container or number the model serialized
     as a string is the right value in the wrong type, and rejecting it means
@@ -154,7 +170,21 @@ def _fitted(tool: Any, arguments: Any, schema: Any) -> Any:
     mapping the shapes it accepts onto its schema. An undeclared `_`-named key
     (`_message`) is then dropped, not refused."""
     prepared = tool.prepare_args(arguments) if tool is not None and tool.prepare_args else arguments
-    return tool_args.without_underscore_extras(tool_args.coerce_to_schema(prepared, schema), schema)
+    if tool is not None and tool.input_schema is None and tool_args.plainly_fits(prepared, schema):
+        return prepared, True
+    return tool_args.without_underscore_extras(tool_args.coerce_to_schema(prepared, schema), schema), False
+
+
+def _scheduled_loads(calls: list[PendingToolCall], registry: ToolRegistry) -> set[str]:
+    """The catalog ids the batch's tool_discovery calls load."""
+    loads = set()
+    for call in calls:
+        if canonical_tool_call_name(call.name, registry) == "tool_discovery":
+            with contextlib.suppress(ValueError):
+                load = tool_args.repair_jsonish(call.arguments()).get("load")
+                if isinstance(load, str):
+                    loads.add(load)
+    return loads
 
 
 def normalize_tool_call_batch(
@@ -169,18 +199,8 @@ def normalize_tool_call_batch(
     seen: set[tuple[str, str]] = set()
     duplicate = invalid = 0
     repaired: list[tuple[str, str]] = []
-    scheduled_loads = set()
     reserved_ids = {call.id for call in calls}
     assigned_ids: set[str] = set()
-    for call in calls:
-        if canonical_tool_call_name(call.name, registry) == "tool_discovery":
-            try:
-                args = tool_args.repair_jsonish(call.arguments())
-            except ValueError:
-                continue
-            if isinstance(args, dict) and isinstance(args.get("load"), str):
-                scheduled_loads.add(args["load"])
-
     for source_index, call in enumerate(calls):
         tool = registry.resolve(call.name)
         if tool is None and (repaired_name := registry.repaired_name(call.name)):
@@ -192,32 +212,32 @@ def normalize_tool_call_batch(
         schema = tool.openai_spec()["function"]["parameters"] if tool is not None else None
         validation_error: str | None = None
         raw_args = call.arguments()
+        whole = fits = False
         try:
-            parsed = tool_args.repair_jsonish(raw_args)
+            parsed, whole = tool_args.parsed(raw_args)
         except ValueError as exc:
             parsed = arguments = {}
             validation_error = f'could not parse arguments: {exc}'
         else:
-            arguments = _fitted(tool, parsed, schema)
+            arguments, fits = _fitted(tool, parsed, schema)
         # The sorted form is only the duplicate key. History keeps the model's
         # own text: a server's prompt cache holds the tokens the model wrote,
         # and a replay with its keys reordered re-renders a different prefix.
         # Unparseable arguments are their own key: they all replay as {}.
-        identity = (canonical_name, raw_args if validation_error is not None else _sorted_json(arguments))
-        if arguments == parsed and tool_args.is_json_object(raw_args):
-            replay_args = raw_args
-        else:
-            replay_args = compact_json(arguments)
-        if identity in seen:
-            duplicate += 1
-            continue
-        seen.add(identity)
+        if len(calls) > 1:
+            identity = (canonical_name, raw_args if validation_error is not None else _sorted_json(arguments))
+            if identity in seen:
+                duplicate += 1
+                continue
+            seen.add(identity)
+        as_sent = whole and arguments == parsed
+        replay_args = raw_args if as_sent else compact_json(arguments)
 
         if tool is None and validation_error is None:
             validation_error = registry.unavailable_error(canonical_name)
-            if scheduled_loads & {f"native:{canonical_name}", f"mcp:{canonical_name}"}:
+            if _scheduled_loads(calls, registry) & {f"native:{canonical_name}", f"mcp:{canonical_name}"}:
                 validation_error += ' A load in this same response cannot authorize a sibling call.'
-        if validation_error is None:
+        if validation_error is None and not fits:
             validation_error = tool_args.schema_error(arguments, schema, tool.schema_json if tool is not None else "")
         refused = False
         if validation_error is None and tool is not None:
@@ -246,6 +266,7 @@ def normalize_tool_call_batch(
                 unavailable=tool is None,
                 refused=refused,
                 source_index=source_index,
+                parsed=(raw_args, parsed) if as_sent else None,
             )
         )
 
@@ -256,6 +277,14 @@ def normalize_tool_call_batch(
         invalid=invalid,
         repaired=tuple(repaired),
     )
+
+
+def _call_identity(arguments: str) -> str:
+    """What the texts of the same arguments share; the text itself when it does not parse."""
+    try:
+        return _sorted_json(tool_args.repair_jsonish(arguments))
+    except ValueError:
+        return arguments
 
 
 # How many times in a row one call is made when its result tells the model so.
@@ -269,19 +298,17 @@ class RepeatedCalls:
     reaching `REPEAT_REMINDED_AT` in a row gets a reminder with its result;
     the call itself always runs."""
 
-    last: tuple[str, str] | None = None
+    last: tuple[str, str] = ("", "")
     count: int = 0
 
     def reminder(self, name: str, arguments: str) -> str | None:
         """Count the call to ``name`` with ``arguments``; the reminder its
         result carries, or None."""
-        try:
-            identity = _sorted_json(tool_args.repair_jsonish(arguments))
-        except ValueError:
-            identity = arguments
-        key = (name, identity)
-        self.count = self.count + 1 if key == self.last else 1
-        self.last = key
+        last_name, last_arguments = self.last
+        again = name == last_name and (arguments == last_arguments
+                                       or _call_identity(arguments) == _call_identity(last_arguments))
+        self.count = self.count + 1 if again else 1
+        self.last = (name, arguments)
         if self.count not in REPEAT_REMINDED_AT:
             return None
         return snippets.render("repeated-tool-call", TOOL=name, COUNT=self.count)
@@ -317,8 +344,8 @@ def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegis
         parsed = json.loads(arguments_json)
     except ValueError as exc:
         return replace(pc, validation_error=f"ERROR: rewritten arguments do not parse: {exc}", refused=True)
-    arguments = _fitted(tool, parsed, schema)
-    problem = tool_args.schema_error(arguments, schema, tool.schema_json)
+    arguments, fits = _fitted(tool, parsed, schema)
+    problem = None if fits else tool_args.schema_error(arguments, schema, tool.schema_json)
     if problem is not None:
         return replace(pc, validation_error=f"ERROR: an on tool_call handler rewrote {tool.name} to invalid arguments: {problem}", refused=True)
     banned = registry.argument_refusal(tool.name, arguments)

@@ -647,14 +647,16 @@ class MCPHost:
             except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
                 return ToolResult.text(f"ERROR: MCP server {server!r} tool {remote!r} failed: {exc}", is_error=True)
 
-        whole = schema.get("type") == "object" and isinstance(schema.get("properties", {}), dict)
+        if schema.get("type") != "object" or not isinstance(schema.get("properties", {}), dict):
+            schema = {"type": "object", "properties": properties if isinstance(properties, dict) else {},
+                      "required": required if isinstance(required, list) else [], "additionalProperties": False}
         return Tool(
             name,
             str(raw.get("description") or 'MCP tool'),
             call,
             properties if isinstance(properties, dict) else {},
             tuple(required) if isinstance(required, list) else (),
-            input_schema=dict(schema) if whole else None,
+            input_schema=dict(schema),
         )
 
     def _control_tool(self, name: str, reach: Any) -> Tool:
