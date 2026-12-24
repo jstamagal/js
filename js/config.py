@@ -651,7 +651,7 @@ def from_env(
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
 
-    model_metadata.bind_settings(js_root_settings)
+    _fset.bind_settings(js_root_settings)
     if sources.chat is None:
         asks = (configured_ask(js_root_settings, env, sources),)
     route = _routing.resolve(asks, env)
@@ -705,7 +705,6 @@ def from_env(
         project_dir,
         _settings.knob(js_root_settings, "GLOBAL_INSTRUCTION_FILES"),
         _settings.knob(js_root_settings, "PROJECT_INSTRUCTION_FILES")))
-    _fset.bind_settings(js_root_settings)
 
     if prompt_roots is None:
         prompt_roots = _paths.agent_roots(project_dir)

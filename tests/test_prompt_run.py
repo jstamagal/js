@@ -18,7 +18,16 @@ from repl_driver import turn_stub
 from test_agent_messages import _agent, _model
 from turn_driver import js, reply
 
-from js import compaction, messages as msgs, run_opening, runtime, session_store, settings, snippets
+from js import (
+    compaction,
+    messages as msgs,
+    model_metadata,
+    run_opening,
+    runtime,
+    session_store,
+    settings,
+    snippets,
+)
 from js.memory import load_replay_messages
 
 # The line's own words, whichever side of the command they stand on.
@@ -162,7 +171,7 @@ def _cut(text: str):
 def test_an_answer_the_output_cap_cut_short_prints_whole(tmp_path, monkeypatch, capsys, replies, answer):
     _agent(tmp_path, monkeypatch, {"agent.yaml": "tools: [read]\n"})
     (tmp_path / "a.txt").write_text("text", encoding="utf-8")
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 1000)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 1000)
     left = iter(replies)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(left))
 

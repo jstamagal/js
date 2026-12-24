@@ -446,22 +446,17 @@ def test_a_pinned_latest_id_takes_its_own_catalog_row(monkeypatch):
     assert "openai:gpt-5.2-chat-latest" in seen
 
 
-def test_registered_setting_can_disable_catalog_refresh(monkeypatch):
-    from contextvars import ContextVar
-
-    monkeypatch.setattr(model_metadata, "_policy_settings", ContextVar("test_metadata_policy", default=None), raising=False)
-    model_metadata.bind_settings({"MODEL_CATALOG_AUTO_REFRESH": False})
-    current = model_catalog.current_catalog_status()
-    calls = []
+def test_a_command_that_loads_no_config_leaves_a_stale_catalog_alone_with_auto_refresh_off(monkeypatch, tmp_path):
+    """`js providers` reads the catalog without `config.from_env`."""
+    settings_file = paths.global_settings_file()
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text('{"MODEL_CATALOG_AUTO_REFRESH": false}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    started = []
     monkeypatch.setattr(model_catalog, "catalog_is_stale", lambda *_: True)
-
-    def refresh(**kwargs):
-        calls.append(kwargs)
-        return current
-
-    monkeypatch.setattr(model_metadata, "refresh_catalog", refresh)
-    assert model_metadata.ensure_fresh_catalog() == current
-    assert calls == []
+    monkeypatch.setattr(model_catalog, "refresh_in_background", lambda *args, **_: started.append(args))
+    model_metadata.ensure_fresh_catalog()
+    assert started == []
 
 
 def test_the_catalog_check_is_reused_until_its_files_change(monkeypatch, tmp_path: Path):

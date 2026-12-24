@@ -22,6 +22,7 @@ from js import (
     history_record,
     microcompact,
     model_client,
+    model_metadata,
     provider_errors,
     retry,
     runtime,
@@ -36,7 +37,7 @@ from js.toolkit.registry import build_default_registry
 @pytest.fixture(autouse=True)
 def offline_metadata(monkeypatch):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: None)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: None)
     monkeypatch.setattr(retry, "backoff", lambda _n, _budget: 0)
 
 
@@ -414,7 +415,7 @@ def test_cut_off_reply_is_resent_once_with_a_larger_cap(monkeypatch, tmp_path):
 
 
 def test_escalation_stops_at_the_models_known_output_limit(monkeypatch, tmp_path):
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 32000)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 32000)
     calls = _scripted_model(monkeypatch, [_cut("half"), _done("whole")])
 
     asyncio.run(_run(_config(tmp_path, max_output_tokens=1000), [{"role": "user", "content": "go"}]))
@@ -445,7 +446,7 @@ def test_still_cut_off_after_escalation_gets_three_resume_nudges(monkeypatch, tm
 
 def test_resume_nudge_that_finishes_ends_the_turn_normally(monkeypatch, tmp_path):
     # The cap set is already the model's limit, so there is no larger cap to try.
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     calls = _scripted_model(monkeypatch, [_cut("first half"), _done("second half")])
     messages = [{"role": "user", "content": "go"}]
 
@@ -469,7 +470,7 @@ def test_rejected_escalation_falls_back_to_resume_nudges(monkeypatch, tmp_path):
 
 
 def test_cut_off_tool_call_is_dropped_and_the_model_resumes(monkeypatch, tmp_path):
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     dangling = [ModelToolCall(id="c1", name="write", arguments='{"file_path": "a.txt", "content": "unfin')]
     calls = _scripted_model(monkeypatch, [_cut("", dangling), _done("smaller pieces")])
     messages = [{"role": "user", "content": "go"}]
@@ -485,7 +486,7 @@ def test_cut_off_tool_call_is_dropped_and_the_model_resumes(monkeypatch, tmp_pat
 
 def test_a_cut_off_tool_call_keeps_no_thinking_blocks(monkeypatch, tmp_path):
     # The rewritten reply drops its signed reasoning; the blocks go with it.
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     blocks = [{"type": "thinking", "thinking": "plan", "signature": "sig"}]
     dangling = [ModelToolCall(id="c1", name="write", arguments='{"file_path": "a.txt", "content": "unfin')]
     cut = _cut("", dangling)
