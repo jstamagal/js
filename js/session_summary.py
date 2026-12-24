@@ -54,8 +54,6 @@ from .toolkit import outcome as _outcome
 from .toolkit.tool_screen import outcome_of
 from .usage_display import format_tokens
 
-_CALL_FIELDS = tuple(f.name for f in fields(usage_mod.CallUsage))
-
 
 @dataclass
 class ToolCount:
@@ -106,11 +104,8 @@ class Summary:
 
     @property
     def total(self) -> usage_mod.Tally:
-        total = usage_mod.Tally()
-        for row in self.rows:
-            for f in fields(usage_mod.Tally):
-                setattr(total, f.name, getattr(total, f.name) + getattr(row.tally, f.name))
-        return total
+        return usage_mod.Tally(**{f.name: sum(getattr(row.tally, f.name) for row in self.rows)
+                                  for f in fields(usage_mod.Tally)})
 
     @property
     def savings(self) -> float:
@@ -130,10 +125,8 @@ class Summary:
 
     @property
     def all_tools(self) -> ToolCount:
-        both = ToolCount()
-        both.add(self.tools)
-        both.add(self.subagent_tools)
-        return both
+        return ToolCount(self.tools.calls + self.subagent_tools.calls,
+                         self.tools.failed + self.subagent_tools.failed)
 
     @property
     def empty(self) -> bool:
@@ -164,25 +157,21 @@ def _records(path: Path, since: float) -> tuple[bool, list[dict]]:
     return earlier or any((_ts(r) or since) < since for r in records if r.get("kind") in _OF_A_RUN), records
 
 
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def _ts(record: dict) -> float | None:
-    ts = record.get("ts")
-    return float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+    return _number(record.get("ts"))
 
 
 def _call(raw: Any) -> usage_mod.CallUsage | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("model"), str):
         return None
-    values: dict[str, Any] = {}
-    for name in _CALL_FIELDS:
-        value = raw.get(name)
-        if name in ("model", "provider"):
-            values[name] = value if isinstance(value, str) else None
-        elif name == "cost":
-            values[name] = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-        else:
-            values[name] = int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
-    values["model"] = raw["model"]
-    return usage_mod.CallUsage(**values)
+    provider = raw.get("provider")
+    tokens = {name: int(_number(raw.get(name)) or 0) for name in usage_mod._TOKEN_FIELDS}
+    return usage_mod.CallUsage(raw["model"], provider if isinstance(provider, str) else None,
+                               cost=_number(raw.get("cost")), **tokens)
 
 
 def _call_key(record: dict) -> tuple:
@@ -296,9 +285,9 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
         if _add(rows, record, subagent=False) is None:
             continue
         summary.api_calls += 1
-        seconds = record.get("seconds")
-        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
-            summary.api_s += float(seconds)
+        seconds = _number(record.get("seconds"))
+        if seconds is not None:
+            summary.api_s += seconds
         else:
             summary.api_untimed += 1
     summary.rows = sorted(rows.values(), key=lambda r: (r.subagent, -r.tally.cost, -r.tally.calls, r.model))
@@ -337,11 +326,6 @@ def _said_runs(said: msgs.Said, width: int = 0) -> list[fset.Run]:
     return [*runs, ("", " " * (width - len(fset.to_plain(runs))))]
 
 
-def _text(message: msgs.Message, **fields: Any) -> str:
-    """An entry as plain text through its format: a word or a glyph run."""
-    return message.words(**fields)
-
-
 def _money(value: float) -> str:
     if value >= 1:
         return f"${value:,.2f}"
@@ -350,9 +334,9 @@ def _money(value: float) -> str:
 
 def _cost(tally: usage_mod.Tally) -> str:
     if not tally.priced:
-        return _text(msgs.SUMMARY_NO_PRICE)
+        return msgs.SUMMARY_NO_PRICE.words()
     money = _money(tally.cost)
-    return _text(msgs.SUMMARY_PARTLY_PRICED, cost=money) if tally.unpriced_calls else money
+    return msgs.SUMMARY_PARTLY_PRICED.words(cost=money) if tally.unpriced_calls else money
 
 
 def _percent(part: float, whole: float | None) -> str:
@@ -364,25 +348,21 @@ def _rate(count: ToolCount) -> str:
 
 
 def _tag(row: ModelRow) -> str:
-    tags = []
-    if row.subagent:
-        tags.append(_text(msgs.SUMMARY_TAG_SUBAGENTS))
-    if row.local:
-        tags.append(_text(msgs.SUMMARY_TAG_LOCAL))
-    return " ".join(tags)
+    tags = ((row.subagent, msgs.SUMMARY_TAG_SUBAGENTS), (row.local, msgs.SUMMARY_TAG_LOCAL))
+    return " ".join(tag.words() for wanted, tag in tags if wanted)
 
 
 def _bar(share: float) -> tuple[str, str]:
     """A row's cost bar, filled to ``share`` of the priciest row's: its
     filled cells and the rest. SUMMARY_BAR is the empty bar, its length
     the bar's width."""
-    track = _text(msgs.SUMMARY_BAR)
+    track = msgs.SUMMARY_BAR.words()
     width = len(track)
     full = max(0, min(width, int(share * width)))
     rest = track[full:]
     if rest and share * width - full > 0.5:
-        rest = _text(msgs.SUMMARY_BAR_HALF) + rest[1:]
-    return _text(msgs.SUMMARY_BAR_FILL) * full, rest
+        rest = msgs.SUMMARY_BAR_HALF.words() + rest[1:]
+    return msgs.SUMMARY_BAR_FILL.words() * full, rest
 
 
 def _model_rows(summary: Summary) -> list[list[fset.Run]]:
@@ -418,7 +398,7 @@ def _total(summary: Summary) -> list[fset.Run]:
                                                                   msgs.SUMMARY_ROWS_MANY))
                        if summary.unpriced_rows else "")
     if not total.priced:
-        return _runs(msgs.SUMMARY_TOTAL_NO_PRICE, cost=_text(msgs.SUMMARY_NO_PRICE), unpriced=unpriced)
+        return _runs(msgs.SUMMARY_TOTAL_NO_PRICE, cost=msgs.SUMMARY_NO_PRICE.words(), unpriced=unpriced)
     without = total.cost + summary.savings
     return _runs(msgs.SUMMARY_TOTAL, cost=_money(total.cost), unpriced=unpriced, saved=_money(summary.savings),
                  share=_percent(summary.savings, without), without=_money(without))

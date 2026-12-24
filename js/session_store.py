@@ -236,8 +236,7 @@ def _new_dir(path: Path) -> bool:
 
 def _claimed(chat: Path) -> Path:
     session_file = session_file_of(chat)
-    with session_file.open("x", encoding="utf-8"):
-        pass
+    session_file.touch(exist_ok=False)
     return session_file
 
 
@@ -279,8 +278,7 @@ def named(folder: Path, name: str | Path) -> Path:
     chat.mkdir(parents=True, exist_ok=True)
     session_file = session_file_of(chat)
     if not archive.exists(session_file):
-        with session_file.open("a", encoding="utf-8"):
-            pass
+        session_file.touch()
     return session_file
 
 

@@ -40,11 +40,11 @@ def binary() -> Path:
     return found
 
 
-def run_text(args: list[str]) -> str:
-    """Run a non-interactive mode and return what it printed."""
-    done = subprocess.run([str(binary()), *args], capture_output=True, text=True, check=False)
+def run_text(args: list[str], *, stderr: int | None = subprocess.PIPE) -> str:
+    """Run a mode and return what it printed."""
+    done = subprocess.run([str(binary()), *args], stdout=subprocess.PIPE, stderr=stderr, text=True, check=False)
     if done.returncode != 0:
-        raise Failed(done.stderr.strip() or f"{NAME} {args[0]} exited {done.returncode}")
+        raise Failed((done.stderr or "").strip() or f"{NAME} {args[0]} exited {done.returncode}")
     return done.stdout
 
 
@@ -56,7 +56,4 @@ def run_json(args: list[str]) -> Any:
 def run_tty(args: list[str]) -> Any:
     """Run the picker on the terminal (it opens /dev/tty itself) and return
     the JSON line it printed."""
-    done = subprocess.run([str(binary()), *args], stdout=subprocess.PIPE, text=True, check=False)
-    if done.returncode != 0:
-        raise Failed(f"{NAME} {args[0]} exited {done.returncode}")
-    return json.loads(done.stdout)
+    return json.loads(run_text(args, stderr=None))

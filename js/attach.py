@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import mimetypes
 import os
 import re
@@ -139,16 +140,13 @@ def build_user_message(
     a one-shot run gives none, so its files always go in.
     """
 
-    paths = list(attachments or [])
     room = context_window.attachment_room(cfg) if room is None else room
     left = room.tokens - context_budget.estimate_message_tokens(
         {"role": "user", "content": prompt}, chars_per_token=room.chars_per_token)
-    text_blocks: list[str] = []
+    text_blocks = [prompt]
     file_parts: list[dict] = []
-    if prompt:
-        text_blocks.append(prompt)
 
-    for raw_path in paths:
+    for raw_path in attachments or ():
         if isinstance(raw_path, Text):
             if raw_path.text:
                 text_blocks.append(raw_path.text)
@@ -174,9 +172,7 @@ def build_user_message(
     if not text and not file_parts:
         raise AttachmentError(msgs.PROMPT_EMPTY.said())
 
-    if file_parts:
-        return {"role": "user", "content": text, media.MEDIA_KEY: file_parts}
-    return {"role": "user", "content": text}
+    return {"role": "user", "content": text, **({media.MEDIA_KEY: file_parts} if file_parts else {})}
 
 
 @dataclass(frozen=True)
@@ -313,19 +309,13 @@ def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> 
     def head(n: int) -> bytes:
         return _strip_incomplete_utf8_tail(data[:n])
 
-    def fits(n: int) -> bool:
+    def cost(n: int) -> int:
         kept = head(n)
-        text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
-        return room.cost(text) <= room.left
+        return room.cost(_format_text_attachment(
+            display_path, kept.decode("utf-8", errors="replace"), size, len(kept)))
 
-    low, high = 0, min(len(data), room.most_bytes())
-    while low < high:
-        middle = (low + high + 1) // 2
-        if fits(middle):
-            low = middle
-        else:
-            high = middle - 1
-    return head(low)
+    lengths = range(1, min(len(data), room.most_bytes()) + 1)
+    return head(bisect.bisect_right(lengths, room.left, key=cost))
 
 
 def _prepare_image(display_path: str, mime: str, size: int, data: bytes, cfg: Config,

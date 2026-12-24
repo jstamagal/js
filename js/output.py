@@ -238,8 +238,6 @@ def sink_of(telemetry: Any) -> Sink:
         own = getattr(telemetry, "own_sink", None)
         if own is None:
             own = Fanout(ConsoleSink(telemetry), lock=lock)
-            try:
+            with suppress(AttributeError):
                 telemetry.own_sink = own
-            except AttributeError:
-                pass
     return own

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import paths
+from . import atomic, paths
 
 MEDIA_PART = "media"
 # The start of a native read's image marker, `IMAGE_RESULT\t<path>\t<mime>\t<stub>`:
@@ -35,19 +35,16 @@ MEDIA_KEY = "media"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def _place(source: Path | None, data: bytes | None, target: Path) -> None:
+def _place(source: Path, target: Path) -> None:
     """``target`` as a hard link of ``source``, a copy of it across
-    filesystems, or ``data`` written; published whole by a rename."""
+    filesystems; published whole by a rename."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.{uuid4().hex}.partial")
     try:
-        if source is not None:
-            try:
-                os.link(source, partial)
-            except OSError:
-                shutil.copyfile(source, partial)
-        else:
-            partial.write_bytes(data or b"")
+        try:
+            os.link(source, partial)
+        except OSError:
+            shutil.copyfile(source, partial)
         os.replace(partial, target)
     finally:
         partial.unlink(missing_ok=True)
@@ -76,7 +73,7 @@ def store(data: bytes, mime: str) -> dict:
     digest = hashlib.sha256(data).hexdigest()
     path = paths.shared_image_path(digest)
     if not path.exists():
-        _place(None, data, path)
+        atomic.write(path, data)
     return {"type": MEDIA_PART, "sha256": digest, "mime": mime, "size": len(data)}
 
 
@@ -108,7 +105,7 @@ def link_into(chat: Path, parts: Iterable[dict], *, sources: Iterable[Path] = ()
             source = next((path for path in _copies(digest, sources) if path.is_file()), None)
             if source is None:
                 raise FileNotFoundError(errno.ENOENT, "image bytes are gone", digest)
-            _place(source, None, target)
+            _place(source, target)
         _remember(digest, target)
 
 
@@ -126,7 +123,7 @@ def adopt(chat: Path) -> None:
         shared = paths.shared_image_path(entry.name)
         if not shared.exists():
             with contextlib.suppress(OSError):
-                _place(entry, None, shared)
+                _place(entry, shared)
 
 
 def load(part: dict) -> bytes | None:

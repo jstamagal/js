@@ -18,7 +18,9 @@ runner joins it onto RepoRacer's pass/fail record.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import operator
 import re
 from collections import Counter
 from pathlib import Path
@@ -28,14 +30,15 @@ from .toolkit import outcome as _outcome
 from .toolkit.tool_screen import outcome_of
 
 _SEGMENT_SPLIT = re.compile(r"\s*(?:\|\||&&|\||;)\s*")
-_READ_CMDS = {"cat", "head", "tail", "less", "more", "bat"}
-_SEARCH_CMDS = {"grep", "rg", "ag", "egrep", "fgrep"}
-_FIND_CMDS = {"find", "fd", "fdfind", "locate"}
-_REMOVE_CMDS = {"rm", "rmdir", "unlink"}
+_HABITS = {
+    **dict.fromkeys(("cat", "head", "tail", "less", "more", "bat"), "read_via_shell"),
+    **dict.fromkeys(("grep", "rg", "ag", "egrep", "fgrep"), "search_via_shell"),
+    **dict.fromkeys(("find", "fd", "fdfind", "locate"), "find_via_shell"),
+    **dict.fromkeys(("rm", "rmdir", "unlink"), "rm"),
+}
 _REDIRECT = re.compile(r"(?<![<>&\d])>{1,2}(?!>)\s*(?!&|/dev/)\S")  # a file redirect; not 2>&1, not >/dev/null
 _HEREDOC = re.compile(r"<<-?\s*['\"]?\w")
-_SED_INPLACE = re.compile(r"\bsed\b[^|;&]*\s-[a-zA-Z]*i")
-_PERL_INPLACE = re.compile(r"\bperl\b[^|;&]*\s-[a-zA-Z]*i")
+_EDIT_INPLACE = re.compile(r"\b(?:sed|perl)\b[^|;&]*\s-[a-zA-Z]*i")
 
 
 def classify_shell_command(command: str) -> Counter:
@@ -47,28 +50,19 @@ def classify_shell_command(command: str) -> Counter:
         return habits
     if re.search(r"(^|[;&|]\s*)cd\s", text):
         habits["cd"] += 1
-    if _SED_INPLACE.search(text) or _PERL_INPLACE.search(text):
+    if _EDIT_INPLACE.search(text):
         habits["edit_via_shell"] += 1
     if _HEREDOC.search(text) or _REDIRECT.search(text):
         habits["write_via_shell"] += 1
-    segments = [seg for seg in _SEGMENT_SPLIT.split(text) if seg]
     firsts = []
-    for segment in segments:
+    for segment in _SEGMENT_SPLIT.split(text):
         words = segment.split()
         # skip leading env assignments and sudo/env wrappers
         while words and (re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]) or words[0] in {"env", "sudo", "nohup", "time"}):
             words = words[1:]
         if words:
             firsts.append(Path(words[0]).name)
-    for first in firsts:
-        if first in _READ_CMDS:
-            habits["read_via_shell"] += 1
-        elif first in _SEARCH_CMDS:
-            habits["search_via_shell"] += 1
-        elif first in _FIND_CMDS:
-            habits["find_via_shell"] += 1
-        elif first in _REMOVE_CMDS:
-            habits["rm"] += 1
+    habits.update(_HABITS[first] for first in firsts if first in _HABITS)
     # echo/printf as the whole command and nothing written: talking through the shell
     if firsts and "write_via_shell" not in habits and all(first in {"echo", "printf"} for first in firsts):
         habits["echo_only"] += 1
@@ -87,13 +81,9 @@ def summarize(path: Path) -> dict:
     first_ts = last_ts = None
     model = None
     final_text = ""
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
+    with open(path, "rb") as stream:
+        records = [record for _, _, record in session_store.records(stream) if record is not None]
+    for record in records:
         ts = record.get("ts")
         if isinstance(ts, (int, float)):
             first_ts = ts if first_ts is None else min(first_ts, ts)
@@ -154,22 +144,12 @@ def summarize(path: Path) -> dict:
 
 def latest_session(data_dir: Path, agent: str | None) -> Path | None:
     """The most recently written session under `data_dir/var/sessions`, of `agent` when given."""
-    root = data_dir / "var" / "sessions"
-    candidates = []
-    if root.is_dir():
-        for path in session_store.chats(root):
-            try:
-                candidates.append((path.stat().st_mtime, path))
-            except OSError:
-                continue
-    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
-    for _, path in candidates:
-        try:
-            if not agent or session_catalog.last_agent(path) == agent:
-                return path
-        except OSError:
-            continue
-    return None
+    written = []
+    for path in session_store.chats(data_dir / "var" / "sessions"):
+        with contextlib.suppress(OSError):    # rotated or deleted: no live file
+            written.append((path.stat().st_mtime, path))
+    written.sort(key=operator.itemgetter(0), reverse=True)
+    return next((path for _, path in written if not agent or session_catalog.last_agent(path) == agent), None)
 
 
 def main(argv: list[str] | None = None) -> int:
