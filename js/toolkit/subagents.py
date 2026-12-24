@@ -334,8 +334,9 @@ def _role_of(agent: str, parent_cfg: Any) -> model_roles.Assignment | None:
     name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
     if name == agent or getattr(parent_cfg, "prefer_inherit", False):
         return None
-    known = model_roles.listed(getattr(parent_cfg, "provider_id", None))
-    return model_roles.resolve(name, getattr(parent_cfg, "settings", None), fallback=False, known=known)
+    login = getattr(parent_cfg, "provider_id", None)
+    return model_roles.resolve(name, getattr(parent_cfg, "settings", None), fallback=False,
+                               known=model_roles.listed(login), login=login)
 
 
 def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, agent: str, model: str,

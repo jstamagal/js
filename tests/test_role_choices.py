@@ -53,12 +53,44 @@ def test_a_family_takes_its_version_or_newer_from_the_cached_lists():
     assert _models("GPT-luna>=6.0") == _models(LUNA)
 
 
-def test_a_date_is_no_version_and_the_newest_version_wins_over_the_login():
-    _serve(anthropic=["claude-haiku-4-5-20251001", "claude-haiku-5-5"], cpa=["opencode-go/claude-haiku-5-5"],
-           cpa_ant=["claude-haiku-5-5", "claude-haiku-5-5-20260301"], zeta=["opencode-go/claude-haiku-6"])
+def test_the_chats_login_comes_first_then_the_newest_version():
+    _serve(cpa=["opencode-go/claude-haiku-5-5"], cpa_ant=["claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-haiku-5-5-20260301"],
+           zeta=["opencode-go/claude-haiku-6"])
 
-    assert _models(HAIKU) == ["zeta/opencode-go/claude-haiku-6", "anthropic/claude-haiku-5-5", "cpa-ant/claude-haiku-5-5",
-                              "cpa-ant/claude-haiku-5-5-20260301", "cpa/opencode-go/claude-haiku-5-5"]
+    assert _models(HAIKU) == ["cpa/opencode-go/claude-haiku-5-5", "zeta/opencode-go/claude-haiku-6", "cpa-ant/claude-haiku-5-5",
+                              "cpa-ant/claude-haiku-5-5-20260301"]
+
+
+def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
+    _serve(cpa=["claude-haiku-5-5"])
+    for name, host in (("anthropic", "api.anthropic.com"), ("mine", "api.anthropic.com")):
+        logins.save_login(logins.Login(name, provider_base_url=f"https://{host}", provider_api_key="k"))
+        logins.cache_models(name, ["claude-haiku-5-5", "claude-haiku-6"])
+
+    assert _models(HAIKU) == ["cpa/claude-haiku-5-5"]
+    assert _models(HAIKU, MODEL="anthropic/claude-opus-5-6") == ["anthropic/claude-haiku-6", "anthropic/claude-haiku-5-5",
+                                                                  "cpa/claude-haiku-5-5"]
+    assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
+
+
+def test_a_title_that_keeps_failing_is_asked_for_twice_and_no_more(monkeypatch, tmp_path):
+    _serve(cpa=["claude-haiku-5-5"])
+    asked = []
+
+    async def stream(**request):
+        asked.append(request["model_id"])
+        raise RuntimeError("Your credit balance is too low")
+
+    monkeypatch.setattr(model_client, "stream_model_async", stream)
+    cfg = _cfg(tmp_path)
+
+    async def turns():
+        for _ in range(5):
+            if (task := chat_title.after_turn(cfg, [{"role": "user", "content": "add a blue bar"}])) is not None:
+                await task
+
+    asyncio.run(turns())
+    assert len(asked) == 2
 
 
 def test_choices_go_in_order_and_one_with_nothing_here_is_passed_over():

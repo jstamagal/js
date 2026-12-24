@@ -56,6 +56,9 @@ _REFINE: set[Path] = set()
 # Chats being titled now, and why the last try at a chat's title failed.
 _BUSY: set[Path] = set()
 _FAILED: dict[Path, str] = {}
+# How many tries in a row failed; after TRIES_MAX js asks no more by itself.
+_TRIES: dict[Path, int] = {}
+TRIES_MAX = 2
 _TASKS: set[asyncio.Task] = set()
 # How many messages the user had written when a check kept the title, and the
 # title for the new subject the last check was unsure of.
@@ -343,11 +346,15 @@ def _setting(cfg: Any, name: str) -> Any:
     return _settings.knob(getattr(cfg, "settings", None) or {}, name)
 
 
+def _gave_up(session_file: Path) -> bool:
+    return _TRIES.get(session_file, 0) >= TRIES_MAX
+
+
 def due(cfg: Any) -> bool:
     """Whether the chat wants a title now: AUTO_TITLE on, a saved chat, and
     no title yet or a first title that asked for refinement."""
     session_file = _saved(cfg)
-    if session_file is None or session_file in _BUSY or not _setting(cfg, "AUTO_TITLE"):
+    if session_file is None or session_file in _BUSY or not _setting(cfg, "AUTO_TITLE") or _gave_up(session_file):
         return False
     chat = session_text.current(session_file)
     return chat.title is None or chat.title_auto and session_file in _REFINE
@@ -357,7 +364,7 @@ def check_due(cfg: Any) -> bool:
     """Whether the title js gave the chat is to be looked at now: the user has
     written AUTO_TITLE_CHECK messages since it was written or last kept."""
     session_file, every = _saved(cfg), _setting(cfg, "AUTO_TITLE_CHECK")
-    if session_file is None or session_file in _BUSY or not every or not _setting(cfg, "AUTO_TITLE"):
+    if session_file is None or session_file in _BUSY or not every or not _setting(cfg, "AUTO_TITLE") or _gave_up(session_file):
         return False
     chat = session_text.current(session_file)
     return chat.title_auto and chat.written() - max(chat.titled_at, _KEPT.get(session_file, 0)) >= every
@@ -418,8 +425,8 @@ def failure(session_file: Path) -> str | None:
 def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
     """Start naming the chat in the background when it is `due`, or looking at
     its title when that is (`check_due`); the turn loop does not wait for it.
-    A failure leaves it for the next turn to try again; the top bar shows it
-    (`failure`) while the chat has no title."""
+    After a failure the next turn tries once more, then js asks no more by
+    itself; the top bar shows it (`failure`) while the chat has no title."""
     session_file = _saved(cfg)
     untitled = due(cfg)
     if not untitled and not check_due(cfg):
@@ -429,9 +436,11 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
         try:
             with output.using_sink(output.Unattended()):
                 await (_title(cfg, list(messages), session_file in _REFINE) if untitled else _check(cfg))
+            _TRIES.pop(session_file, None)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a title is a nicety; never break the REPL
+            _TRIES[session_file] = _TRIES.get(session_file, 0) + 1
             _FAILED[session_file] = getattr(exc, "brief", type(exc).__name__)
 
     task = asyncio.get_running_loop().create_task(run())

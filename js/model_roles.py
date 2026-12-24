@@ -192,11 +192,35 @@ def of_subagent(role: str) -> bool:
     return role != DEFAULT and chain(role) == (role,)
 
 
-def candidates(role: str, settings: dict | None, known: Sequence[str], *, fallback: bool = True) -> list[Assignment]:
+# Where Anthropic and OpenAI bill by the token.
+_BILLED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
+
+
+def _billed() -> set[str]:
+    """The logins that go straight to a maker's own API."""
+    from urllib.parse import urlsplit
+
+    from . import logins
+
+    saved = logins.load_logins()
+    return {name for name in {*saved, *_BILLED_HOSTS}
+            if (urlsplit(saved[name].provider_base_url or "").hostname if name in saved and saved[name].provider_base_url
+                else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()}
+
+
+def candidates(role: str, settings: dict | None, known: Sequence[str], *, fallback: bool = True,
+               login: str | None = None) -> list[Assignment]:
     """What ``role`` can run on here, best first, out of the models ``known``
     (`listed`): its own choices', or with none written (and ``fallback``)
     those of the first role along its chain that has some. [] when what is
-    written names nothing here."""
+    written names nothing here. A family's models on ``login``, the one the
+    chat runs on (None: MODEL's), come before those of the other logins, and
+    never from a maker's own API, which bills by the token, unless the chat
+    runs on it (`_billed`)."""
+    login = login or (own(DEFAULT, settings) or ("", None))[0].partition("/")[0]
+    near = [model for model in known if model.startswith(f"{login}/")]
+    billed = _billed()
+    far = [model for model in known if (at := model.partition("/")[0]) != login and at not in billed]
     for name in chain(role) if fallback else (role,):
         if (written := own(name, settings)) is None:
             continue
@@ -205,16 +229,16 @@ def candidates(role: str, settings: dict | None, known: Sequence[str], *, fallba
         # borrows its model.
         effort = None if name == DEFAULT and role != DEFAULT else written[1]
         # An exact model with no login stays, so its request says what is missing.
-        found = ([one for choice in wanted for one in models_of(choice, known)]
+        found = ([one for models in (near, far) for choice in wanted for one in models_of(choice, models)]
                  or [choice for choice in wanted if not FAMILY.fullmatch(choice)])
         return [Assignment(one, effort, name) for one in dict.fromkeys(found)]
     return []
 
 
 def resolve(role: str, settings: dict | None, *, fallback: bool = True,
-            known: Sequence[str] | None = None) -> Assignment | None:
+            known: Sequence[str] | None = None, login: str | None = None) -> Assignment | None:
     """The first of ``role``'s `candidates`, or None. ``known`` None is `listed`."""
-    return next(iter(candidates(role, settings, listed() if known is None else known, fallback=fallback)), None)
+    return next(iter(candidates(role, settings, listed() if known is None else known, fallback=fallback, login=login)), None)
 
 
 def set_role(settings_path, role: str, model: str | list[str] | None, effort: str | None = None) -> None:
@@ -293,7 +317,8 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
     # The hold keeps a failure off the screen: another model may still answer.
     token = stream_transport.set_role(role, retries=True)
     try:
-        for found in candidates(role, getattr(cfg, "settings", None), listed(getattr(cfg, "provider_id", None))):
+        login = getattr(cfg, "provider_id", None)
+        for found in candidates(role, getattr(cfg, "settings", None), listed(login), login=login):
             try:
                 if text := await _ask(found, prompt, cfg, system, max_output_tokens, found.effort or effort):
                     return text
