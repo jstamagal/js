@@ -722,8 +722,7 @@ def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agen
     # Each sits on the bus from the start, beside the agent that
     # started it, so a message reaches it even while it is queued.
     up = board.seat_of(context)
-    live = _settings.live_bool_setting(
-        getattr(context.config, "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
+    live = _settings.knob(getattr(context.config, "settings", None), "SUBAGENT_BOARD_LIVE")
     for worker in job.workers:
         worker.seat = board.join(up, worker.handle, live=live)
     if parent is None:

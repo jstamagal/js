@@ -1012,8 +1012,7 @@ def _results_come_back(context: ToolContext) -> bool:
 def _when_idle(context: ToolContext) -> str:
     """How a finished task's result reaches an idle caller whose results come
     back: a turn of its own with SUBAGENT_WAKE on, else the next user message."""
-    live = getattr(context.config, "settings", None) or {}
-    if _settings.live_bool_setting(live, ("SUBAGENT_WAKE",), True):
+    if _settings.knob(getattr(context.config, "settings", None), "SUBAGENT_WAKE"):
         return "starts a new turn when you are idle"
     return "rides the operator's next message when you are idle"
 

@@ -335,7 +335,7 @@ def _wake_due(state: ReplState, stopped: float | None = None) -> bool:
     unread or something came for it on the board; after the owner stopped a
     turn at ``stopped``, only what came on the board since."""
     main = runtime.T.STOCK_CONTEXT
-    return (state.running and bool(settings.live_bool_setting(state.settings, ("SUBAGENT_WAKE",), True))
+    return (state.running and settings.knob(state.settings, "SUBAGENT_WAKE")
             and (stopped is None and bool(task_jobs.unread(main.task_owner)) or board.wake_due(main.seat, stopped or 0.0)))
 
 

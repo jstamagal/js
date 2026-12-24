@@ -223,7 +223,7 @@ class _Run:
         self.was_command = False
         # LOOP or HALT when the agent's user files ended the run on that word.
         self.control: str | None = None
-        self.wakes = bool(settings.live_bool_setting(cfg.settings, ("SUBAGENT_WAKE",), True))
+        self.wakes = settings.knob(cfg.settings, "SUBAGENT_WAKE")
         self.turn_kwargs = settled.turn_kwargs(
             call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks)
         if inputs.events is not None:
