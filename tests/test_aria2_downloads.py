@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 import time
@@ -199,11 +200,24 @@ def test_a_download_resumes_though_its_url_is_another_each_time(
 ) -> None:
     """A redirect to a signed URL names another URL at every attempt."""
     base_url, state = transfer_server
+    _clear_server_state(state)
     state.slow = True
     target = tmp_path / "signed.bin"
-    with pytest.raises(tool_binaries.DownloadError, match="timed out"):
-        tool_binaries.download_with_aria2(aria2c, f"{base_url}/slow?signed=1", target, timeout_s=0.6,
-                                          known_as=f"{base_url}/file")
+
+    @contextlib.contextmanager
+    def stopped_midway(stop):
+        """Not at a fixed time: aria2 can have begun and hold no whole block of the start yet."""
+        def wait() -> None:
+            while state.bytes_sent < len(_PAYLOAD) // 2:
+                time.sleep(0.01)
+            stop()
+
+        threading.Thread(target=wait, daemon=True).start()
+        yield
+
+    with pytest.raises(tool_binaries.DownloadError):
+        tool_binaries.download_with_aria2(aria2c, f"{base_url}/slow?signed=1", target, timeout_s=30,
+                                          known_as=f"{base_url}/file", stoppable=stopped_midway)
     with (tmp_path / ".signed.bin.aria2-part").open("r+b") as left:
         left.write(b"KEPT!")
     state.slow = False
