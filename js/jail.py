@@ -980,20 +980,19 @@ class Jail:
                 for (other, _), at in among.items())
             return layout.real(path) if shown else path
 
-        spots = {bind: spot(bind[0]) for bind in binds}
         for (path, rw), real in binds.items():
             # A bind inside a hidden path would show it again, DIR included
             # (`enter` refuses a DIR inside one).
             if _in(real, hidden_trees):
                 continue
-            at = spots[path, rw]
+            at = spot(path)
             if at != path and any(_under(at, other) and (other_rw or not rw)
                                   for (other, other_rw), own_real in binds.items() if other == own_real):
                 continue  # another bind shows what the link names
             shown.append(("--bind-try" if rw else "--ro-bind-try", at, at))
 
         # The binds mounted at a path reached through a symlink.
-        linked = {bind: at for bind, at in binds.items() if bind[0] != at and spots[bind] == bind[0]}
+        linked = {(path, rw): at for (path, rw), at in binds.items() if path != at and spot(path) == path}
 
         def views(real: str) -> dict[str, bool]:
             """Where in the jail host path ``real`` shows, and whether it is
@@ -1042,13 +1041,14 @@ class Jail:
         def blank_inside(path: str, at: str) -> None:
             direct.extend(_moved(p, path, at) for p in hides if _under(p, path) and exists(p))
 
+        writable = [spot(path) for path, rw in binds if rw]
         rebuilt: list[_Row] = []
         covers: list[_Row] = []
         for at, parent in placeholders.items():
             if _in(parent, network_trees) or at in network:
                 continue
             covers.append(("--tmpfs", at))
-            kept = _trees([mounted for bind, mounted in spots.items() if bind[1] and _under(mounted, at)])
+            kept = _trees([root for root in writable if _under(root, at)])
             rebuilt += _rebuild(parent, at, network, hides, kept, blank, blank_inside)
         # Outer paths first; at one path a bind covers a rebuilt entry, and a
         # tmpfs both.
