@@ -16,6 +16,7 @@ from . import (
     login_defaults,
     logins,
     messages as msgs,
+    model_roles,
     paths as _paths,
     providers,
     repl_model_commands,
@@ -272,7 +273,8 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> Outcome:
 
     if error is not None:
         return error
-    if spec is not None and spec.key == "MODEL" and state.route(cfg).unread:
+    names_model = any(key.partition(".")[0] in ("MODEL", model_roles.SETTING) for key in result.changed_keys)
+    if names_model and state.route(cfg).unread:
         return read()
     say()
     return None

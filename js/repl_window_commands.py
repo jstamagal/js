@@ -576,7 +576,7 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             say_model(now)
             return None
 
-        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), use)
+        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), owner, use)
 
 
 def _current(state: ReplState) -> int:

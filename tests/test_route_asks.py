@@ -91,15 +91,17 @@ def stamped(cfg, model, provider):
 
 @pytest.mark.parametrize("name", ["opus", "family", "short"])
 def test_a_chat_stays_on_the_model_its_name_meant_until_it_is_asked_for_again(home, name):
-    configure(home, MODEL=name, MODEL_ROLES={"family": "claude-opus >= 5", "short": "opus"})
+    roles = {"family": "claude-opus >= 5", "short": "opus"}
+    configure(home, MODEL=name, MODEL_ROLES={**roles, "default": "alpha/m"})
     cache_models("alpha", ["claude-opus-5-6"])
     cache_models("beta", ["m"])
     chat = Chat(start())
-    asked = Chat(start()).model("beta/m").model(name)
+    asked = Chat(start("MODEL=default")).model(name)
     assert chat.route == asked.route == ("claude-opus-5-6", "alpha", *ALPHA)
 
     cache_models("alpha", ["claude-opus-5-7", "claude-opus-5-6"])
     cache_models("beta", ["claude-opus-5-8"])
+    asked.set("MODEL_ROLES " + json.dumps({**roles, "default": "beta/m"}))
 
     assert chat.route == asked.route == ("claude-opus-5-6", "alpha", *ALPHA)
     assert chat.model(name).route == ("claude-opus-5-7", "alpha", *ALPHA)

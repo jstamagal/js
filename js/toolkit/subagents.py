@@ -321,15 +321,15 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
     return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
-def role_of(agent: str, parent_cfg: Any) -> str:
-    """The role the subagent ``agent`` runs on: its name within `subagents/`,
-    when MODEL_ROLES sets that role and something here runs it; else ""."""
+def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
+    """The route of the role the subagent ``agent`` runs on: its name within
+    `subagents/`, when MODEL_ROLES sets that role and something here runs it."""
     name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
     if (name == agent or getattr(parent_cfg, "prefer_inherit", False)
             or model_roles.own(name, getattr(parent_cfg, "settings", None)) is None):
-        return ""
-    pick = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name)), fetch=True).pick
-    return name if pick is not None and pick.entry else ""
+        return None
+    route = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name)), fetch=True)
+    return route if route.pick is not None and route.pick.entry else None
 
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
@@ -353,8 +353,8 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.load_spec(prompt_cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
-    role = "" if model or model_route is not None else role_of(agent, parent_cfg)
-    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role)
+    role = None if model or model_route is not None else role_of(agent, parent_cfg)
+    chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role.pick.role if role is not None else "")
     resumed = _CALL.get().resumed and bool(model)
     if resumed:
         model_from = "resumed"
@@ -362,6 +362,8 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     if model_route is not None:
         routed = config.apply_route(parent_cfg, model_route, asks=model_route.asks)
         model_from = "window"
+    elif role is not None:
+        routed = config.apply_route(parent_cfg, role, asks=role.asks)
     elif model_from != "parent":
         try:
             if resumed and (stamped := _stamped_role(parent_cfg, session_id)):
