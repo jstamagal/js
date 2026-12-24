@@ -184,7 +184,6 @@ def record_session_start(
     command: list[str] | None = None,
     parent: Path | str | None = None,
     branched_from: dict[str, Any] | None = None,
-    ts: float | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
     terminal: bool | None = None,
@@ -208,7 +207,7 @@ def record_session_start(
     record = {
         "kind": _METADATA_KIND,
         "version": _METADATA_VERSION,
-        "ts": time.time() if ts is None else ts,
+        "ts": time.time(),
         "cwd": str(Path(cwd).expanduser().resolve(strict=False)),
         "home": str(paths.home()),
         "caller_key": caller_key,

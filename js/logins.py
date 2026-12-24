@@ -474,7 +474,7 @@ def _save_into(store: _Store, login: Login) -> None:
 CLIPROXYAPI_ROOT_MESSAGE = "CLI Proxy API Server"
 
 
-def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
+def cliproxyapi_problem(base_url: str | None) -> str:
     """"" when ``base_url`` (server root, or its /v1) is a CLIProxyAPI server,
     by what its root GET / answers; else one line saying it is not and why."""
     import urllib.request
@@ -483,7 +483,7 @@ def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
     if not root:
         return "the login has no base URL, so it is not a CLIProxyAPI endpoint"
     try:
-        with urllib.request.urlopen(root + "/", timeout=timeout) as resp:
+        with urllib.request.urlopen(root + "/", timeout=10) as resp:
             answer = json.loads(resp.read())
     except Exception as exc:  # noqa: BLE001 - whatever failed, it was not shown to be CLIProxyAPI
         return f"{root} is not a CLIProxyAPI endpoint (GET / failed: {type(exc).__name__}: {exc})"

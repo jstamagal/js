@@ -344,7 +344,6 @@ def write_revision(
     model: str = "",
     note: str = "",
     scope: str = "",
-    stamp: float | None = None,
     layer: Layer | None = None,
 ) -> str:
     """Promote a body to disk as revision N+1, archiving revision N first.
@@ -401,7 +400,7 @@ def write_revision(
         except OSError as exc:
             return f"ERROR: could not archive revision {prior}: {exc}"
 
-    when = time.strftime("%Y-%m-%d", time.localtime(stamp))
+    when = time.strftime("%Y-%m-%d")
     history.append({"revision": revision, "model": model or "unknown",
                     "date": when, "note": note})
     meta = {"name": name, "revision": revision, "history": history}

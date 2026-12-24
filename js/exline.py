@@ -14,7 +14,7 @@ import os
 import shlex
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -147,20 +147,17 @@ async def run_ex(
     *,
     is_command: Callable[[str], bool],
     dispatch: Dispatch,
-    program_allowed: Callable[[str], bool] | None = None,
-    commands: Mapping[str, ExCommand] | None = None,
 ) -> None:
     """Run one ex line. ``dispatch`` takes a `/command` line for the table."""
     verb, _, arg = line.strip().removeprefix("/").partition(" ")
     arg = arg.strip()
-    table = EX_COMMANDS if commands is None else commands
     verb = EX_FORCE_FORMS.get(verb, verb)
     try:
-        if (command := table.get(verb)) is not None:
+        if (command := EX_COMMANDS.get(verb)) is not None:
             await command(arg, editor, dispatch)
         elif is_command(verb.lower()):
             dispatch(f"/{verb} {arg}".rstrip())
-        elif (shutil.which(verb) if program_allowed is None else program_allowed(verb)):
+        elif shutil.which(verb):
             await edit_buffer(editor, [verb, *shlex.split(arg)])
         else:
             output.notice(msgs.EX_UNKNOWN, stderr=False, flush=False, verb=verb)

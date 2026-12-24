@@ -141,7 +141,7 @@ class _Setup:
             self.cfg, self.convo, self.tokens, self.context,
             telemetry=SimpleNamespace(event=lambda kind, **fields: self.events.append((kind, fields))),
             turn_status=TurnStatus(), emit=lambda *a, **k: None,
-            resolve_window=lambda: window, max_out=4096,
+            resolve_window=lambda: window,
         )
 
     def kinds(self):
