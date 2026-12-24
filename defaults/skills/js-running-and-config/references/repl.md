@@ -25,12 +25,12 @@ blocked.
 
 | Command | Effect |
 |---|---|
-| `/help [set NAME \| fset NAME]` | Commands, aliases, markdown commands; or one setting's / fset entry's help. |
+| `/help [set NAME \| fset NAME \| on]` | Commands, aliases, markdown commands; or one setting's / fset entry's help, or what `/on ^EVENT` keeps back. |
 | `/set …` | Settings (settings-and-config.md). |
 | `/fset [NAME [VALUE]] \| -NAME \| PAT` | Look entries. |
 | `/save [server]` | Write this session's changes to the jsrc / into the saved login. |
 | `/load FILE` | Run a file of commands. |
-| `/on [[^]EVENT COMMAND]` | List or add hooks. |
+| `/on [[^]EVENT COMMAND]` | List or add hooks. `^` keeps back what js prints for the event. |
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
 | `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |

@@ -15,13 +15,13 @@
 | usage and finish | `turn_call` after the stream | `call_stats(label, elapsed_s, finish, tool_calls, tokens, first_token_s, prompt_tokens, cached_tokens, trace, suppressed)` |
 | the turn header | `runtime._trace_banner` (only when `TRACE` is on) | `run_line(fields)` |
 
-`console.ConsoleSink.emit` hands each event to its `_on_<name>` method:
+`console.ConsoleSink.emit` hands each event to its `_on_<name>` method, less those an `on ^EVENT` handler keeps back (`events.DEFAULT_OUTPUT`):
 
 - **`_on_answer`** first settles any open tool fold. It then gets a `display.Display`: from `telemetry.pane.reply(markdown)` (the REPL screen), or else `Display.for_stream` over `telemetry.answer_stream` or `sys.stdout`.
 - **`_on_reasoning`** drops the event at level 0 or when it is suppressed. Otherwise it uses `telemetry.pane.reasoning(level)`, or else `reasoning_display.StderrReasoning`.
 - **`_on_tool_call` / `_on_tool_result`** go to `ToolTrace`.
 - **`_on_call_stats`** prints `CALL_STATS`. **`_on_run_line`** prints `RUN_LINE`.
-- The rest: notices, network and retry lines, `subagent_start` / `subagent_end`, kernel events (`kernel_display`), and `user_echo` (`display.user_line`).
+- The rest: notices, network and retry lines, `subagent_start` / `subagent_end`, kernel events (`kernel_display`), `user_echo` (`display.user_line`) and `turn_rule` (`display.turn_rule`).
 
 ### The answer (`js/display.py`)
 

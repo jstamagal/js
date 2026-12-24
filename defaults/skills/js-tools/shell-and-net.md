@@ -189,7 +189,7 @@ Asks TypeSafe's judgment model (`JEV_MODEL`, default `jev-latest`, through `type
 
 ## Hooks on tool calls (`js/hookexec.py`, `js/events.py`, `js/repl_hook_commands.py`)
 
-**Syntax.** Write `on tool_call exec /path/to/guard` in jsrc, or type `/on …` in the REPL. A leading `^` (`on ^tool_call …`) runs the hook quietly.
+**Syntax.** Write `on tool_call exec /path/to/guard` in jsrc, or type `/on …` in the REPL. A leading `^` (`on ^tool_call …`) also keeps the call's row off the screen; a refused or failed call still shows.
 
 **How it runs**
 - The hook runs `HOOK_SHELL_PROGRAM`, else `$SHELL`, else `/bin/sh`, as `-c CMD`.

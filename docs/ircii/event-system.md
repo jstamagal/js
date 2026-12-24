@@ -49,19 +49,21 @@ hook is the enforcer — effectively a type system bolted onto the loop.
 - ON CANCEL       ESC / Ctrl-C
 - ON IDLE
 
-**UNIMPLEMENTED — VISION:**
-`^` before an event suppresses its default action (e.g. display),
-ircII-style. The handler still runs.
+`^` before an event keeps back what js prints for it, ircII-style. The handler
+still runs. `events.DEFAULT_OUTPUT` says per event what that is. Unlike ircII's
+`ON ^INPUT`, it stops nothing js does: an `on` here has no pattern, so a `^input`
+that swallowed the line would swallow every line.
 
 ## Handler return contract (6 modes) — PARTLY BUILT, the rest VISION
 Built (js-1g1.20): **inject**, an `exec` handler's stdout reaches the model
 once as a js-reminder; **suppress** for `tool_call` only, an `exec` handler
-that exits 2 refuses the call and the model reads its ERROR line. See
+that exits 2 refuses the call and the model reads its ERROR line; `^` keeps back
+what js prints, for every event. See
 `docs/user-guide.md`.
 
 1. pass     — observe only (log / metrics)
 2. modify   — change the payload, continue
-3. suppress — kill the default action (`^`); e.g. deny a tool / drop a line
+3. suppress — keep back the default output (`^`), deny a tool, drop a line
 4. inject   — feed text/result back into the agent's context
 5. spawn    — kick off new behavior (tool / subagent / script)
 6. loop     — flow control: reject + REPEAT the step, or abort

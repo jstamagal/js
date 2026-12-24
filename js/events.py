@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -39,6 +39,25 @@ CANONICAL_EVENT_NAMES: tuple[str, ...] = (
 # can also rewrite the call's arguments before it runs.
 REFUSABLE_EVENTS = frozenset({"tool_call"})
 
+# What js prints of its own for each event, which a `^` handler of the event
+# keeps back (`EventHooks.keeps_back`): the names of output events
+# (`js/output.py`) and of messages, and a compaction notice's operation and
+# stage. For any other event it prints nothing.
+DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
+    "input": frozenset({"user_echo", "STEERED"}),
+    "prompt": frozenset({"run_line", "NET_CONNECTING", "NET_CONNECTED", "first_byte_tick"}),
+    "stream": frozenset({"answer"}),
+    "tool_call": frozenset({"tool_call", "kernel_execution"}),
+    "tool_result": frozenset({"tool_result", "kernel_execution"}),
+    "response": frozenset({"answer"}),
+    "turn_end": frozenset({"turn_rule"}),
+    "cancel": frozenset({"TURN_ABORTED", "TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
+    "session_start": frozenset({"banner"}),
+    "session_end": frozenset({"exit_summary", "CONTINUE_HINT"}),
+    "pre_compact": frozenset({"summary start", "NET_COMPACTING"}),
+    "post_compact": frozenset({"summary success", "COMPACTION_DONE"}),
+}
+
 _EVENT_SET = frozenset(CANONICAL_EVENT_NAMES)
 
 
@@ -46,6 +65,7 @@ _EVENT_SET = frozenset(CANONICAL_EVENT_NAMES)
 class EventHook:
     event: str
     handler: str
+    # Registered with `^`: what js prints for the event is kept back.
     suppress: bool = False
 
 
@@ -173,6 +193,13 @@ class EventHooks:
     def handlers_for(self, event: str) -> list[EventHook]:
         return list(self._hooks[event])
 
+    def keeps_back(self, name: str, among: Iterable[str] = DEFAULT_OUTPUT) -> bool:
+        """Whether a `^` handler has one of the events ``among`` that js
+        prints ``name`` for (`DEFAULT_OUTPUT`). Not while a handler runs: the
+        events of what it does reach no handler."""
+        return current_call() is None and any(
+            hook.suppress for event in among if name in DEFAULT_OUTPUT[event] for hook in self._hooks[event])
+
     def emit(self, event: str, **payload) -> EventEmission:
         """Announce ``event`` and run its handlers; one emitted while a
         handler runs reaches the observers alone."""
@@ -222,6 +249,9 @@ class RefusableOnly:
         if event in REFUSABLE_EVENTS:
             return self._hooks.emit(event, **payload)
         return EventEmission(event=event, payload=dict(payload), hooks=[])
+
+    def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS) -> bool:
+        return self._hooks.keeps_back(name, among)
 
 
 # A program that assembles js from its parts can hold each tool call until a

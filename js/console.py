@@ -368,9 +368,19 @@ class _Stream:
     thinking: ReasoningDisplay | None = None
 
 
+def _printed_as(event: output.OutputEvent) -> str:
+    """The name `events.DEFAULT_OUTPUT` has ``event`` under."""
+    if event.name == "notice":
+        fields = event.fields["fields"]
+        return f"{fields['operation']} {fields['stage']}" if "stage" in fields else event.fields["message"].name
+    line = event.fields.get("line")
+    return line.message.name if isinstance(line, msgs.Said) else event.name
+
+
 class ConsoleSink:
     """Draws the loop's output events as js shows them (see `js/output.py`
-    for the events and their fields)."""
+    for the events and their fields), less those an `on ^EVENT` handler keeps
+    back (`Telemetry.hooks`)."""
 
     def __init__(self, telemetry: Any) -> None:
         self._telemetry = telemetry
@@ -383,8 +393,15 @@ class ConsoleSink:
 
     def emit(self, event: output.OutputEvent) -> None:
         handler = getattr(self, f"_on_{event.name}", None)
-        if handler is not None:
+        # What a call prints as it ends depends on how it came out: a failure shows.
+        if handler is not None and (event.name in ("tool_result", "kernel_execution")
+                                    or not self._keeps_back(_printed_as(event))):
             handler(**event.fields)
+
+    def _keeps_back(self, name: str) -> bool:
+        # A program's own table may only emit.
+        keeps_back = getattr(getattr(self._telemetry, "hooks", None), "keeps_back", None)
+        return keeps_back is not None and keeps_back(name)
 
     # Tool exchanges
 
@@ -402,6 +419,11 @@ class ConsoleSink:
         if not traced:
             return
         opened = self._open.pop(call, None) if call is not None else None
+        if not tool_output(name, screen or result, args).failed:
+            if opened is None and self._keeps_back("tool_call"):
+                return
+            if self._keeps_back("tool_result"):
+                result = screen = ScreenResult([], kept_back=True)
         self._trace.result(context, name, result, args=args, malformed=malformed, opened=opened, screen=screen)
 
     def _on_tools_settle(self) -> None:
@@ -494,8 +516,9 @@ class ConsoleSink:
     def _on_subagent_end(self, **fields: Any) -> None:
         msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
 
-    def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:
-        kernel_display.render_execution(context, **fields)
+    def _on_kernel_execution(self, *, context: Any, level: str, **fields: Any) -> None:
+        kernel_display.render_execution(
+            context, level="quiet" if self._keeps_back("kernel_execution") else level, **fields)
 
     def _on_kernel_note(self, *, context: Any, kind: str, level: str, content: Any,
                         style: str, verbose_only: bool) -> None:
@@ -504,6 +527,10 @@ class ConsoleSink:
     def _on_user_echo(self, *, text: str) -> None:
         sys.stdout.write(msgs.for_stream(display.user_line(text)))
         sys.stdout.flush()
+
+    def _on_turn_rule(self) -> None:
+        if rule := display.turn_rule():
+            sys.stdout.write(rule)
 
     # The streamed reply
 

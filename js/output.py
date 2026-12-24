@@ -33,6 +33,7 @@ The loop's events, and their fields:
     retry_gave_up  n, error, label: retries made before the caller stopped,
                    and the failure that ended them
     user_echo      text
+    turn_rule      (none): a REPL turn is over
     subagent_start agent, kind (task/agent/background), label (what it is
                    for), handle (its node in the task tree, `t1.2`; ""
                    outside one), path (its run's path from the chat, as

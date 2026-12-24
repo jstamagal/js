@@ -378,7 +378,8 @@ def test_the_idle_compaction_summarizes_the_main_history(tmp_path, monkeypatch, 
     monkeypatch.setattr(compaction, "compact_now", compact_now)
     cfg = SimpleNamespace(agent_id="a", settings={})
     history = [{"role": "user", "content": "hi"}]
-    state = SimpleNamespace(config_for_turn=lambda _cfg: cfg, system="SYSTEM", messages=history, events=None)
+    state = SimpleNamespace(config_for_turn=lambda _cfg: cfg, system="SYSTEM", messages=history, events=None,
+                            telemetry=None)
     context = runtime.T.STOCK_CONTEXT
     monkeypatch.setattr(context, "last_prompt_tokens", 80_000)
     asyncio.run(conversation.idle_compact_async(cfg, state))

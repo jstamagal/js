@@ -101,6 +101,6 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
 
 
 COMMANDS: dict[str, Command] = {
-    "on": Command(_cmd_on, "on [EVENT command]", msgs.CMD_ON, complete="events"),
+    "on": Command(_cmd_on, "on [[^]EVENT command]", msgs.CMD_ON, complete="events"),
     "exec": Command(_cmd_exec, "exec <command>", msgs.CMD_EXEC, complete="path", stands_alone=True),
 }

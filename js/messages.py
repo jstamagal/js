@@ -801,7 +801,8 @@ UNKNOWN_SLASH_COMMAND = Message("Unknown command {verb}. /help lists the command
 # --- /help: what each command does -------------------------------------------
 
 CMD_HELP = Message("Show this list. /help set NAME explains a setting and /help fset NAME an /fset entry, "
-                   "with the values each takes; /help window lists the window keys and ops.")
+                   "with the values each takes; /help window lists the window keys and ops, /help on what "
+                   "/on ^EVENT keeps back.")
 CMD_SET = Message("Bare, every setting. A group (/set compaction) or a wildcard (/set *_FILE) lists those; "
                   "NAME shows one and the values it takes; NAME value changes it. NAME.key sets one entry "
                   "of a map such as EXTRA_PARAMS. /set -NAME puts back the value the session started with.")
@@ -816,7 +817,28 @@ CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; #
                    "loaded file at that file's directory.")
 CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command each time EVENT fires "
                  "(turn_start, tool_call, session_end and the rest; Tab completes them), its $NAMEs expanded "
-                 "as it runs. Under tool_call, /exec can refuse or rewrite the call.")
+                 "as it runs. /on ^EVENT command also keeps back what js prints for the event. Under tool_call, "
+                 "/exec can refuse or rewrite the call.")
+# `/help on`: what `^` does, then the output it keeps back by event (`events.DEFAULT_OUTPUT`).
+HELP_ON = Message("The command replaces what js prints for the event. js still does what it does: your line is "
+                  "sent, the tool runs, the history is compacted. Errors and refusals always show.", banner=False)
+HELP_ON_EVENT = Message("^{event:<14} {output}", banner=False)
+HELP_ON_NOTHING = Message("^ changes nothing for {events}: an error always shows, and js prints nothing "
+                          "for the others.", banner=False)
+ON_KEEPS_BACK = {
+    "input": "the echo of your line, and Steered when it joins a running turn",
+    "prompt": "the run line, the connection lines of NET_DISPLAY 3, the wait's count",
+    "stream": "the reply",
+    "tool_call": "the row of the call, or the kernel's panel, its result with it",
+    "tool_result": "the result; the row of the call stays",
+    "response": "the reply",
+    "turn_end": "the rule under the turn",
+    "cancel": "the line that says the turn was interrupted",
+    "session_start": "the opening lines of the REPL; notices stay",
+    "session_end": "the summary box, the Resume line and the Continue line",
+    "pre_compact": "the lines that say a compaction starts",
+    "post_compact": "the lines that say what it did",
+}
 CMD_ALIAS = Message("Bare, list the aliases; /alias name shows one and /alias name command defines one. $* in "
                     "the command is what you type after the alias; without $*, that goes on the end. "
                     "/alias -name removes one. A command's own name cannot be an alias.")

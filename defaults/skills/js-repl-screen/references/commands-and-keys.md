@@ -23,12 +23,12 @@
 
 | Command | Usage | What it does | Implementation |
 |---|---|---|---|
-| `/help` | `help [set NAME]`, also `help fset NAME` | lists commands, aliases, markdown commands, `@path`, `exit`; `set NAME`/`fset NAME` print that entry's help | `repl_commands._cmd_help` |
+| `/help` | `help [set NAME]`, also `help fset NAME`, `help on` | lists commands, aliases, markdown commands, `@path`, `exit`; `set NAME`/`fset NAME` print that entry's help, `on` what `on ^EVENT` keeps back | `repl_commands._cmd_help` |
 | `/set` | `set [key [value]]`, `set -KEY` | bare: every effective value; one word: a setting, group or wildcard (`*_FILE`); two: set; `-KEY`: back to the session-start value | `repl_settings_commands.cmd_set` → `setcmd.set_command` |
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
 | `/save` | `save`, `save server` | writes into `paths.save_settings_file()` (the home settings.json; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries; new `on`/`alias` lines into that layer's jsrc. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
 | `/load` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
-| `/on` | `on [[^]event command]` | list or register event hooks (`^` suppresses) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
+| `/on` | `on [[^]event command]` | list or register event hooks; `^` keeps back what js prints for the event (`events.DEFAULT_OUTPUT`) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
 | `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
 | `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |

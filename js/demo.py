@@ -252,6 +252,7 @@ def draw_conversation(stage: Stage) -> None:
     stage.section(msgs.DEMO_STEERED)
     stage.emit("user_echo", text="Check the kernel panel too.")
     stage.notice(msgs.STEERED)
+    stage.emit("turn_rule")
 
 
 def _answer(stage: Stage, text: str, *, markdown: bool = True) -> None:

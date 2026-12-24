@@ -62,6 +62,8 @@ class ReplState:
     tool_selectors: tuple[str, ...] = ()
     tool_registry: ToolRegistry | None = None
     events: events.EventHooks = field(default_factory=events.EventHooks)
+    # What the chat's turns report to and draw through.
+    telemetry: runtime.Telemetry | None = None
     aliases: dict[str, str] = field(default_factory=dict)
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
