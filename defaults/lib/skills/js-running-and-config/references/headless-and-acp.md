@@ -192,10 +192,20 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   to every turn.
 - **Transport**: ACP v1 JSON-RPC over stdio, 4 MiB message limit; js's own
   stdout is moved to stderr while serving.
-- **Methods**: `initialize`, `session/new`, `session/resume`,
-  `session/set_config_option` (model only), `session/prompt`,
-  `session/cancel`. Not implemented: `session/load`, `authenticate`,
-  `session/set_mode`, session listing.
+- **Methods**: `initialize`, `session/new`, `session/load`,
+  `session/resume`, `session/list`, `session/close`, `session/delete`,
+  `session/set_config_option`, `session/prompt`, `session/cancel`. Not
+  implemented: `authenticate`, `session/set_mode`.
+- **List, load, delete** (`js/acp_sessions.py`): the list has ACP chats and
+  REPL chats, 50 a page, titled by `/name` or their first line. `load`
+  replays the whole chat. `delete` puts a file `acp-deleted` in the chat's
+  directory, which takes it off this list only; a chat with no message is
+  removed.
+- **Commands** (`js/acp_commands.py`): `available_commands_update` after
+  `session/new`, `load` and `resume` offers `compact`, `stats`, `name`, the command files
+  and each skill as `$NAME`. The worker runs them; `$NAME` anywhere in a
+  prompt, `/skill NAME` and `/$NAME` load a skill. Other REPL commands answer
+  that they are the REPL's; `/text` that is no command goes to the model.
 - **Sessions**: `session/new` makes a uuid4 hex id and the chat
   `var/sessions/<project of cwd>/<id>/`. No shared or constant session name:
   each ACP session is its own chat. `cwd` must be an existing absolute dir.
@@ -207,12 +217,20 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Content**: text, base64 images (saved to `<chat>/attachments/`),
   embedded text resources, resource links. Client MCP servers (stdio, http)
   join `MCP_SERVERS` for the turn.
-- **Updates**: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`
-  (with `kind`, `locations`, `rawInput`), `tool_call_update`
-  (in_progress/completed/failed, preview ≤ 8192 chars).
+- **Updates** (`js/acp_updates.py`): `agent_message_chunk`,
+  `agent_thought_chunk` (a `messageId` per reply), `tool_call` (with `kind`,
+  `locations`, `rawInput`, an edit's diff), `tool_call_update`
+  (in_progress with a command's output each second, then completed/failed;
+  output ≤ 8192 chars, `rawOutput.exitCode` for a command), `usage_update`,
+  `session_info_update` after `/name`. A subagent's calls are titled
+  `[HANDLE] …`, and its `task` row stays open until it is done; a client that
+  advertises `subagents` gets child sessions instead. `compaction_update`
+  and `notice` (a retry) go to clients that advertise `session.compaction`
+  and `session.notices`.
 - **Permission**: every tool call goes through
-  `session/request_permission` with `allow` (allow_once) and `deny`
-  (reject_once); anything but `allow` refuses the call.
+  `session/request_permission` with `allow` (allow_once), `always`
+  (allow_always: that tool, until the session ends) and `deny`
+  (reject_once); any other answer refuses the call.
 - **Cancel vs steer**: after a `session/cancel` the turn starts no model call
   and no tool (`acp_turn._Client`). With no tool or subagent running it ends
   and the open prompt is then answered `stopReason: "cancelled"`; what the
@@ -221,9 +239,11 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   `session/prompt` in that time **steers**: the text joins at the next tool
   boundary. No prompt in time (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the
   worker's group, SIGKILL after 1 s.
-- **Models**: one config option `model` (select): `configured` plus every
-  cached `provider/model`; with `--model X` on the command line X is the
-  only choice. No modes.
+- **Options**: selects `model` (`configured` plus every cached
+  `provider/model`), `effort` (category `thought_level`) and `agent` (kind
+  chat). The choices are JSON in `<chat>/model`. With `--model X` on the
+  command line X is the only model; `-r` and `--agent` there take their
+  option away. No modes.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
   argument per row: `--acp`, optionally `--agent=slim`, `--model=prov/model`,

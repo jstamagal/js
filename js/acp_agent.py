@@ -7,7 +7,6 @@ import fcntl
 import json
 import mimetypes
 import os
-import re
 import signal
 import sys
 from base64 import b64decode
@@ -23,6 +22,7 @@ from acp.stdio import stdio_streams
 
 from . import (
     acp_commands,
+    acp_sessions,
     agent_catalog,
     atomic,
     command_line,
@@ -130,13 +130,6 @@ def _cwd(value: str) -> Path:
     if not path.is_absolute() or not path.is_dir():
         raise RequestError.invalid_params({"message": "cwd must be an existing absolute directory"})
     return path.resolve()
-
-
-def _session_marker(cwd: Path, session_id: str) -> Path:
-    """The chat of ACP session ``session_id`` started in ``cwd``: named by the
-    id, in the project's directory, where the worker's `--session` finds
-    it. Its `model` and `attachments/` sit beside its record."""
-    return session_store.project_folder(cwd) / session_id
 
 
 def _restored(marker: Path) -> Path:
@@ -283,7 +276,10 @@ class Agent:
             agent_info=acp.Implementation(name="js", version=version("js")),
             agent_capabilities=acp.AgentCapabilities(
                 mcp_capabilities=acp.McpCapabilities(http=True),
-                session_capabilities=acp.SessionCapabilities(resume=acp.SessionResumeCapabilities()),
+                load_session=True,
+                session_capabilities=acp.SessionCapabilities(
+                    resume=acp.SessionResumeCapabilities(), list=acp.SessionListCapabilities(),
+                    delete=acp.SessionDeleteCapabilities(), close=acp.SessionCloseCapabilities()),
                 prompt_capabilities=acp.PromptCapabilities(embedded_context=True, image=True),
             ),
         )
@@ -295,7 +291,7 @@ class Agent:
         servers = _servers(mcp_servers or [])
         session_id = uuid4().hex
         try:
-            _session_marker(path, session_id).mkdir(parents=True)
+            acp_sessions.marker(path, session_id).mkdir(parents=True)
         except OSError as exc:
             raise RequestError.internal_error({"message": f"Could not save ACP session: {exc}"}) from exc
         self.sessions[session_id] = Session(path, servers)
@@ -305,19 +301,55 @@ class Agent:
     async def resume_session(
         self, session_id: str, cwd: str, mcp_servers: list | None = None, **kwargs: Any,
     ) -> acp.ResumeSessionResponse:
+        options = self._reopen(session_id, _cwd(cwd), mcp_servers)
+        self._tell_commands(session_id, _cwd(cwd))
+        return acp.ResumeSessionResponse(config_options=options)
+
+    async def load_session(
+        self, session_id: str, cwd: str, mcp_servers: list | None = None, **kwargs: Any,
+    ) -> acp.LoadSessionResponse:
         path = _cwd(cwd)
-        if not re.fullmatch(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", session_id):
-            raise RequestError.invalid_params({"message": "Invalid ACP session ID"})
-        if not _session_marker(path, session_id).is_dir():
+        options = self._reopen(session_id, path, mcp_servers)
+        await acp_sessions.replay(acp_sessions.marker(path, session_id),
+                                  TurnUpdates(self.connection, session_id, path, shows=self.shows))
+        self._tell_commands(session_id, path)
+        return acp.LoadSessionResponse(config_options=options)
+
+    async def list_sessions(self, cwd: str | None = None, cursor: str | None = None,
+                            **kwargs: Any) -> acp.ListSessionsResponse:
+        return await asyncio.to_thread(acp_sessions.listed, cwd, cursor)
+
+    async def close_session(self, session_id: str, **kwargs: Any) -> acp.CloseSessionResponse:
+        """Stop the session's turn and forget the session: it can be resumed."""
+        session = self.sessions.pop(session_id, None)
+        if session is not None and (turn := session.turn) is not None and not turn.done():
+            if session.stop is not None:
+                session.stop.cancel()
+            self._stop(session)
+            await asyncio.wait({turn})
+        return acp.CloseSessionResponse()
+
+    async def delete_session(self, session_id: str, **kwargs: Any) -> acp.DeleteSessionResponse:
+        """Take a session off `session/list`. js keeps the chat, unless it is empty."""
+        session = self.sessions.get(session_id)
+        await self.close_session(session_id)
+        chats = [acp_sessions.marker(session.cwd, session_id)] if session is not None else [
+            folder / session_id for folder in session_store.folders() if session_store.name_problem(session_id) is None]
+        for chat in chats:
+            acp_sessions.hide(chat)
+        return acp.DeleteSessionResponse()
+
+    def _reopen(self, session_id: str, path: Path, mcp_servers: list | None) -> list[acp.SessionConfigOptionSelect]:
+        """Take up a saved chat: its options."""
+        chat = acp_sessions.marker(path, session_id)
+        if not chat.is_dir():
             raise RequestError.resource_not_found(session_id)
-        _restored(_session_marker(path, session_id))
+        _restored(chat)
         session = self.sessions.get(session_id)
         if session and session.turn is not None and not session.turn.done():
             raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
         self.sessions[session_id] = Session(path, _servers(mcp_servers or []))
-        self._tell_commands(session_id, path)
-        return acp.ResumeSessionResponse(config_options=self._options(
-            path, _chosen(_session_marker(path, session_id))))
+        return self._options(path, _chosen(chat))
 
     async def set_config_option(
         self, config_id: str, session_id: str, value: str | bool, **kwargs: Any,
@@ -325,7 +357,7 @@ class Agent:
         session = self.sessions.get(session_id)
         if session is None or not isinstance(value, str):
             raise RequestError.invalid_params({"message": "Unknown session or value"})
-        marker = _restored(_session_marker(session.cwd, session_id))
+        marker = _restored(acp_sessions.marker(session.cwd, session_id))
         with _session_lock(marker) as fd:
             chosen = _chosen(marker)
             options = self._options(session.cwd, chosen)
@@ -345,7 +377,7 @@ class Agent:
         session = self.sessions.get(session_id)
         if session is None:
             raise RequestError.invalid_params({"message": "Unknown session"})
-        marker = _restored(_session_marker(session.cwd, session_id))
+        marker = _restored(acp_sessions.marker(session.cwd, session_id))
         text, files = _prompt_parts(prompt, marker)
         if session.stop is not None:
             # A cancel and then a prompt is the client steering the turn: it

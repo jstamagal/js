@@ -1,0 +1,137 @@
+"""The saved chats an ACP client can list, open and take off its list."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from acp import RequestError, schema as acp
+
+from . import (
+    chat_title,
+    headless,
+    history_record,
+    memory,
+    paths,
+    session_binary,
+    session_index,
+    session_store,
+    skills,
+)
+from .acp_updates import TurnUpdates
+
+# The name `session/new` gives a chat.
+ACP_NAME = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
+# In a chat's directory: a client deleted it. Its record stays, and js itself
+# still lists it.
+HIDDEN = "acp-deleted"
+PAGE = 50
+TITLE_CHARS = 80
+# The user's own words in a prompt a client wrote around them, and what js puts in front.
+_USER = re.compile(r"<(user[\w-]*)>(.*?)</\1>", re.DOTALL)
+_SKILL = re.compile(r'\s*<skill_content name="[^"]+">.*?</skill_content>\s*', re.DOTALL)
+
+
+def marker(cwd: Path, session_id: str) -> Path:
+    """The directory of chat ``session_id`` of ``cwd``'s project, where the
+    worker's `--session` finds it. Its `model` and `attachments/` sit beside
+    its record."""
+    if session_store.name_problem(session_id) is not None:
+        raise RequestError.invalid_params({"message": "Invalid session ID"})
+    return session_store.project_folder(cwd) / session_id
+
+
+def _shown(row: dict) -> bool:
+    """Whether ``row`` of the index is a chat the user had, here or in the
+    REPL, rather than a subagent's or a script's."""
+    name = row["name"]
+    return (bool(row.get("user_turns") and row.get("cwd")) and not row.get("archived")
+            and Path(row["path"]).parent.parent.name == row["folder"]
+            and (bool(ACP_NAME.fullmatch(name)) or not row.get("job_id")
+                 and "repl" in (row.get("mode"), session_store.chat_kind(name)))
+            and not (Path(row["path"]).parent / HIDDEN).exists())
+
+
+def listed(cwd: str | None, cursor: str | None) -> acp.ListSessionsResponse:
+    """A page of the user's chats, the newest first, of ``cwd`` when given."""
+    try:
+        before = float(cursor) if cursor else float("inf")
+    except ValueError as exc:
+        raise RequestError.invalid_params({"message": "Invalid cursor"}) from exc
+    session_index.catch_up()
+    rows = [row for row in session_binary.run_json(["list", "--home", str(paths.home())])
+            if row["mtime"] < before and (cwd is None or row.get("cwd") == cwd) and _shown(row)]
+    page = sorted(rows, key=lambda row: -row["mtime"])[:PAGE]
+    return acp.ListSessionsResponse(
+        sessions=[acp.SessionInfo(
+            session_id=row["name"], cwd=row["cwd"], title=row.get("title") or _first_words(Path(row["path"])),
+            updated_at=datetime.fromtimestamp(row["mtime"], UTC).isoformat()) for row in page],
+        next_cursor=repr(page[-1]["mtime"]) if len(rows) > PAGE else None)
+
+
+def _first_words(session_file: Path) -> str | None:
+    """The first line the user wrote in a chat with no title."""
+    text = next((words for message in memory.retained_messages(session_file)
+                 if message.get("role") == "user" and (words := _words(message))), "")
+    if (inside := _USER.search(text)) is not None:
+        text = inside.group(2)
+    line = next((line for line in map(str.strip, text.splitlines()) if line), "")
+    return line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…"
+
+
+def _words(message: dict) -> str:
+    """What the user or the model says in ``message``, without what js added."""
+    if history_record.author(message):
+        return ""
+    text, attached = chat_title._content_text(history_record.said(message))
+    text = _SKILL.sub("", chat_title._NOTES.sub("", text)).strip() or (
+        f"/skill {name}" if (name := skills.user_invoked_skill(message.get("content"))) else "")
+    return "\n".join([*([text] if text else []), *(f"[{name}]" for name in attached)])
+
+
+def hide(chat: Path) -> None:
+    """Take a chat off the list; one that nothing was said in goes away."""
+    if not chat.is_dir():
+        return
+    (chat / HIDDEN).touch()
+    if not session_store.session_file_of(chat).exists():
+        for name in (HIDDEN, "model"):
+            (chat / name).unlink(missing_ok=True)
+        if not any(chat.iterdir()):
+            chat.rmdir()
+
+
+async def replay(chat: Path, updates: TurnUpdates) -> None:
+    """Tell a client the whole chat, a compaction's older messages too."""
+    results: dict[Any, dict] = {}
+    messages = memory.retained_messages(session_store.session_file_of(chat))
+    for message in messages:
+        if message.get("role") == "tool":
+            results[message.get("tool_call_id")] = message
+    for message in messages:
+        role = message.get("role")
+        if role == "user" and (words := _words(message)):
+            await updates.send(acp.UserMessageChunk(content=acp.TextContentBlock(text=words), message_id=str(uuid4())))
+        elif role == "assistant":
+            await _reply(message, results, updates)
+
+
+async def _reply(message: dict, results: dict[Any, dict], updates: TurnUpdates) -> None:
+    updates._next_message()
+    thought = message.get("reasoning_content") or "\n\n".join(
+        part.get("text") or part.get("thinking") or ""
+        for part in message.get("reasoning_parts") or message.get("reasoning_blocks") or ())
+    await updates.emit({"type": "reasoning", "delta": thought})
+    await updates.emit({"type": "text", "delta": _words(message)})
+    for call in message.get("tool_calls") or ():
+        function = call.get("function") or {}
+        name, args = str(function.get("name") or ""), function.get("arguments")
+        result = results.get(call.get("id"), {}).get("content") or ""
+        made = await updates.start_tool({"id": call.get("id"), "name": name, "arguments": args})
+        made.workers_due = 0  # its subagents have long ended
+        text, _failed = headless.result_text(result)
+        ok = headless.tool_result_summary(result, name, headless._arguments(args))["ok"]
+        await updates.emit({"type": "call_done", "id": call.get("id"), "ok": ok, "text": text})

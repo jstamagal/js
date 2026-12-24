@@ -148,10 +148,11 @@ js --agent slim -p "inspect the runtime and report risks"
 machine hosting the selected environment. In **Settings → Providers → Add
 provider → Show more → Local ACP command**, enter the path from
 `command -v js` as the executable, `--acp` as an argument, and `js` as the
-display name. Open a thread in the project and select the js provider. Leave
-the picker on the js default to use the session or configured model, or select
-a `provider/model` from the profile's saved model list. The selection survives
-a reconnect.
+display name. Open a thread in the project and select the js provider. The
+model picker has the configured model, marked `(default)`, and every
+`provider/model` of the profile's saved model list; beside it are the effort
+and the agent. Choices survive a reconnect. An agent chosen after the first
+message changes the tools; the chat keeps the prompt it started with.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
 enter `--acp`, `--agent` and `slim` in three rows. Add `--model` and your
@@ -162,7 +163,18 @@ same sources as a terminal run.
 
 T3 supplies the working directory and any session MCP servers. Each ACP
 session has its own saved js conversation, so T3 can resume it after a
-reconnect. Text responses, reasoning and tool activity stream into the thread.
+reconnect. A client can also list and open the project's saved chats, the ones
+of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
+Deleting one there takes it off the client's list and keeps it in js.
+
+The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
+menu your skills. `$NAME` anywhere in a message loads that skill. Any other
+REPL command answers that it works in the REPL.
+
+Text, reasoning and tool activity stream into the thread: the diff of an edit,
+the output of a command while it runs and the code it ended with, what each
+subagent does, how full the context is and what it cost, a compaction and a
+retried request.
 When js requests permission for a tool, T3 applies the thread's permission
 mode. A message sent while a turn runs steers it: T3 sends a cancel and then
 the prompt. After a cancel js starts no model call and no tool. A tool or
@@ -173,7 +185,7 @@ far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
 worker in the session directory. Conversation history and workspace files
 carry across prompts. In-memory shell, terminal and kernel handles last for
-the turn that opened them. The ACP input supports text, images and text
+the turn that opened them, and what a command left running ends with it. The ACP input supports text, images and text
 resources.
 
 ## Interactive REPL
