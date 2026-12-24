@@ -20,6 +20,7 @@ from js import (
     capped_process,
     context_budget,
     fset,
+    pieces,
     screen,
     setcmd,
     skills,
@@ -70,6 +71,15 @@ def test_the_names_lexers_share_are_the_ones_pygments_gives_them():
         if names := find_lexer_class(title).alias_filenames:
             shared.setdefault(module, set()).update(names)
     assert {module: set(names) for module, names in tool_display.SHARED_NAMES.items()} == shared
+
+
+@pytest.mark.parametrize("texts", [("a\t", "\tbc\t\td", "e\t"), ("12345678\t", "x"), ("漢\t", "é\t漢字\t", "z\t")])
+def test_a_tab_stops_at_the_column_its_whole_line_gives_it(texts):
+    line = "".join(texts)
+    want = ""
+    for char in line:
+        want += " " * (text_layout.TAB - sum(map(get_cwidth, want)) % text_layout.TAB) if char == "\t" else char
+    assert fset.to_plain(pieces.expanded([("", text) for text in texts])) == want
 
 
 def test_several_colours_from_one_read_are_each_colour_looked_up_alone():

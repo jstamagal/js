@@ -104,11 +104,15 @@ def expanded(line: Row) -> Row:
     out: Row = []
     column = 0
     for codes, text in line:
-        drawn, *rest = text.split("\t")
-        for part in rest:
-            drawn += " " * (TAB - (column + cells(drawn)) % TAB) + part
-        out.append((codes, drawn))
-        column += cells(drawn)
+        *before, last = text.split("\t")
+        drawn: list[str] = []
+        for part in before:
+            column += cells(part)
+            gap = TAB - column % TAB
+            drawn += part, " " * gap
+            column += gap
+        out.append((codes, "".join((*drawn, last))))
+        column += cells(last)
     return out
 
 
