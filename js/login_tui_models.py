@@ -100,9 +100,7 @@ class ModelFacts:
         if choice in self._found:
             return self._found[choice]
         provider_id, _slash, model = choice.partition("/")
-        context = output = None
-        price = None
-        images = None
+        context = output = price = images = None
         try:
             limits = (model_metadata.cached_server_limits(model, provider_id)
                       or model_metadata.lookup_limits(model, provider_id))

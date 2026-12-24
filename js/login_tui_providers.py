@@ -62,6 +62,7 @@ from .login_tui_kit import (
     search_line,
     typeahead_matches,
     wrap,
+    wrapped,
 )
 from .login_tui_settings import DefaultsView
 from .text_layout import elide
@@ -177,14 +178,13 @@ class ProvidersView(ListView):
         return (msgs.LOGIN_HINT_PROVIDERS if self.cursor < len(self.app.saved) else msgs.LOGIN_HINT_PROVIDERS_ADD).text()
 
     def key(self, key: str, data: str = "") -> bool:
-        ids = self.rows
-        pid = ids[self.cursor] if self.cursor < len(ids) else None
+        pid = self.current()
         step = page_keys(key, letters=True)
         if step is not None:
             self.move(step)
         elif key == "enter" and pid is not None:
             self.app.push(ProviderDetail(self.app, pid))
-        elif key == "a" or key == "enter" and self.cursor == len(ids):
+        elif key == "a" or key == "enter" and self.cursor == len(self.app.saved):
             open_add_picker(self.app)
         elif key in ("c", "enter"):
             self.app.push(ProviderForm(self.app, Draft("custom")))
@@ -217,7 +217,7 @@ def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
     facts = [msgs.LOGIN_FACT_SHAPE.text(shape=_shape(login, provider)),
              msgs.LOGIN_FACT_KEY.text(key=shown_key(login, app.hidden)),
              msgs.LOGIN_FACT_HEADERS.text(headers=shown_headers(login.provider_headers, app.hidden))]
-    lines: list[Line] = [[("plain", line)] for line in wrap(" · ".join(facts), room)]
+    lines = wrapped("plain", " · ".join(facts), room)
     defaults = login_defaults.render(login.defaults)
     lines.append([("quiet", elide(msgs.LOGIN_FACT_DEFAULTS.text(defaults=defaults or msgs.NONE_VALUE.text()), room))])
     status = provider_status(login, len(app.cache.get(pid, [])), provider)
@@ -579,7 +579,7 @@ class ProviderForm(View):
         lines += [[], self._button_line()]
         cursor = next((line for line, index in self.on_line.items() if index == self.cursor), self.button_line)
         if self.error:
-            lines += [[], *[[("bad", line)] for line in wrap(self.error, room)]]
+            lines += [[], *wrapped("bad", self.error, room)]
         f = self.fields[self.cursor]
         help_text = f.help
         if f.key == "key" and self.app.hidden and not logins.is_key_link(f.edit.text):
@@ -814,8 +814,8 @@ class FetchView(View):
             lines: list[Line] = [[], [("label", _spinner(elapsed)), ("value", msgs.LOGIN_FETCHING_FROM.text(url=url)),
                                       ("quiet", f"  {elapsed:.1f}s")]]
             return Body(lines=lines, foot=described(msgs.LOGIN_FETCH_HELP.text(), room))
-        lines = [[], [("bad", "✗ "), ("value", msgs.LOGIN_FETCH_FAILED.text(url=url))], []]
-        lines += [[("bad", line)] for line in wrap(self.error, room)]
+        lines = [[], [("bad", "✗ "), ("value", msgs.LOGIN_FETCH_FAILED.text(url=url))], [],
+                 *wrapped("bad", self.error, room)]
         return Body(lines=lines, foot=described(msgs.LOGIN_FETCH_FAILED_HELP.text(), room),
                     foot_title=[("bad", msgs.LOGIN_FETCH_FAILED_TITLE.text())])
 
@@ -960,7 +960,7 @@ class ModelChecklist(ListView):
                     ("", "  "), (tag_style, pad(tag, 10)), ("", " "), ("label", elide(defaults, defaults_w))]
 
         self.cursor = min(self.cursor, len(self.rows))
-        model = self.rows[self.cursor] if self.cursor < len(self.rows) else None
+        model = self.current()
         foot = self._describe(model, room) if model else described(msgs.LOGIN_ADD_MODEL_ID_HELP.text(), room)
         return self.listed(self.rows, draw, head=head, foot=foot,
                            foot_title=[("value", model or msgs.LOGIN_ADD_MODEL_ID.text())])
@@ -989,7 +989,7 @@ class ModelChecklist(ListView):
         return msgs.LOGIN_HINT_MODELS.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        model = self.rows[self.cursor] if self.cursor < len(self.rows) else None
+        model = self.current()
         step = page_keys(key, letters=self.filter is None)
         if step is not None:
             self.move(step)
@@ -1185,7 +1185,7 @@ class TestView(View):
             lines.append([("label", _spinner(elapsed)), ("quiet", msgs.LOGIN_TEST_WAITING.text(seconds=f"{elapsed:.1f}"))])
         elif self.error:
             lines.append([("bad", "✗ "), ("bad", msgs.LOGIN_TEST_FAILED_SHORT.text(seconds=f"{self.took:.1f}"))])
-            lines += [[("bad", line)] for line in wrap(self.error, room)]
+            lines += wrapped("bad", self.error, room)
         else:
             lines.append([("good", "✓ "), ("good", msgs.LOGIN_TEST_ANSWERED.text(seconds=f"{self.took:.1f}"))])
         return Body(lines=lines, foot=described(msgs.LOGIN_TEST_HELP.text(), room))
