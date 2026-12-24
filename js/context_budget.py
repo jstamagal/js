@@ -18,12 +18,10 @@ from typing import Any
 
 from .reasoning import narrates
 
-# A word run (any script) or one punctuation/symbol character. The old first
-# branch was ASCII-only and the second excluded \w, so CJK and accented letters
-# matched neither and were never counted: 800 chars of Japanese estimated at the
-# chars/4 floor (200). An all-ASCII run still takes the len/6 branch below, so
-# English estimates do not move; a run with any non-ASCII letter takes len/2.
-_TOKENISH_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
+# A token is six characters of a word or one punctuation or symbol character;
+# of a word with any letter outside ASCII, two characters.
+_TOKENISH_RE = re.compile(r"\w{1,6}|[^\w\s]")
+_WORD_RE = re.compile(r"\w+")
 
 
 @dataclass(frozen=True)
@@ -123,17 +121,12 @@ def _estimate_str(s: str, ratio: float) -> int:
 
 
 def _count_str(s: str, ratio: float) -> int:
-    char_floor = math.ceil(len(s) / ratio)
-    lexical = 0
-    for match in _TOKENISH_RE.finditer(s):
-        piece = match.group(0)
-        if len(piece) == 1 and not piece.isalnum() and piece != "_":
-            lexical += 1
-        elif piece.isascii():
-            lexical += max(1, math.ceil(len(piece) / 6))
-        else:
-            lexical += max(1, math.ceil(len(piece) / 2))
-    return max(1, char_floor, lexical)
+    lexical = len(_TOKENISH_RE.findall(s))
+    if not s.isascii():
+        for word in _WORD_RE.findall(s):
+            if not word.isascii():
+                lexical += math.ceil(len(word) / 2) - math.ceil(len(word) / 6)
+    return max(1, math.ceil(len(s) / ratio), lexical)
 
 
 def _jsonish(value: Any) -> str:
