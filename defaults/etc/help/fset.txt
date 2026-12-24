@@ -2,7 +2,7 @@
 # then its help, indented four spaces. Lines starting with # are comments.
 # A colour is #rrggbb, a palette slot 00-98, or $NAME of another colour;
 # a|b takes the first that resolves; empty is the terminal's own colour.
-# Each COLOR_* but COLOR_SUMMARY_* is a palette slot in js/fset, so a theme's palette repaints it. PALETTE_00..PALETTE_98 are the mIRC
+# Each COLOR_* but COLOR_SUMMARY_* is a palette slot in defaults/etc/fset, so a theme's palette repaints it. PALETTE_00..PALETTE_98 are the mIRC
 # palette; every message's format is named after its js/messages.py entry.
 # FORMAT and PALETTE below are not entries: they explain every format and
 # every palette slot.
@@ -27,7 +27,7 @@ FORMAT
     the glyph red, the words in the terminal's colour and the setting's
     name red. A message's default format is its text with $N for each
     field and $N- for the last, after %G and a space when it is a line
-    where js reports its own state; js/fset draws a failure's glyph in
+    where js reports its own state; defaults/etc/fset draws a failure's glyph in
     slot 04 and a warning's in slot 07.
 
 PALETTE
@@ -43,12 +43,12 @@ PALETTE
 THEME
     A palette under the entries set here: the file ~/.js/etc/themes/THEME, else
     the built-in defaults/etc/themes/THEME. A theme file holds fset PALETTE_nn #rrggbb lines and nothing
-    else. Empty, the default, is no theme: the palette is js/fset's. A
+    else. Empty, the default, is no theme: the palette is defaults/etc/fset's. A
     name with no file, or a file with any other line, is refused.
 
 HOST_COLOR
     This box's colour, for the prompt, the speaker marks and the status
-    bar's accent. Empty leaves js/fset's own.
+    bar's accent. Empty leaves defaults/etc/fset's own.
 
 CODE_STYLE
     The Pygments style code in answers and tool exchanges is highlighted in.
