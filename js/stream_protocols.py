@@ -59,6 +59,11 @@ class ReasoningBlocks:
             else:
                 block.setdefault(key, value)
 
+    @property
+    def later(self) -> bool:
+        """Whether the reply is past its first block."""
+        return len(self._parts) > 1
+
     def blocks(self) -> list[dict[str, Any]] | None:
         if self._whole is not None:
             return valid_reasoning_blocks(self._whole)

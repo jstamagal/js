@@ -8,7 +8,7 @@ from typing import Any
 
 from .control_sequences import clean
 from .display import agent_speaker, hang, user_line
-from .history_record import author
+from .history_record import author, said
 from .rich_text import render_markdown
 from .text_layout import wrap_words
 
@@ -53,7 +53,7 @@ def resume_parts(messages: list[dict], count: int, *, width: int,
                if message.get("role") == "tool" and message.get("tool_call_id")}
     for message in tail:
         role = message.get("role")
-        text = clean(content_text(message.get("content"))).strip("\n")
+        text = clean(content_text(said(message))).strip("\n")
         if role == "user":
             if author(message) is None:
                 yield "text", user_line(text)

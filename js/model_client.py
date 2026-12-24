@@ -44,6 +44,7 @@ from . import (
     tool_result_messages,
 )
 from .loading import load
+from .reasoning import is_narration, narrates
 from .sampling import Sampling
 
 
@@ -386,6 +387,13 @@ async def _stream_async(
     deadline = asyncio.timeout(None)
     waiting = stream_transport.FirstByteWait()
     first_byte = False
+    # The text of each reasoning block. Only the end of a Claude block tells
+    # whether it is narration, which so far followed a block of reasoning: the
+    # first shows as it comes, a later one once it is whole. Over chat
+    # completions that is when the reply is (`stream_model_async`).
+    thoughts: dict[str, list[str]] = {}
+    claude = isinstance(model.provider, AnthropicCompatibleProvider)
+    collected = stream_protocols.reasoning_blocks_sink.get()
 
     def sent() -> None:
         if first_byte:
@@ -426,8 +434,16 @@ async def _stream_async(
                         stream_provider_metadata = event_metadata
                     if isinstance(event, ai.events.TextDelta):
                         on_text(event.chunk)
-                    elif isinstance(event, ai.events.ReasoningDelta) and on_reasoning is not None:
-                        on_reasoning(event.chunk)
+                    elif isinstance(event, ai.events.ReasoningDelta):
+                        thoughts.setdefault(event.block_id, []).append(event.chunk)
+                        if on_reasoning is not None and not (len(thoughts) > 1 if claude else collected and collected.later):
+                            on_reasoning(event.chunk)
+                    elif isinstance(event, ai.events.ReasoningEnd) and event.block_id in thoughts:
+                        whole = "".join(thoughts[event.block_id])
+                        if narrates(event.provider_metadata):
+                            on_text(whole)
+                        elif on_reasoning is not None and len(thoughts) > 1 and claude:
+                            on_reasoning(whole)
                     elif isinstance(event, ai.events.StreamEnd):
                         finish_reason = event.finish_reason
     except Exception as exc:
@@ -445,8 +461,13 @@ async def _stream_async(
         waiting.end()
     elapsed_s = time.perf_counter() - start
 
-    text = stream.text
-    reasoning = stream.message.reasoning
+    text = reasoning = ""
+    for part in stream.message.parts:
+        thought = isinstance(part, ai.types.messages.ReasoningPart)
+        if thought and not narrates(part.provider_metadata):
+            reasoning += part.text
+        elif thought or isinstance(part, ai.types.messages.TextPart):
+            text += part.text
     provider_metadata = (
         getattr(stream.message, "provider_metadata", None)
         or stream_provider_metadata
@@ -664,6 +685,16 @@ async def _stream_with_model(
         blocks = collected.blocks()
         if blocks is None:
             return result
+        words = ["", ""]
+        for n, block in enumerate(blocks):
+            text, spoken = block.get("thinking") or "", is_narration(block.get("signature"))
+            words[spoken] += text
+            if spoken:
+                on_text(text)
+            elif n and text and collected.later and on_reasoning is not None:
+                on_reasoning(text)
+        if words[True]:
+            result = replace(result, text=words[True] + result.text, reasoning=words[False])
         return replace(result, reasoning_blocks=blocks)
     except routing.ProviderNotLoggedInError:
         raise

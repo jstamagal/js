@@ -127,7 +127,7 @@ class Conversation:
         cut it short on the way (`history_record.turn_answer`), or ""."""
         for end in range(len(self.messages), 0, -1):
             message = self.messages[end - 1]
-            if message.get("role") == "assistant" and message.get("content"):
+            if message.get("role") == "assistant" and history_record.said(message):
                 return history_record.turn_answer(self.messages[:end])
         return ""
 

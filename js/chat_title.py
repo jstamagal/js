@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import model_roles, paths, session_catalog, settings as _settings
+from . import history_record, model_roles, paths, session_catalog, settings as _settings
 
 ROLE = "smol"
 MAX_TITLE = 120
@@ -154,7 +154,7 @@ def thread_sections(messages: list[dict]) -> list[tuple[str, str]]:
         role = message.get("role")
         if role not in ("user", "assistant"):
             continue
-        text, attached = _content_text(message.get("content"))
+        text, attached = _content_text(history_record.said(message))
         text = text.strip()
         if attached:
             text = "\n".join(filter(None, [text, f"[Attachments: {', '.join(attached)}]"]))

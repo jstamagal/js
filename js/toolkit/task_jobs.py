@@ -370,9 +370,8 @@ class Worker:
 
     def latest_text(self) -> str:
         """The text it last wrote, stripped; "" before it wrote any."""
-        return next((m["content"].strip() for m in reversed(list(self.messages or ()))
-                     if m.get("role") == "assistant" and isinstance(m.get("content"), str)
-                     and m["content"].strip()), "")
+        return next((text.strip() for m in reversed(list(self.messages or ())) if m.get("role") == "assistant"
+                     and isinstance(text := history_record.said(m), str) and text.strip()), "")
 
     def detail(self) -> list[str]:
         """What a detailed look shows beneath its line: its task, the tools

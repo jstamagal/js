@@ -389,7 +389,9 @@ Reasoning is hidden: `REASONING_DISPLAY` 0, the default. At `1` it streams in an
 folds to one line, `N tok reasoning`, when the answer starts, `2` leaves it visible,
 and `3` also puts the provider's token count on the open block. Off the screen (`js -p`) nothing can unfold a block, so reasoning never folds there: levels 1 to 3 print its text, and the count line after it when the provider gives one. In the screen, **Ctrl-O** unfolds or folds one block, reasoning or a folded tool row (see [Folds](#folds)),
 without changing the input line. `/save` persists the setting. Hiding or folding
-reasoning never removes it from session history or provider replay.
+reasoning never removes it from session history or provider replay. What the
+agent says before a tool call is never reasoning: Claude sends a longer remark as
+a summary in a thinking block, and js shows it as the agent's words at every level.
 
 The line above the input is the status bar: `[HH:MM] provider/model context`
 on the left, `agent/session cache N% cost` on the right, and while a turn runs a

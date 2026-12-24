@@ -8,9 +8,11 @@ transport, so these pin what reaches the endpoint.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable
 from dataclasses import replace
+from types import SimpleNamespace
 
 import ai
 import httpx2
@@ -25,7 +27,9 @@ from js import (
     microcompact,
     model_client,
     request_params,
+    resume_view,
     runtime,
+    session_text,
     tool_calls,
 )
 from js.config import InvocationSources, from_env
@@ -813,6 +817,64 @@ def test_a_reply_cut_off_after_its_tool_calls_replays_with_its_blocks_in_order(c
     _turn(cfg, messages, context)
 
     assert _assistant_blocks(wire.bodies[1])[-1] == reply
+
+
+def _signature(kind: bytes) -> str:
+    """A signature with the header Claude's carry: its length, versions and, as field 8, what kind of block it signs."""
+    return base64.b64encode(b"\x08\x04\x12\x90\x09\x0a\x11\x08$\x18\x028\x01B" + bytes([len(kind)]) + kind
+                            + b"\x12\x0c" + bytes(range(80))).decode()
+
+
+# A longer remark before a tool call, as claude-opus-5-6 sends it: no text block, but a second thinking block that sums it up.
+_NARRATED = [
+    {"type": "thinking", "thinking": "Which file first?", "signature": _signature(b"thinking")},
+    {"type": "thinking", "thinking": "The log points at the parser. I'm reading it next.\n\n", "signature": _signature(b"narration")},
+    {"type": "tool_use", "id": "toolu_1", "name": "no_such_tool", "input": {"path": "a"}},
+]
+_THOUGHT_TWICE = [_NARRATED[0], {**_NARRATED[1], "signature": _signature(b"thinking")}, _NARRATED[2]]
+
+
+@pytest.mark.parametrize(("reply", "spoken"), [(_NARRATED, True), (_THOUGHT_TWICE, False)], ids=["narration", "thinking"])
+@pytest.mark.parametrize("level", [0, 1, 2, 3])
+def test_narration_is_shown_as_the_agents_words_and_goes_back_as_it_came(claude, reply, spoken, level):
+    cfg, wire, context = claude
+    cfg.settings["REASONING_DISPLAY"] = level
+    wire.script = [{"blocks": reply, "stop": "tool_use"}, {"blocks": [{"type": "text", "text": "ok"}], "stop": "end_turn"}]
+    messages, events = [{"role": "user", "content": "go"}], []
+    telemetry = runtime.Telemetry(None)
+    telemetry.sink = SimpleNamespace(emit=events.append)
+    one_turn(cfg, "SYSTEM", messages, telemetry, tool_context=context, trace_override=False)
+
+    shown = {name: "".join(event.fields["text"] for event in events if event.name == name) for name in ("answer", "reasoning")}
+    remark = reply[1]["thinking"]
+    assert shown == {"answer": (remark if spoken else "") + "ok", "reasoning": "Which file first?" + ("" if spoken else remark)}
+    # The provider gets its blocks back byte for byte, signatures included.
+    assert _assistant_blocks(wire.bodies[1])[0] == reply
+    assert messages[1]["content"] == ""
+
+
+def test_what_js_keeps_of_a_narration_is_what_the_agent_said(claude, monkeypatch, tmp_path):
+    cfg, wire, context = claude
+    wire.script = [{"blocks": _NARRATED, "stop": "tool_use"}, {}]
+    messages = [{"role": "user", "content": "go"}]
+    _first_round(cfg, messages, context)
+    remark = _NARRATED[1]["thinking"]
+    record = messages[1]
+    assert history_record.said(record) == remark and record["reasoning_content"] == "Which file first?"
+    assert history_record.turn_answer(messages[:2]) == remark
+    assert remark.strip() in "".join(part for kind, part in resume_view.resume_parts(messages, 1, width=200) if kind == "text")
+    memory.persist_messages(cfg.session_file, messages, memory.stamp_for("claude-sonnet-5-5", "anthropic", "high"))
+    assert any(remark.strip() in "\n".join([row.label, *row.lines]) for row in session_text.current(cfg.session_file).rows())
+    summary = compaction_summary.serialize_conversation(messages, tool_result_chars=1000)
+    assert f"[Assistant]: {remark}" in summary and remark not in summary.partition("[Assistant]")[0]
+
+    # Another model cannot take the signed block: it gets the words as text, and so does this one once js drops signatures.
+    dropped = [dict(message) for message in messages]
+    history_record.drop_signed_reasoning(dropped)
+    for history, model in ((messages, "claude-opus-5-5"), (dropped, "claude-sonnet-5-5")):
+        [reply] = [m for m in history_record.history_to_ai_messages("SYSTEM", history, provider_id="anthropic", model_id=model)
+                   if m.role == "assistant"]
+        assert reply.text == remark
 
 
 def test_a_deduplicated_batch_stores_text_in_the_same_order_as_its_call_offsets(claude):

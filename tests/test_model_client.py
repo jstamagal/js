@@ -5,6 +5,7 @@ No network calls. All model interactions use a public ``ai.models.Stream``.
 
 from __future__ import annotations
 
+import base64
 from types import SimpleNamespace
 
 import ai
@@ -13,6 +14,7 @@ import ai.types.events
 import ai.types.messages
 import ai.types.tools
 import ai.types.usage
+import httpx2
 import pytest
 from turn_driver import one_turn
 
@@ -737,6 +739,40 @@ def test_streamed_reasoning_block_fragments_join_by_index():
         {"type": "thinking", "thinking": "Let me think.", "signature": "sig-123"},
         {"type": "redacted_thinking", "data": "opaque"},
     ]
+
+
+@pytest.mark.parametrize("kind", [b"narration", b"thinking"])
+def test_narration_over_chat_completions_is_text_and_its_block_is_kept(monkeypatch, kind):
+    def fragment(index, text="", **extra):
+        delta = {"reasoning_content": text} if text else {}
+        return _cpa_chunk({**delta, "reasoning_blocks": [{"index": index, "type": "thinking", "thinking": text, **extra}]})
+
+    def signature(name):
+        return base64.b64encode(b"\x08\x04B" + bytes([len(name)]) + name + bytes(range(60))).decode()
+
+    chunks = [fragment(0, "Which file first?"), fragment(0, signature=signature(b"thinking")),
+              fragment(1, "The log points "), fragment(1, "at the parser."), fragment(1, signature=signature(kind)),
+              _cpa_chunk({"tool_calls": [{"index": 0, "id": "t1", "type": "function",
+                                          "function": {"name": "read", "arguments": "{}"}}]}), _cpa_chunk({}, "tool_calls")]
+    body = "".join(f"data: {chunk.model_dump_json(exclude_none=True)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(
+        lambda _request: httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=body.encode())))
+    monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
+    spoken, thought = [], []
+    result = model_client.stream_model(
+        model_id="claude-opus-5-6", provider_id="cliproxyapi", provider_base_url="http://cpa.test/v1", provider_api_key="k",
+        messages=[ai.user_message("go")], tools=None, max_output_tokens=100, reasoning_effort=None,
+        on_text=spoken.append, on_reasoning=thought.append)
+
+    remark = "The log points at the parser."
+    assert ("".join(spoken), "".join(thought)) == (
+        (remark, "Which file first?") if kind == b"narration" else ("", "Which file first?" + remark))
+    assert (result.text, result.reasoning) == ("".join(spoken), "".join(thought))
+    assert [block["thinking"] for block in result.reasoning_blocks] == ["Which file first?", remark]
+    record = history_record.assistant_record(
+        result.assistant_message, [], reasoning_content=result.reasoning, reasoning_blocks=result.reasoning_blocks,
+        provider_metadata=None, incomplete_reason=None, provider_id="cliproxyapi", model_id="claude-opus-5-6")
+    assert history_record.said(record) == "".join(spoken) and record["content"] == ""
 
 
 def test_a_non_streaming_reply_gives_its_blocks_whole():
