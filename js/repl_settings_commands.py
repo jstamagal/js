@@ -151,6 +151,17 @@ def mark_saved(state: ReplState, cfg: Config) -> None:
     }
 
 
+def mark_brought(state: ReplState, cfg: Config, *, model: bool, effort: bool) -> None:
+    """A change of agent brought the model or the effort there is now: `/save`
+    compares with it, as it does with those of the agent js started on."""
+    if state.saved is None:
+        return
+    if model:
+        state.saved["model"] = _model_said(state.route(cfg))
+    if effort:
+        state.saved["settings"]["EFFORT"] = state.settings["EFFORT"]
+
+
 def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config, *,
                           route: Callable[[], None] | None = None) -> str | None:
     """Print a settings verb's output and carry changed keys into live state.

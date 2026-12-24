@@ -1440,11 +1440,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         settings.set_dotted(live_settings, ("EFFORT",), resumed_reasoning)
     if args.max_out is not None:
         settings.set_dotted(live_settings, ("OUTPUT_TOKENS_MAX",), args.max_out)
-    elif (prompt_spec.max_output_tokens is not None
-          and settings.get_dotted(live_settings, ("OUTPUT_TOKENS_MAX",), None) is None):
-        # Agent default from agent.yaml — seed the per-turn source of truth so
-        # it survives the per-turn rebuild (ReplState.config_for_turn). Config/env/--max-out win.
-        settings.set_dotted(live_settings, ("OUTPUT_TOKENS_MAX",), prompt_spec.max_output_tokens)
     state = live_state(
         cfg, prompt_spec,
         messages=opened.messages,

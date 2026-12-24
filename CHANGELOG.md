@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now.
 
+- **`/save` writes an `OUTPUT_TOKENS_MAX` you set to the agent's own `max_tokens`.** It took your number for the agent's and left it out.
+
 - **js ships no model: you name yours, by role.** A role is a main model, fallbacks in order, as many as you like, and an effort: `"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"}` in `MODEL_ROLES`, or `"tiny": "cpa/gpt-6-luna"`. Its name works wherever a model's does: `js -m tiny -p "say hi"`, `/model tiny`, `JS_MODEL`, `model:` in an agent.yaml, the task tool. `MODEL` is now the role `default`; a plain model there still works, without fallbacks. With nothing set a prompt says `model: none is set; run js --login`, and chats get no title. `js --login` shows each role's main model and fallbacks: Enter sets the first, `f` opens the rest, and the first login you save offers to fill `default`.
 
 - **When a model fails for good, js goes on with the next one of its role**: at once when it has no credit, no valid key or does not exist, else after the retries, in the main chat and in subagents too. One line says what failed, why, and what runs now, and the role stays there for the rest of the run.

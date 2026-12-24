@@ -145,8 +145,10 @@ async def go_on_as(state: ReplState, agent: str) -> str | None:
     if not resumed.stays:
         asks = settled.config.asks
         now, state.asked = config.apply_route(now, routing.resolve(asks), asks=asks), None
-    if resumed.layer != state.live_resume:
+    brought_effort = resumed.layer != state.live_resume
+    if brought_effort:
         state.live_resume, state.settings["EFFORT"] = resumed.layer, (cfg.settings or {}).get("EFFORT")
+    repl_settings_commands.mark_brought(state, now, model=not resumed.stays, effort=brought_effort)
     turns.cfg = now
     state.system, state.prompt_spec = settled.system, spec
     state.tool_registry, state.tool_selectors = settled.registry, spec.tool_selectors
