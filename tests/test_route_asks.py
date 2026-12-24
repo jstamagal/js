@@ -142,6 +142,16 @@ def test_a_key_typed_on_its_own_follows_a_model_but_not_a_provider(home):
     assert chat.set("PROVIDER alpha").route[1:] == ("alpha", *ALPHA)
 
 
+@pytest.mark.parametrize("held", [{"PROVIDER": "alpha"}, {"BASE_URL": "http://one.test/v1"}])
+def test_a_key_typed_after_m_left_a_configured_endpoint_stays_with_its_provider(home, held):
+    configure(home, MODEL="m", **held)
+    chat = Chat(run_assembly.route(start(), "beta/n")).set("API_KEY typed-key")
+    assert chat.route == ("n", "beta", BETA[0], "typed-key")
+    beside = run_assembly.route(chat.state.config_for_turn(chat.cfg), "alpha/m")
+    assert route(beside) == ("m", "alpha", *ALPHA)
+    assert chat.model("alpha/m").route == ("m", "alpha", *ALPHA)
+
+
 def test_a_key_set_with_a_url_does_not_follow_another_url(home):
     configure(home, MODEL="m", PROVIDER="openai-completions", BASE_URL="http://one.test/v1", API_KEY="one-key")
     chat = Chat(start())

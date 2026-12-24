@@ -205,10 +205,10 @@ def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str,
 @dataclass(frozen=True)
 class _Point:
     """Where the asks read so far lead, before the login fills in. ``chosen``:
-    an ask named the provider itself, not in front of a model id; ``pinned``:
-    the PROVIDER setting did. ``general``: ``api_key`` was asked for with no
-    chosen provider and no URL to go with, so it is the key for whichever
-    provider a model id names. ``exact``: ``model`` was said
+    an ask so far named a URL, or a provider itself and not in front of a
+    model id; ``pinned``: the PROVIDER setting names the provider in use.
+    ``general``: ``api_key`` was asked for before anything was chosen, so it
+    is the key for whichever provider a model id names. ``exact``: ``model`` was said
     with its provider, or as the endpoint's own id."""
 
     model: str = ""
@@ -227,7 +227,7 @@ class _Point:
 def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
     """``at`` on another provider: the URL, key and headers stay behind."""
     return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {},
-                          "chosen": False, "pinned": False, "general": False, **changes})
+                          "pinned": False, "general": False, **changes})
 
 
 def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
@@ -249,7 +249,7 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, st
         # first URL typed is that URL's.
         paired = sources.get("API_KEY") == ask.source != sources.get("BASE_URL")
         stays = not at.api_key or at.base_url in (None, ask.base_url) or paired
-        at = replace(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in)
+        at = replace(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in, chosen=True)
     if ask.api_key:
         at = replace(at, api_key=ask.api_key, general=not at.chosen)
     if ask.headers:
