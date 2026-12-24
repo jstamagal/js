@@ -101,6 +101,27 @@ def test_text_the_throttle_held_back_is_drawn_when_no_more_text_comes():
     assert "swarm-pick untouched." in ANSI.sub("", live.events[-1][1])
 
 
+def test_an_answer_drawn_in_parts_is_the_one_drawn_at_its_end():
+    code = "\n".join(f"def step_{n}(value):\n    return value + {n}\n" for n in range(400))
+    paragraph = "Some **words** and `code` in it.\n\n- one\n- two\n\n"
+    text = f"{paragraph * 9}```python\n{code}```\n\n{paragraph * 9}See [the docs][1].\n\n{paragraph}[1]: https://example.org/docs\n"
+
+    async def steadily(sink: display.Display) -> None:
+        for start in range(0, len(text), 200):
+            sink.chunk(text[start:start + 200])
+            await asyncio.sleep(0.001)
+        sink.finish()
+
+    whole, live = RecordingLive(), RecordingLive()
+    display.Display(lambda _text: None, live=whole, refresh_s=60)._commit(text)
+    asyncio.run(steadily(display.Display(lambda _text: None, live=live, refresh_s=0.003)))
+    commits = [drawn for kind, drawn in live.events if kind == "commit"]
+
+    assert "".join(commits) == whole.events[0][1]
+    # What is finished is not drawn again: the live part stays short.
+    assert max(drawn.count("\n") for kind, drawn in live.events if kind == "update") < len(text.split("\n")) / 2
+
+
 def test_not_a_terminal_writes_plain_bytes_as_they_arrive():
     out = io.StringIO()
     sink = display.Display.for_stream(out)

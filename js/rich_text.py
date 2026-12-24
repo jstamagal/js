@@ -6,6 +6,7 @@ Markdown parser.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -23,6 +24,10 @@ from .text_layout import cells, char_width
 # as `Reading` parses the text inside each block.
 _PARSER = (MarkdownIt("commonmark", {"html": False})
                   .enable("strikethrough").enable("table").disable(["text_join", "inline"]))
+
+
+# A bracket that opens no box to tick.
+_LINK_NAME = re.compile(r"\[(?![ xX]?\])")
 
 
 class Reading:
@@ -49,6 +54,21 @@ class Reading:
                     _PARSER.inline.parse(token.content, _PARSER, environment, children)
                 self._inline[token.content] = token.children = children
         return tokens
+
+    def finished(self, tokens: list[Token]) -> int:
+        """How many of the ``tokens`` last parsed are blocks that more text
+        does not change: all but the last block, and none from the first that
+        may name a link (`[docs]`) the text defines later. Text that defines
+        links stays whole, as what follows may name them."""
+        if self._references:
+            return 0
+        done = 0
+        for index, token in enumerate(tokens):
+            if not token.level and token.map:
+                done = index
+            if any(child.type == "text" and _LINK_NAME.search(child.content) for child in token.children or ()):
+                break
+        return done
 
 
 _HEADINGS = {"h1": "1;4", "h5": "3", "h6": "2"}
