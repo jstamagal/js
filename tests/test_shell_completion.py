@@ -323,8 +323,8 @@ def test_a_home_with_nothing_in_it_or_broken_files_is_silent(kind, tmp_path, cap
 def test_the_helper_loads_nothing_but_the_standard_library():
     code = ("import sys; before = set(sys.modules); from js import complete_values as c; "
             "[c.values(kind) for kind in c.KINDS]; print(*{m.split('.')[0] for m in set(sys.modules) - before}); "
-            "print(*(m for m in sys.modules if m.startswith('js.')))")
+            "print(*(m for m in sys.modules if m.startswith('js.') or m in ('dataclasses', 'inspect')))")
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True, cwd=ROOT)
     loaded, of_js = done.stdout.splitlines()
     assert set(loaded.split()) - sys.stdlib_module_names == {"js"}
-    assert of_js == "js.complete_values"
+    assert of_js == "js.lazy js.complete_values"  # and neither of the two slow ones
