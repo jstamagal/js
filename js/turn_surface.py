@@ -37,7 +37,7 @@ def forget_unsaved() -> None:
 
 class SurfaceJournal:
     def __init__(self, session_file: Path | str | None, *, agent_id: str, registry: Any):
-        unsaved = session_file is not None and Path(session_file).resolve() == Path(os.devnull)
+        unsaved = session_file is not None and os.path.realpath(session_file) == os.devnull
         if unsaved:
             session_file = None
         self._file = session_file

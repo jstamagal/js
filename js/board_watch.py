@@ -153,7 +153,7 @@ def kept_in(context: Any) -> Path | None:
     """The file in ``context``'s chat that keeps the folders its runs made
     or added; None for a run that saves no chat."""
     session = getattr(getattr(context, "config", None), "session_file", None)
-    if not session or Path(session) == Path(os.devnull):
+    if not session or str(session) == os.devnull:
         return None
     return session_store.chat_of(Path(session)) / paths.OWN_FOLDERS_FILE
 

@@ -134,7 +134,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
     session, and ``why``: its depth, where its model and effort came from
     and how full its tree is."""
     session = Path(cfg.session_file)
-    saved = session != Path(os.devnull)
+    saved = str(session) != os.devnull
     return {
         "agent": agent,
         "kind": _CALL.get().kind,
@@ -309,7 +309,7 @@ def _session_file_for_id(sessions_dir: Path, session_id: str) -> Path:
 def worker_session(session_file: Path):
     """Hold one worker's conversation through replay, execution and
     persistence: its chat's directory, held alone (`oslock.ChatHold`)."""
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         yield
         return
     chat = session_store.chat_of(session_file.resolve())
@@ -326,7 +326,7 @@ def _child_cfg(cfg: Any, parent_file: Path, agent: str, session_id: str | None) 
     them: the one ``session_id`` names, else a new one, filed in the parent
     chat's `agents/`. A parent that is not saved has children that are not
     saved either."""
-    if parent_file == Path(os.devnull):
+    if str(parent_file) == os.devnull:
         session_file = parent_file
     elif session_id:
         session_file = _session_file_for_id(cfg.sessions_dir, session_id)
@@ -354,7 +354,7 @@ def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
     """The role the finished subagent of chat ``session_id`` ran for."""
-    if not session_id or Path(parent_cfg.session_file) == Path(os.devnull):
+    if not session_id or str(parent_cfg.session_file) == os.devnull:
         return None
     chat = session_store.chat_of(Path(parent_cfg.session_file)) / paths.AGENTS_DIR / Path(session_id)
     role = (last_stamp(session_store.session_file_of(chat)) or {}).get("role")
@@ -405,7 +405,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     cfg = routed.changed(
         agent_id=agent,
         agent_dir=parent_cfg.agent_dir.parent / agent,
-        sessions_dir=(parent_cfg.sessions_dir if parent_file == Path(os.devnull)
+        sessions_dir=(parent_cfg.sessions_dir if str(parent_file) == os.devnull
                       else session_store.chat_of(parent_file) / paths.AGENTS_DIR),
         prompts_dir=prompt_cfg.prompts_dir,
         # --no-mcp is the whole run's: no subagent of it has a server either.
@@ -546,7 +546,7 @@ async def _run_one_task_async(
     worker = task_jobs.CURRENT_WORKER.get()
     seat, registry = worker.seat, settled.registry
     session_file = Path(cfg.session_file)
-    saved = session_file != Path(os.devnull)
+    saved = str(session_file) != os.devnull
 
     def prepared() -> Any:
         """Its prompt, which may run shell commands, and the board's shim,

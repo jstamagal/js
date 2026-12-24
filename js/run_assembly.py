@@ -152,7 +152,7 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
     effort as the resume layer when it names no effort, itself or by a role.
     The effort is the session's own choice, kept even when it equals what the
     model would pick."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         return Resume(model=model)
     left = session_catalog.agent_left(cfg.session_file, session_catalog.agent_of(cfg))
     stamp = last_stamp(cfg.session_file)
