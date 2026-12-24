@@ -664,7 +664,7 @@ last stamp (see below) unless the run names them with `--model` or
 `--reasoning`; `--model` beats the stamp. When the stamped provider is neither
 the configured one nor logged in, the session runs on the configured model
 and js prints one line naming the stamped model and the one it continues on.
-`--last` resumes the agent's most recently started session, wherever it is
+`--last` resumes the agent's most recently used session, wherever it is
 filed, with the agent that session has now; `--agent NAME --last` passes over
 the ones that went on with another agent.
 
@@ -726,7 +726,7 @@ under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative
 traversal is rejected after resolution.
 
 A subagent run is filed inside the chat that started it, as
-`<chat>/agents/<agent>-NN/`, numbered from 01 per agent; its start record
+`<chat>/agents/<agent>-NN/`, one above the agent's highest number there, from 01; its start record
 names its parent by the parent's path under `~/.js/var/sessions`
 (`parent_session`), so the link survives the home moving. The children of an
 unsaved run are not saved either.
@@ -820,11 +820,13 @@ first letter typed lists at once too.
 
 The list and the search read `~/.js/var/cache/sessions.sqlite`: each session's
 summary, its message rows, and an FTS5 table of its text with prefix indexes.
-Every write to a session updates its entry (a turn's saves between tool
-batches wait for the turn's end). Before the picker opens (and before
+A session's entry is brought up to date when a turn, `/name` or `/model` leaves
+the file more than an eighth longer than the entry covers, and when the REPL
+ends. For the picker (and before
 `js sessions` lists), `js-sessions stale` names each file whose size or mtime
 differs from its entry and each entry whose file is gone; js reads those files
-again and drops those entries. A missing, unreadable, or older-layout index is
+and drops those entries, the files that only grew while the picker is on the
+screen already. A missing, unreadable, or older-layout index is
 built again from the sessions, which on a home of a few thousand sessions
 takes about half a minute once and says so.
 
@@ -875,7 +877,7 @@ way. Older sessions also hold `tags` records; they are skipped when read.
 Replay reads the file in order and does not use ids.
 
 A record's `ts` is when its message happened. The operator's message is written
-when the turn starts; the rest of a turn is written when the turn ends, and
+when the turn starts, the rest after each batch of tool calls and when the turn ends, and
 each of those records still carries its own time: an assistant message when
 the model's response finished, a tool result when the tool finished.
 
