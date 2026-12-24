@@ -111,19 +111,20 @@ def describe(a, values, target):
 
 
 def enhance(a, target, values):
+    ready = setup(a, values, target)
     while True:
-        route = setup(a, values, target)[2]
+        route = ready[2]
         try:
-            return _enhance(a, target, values)
+            return _enhance(a, target, values, *ready)
         except Exception as exc:
             if routing.after_failure(route.asks, route.pick, exc) is None:
                 raise
-            now = setup(a, values, target)[2]
+            ready = setup(a, values, target)
+            now = ready[2]
             msgs.warn(msgs.ROLE_MOVED, role=now.pick.role, passed=now.pick.passed_over(), model=now.model)
 
 
-def _enhance(a, target, values):
-    name, spec, route = setup(a, values, target)
+def _enhance(a, target, values, name, spec, route):
     options = RunOptions(agent=name, no_env=True, no_agents_md=True, no_tools=True)
     with invocation(options):
         cfg = config.Config(model=route.model, agent_id=name, provider_id=route.provider_id,
