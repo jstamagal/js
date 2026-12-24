@@ -176,7 +176,7 @@ def test_retention_ranks_whole_trees_by_last_completion(main, late_descendant):
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
     assert task_jobs.find(descendant.id, owner) is descendant
     assert task_jobs.find(old.id, owner) is None
-    assert task_jobs.find(old_descendant.id, owner) is None
+    assert task_jobs.find(old_descendant.id, child.task_owner) is None
     assert task_jobs.find(other.id, child.task_owner) is other
     assert task_jobs.find(other.id, owner) is None
 
@@ -199,7 +199,44 @@ def test_retention_protects_pending_delivery_even_when_the_last_job_is_old(main)
     [note] = task_jobs.completion_notes(main.task_owner)
     assert "unread root result" in note
     assert task_jobs.find(tree.id, main.task_owner) is None
-    assert task_jobs.find(descendant.id, main.task_owner) is None
+    assert task_jobs.find(descendant.id, child.task_owner) is None
+
+
+def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
+    async def scenario():
+        hold = asyncio.Event()
+
+        async def quick(idx, item):
+            return "parent result"
+
+        async def slow(idx, item):
+            await hold.wait()
+            return "last result"
+
+        owner = ToolContext(cwd=main.cwd)
+        owner_id = owner.task_owner
+        tree = task_jobs.start(owner, [(1, "tree")], quick, lambda results: results[0], agent_id="coder")
+        await task_jobs.wait_async(tree, 5)
+        child = ToolContext(cwd=main.cwd, task_depth=1, task_worker=tree.workers[0])
+        descendant = task_jobs.start(child, [(1, "below")], slow, lambda results: results[0], agent_id="coder")
+        owner_ref, tree_id, descendant_id = weakref.ref(owner), tree.id, descendant.id
+        refs = [weakref.ref(tree), weakref.ref(descendant)]
+        del owner, tree, child, descendant
+        await asyncio.sleep(0)
+        gc.collect()
+        assert owner_ref() is None
+        _complete(main)
+        assert task_jobs.find(tree_id, owner_id) is refs[0]()
+        assert task_jobs.find(descendant_id, owner_id) is refs[1]()
+        assert refs[0]() is not None and refs[1]().running()
+        hold.set()
+        await task_jobs.wait_async(refs[1](), 5)
+        await asyncio.sleep(0)
+        gc.collect()
+        assert [ref() for ref in refs] == [None, None]
+        assert task_jobs.jobs(owner_id) == []
+
+    asyncio.run(scenario())
 
 
 def test_a_dead_owners_jobs_go_with_it(main):
@@ -214,8 +251,9 @@ def test_a_dead_owners_jobs_go_with_it(main):
     assert task_jobs.jobs(owner_id) == []
 
 
-def test_what_a_subagent_of_a_dropped_tree_starts_lists_the_tree_again(main):
-    # A finished subagent answers in its window long after its tree was let go.
+def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(main):
+    # A finished subagent answers in its window long after its tree was let go:
+    # what it starts then lists the tree again.
     root = _complete(main)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
@@ -239,6 +277,7 @@ def test_what_a_subagent_of_a_dropped_tree_starts_lists_the_tree_again(main):
         _complete(main)
     assert task_jobs.find(root.id, owner) is None
     assert task_jobs.find(descendant.id, owner) is None
+    assert task_jobs.find(descendant.id, child.task_owner) is None
     assert task_jobs.find(grandchild.id, owner) is None
 
 

@@ -459,6 +459,9 @@ class TaskJob:
         self.noted = False       # a completion note went out
         self.saved = False       # result_path holds the result
         self.adopted = False     # a dead process's job (`adopt_interrupted`): no result comes
+        # The list the root of a tree is on (`_hold`). What still runs beneath
+        # it keeps the tree there when the owner is gone.
+        self.kept_on: OwnedTasks | None = None
 
     @property
     def workers_done(self) -> int:
@@ -545,12 +548,13 @@ class TaskJob:
 
 
 # The jobs each owner started, oldest first, by its `ToolContext.task_owner`.
-# Its context holds them, so they go with it.
+# Its context holds them, so they go with it, or with the last of their trees
+# that still runs.
 _OWNERS: weakref.WeakValueDictionary[str, OwnedTasks] = weakref.WeakValueDictionary()
 _SEQ = 0
 
-# Called with each background job once it has settled, from whichever thread
-# settled it. The REPL sets it to wake the main agent for a result nobody has read.
+# Called with each background job once it has settled. The REPL sets it to wake
+# the main agent for a result nobody has read.
 listener: Callable[[TaskJob], None] | None = None
 
 
@@ -560,15 +564,16 @@ def _hold(context: ToolContext, job: TaskJob) -> None:
     _OWNERS[context.task_owner] = context.tasks
     context.tasks.jobs.append(job)
     root = job.root()
-    above = _OWNERS.get(root.owner)
-    if above is not None and root not in above.jobs:
-        above.jobs.append(root)
+    if root is job:
+        job.kept_on = context.tasks
+    elif root.kept_on is not None and root not in root.kept_on.jobs:
+        root.kept_on.jobs.append(root)
 
 
 def trim(owner: str) -> None:
     """Drop the trees ``owner`` is done with but the KEEP_FINISHED_JOBS that
-    ended last. One that runs, or has a result an owner has not had, stays;
-    what a subagent started stays while its tree does."""
+    ended last. One that runs, or has a result an owner has not had, stays.
+    A tree goes whole: from its owner and from each subagent in it."""
     held = _OWNERS.get(owner)
     if held is None:
         return
@@ -580,7 +585,10 @@ def trim(owner: str) -> None:
             done.append((max(job.finished_at or 0.0 for job in tree), root))
     done.sort(key=itemgetter(0))
     for _, root in done[:-KEEP_FINISHED_JOBS]:
-        held.jobs.remove(root)
+        for job in root.subtree_jobs():
+            mine = _OWNERS.get(job.owner)
+            if mine is not None and job in mine.jobs:
+                mine.jobs.remove(job)
 
 
 def _waiting_restart(job: TaskJob) -> bool:

@@ -388,7 +388,7 @@ def _coder_in(root) -> None:
     (root / "subagents" / "coder" / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
 
 
-def test_jobs_go_with_their_owner_and_live_owners_keep_their_results(ctx, loop_sup, monkeypatch, tmp_path):
+def test_pruning_reclaims_dead_owners_and_preserves_live_results(ctx, loop_sup, monkeypatch, tmp_path):
     loop, _sup = loop_sup
     _coder_in(tmp_path)
     registry = ToolRegistry(subagents.tools(), {})
