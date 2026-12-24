@@ -943,6 +943,7 @@ class DemoWindow:
     launch = None
     context = None
     fresh = False
+    benchmark = False
 
     def __init__(self, windows: Any, view: screen.View, state: Any, groups: list[str]) -> None:
         self._windows = windows
