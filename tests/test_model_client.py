@@ -460,18 +460,9 @@ def test_a_minimax_model_name_alone_does_not_drop_the_effort(monkeypatch):
     assert _pview(factory.kwargs["params"]) == {"max_tokens": 64, "reasoning_effort": "high"}
 
 
-def test_stream_model_applies_sampling_from_env_for_openai(monkeypatch):
-    """JS_* env sampling is typed before stream_model; OpenAI's own fields go
-    top level and the rest in extra_body."""
-    sampling = Sampling.from_env(
-        {
-            "JS_TEMPERATURE": "1.1",
-            "JS_TOP_P": "0.96",
-            "JS_TOP_K": "64",
-            "JS_REPETITION_PENALTY": "1.05",
-            "JS_PRESENCE_PENALTY": "1.5",
-        }
-    )
+def test_stream_model_applies_sampling_for_openai(monkeypatch):
+    """OpenAI's own fields go top level and the rest in extra_body."""
+    sampling = Sampling(temperature=1.1, top_p=0.96, top_k=64, repetition_penalty=1.05, presence_penalty=1.5)
     factory = _use_fake_stream(monkeypatch, _text_events("ok"))
     model_client.stream_model(
         model_id="test",

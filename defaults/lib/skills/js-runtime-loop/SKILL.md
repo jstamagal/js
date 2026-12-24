@@ -74,9 +74,9 @@ always runs.
 3. `dispatch_batch` sorts calls three ways:
    - **fan-out** (`task`; `_js_fan_out` on the handler): awaited on the loop
    - **async handler** (`inspect.iscoroutinefunction`; MCP, `tool_discovery`): awaited on the loop
-   - **sync leaf** (everything else): run in `_dispatch_tool_calls` on a single `js-runtime-leaf` thread
-4. Among sync leaves, **consecutive read-only calls run together** (pool
-   `js-runtime-read`, up to `PARALLEL_TOOLS_MAX`, default 8). **Any other call
+   - **sync leaf** (everything else): run in `_dispatch_tool_calls` on a `js-tool-call` thread (`_call_threads`, kept from batch to batch)
+4. Among sync leaves, **consecutive read-only calls run together** (on up to
+   `PARALLEL_TOOLS_MAX` such threads, default 8). **Any other call
    runs alone**, after the calls before it. read, read, patch, read →
    [read ∥ read] → patch → read. Read-only means `Tool.read_only` or
    `read_only_when(args)`: `read`, `fs_search`, the web searches,
@@ -122,8 +122,10 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   and gives calls that never ran orphan results
   (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded
   and marked `turn_aborted`.
-- `-p`: SIGTERM is raised as KeyboardInterrupt, the run exits 130, and
-  `Conversation.turn`'s `finally` saves. The subagents still running are
+- `-p`: SIGTERM and SIGHUP are raised as KeyboardInterrupt
+  (`console.stopped_like_ctrl_c`), the run exits 130, and
+  `Conversation.turn`'s `finally` saves; a run still there 10 s later is
+  killed with all it started. The subagents still running are
   killed and given `KILL_GRACE_S` to wind down (`prompt_run._stop_subagents`).
   A `--cap` that runs out sends the process SIGINT, the same path, and exits
   124 (`js/run_cap.py`); in the REPL it closes the screen as ^D does.
@@ -220,9 +222,9 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   the turn with it.
 - **Adding a setting as an env var or a module constant.** It must be a
   registered setting, and a `TurnSetting` row if a turn reads it.
-- **Mutating `cfg` in a turn.** The loop uses `dataclasses.replace`. The
-  context gets `context.config`, a replaced copy for this turn, which is what
-  subagents inherit.
+- **Mutating `cfg` in a turn.** The loop makes a changed copy (`cfg.changed`,
+  `dataclasses.replace`). The context gets `context.config`, this turn's, which
+  is what subagents inherit.
 - **Editing `messages` from another task mid-turn.** The turn owns the list
   until it returns. The REPL refuses `turn_state` commands (`/new`, `/sessions search`,
   `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
@@ -240,7 +242,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 - **Letting a `SnippetError` be caught as a tool error.** It is re-raised
   through dispatch and ends the run (a missing snippet is a broken install).
   `-p` exits 1 on an error, 2 on a SnippetError, 124 when `--cap` ran out,
-  130 on ^C/SIGTERM.
+  130 on ^C, SIGTERM or SIGHUP.
 - **Asserting on wording in tests.** Pin behaviour: event order, history
   roles, which calls ran, `turn_end` reason.
 

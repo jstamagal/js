@@ -176,15 +176,14 @@ def _connection() -> sqlite3.Connection:
     return connection
 
 
-def entry(transcript: session_text._Transcript, *, after: int = 0) -> tuple[str, str, str, str]:
+def entry(transcript: session_text._Transcript) -> tuple[str, str, str, str]:
     """What the index keeps of a session: its summary, message rows, search
-    text and what each line of that is; the last three only of the messages
-    numbered above ``after``."""
-    lines = transcript.search_lines(after)
+    text and what each line of that is."""
+    lines = transcript.search_lines()
     text = "\n".join(" ".join(line[3].split()) for line in lines)
     meta = json.dumps([line[:3] for line in lines], separators=(",", ":"))
     info = json.dumps(transcript.summary(), separators=(",", ":"), default=str)
-    rows_text = json.dumps(transcript.message_rows(after), separators=(",", ":"), default=str)
+    rows_text = json.dumps(transcript.message_rows(), separators=(",", ":"), default=str)
     return info, rows_text, text, meta
 
 
@@ -197,37 +196,13 @@ def stored_size(session_file: Path) -> int | None:
     return None
 
 
-def _joined(stored: str, more: str) -> str:
-    """Two JSON arrays as one."""
-    if stored == "[]" or more == "[]":
-        return more if stored == "[]" else stored
-    return f"{stored[:-1]},{more[1:]}"
-
-
-def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mtime_ns: int,
-          onto: int | None = None) -> bool:
-    """Keep the `entry` ``found`` of one session, as of `size` bytes. With
-    ``onto`` it holds what came after the session file had that size, and is
-    added to the entry made then; without such an entry nothing is stored, and
-    the answer is False."""
+def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mtime_ns: int) -> None:
+    """Keep the `entry` ``found`` of one session, as of `size` bytes."""
     key = session_store.file_key(str(session_file))
     info, rows_text, text, meta = found
     with _lock:
         connection = _connection()
         with _writing(connection):
-            if onto is not None:
-                stored = connection.execute(
-                    "SELECT sessions.rows, docs.text, docs.lines FROM sessions JOIN docs ON docs.rowid = sessions.id "
-                    "WHERE sessions.path = ? AND sessions.size = ?", (key, onto)).fetchone()
-                if stored is None:
-                    return False
-                rows_text = _joined(stored[0], rows_text)
-                if meta == "[]":
-                    connection.execute("UPDATE sessions SET size = ?, mtime_ns = ?, info = ?, rows = ? WHERE path = ?",
-                                       (size, mtime_ns, info, rows_text, key))
-                    return True
-                text = text if stored[2] == "[]" else f"{stored[1]}\n{text}"
-                meta = _joined(stored[2], meta)
             [(session_id,)] = connection.execute(
                 "INSERT INTO sessions (path, size, mtime_ns, info, rows) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns, "
@@ -235,7 +210,6 @@ def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mt
                 (key, size, mtime_ns, info, rows_text)).fetchall()
             connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
             connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
-    return True
 
 
 def forget(session_file: Path) -> None:

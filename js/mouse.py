@@ -14,10 +14,8 @@ import asyncio
 import contextlib
 import os
 import re
-import signal
 import subprocess
 import termios
-import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
@@ -154,27 +152,18 @@ class Mouse:
 
     @contextlib.contextmanager
     def given_back(self) -> Iterator[None]:
-        """While it lasts a SIGTERM still ends js at once, but the terminal
-        gets its own screen, paste and mouse back first, as it does at any
-        other end. What a mouse still turning had sent by then is dropped: a
+        """What a mouse still turning had sent when this ends is dropped: a
         shell reads it as typed text."""
-        output = self._app.output
-
-        def killed(number: int, _frame: object) -> None:
-            os.write(output.fileno(), b"\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?1049l\x1b[?25h")
-            self._drop_sent()
-            signal.signal(number, signal.SIG_DFL)
-            os.kill(os.getpid(), number)
-
-        # Python sets signal handlers on its main thread alone.
-        alone = threading.current_thread() is threading.main_thread()
-        before = signal.signal(signal.SIGTERM, killed) if alone else None
         try:
             yield
         finally:
-            if alone:
-                signal.signal(signal.SIGTERM, before)
             self._drop_sent()
+
+    def give_back(self) -> None:
+        """The terminal gets its own screen, paste and mouse back from a js
+        that is stuck, before it is killed."""
+        os.write(self._app.output.fileno(), b"\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?1049l\x1b[?25h")
+        self._drop_sent()
 
     def _drop_sent(self) -> None:
         """Drop the mouse events on their way when the terminal was told to

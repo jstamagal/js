@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import held, snippets, tool_args
-from .toolkit.core import Output, ToolContext, ToolResult, compact_json
+from .toolkit.core import Output, ToolContext, ToolResult, compact_json, sorted_json
 from .toolkit.registry import ToolRegistry
 
 
@@ -154,11 +154,6 @@ class _ToolBatchStats:
     repaired: tuple[tuple[str, str], ...] = ()
 
 
-def _sorted_json(arguments: Any) -> str:
-    """The text two calls with the same arguments share, whatever their order."""
-    return json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
 def _fitted(tool: Any, arguments: Any, schema: Any) -> tuple[Any, bool]:
     """``arguments`` as ``tool`` (None for one js does not know) takes them,
     and whether they are known to fit its schema already.
@@ -225,7 +220,7 @@ def normalize_tool_call_batch(
         # and a replay with its keys reordered re-renders a different prefix.
         # Unparseable arguments are their own key: they all replay as {}.
         if len(calls) > 1:
-            identity = (canonical_name, raw_args if validation_error is not None else _sorted_json(arguments))
+            identity = (canonical_name, raw_args if validation_error is not None else sorted_json(arguments))
             if identity in seen:
                 duplicate += 1
                 continue
@@ -282,7 +277,7 @@ def normalize_tool_call_batch(
 def _call_identity(arguments: str) -> str:
     """What the texts of the same arguments share; the text itself when it does not parse."""
     try:
-        return _sorted_json(tool_args.repair_jsonish(arguments))
+        return sorted_json(tool_args.repair_jsonish(arguments))
     except ValueError:
         return arguments
 

@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A usage error exits 2 under `--json` too.** With `-u`, a wrong `--extra` gave 1 there, and 2 without `--json`.
+
+- **`js auth login` opens although a role names a provider that cannot be.** An entry such as `bad!/x` in `MODEL_ROLES` or `MODEL` ended it in a traceback; the screen now says which role is wrong and why.
+
+- **A `kill` (SIGTERM) stops what js started.** The REPL died at once and left the commands of `/exec` and of tools running; it now ends as `/quit` does, with status 143. `js --loop` left its run behind, also when its terminal closed; it ends it now, with 130 as `js -p`. A js that is stuck is killed after 10 seconds.
+
+- **`js auth login` saves no model whose provider name cannot be.** One such as `bad!/x`, typed in the model picker, was written to the settings file, and neither the screen nor a run started after that.
+
+- **`js auth login`: the Roles tab survives a reset of all roles.** With the fallbacks of one open, `^R` on the setting left its list open over nothing, and going back there blanked the screen.
+
+- **A query in a base URL stays at the end of what js asks the server.** The model list and the context window and vision probes put their path after it, so a server behind `?key=...` told js nothing.
+
+- **A failure over ACP and in `--json-stream` is told whole.** Of an error with several lines, such as a broken `agent.yaml`, only the last one arrived, which was a lone `^`.
+
+- **`/agent prompt` prints the prompt of the window it is typed in.** In a subagent's window it printed the main agent's; in a window with no chat yet it says so.
+
+- **Alt with a scroll key scrolls while the agents pane has the focus.** It acted as Esc and left the pane.
+
+- **The kernel namespace stays current when an annotation names nothing.** From Python 3.14 on, one `def f(x: Foo)` with no `Foo` kept every later definition out of what the model is told.
+
+- **A run that ends no longer announces retries that never come.** Workers still waiting on their model were told "Retry 1/3 ... Connection error" on the way out, though nothing had failed.
+
+- **A SIGINT sent to `jswarm` alone ends the run.** It stopped only on a ^C typed in its terminal, which reaches its runner too; after `kill -INT` the agents worked on.
+
+- **`js -p` stops what it started when its terminal closes.** Its commands ran on and its room on the board stayed; it ends as on ^C now, chat saved. `nohup js -p` runs on.
+
+- **What `/exec` started ends with js.** It went on after the terminal had closed or its window was killed, and `/quit` waited for it, up to `EXEC_TIMEOUT`. A terminal that closes now ends the REPL as `/quit` does, so a running tool's command stops too. At its timeout a command is killed with what moved to a process group of its own (`timeout`).
+
+- **Tab after `/agent ` and `/model ` offers names.** The agents of this directory, and provider/model from the model lists your logins have; `js -a` and `js -m` completed them in the shell already.
+
 - **The input line stays when many windows share the screen.** With the board panel or the agents pane showing, enough `/window new` left no room for the input line and the status bar, and both disappeared.
 
 - **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.

@@ -29,7 +29,7 @@ blocked.
 | `/help [set NAME \| fset NAME \| on]` | Commands, aliases, markdown commands; or one setting's / fset entry's help, or what `/on ^EVENT` keeps back. |
 | `/set …` | Settings (settings-and-config.md). |
 | `/fset [NAME [VALUE]] \| -NAME \| PAT` | Look entries. |
-| `/save [server]` | Write this session's changes to the jsrc / into the saved login. |
+| `/save [server]` | Write this session's changes to `settings.json` / into the saved login. |
 | `/load FILE` | Run a file of commands. |
 | `/on [[^]EVENT COMMAND]` | List or add hooks. `^` keeps back what js prints for the event. |
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
@@ -37,7 +37,7 @@ blocked.
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
 | `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js auth login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
 | `/new` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
-| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME its chat goes on with NAME: prompt, tools, settings, subagents, and its model unless you chose one. `prompt`: the system prompt. |
+| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME its chat goes on with NAME: prompt, tools, settings, subagents, and its model unless you chose one. `prompt`: that agent's system prompt. |
 | `/sessions [WORD...]` | The saved chats, as `js sessions` prints them; `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker, and choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
@@ -74,7 +74,8 @@ The expanded body is sent as a normal turn.
   idle, or while a cancelled turn still waits on a tool call, two presses
   within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc stops the running tool and the turn goes
   on; again within that time, or with no tool running, it stops the turn.
-  Ctrl-D on an empty line quits.
+  Ctrl-D on an empty line quits. A closed terminal (SIGHUP) and SIGTERM end
+  the session as Ctrl-D does; js waits 3 s for a tool that does not stop.
 - `EDITING_MODE emacs` (stock): Enter sends, one line. `vi`: multi-line,
   Esc then `:` for the ex line — `:x` send, `:w [file]`, `:wq`, `:q [note]`,
   `:e [file]` edit in the editor, `:r file`, `:n text` (note). The editor of

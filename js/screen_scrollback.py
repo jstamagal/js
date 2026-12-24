@@ -118,18 +118,22 @@ def _rows_of(text: str, columns: int, style: str) -> list[Row]:
     return rows_of(_fragments(text), columns, style)
 
 
-def rows_of(fragments: Iterable[tuple[str, str]], columns: int, style: str) -> list[Row]:
-    """`_rows_of` a line that is (style, text) pieces."""
+def rows_of(fragments: Iterable[tuple[str, str]], columns: int, style: str, *, first: bool = False) -> list[Row]:
+    """`_rows_of` a line that is (style, text) pieces; with ``first``, its first row alone."""
     cells = _CHAR_CACHE
     row = Row()
     rows = [row]
     x = last = 0
     for fragment, chars in fragments:
         drawn = f"{style} {fragment}" if style else fragment
-        if x + len(chars) <= columns and chars.isascii() and chars.isprintable():
-            row.update(enumerate(map(cells.__getitem__, zip(chars, itertools.repeat(drawn))), x))
-            x += len(chars)
-            last = x - 1
+        room = columns - x
+        if (first or len(chars) <= room) and chars.isascii() and chars.isprintable():
+            row.update(enumerate(map(cells.__getitem__, zip(chars[:room], itertools.repeat(drawn))), x))
+            if len(chars) > room:
+                break
+            if chars:
+                x += len(chars)
+                last = x - 1
             continue
         for char in chars:
             if char == "\t":
@@ -148,6 +152,8 @@ def rows_of(fragments: Iterable[tuple[str, str]], columns: int, style: str) -> l
                     row[last] = cells[row[last].char + char, row[last].style]
                 continue
             if x + width > columns:
+                if first:
+                    break
                 row = Row()
                 rows.append(row)
                 x = 0
@@ -156,6 +162,9 @@ def rows_of(fragments: Iterable[tuple[str, str]], columns: int, style: str) -> l
                 row[half] = _HALF
             last = x
             x += width
+        else:
+            continue
+        break  # the first row is full
     if style:
         blank = cells[" ", style]
         for row in rows:

@@ -9,7 +9,7 @@ OpenAI-compatible endpoint given with `-u`.
 `entry.main` → `cli._main`. First match wins:
 
 1. `--home` stripped and the home selected.
-2. Startup: home skeleton made, old-layout warnings, `tmp/` sweep.
+2. Startup: an old-layout home refused, home skeleton made, `tmp/` sweep.
 3. First word a command (`js/commands.py`) → that module. `js acp` is the ACP
    server; `js bench` and `js commit` parse their own line, take steps 5, 6
    and 7 (their `--last`, `--session-key`) and then run.
@@ -82,11 +82,10 @@ piped they get `Prompt is empty.` and exit 2.
   tool lines, warnings, `js_session`, and the Continue line:
   `*** Continue: js -u openai+http://fake@127.0.0.1:18791/v1 -r medium --home /tmp/jsh-s --session prompt-2026-11-29-11-53`
   It holds `--agent` (when not the default), `--model`/`-u`, `-r`, the
-  prompt-shaping switches, `--home` (custom home), `--isolate`/
-  `--no-isolate` and `--session`. **It never holds `-C`**: a jailed run
-  resumed from it runs unjailed. Add `-C DIR` yourself.
+  prompt-shaping switches, `-C` (a jailed run), `--home` (custom home),
+  `--isolate`/`--no-isolate` and `--session`.
 - `-q` removes the Continue line only. `-n` prints
-  `*** Session not saved. Resume unavailable.` instead.
+  `*** -n: not saved, so this run cannot be resumed.` instead.
 - Under `--json`/`--json-stream`, stdout is JSON only; everything else
   (even a `--debug` answer) goes to stderr.
 
@@ -96,11 +95,11 @@ piped they get `Prompt is empty.` and exit 2.
 |---|---|
 | 0 | Answered. |
 | 1 | No answer, a provider/turn error, a stats file not written. |
-| 2 | Usage or config error: bad flag, empty prompt, unknown agent, bad `-C`, session not found, `--last` with none, bad `--extra`. Some of these (a bad `--extra`) are 1 under `--json`/`--json-stream`: trust the object's `exit_code`. |
-| 130 | ^C, **or SIGTERM** during a turn (so `timeout 60 js …` looks like ^C); the session is saved. A SIGTERM before the turn starts gives 143. |
+| 2 | Usage or config error: bad flag, empty prompt, unknown agent, bad `-C`, session not found, `--last` with none, bad `--extra`. |
+| 130 | ^C, **SIGTERM or SIGHUP** during a turn (so `timeout 60 js …` looks like ^C); the session is saved. js ends within 10 s, a tool that does not stop killed with all it started. SIGHUP does nothing under `nohup`. A SIGTERM before the turn starts gives 143. |
 | 124 | `--cap` ran out: the run stopped as on ^C (turn and running subagents cancelled, session saved) and `*** --cap X ran out …` is the last line before the Continue line. The REPL exits 124 too. |
 | 75 / 76 | `%%LOOP%%` / `%%HALT%%` control words (agent user files), returned raw only by a `--loop` child. |
-| 143 | `js acp` server ended by SIGTERM. |
+| 143 | `js acp` server or the REPL ended by SIGTERM. |
 
 ## `--json`: one object
 
@@ -144,7 +143,7 @@ new `start`).
 | `approval`, `steered` | ACP worker streams only (`id`, `call`; `count`) |
 
 Argument parsing and early startup errors can exit with only stderr. Inside the JSON wrapper, a failure before the turn is still `start` → `error` → `end`. A non-zero
-exit with no error event gets one built from the last stderr line.
+exit with no error event gets one built from the last message on stderr.
 
 ```bash
 js -q --json-stream -p "list the TODOs in src/" </dev/null \
@@ -263,8 +262,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
   argument per row: `acp`, optionally `--agent=slim`, `--model=prov/model`,
-  `--home=/abs/dir`. The `~/.local/bin/js` launcher runs `uv sync` first, so
-  `uv` must be on the client's PATH.
+  `--home=/abs/dir`.
 
 ## Telling which mode a running js is in
 

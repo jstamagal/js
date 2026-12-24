@@ -259,11 +259,11 @@ def shell_result(output: str, *, exit_code: int = 0, seconds: float = 0.4) -> st
     return f"{output}[exit {exit_code}, {seconds:.1f}s]"
 
 
-def read_result(lines: Iterable[str], *, start: int = 1, total: int | None = None) -> str:
+def read_result(lines: Iterable[str], *, total: int | None = None) -> str:
     """A `read` result as the tool writes it: `N|` rows, a paging note when more is left."""
-    rows = [f"{number}|{line}" for number, line in enumerate(lines, start)]
+    rows = [f"{number}|{line}" for number, line in enumerate(lines, 1)]
     if total is not None:
-        rows.append(f"[{total} total lines; continue with start_line={start + len(rows)}]")
+        rows.append(f"[{total} total lines; continue with start_line={len(rows) + 1}]")
     return "\n".join(rows)
 
 
@@ -943,6 +943,7 @@ class DemoWindow:
     launch = None
     context = None
     fresh = False
+    benchmark = False
 
     def __init__(self, windows: Any, view: screen.View, state: Any, groups: list[str]) -> None:
         self._windows = windows
@@ -954,16 +955,8 @@ class DemoWindow:
         view.scrollback.lines_max = 0
 
     @property
-    def scrollback(self) -> screen_scrollback.Scrollback:
-        return self.view.scrollback
-
-    @property
     def pane(self) -> screen.Pane:
         return self.view.pane
-
-    @property
-    def number(self) -> int:
-        return self.view.number
 
     def busy(self) -> bool:
         return False
@@ -984,7 +977,7 @@ class DemoWindow:
         names show those groups, drawn off the loop."""
         words = text.split()
         if words == ["q"]:
-            self._windows.windows.kill(self.number)
+            self._windows.windows.kill(self.view.number)
             return
         groups, refused = parse_groups(words)
         if refused is not None:
@@ -997,7 +990,7 @@ class DemoWindow:
     def draw(self) -> None:
         """Draw the demo in the window again, off the loop. The window
         keeps the row it was on; the first draw starts at the top."""
-        loop, app = self._windows.loop, self._windows.app
+        loop, app, scrollback = self._windows.loop, self._windows.app, self.view.scrollback
         with self._lock:
             kept: dict[str, int] = {}
             first = not self._drawn
@@ -1005,19 +998,19 @@ class DemoWindow:
 
             def start() -> None:
                 rows = self.view.rows() or app.output.get_size().rows - 2
-                kept["row"] = rows - 1 if first else self.scrollback.cursor_row()
-                self.scrollback.clear()
+                kept["row"] = rows - 1 if first else scrollback.cursor_row()
+                scrollback.clear()
 
             def finish() -> None:
-                self.scrollback.flush()
-                row = max(0, min(kept["row"], self.scrollback.line_count - 1))
-                self.scrollback.scroll(row - self.scrollback.cursor_row())
+                scrollback.flush()
+                row = max(0, min(kept["row"], scrollback.line_count - 1))
+                scrollback.scroll(row - scrollback.cursor_row())
                 # Drawn again off screen, it has nothing new to point out.
-                if self.number not in self._windows.windows.visible:
+                if self.view.number not in self._windows.windows.visible:
                     self.view.active = False
                 app.invalidate()
 
-            stage = Stage(self.scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
+            stage = Stage(scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
             loop.call_soon_threadsafe(start)
             with screen.writing(self.pane):
                 draw(stage, self.groups, interactive=True)
@@ -1044,7 +1037,7 @@ async def open_window(state: Any, groups: list[str]) -> msgs.Said | None:
             return msgs.WINDOW_FULL.said(max=windows.windows.limit())
         shown = view.owner = DemoWindow(windows, view, state, groups)
     shown.groups = groups
-    windows.windows.switch(shown.number)
+    windows.windows.switch(shown.view.number)
     await asyncio.to_thread(shown.draw)
     return None
 

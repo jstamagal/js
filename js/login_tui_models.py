@@ -16,7 +16,7 @@ from typing import Any
 
 from prompt_toolkit.utils import get_cwidth
 
-from . import messages as msgs, model_metadata, model_roles, reasoning
+from . import messages as msgs, model_metadata, model_roles, providers, reasoning
 from .login_tui_kit import (
     Body,
     Line,
@@ -150,6 +150,10 @@ class ModelPicker(SearchList):
             " " not in query or model_roles.family_from(query) or model_roles.short_name(query))
         return [*rows, query] if typed else rows
 
+    def pick(self, row: str) -> None:
+        providers.parse_model_prefix(row)  # raises on a typed name no provider can have
+        super().pick(row)
+
     def _pills(self, room: int) -> Line:
         out: Line = [("quiet", msgs.LOGIN_PICK_PROVIDER_PILLS.text() + " ")]
         for provider in self.providers:
@@ -221,9 +225,6 @@ class EffortPicker(ListView):
         self.cursor = EFFORTS.index(current) if current in EFFORTS else 0
         self.custom = current if current not in EFFORTS else None
         self.allowed = reasoning.supported_efforts(model.rpartition("/")[2] or model)
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def _word(self, effort: str | None) -> str:
         return self.words.get(effort, effort)

@@ -2,7 +2,6 @@
 and keep the models.dev catalog local."""
 
 import asyncio
-import contextvars
 import fcntl
 import gc
 import os
@@ -248,14 +247,14 @@ def shared_envctx_bin(monkeypatch, _worker_envctx_bin):
 
 @pytest.fixture(autouse=True)
 def stop_signals_stay_as_they_were():
-    """A test that leaves its own SIGINT or SIGTERM handler behind changes
+    """A test that leaves its own SIGINT, SIGTERM or SIGHUP handler behind changes
     how this worker stops: GNU `timeout` signals the whole process group, and
     a handler that turns SIGTERM into ^C makes a timed-out run read as an
     interrupt. Each test ends with the handlers it started with."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     yield
     for sig, handler in before.items():
         if signal.getsignal(sig) is not handler and handler is not None:
@@ -344,9 +343,6 @@ def local_model_catalog(monkeypatch, fresh_model_catalog):
     monkeypatch.setattr(model_catalog.modelsdotdev_sync, "_load_providers", no_download)
     monkeypatch.setattr(model_catalog, "_start_refresher", lambda module, age_max: None)
     monkeypatch.setattr(model_metadata, "_seen_db", [])
-    # No settings bound by an earlier test's run (`config.from_env` binds
-    # its MODEL_CATALOG_* on the module's ContextVar, which outlives the test).
-    monkeypatch.setattr(model_metadata, "_policy_settings", contextvars.ContextVar("test_metadata_settings", default=None))
     # opencode-go's price list: read from the test's cache, never downloaded.
     monkeypatch.setattr(opencode_go_prices, "_http_get", lambda url, **kwargs: no_download(url))
 

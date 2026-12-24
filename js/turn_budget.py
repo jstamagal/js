@@ -143,7 +143,7 @@ class TurnBudget:
 
     def __init__(self, cfg: Any, convo: TurnConvo, token_state: Any, context: Any, *,
                  telemetry: Any, turn_status: Any, emit: Callable[..., Any],
-                 resolve_window: Callable[[], int | None], max_out: int | None):
+                 resolve_window: Callable[[], int | None]):
         self._cfg = cfg
         self._convo = convo
         self._tokens = token_state
@@ -152,7 +152,6 @@ class TurnBudget:
         self._status = turn_status
         self._emit = emit
         self._resolve_window = resolve_window
-        self._max_out = max_out
 
     def _warn(self, message: msgs.Message, **fields: Any) -> None:
         """``message`` as a stderr notice to the telemetry's output sink."""
@@ -169,7 +168,7 @@ class TurnBudget:
         knows."""
         return max(
             self._resolve_window() or 0,
-            compaction_settings.get_int(self._cfg, "CONTEXT_SIZE", 0),
+            compaction_settings.get_int(self._cfg, "CONTEXT_SIZE") or 0,
         ) or None
 
     async def fit(self, *, phase: str, specs: list[dict], force: bool = False,

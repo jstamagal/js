@@ -12,6 +12,7 @@ import asyncio
 import contextvars
 import functools
 import json
+import marshal
 import os
 import ssl
 import sys
@@ -131,18 +132,18 @@ def _json(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
-# The last few tool lists sent, each with its JSON: a chat sends the same one
-# with every request, and so do the workers it starts.
-_tool_lists: tuple[tuple[list[dict[str, Any]], bytes], ...] = ()
+def _tools_json(tools: Any) -> bytes:
+    """The JSON of a tool list, kept: a chat sends the same one with every
+    request, and so do the workers it starts."""
+    try:
+        return _unpacked_json(marshal.dumps(tools))
+    except ValueError:  # marshal takes no enum member, and nothing 2000 deep, as a server's schema may be
+        return _json(tools)
 
 
-def _tools_json(tools: list[dict[str, Any]]) -> bytes:
-    global _tool_lists
-    written = next((written for known, written in _tool_lists if known == tools), None)
-    if written is None:
-        written = _json(tools)
-        _tool_lists = ((tools, written), *_tool_lists[:3])
-    return written
+@functools.lru_cache(4)
+def _unpacked_json(packed: bytes) -> bytes:
+    return _json(marshal.loads(packed))
 
 
 class _Written:
@@ -286,8 +287,11 @@ class ChatProvider:
                      params: Any = None) -> AsyncGenerator[ai.events.Event]:
         headers = getattr(params, "extra_headers", None)
         request = self._request(await self._body(model.id, messages, tools, params), headers)
+        # httpx2 lays a login in the URL over the header; a login with headers of its own sends what they or its key say.
+        named = self.headers and (self.api_key or "authorization" in map(str.lower, self.headers))
         try:
-            response = await self.http_client.send(request, stream=True)
+            response = await self.http_client.send(
+                request, stream=True, auth=httpx2.Auth() if named else httpx2.USE_CLIENT_DEFAULT)
         except _TRANSPORT_ERRORS as exc:
             raise self._lost(exc) from exc
         try:

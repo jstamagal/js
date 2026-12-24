@@ -315,6 +315,20 @@ class EventHooks:
         return {event: list(hooks) for event, hooks in self._hooks.items() if hooks}
 
 
+def emit_recorded(hooks: EventHooks, telemetry: Any, event: str, payload: dict) -> EventEmission:
+    """Raise ``event`` to ``hooks``; each handler that failed is noted in ``telemetry``."""
+    return recorded(hooks.emit(event, **payload), telemetry)
+
+
+def recorded(emission: EventEmission, telemetry: Any) -> EventEmission:
+    """``emission``, each handler of it that failed noted in ``telemetry``."""
+    for result in emission.results:
+        if result.error:
+            telemetry.event("event_handler_error", event=emission.event, handler=result.hook.handler,
+                            error=result.error)
+    return emission
+
+
 class RefusableOnly:
     """The part of an `on` table a subagent's turn answers to: the handlers of
     the refusable events, so a tool_call guard vets a subagent's calls as it
@@ -361,12 +375,6 @@ class Approval:
     _pending: set[asyncio.Task] = field(default_factory=set, init=False, repr=False, compare=False)
     _cancelled: threading.Event = field(default_factory=threading.Event, init=False, repr=False, compare=False)
     _lock: Any = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
-
-    @property
-    def decisions_in_flight(self) -> int:
-        """Decisions this approval is still waiting on."""
-        with self._lock:
-            return len(self._pending)
 
     def cancel(self) -> None:
         """Revoke this turn's pending decisions, including kernel bridge calls."""

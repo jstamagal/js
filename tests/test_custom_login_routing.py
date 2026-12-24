@@ -121,6 +121,13 @@ def test_malformed_provider_prefix_does_not_fall_back_to_default():
         require(resolve([Ask("flag", model="'cpa/gpt-6.1-sol", provider_id='deepseek')], env={}))
 
 
+def test_a_model_id_no_provider_could_have_as_its_name_keeps_its_route():
+    _save_custom_login("testes")
+    route = require(resolve([Ask("flag", model="testes/@cf/meta/llama-4")], env={}))
+    assert route.model == "@cf/meta/llama-4"
+    assert providers.qualified_model_id(route.provider_id, route.model) == "testes/@cf/meta/llama-4"
+
+
 def test_unknown_prefix_still_passes_through_whole():
     assert providers.parse_model_prefix("nope/some-model") == (None, "nope/some-model")
 
@@ -322,9 +329,9 @@ def test_openrouter_lists_models_using_its_env_key(monkeypatch, tmp_path, capsys
         assert login.effective_provider_id == "openai"
         assert login.provider_base_url == "https://openrouter.ai/api/v1"
         assert login.provider_api_key == "openrouter-env-key"
-        return [model]
+        return [model], {}
 
-    monkeypatch.setattr(logins, "test_login", list_models)
+    monkeypatch.setattr(logins, "test_login_with_metadata", list_models)
     assert js(monkeypatch, "models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]
 

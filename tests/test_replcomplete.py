@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from repl_driver import type_into_js
 
-from js import commands, repl_state
+from js import commands, logins, paths, repl_state
 from js.replcomplete import JsCompleter, path_candidates, value_candidates
 
 
@@ -97,6 +97,17 @@ def test_value_candidates_empty_for_unknown_key():
 def test_on_arg_completes_event_names():
     cands, _ = _completer().candidates("/on tool_")
     assert sorted(cands) == ["tool_call", "tool_result"]
+
+
+def test_agent_and_model_complete_the_names_js_knows():
+    (paths.global_agents_dir() / "crew/scout").mkdir(parents=True)
+    (paths.global_agents_dir() / "crew/scout/user.md").write_text("Look.")
+    logins.cache_models("one", ["org/m-1", "m-2"])
+    completer = _completer()
+    assert completer.candidates("/agent cr") == (["crew/scout"], 2)
+    assert completer.candidates("/agent crew/s") == (["crew/scout"], 6)
+    assert completer.candidates("/model one/o") == (["one/org/m-1"], 5)
+    assert completer.candidates("/model one/m-2 o")[0] == []
 
 
 def test_midline_word_routes_to_spell():

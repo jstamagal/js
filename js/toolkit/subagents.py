@@ -41,6 +41,7 @@ from .. import (
     swarm,
     turn_settings as _turn_settings,
 )
+from ..capped_process import truncation_marker
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
 from ..session_catalog import agent_left, last_stamp, record_session_start
@@ -119,14 +120,6 @@ def running_count() -> int:
     return _running
 
 
-def _route(model: str, provider: str | None) -> str:
-    """``provider/model`` as a route names it; the model alone when it already
-    carries the provider or there is none."""
-    if not provider or model.startswith(f"{provider}/"):
-        return model
-    return f"{provider}/{model}"
-
-
 def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worker: task_jobs.Worker,
                    why: dict[str, Any]) -> dict[str, Any]:
     """What the subagent_start event says of a child about to run: what it
@@ -146,7 +139,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
         "total": total,
         "model": cfg.model,
         "provider": cfg.provider_id,
-        "route": _route(cfg.model, cfg.provider_id),
+        "route": providers.qualified_model_id(cfg.provider_id, cfg.model),
         "effort": cfg.reasoning_effort or "",
         "tools": tools,
         "session": session_store.chat_label(session) if saved else "",
@@ -480,7 +473,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     chat.registry = context.tool_registry = registry
     chat.system, context.agent_id, worker.agent = system, agent, agent
     compaction.history_rewritten(context)
-    worker.model, worker.effort = _route(cfg.model, cfg.provider_id), cfg.reasoning_effort or ""
+    worker.model, worker.effort = providers.qualified_model_id(cfg.provider_id, cfg.model), cfg.reasoning_effort or ""
 
 
 def _noted(chat: Any, text: str) -> dict:
@@ -609,7 +602,7 @@ async def _run_one_task_async(
         worker.agent = agent_id
         worker.model, worker.effort = launch["route"], launch["effort"]
         worker.window = launch["window"]
-        worker.messages = chat.messages
+        worker.messages, worker.system = chat.messages, chat.system
         worker.context = context
         worker.track_usage(session_key(session_file, context))
         if saved:
@@ -769,7 +762,7 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
     # runtime rewrites its own max_tool_result_bytes mid-turn.
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
-    marker = f"\n[truncated: TOOL_RESULT_MAX ({cap}) reached]"
+    marker = f"\n{truncation_marker(cap, 'TOOL_RESULT_MAX')}"
     if told and cap:
         # The digest comes out of its share, when it leaves the answer most of it.
         told = told if byte_size(told) + 2 <= cap // 4 else ""
@@ -1019,8 +1012,7 @@ def _results_come_back(context: ToolContext) -> bool:
 def _when_idle(context: ToolContext) -> str:
     """How a finished task's result reaches an idle caller whose results come
     back: a turn of its own with SUBAGENT_WAKE on, else the next user message."""
-    live = getattr(context.config, "settings", None) or {}
-    if _settings.live_bool_setting(live, ("SUBAGENT_WAKE",), True):
+    if _settings.knob(getattr(context.config, "settings", None), "SUBAGENT_WAKE"):
         return "starts a new turn when you are idle"
     return "rides the operator's next message when you are idle"
 

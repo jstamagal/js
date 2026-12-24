@@ -53,11 +53,13 @@ colour entry; `a|b` takes the first that resolves to a colour.
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from time import monotonic
+from typing import Any
 
 from . import (
     jsrc_line,
@@ -242,6 +244,22 @@ def _layers() -> tuple[dict[str, str], dict[str, str]]:
         stock = defaults()
         _looked = last = (where, now, (theme_entries(chosen or stock.get(THEME, "")), stock))
     return last[2]
+
+
+def kept(draw: Callable[..., Any]) -> Callable[..., Any]:
+    """``draw``, whose result follows from the entries and its arguments, with
+    what it gave for the last few of them kept until an entry reads otherwise."""
+    results, drawn_from = functools.lru_cache(8)(draw), None
+
+    @functools.wraps(draw)
+    def again(*args: Any, **kwargs: Any) -> Any:
+        nonlocal drawn_from
+        now = (*_layers(), dict(_overrides), _msgs.BANNER, colour_on())
+        if now != drawn_from:
+            results.cache_clear()
+            drawn_from = now
+        return results(*args, **kwargs)
+    return again
 
 
 def lookup(name: str, *, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
@@ -680,7 +698,7 @@ def to_plain(parts: list[Run]) -> str:
 def to_ansi(parts: list[Run]) -> str:
     """Runs as text with 24-bit colour escapes (`38;2;r;g;b`, never a palette
     index), for stdout, stderr and the scrollback."""
-    if not colour_on():
+    if not any(colour for colour, _text in parts) or not colour_on():
         return to_plain(parts)
     return "".join(_ansi_run(colour, text) for colour, text in parts)
 

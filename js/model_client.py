@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import importlib
 import time
 import uuid
 import weakref
@@ -45,7 +46,6 @@ from . import (
     stream_transport,
     tool_result_messages,
 )
-from .loading import load
 from .reasoning import is_narration, narrates
 from .sampling import Sampling
 
@@ -219,7 +219,7 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
     if client is None or client.is_closed:
         # The openai SDK's own client is this one: it is not imported for it.
         client = clients[key] = (chat_completions.new_http_client() if sdk == "openai"
-                                 else load(sdk).DefaultAsyncHttpxClient())
+                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient())
     return client
 
 

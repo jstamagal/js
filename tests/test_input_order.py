@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import signal
 import threading
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,7 @@ from repl_driver import repl_state, run_on_screen, thread_event, until, within
 from js import (
     attach,
     chat_title,
+    console,
     conversation,
     fset,
     messages as msgs,
@@ -121,6 +124,33 @@ def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_ctrl_c_gives_it_
     run_on_screen(monkeypatch, cfg, script)
 
     assert prompts == []
+
+
+@pytest.mark.parametrize("end", ["quit", "terminal closed", "terminated", "window killed"])
+def test_an_exec_ends_with_what_it_was_typed_in(monkeypatch, cfg, tmp_path, end):
+    pid = tmp_path / "pid"
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)  # `nohup` has it ignored
+    limits: list[bool] = []
+    monkeypatch.setattr(console, "end_within_limit", lambda _last: limits.append(True))
+
+    async def script(live):
+        if end == "window killed":
+            await live.enter("/window new")
+        # `timeout` moves to a process group of its own.
+        live._pipe.send_text(f"/exec cd {tmp_path}; timeout 60 sh -c 'echo $$ > new; mv new pid; sleep 60'\r")
+        await until(pid.exists, "the command to start")
+        if end in ("terminal closed", "terminated"):
+            sent = signal.SIGHUP if end == "terminal closed" else signal.SIGTERM
+            assert signal.getsignal(sent) is not signal.SIG_DFL
+            signal.raise_signal(sent)
+            assert limits  # set before the loop runs again, which a stuck one never does
+        else:
+            live._pipe.send_text("/quit\r" if end == "quit" else "/window kill\r")
+        process = Path("/proc", pid.read_text().strip())
+        await until(lambda: not process.exists(), "the command to end")
+        assert live.session.state.running == (end == "window killed")
+
+    run_on_screen(monkeypatch, cfg, script)
 
 
 def test_a_command_goes_on_while_a_slow_one_runs(monkeypatch, cfg, slow):

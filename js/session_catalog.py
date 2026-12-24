@@ -184,7 +184,6 @@ def record_session_start(
     command: list[str] | None = None,
     parent: Path | str | None = None,
     branched_from: dict[str, Any] | None = None,
-    ts: float | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
     terminal: bool | None = None,
@@ -208,7 +207,7 @@ def record_session_start(
     record = {
         "kind": _METADATA_KIND,
         "version": _METADATA_VERSION,
-        "ts": time.time() if ts is None else ts,
+        "ts": time.time(),
         "cwd": str(Path(cwd).expanduser().resolve(strict=False)),
         "home": str(paths.home()),
         "caller_key": caller_key,
@@ -236,7 +235,10 @@ def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
 def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: dict[str, Any]) -> None:
     """Record a `/model` switch: `stamp` is what the session runs on now and
     `previous` what it ran on before, each shaped as an assistant message's
-    stamp (model, provider, reasoning)."""
+    stamp (model, provider, reasoning). Nothing is written when they are the
+    same or the chat keeps no file."""
+    if stamp == previous or session_file == Path(os.devnull):
+        return
     session_store.append(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
                                         "stamp": dict(stamp), "previous": dict(previous)})
     session_text.refresh_soon(session_file)
@@ -393,7 +395,7 @@ def activate_saved_session(
     """Hold the chat of ``cfg``'s settled run until the process ends, and
     record its start, with the ``handover`` to its agent when the chat was
     another's (`record_session_start`)."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
     start = getattr(session_leases, "start", None) or {}

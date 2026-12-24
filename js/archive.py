@@ -132,14 +132,13 @@ def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) ->
         yield stream
 
 
-def archived_under(live_root: Path, pattern: str = "*") -> set[Path]:
-    """The live paths of the archived files under `live_root` matching the
-    glob `pattern`, rglob'd, whether or not a live file is there too. Hidden
-    names are left out."""
+def archived_under(live_root: Path) -> set[Path]:
+    """The live paths of the archived files anywhere under `live_root`,
+    whether or not a live file is there too. Hidden names are left out."""
     base = archive_base(live_root)
     if base is None:
         return set()
-    return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob(f"{pattern}.*")
+    return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob("*.*")
             if archived.suffix in FORMATS.values() and not archived.name.startswith(".") and archived.is_file()}
 
 

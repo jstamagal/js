@@ -14,6 +14,7 @@ from js import (
     messages as msgs,
     microcompact,
     model_client,
+    model_metadata,
     request_params,
     retry,
     runtime,
@@ -28,7 +29,7 @@ from js.toolkit.registry import build_default_registry
 @pytest.fixture(autouse=True)
 def offline_metadata(monkeypatch):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
 
 
 def _config(tmp_path):
@@ -312,7 +313,7 @@ def test_cached_agent_loop_keeps_context_without_repeated_summaries(monkeypatch,
     cfg = replace(_config(tmp_path), max_output_tokens=None,
                   settings={"CONTEXT_SIZE_UNKNOWN": 128000})
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: None)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: None)
     calls = []
     summaries = []
 

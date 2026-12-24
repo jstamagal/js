@@ -196,42 +196,29 @@ def without_underscore_extras(arguments: object, schema: object) -> object:
 
 _SCALARS = {"string": str, "boolean": bool, "integer": int, "number": (int, float)}
 _WORDS = {"type", "description", "default"}
+_OBJECT_WORDS = _WORDS | {"properties", "required", "additionalProperties"}
+_ARRAY_WORDS = _WORDS | {"items", "minItems", "maxItems"}
 
 
 def plainly_fits(value: Any, schema: dict) -> bool:
     """Whether ``value`` is what ``schema``, one js wrote itself, asks for as
     it stands: nothing to convert, nothing for the validator to say. False
-    when only the validator can tell."""
+    when only the validator can tell, which takes long to import."""
     kind = schema.get("type")
     if kind == "object":
-        if not isinstance(value, dict) or not schema.keys() <= _WORDS | {"properties", "required", "additionalProperties"}:
+        if not isinstance(value, dict) or not schema.keys() <= _OBJECT_WORDS or not value.keys() >= set(schema.get("required", ())):
             return False
-        properties = schema.get("properties", {})
-        for key in schema.get("required", ()):
-            if key not in value:
-                return False
-        for key, item in value.items():
-            if key not in properties or not plainly_fits(item, properties[key]):
-                return False
-        return True
+        known = schema.get("properties", {})
+        return all([key in known and plainly_fits(item, known[key]) for key, item in value.items()])
     if kind == "array":
-        if not isinstance(value, list) or not schema.keys() <= _WORDS | {"items", "minItems", "maxItems"}:
-            return False
-        items = schema.get("items", {})
-        for item in value:
-            if not plainly_fits(item, items):
-                return False
-        return schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value))
-    if not isinstance(kind, str) or kind not in _SCALARS or not isinstance(value, _SCALARS[kind]):
+        return (isinstance(value, list) and schema.keys() <= _ARRAY_WORDS
+                and all([plainly_fits(item, schema.get("items", {})) for item in value])
+                and schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)))
+    if not isinstance(kind, str) or not isinstance(value, _SCALARS.get(kind, ())) or isinstance(value, bool) != (kind == "boolean"):
         return False
-    if isinstance(value, bool) and kind != "boolean":
-        return False
-    for rule in schema.keys() - _WORDS:
-        given = schema[rule]
-        if not (rule == "enum" and kind == "string" and value in given
-                or rule == "minimum" and value >= given or rule == "maximum" and value <= given):
-            return False
-    return True
+    return all([value in schema[rule] if rule == "enum" and kind == "string" else
+                value >= schema[rule] if rule == "minimum" else rule == "maximum" and value <= schema[rule]
+                for rule in schema.keys() - _WORDS])
 
 
 def is_json_object(raw: str) -> bool:

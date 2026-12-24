@@ -705,8 +705,3 @@ def live_value(key: str, settings: dict | None = None) -> Any:
     if store is None:
         store = _startup_policy()
     return knob(store, key)
-
-
-def live_bool_setting(live_settings: dict, path: tuple[str, ...], default: bool) -> bool:
-    raw = get_dotted(live_settings, path, default)
-    return raw if isinstance(raw, bool) else default

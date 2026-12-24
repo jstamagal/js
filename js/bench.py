@@ -498,13 +498,8 @@ class _Run:
                 self.history = memory.load_replay_messages(self.earlier) if self.earlier is not None else []
 
             def record_workspace(self) -> None:
-                if run.sources.chat is None or not save_session:
-                    return
-                active = jail.active()
-                memory.append_workspace_mark(
-                    self.cfg.session_file, root=str(active.root) if active else None,
-                    cwd=str(Path.cwd()), binds=[bind.spec() for bind in active.added] if active else [],
-                )
+                if run.sources.chat is not None and save_session:
+                    memory.append_workspace_mark(self.cfg.session_file, Path.cwd())
 
             def telemetry(self, tools: _BenchTools):
                 telemetry = runtime.Telemetry(session_file=self.cfg.session_file if save_session else None)

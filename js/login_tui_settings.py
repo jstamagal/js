@@ -254,13 +254,11 @@ def as_text(entry: Entry, value: Any) -> str:
     """``value`` as it is typed back in."""
     if value is None:
         return ""
-    if isinstance(value, bool):
-        return "on" if value else "off"
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     if isinstance(value, (dict, list)):
         return json.dumps(value, indent=2, ensure_ascii=False)
-    return str(value)
+    return setting_values.config_value_text(value)
 
 
 def parse(entry: Entry, text: str) -> tuple[Any, str | None]:
@@ -667,6 +665,8 @@ class SettingsView(RowsView):
         except (OSError, settings_file.SettingsFileError) as exc:
             return msgs.LOGIN_NOT_SAVED_SETTING.text(error=exc)
         self.app.reload_settings()
+        if entry.name == "MODEL_ROLES":
+            self.app.back_to_root("roles")  # what is open there may be of a role that is gone
         source = self.app.collected.sources.get(entry.name)
         shown = shown_value(entry, self.value(entry), self.app.hidden)[0]
         if value is REMOVE and source is None:
@@ -851,9 +851,6 @@ class DefaultsView(RowsView):
             return lines
         return [[("quiet", elide(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
                 *lines]
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def body(self, room: int, height: int) -> Body:
         return self.settings_body(room, height, [])

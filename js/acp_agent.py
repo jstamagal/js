@@ -18,9 +18,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from acp import RequestError, run_agent, schema as acp
-from acp.stdio import stdio_streams
-
 from . import (
     acp_commands,
     acp_sessions,
@@ -40,8 +37,9 @@ from . import (
     session_store,
     settings,
 )
+from .acp_library import Connection, RequestError, build_agent_router, schema as acp, stdio_streams
 from .acp_turn import BESIDE, TurnInput
-from .acp_updates import TurnUpdates
+from .acp_updates import TurnUpdates, update
 from .config import run_settings
 from .conversation import stamp_label
 from .mcp_config import MCPConfigError, parse_servers
@@ -67,6 +65,8 @@ class Session:
     mcp_servers: dict
     # The options the client was last told.
     options: list[acp.SessionConfigOptionSelect] = field(default_factory=list)
+    # The command line of the next turn, as of then.
+    flags: list[str] = field(default_factory=list)
     turn: asyncio.Task | None = None
     cancelled: bool = False
     updates: TurnUpdates | None = None
@@ -283,8 +283,10 @@ class Agent:
             picks, now, default = self._settled(chat)
             models = [f"{provider}/{name}" for provider, names in logins.load_model_cache().items()
                       if provider for name in names if name] if paths.uses_home(cwd) else []
-            agents = [entry.name for entry in agent_catalog.entries(paths.agent_roots(cwd))
-                      if entry.kind == "chat" and entry.healthy]
+            roots = paths.agent_roots(cwd)
+            kinds = {name: agent_catalog.about(found)[1] for root in roots for name, found in paths.walk_agent_dirs(root)}
+            agents = [entry.name for entry in agent_catalog.entries(
+                roots, names=[name for name, kind in kinds.items() if kind == "chat"]) if entry.healthy]
         chosen = _chosen(chat)
 
         def select(key: str, name: str, category: str | None, unset: str, choices: dict[str, str]) -> None:
@@ -312,15 +314,10 @@ class Agent:
         if AGENT_CONFIG_ID not in self.pinned and len(agents) > 1:
             select(AGENT_CONFIG_ID, "Agent", None, "default", {
                 name: name for name in agents if name != default[AGENT_CONFIG_ID]})
+        flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
+        session.flags = [*self.options, *(f"{flag}={picks[key]}" for key, flag in flags.items() if key in picks)]
         session.options = options
         return options
-
-    def _flags(self, cwd: Path, chat: Path) -> list[str]:
-        """The command line of the next turn of ``chat``."""
-        with self._as_a_turn(cwd):
-            picks, _, _ = self._settled(chat)
-        flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
-        return [*self.options, *(f"{flag}={picks[key]}" for key, flag in flags.items() if key in picks)]
 
     def _tell_commands(self, session_id: str, cwd: Path) -> None:
         """Tell the client, after the answer it waits for, what the session's commands are."""
@@ -328,11 +325,10 @@ class Agent:
             found = await asyncio.to_thread(self._commands, cwd)
             await asyncio.sleep(COMMANDS_AFTER_S)
             with suppress(ConnectionError, OSError):
-                await self.connection.session_update(session_id=session_id, update=acp.AvailableCommandsUpdate(
-                    available_commands=[acp.AvailableCommand(
-                        name=each["name"], description=each["description"],
-                        input=acp.UnstructuredCommandInput(hint=each["hint"]) if each["hint"] else None,
-                    ) for each in found]))
+                await self.connection.session_update(session_id=session_id, update=update(
+                    "available_commands_update", availableCommands=[
+                        {"name": each["name"], "description": each["description"],
+                         **({"input": {"hint": each["hint"]}} if each["hint"] else {})} for each in found]))
 
         self._beside(tell())
 
@@ -354,25 +350,23 @@ class Agent:
         self.connection = connection
 
     async def initialize(self, protocol_version: int, client_capabilities: acp.ClientCapabilities | None = None,
-                         **kwargs: Any) -> acp.InitializeResponse:
+                         **kwargs: Any) -> dict:
         session = getattr(client_capabilities, "session", None)
         self.shows = frozenset(name for name, held in (
             ("subagents", client_capabilities), ("compaction", session), ("notices", session),
         ) if getattr(held, name, None) is not None)
         if (getattr(client_capabilities, "field_meta", None) or {}).get("terminal_output") is True:
             self.shows |= {"terminal_output"}
-        return acp.InitializeResponse(
-            protocol_version=1,
-            agent_info=acp.Implementation(name="js", version=version("js")),
-            agent_capabilities=acp.AgentCapabilities(
-                mcp_capabilities=acp.McpCapabilities(http=True),
-                load_session=True,
-                session_capabilities=acp.SessionCapabilities(
-                    resume=acp.SessionResumeCapabilities(), list=acp.SessionListCapabilities(),
-                    fork=acp.SessionForkCapabilities(), delete=acp.SessionDeleteCapabilities(), close=acp.SessionCloseCapabilities()),
-                prompt_capabilities=acp.PromptCapabilities(embedded_context=True, image=True),
-            ),
-        )
+        return {
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": True,
+                "promptCapabilities": {"image": True, "embeddedContext": True},
+                "mcpCapabilities": {"http": True},
+                "sessionCapabilities": {"list": {}, "delete": {}, "fork": {}, "resume": {}, "close": {}},
+            },
+            "agentInfo": {"name": "js", "version": version("js")},
+        }
 
     async def new_session(
         self, cwd: str, mcp_servers: list | None = None, **kwargs: Any,
@@ -534,15 +528,17 @@ class Agent:
 
         updates, steers = session.updates, session.steers
         # A terminal may have put the chat on others since.
-        told, options = session.options, self._flags(session.cwd, marker)
+        told = session.options
         if (now := self._options(session, marker)) != told:
-            await self.connection.session_update(session_id=session_id, update=acp.ConfigOptionUpdate(config_options=now))
+            await self.connection.session_update(session_id=session_id, update=update(
+                "config_option_update", configOptions=[
+                    each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in now]))
         try:
             while True:
                 await run_turn(
-                    cwd=session.cwd, session_id=marker.name, text=text, options=options,
+                    cwd=session.cwd, session_id=marker.name, text=text, options=session.flags,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
-                    steers=steers, files=files, typed=typed,
+                    steers=steers, files=files, typed=typed, subagents="subagents" in self.shows,
                 )
                 if not steers.waiting:
                     return
@@ -634,6 +630,20 @@ class Agent:
             session.stop = loop.call_later(wait, self._stop, session, turn)
 
 
+class Client:
+    """What js says to the client, as it goes over the wire (`acp_updates.update`)."""
+
+    def __init__(self, connection: Connection):
+        self._connection = connection
+
+    async def session_update(self, session_id: str, update: dict) -> None:
+        await self._connection.send_notification("session/update", {"sessionId": session_id, "update": update})
+
+    async def request_permission(self, session_id: str, tool_call: dict, options: list[dict]) -> acp.RequestPermissionResponse:
+        return acp.RequestPermissionResponse.model_validate(await self._connection.send_request(
+            "session/request_permission", {"sessionId": session_id, "toolCall": tool_call, "options": options}))
+
+
 async def _serve(options: list[str]) -> int:
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
@@ -653,7 +663,12 @@ async def _serve(options: list[str]) -> int:
     try:
         reader, writer = await stdio_streams(limit=MESSAGE_LIMIT)
         with redirect_stdout(sys.stderr):
-            await run_agent(agent, writer, reader, use_unstable_protocol=True)
+            connection = Connection(build_agent_router(agent, use_unstable_protocol=True), writer, reader, listening=False)
+            agent.on_connect(Client(connection))
+            try:
+                await connection.main_loop()
+            finally:
+                await asyncio.shield(connection.close())
     except asyncio.CancelledError:
         if not terminating:
             raise

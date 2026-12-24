@@ -2,7 +2,7 @@
 name: js-repl-screen
 description: js terminal REPL: slash commands (`/set`, `/model`, `/fset`, `/window`), key bindings, steering and ^C, paste and input, subagent windows, scrollback and folding, the status bar, themes, how tool output and reasoning render, and REPL tests with tests/repl_driver.py. Load when anything looks wrong on screen or a slash command or key misbehaves.
 paths:
-  - js/{repl*,screen*,status_bar,board_panel,terminal_background,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,login_tui*,picker,exline,subagent_windows,fset,motd}.py
+  - js/{repl*,screen*,frame,status_bar,board_panel,terminal_background,display,rich_text,pieces,code_colours,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,login_tui*,picker,exline,subagent_windows,fset,motd}.py
   - defaults/etc/themes
   - defaults/etc/fset
   - tests/repl_driver.py
@@ -39,13 +39,15 @@ start_repl (js/repl.py)                    once per process
     telemetry.pane = window 1's Pane       -> the turn draws into the scrollback
     screen.capture_stdio                   -> sys.stdout/stderr = the scrollback
     Turns (state.turns)                    -> the sent lines that wait, run in order
-    status_bar.tick task                   -> repaints 10x/s busy, 1x/s idle
+    status_bar.tick task                   -> looks 10x/s busy, 1x/s idle, and
+                                              repaints when a bar reads otherwise
   print_resume_hint; maybe exec_session (/sessions search, /new re-exec js)
 ```
 
 The screen has these regions, top to bottom (`screen.build_app`):
-the board panel (each of the main agent's subagents' newest note, only
-while there is one; `js/board_panel.py`) → scrollback windows (one or more `Windows` panes) → status bar (1 row) →
+the top bar (1 row, `/fset TOPBAR_FORMAT`) → the board panel (each of the main agent's subagents' newest note, only
+while there is one; `js/board_panel.py`) → scrollback windows (one or more `Windows` panes) →
+the agents pane (only while open; `js/agents_view.py`) → status bar (1 row) →
 input buffer (wraps, grows to half the screen) → exit-armed hint (only while
 armed) → `:` ex line (vi, only while focused) → search toolbar. A
 `MultiColumnCompletionsMenu` floats at the cursor. `full_screen=True`,
@@ -64,8 +66,9 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
 | Markdown commands (`etc/commands/*.md`) | `js/prompt_commands.py` | `discover`, `expand` |
 | Layout, key handlers, `Windows`, each window's `Pane`, stdout capture | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `Pane`, `_ScreenStdout` |
+| Finding a key's bindings; writing only the rows of a frame that changed | `js/frame.py` | `Bindings`, `Stack`, `Text`, `Lines`, `_write_changed_rows` |
 | Scrollback blocks, replaceable spans, folding, trimming, drawing only the rows on screen | `js/screen_scrollback.py` | `Scrollback`, `ScrollbackWindow`, `Reply`, `Exchange`, `ReasoningBlock` |
-| The wheel, selecting and copying with the mouse | `js/mouse.py`, `js/copy_rows.py`, `js/clipboard.py` | `Mouse`, `marked`, `flowed`, `text_of`, `copy` |
+| The wheel, selecting and copying with the mouse | `js/mouse.py`, `js/copy_rows.py`, `js/clipboard.py` | `Mouse`, `marked`, `text_of`, `copy` |
 | Status bar text and style | `js/status_bar.py` | `status_line`, `turn_centre`, `tick` |
 | Subagent windows | `js/subagent_windows.py` | `SubagentWindows`, `SubagentWindow` |
 | Key actions, default keymap, keybindings file | `js/keys.py` | `ACTIONS`, `default_keymap`, `load`, `keys_file` |
@@ -75,7 +78,8 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | vi `:` ex line | `js/exline.py` | `run_ex`, `EX_COMMANDS` |
 | Output event shape and sinks | `js/output.py` | `OutputEvent`, `emit`, `sink_of` |
 | Draws events (answer, reasoning, tools, stats) | `js/console.py` | `ConsoleSink`, `ToolTrace` |
-| Answer stream and markdown, user line, prompt mark | `js/display.py` | `Display`, `render_markdown`, `user_line`, `prompt` |
+| Answer stream, user line, prompt mark | `js/display.py` | `Display`, `user_line`, `prompt` |
+| Markdown and code as rows of coloured pieces | `js/rich_text.py`, `js/pieces.py`, `js/code_colours.py` | `render_markdown`, `Theme`, `coloured` |
 | The row of a run of calls; one call whole | `js/tool_display.py` | `render_run`, `render_exchange`, `_Block` |
 | Per-tool display declaration, result parsing | `js/toolkit/presentation.py`, `js/toolkit/tool_screen.py` | `Presentation`, `tool_output` |
 | Reasoning unfolded, and in `-p` (stderr) | `js/reasoning_display.py` | `whole_thought`, `StderrReasoning` |
@@ -118,7 +122,7 @@ A prompt waits for the commands sent before it. `/cancel queued` drops what
 waits (`Turns.drop`); ^C does too, and gives the typed lines back to the input
 line (`Turns.give_back`, `screen.give_back`).
 
-`STEER_MODE` takes the values `now | batch | one` (`setting_values.STEER_MODES`):
+`STEER_MODE` takes the values `now | batch | one` (`setting_choices.STEER_MODES`):
 - `batch`: a turn that starts takes every prompt that waits, up to the next
   command, as one message.
 - `one`: each queued line is its own turn.
@@ -161,7 +165,11 @@ Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
 - on an empty line, a second press within `EXIT_ARM_TIMEOUT` (2.0 s) quits.
 
 Ctrl-D quits on an empty line. `exit`/EOF cancel a running turn first, and the
-screen closes only after it ends, so its output lands in the scrollback.
+screen closes only after it ends, so its output lands in the scrollback. A
+terminal that closes (SIGHUP) and a SIGTERM end the session the same way
+(`Repl._on_hangup`), waiting 3 s at most for a call nothing can interrupt; a js
+still there after 10 s is killed with all it started
+(`console.end_within_limit`).
 
 **Startup order matters.** The keymap is loaded before the screen exists, so
 changing `KEYBINDS_FILE` mid-session does nothing until restart. The jsrc is
@@ -205,7 +213,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 |---|---|
 | Text overwritten, ghost characters, row shifted one column | `screen_scrollback._drawable` (it drops U+FE0E/FE0F, and skin tones on `TERM=linux`); `text_layout.cells`; any wide glyph in a `/fset` format |
 | Prompt doubled, or output racing the input line | output must go through `_ScreenStdout` or the window's `Pane`. A write to `sys.__stdout__` or a raw `print` before `capture_stdio` or after it exits bypasses the screen. Check `screen.capture_stdio` and `Repl.run`'s `finally` order |
-| Answer markdown wrong (stars, tables, chips, line breaks) | `display.render_markdown`, `_Markdown`, `_FoldingTable`; `MARKDOWN`, `MARKDOWN_HARD_BREAKS`, `MARKDOWN_INLINE_PADDING` |
+| Answer markdown wrong (stars, tables, chips, line breaks) | `rich_text.render_markdown`, `_Page` (`_text`, `_table`); `MARKDOWN`, `MARKDOWN_HARD_BREAKS`, `MARKDOWN_INLINE_PADDING` |
 | Answer block redrawn or duplicated in the REPL | `Display._refresh` / `_commit`; `Reply.update` / `commit` |
 | Tool header, key argument or other arguments wrong | `tool_display._Block.header`, `key_argument`, `_other_arguments`; the tool's `Presentation(...)` on its `Tool` row |
 | A call is drawn whole where one counting row was expected (or the reverse) | `DEBUG`, `display.debugging`, `console.ToolTrace` |
@@ -218,7 +226,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | `ms finish= … tok/s` line missing | it shows only while `DEBUG` is on (`console.call_stats_fields`) |
 | Any message's wording or colour | `/fset NAME` shows its format; `messages.py` has the `Message` |
 | Old text disappears | `SCROLLBACK_LINES_MAX` (5000) trims from the top; unfolded spans add their rows |
-| Tab does nothing | `replcomplete.JsCompleter.candidates`: prefix only; a token with `/` or `@` always gets path completion; `/set KEY <Tab>` completes values only for `EFFORT` |
+| Tab does nothing | `replcomplete.JsCompleter.candidates`: prefix only; a token with `/` or `@` always gets path completion; `/set KEY <Tab>` completes values only for a key with choices (`setting_choices.for_setting`) |
 | A key does nothing | `keys.ACTIONS` filters in `screen.build_app` handlers (e.g. Enter does nothing in vi mode; `cancel_turn` only works while a turn runs and the menu is closed); a `bind` in the keybindings file steals the key from every overlapping action |
 
 ## Mistakes agents make here
@@ -295,6 +303,7 @@ js/exline.py               vi ':' ex line
 js/pastes.py               pastes and images in the input line
 js/clipimage.py            clipboard image key
 js/screen.py               layout, key handlers, Windows, stdout capture, screen adapters
+js/frame.py                a key's bindings, frames written by the rows that changed
 js/screen_scrollback.py    Scrollback, Reply, Exchange, ReasoningBlock, folding, trim
 js/mouse.py                wheel, mouse selection
 js/copy_rows.py            what a copy takes of a drawn row
@@ -303,7 +312,10 @@ js/status_bar.py           status bar
 js/subagent_windows.py     subagent windows
 js/output.py               OutputEvent, sinks
 js/console.py              ConsoleSink, ToolTrace (runs of calls, live tail)
-js/display.py              answer stream, markdown, user line, prompt, theme roles
+js/display.py              answer stream, user line, prompt
+js/rich_text.py            markdown
+js/pieces.py               rows of coloured pieces, wrapping, theme roles
+js/code_colours.py         code in a Pygments style
 js/tool_display.py         a run's row, a call whole
 js/toolkit/presentation.py per-tool Presentation
 js/toolkit/tool_screen.py  result parsing

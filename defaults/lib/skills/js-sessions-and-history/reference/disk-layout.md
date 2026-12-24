@@ -22,7 +22,7 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
     agents/<agent>/latest.json        what --last resumes
     agents/<agent>/run.lock           --lock
-    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp
+    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, held writes, a chatless run's tool-results
   var/lib/                            state that belongs to no chat (plans, probes, notes)
   var/archive/                        `js rotate` output, mirroring var/ (made on first rotation)
   tmp/                                scratch, swept at start (entries older than TMP_AGE_MAX, 86400 s)
@@ -115,8 +115,8 @@ built, so the project is DIR's. The chat still lives in the home's
 ## Subagent and swarm directories
 
 - `paths.subagent_dir(parent_chat, agent, n)` = `<parent>/agents/<paths.agent_slug(agent)>-<NN>` (`/` → `__`, `:` → `+`);
-  two digits minimum, numbered from 01 per agent name within the parent, keeps
-  growing past 99. `subagents/do` run 3 → `agents/subagents__do-03`.
+  two digits minimum, one above the highest number that agent has within the parent
+  (from 01), past 99 too. `subagents/do` run 3 → `agents/subagents__do-03`.
 - A subagent's own subagents go into **its** run directory:
   `…/agents/subagents__planner-01/agents/subagents__coder-02/`. Nesting has no depth limit.
 - The child's start record names its parent as `parent_session` (path relative
@@ -136,7 +136,7 @@ has no lock files. Holding is per open file description.
 
 | lock | target | mode | when busy |
 |---|---|---|---|
-| chat hold | the chat **directory** | shared, for the run | first tries non-blocking; if an exclusive holder exists prints `Waiting for {chat}: another process holds it alone.` and blocks |
+| chat hold | the chat **directory** | shared, for the run | an exclusive holder is waited for: `Waiting for {chat}: another process holds it alone.`; a chat another js is in opens read-only (below) |
 | worker hold | a subagent run / swarm member directory | exclusive, non-blocking | `ValueError("worker session is already running: …")` |
 | journal | `session.jsonl` | exclusive per append (readers shared) | blocks; reopens up to 3× if a rotation swapped the inode |
 | index rebuild | `var/cache/` directory | exclusive | blocks |
@@ -146,9 +146,10 @@ Lock *files* js does keep, outside chats: `var/cache/agents/<agent>/run.lock`
 (`--lock`; a second `--lock` run of the same agent exits 2), a swarm bus's
 `.recruit.lock` and `.lock`, and an ACP chat's `model` file.
 
-**Two js processes on one chat**: both hold it shared, so there is no error, no
-warning and no wait. Appends are serialized by the journal lock, so records do
-not tear, but the turns interleave. A writer whose snapshot went stale gets
+**Two js processes on one chat**: the second works on a copy under
+`<home>/tmp/read-only-*/` (`session_catalog.open_read_only`), says which pid
+holds the chat, and saves nothing to it; when the chat was taken after it
+started, it exits 2 instead. A writer whose snapshot went stale gets
 `[Errno 116] session changed; reload before saving` (the REPL then reloads the
 history from disk and drops its in-memory turn).
 

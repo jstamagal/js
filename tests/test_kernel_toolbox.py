@@ -158,7 +158,7 @@ def test_non_string_history_models_do_not_break_listing_or_saving(ctx, model):
 
 def test_save_writes_a_parseable_provenance_header_with_model_note_and_revision(ctx):
     save_global(Path(ctx.cwd), "adder", "def adder(a, b):\n    return a + b\n",
-                         model="qwen", note="first cut", stamp=time.time())
+                         model="qwen", note="first cut")
 
     path = tbmod.layers(Path(ctx.cwd))[0].directory / "adder.py"
     header = saved_header(path)
@@ -605,11 +605,14 @@ def test_a_saved_async_tool_that_closes_its_client_leaves_no_unclosed_warning(ct
 def test_the_namespace_listing_is_rederived_from_the_live_kernel_each_call(ctx):
     python_kernel.kernel(code="def gone():\n    pass\ndef stays():\n    pass\n", context=ctx)
 
-    after = python_kernel.kernel(code="del gone", context=ctx)
+    # Before Python 3.14 the annotation raises here, after it when it is read.
+    after = python_kernel.kernel(code="del gone\ntry:\n    def odd(x: Missing): pass\n"
+                                      "except NameError:\n    odd = None", context=ctx)
 
     assert "gone" in after
     assert "stays" in after
-    assert ctx.kernel_session.namespace == {"stays": "stays()"}
+    assert ctx.kernel_session.visible_names == {"odd", "stays"}
+    assert ctx.kernel_session.namespace["stays"] == "stays()"
 
 
 @needs_kernel

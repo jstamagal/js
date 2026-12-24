@@ -20,6 +20,7 @@ from js import (
     messages as msgs,
     microcompact,
     model_client,
+    model_metadata,
     network_display,
     runtime,
 )
@@ -30,7 +31,7 @@ from js.toolkit.registry import build_default_registry
 @pytest.fixture(autouse=True)
 def offline_metadata(monkeypatch):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
 
 
 @pytest.fixture

@@ -34,7 +34,6 @@ from . import (
     message_times,
     messages as msgs,
     model_client,
-    model_metadata,
     output,
     providers,
     request_params,
@@ -617,7 +616,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # The sampling of the model this turn runs, resolved like every other.
         sampling = login_defaults.sampling(cfg)
     cfg = login_defaults.for_turn(cfg)
-    model_metadata.bind_settings(getattr(cfg, "settings", None))
+    _settings.bind_live_settings(getattr(cfg, "settings", None))
     request = _turn_request(
         cfg, reasoning_effort_override=reasoning_effort_override, max_output_override=max_output_override,
         sampling=sampling,
@@ -687,7 +686,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                           suppress_output=suppress_output)
         budget = TurnBudget(
             cfg, convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
-            emit=events.emit, resolve_window=resolve_window, max_out=request.max_out,
+            emit=events.emit, resolve_window=resolve_window,
         )
         limits = CallLimits.from_settings(getattr(cfg, "settings", None))
         caller = ModelCaller(

@@ -61,8 +61,8 @@ def test_permission_matches_call_and_uses_effective_arguments(response, allowed,
         reason = await updates.approve({"id": "call", "name": "shell", "arguments": '{"command": "new"}'})
         permission = connection.request_permission.await_args.kwargs["tool_call"]
         assert (reason is None) == allowed
-        assert (permission.tool_call_id, permission.kind) == (start.tool_call_id, start.kind)
-        assert permission.raw_input == {"command": "new"}
+        assert (permission["toolCallId"], permission["kind"]) == (start["toolCallId"], start["kind"])
+        assert permission["rawInput"] == {"command": "new"}
     asyncio.run(check())
 
 
@@ -79,12 +79,12 @@ def test_file_tool_location_and_id(tmp_path, name, kind):
         await updates.emit({"type": "tool_result", "id": "call", "result": "done"})
         start, result = [call.kwargs["update"] for call in connection.session_update.await_args_list]
         permission = connection.request_permission.await_args.kwargs["tool_call"]
-        assert start.tool_call_id == permission.tool_call_id == result.tool_call_id
-        assert start.kind == permission.kind == kind
-        assert start.raw_input == {"path": "before.txt"}
-        assert permission.raw_input == {"path": "after.txt"}
-        assert start.locations[0].path == str(tmp_path / "before.txt")
-        assert permission.locations[0].path == str(tmp_path / "after.txt")
+        assert start["toolCallId"] == permission["toolCallId"] == result["toolCallId"]
+        assert start["kind"] == permission["kind"] == kind
+        assert start["rawInput"] == {"path": "before.txt"}
+        assert permission["rawInput"] == {"path": "after.txt"}
+        assert start["locations"][0]["path"] == str(tmp_path / "before.txt")
+        assert permission["locations"][0]["path"] == str(tmp_path / "after.txt")
     asyncio.run(check())
 
 

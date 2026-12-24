@@ -29,6 +29,7 @@ from js import (
     events,
     hookexec,
     messages as msgs,
+    model_metadata,
     owning_loop,
     persona,
     repl,
@@ -499,9 +500,9 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
 
     from js.toolkit.registry import build_default_registry
 
-    monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
+    monkeypatch.setattr(model_metadata, "accepts_image_input", lambda *a, **k: False)
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     worker = tmp_path / "prompts" / "subagents" / "worker"
     worker.mkdir(parents=True)
     (worker / "agent.yaml").write_text("tools:\n  - write:lazy\n", encoding="utf-8")

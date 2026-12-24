@@ -24,7 +24,6 @@ starts a new task from the input line. Every action is also a command
 
 from __future__ import annotations
 
-import asyncio
 import re
 import time
 from collections.abc import Callable
@@ -33,7 +32,17 @@ from pathlib import Path
 
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 
-from . import board, display, fset, messages as msgs, paths, rich_text, settings_file, text_layout
+from . import (
+    board,
+    display,
+    fset,
+    messages as msgs,
+    paths,
+    rich_text,
+    settings_file,
+    swarm,
+    text_layout,
+)
 from .toolkit import task_jobs, task_tree
 from .toolkit.task_jobs import TaskJob, Worker
 
@@ -132,7 +141,7 @@ async def tick(view: AgentsView) -> None:
     for no redraw of their own (`screen.Windows`), and the status bar ticks
     fast only while the window on screen runs a turn."""
     while True:
-        await asyncio.sleep(RENDER_REUSE_S)
+        await swarm.next_look(RENDER_REUSE_S)
         if view.shown and any(job.running() for job in view.jobs()):
             view.invalidate()
 
@@ -546,15 +555,3 @@ def _fragments(row: str) -> list[tuple[str, str]]:
     background: a "default background" in it would punch through the pane."""
     return [(" ".join(part for part in style.split() if part not in ("bg:ansidefault", "bg:default")), text)
             for style, text, *_ in to_formatted_text(ANSI(row))] or [("", "")]
-
-
-def find(handle: str, jobs: list[TaskJob]) -> TaskJob | Worker | None:
-    """The job or subagent ``handle`` names among ``jobs``' trees."""
-    for job in jobs:
-        for each in job.subtree_jobs():
-            if each.id == handle:
-                return each
-            for worker in each.workers:
-                if worker.handle == handle:
-                    return worker
-    return None

@@ -83,7 +83,7 @@ schema shows. `tools.names()` lists the names a cell can use.
 
 Packages: cells run in the interpreter that runs js. To add a package, install
 into that interpreter: `uv pip install --python <sys.executable> <package>`.
-It stays until the next `just sync`.
+It stays until the next `just install` of a new commit.
 
 {{#if shell}}
 Use the shell tool for what is really a command: builds, tests, git, package

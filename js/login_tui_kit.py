@@ -387,13 +387,14 @@ class View:
     # Whether typed characters belong to this view (a text field or search
     # box has the focus), so the tab keys and digits are not the screen's.
     typing = False
+    _title = ""
 
     def __init__(self, app: Any) -> None:
         self.app = app
         self.top = 0
 
     def title(self) -> Line:
-        raise NotImplementedError
+        return [("title", self._title)]
 
     def body(self, room: int, height: int) -> Body:
         raise NotImplementedError
@@ -559,9 +560,6 @@ class PromptView(View):
         self.placeholder = placeholder
         self.error = ""
 
-    def title(self) -> Line:
-        return [("title", self._title)]
-
     def body(self, room: int, height: int) -> Body:
         label = self.label + "  "
         field_room = max(8, room - get_cwidth(label))
@@ -623,9 +621,6 @@ class SearchList(ListView):
 
     def pick(self, row: Any) -> None:
         self.on_pick(row)
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def refilter(self) -> None:
         self.rows = self.found(self.edit.text)

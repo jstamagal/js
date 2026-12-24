@@ -175,7 +175,7 @@ compaction commands.
 
 ## Setup Layers And Profiles
 
-js includes eight reference skills for working with the harness. To make them
+js includes seven reference skills for working with the harness. To make them
 available globally in other agents, run this from the checkout with Node.js
 and npx on PATH. Pass the agent IDs you use. Rerun after updating js to
 refresh the exported copies. js does not read `~/.agents/skills`; it keeps
@@ -223,8 +223,8 @@ receive `$JS_HOME`. A missing named agent, theme or snippet is an error naming
 the search directories.
 
 `--json` writes one final object; `--json-stream` writes typed events while a run
-executes. They are mutually exclusive. Models and agents have text and JSON
-listings; sessions, providers and logins require `--json`.
+executes. They are mutually exclusive. The listings of models, agents, sessions,
+providers and logins print text, or JSON with `--json`.
 
 Sampling flags override `--extra`, agent sampling and the config files: `--temperature`,
 `--top-p`, `--top-k`, `--min-p`, `--top-n-sigma`, `--repetition-penalty`,

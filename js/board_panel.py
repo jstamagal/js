@@ -36,8 +36,7 @@ def line(msg: swarm.Msg, columns: int) -> str:
 
 class BoardPanel:
     """What the board panel shows of ``seat``'s board, read as its log grows,
-    for the subagents of ``jobs()``. ``invalidate`` redraws the screen;
-    `tick` calls it when a message came."""
+    for the subagents of ``jobs()``. ``invalidate`` redraws the screen."""
 
     def __init__(self, seat: swarm.Agent, jobs: Callable[[], list[task_jobs.TaskJob]]) -> None:
         self.received = board.Received(seat)
@@ -67,11 +66,3 @@ class BoardPanel:
         rows, notes = self.rows(screen_rows), self._notes()
         latest = sorted(notes, key=lambda msg: msg.seq)[-rows:] if rows else []
         return [line(msg, columns) for msg in notes if msg in latest]
-
-
-async def tick(panel: BoardPanel) -> None:
-    """Read the board every `swarm.POLL_S`, and redraw when a message came."""
-    while True:
-        if panel.poll():
-            panel.invalidate()
-        await swarm.next_look()

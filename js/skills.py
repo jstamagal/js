@@ -66,32 +66,27 @@ class SkillMetadata:
         parts = relative.split("/")
         if parts[0] in {"", ".", ".."}:
             return False
-        names, name_glob, anchored = self._globs
-        return (not names.isdisjoint(parts)
-                or (name_glob is not None and any(map(name_glob, parts)))
-                or any(_glob_match(parts, glob) for glob in (*anchored.get(parts[0], ()), *anchored.get("", ()))))
+        name, places, globs = self._patterns
+        return (f"{relative}/".startswith(places) or any(map(name, parts))
+                or any(_glob_match(parts, glob) for glob in globs))
 
     @cached_property
-    def _globs(self) -> tuple[frozenset[str], Callable | None, dict[str, list[tuple[str, ...]]]]:
-        """``paths`` taken apart: the plain names, and what matches a name
-        its globs match, for a name at any depth, and the components of each anchored pattern by its
-        first one, "" when that is a glob."""
-        names: set[str] = set()
-        name_globs: list[str] = []
-        anchored: dict[str, list[tuple[str, ...]]] = {}
+    def _patterns(self) -> tuple[Callable, tuple[str, ...], list[tuple[str, ...]]]:
+        """``paths`` taken apart: what matches a name at any depth, the
+        anchored ones without a wildcard, each with a ``/`` after it, and the
+        components of the others."""
+        names, places, globs = [], [], []
         for raw in self.paths:
             pattern = raw.strip().removeprefix("/").removesuffix("/**").rstrip("/")
             if not pattern:
                 continue
-            if "/" in raw.strip().rstrip("/"):
-                first = pattern.partition("/")[0]
-                anchored.setdefault("" if _is_glob(first) else first, []).append((*pattern.split("/"), "**"))
-            elif _is_glob(pattern):
-                name_globs.append(pattern)
+            if "/" not in raw.strip().rstrip("/"):
+                names.append(translate(pattern))
+            elif any(char in pattern for char in "*?["):
+                globs.append((*pattern.split("/"), "**"))
             else:
-                names.add(pattern)
-        name_glob = re.compile("|".join(map(translate, name_globs))).match if name_globs else None
-        return frozenset(names), name_glob, anchored
+                places.append(f"{pattern}/")
+        return re.compile("|".join(names) or "(?!)").match, tuple(places), globs
 
 
 @dataclass(frozen=True)
@@ -281,15 +276,6 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
     return f"{block}\n\n{request}" if request else block
 
 
-def _is_glob(glob: str) -> bool:
-    return "*" in glob or "?" in glob or "[" in glob
-
-
-def _name_match(name: str, glob: str) -> bool:
-    """`fnmatchcase`, without a regular expression for a plain name."""
-    return fnmatchcase(name, glob) if _is_glob(glob) else name == glob
-
-
 def _glob_match(parts: Sequence[str], pattern: tuple[str, ...]) -> bool:
     """Match path components against pattern components; ``**`` spans any number.
 
@@ -301,7 +287,7 @@ def _glob_match(parts: Sequence[str], pattern: tuple[str, ...]) -> bool:
     while i < len(parts):
         if j < len(pattern) and pattern[j] == "**":
             star, taken = j, i
-        elif j < len(pattern) and _name_match(parts[i], pattern[j]):
+        elif j < len(pattern) and fnmatchcase(parts[i], pattern[j]):
             i += 1
         elif star >= 0:
             taken += 1
@@ -444,15 +430,13 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 def _manifest(yaml_text: str) -> dict[str, Any]:
     """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
     then loaded, and both read it."""
+    # Installed skills use plain descriptions with colons and unquoted path
+    # globs. The second text has those scalar values quoted.
+    quoted = _quote_plain_description(_quote_path_globs(yaml_text))
     try:
-        manifest = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
+        manifest = policy.load_yaml(yaml_text, quoted) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
-        # Installed skills use plain descriptions with colons and unquoted
-        # path globs. Quote those scalar values before retrying YAML.
-        try:
-            manifest = policy.load_yaml(_quote_plain_description(_quote_path_globs(yaml_text)))
-        except yaml.YAMLError:
-            raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
+        raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
     if manifest is None:
         manifest = {}
     if not isinstance(manifest, dict):

@@ -57,9 +57,9 @@ A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefau
 
 - **Signed reasoning** (Anthropic thinking signatures, Responses encrypted content) is stored with its `{provider, model}` origin, and replayed only to that same provider and model (`reasoning.replays_signed_reasoning`).
 - **Responses** requests send `store: false`, ask for `reasoning.encrypted_content` and carry earlier items whole, never by id.
-- **Model families that reject replayed reasoning** on chat completions (`_REPLAY_REJECTED = ("glm",)`) have it stripped before send.
+- **Model families that reject replayed reasoning** on chat completions (`reasoning.rejects_reasoning_replay`: `glm`) have it stripped before send.
 - **Through CLIProxyAPI on the OpenAI wire** (transport `cliproxyapi`), Claude's thinking blocks travel as `reasoning_blocks`, and js asks for them with `include_reasoning: true` (`CLAUDE_PROXY_INCLUDE_REASONING on`).
-- **Other operator-run OpenAI endpoints** replay reasoning as `reasoning_content` (`ReasoningContentProtocol`).
+- **Other operator-run OpenAI endpoints** replay reasoning as `reasoning_content` (`chat_completions.ChatProvider`, `Wire.reasoning_content`).
 
 **Seeing reasoning.** Hidden; Ctrl-O shows it with the run or the answer it led to, `/debug` and `--debug` stream it.
 - No chain of thought from an OpenAI-shaped proxy usually means the endpoint does not stream `reasoning_content`/`reasoning`. Check with `--debug` and the request trace.
@@ -193,8 +193,9 @@ The first of these that answers:
 
 1. **`VISION`** (setting, saved login parameter, or env `JS_VISION`): on or off.
 2. **A refusal this run.** A model whose endpoint refused images (`mark_text_only`, after an image-rejection error) gets none for the rest of the run.
-3. **models.dev input modalities** for the matched row (`accepts_image_input`, keyed by model, not provider).
-4. **Name hints** (`_VISION_NAME_HINTS`):
+3. **The route's own server**, when it is one of the user's: what it reports of the model (`model_metadata.served_model`).
+4. **models.dev input modalities** for the matched row (`accepts_image_input`, keyed by model, not provider), then for each other name that server gives the model.
+5. **Name hints** (`_VISION_NAME_HINTS`):
    - It counts as vision if the name contains `-vl`, `vision`, `llava`, `pixtral`, `internvl`, `minicpm-v`, `gemma3`/`gemma-4`, `qwen3-vl`, `glm-4.5v`, `claude`, `gemini`, `gpt-`, `grok-` or `muse-`;
    - unless it also contains one of the anti hints: `coder`, `codex`, `-code`, `embed`, `rerank`, `guard`, `tts`, `whisper`, `-image`, `gpt-oss`, `realtime`, `transcribe`, `composer`, `imagine`.
 

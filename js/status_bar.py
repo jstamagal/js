@@ -6,7 +6,7 @@ import asyncio
 import functools
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from prompt_toolkit.styles import Style
@@ -18,6 +18,7 @@ TICK_BUSY_S = 0.1
 TICK_IDLE_S = 1.0
 
 
+@fset.kept
 def status_style() -> str:
     """The bar's prompt_toolkit style: COLOR_STATUS_TEXT on COLOR_STATUS_BACKGROUND."""
     if not fset.colour_on():
@@ -159,7 +160,7 @@ def number_ranges(numbers: list[int]) -> list[str]:
 ACTIVITY_RUNS_SHORT = 3
 
 
-def activity_numbers(numbers: list[int], runs: int | None = None) -> str:
+def activity_numbers(numbers: Sequence[int], runs: int | None = None) -> str:
     """The `[Act: ...]` list's numbers: every run, or the first ``runs`` of
     them and how many windows the rest holds."""
     parts = number_ranges(numbers)
@@ -176,6 +177,8 @@ CODES: dict[str, str] = {
     "g": "agent", "s": "session", "u": "keepalive", "h": "cache", "$": "cost", "t": "cap", "e": "effort",
     "k": "editing", "T": "title", "D": "directory",
 }
+# Those that show only while a turn runs, and change as it goes.
+TURN_CODES = {"b", "d", "o"}
 # The codes that start the centred group and the right-aligned one.
 CENTRE, RIGHT = "=", "|"
 # The bar js draws when STATUS_FORMAT is not set: the bar as it was before it.
@@ -237,6 +240,7 @@ def parse_format(fmt: str) -> tuple[list[_Piece], list[_Piece], list[_Piece]]:
     return groups
 
 
+@functools.lru_cache(8)
 def codes(fmt: str) -> set[str]:
     """The letters of ``fmt``'s %-codes."""
     return {match[4] for match in _FORMAT_TOKEN.finditer(fmt) if match[4]}
@@ -289,6 +293,7 @@ def status_format() -> str:
     return fset.lookup("STATUS_FORMAT") or DEFAULT_FORMAT
 
 
+@fset.kept
 def topbar_format() -> str | None:
     """The format the top bar is drawn in: TOPBAR_FORMAT, else
     `TOPBAR_DEFAULT_FORMAT`; None when TOPBAR_FORMAT is `none`."""
@@ -311,7 +316,7 @@ def status_line(
     cache_pct: int | None,
     cost: str | None = None,
     window: int | None = None,
-    activity: list[int] | None = None,
+    activity: Sequence[int] | None = None,
     keepalive: str | None = None,
     below: str | None = None,
     cap: str | None = None,
@@ -424,25 +429,21 @@ def status_line(
         session_text = text_layout.elide(session_text, width - lead - 1 - (cells[1] + 1 if centre else 0))
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
-        line = " ".join(filter(None, (_cut(left, max(lead, width - text_layout.cells(tail) - 1)), tail)))
+        line = " ".join(filter(None, (text_layout.head(left, max(lead, width - text_layout.cells(tail) - 1)), tail)))
         if text_layout.cells(line) > width:
-            line = _cut(line, width)
+            line = text_layout.head(line, width)
         line += " " * (width - text_layout.cells(line))
     if clock_text and (accent := fset.fg("COLOR_STATUS_ACCENT")):
         line = line.replace(clock_text, f"{accent}{clock_text}{fset.RESET}", 1)
     return line
 
 
+@functools.lru_cache(32)
 def session_short(session_file) -> str:
     """The session as the bar names it: its chat's name."""
     if not session_file or str(session_file) == os.devnull:
         return ""
     return session_store.chat_label(Path(session_file))
-
-
-def _cut(text: str, room: int) -> str:
-    """The head of plain ``text`` that fits in ``room`` columns."""
-    return text[:text_layout.cut_points(text, max(room, 0), words=False)[0]] if room > 0 else ""
 
 
 async def tick(refresh: Callable[[], None], busy: Callable[[], bool]) -> None:

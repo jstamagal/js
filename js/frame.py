@@ -247,8 +247,9 @@ class Lines(Window):
         last, self._drawn, completing = self._drawn, {}, _completing()
         for y, line in enumerate(lines + [()] * (height - len(lines)), top):
             key = line, columns, parent_style
-            row = self._drawn[key] = last[key] if key in last else rows_of(line, columns, parent_style)[0]
-            last[key] = row
+            if key not in last:
+                last[key] = rows_of(line, columns, parent_style, first=True)[0]
+            row = self._drawn[key] = last[key]
             screen.data_buffer[y] = row.copy() if completing else row
         screen.height = max(screen.height, top + height)
         screen.visible_windows_to_write_positions[self] = write_position

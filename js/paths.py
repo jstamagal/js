@@ -669,7 +669,7 @@ def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
 
 def find(rel: str | Path) -> Path | None:
     """The highest layer's file at ``rel``, including a zero-byte file."""
-    return next((root / rel for root in reversed(_file_layers(rel)) if os.path.isfile(root / rel)), None)
+    return next((root / rel for root in reversed(_file_layers(rel)) if os.path.isfile(f"{root}/{rel}")), None)
 
 
 def names(rel_dir: str | Path) -> list[str]:

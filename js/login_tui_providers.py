@@ -76,10 +76,6 @@ _SHAPE_WORDS = {
 }
 
 
-def _canonical(provider_id: str) -> str:
-    return providers.normalize_provider_id(provider_id) or provider_id
-
-
 def provider_status(login: logins.Login, models: int, provider: providers.ProviderDef) -> str:
     """good: a key (or none needed) and cached models; money: saved, no
     models cached; bad: needs a key it lacks."""
@@ -245,7 +241,7 @@ def ask_rename(app: Any, pid: str) -> None:
                 return msgs.NOT_LOGGED_IN.text(provider=pid)
         except (ValueError, logins.LoginsCorruptError) as exc:
             return msgs.LOGIN_PROVIDER_NOT_CHANGED.text(error=msgs.of_error(exc))
-        new_id = _canonical(name)
+        new_id = providers.normalize_provider_id(name)
         app.refresh()
         app.renamed(pid, new_id)
         problem = logins.cpa_problem(app.saved[new_id])
@@ -423,7 +419,7 @@ class Draft:
 
     @classmethod
     def new(cls, pid: str) -> Draft:
-        return cls("new", _canonical(pid))
+        return cls("new", providers.normalize_provider_id(pid))
 
     @classmethod
     def update(cls, login: logins.Login, *, refetch: bool = False) -> Draft:
@@ -697,8 +693,8 @@ class ProviderForm(View):
                 self.field("name").error = msgs.LOGIN_NEEDS_NAME.text()
             elif not logins.is_name(pid):
                 self.field("name").error = msgs.LOGIN_BAD_NAME.text()
-            elif _canonical(pid) in self.app.saved:
-                self.field("name").error = msgs.LOGIN_NAME_TAKEN.text(provider=_canonical(pid))
+            elif providers.normalize_provider_id(pid) in self.app.saved:
+                self.field("name").error = msgs.LOGIN_NAME_TAKEN.text(provider=providers.normalize_provider_id(pid))
         url = self.field("url").edit.text.strip()
         if url and not url.startswith(("http://", "https://")):
             self.field("url").error = msgs.LOGIN_BAD_URL.text()
@@ -737,7 +733,7 @@ class ProviderForm(View):
                    else provider.effective_sdk_provider_id)
             shape_id = (existing.shape_provider_id if existing and existing.shape_provider_id
                         else (provider.id if provider.id in logins.API_SHAPES else None))
-        return replace(existing or logins.Login(provider_id=_canonical(pid)),
+        return replace(existing or logins.Login(provider_id=providers.normalize_provider_id(pid)),
                        sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
                        provider_api_key=key or None, provider_api_key_link=link, provider_headers=headers)
 

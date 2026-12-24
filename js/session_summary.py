@@ -27,13 +27,14 @@ js already writes:
   is in its `task` call's tool time.
 - Tool calls: each result the chat got back, failed when
   `toolkit.outcome` reads it as an error. A subagent's are counted apart.
+  The older messages a clearing saves again (`js.microcompact`) are neither
+  calls nor tool time of the run it is in.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import time
 from collections import Counter
@@ -44,6 +45,7 @@ from typing import Any
 from . import (
     fset,
     messages as msgs,
+    microcompact,
     model_metadata,
     paths,
     session_catalog,
@@ -135,26 +137,31 @@ class Summary:
 
 # --- reading the records ----------------------------------------------------------
 
-_HEAD = re.compile(rb'\{"id":"[^"]*","parent":(?:null|"[^"]*"),"kind":"([^"]*)",(?:"version":\d+,)?"ts":(\d+(?:\.\d+)?),')
-_OF_A_RUN = ("message", usage_mod.RECORD_KIND)
-
-
 def _records(path: Path, since: float) -> tuple[bool, list[dict]]:
     """Whether the chat has messages or calls from before ``since``, and its
-    records from the first one stamped since then on. Those ahead of it are
-    told by the head of their line: a run in a long chat reads its own part."""
-    earlier, start = False, 0
+    records, less the messages each clearing of old tool results saved again.
+    Those are one write: the mark that takes them back, then the first result
+    it cleared, then every message after it."""
+    records: list[dict] = []
+    rolled_back = again = False
     try:
         with open(path, "rb") as stream:
-            for line in stream:
-                if (head := _HEAD.match(line)) is None or (ts := float(head[2])) >= since:
-                    break
-                earlier = earlier or (ts > 0 and head[1].decode() in _OF_A_RUN)
-                start += len(line)
-            records = [record for _, _, record in session_store.records(stream, start) if record is not None]
+            for _, _, record in session_store.records(stream):
+                if record is None:
+                    continue
+                again = again and record.get("kind") == "message" or rolled_back and _cleared(record)
+                if not again:
+                    records.append(record)
+                rolled_back = str(record.get("marker")).startswith("rollback_to:")
     except OSError:
         return False, []
-    return earlier or any((_ts(r) or since) < since for r in records if r.get("kind") in _OF_A_RUN), records
+    return any((_ts(r) or since) < since for r in records if r.get("kind") in ("message", usage_mod.RECORD_KIND)), records
+
+
+def _cleared(record: dict) -> bool:
+    message = record.get("message")
+    return (isinstance(message, dict) and message.get("role") == "tool"
+            and message.get("content") == microcompact.MICROCOMPACT_CLEARED_MESSAGE)
 
 
 def _number(value: Any) -> float | None:
@@ -203,17 +210,15 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
         message = record.get("message")
         if not isinstance(message, dict):
             continue
-        ts = _ts(record)
         role = message.get("role")
-        if role == "assistant" and message.get("tool_calls") and ts is not None and ts >= since:
+        if role == "assistant" and message.get("tool_calls") and (ts := _ts(record)) is not None and ts >= since:
             batch = [ts, None]
             batches.append(batch)
             for call in message.get("tool_calls") or []:
                 if not isinstance(call, dict):
                     continue
                 function = call.get("function") or {}
-                pending[str(call.get("id"))] = (str(function.get("name") or "?"),
-                                                _arguments(function.get("arguments")), batch)
+                pending[str(call.get("id"))] = str(function.get("name") or "?"), function.get("arguments"), batch
         elif role == "tool":
             entry = pending.pop(str(message.get("tool_call_id")), None)
             if entry is None:
@@ -223,11 +228,13 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             count.calls += 1
             try:
-                failed = outcome_of(name, text, args).state == _outcome.ERROR
+                # What a call was asked matters only to one that failed, whose exit may be an answer.
+                failed = (outcome_of(name, text).state == _outcome.ERROR
+                          and outcome_of(name, text, _arguments(args)).state == _outcome.ERROR)
             except Exception:  # noqa: BLE001 - an unreadable result counts as come back
                 failed = False
             count.failed += failed
-            if ts is not None:
+            if (ts := _ts(record)) is not None:
                 batch[1] = ts if batch[1] is None else max(batch[1], ts)
     tool_s = sum(max(0.0, end - start) for start, end in batches if end is not None)
     return count, tool_s

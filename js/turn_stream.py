@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import display, message_times, output, settings as _settings, usage as usage_mod
+from . import display, events, message_times, output, settings as _settings, usage as usage_mod
 
 
 class TurnEvents:
@@ -39,23 +39,14 @@ class TurnEvents:
         self._emit_sink(event, {**payload, **(sink_extra or {})})
         if self._hooks is None:
             return None
-        return self._told(self._hooks.emit(event, **payload))
+        return events.emit_recorded(self._hooks, self._telemetry, event, payload)
 
     async def emit_waiting(self, event: str, *, sink_extra: dict | None = None, **payload: Any) -> Any:
         """`emit`, the event loop free while a handler's command runs."""
         self._emit_sink(event, {**payload, **(sink_extra or {})})
-        return None if self._hooks is None else self._told(await self._hooks.emit_waiting(event, **payload))
-
-    def _told(self, emission: Any) -> Any:
-        for result in emission.results:
-            if result.error:
-                self._telemetry.event(
-                    "event_handler_error",
-                    event=emission.event,
-                    handler=result.hook.handler,
-                    error=result.error,
-                )
-        return emission
+        if self._hooks is None:
+            return None
+        return events.recorded(await self._hooks.emit_waiting(event, **payload), self._telemetry)
 
     async def start(self, message_count: int) -> None:
         await self.emit_waiting("turn_start", model=self._model, provider_id=self._provider_id, message_count=message_count)

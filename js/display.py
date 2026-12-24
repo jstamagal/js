@@ -30,7 +30,6 @@ from .text_layout import (
     char_width,
     cut_points,
     joined_cells,
-    terminal_width,
     wrap_words,
 )
 
@@ -157,9 +156,9 @@ class TtyLive:
         self._rows = 0
 
     def width(self) -> int:
-        # One column short: a line that fills the last column leaves the cursor
-        # in the pending-wrap state and the row count would be off by one.
-        return terminal_width() - 1
+        # A line that fills the last column leaves the cursor in the
+        # pending-wrap state and the row count would be off by one.
+        return block_width()
 
     def shown(self) -> bool:
         return True

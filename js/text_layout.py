@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import functools
 import itertools
-import re
 import shutil
 from bisect import bisect_right
 
@@ -89,10 +88,6 @@ def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
 TAB = 8
 
 
-# What may take another number of columns than one.
-_OTHER = re.compile("[^ -~]")
-
-
 @functools.cache
 def char_width(char: str) -> int:
     """Columns ``char`` takes, a control character none: prompt_toolkit's
@@ -106,8 +101,7 @@ def cells(text: str) -> int:
     Every measure of js's own screen goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
-    text = fset.plain(text).expandtabs(TAB)
-    return len(text) + sum([char_width(char) - 1 for char in _OTHER.findall(text)])
+    return sum(map(char_width, fset.plain(text).expandtabs(TAB)))
 
 
 def joined_cells(text: str) -> int:
@@ -123,10 +117,13 @@ def elide(text: str, columns: int) -> str:
     """``text`` in at most ``columns`` columns, ending in … when it is cut."""
     if columns <= 0:
         return ""
-    if cells(text) <= columns:
-        return text
-    head = text[:cut_points(text, columns - 1, words=False)[0]]
-    return (head if cells(head) < columns else "") + "…"
+    return text if cells(text) <= columns else head(text, columns - 1) + "…"
+
+
+def head(text: str, columns: int) -> str:
+    """The start of plain ``text`` that fits in ``columns`` columns."""
+    start = text[:cut_points(text, columns, words=False)[0]] if columns > 0 else ""
+    return start if cells(start) <= columns else ""
 
 
 def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = True) -> list[int]:

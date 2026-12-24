@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import context_budget, context_window, imagefit, jail, media, messages as msgs, pastes
+from .capped_process import utf8_end
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -46,11 +47,11 @@ def with_note(message: dict, note: str) -> dict:
     return {**message, "content": f"{previous}\n\n{note}" if previous else note}
 
 
-def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[str]]:
-    """Extract prefixed attachment tokens from a REPL line (default: @path).
+def split_repl_attachments(line: str) -> tuple[str, list[str]]:
+    """Extract the @path attachment tokens from a REPL line.
 
-    A token is the prefix at the start of a word, then a path: quoted
-    (@"path with spaces.png", or the quote before the prefix) or up to the
+    A token is the @ at the start of a word, then a path: quoted
+    (@"path with spaces.png", or the quote before the @) or up to the
     next space (a backslash keeps a space in it). Any other quote in the line
     is prose. Only the tokens' spans
     are cut from the original text; everything else (quotes, repeated spaces,
@@ -64,8 +65,6 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     the @path ones; its label, `[image #N]`, takes its place in the text so
     the model can tell which image the words refer to.
     """
-    if not prefix:
-        return pastes.shown(line), _images(line)
     attachments: list[str] = []
 
     def attached(match: re.Match[str]) -> str:
@@ -78,14 +77,13 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
             name, rest = _ESCAPED.sub(r"\1", bare) or name, raw[len(bare):]
         if not _names_file(name):
             if _path_shaped(name):
-                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word=prefix + name)
+                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word="@" + name)
             return match[0]
         if name not in attachments:
             attachments.append(name)
         return rest
 
-    at = re.escape(prefix)
-    token = rf"""(?<!\S)(?:(?:{at}(["'])|(["']){at})(?P<quoted>.+?)(?:\1|\2)|{at}(?P<bare>(?:\\.|\S)+))"""
+    token = r"""(?<!\S)(?:(?:@(["'])|(["'])@)(?P<quoted>.+?)(?:\1|\2)|@(?P<bare>(?:\\.|\S)+))"""
     prompt = re.sub(token, attached, line)
     return pastes.shown(prompt), attachments + _images(prompt)
 
@@ -96,7 +94,7 @@ def _images(line: str) -> list[str]:
 
 
 def _names_file(raw: str) -> bool:
-    """Whether ``raw`` after the prefix names a file or directory that exists."""
+    """Whether ``raw`` after the @ names a file or directory that exists."""
     try:
         return _resolve_path(raw, Path.cwd()).exists()
     except (OSError, RuntimeError, ValueError):
@@ -307,7 +305,7 @@ def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> 
     character is at most four bytes, which bounds the search."""
 
     def head(n: int) -> bytes:
-        return _strip_incomplete_utf8_tail(data[:n])
+        return data[:utf8_end(data[:n])]
 
     def cost(n: int) -> int:
         kept = head(n)
@@ -338,27 +336,11 @@ def _resolve_path(raw_path: str, cwd: Path) -> Path:
     return path.resolve() if jail.active() is None else jail.named(path)
 
 
-def _strip_incomplete_utf8_tail(data: bytes) -> bytes:
-    """Drop a partial multibyte UTF-8 sequence left dangling at the end of a
-    byte-limited read, so a codepoint split across the read boundary doesn't make
-    valid UTF-8 look like binary."""
-    for back in range(1, 4):
-        if back > len(data):
-            break
-        b = data[-back]
-        if b < 0x80:            # plain ascii tail byte, nothing in progress
-            break
-        if b >= 0xC0:           # lead byte: it starts an N-byte sequence
-            need = 4 if b >= 0xF0 else 3 if b >= 0xE0 else 2
-            return data[: -back] if back < need else data
-    return data
-
-
 def _looks_text(data: bytes) -> bool:
     if b"\x00" in data:
         return False
     try:
-        _strip_incomplete_utf8_tail(data).decode("utf-8")
+        data[:utf8_end(data)].decode("utf-8")
     except UnicodeDecodeError:
         return False
     return True

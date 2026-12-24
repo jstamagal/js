@@ -4,6 +4,7 @@ and of the chat in it, as the window's agent op does."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
 
 import pytest
@@ -203,3 +204,40 @@ def test_an_unknown_agent_starts_no_new_chat(monkeypatch, chat):
     state = _run(monkeypatch, script)
 
     assert state.switch_session is None
+
+
+def test_agent_prompt_prints_the_prompt_the_chat_in_the_window_sends(monkeypatch, chat):
+    sent, printed, go = [], [], asyncio.Event()
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        sent.append(system)
+        await go.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, windows):
+        async def prompt() -> None:
+            shown = windows.windows.view().scrollback
+            before = len(_text(shown))
+            await on_line("/agent prompt")
+            await _settle()
+            printed.append(_text(shown)[before:])
+
+        await on_line("/window new")
+        await on_line("/agent subagents/worker")
+        await _settle()
+        window = windows.on_screen()
+        await on_line("first")
+        await _until(lambda: len(sent) == 1)
+        await prompt()
+        go.set()
+        await _until(lambda: not window.busy())
+        await on_line("/agent coder")
+        await _until(lambda: window.agent == "coder" and not window.busy())
+        await prompt()
+        await on_line("second")
+        await _until(lambda: len(sent) == 2 and not window.busy())
+
+    _run(monkeypatch, script, turn)
+
+    assert "WORKER" in sent[0] and "CODER" in sent[1]
+    assert [text.split()[-1] for text in printed] == ["SUBAGENTS/WORKER", "CODER"]

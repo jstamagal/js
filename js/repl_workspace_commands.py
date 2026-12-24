@@ -32,15 +32,8 @@ def set_working_dir(path: Path) -> None:
 
 
 def _record_workspace(cfg: Config) -> None:
-    if cfg.session_file == Path(os.devnull):
-        return
-    jail = _jail.active()
-    M.append_workspace_mark(
-        cfg.session_file,
-        root=str(jail.root) if jail is not None else None,
-        cwd=str(runtime.T.STOCK_CONTEXT.cwd),
-        binds=[bind.spec() for bind in jail.added] if jail is not None else [],
-    )
+    if cfg.session_file != Path(os.devnull):
+        M.append_workspace_mark(cfg.session_file, runtime.T.STOCK_CONTEXT.cwd)
 
 
 def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:

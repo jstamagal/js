@@ -14,12 +14,6 @@ def test_nonfinite_numeric_coercion_rejects(value, schema_type):
         coerce_value(value, schema_type)
 
 
-@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e999"])
-def test_numeric_string_must_convert_to_finite_number(value):
-    with pytest.raises(ValueError):
-        coerce_value(value, "number")
-
-
 @pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity", "1e999"])
 @pytest.mark.parametrize("schema_type", ["integer", "number"])
 def test_invalid_json_number_never_reaches_handler(tmp_path, raw, schema_type):
@@ -33,8 +27,8 @@ def test_invalid_json_number_never_reaches_handler(tmp_path, raw, schema_type):
 
 
 @pytest.mark.parametrize("value, schema_type, expected", [
-    (2.0, "integer", 2), ("2", "integer", 2), (10**1000, "integer", 10**1000),
-    (2.5, "number", 2.5), ("2.5", "number", 2.5), (10**1000, "number", 10**1000),
+    (2.0, "integer", 2), (10**1000, "integer", 10**1000),
+    (2.5, "number", 2.5), (10**1000, "number", 10**1000),
     ("NaN", "string", "NaN"), ("Infinity", "string", "Infinity"),
     (None, "integer", None), (True, "integer", True),
 ])

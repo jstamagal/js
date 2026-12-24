@@ -11,8 +11,8 @@ and every op, from `keys.WINDOW_KEYS` and `OPS`; `/window help` lists every op
 from `OPS`, and `/window help OP` one op with its argument and example.
 
 The agent of a window is set by `/agent NAME` or the `agent` op, and its
-conversation goes on with it; `/agent prompt` prints the main chat's system
-prompt.
+conversation goes on with it; `/agent prompt` prints the system prompt of the
+window's chat.
 """
 
 from __future__ import annotations
@@ -525,11 +525,18 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> Outcome:
         return None
     number = _current(state)
     agent = arg.strip()
+    owner = state.windows.on_screen() if state.windows is not None else None
     if agent == "prompt":
-        print(state.system)
+        if owner is None:
+            print(state.system)
+        elif not isinstance(owner, SubagentWindow) or owner.benchmark:
+            return msgs.WINDOW_MODEL_NO_CHAT.said(number=number, what=owner.who())
+        elif owner.system:
+            print(owner.system)
+        else:
+            msgs.say(msgs.WINDOW_AGENT_SET, number=number, agent=owner.agent)
         return None
     if not agent:
-        owner = state.windows.on_screen() if state.windows is not None else None
         from .demo import DemoWindow
 
         if isinstance(owner, DemoWindow):

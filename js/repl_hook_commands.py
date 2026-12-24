@@ -45,8 +45,8 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
         env["JS_EVENT"] = call.emission.event
         stdin_text = hookexec.event_json(call)
 
-    def run(stopped: threading.Event | None = None) -> hookexec.ExecOutcome | OSError:
-        """How the command ended, or what kept it from starting."""
+    def run(stop: threading.Event | None = None) -> hookexec.ExecOutcome | OSError:
+        """How the command ended, or what kept it from starting or stopped it."""
         try:
             return hookexec.run(
                 command,
@@ -55,17 +55,20 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
                 cap=int(settings.knob(live, "EXEC_OUTPUT_MAX") or 0),
                 stdin_text=stdin_text,
                 env=env,
-                stopped=stopped,
+                stop=stop,
             )
         except OSError as error:
             return error
 
     async def beside() -> str | None:
-        stopped = threading.Event()
+        stop = threading.Event()
+        running = asyncio.ensure_future(asyncio.to_thread(run, stop))
         try:
-            return _exec_ended(command, timeout, call, state, await asyncio.to_thread(run, stopped))
-        finally:
-            stopped.set()
+            return _exec_ended(command, timeout, call, state, await asyncio.shield(running))
+        except asyncio.CancelledError:
+            stop.set()
+            await running
+            raise
 
     if call is None:
         return beside()

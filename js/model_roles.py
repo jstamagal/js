@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import messages as msgs, model_matching, settings as _settings
+from .text_bytes import elide
 
 if TYPE_CHECKING:
     from .logins import Login
@@ -460,8 +461,7 @@ def _why(error: BaseException) -> str:
         return str(error)
     status = provider_errors.error_status(error)
     text = provider_errors.error_message(error) if status else msgs.words_of(network_display.error_text(error))
-    text = " ".join(text.split()).rstrip(".")
-    return text if len(text) <= 160 else text[:159].rstrip() + "…"
+    return elide(" ".join(text.split()).rstrip("."), 160)
 
 
 def fail(pick: Pick, error: BaseException) -> None:
