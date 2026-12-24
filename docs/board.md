@@ -62,7 +62,7 @@ its result's digest names them. These go to the inbox of the agent it
 reports to and wake it when it is idle. The main agent gets them as
 background task results come (`<js-reminder>` at its next tool call, or a
 turn of its own with `SUBAGENT_WAKE` on; `repl._finished_task_notes`,
-`prompt_run._background_turns`); a subagent gets them at its next tool
+`prompt_run`); a subagent gets them at its next tool
 boundary. Telemetry: `brief`, `start`, `tool`, `result`, every other `git` line
 (commits, branches, resets, rebases), a `changed` in its own places, and
 `observer-clean`. These are logged for the board log, `js board` and the

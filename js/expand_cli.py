@@ -138,7 +138,7 @@ def main(argv: list[str]) -> int:
             if args.messages:
                 sections += _turns(args, settled, traced)
     except run_assembly.RunNotSettled as exc:
-        msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, exc.cause) if exc.loading else exc.cause)
+        msgs.warn(msgs.FAILED, error=exc.shown)
         return 2
     except (FileNotFoundError, ValueError, OSError) as exc:
         msgs.warn(msgs.FAILED, error=msgs.of_error(exc))

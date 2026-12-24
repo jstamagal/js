@@ -30,7 +30,7 @@ Two runnable files sit in `examples/`. `examples/repl_turn_example.py` is an end
 
 ```
 start_repl (js/repl.py)                    once per process
-  run_assembly.from_env / resume / settle  -> cfg, prompt_spec, system
+  run_opening.open_run                     -> cfg, settled run, messages, notices
   keys.load(keys_file)                     -> keymap (read ONCE)
   live_state(...)                          -> ReplState (js/repl_state.py)
   repl_commands.run_rc_commands            -> jsrc lines replayed as commands
