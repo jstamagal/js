@@ -39,27 +39,18 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
     word-wrapped. Wrapping works on the plain text; the colours ride along."""
     parts = [(colour, text.expandtabs(TAB)) for colour, text in parts]
     plain = fset.to_plain(parts)
-    pieces = plain.split(FIELD_BREAK)
-    spans: list[tuple[int, int]] = []
-    position = 0
-    for piece in pieces:
-        spans.append((position, position + len(piece)))
-        position += len(piece) + len(FIELD_BREAK)
-    if len(pieces) == 1:
+    head, *fields = plain.split(FIELD_BREAK)
+    if not fields:
         return [slice_runs(parts, low, high) for low, high in word_rows(plain, width)]
-    head_low, head_high = spans[0]
-    head = plain[head_low:head_high]
-    rows: list[list[fset.Run]] = []
-    start = 0
-    head_cuts = cut_points(head, width) if head else [0]
-    for end in head_cuts:
-        # The text before the first field wraps like any line.
-        rows.append(slice_runs(parts, head_low + start, head_low + end))
-        start = end
+    # The text before the first field wraps like any line.
+    head_cuts = cut_points(head, width)
+    rows = [slice_runs(parts, start, end) for start, end in itertools.pairwise([0, *head_cuts])]
     used = cells(head[head_cuts[-2]:] if len(head_cuts) > 1 else head)
     lead = used if used < width // 2 else 0
-    for index, (low, high) in enumerate(spans[1:]):
-        field = plain[low:high]
+    high = len(head)
+    for index, field in enumerate(fields):
+        low = high + len(FIELD_BREAK)
+        high = low + len(field)
         size = cells(field)
         gap = 2 if index else 0
         if used + gap + size > width and used > lead:
@@ -73,23 +64,13 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
             used += gap + size
             continue
         # Wider than what is left of the row: it breaks at the column.
-        start = 0
         cuts = cut_points(field, max(room, 1), max(width - lead, 1), words=False)
-        for number, end in enumerate(cuts):
-            if number:
+        for start, end in itertools.pairwise([0, *cuts]):
+            if start:
                 rows.append([("", " " * lead)] if lead else [])
             rows[-1] += slice_runs(parts, low + start, low + end)
-            start = end
         used = (lead if len(cuts) > 1 else used + gap) + cells(field[cuts[-2] if len(cuts) > 1 else 0:])
     return rows
-
-
-def drawn_rows(parts: list[fset.Run], width: int, base: str = "") -> list[str]:
-    """Runs word-wrapped to ``width`` columns (`field_rows`), each row as
-    drawn text; a run with no colour of its own in colour entry ``base``."""
-    colour = fset.hex_for(base) if base else None
-    parts = [(own or colour or "", text) for own, text in parts]
-    return [fset.to_ansi(row) for row in field_rows(parts, width)]
 
 
 def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:

@@ -84,9 +84,6 @@ class _Row:
         self.closed: str | None = None
         _Row.rows.append(self)
 
-    def open(self, rendered):
-        pass
-
     def update(self, rendered, expanded=None):
         pass
 

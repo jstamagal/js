@@ -44,7 +44,7 @@ def _write_everything(scrollback: screen_scrollback.Scrollback) -> None:
     reply.update("an answer so far\n")
     reply.commit("an answer\n")
     reply.end()
-    exchange.open("● read a.py\n")
+    exchange.update("● read a.py\n")
     exchange.update("● read a.py\n  │ line\n")
     exchange.close("● read a.py (1 line)\n", "● read a.py\n  │ line\n")
     for n in range(20):

@@ -245,9 +245,6 @@ def test_a_run_hands_the_screen_its_whole_form(monkeypatch):
     closed: list[tuple[str, str | None]] = []
 
     class Exchange:
-        def open(self, rendered):
-            pass
-
         def update(self, rendered, expanded=None):
             pass
 
@@ -273,9 +270,6 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
     closed: list[tuple[str, str | None]] = []
 
     class Exchange:
-        def open(self, rendered):
-            pass
-
         def update(self, rendered, expanded=None):
             pass
 
@@ -300,9 +294,6 @@ def test_a_failed_repeat_of_a_quiet_call_leaves_the_earlier_result_in_the_whole_
     closed: list[str | None] = []
 
     class Exchange:
-        def open(self, rendered):
-            pass
-
         def update(self, rendered, expanded=None):
             pass
 
@@ -330,9 +321,6 @@ def test_a_resumed_tool_row_folds_with_its_whole_form_like_a_live_one(monkeypatc
     closed: list[str | None] = []
 
     class Exchange:
-        def open(self, rendered):
-            pass
-
         def update(self, rendered, expanded=None):
             pass
 

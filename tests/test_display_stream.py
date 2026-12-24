@@ -224,7 +224,7 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
         {"role": "tool", "tool_call_id": None, "content": "ORPHAN_RESULT"},
     ]
     exchanges: list[str] = []
-    for name in ("open", "update", "close"):
+    for name in ("update", "close"):
         def record(self, *args, _real=getattr(screen_scrollback.Exchange, name)):
             exchanges.extend(arg for arg in args if isinstance(arg, str))
             return _real(self, *args)

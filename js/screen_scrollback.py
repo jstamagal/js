@@ -468,17 +468,6 @@ class Scrollback:
             return index
         return None
 
-    def _grew(self, index: int, rows: int, extra: int = 0) -> None:
-        """Block ``index`` holds ``rows`` more newlines, ``extra`` of them its
-        unfolded form's."""
-        self._newlines += rows
-        self._extra += extra
-        if rows and index < len(self._ends):
-            if index == len(self._ends) - 1:
-                self._ends[index] += rows
-            else:
-                del self._ends[index:]
-
     def _current_ends(self) -> list[int]:
         ends = self._ends
         if len(ends) < len(self._blocks):
@@ -488,28 +477,22 @@ class Scrollback:
                 ends.append(end)
         return ends
 
-    def _locate(self, row: int) -> tuple[_Block, int]:
-        """The block line ``row`` starts in, and which of its lines that is.
-        There is at least one block."""
-        ends = self._current_ends()
-        index = bisect_left(ends, row + self._gone)
-        block = self._blocks[index]
-        return block, row + self._gone - (ends[index] - block.rows)
-
     def line(self, number: int) -> str:
         """Line ``number`` (from 0) of the text: the line of the block it
         starts in, and of the blocks after it until a newline ends it."""
-        if not self._blocks or number > self._newlines:
-            return ""
-        block, offset = self._locate(number)
-        text = block.lines[offset]
         blocks = self._blocks
-        index = block.seq - self._first + 1
-        while offset == block.rows and index < len(blocks):
+        if not blocks or number > self._newlines:
+            return ""
+        ends = self._current_ends()
+        index = bisect_left(ends, number + self._gone)
+        block = blocks[index]
+        offset = number + self._gone - ends[index] + block.rows
+        text = block.lines[offset]
+        while offset == block.rows and index + 1 < len(blocks):
             # The line runs on into the next block.
+            index += 1
             block, offset = blocks[index], 0
             text += block.lines[0]
-            index += 1
         return text
 
     def cursor_row(self) -> int:
@@ -630,9 +613,6 @@ class Scrollback:
                 found.append(block)
         return found
 
-    def _last_fold(self) -> _Span | None:
-        return next((block for block in reversed(self._spans) if block.foldable), None)
-
     def mark_on_screen(self, top: int, bottom: int) -> None:
         """Place the mark for lines ``top`` to ``bottom`` on screen: a mark
         the fold keys placed stays while a row of its block is there; else it
@@ -685,7 +665,7 @@ class Scrollback:
         if top is not None and bottom is not None:
             folds = self.folds_on_screen(top, bottom)
             return folds[-1] if folds else None
-        return self._last_fold()
+        return next((block for block in reversed(self._spans) if block.foldable), None)
 
     def toggle(self, block: _Span) -> None:
         """Unfold ``block``, or fold it when it is open; it keeps the mark
@@ -730,9 +710,13 @@ class Scrollback:
         self._done()
 
     def _draw(self, block: _Block, draw: Callable[[], None]) -> None:
+        """Run ``draw``, which changes what ``block`` shows, and keep the counts of rows in step."""
         rows, extra = block.rows, block.extra
         draw()
-        self._grew(block.seq - self._first, block.rows - rows, block.extra - extra)
+        self._newlines += block.rows - rows
+        self._extra += block.extra - extra
+        if block.rows != rows:
+            del self._ends[block.seq - self._first:]
 
     def append(self, text: str) -> None:
         self._pending += _drawable(text)
@@ -881,7 +865,7 @@ class Scrollback:
         """``span`` is not redrawn again: it keeps only the lines it shows."""
         self._spans.pop(span, None)
         span.text = ""
-        span.forget()
+        span._forms.clear()
 
     def _render_span(self, block: _Span, *, new_text: bool = False) -> None:
         self.flush()
@@ -1007,10 +991,6 @@ class _Span(_Block):
         """The lines of its folded form, asked for when its whole form has been drawn."""
         return len(self._drawn(True, [], width))
 
-    def forget(self) -> None:
-        """Keep no form but the one it shows."""
-        self._forms.clear()
-
     def _source(self) -> object:
         """What `_drawn` reads that can change, but for the hint."""
         raise NotImplementedError
@@ -1028,10 +1008,6 @@ class Exchange(_Span):
     def __init__(self, owner: Scrollback) -> None:
         super().__init__(owner)
         self.expanded: str | Whole | None = None
-
-    def open(self, rendered: str) -> None:
-        """Show ``rendered``, the call as it starts."""
-        self.update(rendered)
 
     def update(self, rendered: str, expanded: str | Whole | None = None) -> None:
         """Redraw it; it stays open. With ``expanded``, the whole form of what
@@ -1143,10 +1119,11 @@ class ReasoningBlock(_Span):
         return len(self.text), self.tokens
 
     def _drawn(self, collapsed: bool, hint: list[fset.Run], width: int) -> list[str]:
-        count = msgs.REASONING_COUNT.body_runs(tokens=f"{self.tokens:,}") if self.tokens is not None else []
-        heading = [*count, *([("", " ")] if count else []), *msgs.REASONING_HEADING.body_runs()]
-        lines = [_drawable(row) for row in
-                 _hinted("\n".join(text_layout.drawn_rows(heading, width, "COLOR_REASONING")), hint, width).split("\n")]
+        runs = msgs.REASONING_HEADING.body_runs()
+        if self.tokens is not None and (count := msgs.REASONING_COUNT.body_runs(tokens=f"{self.tokens:,}")):
+            runs = [*count, ("", " "), *runs]
+        heading = "\n".join(map(fset.to_ansi, text_layout.field_rows(coloured(runs, "COLOR_REASONING"), width)))
+        lines = _drawable(_hinted(heading, hint, width)).split("\n")
         self._heading_size = len(lines) + 1
         if not collapsed:
             lines += self._body(width)
