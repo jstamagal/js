@@ -119,7 +119,7 @@ persists each completed turn.
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
 | `js/memory.py` | locked JSONL persistence and loader control marks |
 | `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `js sessions --json` fields, message rows, search lines) |
-| `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry, or adds to it what the chat gained; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
+| `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
 | `js/sessions_cli.py` | `js sessions`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
 | `js/session_picker.py` | `js sessions search`, `/sessions search` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
