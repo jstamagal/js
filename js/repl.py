@@ -1029,7 +1029,7 @@ class Repl:
         ending.callback(network_display.install_sink, None)
         self._print_startup()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
-                      agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
+                      agents_view.tick(agents), self._board_looks(panel),
                       self._settings_changes(), self._keepalive.run()]
         if state.mcp_host is not None:
             state.mcp_eager_ready = threading.Event()
@@ -1155,15 +1155,18 @@ class Repl:
     async def _settings_changes(self) -> None:
         # An edit of a settings file reaches the session as a /set of what it changed.
         while True:
-            await asyncio.sleep(settings_watch.POLL_S)
+            await swarm.next_look(settings_watch.POLL_S)
             if self.state.settings_watch is not None and (reload := self.state.settings_watch.check()) is not None:
                 repl_settings_commands.apply_reload(reload, self.state, self.turns.cfg)
                 if self.state.route(self.turns.cfg).unread:
                     await self.state.read_lists(self.turns.cfg)
 
-    async def _board_wakes(self) -> None:
+    async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
+        # The panel shows a message that came, and the main agent wakes to one.
         while True:
             await swarm.next_look()
+            if panel.poll():
+                panel.invalidate()
             if board.wake_due(self._seat):
                 self.turns.advance()
 

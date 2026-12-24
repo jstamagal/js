@@ -563,13 +563,13 @@ def _read_text(path: str) -> str:
         return f.read().decode()
 
 
-async def next_look() -> None:
-    """Wait for the next look at an inbox, at most ``POLL_S`` away. The looks
-    fall on multiples of ``POLL_S`` of the clock every process shares, so
+async def next_look(every: float = POLL_S) -> None:
+    """Wait for the next look at an inbox, at most ``every`` seconds away. The
+    looks fall on multiples of it of the clock every process shares, so
     however many waits an event loop has, they are one wake-up of it."""
     import asyncio
 
-    await asyncio.sleep(POLL_S - time.monotonic() % POLL_S)
+    await asyncio.sleep(every - time.monotonic() % every)
 
 
 def render(msgs: list[Msg], me: str) -> str:
