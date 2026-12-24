@@ -27,6 +27,10 @@ from js import (
     supervisor,
 )
 
+# A shell's background job starts with ^C ignored, and so would each js a test interrupts.
+if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
 
 @pytest.fixture(autouse=True)
 def isolated_user_profile(monkeypatch, tmp_path):
