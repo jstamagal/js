@@ -74,11 +74,6 @@ class _Run:
         return self.windows.windows
 
 
-def _ref(run: _Run, word: str):
-    view = run.screen.find(word)
-    return view.number if view is not None else None
-
-
 def _op_help(run: _Run, word: str | None):
     if word is None:
         run.lines += help_lines()
@@ -265,11 +260,11 @@ def _apply(run: _Run, steps: list[tuple[str, Any]]) -> Outcome:
     refused = None
     for op, arg in steps:
         if OPS[op].arg == WINDOW:
-            number = _ref(run, arg)
-            if number is None:
+            view = run.screen.find(arg)
+            if view is None:
                 refused = msgs.NO_SUCH_WINDOW.said(number=arg)
                 break
-            arg = number
+            arg = view.number
         outcome = OPS[op].run(run, arg)
         if inspect.iscoroutine(outcome):
             slow.append(outcome)
@@ -561,13 +556,8 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> Outcome:
     windows = state.windows if state is not None else None
     words = arg.split() or ["list"]
     steps, refused = _parse(words, windows.windows if windows is not None else None)
-    if windows is None:
-        # With no screen only the ops that read no window run.
-        if refused is None and all(op in _SCREENLESS for op, _ in steps):
-            run = _Run(None, "", keymap_of(state))
-            refused = _apply(run, steps)
-            say_lines(run.lines)
-            return refused
+    # With no screen only the ops that read no window run.
+    if windows is None and (refused is not None or any(op not in _SCREENLESS for op, _ in steps)):
         msgs.say(msgs.REPL_ONLY, command="/window")
         return None
     if refused is not None:

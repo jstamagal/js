@@ -463,8 +463,7 @@ class SubagentWindows:
 
     def _view(self) -> screen.View | None:
         """A new window, closing one for it when `WINDOW_MAX` are open."""
-        if len(self.windows.numbers()) >= self.windows.limit():
-            self.reclaim()
+        self.reclaim()
         return self.windows.open()
 
     def closable(self) -> list[SubagentWindow]:
@@ -477,13 +476,10 @@ class SubagentWindows:
                   and not view.name and view.number not in self.windows.visible]
         return sorted(owners, key=lambda owner: (owner.view.active, owner.ended))
 
-    def reclaim(self) -> bool:
-        """Close the first window `closable` gives; False when there is none."""
-        closable = self.closable()
-        if not closable:
-            return False
-        self.windows.close(closable[0].number)
-        return True
+    def reclaim(self) -> None:
+        """With `WINDOW_MAX` open, close the first window `closable` gives, if any."""
+        if len(self.windows.numbers()) >= self.windows.limit() and (closable := self.closable()):
+            self.windows.close(closable[0].number)
 
     def close_ended(self) -> int:
         """Close every window whose agent has ended, on screen and named
@@ -538,8 +534,7 @@ class SubagentWindows:
         owner = self.find_closed(word)
         if owner is None:
             return msgs.WINDOW_NOT_CLOSED.said(window=word)
-        if len(self.windows.numbers()) >= self.windows.limit():
-            self.reclaim()
+        self.reclaim()
         if not self.windows.reopen(owner.view):
             return msgs.WINDOW_FULL.said(max=self.windows.limit())
         self.closed_windows.remove(owner)
@@ -723,8 +718,6 @@ class SubagentWindows:
             "current": view.number == self.windows.current,
             "active": view.active,
             "visible": view.number in self.windows.visible,
-            "agent": owner.agent if owner is not None else "",
-            "running": owner.busy() if owner is not None else False,
             "kind": kind,
             "state": state,
             "doing": doing,
