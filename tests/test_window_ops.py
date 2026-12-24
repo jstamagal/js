@@ -187,10 +187,12 @@ def test_kill_stops_a_running_subagent_and_the_screen_goes_back(monkeypatch, tmp
     async def script(on_line, windows):
         await on_line("launch slow,fast")
         await _until(lambda: windows.windows.numbers() == [1, 2, 3])
-        await on_line("/window 2")
-        assert windows.windows.current == 2
+        # Either subagent may open its window first.
+        slow, fast = sorted((2, 3), key=lambda number: windows.windows.view(number).owner.launch["label"] != "slow")
+        await on_line(f"/window {slow}")
+        assert windows.windows.current == slow
         await on_line("/window kill")
-        await _until(lambda: windows.windows.numbers() == [1, 3])
+        await _until(lambda: windows.windows.numbers() == [1, fast])
         assert windows.windows.current == 1
         assert windows.windows.visible == [1]
         release.set()
