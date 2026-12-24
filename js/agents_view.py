@@ -57,6 +57,9 @@ _MARK = {"queued": msgs.AGENTS_MARK_QUEUED, "paused": msgs.AGENTS_MARK_PAUSED,
          "interrupted": msgs.AGENTS_MARK_ERROR, "restarted": msgs.AGENTS_MARK_STOPPED,
          "waiting": msgs.AGENTS_MARK_WAITING, "asking": msgs.AGENTS_MARK_ASKING}
 
+# The messages a row is made of.
+_ROW_MESSAGES = (*dict.fromkeys(_MARK.values()), msgs.AGENTS_MARK_RUNNING, msgs.AGENTS_FOLDED, msgs.AGENTS_ROW_RIGHT)
+
 # Where a worker's window is (`AgentsView`'s ``window_of``): open, with its
 # number; closed and kept, so it can open again; or none to show.
 WINDOW_OPEN, WINDOW_CLOSED, WINDOW_NONE = "open", "closed", "none"
@@ -168,6 +171,10 @@ class AgentsView:
         self.focus_input: Callable[[], None] | None = None
         self._touched = 0
         self._cache: tuple[float, tuple, list] | None = None
+        # The rows of the last frame by what they say, and the formats of the
+        # messages they say it in.
+        self._texts: dict[tuple, str] = {}
+        self._wording: list[str] = []
         # Latest texts drawn, by (text, width): rendering Markdown is not free.
         self._drawn: dict[tuple[str, int], list[list[tuple[str, str]]]] = {}
         self._defaults: tuple[float, str] | None = None
@@ -312,13 +319,22 @@ class AgentsView:
             tokens=task_tree.tokens(usage) if usage.calls else "",
             defaults=self._defaults[1])
 
-    def _row_text(self, row: Row, width: int) -> str:
+    def _row_text(self, row: Row, width: int, drawn: dict[tuple, str]) -> str:
+        """A row's text, the last frame's (``drawn``) when it says the same."""
+        worker = row.worker
+        says = (row.doing if row.state not in ("done", "error", "stopped") and row.doing
+                else worker.latest_text() or worker.prompt)
+        usage = worker.usage()
+        key = (worker, worker.session_file, worker.model, usage, task_tree.age(worker.age()),
+               row.depth, row.state, row.folded, says, width)
+        text = self._texts[key] = drawn.get(key) or self._draw_row(row, width, says, usage)
+        return text
+
+    def _draw_row(self, row: Row, width: int, says: str, usage: task_jobs.Usage) -> str:
         worker = row.worker
         mark = _MARK.get(row.state, msgs.AGENTS_MARK_RUNNING).words()
-        last = _one_line(row.doing if row.state not in ("done", "error", "stopped") and row.doing
-                         else worker.latest_text() or worker.prompt)
+        last = _one_line(says)
         folded = msgs.AGENTS_FOLDED.words(n=row.folded) if row.folded else ""
-        usage = worker.usage()
         model = worker.model or worker.agent
         tokens = task_tree.tokens(usage) if usage.calls else ""
         left = "  " * row.depth + f"{mark} {worker.label}"
@@ -395,9 +411,12 @@ class AgentsView:
                 start = min(max(0, start), len(body) - room)
                 body = body[start:start + room]
         out: list[tuple[str, str]] = []
+        wording = [message.format() for message in _ROW_MESSAGES]
+        drawn = self._texts if wording == self._wording else {}
+        self._texts, self._wording = {}, wording
         for line in head + body:
             if isinstance(line, Row):
-                line = [("reverse" if line.worker is current.worker else "", self._row_text(line, width))]
+                line = [("reverse" if line.worker is current.worker else "", self._row_text(line, width, drawn))]
             out.extend([("", "\n"), *line] if out else line)
         return out
 
