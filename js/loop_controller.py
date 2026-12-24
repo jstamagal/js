@@ -12,7 +12,16 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import command_line, commands, jail, messages as msgs, settings as _settings, snippets
+from . import (
+    command_line,
+    commands,
+    config,
+    jail,
+    messages as msgs,
+    repl_child,
+    settings as _settings,
+    snippets,
+)
 from .capped_process import descendants
 
 _DURATION = re.compile(r"([1-9][0-9]*)([mMhH])\Z")
@@ -74,6 +83,9 @@ def after_run(code: int, argv: list[str], *, prompt: str | None,
         return code
     active = jail.active()
     jail_root = "" if active is None else str(active.root)
+    if (chat := config.invocation().chat) is not None and chat.jail is not None and chat.jail[0] == jail_root:
+        # Every repeat is handed the chat, and its jail with it.
+        jail_root = ""
     if _child_mode is not None:
         if code == LOOP_EXIT and _child_mode != _FRESH_CHILD and jail_root:
             Path(_child_mode).write_text(jail_root, encoding="utf-8", errors="surrogateescape")
@@ -147,7 +159,10 @@ def run(argv: list[str], limit: str, *, prompt: str | None,
     count, seconds = parse_limit(limit)
     command = list(child_command or [sys.executable, "-P", "-m", "js"])
     args = child_argv(argv)
-    if not while_looping:
+    if repl_child.handed is not None:
+        # Typed in the REPL: every run starts from the chat this one did.
+        command, stdin_data = repl_child.command([]), repl_child.handed
+    elif not while_looping:
         stdin_data = sys.stdin.buffer.read() if not sys.stdin.isatty() else None
     if prompt is None and not stdin_data and not while_looping and commands.named(args) is None:
         args += ["-p", snippets.render("fresh-session")]

@@ -376,7 +376,7 @@ def activate_saved_session(
     session_leases.items.append(lease)
     record_session_start(
         cfg.session_file,
-        cwd=Path.cwd(),
+        cwd=start.get("cwd") or Path.cwd(),
         caller_key=effective_key,
         # A --chat run with no --agent has no persona: its agent is "none".
         agent="none" if options.chat and options.agent is None else cfg.agent_id,

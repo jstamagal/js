@@ -442,7 +442,7 @@ class _Run:
         """Run one agent's setup and benchmarks. An exit code when the run
         stops here: the agent does not settle, or its setup fails."""
         agent_id, place, prepared, quiet = block.agent, self.place, self.prepared, self.quiet
-        save_session, maxout = self.save_session, self.maxout
+        save_session = self.save_session
         os.chdir(place.start)
         try:
             settled = run_opening.open_run(
@@ -458,6 +458,7 @@ class _Run:
             msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
             return 2
         cfg = replace(settled.config, settings={**settled.config.settings, "DEBUG": True, "MARKDOWN": False})
+        maxout = self.maxout if self.maxout is not None else cfg.layer_chat.get("OUTPUT_TOKENS_MAX")
         prompt_spec = settled.prompt_spec
         events = self.events
         if events is not None and not self.started:
@@ -502,7 +503,7 @@ class _Run:
                     self.lease = session_catalog.acquire_session(session)
                     if not resumed:
                         start = getattr(session_catalog.session_leases, "start", None) or {}
-                        active = jail.active() if prepared is not None else None
+                        active = jail.active() if run.sources.chat is not None else None
                         session_catalog.record_session_start(session, cwd=active.root if active else self.context.cwd,
                                                              agent=agent_id, model=cfg.model,
                                                              provider=cfg.provider_id, mode="bench",
@@ -511,7 +512,7 @@ class _Run:
                 self.history = memory.load_replay_messages(self.earlier) if self.earlier is not None else []
 
             def record_workspace(self) -> None:
-                if prepared is None or not save_session:
+                if run.sources.chat is None or not save_session:
                     return
                 active = jail.active()
                 memory.append_workspace_mark(
@@ -619,7 +620,7 @@ class _Run:
                 msgs.warn(msgs.BENCH_SKIPPED, name=self.label(agent_id, bench.name), session=earlier.get("session"))
                 continue
             label = self.label(agent_id, bench.name, resumed=resumed)
-            # max_tokens: --max-out wins; else per-benchmark frontmatter (already
+            # max_tokens: --max-out, or the open chat's cap, wins; else per-benchmark frontmatter (already
             # -1 -> None=uncapped); else the agent default from agent.yaml.
             if maxout is not None:
                 eff_max = maxout

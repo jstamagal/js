@@ -305,7 +305,7 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         return True, None
     if command.repl is None or (command.in_shell and any(word.startswith("-") for word in arg.split())):
         # The shell's words, so the shell's code.
-        return True, repl_shell_commands.run(verb, arg, state)
+        return True, repl_shell_commands.run(verb, arg, state, cfg, window)
     run = command.handler()
     if window is not None and command.in_window:
         return True, run(arg, state, cfg, window)

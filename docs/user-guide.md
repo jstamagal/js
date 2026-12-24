@@ -254,7 +254,12 @@ picker.
 `/NAME ...` in the REPL and `js NAME ...` in a shell are the same command:
 the same words, the same `--help`, the same work. `/auth login`, `/expand FILE`
 and `/schedule` run in the REPL as they do in a shell, beside the chat: `/jobs`
-lists one that still runs and `/cancel ID` stops it. A command that needs an
+lists one that still runs and `/cancel ID` stops it. `/new` and `/quit` stop
+them too, and name what they stopped. The words are read as a shell reads them,
+so text with an `'` in it goes in double quotes. `/bench`, `/commit` and
+`/expand` run on what the chat you type them in has now: its model, endpoint,
+key, effort, `/set` settings and jail; what the line itself names wins, and so
+does a `commit` role for `/commit`. A command that needs an
 open chat says so in a shell, and `/completions` says why it is for a shell.
 Every command is a row in one table, `COMMANDS` in `js/commands.py`; `js
 --help`, `/help` and both Tab completions read it, so a new row there is a new
@@ -1560,6 +1565,8 @@ Semantics:
 - It always uses the built-in `util/commit` agent; there is no `--agent`.
 - `-m`, `--session`, `--no-save`, `--debug-file`, `--reasoning`, and
   `--max-out` still work.
+- It runs on the `commit` role. `/commit` in the REPL runs on the chat's model
+  when neither `commit` nor `smol`, the role it falls back to, is set.
 
 The commit agent prompt tells the model to inspect the target repo, group
 changes into logical commits, avoid junk, write missing README/CHANGELOG only

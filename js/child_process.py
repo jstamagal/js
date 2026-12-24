@@ -1,6 +1,6 @@
 """A js the REPL starts beside itself, what it prints read as it comes: a
-shell command (`repl_shell_commands`) or a benchmark suite
-(`repl_benchmark`), either of which changes the process it runs in."""
+shell command (`repl_shell_commands`) or a run (`repl_child`), either of which
+changes the process it runs in."""
 from __future__ import annotations
 
 import asyncio
@@ -12,8 +12,17 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from . import jail
+from . import jail, text_layout
 from .capped_process import descendants
+
+
+def environment() -> dict[str, str]:
+    """This process's environment for such a js: without the chat it is in and
+    its mode, and with the width of the window."""
+    env = {**os.environ, "COLUMNS": str(text_layout.terminal_width())}
+    env.pop("JS_SESSION", None)
+    env.pop("JS_MODE", None)
+    return env
 
 
 async def run(module: str, *argv: str, cwd: Path, env: dict[str, str], write: Callable[[str], object],

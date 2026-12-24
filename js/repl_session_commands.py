@@ -84,7 +84,7 @@ def opens_picker(arg: str) -> bool:
 def cmd_sessions(arg: str, state: ReplState, cfg: Config) -> Outcome:
     if opens_picker(arg):
         return _search_sessions(jsrc_line.first_word(arg)[1], state, cfg)
-    return repl_shell_commands.run("sessions", arg, state)
+    return repl_shell_commands.run("sessions", arg, state, cfg)
 
 
 async def _search_sessions(query: str, state: ReplState, cfg: Config) -> str | None:

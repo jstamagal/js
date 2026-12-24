@@ -803,6 +803,8 @@ UNKNOWN_COMMAND = Message("{verb} is not a command or an alias.")
 UNKNOWN_SLASH_COMMAND = Message("Unknown command {verb}. /help lists the commands.")
 
 COMMAND_EXITED = Message("{command} exited {status}.")
+COMMANDS_STOPPED = Message("Stopped, as the chat they were typed in closed: {commands}")
+COMMAND_NEEDS_QUOTES = Message("{command}: a quote is left open. Its words are read as a shell reads them: put text with an ' in it in double quotes.")
 
 # --- /help: what each command does -------------------------------------------
 

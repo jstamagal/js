@@ -9,6 +9,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,13 +17,12 @@ from . import (
     command_line,
     commit_helper,
     messages as msgs,
+    model_roles,
     prompt_run,
     run_assembly,
     snippets,
 )
-from .config import (
-    InvocationSources,
-)
+from .config import InvocationSources, over_chat
 from .toolkit import ToolContext
 
 # The agent `js commit` runs.
@@ -85,6 +85,19 @@ def _snapshot_worktree(repo_dir: Path) -> str | None:
     for old in git("for-each-ref", "--format=%(refname)", SNAPSHOTS).splitlines()[:-SNAPSHOTS_KEPT]:
         git("update-ref", "-d", old)
     return ref
+
+
+def _on_commit_role(sources: InvocationSources) -> InvocationSources:
+    """``sources`` on the `commit` role in place of the open chat's model, when
+    the settings give that role a model other than the main chat's and the
+    command line names none."""
+    if sources.chat is None:
+        return sources
+    settings, asks, _layer = over_chat(sources, Path.cwd())
+    roles = {name: entry for name, entry in model_roles.table(settings).items() if name != model_roles.DEFAULT}
+    if model_roles.lookup("commit", roles) is None or any(ask.model for ask in asks[len(sources.chat.asks):]):
+        return sources
+    return replace(sources, extras=("MODEL=commit", *sources.extras))
 
 
 def run_commit(target: str | None,
@@ -154,7 +167,7 @@ def run_commit(target: str | None,
         save=save,
         resume_prefix=f"js commit {target_dir}",
         reasoning=reasoning,
-        sources=sources,
+        sources=_on_commit_role(sources),
         mode=run_assembly.COMMIT,
         tool_context=ToolContext(cwd=target_dir),
     )

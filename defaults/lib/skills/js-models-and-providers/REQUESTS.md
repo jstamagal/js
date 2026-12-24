@@ -85,7 +85,7 @@ and a setting `<FIELD>`): `temperature`, `top_p`, `top_k`, `min_p`,
 **Precedence** (`login_defaults.LAYERS`, merged by `login_defaults.resolve` each time):
 
 ```
-agent default < jsrc < server < model < agent < env < flag < resume < set
+agent default < jsrc < server < model < role < agent < chat < asked < env < flag < resume < set
 ```
 
 - **server / model:** a login's `defaults` / `model_defaults[model]`.

@@ -40,8 +40,8 @@ class Command:
     # ``(arg, state, cfg, window)``.
     in_window: bool = False
     # Starts a run as js itself does: its ``main`` reads the .env files and
-    # enters the -C jail (`cli.enter_run_directory`), and a REPL in a jail
-    # gives it that jail's -C.
+    # enters the jail (`cli.enter_run_directory`), and from the REPL it runs with
+    # what the open chat has (`js.repl_child`).
     starts_run: bool = False
 
     @property

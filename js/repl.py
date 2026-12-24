@@ -67,7 +67,7 @@ from . import (
     prompt_commands,
     prompt_history,
     repl_agent_commands,
-    repl_benchmark,
+    repl_child,
     repl_commands,
     repl_settings_commands,
     repl_state,
@@ -148,6 +148,10 @@ def print_exit_summary(cfg: Config, state: ReplState) -> None:
         return
     print_resume_hint(cfg, state)
 
+
+# The commands the chat before this one left running when js moved here: the
+# screen they were typed in is gone, so the next one names them.
+_STOPPED_ENV = "JS_STOPPED"
 
 # The session `/sessions search` chose, run once the REPL has closed: {"target"}.
 pending_switch: dict[str, object] = {}
@@ -888,8 +892,6 @@ class Repl:
     prompt_spec: P.PromptSpec
     history: prompt_history.PromptHistory | None = None
     banner: str = ""
-    sources: InvocationSources = field(default_factory=InvocationSources)
-    benchmark_overrides: repl_benchmark.Overrides = field(default_factory=repl_benchmark.Overrides)
     save_session: bool = True
     telemetry: runtime.Telemetry = field(init=False)
     completer: replcomplete.JsCompleter = field(init=False)
@@ -1093,11 +1095,13 @@ class Repl:
         commands, the windows' benchmarks and any other job."""
         sup = self.turns.sup
         await self.turns.stop()
-        benchmarks = [job.task for job in sup.jobs("benchmark")]
-        for task in benchmarks:
+        commands_left = sup.jobs("command")
+        self.state.stopped = [f"/{job.label}" for job in commands_left]
+        children = [job.task for job in (*commands_left, *sup.jobs("benchmark"))]
+        for task in children:
             if not task.cancelling():
                 task.cancel()
-        await asyncio.gather(*benchmarks, return_exceptions=True)
+        await asyncio.gather(*children, return_exceptions=True)
         if self._closing is not None:
             with contextlib.suppress(Exception):
                 await self._closing
@@ -1378,11 +1382,14 @@ class Repl:
     # What its windows and the cache keepalive ask it for.
 
     def _benchmark_runner(self, options: cli_options.RunOptions):
-        def run_benchmark(owner):
-            return repl_benchmark.run(
-                owner.agent, self.cfg, owner.benchmark_dirs, self.sources, options, self.benchmark_overrides,
-                self.state.settings, Path.cwd(), owner.scrollback, save_session=self.save_session,
-            )
+        async def run_benchmark(owner):
+            suite = repl_child.Suite(
+                owner.agent, owner.benchmark_dirs, tuple(P.config_roots(self.cfg)), self.cfg.project_dir,
+                options, self.save_session)
+            code = await repl_child.run(suite, self.state.config_for_turn(self.cfg), cwd=Path.cwd(),
+                                        write=owner.scrollback.append)
+            owner.scrollback.flush()
+            return code
 
         return run_benchmark
 
@@ -1419,6 +1426,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     M.append_mark(cfg.session_file, "session_start")
     # They go out with the banner, which the screen shows before its prompt.
     notices = [msgs.line_for(notice.message, **notice.fields) for notice in opened.notices]
+    if stopped := os.environ.pop(_STOPPED_ENV, None):
+        notices.append(msgs.line_for(msgs.COMMANDS_STOPPED, commands=stopped))
     if resumed.from_stamp:
         args.model = resumed.model
     # The live state resolves the agent and login layers every turn. Compared
@@ -1461,8 +1470,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     repl_settings_commands.mark_saved(state, cfg)
     state.settings_watch = settings_watch.SettingsWatch(files)
     session = Repl(cfg, state, prompt_spec, history,
-                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources,
-                   benchmark_overrides=repl_benchmark.Overrides(args.model, args.reasoning, args.max_out),
+                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     try:
@@ -1481,6 +1489,10 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     if code == 0:
         # A run its cap ended starts no other in its place.
         _queue_switch(state)
+    if state.stopped and pending_switch:
+        os.environ[_STOPPED_ENV] = ", ".join(state.stopped)
+    elif state.stopped:
+        msgs.say(msgs.COMMANDS_STOPPED, commands=", ".join(state.stopped))
     if turn_dispatch.stranded_calls() and not pending_switch:
         _exit_leaving_stranded_calls(code)
     return code

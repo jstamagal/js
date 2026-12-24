@@ -50,6 +50,7 @@ from .config import (
     InvocationSources,
     _preset_config_paths,
     derive_session_name,
+    invocation as invocation_in_force,
     resolve_agent_id,
     resolve_session_file,
     run_settings,
@@ -141,32 +142,37 @@ def enter_run_directory(cd: str | None) -> int | None:
     """The directory a run works in: unset env names filled from .env, the
     run's directory (DIR under -C) upward, then ~/.js/etc/auth/.env, the real
     environment always winning; then under -C the jail, entered and made the
-    working directory. Under -C, DIR's own .env fills only the environment of
-    the jailed commands (`dotenv.load`). An exit code when the jail cannot
-    be entered."""
+    working directory. A command typed in a jailed chat has that chat's jail
+    and stays in the directory it was typed in. In a jail, DIR's own .env fills
+    only the environment of the jailed commands (`dotenv.load`). An exit code
+    when the jail cannot be entered."""
+    chat = invocation_in_force().chat
+    root, binds = (cd, ()) if cd or chat is None or chat.jail is None else chat.jail
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.
-    dotenv.load(Path(cd).expanduser() if cd else None, jailed=bool(cd))
+    dotenv.load(Path(root).expanduser() if root else None, jailed=bool(root))
     loop_controller.clear_session_env()
-    if not cd:
+    if not root:
         return None
     # -C is the jail: every tool that starts a process runs under
     # bubblewrap, and the file tools stay inside DIR and the bound paths.
     # The self-test builds the jail this run uses: its JAIL_BIND and JAIL_HIDE.
     try:
-        jail_settings = run_settings(Path(cd).expanduser())
+        jail_settings = run_settings(Path(root).expanduser())
     except ValueError as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     try:
-        jailed = _jail.enter(Path(cd).expanduser(),
+        jailed = _jail.enter(Path(root).expanduser(),
                              setting=settings.knob(jail_settings, "JAIL_BIND") or (),
-                             hide=settings.knob(jail_settings, "JAIL_HIDE"))
+                             hide=settings.knob(jail_settings, "JAIL_HIDE"),
+                             added=_jail.parse_binds(binds))
     except _jail.JailError as exc:
         msgs.warn(msgs.JAIL_REFUSED, error=exc)
         return 2
-    os.chdir(jailed.root)
+    if cd:
+        os.chdir(jailed.root)
     # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
     # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
     runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
@@ -176,13 +182,22 @@ def enter_run_directory(cd: str | None) -> int | None:
 def invocation_sources(args: argparse.Namespace) -> InvocationSources:
     """What the parsed command line adds to settings: --debug as a setting, its
     --extra values, its --preset names split at commas, and its
-    --no-*-config switches."""
+    --no-*-config switches, over those of the chat it was typed in."""
+    chat = invocation_in_force().chat
     return InvocationSources(
         extras=(*(("DEBUG=true",) if args.debug else ()), *args.extras),
-        presets=tuple(name for spec in args.presets for name in spec.split(",") if name.strip()),
-        ignore_local_config=args.no_local_config,
-        ignore_global_config=args.no_global_config,
+        presets=(*(chat.presets if chat else ()),
+                 *(name for spec in args.presets for name in spec.split(",") if name.strip())),
+        ignore_local_config=args.no_local_config or bool(chat and chat.ignore_local_config),
+        ignore_global_config=args.no_global_config or bool(chat and chat.ignore_global_config),
+        chat=chat,
     )
+
+
+def configure_isolate(args: argparse.Namespace) -> None:
+    """--isolate or --no-isolate, else as the chat this was typed in has it."""
+    chat = invocation_in_force().chat
+    _paths.configure_isolate(True if args.isolate else False if args.no_isolate else chat.isolate if chat else None)
 
 
 # What this run read from its stdin, which a repeat of the run reads in turn;
@@ -412,7 +427,7 @@ def run_command(name: str, parser: argparse.ArgumentParser, argv: list[str]) -> 
 
 def _launch(parser: argparse.ArgumentParser, args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     """Run the parsed command line ``dispatch_argv``, repeated under --loop."""
-    _paths.configure_isolate(True if args.isolate else False if args.no_isolate else None)
+    configure_isolate(args)
     if args.last_prompt is not None:
         if args.prompt is not None:
             parser.error(msgs.LAST_PROMPT_WITH_PROMPT.text())
@@ -642,6 +657,11 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     launched = set(os.environ)
     if (code := enter_run_directory(args.cd)) is not None:
         return code
+    if sources.chat is not None and sources.chat.jail is not None and not args.cd:
+        # Recorded as -C records it, so that a resume of the run is jailed too.
+        root = sources.chat.jail[0]
+        session_catalog.session_leases.start["command"] += ["-C", root]
+        session_catalog.session_leases.start["cwd"] = root
     if (not args.cd and args.session is None and _first_given(args, _NO_CHAT) is None
             and _restore_unnamed_jail(args, sources)):
         # This is a `js -C DIR` run after all: what the .env files here filled
