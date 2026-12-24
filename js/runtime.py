@@ -288,11 +288,11 @@ def _note_user_skill(messages: list[dict], registry: ToolRegistry) -> None:
         note_skill_loaded(user_skill)
 
 
-def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, system: str,
-                      messages: list[dict], convo: TurnConvo, registry: ToolRegistry,
-                      context: ToolContext, token_state: context_budget.TokenState,
-                      telemetry: Telemetry, events: TurnEvents, sink: StreamSink,
-                      suppress_output: bool) -> tuple[list[tool_calls.PendingToolCall], str | None, ToolRegistry]:
+async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, system: str,
+                            messages: list[dict], convo: TurnConvo, registry: ToolRegistry,
+                            context: ToolContext, token_state: context_budget.TokenState,
+                            telemetry: Telemetry, events: TurnEvents, sink: StreamSink,
+                            suppress_output: bool) -> tuple[list[tool_calls.PendingToolCall], str | None, ToolRegistry]:
     """Append the reply to the history and the convo. Returns the tool calls
     to run, the reply's incomplete reason, and the registry that authorizes
     the calls: the surface this model call saw."""
@@ -360,7 +360,7 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         payload = {"text": text, "finish_reason": result.finish_reason}
         if incomplete_reason:
             payload["incomplete_reason"] = incomplete_reason
-        events.emit("response", **payload)
+        await events.emit_waiting("response", **payload)
     return pending_calls, incomplete_reason, dispatch_registry
 
 
@@ -401,7 +401,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
     for index, pc in enumerate(pending_calls):
         call = {"id": pc.id, "name": tool_calls.canonical_tool_call_name(pc.name, registry),
                 "arguments": pc.canonical_arguments()}
-        emission = events.emit("tool_call", **call)
+        emission = await events.emit_waiting("tool_call", **call)
         refusal = event_mod.refusal_of(emission)
         rewrite = event_mod.arguments_of(emission)
         if not refusal and rewrite is not None and pc.validation_error is None:
@@ -483,17 +483,14 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         records: list[dict] = []
         for pc, _args, result_value in dispatch_records:
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
-            events.emit(
-                "tool_result",
-                id=pc.id,
-                name=name,
-                result=result_value,
-            )
             record = tool_result_messages.tool_result_record(pc.id, called_as.get(pc.id, name),
                                                              result_value)
             records.append(message_times.note_time(record, progress.finished.get(pc.id)))
         # One append for the batch: its media follow all of its tool messages.
         convo.append(*records)
+        for pc, _args, result_value in dispatch_records:
+            name = tool_calls.canonical_tool_call_name(pc.name, registry)
+            await events.emit_waiting("tool_result", id=pc.id, name=name, result=result_value)
     return dispatch_records
 
 
@@ -674,9 +671,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
             mcp_host.event_sink = events.emit
             # Its servers start under this turn's jail settings.
             mcp_host.tool_context = active_context
-        if begun is None:
-            events.start(len(messages))
-        else:
+        if begun is not None:
             events.moved(model, provider_id)
 
         def after_failure(error: Exception) -> Config | None:
@@ -731,6 +726,8 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
             await mcp_host.close()
         raise
     try:
+        if begun is None:
+            await events.start(len(messages))
         _tell_passed(cfg, active_context)
         # The eager MCP servers' tools are on the surface from the first call.
         for server, error in await active_registry.connect_eager():
@@ -741,7 +738,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         resumes_sent = 0
         while True:
             reply = await caller.call(phase="midturn" if durable_side_effects_started else "preflight")
-            pending_calls, incomplete_reason, dispatch_registry = _record_assistant(
+            pending_calls, incomplete_reason, dispatch_registry = await _record_assistant(
                 reply, cfg=cfg, request=request, system=system, messages=messages, convo=convo,
                 registry=active_registry, context=active_context, token_state=token_state,
                 telemetry=telemetry, events=events, sink=sink, suppress_output=suppress_output,
@@ -762,9 +759,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                 continue
             if not pending_calls:
                 if incomplete_reason:
-                    events.end("incomplete", finish_reason=reply.result.finish_reason, incomplete_reason=incomplete_reason)
+                    await events.end_waiting("incomplete", finish_reason=reply.result.finish_reason, incomplete_reason=incomplete_reason)
                 else:
-                    events.end("stop")
+                    await events.end_waiting("stop")
                 return
             await _record_tool_results(
                 pending_calls, cfg=cfg, trace=trace, messages=messages, convo=convo,

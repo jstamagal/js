@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -110,6 +110,10 @@ class HandlerCall:
     emission: EventEmission
     refusal: str | None = None
     arguments: str | None = None
+    # Whether what raised the event awaits it (`EventHooks.emit_waiting`): the
+    # handler may then leave its slow part here, which gives its error.
+    awaited: bool = False
+    slow: Coroutine[Any, Any, str | None] | None = None
 
 
 _CURRENT_CALL: ContextVar[HandlerCall | None] = ContextVar("js_event_handler_call", default=None)
@@ -261,6 +265,17 @@ class EventHooks:
     def emit(self, event: str, **payload) -> EventEmission:
         """Announce ``event`` and run its handlers; one emitted while a
         handler runs reaches the observers alone."""
+        try:
+            self._emit(event, payload, awaited=False).send(None)
+        except StopIteration as done:  # with nothing to await it ends at once
+            return done.value
+        raise RuntimeError(f"the handlers of {event} did not end")
+
+    async def emit_waiting(self, event: str, **payload) -> EventEmission:
+        """`emit`, the event loop free while a handler's command runs."""
+        return await self._emit(event, payload, awaited=True)
+
+    async def _emit(self, event: str, payload: dict, *, awaited: bool) -> EventEmission:
         if event not in self._hooks:
             raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         for observer in tuple(self._observers):
@@ -272,10 +287,12 @@ class EventHooks:
         if self._dispatcher is None or current_call() is not None:
             return emission
         for hook in emission.hooks:
-            call = HandlerCall(hook=hook, emission=emission)
+            call = HandlerCall(hook=hook, emission=emission, awaited=awaited)
             token = _CURRENT_CALL.set(call)
             try:
                 result = self._dispatcher(hook, emission)
+                if call.slow is not None:
+                    result = replace(result, error=await call.slow)
             except Exception as e:  # noqa: BLE001 - hook failures are data
                 result = EventHandlerResult(hook=hook, error=f"{type(e).__name__}: {e}")
             finally:
@@ -310,6 +327,11 @@ class RefusableOnly:
         if event in REFUSABLE_EVENTS:
             return self._hooks.emit(event, **payload)
         return EventEmission(event=event, payload=dict(payload), hooks=[])
+
+    async def emit_waiting(self, event: str, **payload) -> EventEmission:
+        if event in REFUSABLE_EVENTS:
+            return await self._hooks.emit_waiting(event, **payload)
+        return self.emit(event, **payload)
 
     def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS, *, key: str = "") -> bool:
         return self._hooks.keeps_back(name, among, key=key)

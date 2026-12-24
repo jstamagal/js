@@ -384,7 +384,7 @@ class ModelCaller:
 
     async def _stream(self, specs: list[dict], ai_tools: Any, max_out: int | None) -> Any:
         request, convo = self._request, self._convo
-        self._events.emit(
+        await self._events.emit_waiting(
             "prompt",
             model=request.model,
             provider_id=request.provider_id,

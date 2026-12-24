@@ -39,7 +39,14 @@ class TurnEvents:
         self._emit_sink(event, {**payload, **(sink_extra or {})})
         if self._hooks is None:
             return None
-        emission = self._hooks.emit(event, **payload)
+        return self._told(self._hooks.emit(event, **payload))
+
+    async def emit_waiting(self, event: str, *, sink_extra: dict | None = None, **payload: Any) -> Any:
+        """`emit`, the event loop free while a handler's command runs."""
+        self._emit_sink(event, {**payload, **(sink_extra or {})})
+        return None if self._hooks is None else self._told(await self._hooks.emit_waiting(event, **payload))
+
+    def _told(self, emission: Any) -> Any:
         for result in emission.results:
             if result.error:
                 self._telemetry.event(
@@ -50,8 +57,8 @@ class TurnEvents:
                 )
         return emission
 
-    def start(self, message_count: int) -> None:
-        self.emit("turn_start", model=self._model, provider_id=self._provider_id, message_count=message_count)
+    async def start(self, message_count: int) -> None:
+        await self.emit_waiting("turn_start", model=self._model, provider_id=self._provider_id, message_count=message_count)
 
     def moved(self, model: str, provider_id: str | None) -> None:
         """The turn goes on with another model."""
@@ -59,9 +66,16 @@ class TurnEvents:
 
     def end(self, reason: str, **extra: Any) -> None:
         """Raise turn_end; the event sink also gets the turn's usage totals."""
+        self.emit("turn_end", **self._end(reason), **extra)
+
+    async def end_waiting(self, reason: str, **extra: Any) -> None:
+        """`end`, the event loop free while a handler's command runs."""
+        await self.emit_waiting("turn_end", **self._end(reason), **extra)
+
+    def _end(self, reason: str) -> dict[str, Any]:
         self.ended = True
-        self.emit("turn_end", reason=reason, model=self._model, provider_id=self._provider_id,
-                  sink_extra={"usage": self.usage.as_dict()}, **extra)
+        return {"reason": reason, "model": self._model, "provider_id": self._provider_id,
+                "sink_extra": {"usage": self.usage.as_dict()}}
 
     def on_usage(self, call: usage_mod.CallUsage, session: usage_mod.UsageTotals) -> None:
         """The usage meter's callback: tally ``call`` and tell the event sink."""

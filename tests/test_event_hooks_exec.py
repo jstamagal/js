@@ -5,6 +5,7 @@ post_compact fire where they say."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from types import SimpleNamespace
@@ -426,6 +427,70 @@ def test_tool_call_handler_exit_0_lets_the_call_run(tmp_path):
 
     assert ran == ["hi"]
     assert results[0]["content"] == "echoed hi"
+
+
+@pytest.mark.parametrize("event", ["turn_start", "prompt", "tool_call", "tool_result", "response", "turn_end"])
+def test_a_turn_awaits_a_handlers_command_with_the_loop_free(tmp_path, monkeypatch, event):
+    """The command ends only once the loop, which draws the typed keys, has run."""
+    state, cfg = _state(tmp_path)
+    (tmp_path / "hook").write_text(
+        "touch began; n=0\n"
+        "while [ ! -e loop-ran ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n+1)); done\n"
+        "if [ -e loop-ran ]; then touch ended; else touch blocked; fi\n")
+    _on(state, cfg, f"{event} exec cd {tmp_path}; . ./hook")
+
+    async def loop_runs() -> None:
+        while not (tmp_path / "began").exists():
+            await asyncio.sleep(0.01)
+        (tmp_path / "loop-ran").touch()
+
+    async def turn(*args, **kwargs) -> None:
+        beside = asyncio.create_task(loop_runs())
+        await runtime.run_turn_async(*args, **kwargs)
+        # The turn waited for the command.
+        assert (tmp_path / "ended").exists() and not (tmp_path / "blocked").exists()
+        await beside
+
+    monkeypatch.setitem(globals(), "one_turn", lambda *args, **kwargs: owning_loop.run_owning_loop(turn(*args, **kwargs)))
+    ran, results = _run_one_tool_call(tmp_path, state)
+
+    assert ran == ["hi"]
+    assert results[0]["content"] == "echoed hi"
+
+
+@pytest.mark.parametrize("event", ["turn_start", "tool_call", "tool_result"])
+def test_a_cancelled_turn_kills_the_handlers_command_and_keeps_what_ran(tmp_path, monkeypatch, event):
+    state, cfg = _state(tmp_path)
+    pidfile = tmp_path / "pid"
+    (tmp_path / "hook").write_text("echo $$ > pid.new; mv pid.new pid; sleep 30\n")
+    _on(state, cfg, f"{event} exec cd {tmp_path}; . ./hook")
+
+    ended: list[str] = []
+    state.events.observe(lambda name, payload: ended.append(payload["reason"]) if name == "turn_end" else None)
+
+    async def turn(*args, **kwargs) -> None:
+        running = asyncio.create_task(runtime.run_turn_async(*args, **kwargs))
+        while not pidfile.exists():
+            await asyncio.sleep(0.01)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    monkeypatch.setitem(globals(), "one_turn", lambda *args, **kwargs: owning_loop.run_owning_loop(turn(*args, **kwargs)))
+    began = time.monotonic()
+    ran, results = _run_one_tool_call(tmp_path, state)
+
+    assert time.monotonic() - began < 20
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not _alive(pid)
+    assert ended == ["cancelled"]
+    if event != "tool_result":
+        assert ran == []
+    else:
+        assert ran == ["hi"] and results[0]["content"] == "echoed hi"
 
 
 def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
