@@ -25,6 +25,19 @@ def _answers(*replies):
     return ask
 
 
+def _key_answers(**answers):
+    """An ask that gives each key a prompt names its answer, Enter for the
+    others, and records each prompt."""
+    asked: list[str] = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        return next((answer for name, answer in answers.items() if name in prompt), "")
+
+    ask.asked = asked
+    return ask
+
+
 def _names(missing):
     return [name for name, _use in missing]
 
@@ -55,11 +68,11 @@ def test_a_key_in_the_environment_or_the_env_file_is_not_missing():
 
 def test_answers_are_saved_mode_600_and_enter_skips():
     env_file = paths.global_env_file()
-    ask = _answers("ts-key", "", "  c7-key  ")
+    ask = _key_answers(TYPESAFE_API_KEY="ts-key", CONTEXT7_API_KEY="  c7-key  ")
 
     saved = install.ask_keys({}, env_file, ask)
 
-    assert saved == ["TYPESAFE_API_KEY", "CONTEXT7_API_KEY"]
+    assert sorted(saved) == ["CONTEXT7_API_KEY", "TYPESAFE_API_KEY"]
     assert len(ask.asked) == len(install.KEYS)
     assert dotenv.parse(env_file.read_text(encoding="utf-8")) == {
         "TYPESAFE_API_KEY": "ts-key", "CONTEXT7_API_KEY": "c7-key"}
@@ -68,13 +81,13 @@ def test_answers_are_saved_mode_600_and_enter_skips():
 
 def test_a_rerun_asks_only_for_the_keys_still_missing():
     env_file = paths.global_env_file()
-    install.ask_keys({}, env_file, _answers("ts-key", "", ""))
-    ask = _answers("serper-key", "")
+    install.ask_keys({}, env_file, _key_answers(TYPESAFE_API_KEY="ts-key"))
+    ask = _key_answers(SERPER_API_KEY="serper-key")
 
     install.ask_keys({}, env_file, ask)
 
     named = [[name for name, _use in install.KEYS if name in prompt] for prompt in ask.asked]
-    assert named == [["SERPER_API_KEY"], ["CONTEXT7_API_KEY"]]
+    assert sorted(named) == [["CONTEXT7_API_KEY"], ["SERPER_API_KEY"]]
     assert _names(install.missing_keys({}, env_file)) == ["CONTEXT7_API_KEY"]
 
 
@@ -100,7 +113,7 @@ def test_a_key_joins_an_existing_env_file_and_tightens_its_mode():
     env_file.write_bytes(b"OTHER=1\nLATIN=caf\xe9")
     env_file.chmod(0o644)
 
-    install.ask_keys({}, env_file, _answers("", "", "a b#c"))
+    install.ask_keys({}, env_file, _key_answers(CONTEXT7_API_KEY="a b#c"))
 
     assert env_file.read_bytes() == b'OTHER=1\nLATIN=caf\xe9\nCONTEXT7_API_KEY="a b#c"\n'
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600

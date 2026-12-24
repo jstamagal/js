@@ -13,6 +13,7 @@ from js import (
     persona,
     settings,
 )
+from js.capped_process import truncation_marker
 from js.config import Config, InvocationSources, from_env
 from js.toolkit.registry import build_default_registry
 
@@ -65,7 +66,8 @@ def test_prompt_spec_uses_most_specific_agent_and_stacks_agents_files(tmp_path):
 
     assert "PROJECT" in spec.system
     assert "GLOBAL\n" not in spec.system and "REPO\n" not in spec.system
-    assert "GLOBAL AGENTS\n\nGLOBAL LOCAL\n\nPROJECT AGENTS\n\nPROJECT LOCAL" in spec.system
+    stacked = [spec.system.index(text) for text in ("GLOBAL AGENTS", "GLOBAL LOCAL", "PROJECT AGENTS", "PROJECT LOCAL")]
+    assert stacked == sorted(stacked)
 
 
 def test_agent_discovery_unions_roots_with_project_shadowing(tmp_path):
@@ -88,7 +90,7 @@ def test_agent_discovery_unions_roots_with_project_shadowing(tmp_path):
     )
 
     assert not {"same", "global_only", "project_only"} & set(reg.by_name)
-    assert same.system == "project\n"
+    assert same.system.strip() == "project"
 
 
 def test_compaction_mark_rebuilds_summary_and_safe_tail_without_rewriting(tmp_path):
@@ -105,7 +107,7 @@ def test_compaction_mark_rebuilds_summary_and_safe_tail_without_rewriting(tmp_pa
     append_compaction_mark(session, summary="Summary", keep_from=1)
     rebuilt = memory.load_replay_messages(session)
 
-    assert rebuilt[0] == {"role":"user", "content":"<compaction-summary>\nSummary\n</compaction-summary>"}
+    assert rebuilt[0] == memory.compaction_summary_message("Summary")
     assert [m["role"] for m in rebuilt[1:]] == ["assistant", "tool", "assistant"]
     assert session.read_text(encoding="utf-8").startswith(before)
 
@@ -128,7 +130,7 @@ def test_compact_messages_invalid_numeric_settings_fall_back(monkeypatch, tmp_pa
     result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True)
 
     assert compaction.compacted(result)
-    assert messages[0]["content"] == "<compaction-summary>\nSummary\n</compaction-summary>"
+    assert messages[0] == memory.compaction_summary_message("Summary")
 
 
 def test_summarize_invalid_summary_max_tokens_falls_back(monkeypatch, tmp_path):
@@ -193,7 +195,7 @@ def test_compact_pre_hook_output_is_capped_and_marked(tmp_path):
 
     assert actual.startswith("x" * 128)
     assert "x" * 129 not in actual
-    assert "[truncated: SHELL_OUTPUT_MAX (128) reached]" in actual
+    assert truncation_marker(128) in actual
 
 def test_compact_model_same_is_normalized_and_malformed_values_fall_back(monkeypatch, tmp_path):
     seen_models: list[str] = []
@@ -233,7 +235,7 @@ def test_compact_now_model_argument_overrides_the_configured_summary_model(monke
 
 def test_configured_window_tracks_live_setting_and_catalog(tmp_path):
     cfg = config(tmp_path, {})
-    assert context_window.configured_context_window(cfg, lambda: None) == 1000000
+    assert context_window.configured_context_window(cfg, lambda: None) == settings.default_value("CONTEXT_SIZE_UNKNOWN")
     assert context_window.configured_context_window(cfg, lambda: 500000) == 500000
     cfg.settings["CONTEXT_SIZE"] = 750000
     assert context_window.configured_context_window(cfg, lambda: 500000) == 750000

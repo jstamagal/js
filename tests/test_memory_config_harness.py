@@ -68,7 +68,7 @@ def test_memory_loader_heals_orphaned_tool_calls(tmp_path):
     assert tool_msgs[0]["content"] == "ERROR: nope"
     for synthetic in tool_msgs[1:]:
         assert synthetic["name"] == "fs_search"
-        assert synthetic["content"] == "ERROR: tool result was not recorded (session interrupted)"
+        assert synthetic["content"] == memory.NOT_RECORDED and synthetic["content"].startswith("ERROR")
     # synthetics sit between the real result and the failure message
     assert actual[-1] == {"role": "assistant", "content": "ERROR: tool retry limit reached after fs_search"}
     assert actual[0] == {"role": "user", "content": "go"}
@@ -327,8 +327,12 @@ def test_derived_session_names_are_stable_safe_and_isolated(tmp_path):
     same = derive_session_name("agent-a", cwd / "missing" / "..", "opaque-key")
 
     assert same == derive_session_name("agent-a", cwd, "opaque-key")
-    assert same.startswith("derived-")
-    assert len(same) == len("derived-") + 64
+    # A chat of that name can be made, and the name gives nothing of the key away.
+    assert resolve_session_file(tmp_path / "sessions", same, create=True).parent.name == same
+    assert "opaque-key" not in same
     assert same != derive_session_name("agent-b", cwd, "opaque-key")
     assert same != derive_session_name("agent-a", tmp_path / "elsewhere", "opaque-key")
     assert same != derive_session_name("agent-a", cwd, "other-key")
+    # The name of a chat already on disk: another one here and `--session-key` starts it anew.
+    assert derive_session_name("agent-a", Path("/nowhere/project"), "opaque-key") == (
+        "derived-cc749975eae1eeb9c62a9c19e59978e2d7e79524e8aabbde985275f2c4d804a0")

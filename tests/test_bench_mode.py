@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -135,7 +136,6 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
     for row in rows.values():
         chat = chats[row["session"]]
         assert chat.parent == run
-        assert chat.name == f"jokertest-{row['name']}"
         assert memory.bench_result(chat / "session.jsonl") == json.loads(json.dumps(row))
         assert not {"screen.log", "debug.log"} & {entry.name for entry in chat.iterdir()}
         users = [message["content"] for message in memory.load_replay_messages(chat / "session.jsonl")
@@ -155,9 +155,10 @@ def test_run_bench_csv_has_one_row_per_benchmark(tmp_path, monkeypatch):
     out = tmp_path / "stats.csv"
     rc = _bench("jokertest", stats_csv=str(out))
     assert rc == 0
-    lines = out.read_text(encoding="utf-8").strip().splitlines()
-    assert lines[0].startswith("name,prompt,max_tokens")
-    assert len(lines) == 1 + 4  # header + four benchmarks
+    with out.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert sorted(row["name"] for row in rows) == ["01-benchmark", "02-benchmark", "03-benchmark", "04-benchmark"]
+    assert {"prompt", "max_tokens"} <= rows[0].keys()
 
 
 def test_bench_requires_benchmark_files(tmp_path, monkeypatch):
@@ -352,9 +353,9 @@ def test_bench_fresh_dir_benchmark_gives_each_benchmark_its_own(tmp_path, monkey
     rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "benchmark")
     assert rc == 0
     (run_dir,) = work.iterdir()
-    one, two = run_dir.resolve() / "01-benchmark", run_dir.resolve() / "02-benchmark"
-    assert sorted(p.name for p in run_dir.iterdir()) == ["01-benchmark", "02-benchmark"]
-    assert [row["directory"] for row in rows] == [str(one), str(two)]
+    one, two = (Path(row["directory"]) for row in rows)
+    assert one != two
+    assert {one, two} == {p.resolve() for p in run_dir.iterdir()}
     assert rows[1]["prompt"] == f"two in {two} {two}"
     assert systems == [f"system in {one}", f"system in {two}"]
     assert expansions == 2

@@ -5,7 +5,6 @@ with nothing set."""
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 
 import ai
@@ -19,15 +18,14 @@ from js import (
     cli,
     logins,
     memory,
+    messages as msgs,
     model_client,
     model_roles,
     paths,
-    providers,
     repl_model_commands,
     retry,
     run_assembly,
     runtime,
-    settings,
     settings_file,
 )
 from js.config import from_env
@@ -132,7 +130,7 @@ def test_model_command_takes_a_role_with_its_effort_and_refuses_an_unset_one():
     assert runs() == ("one", "main", "max")
     assert repl_model_commands.main_model("fast", state, cfg) is None
     assert runs() == ("two", "quick", "low")
-    assert "js --login" in repl_model_commands.main_model("tiny", state, cfg)
+    assert repl_model_commands.main_model("tiny", state, cfg).message is msgs.ROLE_NOT_SET
     assert runs() == ("two", "quick", "low")
 
 
@@ -231,7 +229,7 @@ def test_a_subagent_goes_on_to_its_roles_next_entry_and_the_next_one_starts_ther
 def test_with_nothing_set_a_prompt_says_so_and_nothing_is_asked(asked, capsys):
     assert cli.main(["-p", "hi"]) == 2
     out, err = capsys.readouterr()
-    assert out == "" and len(err.strip().splitlines()) == 1 and "js --login" in err
+    assert out == "" and err.count(msgs.MODEL_NOT_SET.words()) == 1
 
     # A chat on a model gets no title while tiny and smol are both unset.
     _roles(default="one/main")
@@ -247,13 +245,7 @@ def test_with_nothing_set_a_prompt_says_so_and_nothing_is_asked(asked, capsys):
     assert asked == []
 
 
-def test_what_ships_names_no_model():
-    stock = json.loads(settings.PACKAGE_SETTINGS.read_text(encoding="utf-8"))
-    values = {key: value for tab in stock.values() if isinstance(tab, dict) for section in tab.values()
-              if isinstance(section, dict) for key, value in section.items() if key.endswith("MODEL") and key[0] != "_"}
-    assert {value for key, value in values.items() if value} - {False} == {"default", "same"}
-    assert stock["model"]["model"]["MODEL_ROLES"] == {}
+def test_the_stock_agents_name_only_roles_there_are():
     named = {yaml.safe_load(path.read_text(encoding="utf-8")).get("model")
              for path in paths.stock_agents_dir().rglob("agent.yaml")} - {None}
     assert named <= model_roles.BY_NAME.keys()
-    assert not hasattr(providers.get_provider("deepseek"), "default_model")

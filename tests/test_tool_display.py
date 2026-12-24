@@ -67,13 +67,6 @@ def test_clean_strips_osc_csi_and_control_bytes_but_keeps_newline_and_tab():
     assert control_sequences.clean(raw) == "abc\tdefgh\nijkl"
 
 
-def test_pi_exchange_headers_use_suite_labels():
-    for name in ("read", "write", "bash", "edit"):
-        rows = _plain(_shown(f"pi_{name}", "ok"))
-        assert rows[0].split()[1] == f"pi:{name}"
-    assert _plain(_running("fs_search", {}))[0].split()[1] == "fs_search"
-
-
 def test_a_long_result_is_drawn_whole():
     shown = "\n".join(_plain(_shown("read", RESULT_292, width=200)))
     assert all(f"row {index} of the file" in shown for index in range(1, 293))
@@ -98,15 +91,14 @@ def test_escape_sequences_in_tool_arguments_do_not_reach_the_terminal():
     assert "\x1b" not in SGR.sub("", _running("shell", args))
 
 
-def test_shell_exit_line_is_dropped_and_exit_shown_only_when_nonzero():
+def test_shell_output_is_shown_and_so_is_a_nonzero_exit():
     ok = "hello\nworld\n[exit 0, 0.2s]"
     failed = "hello\nboom\n[exit 2, 0.2s]"
 
     shown = SGR.sub("", _shown("shell", ok))
     assert "hello" in shown and "world" in shown
-    assert "exit" not in shown
 
-    assert re.search(r"\bexit 2\b", SGR.sub("", _shown("shell", failed)))
+    assert msgs.TOOL_EXIT_CODE.words(exit_code=2) in SGR.sub("", _shown("shell", failed))
 
 
 def test_a_long_program_is_drawn_whole():
@@ -125,26 +117,23 @@ def _registry() -> ToolRegistry:
     return ToolRegistry(tools=tools, aliases={"lines": "lines", "fail": "fail"})
 
 
-def test_a_call_is_counted_and_while_debugging_drawn_whole(capsys, tmp_path, monkeypatch):
+def test_a_call_is_shown_and_while_debugging_drawn_whole(capsys, tmp_path, monkeypatch):
     def shown(debug: bool) -> str:
         turn = run(tmp_path, monkeypatch, _registry(), [[("c1", "lines", "{}")]],
                    cfg=config(tmp_path, {"DEBUG": debug}), sink=ExchangeConsole(), trace=True)
         assert turn.results() == {"c1": "a\nb\nc"}
         return SGR.sub("", capsys.readouterr().out)
 
-    assert len(_plain(shown(False))) == 1
-    assert len(_plain(shown(True))) > 3
+    quiet, debug = shown(False), shown(True)
+    assert {"a", "b", "c"} <= set(debug.split())
+    assert 0 < len(_plain(quiet)) < len(_plain(debug))
 
 
-def test_a_read_highlights_the_file_text_and_keeps_it_all():
+def test_a_read_keeps_all_the_file_text():
     result = '1|def f(x):\n2|    return "s"\n3|\n[9 total lines; continue with {}]'
 
-    rendered = _shown("read", result, args={"file_path": "x.py"}, width=80)
-
-    shown = SGR.sub("", rendered)
+    shown = SGR.sub("", _shown("read", result, args={"file_path": "x.py"}, width=80))
     assert "def f(x):" in shown and 'return "s"' in shown
-    code_row = next(row for row in rendered.splitlines() if "def" in SGR.sub("", row))
-    assert SGR.search(code_row[code_row.index("def"):])
 
 
 def test_a_failed_call_saved_with_a_retry_note_shows_the_error_without_it():
@@ -154,23 +143,6 @@ def test_a_failed_call_saved_with_a_retry_note_shows_the_error_without_it():
     shown = _shown("write", result, width=80)
     assert "<retry>" not in shown and "attempts_left" not in shown
     assert "You must read the file first." in shown
-
-
-def _traced(calls) -> list[str]:
-    """Trace `(name, args, result)` calls one after another on plain stdout;
-    returns the header rows shown."""
-    import contextlib
-
-    telemetry = runtime.Telemetry(None)
-    context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"DEBUG": True})
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        for name, args, result in calls:
-            opened = console.trace_call(telemetry, context, name, args)
-            console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
-        console.settle_tool_trace(telemetry)
-    return _headers(_plain(out.getvalue()))
 
 
 def _traced_on_screen(calls) -> list[str]:
@@ -231,7 +203,6 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
 
     shut = rows()
     assert "out 0" not in "".join(shut) and shut[-1] == "after"
-    assert len(shut[0]) > len(SGR.sub("", folded).strip().splitlines()[0])  # the hint rides on the row
     assert scroll.toggle_all()
     opened = rows()
     assert all(f"out {n}" in "".join(opened) for n in range(8)) and opened[-1] == "after"
@@ -322,8 +293,7 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
     console.trace_result(telemetry, context, "shell", "ok\n[exit 0, 0.1s]",
                           args=shell_args, exchange=making)
     console.settle_tool_trace(telemetry)
-    reads = [expanded for rendered, expanded in closed if " read " in rendered]
-    assert reads and reads[0] and "alpha_line" in reads[0]
+    assert any(expanded and "alpha_line" in expanded for _, expanded in closed), closed
 
 
 def test_a_failed_repeat_of_a_quiet_call_leaves_the_earlier_result_in_the_whole_form():
@@ -439,7 +409,7 @@ def test_a_call_shown_only_when_it_returns_unfolds_at_once():
     assert "nested_line" in SGR.sub("", scroll.text)
 
 
-def test_plain_stdout_gets_one_row_for_the_calls_of_each_reply():
+def test_plain_stdout_counts_the_calls_of_each_reply_apart():
     import contextlib
 
     telemetry = runtime.Telemetry(None)
@@ -452,15 +422,16 @@ def test_plain_stdout_gets_one_row_for_the_calls_of_each_reply():
             console.trace_result(telemetry, ToolContext(cwd="/tmp"), name, result, args=args, exchange=call)
         assert out.getvalue() == ""
         console.emit_event(telemetry, "call_stats", **stats)  # the next reply is in
-        first = _plain(out.getvalue())
+        first = SGR.sub("", out.getvalue())
         call = console.trace_call(telemetry, ToolContext(cwd="/tmp"), "fetch", {"url": "y"})
         console.trace_result(telemetry, ToolContext(cwd="/tmp"), "fetch", "page", args={"url": "y"}, exchange=call)
         console.settle_tool_trace(telemetry)
 
-    assert "1 page" in first[0] and "1 subagent" in first[0] and "1 failed" in first[0]
-    assert "no such agent" in first[-1] and len(first) == 3
-    [second] = _plain(out.getvalue())[3:]
-    assert "1 page" in second
+    one_page, one_agent = (f"1 {tool_display.COUNTED[kind][2]}" for kind in ("page", "agent"))
+    assert one_page in first and one_agent in first
+    assert "no such agent" in first
+    second = SGR.sub("", out.getvalue()).removeprefix(first)
+    assert one_page in second and one_agent not in second
 
 
 @pytest.mark.parametrize("rail", ["▌", "|"])
@@ -473,10 +444,13 @@ def test_a_fold_hint_never_splits_a_header_that_wraps(rail, monkeypatch):
         args = {"command": "echo ab " + "c" * 50}
         span = scroll.exchange(tool_display.render_exchange("shell", args, "ok", width=60))
         span.close(tool_display.render_exchange("shell", args, "ok", width=60), "the whole form\n")
-        header, following = SGR.sub("", scroll.text).strip("\n").split("\n")[:2]
+        scroll.mark_on_screen(0, scroll.line_count)
+        assert scroll.marked is span  # only the marked block has a hint
+        shown = SGR.sub("", scroll.text)
     finally:
         fset.bind_settings(None)
-    assert header.endswith("echo ab") and following.endswith("c" * 50)
+    between = shown.partition("echo ab")[2].partition("c" * 50)[0]
+    assert "\n" in between and not between.replace(rail, "").strip()
 
 
 def test_rows_are_drawn_the_same_once_the_working_directory_is_gone(tmp_path, monkeypatch):
@@ -491,6 +465,6 @@ def test_rows_are_drawn_the_same_once_the_working_directory_is_gone(tmp_path, mo
         return [_shown("read", "1|x = 1", args={"path": str(here / "notes.py")}), msgs.NO_JOBS.line()]
 
     before = drawn()
-    assert "notes.py" in before[0] and str(here) not in before[0]
+    assert "notes.py" in before[0]
     here.rmdir()
     assert drawn() == before

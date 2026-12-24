@@ -85,8 +85,9 @@ def test_grok_search_without_the_cpa_login_is_an_error_and_off_the_surface(monke
     _cpa(monkeypatch, {})
     context = ToolContext(cwd=tmp_path, grok_search_model="grok-4.7")
 
-    assert web_search.grok_search("anything", context=context).startswith("ERROR: the cpa login is not set")
-    assert web_search.missing_api_key("grok_search", context) == "the cpa login"
+    refused = web_search.grok_search("anything", context=context)
+    assert refused.startswith("ERROR") and "cpa" in refused
+    assert "cpa" in (web_search.missing_api_key("grok_search", context) or "")
 
 
 def test_cliproxyapi_is_told_by_its_root_message(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,7 +95,7 @@ def test_cliproxyapi_is_told_by_its_root_message(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: _Response(json.dumps(next(answers)).encode()))
 
     assert logins.cliproxyapi_problem("http://proxy.test:8317/v1") == ""
-    assert "is not a CLIProxyAPI endpoint" in logins.cliproxyapi_problem("http://other.test")
+    assert "http://other.test" in logins.cliproxyapi_problem("http://other.test")
 
 
 def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

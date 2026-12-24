@@ -67,7 +67,8 @@ def test_an_error_response_is_reported_as_an_error(server, tmp_path, code):
     result = browse(f"{server}/{code}", context=context)
 
     assert result.startswith("ERROR:"), result
-    assert f"HTTP {code}" in result
+    # The status itself, not the number in the address.
+    assert str(code) in result.splitlines()[0].replace(f"{server}/{code}", "")
     # The body is kept -- an error page is sometimes what the caller wanted.
     assert "DISTINCTIVE_ERROR_BODY" in result
 

@@ -5,6 +5,7 @@ when a request fails."""
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -80,7 +81,7 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
     assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
 
 
-def test_a_title_that_keeps_failing_is_asked_for_twice_and_no_more(monkeypatch, tmp_path):
+def test_a_title_that_keeps_failing_is_not_asked_for_every_turn(monkeypatch, tmp_path):
     _serve(cpa=["claude-haiku-5-5"])
     asked = []
 
@@ -97,7 +98,7 @@ def test_a_title_that_keeps_failing_is_asked_for_twice_and_no_more(monkeypatch, 
                 await task
 
     asyncio.run(turns())
-    assert len(asked) == 2
+    assert len(asked) == chat_title.TRIES_MAX < 5
 
 
 def test_choices_go_in_order_and_one_with_nothing_here_is_passed_over():
@@ -110,10 +111,15 @@ def test_choices_go_in_order_and_one_with_nothing_here_is_passed_over():
     assert _models(LUNA) == []
 
 
-@pytest.mark.parametrize("bad", ["gpt-luna > 6", {"model": "cpa/x", "fallback": [7]}, {"model": "cpa/x >= 5"}])
-def test_a_choice_that_reads_as_neither_is_refused(bad):
-    with pytest.raises(ValueError, match="gpt-luna >= 6"):
+@pytest.mark.parametrize(("bad", "choice"), [
+    ("gpt-luna > 6", "gpt-luna > 6"),
+    ({"model": "cpa/x", "fallback": [7]}, 7),
+    ({"model": "cpa/x >= 5"}, "cpa/x >= 5"),
+])
+def test_a_choice_that_reads_as_neither_is_refused(bad, choice):
+    with pytest.raises(ValueError) as refused:
         model_roles.check({"smol": bad})
+    assert str(refused.value) == msgs.ROLE_CHOICE_BAD.text(role="smol", choice=choice)
 
 
 # --- asking ---------------------------------------------------------------
@@ -173,11 +179,13 @@ def test_a_title_no_model_wrote_shows_in_the_top_bar_until_one_arrives(monkeypat
 
     assert bar(cfg.session_file) is None
     asyncio.run(turn())
-    assert fset.plain(bar(cfg.session_file)) == msgs.TOPBAR_NO_TITLE.words(reason="gpt-6-luna and 1 more failed")
+    failed = msgs.ROLE_MORE_FAILED.format(model="gpt-6-luna", more=1)
+    assert fset.plain(bar(cfg.session_file)) == msgs.TOPBAR_NO_TITLE.words(reason=failed)
     assert capsys.readouterr() == ("", "")
     # `/name auto` is asked for, so it gets the reason.
-    with pytest.raises(model_roles.NoAnswerError, match="gpt-6-luna and 1 more failed: .*out of luck"):
+    with pytest.raises(model_roles.NoAnswerError) as refused:
         asyncio.run(chat_title.title_now(cfg, messages))
+    assert failed in str(refused.value) and "out of luck" in str(refused.value)
     answers["claude-haiku-5-5"] = '{"title": "Blue bar"}'
     asyncio.run(turn())
     assert bar(cfg.session_file) == "Blue bar"
@@ -210,7 +218,8 @@ def test_a_resumed_untitled_chat_is_titled_whatever_opens_it(monkeypatch, tmp_pa
     [prompt] = prompts
     assert "The export button was rebuilt." in prompt and "go on" in prompt and "It works." in prompt
     assert "js-reminder" not in prompt and "moved to js" not in prompt
-    assert len(prompt) < 2 * chat_title.MAX_CONTEXT
+    # A long chat is not sent whole.
+    assert sum(map(len, re.findall("x{9,}", prompt))) <= chat_title.MAX_CONTEXT
 
 
 # --- the lists and --verify -------------------------------------------------
@@ -235,8 +244,10 @@ def test_verify_names_each_entry_nothing_here_can_run(monkeypatch, tmp_path):
 
     assert errors(smol=LUNA, fast="cpa/main", slow={"model": LUNA, "effort": "high"}) == []
     named = errors(smol={"model": HAIKU, "fallback": [LUNA, "anthropic/claude-haiku-5-5", "cpa/typo"]}, look=HAIKU)
-    assert [entry for line in named for entry in (HAIKU, LUNA, "anthropic/claude-haiku-5-5", "cpa/typo") if entry in line] == [
-        HAIKU, "anthropic/claude-haiku-5-5", "cpa/typo", HAIKU]
+    entries = (HAIKU, LUNA, "anthropic/claude-haiku-5-5", "cpa/typo")
+    assert sorted(entry for line in named for entry in entries if entry in line) == sorted(
+        [HAIKU, "anthropic/claude-haiku-5-5", "cpa/typo", HAIKU])
     # A list is no role: the file is refused with the shape to write.
     [refused] = errors(smol=[HAIKU, LUNA])
-    assert settings_file.shown(paths.global_settings_file()) in refused and "fallback" in refused
+    assert settings_file.shown(paths.global_settings_file()) in refused
+    assert msgs.ROLE_SHAPE_BAD.text(role="smol") in refused

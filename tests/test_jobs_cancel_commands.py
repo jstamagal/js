@@ -18,6 +18,12 @@ def _listed(lines, *fields):
     return any(all(field in line for field in fields) for line in lines)
 
 
+def _says_dropped(printed: str, count: int) -> bool:
+    """Whether js said that it dropped ``count`` prompts."""
+    before = msgs.DROPPED_QUEUED.words(prompts="\0").split("\0")[0]
+    return f"{before}{count} " in printed
+
+
 def _set_sup(monkeypatch, sup):
     monkeypatch.setattr(supervisor, "get_current", lambda: sup)
 
@@ -71,8 +77,8 @@ def test_jobs_lists_running(monkeypatch, tmp_path, capsys):
 
     _with_jobs(monkeypatch, tmp_path, typing)
 
-    assert _listed(listed, str(ids["fix the bug"]), "turn", "fix the bug")
-    assert _listed(listed, str(ids["task#1"]), "subagent", "task#1")
+    assert _listed(listed, str(ids["fix the bug"]), "fix the bug")
+    assert _listed(listed, str(ids["task#1"]), "task#1")
 
 
 def test_jobs_without_supervisor(monkeypatch, capsys):
@@ -164,7 +170,7 @@ def test_drain_queue_drops_all_pending_and_balances_task_done(monkeypatch, tmp_p
     assert type_into_js(monkeypatch, typing) == 0
 
     # Every item gone and counted; no queued prompt ran.
-    assert msgs.plural(3, "queued prompt") in flushed[0]
+    assert _says_dropped(flushed[0], 3)
     assert msgs.NO_QUEUED_PROMPTS.words() in flushed[1]
     assert turns == ["first"]
 
@@ -195,7 +201,7 @@ def test_cancel_queued_through_an_alias_drops_the_queue(monkeypatch, tmp_path, c
     monkeypatch.setattr(cli.runtime, "run_turn_async", run_turn_async)
     assert type_into_js(monkeypatch, typing) == 0
 
-    assert msgs.plural(2, "queued prompt") in dropped[0]
+    assert _says_dropped(dropped[0], 2)
     assert turns == ["first"]
 
 

@@ -130,7 +130,7 @@ def test_unescaped_directive_after_escaped_one_still_runs():
 # ---- code subsystems are gated ----
 
 def test_sh_gated_off_errors():
-    assert "--im-a-pussy" in _failure("!{sh echo hi}", status=promptexpand.OFF)
+    assert _failure("!{sh echo hi}", status=promptexpand.OFF) == msgs.DIRECTIVE_CODE_OFF.text(name="sh")
 
 
 def test_sh_inline_runs_when_allowed():
@@ -167,9 +167,8 @@ def test_nonzero_directives_use_available_stdout_and_warn(capsys):
     text = "!{sh echo 'no GPU found'; exit 23}\n```!sh\nexit 17\n```"
     out = expand_prompt(text, allow_code=True)
     assert out == "no GPU found\n"
-    warnings = capsys.readouterr().err.splitlines()
-    assert len(warnings) == 2
-    assert "23" in warnings[0] and "17" in warnings[1]
+    warnings = capsys.readouterr().err
+    assert "23" in warnings and "17" in warnings
 
 
 def test_sh_nonzero_exit_errors():
@@ -297,6 +296,7 @@ def test_persona_passes_configured_inline_code_timeout(tmp_path, monkeypatch):
     (d / "00-prompt.md").write_text("ctx !{sh echo hi}\n", encoding="utf-8")
     cfg = _cfg(d, allow_inline_code=True)
     cfg.inline_code_timeout_s = 17
+    cfg.max_bash_output_bytes = 4321
     monkeypatch.setattr(P, "expand_prompt", fake_expand)
 
     spec = P.load_configured_prompt_spec(cfg)
@@ -304,7 +304,7 @@ def test_persona_passes_configured_inline_code_timeout(tmp_path, monkeypatch):
     assert "expanded" in spec.system
     assert seen["allow_code"] is True
     assert seen["timeout_s"] == 17
-    assert seen["max_output_bytes"] == 256 * 1024
+    assert seen["max_output_bytes"] == 4321
 
 
 # --- fenced directives must open a line, like real markdown fences -------------

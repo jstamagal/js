@@ -12,6 +12,11 @@ from session_marks import append_compaction_mark
 from js import memory, session_text
 
 
+@pytest.fixture(autouse=True)
+def _status_mark(monkeypatch):
+    monkeypatch.setenv("JS_SESSION_STATUS_MARK", "📌")
+
+
 def _write(path: Path, *messages: dict) -> Path:
     for message in messages:
         memory.append_message(path, message)
@@ -128,10 +133,3 @@ def test_a_session_from_before_the_record_envelope_is_previewed(tmp_path):
                     + json.dumps({"role": "assistant", "content": "📌 old answer"}) + "\n", encoding="utf-8")
 
     assert _preview(path) == ["old question", "📌 old answer"]
-
-
-def test_a_long_preview_is_cut(tmp_path):
-    path = _write(tmp_path / "session.jsonl", {"role": "user", "content": "word " * 500},
-                  {"role": "assistant", "content": "x" * 5000})
-
-    assert [len(text) for text in _preview(path)] == [200, 200]

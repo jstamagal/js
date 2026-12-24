@@ -104,7 +104,7 @@ def _started_chat(monkeypatch, tmp_path) -> Path:
 
 
 def _copies() -> list[Path]:
-    return sorted(paths.tmp_root().glob("read-only-*/held/session.jsonl"))
+    return sorted(paths.tmp_root().glob("*/held/session.jsonl"))
 
 
 def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
@@ -195,9 +195,11 @@ def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monk
 
 def test_a_chat_no_other_process_holds_resumes_in_place(monkeypatch, tmp_path, capsys):
     session = _started_chat(monkeypatch, tmp_path)
+    capsys.readouterr()
     _scripted(monkeypatch, reply(text="again"))
     assert js(monkeypatch, "--session", "held", "-p", "Once more.") == 0
-    assert "read-only" not in capsys.readouterr().err
+    # The Continue line, which a read-only run does not show.
+    assert msgs.CONTINUE_HINT.text(command="") in capsys.readouterr().err
     assert _copies() == []
     assert [m["content"] for m in memory.load_replay_messages(session)][-1] == "again"
 

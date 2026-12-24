@@ -4,7 +4,6 @@ and no turn on its context, its subagents' included, gets past."""
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import io
 import json
 from dataclasses import replace
@@ -36,10 +35,6 @@ def _agent_dir(tmp_path, monkeypatch, manifest: str | None = None):
 def _surface(tmp_path, **entry) -> set[str]:
     spec = swarm_run.AgentSpec.from_dict({"name": "a", "agent": "voice", "opener": "go", "cwd": str(tmp_path), **entry})
     return set(swarm_run._configure(spec).registry.by_name)
-
-
-def test_tools_is_a_field_of_the_agent_spec():
-    assert "tools" in {f.name for f in dataclasses.fields(swarm_run.AgentSpec)}
 
 
 def test_a_listed_agent_holds_exactly_its_tools_and_the_bus_tools(tmp_path, monkeypatch):

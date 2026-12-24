@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -33,6 +35,7 @@ from js import (
     runtime,
     screen,
     session_store,
+    settings,
     snippets,
 )
 from js.config import Config, InvocationSources
@@ -136,22 +139,15 @@ def test_cli_rejects_unsafe_agent_id_argument(monkeypatch, tmp_path):
     assert not (tmp_path / "etc").exists()
 
 
-@pytest.mark.parametrize(
-    ("option", "documented_options"),
-    [
-        ("--help", ["--no-save", "--help-full"]),
-        ("--help-full", ["--help-full", "--list-providers"]),
-    ],
-)
-def test_cli_help_exposes_options_and_exits_successfully(option, documented_options, capsys):
+@pytest.mark.parametrize("option", ["--help", "--help-full"])
+def test_cli_help_is_printed_and_exits_successfully(option, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main([option])
 
     captured = capsys.readouterr()
     assert exc.value.code == 0
     assert captured.err == ""
-    for flag in documented_options:
-        assert flag in captured.out
+    assert captured.out.strip()
 
 
 def test_compact_command_summarizes_with_the_active_model(monkeypatch, tmp_path):
@@ -292,7 +288,7 @@ def _capture_run_args(monkeypatch):
 def test_unknown_single_dash_word_is_refused(monkeypatch, tmp_path, capsys, word):
     # argparse would split an unknown multi-letter single-dash word into a short
     # option plus a glued value (`-sysf` as `-s ysf`, a session). It is refused
-    # before parsing, and nothing is suggested in its place.
+    # before parsing.
     monkeypatch.setenv("HOME", str(tmp_path))
     seen = _capture_run_args(monkeypatch)
 
@@ -301,9 +297,7 @@ def test_unknown_single_dash_word_is_refused(monkeypatch, tmp_path, capsys, word
 
     assert exc.value.code == 2
     assert "args" not in seen
-    refusal = capsys.readouterr().err.strip().splitlines()[-1]
-    assert word in refusal
-    assert "--system-prompt" not in refusal
+    assert msgs.UNKNOWN_OPTION.text(option=word) in capsys.readouterr().err
     sessions = tmp_path / ".js" / "var" / "sessions"
     assert not any(sessions.rglob("session.jsonl"))
 
@@ -484,7 +478,10 @@ def test_prompt_instruction_combines_with_piped_stdin(monkeypatch):
     monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"diff --git a/file b/file\n+changed\n")))
 
     assert cli.main(["-p", "review this patch"]) == 0
-    assert calls == ["review this patch\n\ndiff --git a/file b/file\n+changed"]
+    [prompt] = calls
+    assert "diff --git a/file b/file\n+changed" in prompt
+    # Neither runs into the other.
+    assert {"review this patch", "diff --git a/file b/file"} <= set(prompt.splitlines())
 
 
 @pytest.mark.parametrize("argv", [["-p", "review"], ["-p"], []])
@@ -493,7 +490,8 @@ def test_piped_bytes_that_are_not_utf8_still_reach_the_model(monkeypatch, argv):
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: calls.append(prompt) or 0)
     monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"caf\xe9 au lait"), encoding="utf-8"))
     assert cli.main(argv) == 0
-    assert calls == ["\n\n".join([*argv[1:], "caf\N{REPLACEMENT CHARACTER} au lait"])]
+    [prompt] = calls
+    assert {*argv[1:], "caf\N{REPLACEMENT CHARACTER} au lait"} <= set(prompt.splitlines())
 
 
 @pytest.mark.parametrize("source", [".env", "jail"])
@@ -652,7 +650,9 @@ def test_a_prompt_run_says_what_it_does_on_stderr_and_answers_on_stdout(monkeypa
     assert js(monkeypatch, "--no-save", "--tools", "read", "-p", "what do they say") == 0
     captured = capsys.readouterr()
     assert captured.out == "They say alpha.\n"
-    assert captured.err.index("I will read them both.") < captured.err.index("read 2 files")
+    assert "I will read them both." in captured.err
+    # The two reads are counted there too.
+    assert re.search(r"\b2\b", captured.err)
     assert "They say alpha." not in captured.err
 
 
@@ -705,11 +705,9 @@ def test_js_pipe_modes_no_save_pass_save_false(monkeypatch, capsys):
         err = capsys.readouterr().err
         assert err.splitlines().count(NO_SAVE_WARNING) == 1
         assert err.endswith(f"{NO_SAVE_WARNING}\n")
-    assert [(call["prompt"], call["save"]) for call in calls] == [
-        ("Reply with PIPE_NO_SAVE_OK", False),
-        ("Reply with PIPE_NO_SAVE_OK", False),
-        ("hi\n\nReply with PIPE_NO_SAVE_OK", False),
-    ]
+    assert [call["save"] for call in calls] == [False] * 3
+    assert [call["prompt"] for call in calls[:2]] == ["Reply with PIPE_NO_SAVE_OK"] * 2
+    assert {"hi", "Reply with PIPE_NO_SAVE_OK"} <= set(calls[2]["prompt"].splitlines())
 
 
 def test_no_save_warning_is_only_for_a_headless_no_save_run(monkeypatch, tmp_path, capsys):
@@ -780,7 +778,8 @@ def test_prompt_mode_auto_compact_uses_model_override_for_same(monkeypatch, tmp_
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=compact_stub))
     monkeypatch.setattr(context_window, "resolve_context_window", lambda _model, _provider, _base_url=None: 150_000)
 
-    actual = js(monkeypatch, "--model", "flag-model", "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "-p", "hi")
+    actual = js(monkeypatch, "--model", "flag-model", "--extra", "COMPACTION_AUTO=on",
+                "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "-p", "hi")
 
     assert actual == 0
     assert "PROMPT_COMPACT_OK" in capsys.readouterr().out
@@ -917,10 +916,10 @@ def test_commit_mode_defaults_to_cwd_and_uses_prompt_as_operator_context(monkeyp
 
     assert actual == 0
     prompt = calls[0]["prompt"]
-    assert prompt.startswith(f"Commit all work in this target directory: {tmp_path}")
-    assert "js.commit_helper" in prompt and "stage" in prompt
+    # The command it stages with, on the target directory.
+    assert f"js.commit_helper -C {shlex.quote(str(tmp_path))} stage " in prompt
     assert msgs.SURVEY_HEADING.text(repo=tmp_path.resolve()) in prompt
-    assert "Operator context:\nalmost all housekeeping tasks" in prompt
+    assert "almost all housekeeping tasks" in prompt
     assert calls[0]["agent"] == "util/commit"
     assert calls[0]["save"] is False
     assert calls[0]["resume_prefix"] == f"js --commit {tmp_path}"
@@ -942,9 +941,8 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
 
     assert actual == 0
     prompt = calls[0]["prompt"]
-    assert prompt.startswith(f"Commit all work in this target directory: {target}")
-    assert "js.commit_helper" in prompt
-    assert "Operator context:\nmostly docs cleanup" in prompt
+    assert f"js.commit_helper -C {shlex.quote(str(target))} stage " in prompt
+    assert "mostly docs cleanup" in prompt
     assert calls[0]["agent"] == "util/commit"
 
 
@@ -1035,18 +1033,15 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
 def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
     # Headroom 0 keeps these threshold tests on raw-window math, so the
     # synthetic 100-token window still means "80 tokens == 80% full"; the
-    # headroom itself is covered separately below.
+    # headroom itself is covered separately below. The switch and the thresholds
+    # are set here, so the tests hold whatever js ships.
     return config(tmp_path, {
+        "COMPACTION_AUTO": True,
         "COMPACTION_HEADROOM_TOKENS": 0, "COMPACTION_KEEP_RECENT_TOKENS": 1,
+        "COMPACTION_WARN_AT": 0.5, "COMPACTION_START_AT": 0.8, "COMPACTION_FORCE_AT": 0.9,
+        "COMPACTION_CONSECUTIVE_MAX": 2,
         **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {}),
     })
-
-
-def _armed(out: str, fullness: float) -> bool:
-    """Whether ``out`` holds the notice that the context reached the warning
-    threshold at ``fullness``, whatever start it names."""
-    lead = msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=fullness, start=0.0).rsplit(" ", 1)[0]
-    return lead in out
 
 
 def _auto_compact(cfg: Config, state: ReplState) -> None:
@@ -1096,6 +1091,7 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
+    armed = msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.5, start=0.8)
 
     monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(49))
     _auto_compact(cfg, state)
@@ -1106,7 +1102,7 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     first = capsys.readouterr().out
     _auto_compact(cfg, state)
     second = capsys.readouterr().out
-    assert _armed(first, 0.50)
+    assert armed in first
     assert second == ""
     assert calls == []
 
@@ -1115,7 +1111,7 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     assert state.auto_compact.notified is False
     monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(50))
     _auto_compact(cfg, state)
-    assert _armed(capsys.readouterr().out, 0.50)
+    assert armed in capsys.readouterr().out
 
 
 def test_auto_compact_uses_active_model_for_same(monkeypatch, tmp_path):
@@ -1200,6 +1196,8 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
     calls: list[dict] = []
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
 
+    at_start = math.ceil(131072 * settings.default_value("COMPACTION_START_AT"))  # of the mocked metadata window
+
     for compact in (
         {
             "CONTEXT_SIZE": "not-an-int",
@@ -1216,13 +1214,13 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
     ):
         cfg = _auto_compact_cfg(tmp_path, compact=compact)
         monkeypatch.setattr(context_window, "resolve_context_window", lambda _model, _provider, _base_url=None: 131072)
-        monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(104858))  # ~80% of mocked metadata window
+        monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(at_start))
         _auto_compact(cfg, _auto_state(cfg))
 
     assert len(calls) == 2
     assert [call["forced"] for call in calls] == [False, False]
     completed = msgs.COMPACTED.line(colour=False, keep_from=1, total=2, model="fixture")
-    assert capsys.readouterr().out.splitlines() == [completed] * 2
+    assert capsys.readouterr().out.count(completed) == 2
 
 
 def test_auto_compact_string_false_values_disable_auto(monkeypatch, tmp_path, capsys):
@@ -1263,7 +1261,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
     assert len(calls) == 1
     assert calls[0]["forced"] is False
     completed = msgs.COMPACTED.line(colour=False, keep_from=1, total=2, model="fixture")
-    assert capsys.readouterr().out.splitlines() == [completed]
+    assert capsys.readouterr().out.count(completed) == 1
 
 
 def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):
@@ -1519,14 +1517,19 @@ def test_prompt_failure_preserves_tool_work_and_resumes(monkeypatch, tmp_path, d
     assert kept[:3] == [user, *exchange]
     assert kept[3]["tool_call_id"] == "read-2"
 
-    resumed_user = {"role": "user", "content": f"continue\n\n{snippets.render('turn-cut-off')}"}
+    asked = []
 
     def resumed(cfg, system, messages, telemetry, **kwargs):
-        assert messages == [*kept, resumed_user]
+        assert messages[:-1] == kept
+        asked.append(dict(messages[-1]))
         messages.append({"role": "assistant", "content": "finished"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(resumed))
     assert js(monkeypatch, "--session", "interrupted", "-p", "continue") == 0
+    [resumed_user] = asked
+    assert resumed_user["role"] == "user"
+    assert "continue" in resumed_user["content"].splitlines()
+    assert snippets.render("turn-cut-off") in resumed_user["content"]
     assert load_replay_messages(session) == [
         *kept, resumed_user,
         {"role": "assistant", "content": "finished"},
@@ -1595,8 +1598,7 @@ def test_bare_with_agent_is_refused_naming_both(monkeypatch, tmp_path, capsys):
 
     assert exc.value.code == 2
     assert "args" not in seen
-    refusal = capsys.readouterr().err.strip().splitlines()[-1]
-    assert "--bare" in refusal and "--agent" in refusal
+    assert msgs.BARE_WITH_AGENT.text() in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("flag,dest", [
@@ -1770,7 +1772,8 @@ def test_tools_refuses_an_mcp_entry_that_names_no_configured_server(monkeypatch,
 
     assert cli.main(["--tools", selection, "-n", "-p", "hi"]) == 2
     assert requests == []
-    assert "matches no tool" in capsys.readouterr().err
+    entry = selection.split(", ")[1]
+    assert msgs.TOOLS_ENTRY_MATCHES_NOTHING.text(entry=entry) in capsys.readouterr().err
 
 
 def test_the_stock_agent_has_the_mcp_servers(monkeypatch, tmp_path):

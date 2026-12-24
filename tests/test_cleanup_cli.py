@@ -56,8 +56,8 @@ def test_the_cleanup_agent_loads_with_its_tool_surface():
     spec = persona.load_prompt_spec(paths.agent_dirs("util/cleanup"))
     registry = build_default_registry().select(spec.tool_selectors)
 
-    assert set(registry.by_name) == {"read", "fs_search", "shell", "write"}
-    assert not registry.lazy
+    assert spec.tool_selectors
+    assert set(registry.by_name) == {entry.partition(":")[0] for entry in spec.tool_selectors}
     assert spec.system.strip()
 
 
@@ -152,7 +152,7 @@ def test_every_run_logs_to_the_one_log(agent_runs, tmp_path):
     lines = cleanup.log_file().read_text().splitlines()
     assert any(str(tmp_path / "first" / "bench") in line for line in lines)
     assert any(str(tmp_path / "second" / "bench") in line for line in lines)
-    assert sorted(path.name for path in paths.archive_root().rglob("*.log")) == ["cleanup.log"]
+    assert list(paths.archive_root().rglob("*.log")) == [cleanup.log_file()]
 
 
 def test_the_agent_jail_drops_only_the_js_home_hide_and_shows_the_archive():

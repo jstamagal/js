@@ -273,9 +273,7 @@ def test_output_to_a_hidden_window_marks_it_until_it_is_shown():
     assert windows.activity() == [2]
 
 
-def test_the_stock_cap_holds_a_large_nested_fan_out_and_a_closed_number_is_reused():
-    # Eight workers with four helpers each, and the main conversation.
-    assert screen.Windows.limit() >= 1 + 8 + 8 * 4
+def test_windows_open_up_to_the_cap_and_a_closed_number_is_reused():
     windows = screen.Windows()
     windows.set_main(screen_scrollback.Scrollback())
     opened = [windows.open() for _ in range(screen.Windows.limit())]

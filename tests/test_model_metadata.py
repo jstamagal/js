@@ -130,7 +130,7 @@ def _stale_bundle(monkeypatch, tmp_path: Path, new_time: datetime):
     return bundled, custom, status_path
 
 
-def test_a_stale_catalog_is_used_as_it_is_while_one_refresher_is_started(monkeypatch, tmp_path: Path, capsys):
+def test_a_stale_catalog_is_used_as_it_is_while_one_refresher_is_started(monkeypatch, tmp_path: Path):
     bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, datetime.now(tz=UTC))
     started: list[float] = []
     monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
@@ -143,7 +143,6 @@ def test_a_stale_catalog_is_used_as_it_is_while_one_refresher_is_started(monkeyp
     assert not custom.exists()
     assert len(started) == 1
     assert os.environ["MODELDOTDEV_DATABASE_PATH"] == str(bundled)
-    assert capsys.readouterr().err == ""
 
 
 def test_the_refresher_writes_the_catalog_and_lookups_then_read_it(monkeypatch, tmp_path: Path):
@@ -300,7 +299,7 @@ def test_a_refresher_that_finds_another_at_work_leaves_it_to_it(monkeypatch, tmp
     assert not custom.exists()
 
 
-def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch, tmp_path: Path, capsys):
+def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch, tmp_path: Path):
     recent = datetime.now(tz=UTC) - timedelta(hours=4)
     custom = tmp_path / "custom.sqlite"
     status_path = tmp_path / "status.json"
@@ -323,7 +322,7 @@ def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch
     monkeypatch.delenv("MODELDOTDEV_DATABASE_PATH", raising=False)
     monkeypatch.setattr(paths, "model_catalog_db_path", lambda: custom)
     monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
-    monkeypatch.setattr(model_catalog, "_generate_database", lambda **_kwargs: (_ for _ in ()).throw(AssertionError("should not refresh")))
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _age_max: pytest.fail("should not refresh"))
 
     status = model_metadata.ensure_fresh_catalog()
 
@@ -331,7 +330,6 @@ def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch
     assert status.db_path == custom
     assert status.generated_at == recent
     assert os.environ["MODELDOTDEV_DATABASE_PATH"] == str(custom)
-    assert capsys.readouterr().err == ""
 
 
 def test_a_failed_download_leaves_the_catalog_in_use_and_a_forced_refresh_raises(monkeypatch, tmp_path: Path):

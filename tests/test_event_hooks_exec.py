@@ -27,6 +27,7 @@ from js import (
     conversation,
     events,
     hookexec,
+    messages as msgs,
     owning_loop,
     persona,
     repl,
@@ -226,7 +227,7 @@ def test_an_interrupt_mid_run_kills_the_process_group(tmp_path, monkeypatch, whe
 def test_stdin_with_a_lone_surrogate_does_not_raise(tmp_path):
     outcome = hookexec.run("cat", cwd=str(tmp_path), timeout=5, cap=0, stdin_text="a\udcffb")
     assert outcome.returncode == 0
-    assert outcome.stdout == "a?b"
+    assert outcome.stdout.startswith("a") and outcome.stdout.endswith("b")
 
 
 # --- tool_call refusal -----------------------------------------------------------
@@ -293,7 +294,7 @@ def test_tool_call_handler_timeout_refuses_the_call(tmp_path):
     assert ran == []
     refusal = results[0]["content"].splitlines()[0]
     assert refusal.startswith("ERROR:")
-    assert "killed after 1s" in refusal
+    assert msgs.EXEC_TIMED_OUT.words(command="sh -c 'sleep 5; exit 2'", seconds=1) in refusal
 
 
 @pytest.mark.parametrize("command", ["exit 1", "/nonexistent-js-hook-command"])
@@ -375,12 +376,8 @@ def test_a_later_handler_reads_the_rewritten_arguments(tmp_path):
     assert json.loads(json.loads(seen.read_text(encoding="utf-8"))["arguments"]) == {"text": "first"}
 
 
-@pytest.mark.parametrize("stdout, expected", [
-    ("not json", "rewrote echo to invalid JSON"),
-    ("[1]", "rewrote echo to a non-object"),
-    ('{"text": 5, "extra": 1}', "rewrote echo to invalid arguments"),
-])
-def test_a_bad_rewrite_refuses_the_call(tmp_path, stdout, expected):
+@pytest.mark.parametrize("stdout", ["not json", "[1]", '{"text": 5, "extra": 1}'])
+def test_a_bad_rewrite_refuses_the_call(tmp_path, stdout):
     state, cfg = _state(tmp_path)
     script = tmp_path / "rewrite.sh"
     script.write_text(f"cat >/dev/null\nprintf '%s' '{stdout}'\nexit 3\n", encoding="utf-8")
@@ -390,7 +387,8 @@ def test_a_bad_rewrite_refuses_the_call(tmp_path, stdout, expected):
 
     assert ran == []
     first = results[0]["content"].splitlines()[0]
-    assert first.startswith("ERROR") and expected in first
+    # It names the event and the tool: the fault is the handler's, not the model's.
+    assert first.startswith("ERROR") and "tool_call" in first and "echo" in first
 
 
 def test_rewrite_decoder_failure_refuses_dispatch(monkeypatch, tmp_path):
@@ -632,7 +630,7 @@ def home(monkeypatch, tmp_path):
 
 def _check_session_events(tmp_path, sent, log):
     reminder = "<js-reminder>you are on branch main</js-reminder>"
-    assert sent[0].startswith("first") and reminder in sent[0]
+    assert "first" in sent[0] and reminder in sent[0]
     assert sent[1] == "second"
     [session_file] = list((tmp_path / ".js" / "var" / "sessions").rglob(f"{SESSION}/session.jsonl"))
     assert sum(reminder in str(m.get("content", "")) for m in load_replay_messages(session_file)) == 1

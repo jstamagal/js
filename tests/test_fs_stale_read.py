@@ -19,7 +19,7 @@ def test_overwriting_a_10k_line_file_needs_one_read(tmp_path):
     assert not context.reads.coverage(target).whole
     result = fs.write(file_path=str(target), content="fresh\n", overwrite=True, context=context)
 
-    assert result.startswith("wrote "), result
+    assert not result.startswith("ERROR"), result
     assert target.read_text(encoding="utf-8") == "fresh\n"
 
 
@@ -85,8 +85,8 @@ def test_patch_after_an_outside_change_gets_the_diff_and_retries_without_a_read(
 
     assert refused.startswith("ERROR")
     assert "-line 5\n" in refused and "+line five, edited elsewhere\n" in refused
-    assert retried.startswith("patched "), retried
-    assert changed_line.startswith("patched "), changed_line
+    assert not retried.startswith("ERROR"), retried
+    assert not changed_line.startswith("ERROR"), changed_line
     text = target.read_text(encoding="utf-8")
     assert "line thirty\n" in text and "line 5 again\n" in text
 
@@ -105,8 +105,8 @@ def test_the_diff_does_not_grant_lines_the_model_never_saw(tmp_path):
 
     assert refused.startswith("ERROR")
     assert unseen.startswith("ERROR")
-    assert seen.startswith("patched "), seen
-    assert shown_by_diff.startswith("patched "), shown_by_diff
+    assert not seen.startswith("ERROR"), seen
+    assert not shown_by_diff.startswith("ERROR"), shown_by_diff
     assert "line 80\n" in target.read_text(encoding="utf-8")
 
 
@@ -136,9 +136,11 @@ def test_a_diff_over_the_result_budget_is_withheld_and_a_short_edit_stays_gated_
 
     assert refused.startswith("ERROR")
     assert "rewritten outside js" not in refused
-    assert unchanged_seen.startswith("patched "), unchanged_seen
+    assert not unchanged_seen.startswith("ERROR"), unchanged_seen
     assert changed_unshown.startswith("ERROR")
-    assert changed_read.startswith("patched "), changed_read
+    assert not changed_read.startswith("ERROR"), changed_read
+    text = target.read_text(encoding="utf-8")
+    assert "line 189\nx\nline 191\n" in text and "rewritten outside y\n" in text
 
 
 def test_an_overwrite_retry_after_a_withheld_diff_discards_the_change(tmp_path):
@@ -149,7 +151,7 @@ def test_an_overwrite_retry_after_a_withheld_diff_discards_the_change(tmp_path):
     assert target.read_text(encoding="utf-8") == changed
     retried = fs.write(file_path=str(target), content="mine\n", overwrite=True, context=context)
 
-    assert retried.startswith("wrote "), retried
+    assert not retried.startswith("ERROR"), retried
     assert target.read_text(encoding="utf-8") == "mine\n"
 
 
@@ -162,4 +164,5 @@ def test_after_a_partial_read_overwrite_the_new_content_is_editable(tmp_path):
 
     result = patch.patch(file_path=str(target), old_string="new 2999\n", new_string="edited\n", context=context)
 
-    assert result.startswith("patched "), result
+    assert not result.startswith("ERROR"), result
+    assert "new 2998\nedited\nnew 3000\n" in target.read_text(encoding="utf-8")

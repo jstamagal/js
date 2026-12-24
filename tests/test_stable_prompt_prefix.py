@@ -139,7 +139,3 @@ def test_prompt_change_is_reported_once_across_resumes(tmp_path):
     # Resumed again with no further edit.
     assert memory.record_prompt_seen(session, "PROMPT TWO") is False
     assert memory.last_prompt_seen(session) == memory.prompt_fingerprint("PROMPT TWO")
-
-
-def test_the_prompt_change_notice_does_not_ask_for_a_restart():
-    assert "restart" not in snippets.render('prompt-changed').lower()

@@ -10,6 +10,8 @@ from turn_driver import config, recorded_events, reply
 from js import (
     compaction_summary,
     context_window,
+    fset,
+    messages as msgs,
     microcompact,
     model_client,
     request_params,
@@ -48,6 +50,13 @@ def _summary_request(text: str) -> tuple[list[str], str]:
     if "<previous-summary>" in text:
         previous = text.split("<previous-summary>\n", 1)[1].split("\n</previous-summary>", 1)[0]
     return re.findall(r"^\[User\]: (.*)$", conversation, re.MULTILINE), previous
+
+
+def _announced(attempt: dict, err: str) -> bool:
+    """Whether ``err`` holds the notice of how ``attempt``, a recorded compaction, ended."""
+    notice = msgs.COMPACTION_NOTICE.words(stage=attempt["stage"], id=attempt["id"],
+                                          operation=attempt["operation"], detail="DETAIL")
+    return all(part.strip() in fset.plain(err) for part in notice.split("DETAIL"))
 
 
 @pytest.mark.parametrize("persistent", [False, True])
@@ -179,7 +188,7 @@ def test_run_line_names_the_base_url_a_model_with_no_provider_goes_to(monkeypatc
         tool_context=ToolContext(cwd=tmp_path),
     ))
     run_line = capsys.readouterr().out
-    assert "base=http://local.test:8080/v1" in run_line
+    assert "http://local.test:8080/v1" in run_line
     assert "ai-gateway" not in run_line
 
 
@@ -227,8 +236,8 @@ def test_in_turn_compaction_announces_and_records_trigger(monkeypatch, tmp_path,
     trigger = markers[0]["trigger"]
     assert trigger["context_window"] == 10000
     assert trigger["context_tokens"] > trigger["effective_input_limit"]
-    assert trigger["attempt_id"][:12] in capsys.readouterr().err
     [attempt] = recorded_events(cfg.session_file)
+    assert _announced(attempt, capsys.readouterr().err)
     assert (attempt["id"], attempt["stage"]) == (trigger["attempt_id"], "success")
 
 
@@ -293,8 +302,7 @@ def test_overflow_clearing_is_visible_with_stdout_redirected(monkeypatch, tmp_pa
     assert "97720" in record["trigger"]["error"]
     bodies = [m["content"] for m in messages if m["role"] == "tool"]
     assert bodies == [microcompact.MICROCOMPACT_CLEARED_MESSAGE] * 2 + ["x" * 1000] * 20
-    notices = [line for line in capsys.readouterr().err.splitlines() if record["id"] in line]
-    assert len(notices) == 2
+    assert _announced(record, capsys.readouterr().err)
     assert messages[-1]["content"] == "ok"
 
 
@@ -363,6 +371,6 @@ def test_run_line_shows_the_effort_the_request_carries(monkeypatch, tmp_path, ca
         tool_context=ToolContext(cwd=tmp_path),
     ))
     run_line = capsys.readouterr().out
-    assert shown in run_line
     name, _, value = shown.partition("=")
+    assert re.search(rf"\b{name}\W+{value}\b", run_line)
     assert str(sent[0][name]) == value

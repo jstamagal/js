@@ -14,7 +14,8 @@ def test_terminal_setting_can_filter_inherited_environment(tmp_path, monkeypatch
             action="start", command='printf "%s\\n" "${JS_TERMINAL_TEST-filtered}"', until="exit",
             context=context,
         )
-        assert " 1│filtered" in result
+        # The command holds "filtered" too: the screen's row ends with it.
+        assert any(line.endswith("filtered") for line in result.splitlines()) and "inherited" not in result
     finally:
         close_terminal_sessions(context)
 
@@ -28,6 +29,6 @@ def test_the_terminal_describes_itself_whatever_the_environment(tmp_path, monkey
             action="start", command='echo "$TERM ${TMUX-none} $COLUMNS $LINES $(stty size)"', until="exit",
             context=context,
         )
-        assert " 1│xterm-256color none 50 12 12 50" in result
+        assert "xterm-256color none 50 12 12 50" in result
     finally:
         close_terminal_sessions(context)

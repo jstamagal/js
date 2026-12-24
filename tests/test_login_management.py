@@ -5,7 +5,7 @@ import sys
 import pytest
 from login_screen import CLEAR_LINE, DOWN, DRAW, END, ENTER, ESC, SPACE, drive
 
-from js import cli, listings, logins
+from js import cli, listings, logins, messages as msgs
 
 
 @pytest.fixture(autouse=True)
@@ -142,7 +142,7 @@ def test_invalid_custom_provider_name_is_refused_on_the_form(monkeypatch):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     assert cli.main(["--login"]) == 0
     assert logins.load_logins() == {}
-    assert any("letters, digits" in frame for frame in frames)
+    assert any(msgs.LOGIN_BAD_NAME.text() in frame for frame in frames)
 
 
 def test_manager_rename_and_delete_shortcuts(monkeypatch):
@@ -156,8 +156,6 @@ def test_manager_rename_and_delete_shortcuts(monkeypatch):
 
 
 def test_manager_displays_saved_details_with_masked_credentials(monkeypatch):
-    from js import messages as msgs
-
     monkeypatch.setenv("JS_PARANOID_MODE", "on")
     logins.save_login(logins.Login("mine", provider_base_url="http://localhost:8000/v1",
                                    provider_api_key="private-key-1234567890"))
@@ -170,7 +168,6 @@ def test_manager_displays_saved_details_with_masked_credentials(monkeypatch):
     assert "http://localhost:8000/v1" in output
     assert "private-key-1234567890" not in output
     assert re.search(r"\b37\b", output)  # displayed cache count, independent of wording
-    assert msgs.LOGIN_ADD_ENDPOINT.text() in output
 
 
 def test_manager_removes_provider_and_cache(monkeypatch):
@@ -264,6 +261,7 @@ def test_deselect_all_keeps_list_models_empty_without_network(monkeypatch, capsy
     capsys.readouterr()
     monkeypatch.setattr(logins, "test_login", lambda *_: pytest.fail("empty curated cache must not fetch"))
     assert listings.print_model_list(None, None) == 0
-    output = capsys.readouterr()
-    assert output.out == ""
-    assert output.err == ""
+    assert capsys.readouterr().out == ""
+    # The login is still there, and a provider that could not be listed raises.
+    assert set(logins.load_logins()) == {"mine"}
+    assert listings.models_json(None) == {"models": []}

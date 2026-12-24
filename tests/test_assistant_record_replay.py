@@ -9,7 +9,8 @@ resumed session saves and loads the record and sends the same.
 record, the live SDK message, the rebuilt SDK message and, when the turn made a
 second model call, the assistant entries of that request body next to those of
 the body a resumed session sends for the same history. UPDATE_SNAPSHOTS=1
-writes them from the current code.
+writes them from the current code. The note a cut-off tool call leaves in the
+reply is worded here (CUT_OFF), not as js ships it.
 """
 
 from __future__ import annotations
@@ -25,12 +26,15 @@ import httpx2
 import pytest
 from turn_driver import one_turn
 
-from js import history_record, memory, model_client, reasoning, runtime
+from js import history_record, memory, model_client, paths, reasoning, runtime
 from js.config import Config, InvocationSources, from_env
 from js.toolkit import ToolContext
 
 SNAPSHOTS = Path(__file__).parent / "fixtures" / "assistant_record_replay"
 SYSTEM = "SYSTEM"
+# The home's own `incomplete-tool-call` snippet, so the snapshots hold no shipped wording.
+CUT_OFF = ("Response incomplete ({{REASON}}); dropped truncated tool call arguments{{TOOLS}}. "
+           "Send large content across several smaller calls.")
 
 
 def _sse(events: list[tuple[str | None, dict | str]]) -> bytes:
@@ -336,6 +340,9 @@ def _config(case: Case, endpoint: _Endpoint, monkeypatch: pytest.MonkeyPatch, tm
 
 def _observe(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Observed:
     case = CASES[name]
+    snippet = paths.home() / "etc" / "snippets" / "incomplete-tool-call.md"
+    snippet.parent.mkdir(parents=True, exist_ok=True)
+    snippet.write_text(CUT_OFF)
     endpoint = _Endpoint(case.replies, _fallback(case))
     cfg = _config(case, endpoint, monkeypatch, tmp_path)
     convos: list = []

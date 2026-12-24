@@ -866,7 +866,9 @@ def test_what_js_keeps_of_a_narration_is_what_the_agent_said(claude, monkeypatch
     memory.persist_messages(cfg.session_file, messages, memory.stamp_for("claude-sonnet-5-5", "anthropic", "high"))
     assert any(remark.strip() in "\n".join([row.label, *row.lines]) for row in session_text.current(cfg.session_file).rows())
     summary = compaction_summary.serialize_conversation(messages, tool_result_chars=1000)
-    assert f"[Assistant]: {remark}" in summary and remark not in summary.partition("[Assistant]")[0]
+    # Written as a plain reply of those words is, and not among the reasoning too.
+    as_reply = compaction_summary.serialize_conversation([{"role": "assistant", "content": remark}], tool_result_chars=1000)
+    assert as_reply in summary and summary.count(remark.strip()) == 1
 
     # Another model cannot take the signed block: it gets the words as text, and so does this one once js drops signatures.
     dropped = [dict(message) for message in messages]

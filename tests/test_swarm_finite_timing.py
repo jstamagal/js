@@ -37,11 +37,13 @@ def test_claim_tool_rejects_bad_expiry_without_mutation(tmp_path):
     assert agent.room.claims() == before
 
 
-@pytest.mark.parametrize("ttl,expected", [(60, 160), (0, 101), (-5, 101), (0.25, 101)])
-def test_claim_finite_duration_keeps_minimum_one_second(tmp_path, monkeypatch, ttl, expected):
+@pytest.mark.parametrize("ttl", [60, 0, -5, 0.25])
+def test_claim_finite_duration_is_never_over_at_once(tmp_path, monkeypatch, ttl):
     room = swarm.Room(tmp_path / "bus")
     monkeypatch.setattr(swarm.time, "time", lambda: 100.0)
-    assert room.claim("key", "alice", ttl) == (True, "alice", expected)
+    yours, holder, expires = room.claim("key", "alice", ttl)
+    assert (yours, holder) == (True, "alice")
+    assert expires == 160 if ttl == 60 else expires > 100
 
 
 @pytest.mark.parametrize("seconds", [math.nan, math.inf, -math.inf, 1e300])

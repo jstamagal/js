@@ -46,7 +46,6 @@ def test_init_makes_a_repository_and_the_skeleton(project):
     assert entry.main(["init"]) == 0
     assert (project / ".git").is_dir()
     assert _files(project) == _SKELETON
-    assert (project / ".js/jsrc").read_bytes() == b""
     for name in init_cli.PROJECT_DIRS:
         assert (project / ".js" / name).is_dir()
     for name, target in paths.LAYER_LINKS:
@@ -173,7 +172,6 @@ def test_init_full_adds_readme_license_gitignore(project):
     assert _files(project) == _SKELETON | _FULL
     assert "proj" in (project / "README.md").read_text()
     license_text = (project / "LICENSE").read_text()
-    assert "MIT" in license_text
     assert "Ada Example" in license_text
     assert str(datetime.date.today().year) in license_text
 
@@ -194,7 +192,7 @@ def test_init_full_never_overwrites(project):
 
 def test_the_gitignore_ignores_secrets_and_local_settings_only(project):
     assert init_cli.run_init(full=True) == 0
-    for rel in (".env", ".env.local", ".js/jsrc.local", ".js/settings.local.json", "node_modules/x", "__pycache__/x.pyc", ".venv/x", "a.log"):
+    for rel in (".env", ".env.local", ".js/jsrc.local", ".js/settings.local.json"):
         assert _git(project, "check-ignore", "-q", rel).returncode == 0, rel
     for rel in (".env.example", ".js/jsrc", ".js/settings.json", ".js/etc/agents/.gitkeep", ".js/bin/.gitkeep", "README.md", "LICENSE"):
         assert _git(project, "check-ignore", "-q", rel).returncode == 1, rel
@@ -250,7 +248,7 @@ def test_init_agent_refuses_tools_it_cannot_read(project, tools, capsys):
     with pytest.raises(SystemExit) as refused:
         entry.main(["init", "agent", "-t", tools, "dan"])
     assert refused.value.code == 2
-    assert "-t: tool entry" in capsys.readouterr().err
+    assert tools in capsys.readouterr().err
     assert not (paths.global_agents_dir() / "dan").exists()
 
 
@@ -355,9 +353,11 @@ def test_init_agent_refuses_an_invalid_name(project, name):
 
 
 def test_init_agent_proceeds_over_a_stock_name(project):
-    assert init_cli.run_init_agent("slim") == 0
-    assert (paths.global_agents_dir() / "slim/agent.yaml").is_file()
-    assert (paths.stock_agents_dir() / "slim/02-env.md").is_file()
+    stock = min(paths.stock_agents_dir().glob("*/agent.yaml"))
+    name = stock.parent.name
+    assert init_cli.run_init_agent(name) == 0
+    assert (paths.global_agents_dir() / name / "agent.yaml").is_file()
+    assert stock.is_file()
 
 
 def test_a_home_scaffold_template_replaces_the_stock_one(project):

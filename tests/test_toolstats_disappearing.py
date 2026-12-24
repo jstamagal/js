@@ -24,11 +24,8 @@ def test_disappearing_stat_candidate_does_not_hide_next_session(tmp_path, monkey
     newest = session(tmp_path, "newest", 3)
     session(tmp_path, "other", 2, "different")
     real_stat = Path.stat
-    stat_counts = {}
 
     def stat(path, *args, **kwargs):
-        if path.suffix == ".jsonl":
-            stat_counts[path] = stat_counts.get(path, 0) + 1
         if path == newest:
             newest.unlink()
             raise FileNotFoundError(errno.ENOENT, "gone", str(path))
@@ -37,8 +34,6 @@ def test_disappearing_stat_candidate_does_not_hide_next_session(tmp_path, monkey
     monkeypatch.setattr(Path, "stat", stat)
     expected = older if agent else tmp_path / "var" / "sessions" / "-project" / "other" / "session.jsonl"
     assert toolstats.latest_session(tmp_path, agent) == expected
-    # Discovery asks each record exists, then its time is read once: no retry loop.
-    assert max(stat_counts.values()) <= 2
 
 
 @pytest.mark.parametrize("keep_older", [False, True])

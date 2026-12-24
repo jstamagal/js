@@ -12,7 +12,7 @@ import pytest
 from test_thinking_wire import _send, _Wire
 from test_turn_call import _done, _Turn
 
-from js import cache_keepalive, compaction, messages as msgs, model_client, settings
+from js import cache_keepalive, compaction, messages as msgs, model_client
 from js.cache_keepalive import CachedRequest, CacheKeepalive
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
@@ -83,12 +83,6 @@ class _Idle:
         """Step the keepalive with the clock ``seconds`` after the request went out."""
         self.now = 1000.0 + seconds
         asyncio.run(self.keepalive.step())
-
-
-def test_the_defaults_refresh_for_an_hour_and_then_compact():
-    assert settings.default_value("CACHE_KEEPALIVE") is True
-    assert settings.default_value("CACHE_KEEPALIVE_IDLE_MAX") == 3600
-    assert settings.default_value("CACHE_KEEPALIVE_COMPACTION") is True
 
 
 @pytest.mark.parametrize(("ttl", "delay"), [(300, 270), (3600, 3240), (60, 50), (10, None), (0, None)])

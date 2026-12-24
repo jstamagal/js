@@ -36,5 +36,5 @@ def test_verify_reports_a_tools_entry_the_run_would_refuse(monkeypatch, tmp_path
     cli.main([*argv, "--tools", "read"])
     known = capsys.readouterr().err.splitlines()
     assert cli.main([*argv, "--tools", "nomatch*"]) == 1
-    [refused] = set(capsys.readouterr().err.splitlines()) - set(known)
-    assert "nomatch*" in refused
+    refused = set(capsys.readouterr().err.splitlines()) - set(known)
+    assert any("nomatch*" in line for line in refused)

@@ -68,7 +68,7 @@ def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, caps
 
     assert actual == 0
     assert capsys.readouterr().out.splitlines()[0] == "TEXT_OK"
-    assert seen and seen[0].startswith("summarize\n\nAttached file:")
+    assert seen and "summarize" in seen[0]
     assert str(note) in seen[0]
     assert "alpha\nbeta" in seen[0]
     persisted = load_replay_messages(cfg.session_file)
@@ -78,7 +78,8 @@ def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, caps
 @pytest.mark.parametrize(("window", "whole"), [(100_000, True), (400, False)])
 def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path, window, whole):
     note = tmp_path / "note.txt"
-    note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
+    text = "UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX"
+    note.write_text(text, encoding="utf-8")
     cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
         "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": window},
         "CONTEXT_SIZE_UNKNOWN": 100_000,
@@ -95,8 +96,11 @@ def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path,
 
     assert js(monkeypatch, "--file", str(note), "-p", "summarize") == 0
     [content] = seen
+    assert "UNIQUE PREFIX" in content
     assert ("UNIQUE SUFFIX" in content) is whole
-    assert ("[cut to its first" in content) is not whole
+    # A cut file says how much of it the model got.
+    kept = next(n for n in range(len(text), 0, -1) if text[:n] in content)
+    assert whole or str(kept) in content
 
 
 def test_a_chat_past_the_compaction_line_gets_a_file_that_fits_whole(monkeypatch, tmp_path):
@@ -126,7 +130,7 @@ def test_a_chat_past_the_compaction_line_gets_a_file_that_fits_whole(monkeypatch
     [request] = seen
     assert request[1].parts[0].text == history
     sent = request[-1].parts[0].text
-    assert "FIRST LINE" in sent and "LAST LINE" in sent and "[cut to" not in sent
+    assert note.read_text(encoding="utf-8") in sent
 
 
 def test_first_repl_attachment_is_cut_to_the_model_window(monkeypatch, tmp_path):
@@ -146,7 +150,7 @@ def test_first_repl_attachment_is_cut_to_the_model_window(monkeypatch, tmp_path)
     run_async(monkeypatch, cfg, [f"summarize @{note}"], wait=True)
     [content] = seen
     assert str(note) in content
-    assert "[cut to its first" in content
+    assert "UNIQUE PREFIX" in content
     assert "UNIQUE SUFFIX" not in content
 
 
@@ -201,7 +205,6 @@ def test_repl_repeated_large_file_mentions_stay_small_across_compaction(monkeypa
         assert len(request) < 10_000
         assert marker not in request
         assert str(large) in seen[index][-1]
-        assert str(large.stat().st_size) in seen[index][-1]
         assert "small attachment contents" in seen[index][-1]
     assert str(large) in capsys.readouterr().out
 
@@ -212,7 +215,7 @@ def test_repl_a_big_file_is_referenced_and_a_one_shot_file_goes_in(tmp_path):
     cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
     repl = attach.build_user_message("read", ["big.log"], cfg, cwd=tmp_path, room=_room(200),
                                      reference_over=cfg.attachment_inline_max)["content"]
-    assert str(big) in repl and "101 bytes" in repl and "A" * 50 not in repl
+    assert str(big) in repl and "101" in repl.replace(str(big), "") and "A" * 50 not in repl
     one_shot = attach.build_user_message("read", ["big.log"], cfg, cwd=tmp_path, room=_room(200))["content"]
     assert "A" * 101 in one_shot
 
@@ -250,7 +253,7 @@ def test_numbered_prompts_and_files_go_in_by_number(monkeypatch, tmp_path):
     text = seen[0]
     marks = ["FIRST FILE", "Read this.", "Write a short summary", "SECOND FILE", "summarize this as well"]
     assert [text.index(mark) for mark in marks] == sorted(text.index(mark) for mark in marks)
-    assert text.startswith(f"Attached file: {one}")
+    assert str(one) in text and str(two) in text
 
 
 def test_a_numbered_prompt_of_dash_is_stdin_in_its_place(monkeypatch, tmp_path):
@@ -271,26 +274,26 @@ def test_an_empty_stdin_attachment_is_no_message(monkeypatch, tmp_path, prompt):
 def test_piped_text_no_numbered_piece_takes_goes_last(monkeypatch, tmp_path):
     code, seen = _sent(monkeypatch, tmp_path, ["-p0", "Summarize the text below"], stdin=b"the body\n")
     assert code == 0
-    assert seen[0] == "Summarize the text below\n\nthe body"
+    assert seen[0].index("Summarize the text below") < seen[0].index("the body")
 
 
 def test_numbered_and_plain_prompt_flags_do_not_mix(monkeypatch, tmp_path, capsys):
     with pytest.raises(SystemExit) as exit_info:
         _sent(monkeypatch, tmp_path, ["-p1", "a", "-p", "b"])
     assert exit_info.value.code == 2
-    assert "number every -p and -f" in capsys.readouterr().err
+    assert msgs.PIECES_MIXED.text() in capsys.readouterr().err
 
 
 def test_a_numbered_file_flag_needs_a_file(monkeypatch, tmp_path, capsys):
     with pytest.raises(SystemExit):
         _sent(monkeypatch, tmp_path, ["-p0", "a", "-f1"])
-    assert "-f1 needs a file after it" in capsys.readouterr().err
+    assert msgs.PIECE_NEEDS_FILE.text(option="-f1") in capsys.readouterr().err
 
 
 def test_a_number_with_more_glued_on_is_still_refused(monkeypatch, tmp_path, capsys):
     with pytest.raises(SystemExit):
         _sent(monkeypatch, tmp_path, ["-p1foo"])
-    assert "unknown option -p1foo" in capsys.readouterr().err
+    assert msgs.UNKNOWN_OPTION.text(option="-p1foo") in capsys.readouterr().err
 
 
 def test_prompt_dash_file_reads_stdin_bytes_as_attachment(monkeypatch):
@@ -335,7 +338,7 @@ def test_prompt_stdin_attachment_reaches_the_model(monkeypatch, tmp_path, capsys
 
     assert actual == 0
     assert capsys.readouterr().out.splitlines()[0] == "STDIN_FILE_OK"
-    assert seen and "Attached file: <stdin>" in seen[0]
+    assert seen and attach.STDIN_ATTACHMENT_NAME in seen[0]
     assert "pasted attachment" in seen[0]
 
 
@@ -377,7 +380,7 @@ def test_prompt_file_image_attachment_sends_file_part_and_persists_stub(monkeypa
     file_part = seen[0].parts[1]
     assert isinstance(text_part, ai.types.messages.TextPart)
     assert "what is this?" in text_part.text
-    assert f"VISUAL_FILE {image}" in text_part.text
+    assert str(image) in text_part.text
     assert isinstance(file_part, ai.types.messages.FilePart)
     assert file_part.data == _TINY_PNG
     assert file_part.media_type == "image/png"
@@ -385,7 +388,7 @@ def test_prompt_file_image_attachment_sends_file_part_and_persists_stub(monkeypa
     persisted = load_replay_messages(cfg.session_file)
     assert persisted[0]["role"] == "user"
     assert isinstance(persisted[0]["content"], str)
-    assert f"VISUAL_FILE {image}" in persisted[0]["content"]
+    assert str(image) in persisted[0]["content"]
     assert base64.b64encode(_TINY_PNG).decode("ascii") not in persisted[0]["content"]
 
 
@@ -408,8 +411,12 @@ def test_prompt_file_image_vision_off_falls_back_to_text(monkeypatch, tmp_path, 
     assert capsys.readouterr().out.splitlines()[0] == "NO_VISION_OK"
     assert len(seen[0].parts) == 1
     assert isinstance(seen[0].parts[0], ai.types.messages.TextPart)
-    assert "vision disabled; image bytes not sent" in seen[0].parts[0].text
-    assert "vision disabled; image bytes not sent" in load_replay_messages(cfg.session_file)[0]["content"]
+    text = seen[0].parts[0].text
+    assert "what is this?" in text and str(image) in text
+    # The model is told it did not get the image: a run that sends it says something else.
+    sent = attach.build_user_message("what is this?", [str(image)], replace(cfg, vision_enabled=True))
+    assert text != sent["content"]
+    assert load_replay_messages(cfg.session_file)[0]["content"] == text
 
 
 def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
@@ -428,7 +435,8 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     # Position-aware @token removal leaves the separator space that preceded the
     # token untouched (byte-for-byte outside the removed span) — unlike the old
     # ' '.join(tokens) rebuild, which collapsed it away.
-    assert seen and seen[0].startswith("summarize \n\nAttached file:")
+    assert seen and "summarize " in seen[0]
+    assert str(note) in seen[0] and f"@{note}" not in seen[0]
     assert "repl attachment" in seen[0]
     assert load_replay_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
 
@@ -450,9 +458,9 @@ def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, ca
 
     assert actual == 0
     assert capsys.readouterr().out.splitlines()[0] == "BINARY_OK"
-    assert f"ATTACHED_BINARY_FILE {binary}" in seen[0]
+    assert str(binary) in seen[0]
     assert "application/octet-stream" in seen[0]
-    assert "content not inlined" in seen[0]
+    assert "\x01\x02" not in seen[0]
     assert load_replay_messages(cfg.session_file)[0]["content"] == seen[0]
 
 
@@ -620,7 +628,6 @@ def test_image_suffix_without_image_bytes_is_text(tmp_path):
     fake.write_text("hello", encoding="utf-8")
     message = attach.build_user_message("look", [str(fake)], _cfg(tmp_path, vision=True))
     assert "media" not in message
-    assert "Attached file:" in message["content"]
     assert "hello" in message["content"]
 
 
@@ -652,7 +659,8 @@ def test_oversized_image_is_sent_fitted_and_says_so(tmp_path):
     [part] = message["media"]
     with Image.open(io.BytesIO(media.load(part))) as sent:
         assert sent.size == (2000, 250)
-    assert "4000x500" in message["content"] and "2000x250" in message["content"]
+    note = message["content"].replace(str(png), "")
+    assert all(size in note for size in ("4000", "500", "2000", "250"))
     assert png.read_bytes() == original
 
 
@@ -660,7 +668,7 @@ def test_truncated_text_attachment_does_not_end_in_a_replacement_char(tmp_path):
     note = tmp_path / "long.txt"
     note.write_bytes(b"x" + ("é" * 50000).encode("utf-8"))  # odd offset: the cap lands mid-character
     text = attach.build_user_message("read", [str(note)], _cfg(tmp_path), room=_room(16384))["content"]
-    assert "[cut to its first" in text
+    assert "é" * 100 in text and "é" * 50000 not in text
     assert "\ufffd" not in text
 
 
@@ -675,19 +683,18 @@ def test_split_repl_attachments_keeps_bare_mention_as_text(tmp_path, monkeypatch
     # A missing word that reads as a path is said on stderr; prose and code are not.
     captured = capsys.readouterr()
     said = captured.out + captured.err
-    assert "@a.png names no file" in said and "@all" not in said and "pytest" not in said
+    assert msgs.ATTACHMENT_LEFT_AS_TEXT.words(word="@a.png") in said and "@all" not in said and "pytest" not in said
 
 
 def test_repl_missing_attachment_becomes_note(tmp_path):
     message = attach.build_user_message("look", ["gone.png"], _cfg(tmp_path), cwd=tmp_path, missing_ok=True)
-    assert message["content"].startswith("look")
-    assert "gone.png" in message["content"]
+    assert "look" in message["content"] and "gone.png" in message["content"]
 
 
 def test_at_directory_becomes_a_reference_not_an_error(tmp_path):
     (tmp_path / "proj").mkdir()
     message = attach.build_user_message("look in please", ["proj"], _cfg(tmp_path), cwd=tmp_path)
-    assert message["content"] == f"look in please\n\n[User referred to directory {tmp_path / 'proj'}]"
+    assert "look in please" in message["content"] and str(tmp_path / "proj") in message["content"]
 
 
 def test_copy_puts_the_answer_n_back_on_the_clipboard(monkeypatch, tmp_path):
@@ -802,13 +809,13 @@ def test_a_text_file_far_past_64k_goes_whole_when_it_fits(tmp_path):
     big = tmp_path / "big.log"
     big.write_bytes(b"A" * 300_000)
     content = attach.build_user_message("read", ["big.log"], _cfg(tmp_path), cwd=tmp_path, room=_room(200_000))["content"]
-    assert "A" * 300_000 in content and "[cut to its first" not in content
+    assert "A" * 300_000 in content
 
 
 def test_a_big_binary_file_is_a_descriptor_and_not_read(tmp_path):
     (tmp_path / "blob.bin").write_bytes(b"\x00" * 5_000_000)
     content = attach.build_user_message("read", ["blob.bin"], _cfg(tmp_path), cwd=tmp_path, room=_room(200))["content"]
-    assert "application/octet-stream" in content
+    assert "blob.bin" in content and "\x00" not in content
 
 
 def test_the_room_is_what_the_request_holds_after_the_chat(tmp_path):

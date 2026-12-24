@@ -1,4 +1,4 @@
-"""Settings values retain their content and column when they span rows."""
+"""Settings values keep their content, inside the terminal's columns, when they span rows."""
 
 import json
 
@@ -10,7 +10,7 @@ from js.repl_state import ReplState
 
 @pytest.mark.parametrize("columns", [20, 40, 50, 60, 100])
 @pytest.mark.parametrize("key", ["CLEANUP_DIRS", "MCP_SERVERS"])
-def test_settings_values_wrap_under_the_value(monkeypatch, tmp_path, capsys, columns, key):
+def test_settings_values_wrap_and_keep_their_text(monkeypatch, tmp_path, capsys, columns, key):
     from repl_driver import output_of, run_async
 
     from js.config import from_env
@@ -31,11 +31,6 @@ def test_settings_values_wrap_under_the_value(monkeypatch, tmp_path, capsys, col
     assert all(text_layout.cells(line) < columns for line in lines)
     value = setcmd.render_value(spec, settings.knob(values, key), masked=setcmd.masks_secrets(values))
     original = messages.SETTING_IS.line(colour=False, key=key, value=value)
-    marker = messages.SETTING_IS.line(colour=False, key=key, value="\x00")
-    indent = text_layout.cells(marker.partition("\x00")[0])
-    if indent > (columns - 1) // 2:
-        indent = min(4, (columns - 1) // 2)
-    assert all(line.startswith(" " * indent) for line in lines[1:])
     assert "".join("".join(lines).split()) == "".join(original.split())
 
 
@@ -49,7 +44,7 @@ def test_settings_wrap_retains_custom_format_colour_and_live_source(monkeypatch)
     assert all(text_layout.cells(line) <= 50 for line in lines)
     assert any("\x1b[" in line for line in lines)
     plain = " ".join(fset.plain(line).strip() for line in lines)
-    assert "END" in plain and "live: test-source" in plain
+    assert "END" in plain and "test-source" in plain
     assert plain.count("界") == 30
 
 
@@ -110,12 +105,10 @@ def test_unset_confirmation_wraps_restored_value():
     assert "".join(result.lines).count("word") == 50
 
 
-def test_live_custom_prefix_is_included_in_value_alignment(monkeypatch):
+def test_a_live_custom_prefix_stays_within_the_columns(monkeypatch):
     original_format = messages.Message.format
     monkeypatch.setattr(messages.Message, "format", lambda self: "prefix $0-" if self is messages.SETTING_LIVE else original_format(self))
     value = "word " * 40
     result = setcmd.show_lines({}, "BANNER", {"BANNER": setcmd.LiveValue(value, "source")}, columns=100)
-    marker = messages.SETTING_LIVE.line(colour=False, line=messages.SETTING_IS.said(key="BANNER", value="\x00"), source="source")
-    indent = text_layout.cells(marker.partition("\x00")[0])
-    assert all(fset.plain(line).startswith(" " * indent) for line in result.lines[1:])
+    assert "prefix" in result.lines[0] and "".join(result.lines).count("word") == 40
     assert all(text_layout.cells(line) <= 100 for line in result.lines)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import takewhile
+from pathlib import Path
 
 import pytest
 from turn_driver import config, registry, run
@@ -13,9 +15,10 @@ from js.tool_result_messages import provider_text
 from js.toolkit import fs, fs_tools, patch
 from js.toolkit.core import Tool, ToolContext
 
-_POINTER = re.compile(r"the full text is at (.+) — read it")
-_RANGE = re.compile(r"range (\{[^}]*\})")
-_CONTINUE = re.compile(r"continue with (\{.*\})\]$")
+# The parts of the notices a next read is made from: the file, and JSON arguments.
+_SPILL_FILE = re.compile(r"/\S+/result-\w+\.txt")
+_RANGE = re.compile(r'\{"start_(?:byte|line)": \d+\}')
+_CONTINUE = re.compile(r'\{"file_path": .*\}')
 
 
 @pytest.fixture
@@ -70,11 +73,11 @@ def _spill(in_turn, payload: str) -> tuple[str, str, list[dict]]:
     """The spill file, the preview and the recovery ranges the model gets for
     a tool result of ``payload``."""
     spilled = in_turn(Tool("emit", "emit", lambda: payload, {}), {})
-    pointer = _POINTER.search(spilled)
+    pointer = _SPILL_FILE.search(spilled)
     assert pointer is not None, spilled
-    preview = spilled.rsplit("\n\n[result was ", 1)[0]
+    preview = "".join(want for want, _ in takewhile(lambda pair: pair[0] == pair[1], zip(payload, spilled)))
     ranges = [json.loads(found) for found in _RANGE.findall(spilled)]
-    return pointer.group(1), preview, ranges
+    return pointer.group(), preview, ranges
 
 
 def _read_bytes_to_end(model_read, path: str, first_range: dict) -> str:
@@ -83,13 +86,13 @@ def _read_bytes_to_end(model_read, path: str, first_range: dict) -> str:
     for _ in range(1_000):
         page = model_read(args)
         assert not page.startswith("ERROR"), page
-        assert "the full text is at" not in page, "a page of a spill spilled again"
+        assert list(Path(path).parent.iterdir()) == [Path(path)], "a page of a spill spilled again"
         body, _, footer = page.rpartition("\n")
         collected.append(body)
         more = _CONTINUE.search(footer)
         if more is None:
             return "".join(collected)
-        args = json.loads(more.group(1))
+        args = json.loads(more.group())
     raise AssertionError("byte pages never reached the end of the file")
 
 
@@ -149,7 +152,7 @@ def test_lines_a_byte_range_shows_whole_count_as_read(tmp_path):
     seen = patch.patch(file_path=str(target), old_string="bbb", new_string="BBB", context=context)
 
     assert unseen.startswith("ERROR")
-    assert seen.startswith("patched "), seen
+    assert not seen.startswith("ERROR"), seen
     assert target.read_text(encoding="utf-8") == "aaa\nBBB\nccc\n"
 
 
@@ -158,11 +161,12 @@ def test_line_and_byte_range_together_read_the_lines_and_say_so(tmp_path):
     target.write_text("aaa\nbbb\n", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
 
-    result = fs.fs_read(file_path=str(target), range={"start_line": 2, "start_byte": 0}, context=context)
+    result = fs.fs_read(file_path=str(target), range={"start_line": 2, "start_byte": 0},
+                        show_line_numbers=False, context=context)
 
-    lines = result.splitlines()
-    assert lines[0] == "2|bbb"
-    assert len(lines) == 2 and "start_byte" in lines[1]
+    line, note = result.split("\n", 1)
+    assert line == "bbb"
+    assert "start_byte" in note and "aaa" not in note
 
 
 @pytest.mark.parametrize("bad", [{"start_byte": -5}, {"start_byte": True}, {"end_byte": "x"}, {"start_byte": 0, "end_byte": -1}])

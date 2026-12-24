@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,12 @@ RUNNER = Path(__file__).resolve().parents[1] / "bench" / "toolbench" / "run.py"
 spec = importlib.util.spec_from_file_location("toolbench_run", RUNNER)
 run = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run)
+
+
+def _row(text: str, *names: str) -> tuple[Counter, str]:
+    """The numbers in the table row that holds all of ``names``, and the row."""
+    [row] = [line for line in text.splitlines() if set(names) <= set(line.split())]
+    return Counter(float(number) for number in re.findall(r"(?<![\w-])\d+(?:\.\d+)?(?!\w)", row)), row
 
 
 def test_suite_file_parses_and_references_available_agent_assets():
@@ -110,7 +118,8 @@ def test_collect_joins_toolstats_from_the_reporacer_log_and_keeps_the_log(tmp_pa
 
     assert rows[0]["toolstats"]["tool_calls"] == 7
     assert (saved / "reporacer" / "example" / "logs" / log.name).is_file()
-    assert "| task-001 | agent | completed | yes | - | 0 | 7 | read 7 |" in run.summarize(rows)
+    numbers, _ = _row(run.summarize(rows), "task-001", "agent")
+    assert numbers[7]
 
 
 def test_report_regeneration_reads_toolstats_after_the_workspace_is_removed(tmp_path):
@@ -151,6 +160,12 @@ def test_summary_table_aggregates_per_agent():
          "tests_passed": False, "hidden_passed": False, "duration_s": 120.0, "toolstats": None},
     ]
     text = run.summarize(rows)
-    assert "| js-full | 1 | 1 | 1 | 60 | 10.0 | 1.0 | 1 | 0 | 0 | 2 | 2.0 |" in text
-    assert "| js-shell | 1 | 0 | 0 | 120 | - | - | - | - | - | - | - |" in text
-    assert "| click | task-001 | js-full | completed | yes | pass | 60 | 10 | shell 6, read 4 |" in text
+    agents = "\n".join(line for line in text.splitlines() if "task-001" not in line)
+    numbers, _ = _row(agents, "js-full")
+    assert not Counter([1, 1, 1, 60, 10, 1, 1, 0, 0, 2, 2]) - numbers
+    numbers, _ = _row(agents, "js-shell")
+    assert not Counter([1, 0, 0, 120]) - numbers
+    assert numbers[0] == 2  # what no toolstats counted is not shown as 0
+    numbers, row = _row(text, "task-001", "js-full")
+    assert not Counter([60, 10, 6, 4]) - numbers
+    assert "shell" in row and "read" in row

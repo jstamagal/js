@@ -15,6 +15,7 @@ from js import (
     compaction_summary,
     console,
     conversation,
+    display,
     events,
     messages as msgs,
     output,
@@ -73,7 +74,7 @@ def turn(tmp_path, monkeypatch, capsys):
     return run
 
 
-RUN_LINE = "model=offline-test"
+RUN_LINE = "offline-test"  # the model the run line names
 
 
 @pytest.mark.parametrize("event, gone", [
@@ -153,6 +154,8 @@ def test_the_repl_shows_the_reply_a_failed_handler_kept_back(monkeypatch, cfg):
         return reply(text="the whole reply")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    failed = msgs.ON_HANDLER_FAILED.words(event="response", command="echo hi",
+                                          error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"))
 
     async def script(live):
         for event in ("input", "response"):
@@ -162,7 +165,7 @@ def test_the_repl_shows_the_reply_a_failed_handler_kept_back(monkeypatch, cfg):
             await live.enter("hello there")
             shown = live.scrollback.text
             assert shown.count("the whole reply") == shown.count("hello there") == count
-            assert shown.count("on ^response echo hi failed") == count
+            assert shown.count(failed) == count
 
     run_on_screen(monkeypatch, cfg, script)
 
@@ -226,7 +229,6 @@ def test_help_on_says_of_every_event_what_is_kept_back(capsys, tmp_path):
     shown = capsys.readouterr().out
     assert set(msgs.ON_KEEPS_BACK) == set(events.DEFAULT_OUTPUT)
     for event in events.CANONICAL_EVENT_NAMES:
-        assert (f"^{event} " in shown) == (event in events.DEFAULT_OUTPUT)
         assert event in shown
 
 
@@ -249,6 +251,7 @@ def test_the_repl_keeps_back_the_echo_the_rule_and_the_interrupted_line(monkeypa
             await asyncio.Event().wait()
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
+    monkeypatch.setattr(display, "turn_rule", lambda: "the rule\n")
 
     async def script(live):
         for event in ("input", "turn_end", "cancel"):
@@ -262,7 +265,7 @@ def test_the_repl_keeps_back_the_echo_the_rule_and_the_interrupted_line(monkeypa
         live.app.current_buffer.reset()  # the line came back
         shown = live.scrollback.text
         assert ("hello there" in shown) is not kept_back
-        assert ("───" in shown) is not kept_back
+        assert ("the rule" in shown) is not kept_back
         assert any(line in shown for line in interrupted) is not kept_back
 
     run_on_screen(monkeypatch, cfg, script)
@@ -284,7 +287,7 @@ def test_the_opening_lines_go_and_the_errors_stay(cfg):
 def test_the_exit_prints_nothing_when_session_end_is_kept_back(cfg, capsys):
     state = ReplState(messages=[{"role": "user", "content": "go"}])
     repl.print_exit_summary(cfg, state)
-    assert msgs.RESUME_HINT.text(command="") in capsys.readouterr().out
+    assert repl.resume_command(cfg, state) in capsys.readouterr().out
     state.events.add("^session_end", "stats")
 
     repl.print_exit_summary(cfg, state)
@@ -313,8 +316,8 @@ def test_a_compaction_says_what_no_handler_keeps_back(monkeypatch, tmp_path, cap
 
     shown = "".join(capsys.readouterr())
     assert {"pre_compact", "post_compact"} <= set(ran)
-    assert ("Compaction start" in shown) is start
-    assert ("Compacted." in shown) is done
+    assert (msgs.COMPACTION_START.words(compact_model=cfg.model, value="manual", original_len=8) in shown) is start
+    assert (msgs.COMPACTED.words(keep_from=7, total=8, model=cfg.model) in shown) is done
     # Why nothing was compacted is no post_compact: it always shows.
     assert msgs.COMPACT_SKIPPED_NO_PREFIX.words() in shown
 

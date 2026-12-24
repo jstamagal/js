@@ -62,7 +62,7 @@ def test_a_jailed_command_cannot_change_the_projects_setup_layer(jailed, project
 
 def test_the_file_tools_refuse_to_write_the_projects_setup_layer(jailed, project):
     refused = tool("write", jailed, path=".js/jsrc.local", content='set JAIL_BIND ["/:rw"]\n')
-    assert refused.startswith("ERROR") and "read-only in the jail" in refused
+    assert refused.startswith("ERROR") and isinstance(refused, jail.Refusal)
     assert not (project / ".js" / "jsrc.local").exists()
     assert "JAIL_BIND" in tool("read", jailed, path=".js/jsrc")
 

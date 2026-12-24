@@ -4,8 +4,6 @@ saves."""
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from js import fset, repl_commands, setcmd, setting_layers, settings, settings_save, spelling
@@ -67,7 +65,8 @@ def test_a_name_spelled_colour_is_found_from_color_too():
 
 def test_a_wildcard_or_a_bare_name_lists_in_either_spelling():
     assert setcmd.fset_command("COLOUR_*").lines == setcmd.fset_command("COLOR_*").lines
-    assert len(setcmd.fset_command("COLOUR_*").lines) == len(fset.ROLES)
+    listed = "\n".join(setcmd.fset_command("COLOUR_*").lines)
+    assert all(role in listed for role in fset.ROLES)
     assert setcmd.fset_command("colour_error").lines == setcmd.fset_command("COLOR_ERROR").lines
     assert setcmd.fset_command("*_COLOR_VALUE").lines == setcmd.fset_command("EXPECTED_COLOUR_VALUE").lines
 
@@ -106,7 +105,10 @@ def test_save_writes_the_registered_name_of_the_operators_colour(tmp_path, monke
     before = fset.overrides()
     setcmd.fset_command("COLOUR_ERROR 06")
     settings_save.save_settings(saved, jsrc, store, keys=[], fset_names=settings_save.changed_fset_names(before))
-    assert json.loads(saved.read_text())["look"]["colours"]["COLOR_ERROR"] == "06"
+    assert "COLOR_ERROR" in saved.read_text() and "COLOUR_ERROR" not in saved.read_text()
+    setcmd.fset_command("-COLOR_ERROR")
+    setting_layers.load_config_files([saved], settings.seed_defaults())
+    assert fset.overrides() == {"COLOR_ERROR": "06"}
 
 
 def test_help_fset_finds_either_spelling():
@@ -124,7 +126,7 @@ def _completer(setting_keys=()) -> JsCompleter:
 def test_completion_continues_the_spelling_typed():
     found, length = _completer().candidates("/fset COLOU")
     assert length == len("COLOU")
-    assert found == sorted("COLOUR" + role[len("COLOR"):] for role in fset.ROLES)
+    assert sorted(found) == sorted("COLOUR" + role[len("COLOR"):] for role in fset.ROLES)
     assert "colour_error" in _completer().candidates("/fset colou")[0]
     assert "-COLOUR_ERROR" in _completer().candidates("/fset -COLOUR_E")[0]
     assert "COLOR_ERROR" in _completer().candidates("/fset COLO")[0]

@@ -46,7 +46,7 @@ def test_jev_sends_state_and_questions_and_reports_each_answer(tmp_path, monkeyp
     assert asked["q1"] == {"type": "noul", "instructions": "Did it crash?"}
     assert asked["q2"]["criteria"] == {"oom": "killed for memory", "segv": None}
     assert "0.83" in out
-    assert "oom" in out and "0.90" in out
+    assert "oom" in out and "0.9" in out
 
 
 def test_jev_without_an_api_key_is_an_error(tmp_path, monkeypatch):

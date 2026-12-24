@@ -110,7 +110,7 @@ def test_systemd_listing_and_remove(machine, capsys):
     capsys.readouterr()
     assert _js() == 0
     out = capsys.readouterr().out
-    assert "rotate" in out and "systemd" in out and "2026-11-28 05:04" in out
+    assert "rotate" in out and "28" in out and "05:04" in out
     assert _js("--remove", "rotate") == 0
     assert not list(_units().iterdir())
     assert "--user disable --now js-rotate.timer" in _calls(machine)
@@ -193,7 +193,7 @@ def test_cron_schedule_is_idempotent_and_listed(machine, capsys):
     capsys.readouterr()
     assert _js() == 0
     out = capsys.readouterr().out
-    assert "rotate" in out and "cron" in out and "05:00" in out
+    assert "rotate" in out and schedule_cli.DEFAULT_AT in out
 
 
 def test_cron_remove_when_nothing_is_there_writes_nothing(machine):
@@ -227,9 +227,8 @@ def test_unreadable_crontab_is_never_written(machine, capsys):
 
 def test_neither_backend_prints_the_line_and_fails(machine, capsys):
     assert _js("rotate", "--at", "03:15") == 1
-    out = capsys.readouterr().out.strip()
-    assert out.startswith("15 3 * * * ")
-    assert out.endswith(schedule_cli.Job("rotate", paths.default_home().resolve()).cron_tag())
+    [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("15 3 * * * ")]
+    assert line.endswith(schedule_cli.Job("rotate", paths.default_home().resolve()).cron_tag())
 
 
 def test_cleanup_is_refused_without_the_acknowledgement(machine, capsys):
@@ -256,7 +255,7 @@ def test_a_home_template_replaces_the_stock_one(machine):
     (paths.default_home() / "etc" / "schedule").mkdir(parents=True)
     (paths.default_home() / "etc" / "schedule" / "timer").write_text("[Timer]\nOnCalendar=weekly ${AT}\n")
     assert _js("rotate") == 0
-    assert (_units() / "js-rotate.timer").read_text() == "[Timer]\nOnCalendar=weekly 05:00\n"
+    assert (_units() / "js-rotate.timer").read_text() == f"[Timer]\nOnCalendar=weekly {schedule_cli.DEFAULT_AT}\n"
 
 
 def test_an_empty_home_template_is_refused(machine):
@@ -285,7 +284,7 @@ def test_an_unreadable_crontab_leaves_systemd_listing_and_remove_working(machine
     assert _js("rotate") == 0
     capsys.readouterr()
     _js()
-    assert "systemd" in capsys.readouterr().out
+    assert "rotate" in capsys.readouterr().out
     _js("--remove", "rotate")
     assert not list(_units().iterdir())
 

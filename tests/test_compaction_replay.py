@@ -12,7 +12,8 @@ from js import compaction, compaction_summary, context_window, model_client, run
 from js.toolkit import ToolContext
 
 BODY = "HEAD" + "y" * 10_000 + "TAIL"
-SUMMARY = "SUMMARY\n## Goal\n- Retain the decision to fix a.py"
+HEADING = compaction_summary._HEADING_LINES.splitlines()[0]
+SUMMARY = f"SUMMARY\n{HEADING}\n- Retain the decision to fix a.py"
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +45,7 @@ class _Provider:
     def is_summary(self, kwargs) -> bool:
         last = kwargs["messages"][-1]
         text = "".join(getattr(p, "text", "") for p in last.parts)
-        return "context compaction" in text or text.startswith("Summarize this js session")
+        return compaction_summary._HEADING_LINES in text  # which only a summary's instructions list
 
     async def __call__(self, **kwargs):
         kwargs = {**kwargs, "messages": list(kwargs["messages"])}  # the turn appends to its list
@@ -170,7 +171,7 @@ def test_a_replay_that_fills_no_heading_is_not_the_summary(monkeypatch, tmp_path
 
 
 def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):
-    reply = "## Goal\n\n## Next steps\n`<!-- marker -->`"
+    reply = f"{HEADING}\n\n## Next steps\n`<!-- marker -->`"
     provider = _Provider(replay_reply=reply)
     cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
     assert compaction.compacted(_compact(cfg, messages, context))
@@ -219,14 +220,15 @@ def test_a_changed_endpoint_key_or_header_sends_the_transcript(monkeypatch, tmp_
 
 
 def test_the_summary_output_cap_stays_under_the_models_output_limit(monkeypatch, tmp_path):
+    over = {"COMPACTION_SUMMARY_TOKENS_MAX": 8000, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX": 8000}
     provider = _Provider()
-    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)   # the model's limit here is 4096
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider, **over)   # the model's limit here is 4096
     assert compaction.compacted(_compact(cfg, messages, context))
     (replay,) = provider.summaries
     assert replay["params"].output.max_tokens == 4096
 
     provider = _Provider()
-    cfg, context, messages = _setup(monkeypatch, tmp_path, provider, COMPACTION_REUSE_CACHE=False)
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider, COMPACTION_REUSE_CACHE=False, **over)
     assert compaction.compacted(_compact(cfg, messages, context))
     (transcript,) = provider.summaries
     assert transcript["params"].output.max_tokens == 4096

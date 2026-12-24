@@ -19,26 +19,29 @@ from js.toolkit.core import Tool, ToolContext, ToolResult
 def test_hard_result_caps_include_marker_bytes(cap, text):
     result = result_caps.cap_result(text, cap, inline_cap=0)
     assert len(result.encode("utf-8")) <= cap
-    assert result != text
     assert "�" not in result
-    assert "truncated" in result or result.endswith("~")
+    # Not a bare head of the text: something in it says that it was cut.
+    assert not text.startswith(result)
     assert result_caps.cap_result("é", 2, inline_cap=0) == "é"
 
 
 def test_spill_counts_utf8_and_budgets_notice_and_preview(tmp_path):
     text = "é😀" * 300
     result = result_caps.spill_oversized_result(text, 1000, spill_dir=tmp_path)
-    assert "result was 1800 bytes" in result
+    [saved] = tmp_path.glob("result-*.txt")
+    assert saved.read_bytes() == text.encode("utf-8")
+    assert str(saved) in result and "1800" in result.replace(str(saved), "")
     assert len(result.encode("utf-8")) <= 1000
     assert "�" not in result
-    assert next(tmp_path.glob("result-*.txt")).read_bytes() == text.encode("utf-8")
 
 
 def test_spill_threshold_is_bytes_even_when_notice_cannot_fit(tmp_path):
     result = result_caps.spill_oversized_result("é" * 100, 150, spill_dir=tmp_path)
-    assert "result was 200 bytes" in result
-    assert result.startswith("[result was")
-    assert next(tmp_path.glob("result-*.txt")).read_bytes() == ("é" * 100).encode()
+    [saved] = tmp_path.glob("result-*.txt")
+    assert saved.read_bytes() == ("é" * 100).encode()
+    # The notice alone, whole: its size and its file, and none of the text.
+    assert str(saved) in result and "200" in result.replace(str(saved), "")
+    assert "é" not in result
 
 
 def test_dispatch_spills_by_the_active_context_inline_limit(tmp_path, monkeypatch):
@@ -77,7 +80,7 @@ def test_an_mcp_result_past_the_result_cap_is_spilled_whole(tmp_path, monkeypatc
     assert record["content"].startswith("line 0\nline 1\n")
     [saved] = tmp_path.rglob("result-*.txt")
     assert saved.read_text(encoding="utf-8") == page
-    assert str(saved) in record["content"] and "over TOOL_RESULT_MAX" in record["content"]
+    assert str(saved) in record["content"] and "TOOL_RESULT_MAX" in record["content"]
     assert record.get(media.MEDIA_KEY)
 
 
@@ -165,13 +168,14 @@ def test_an_embedded_resource_image_reaches_the_provider_under_the_stock_caps():
     assert any(isinstance(part, ai.types.messages.FilePart) for part in parts)
 
 
-def test_the_media_notice_survives_text_clipping(monkeypatch):
+def test_the_media_notice_survives_text_clipping(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.T.STOCK_CONTEXT, "max_tool_media_bytes", 1000)
     result = ToolResult([{"type": "text", "text": "x" * 4000},
                          {"type": "image", "data": "y" * 5000, "mimeType": "image/png"}])
     capped = result_caps.cap_result(result, 1000)
     assert "TOOL_MEDIA_MAX" in capped.dehydrated()
-    assert "the full text is at" in capped.dehydrated()
+    [saved] = tmp_path.rglob("result-*.txt")
+    assert str(saved) in capped.dehydrated()
 
 
 def _sent(result) -> tuple[list[str], bool]:

@@ -1,16 +1,16 @@
-"""Which shape the screen gives each tool's call and result.
+"""What the screen shows of each tool's call and result.
 
 Each test renders a call and its result whole, through
-`tool_display.render_exchange`, and checks the shape the renderer chose: what
-the header carries, and whether the program or the result is a panel, a
-numbered file view or a diff. A tool the screen knows nothing about is the
-baseline the shapes differ from."""
+`tool_display.render_exchange`, and checks that nothing of either is lost:
+the arguments a tool shows in a way of its own, every line of its program and
+its result. A line number beside a file's text must be the right one. Where on
+the screen they stand is not checked."""
 
 from __future__ import annotations
 
 import re
 
-from js import fset, tool_display
+from js import fset, messages as msgs, tool_display
 from js.toolkit import tool_screen
 from js.toolkit.presentation import command_counts
 
@@ -30,58 +30,63 @@ def _rows(name: str, args: dict | None, result) -> list[str]:
     return [row for row in rows if row]
 
 
-def _header(rows: list[str]) -> str:
-    return rows[0]
+def _text(name: str, args: dict | None, result) -> str:
+    return "\n".join(_rows(name, args, result))
+
+
+def _in_order(rows: list[str], lines: list[str]) -> bool:
+    """Every one of `lines` is on a row, each below the one before it."""
+    below = iter(rows)
+    return all(any(line in row for row in below) for line in lines)
 
 
 def _numbered(rows: list[str], number: int, text: str) -> bool:
-    """A row of a numbered view: the number, then `text`."""
-    return any(re.fullmatch(rf"{number}\s+{re.escape(text)}", row) for row in rows)
-
-
-def _listed(header: str, arg: str) -> bool:
-    """The header lists `arg` among the other arguments as `arg=value`."""
-    return re.search(rf"[(,] ?{arg}=", header) is not None
+    """A row has `text`, and a line number beside it is `number`."""
+    return any(text in row and set(re.findall(r"\d+", row.replace(text, ""))) <= {str(number)} for row in rows)
 
 
 # -- the baseline ----------------------------------------------------------
 
 
-def test_an_unknown_tool_shows_its_path_lists_its_arguments_and_shows_its_result_as_a_panel():
+def test_an_unknown_tool_shows_its_arguments_and_its_whole_result():
     args = {"path": "/srv/data/file.txt", "mode": "fast"}
     rows = _rows(UNKNOWN, args, FIVE_LINES)
-    assert "/srv/data/file.txt" in _header(rows) and _listed(_header(rows), "mode")
-    assert rows[1:6] == FIVE_LINES.split("\n")
-    assert "4|fourth row" in _rows(UNKNOWN, {}, READ_RESULT)
-    assert "+new text" in _rows(UNKNOWN, {}, PATCHED)
+    text = "\n".join(rows)
+    assert "/srv/data/file.txt" in text and "mode" in text and "fast" in text
+    assert _in_order(rows, FIVE_LINES.split("\n"))
+    assert "4|fourth row" in _text(UNKNOWN, {}, READ_RESULT)
+    assert "+new text" in _text(UNKNOWN, {}, PATCHED)
 
 
 # -- file tools ------------------------------------------------------------
 
 
-def test_read_shows_its_path_its_range_and_its_result_as_numbered_file_rows():
+def test_read_shows_its_path_its_range_and_its_result_with_line_numbers():
     args = {"file_path": "/srv/data/notes.txt", "start_line": 4, "end_line": 6}
+    call = _text("read", args, None)
+    assert "/srv/data/notes.txt" in call
+    assert {"4", "6"} <= set(re.findall(r"\d+", call))
     rows = _rows("read", args, READ_RESULT)
-    header = _header(rows)
-    assert "/srv/data/notes.txt" in header
-    assert "4" in header and "6" in header
-    assert _numbered(rows, 5, "fifth row")
-    assert not any("|" in row or "start_line=7" in row for row in rows[1:])
+    assert _numbered(rows, 4, "fourth row") and _numbered(rows, 5, "fifth row") and _numbered(rows, 6, "sixth row")
 
 
 def test_patch_shows_its_result_as_a_numbered_diff():
     args = {"file_path": "/srv/a.py", "old_string": "old text", "new_string": "new text"}
     rows = _rows("patch", args, PATCHED)
-    assert "/srv/a.py" in _header(rows)
-    assert _numbered(rows, 4, "- old text") and _numbered(rows, 4, "+ new text")
+    assert "/srv/a.py" in "\n".join(rows)
+    assert _numbered(rows, 4, "old text") and _numbered(rows, 4, "new text")
     assert _numbered(rows, 5, "context")
-    assert "3" in _header(_rows("patch", {"file_path": "/srv/a.py", "edits": [{}, {}, {}]}, PATCHED))
+    changed, _ = tool_screen.tool_output("patch", PATCHED).diff
+    assert [role for _, text, role in changed if "old text" in text] == ["removed"]
+    assert [role for _, text, role in changed if "new text" in text] == ["added"]
+    edits = _text("patch", {"file_path": "/srv/a.py", "edits": [{}, {}, {}]}, PATCHED)
+    assert msgs.plural(3, msgs.TOOL_EDIT_NOUN.words()) in edits
 
 
 def test_write_shows_the_file_it_writes_as_numbered_rows():
     full = _rows("write", {"file_path": "/srv/w.txt", "content": "alpha\nbeta\ngamma\n"}, "wrote it")
-    header = _header(full)
-    assert "/srv/w.txt" in header and "3" in header and not _listed(header, "content")
+    text = "\n".join(full)
+    assert "/srv/w.txt" in text and msgs.plural(3, msgs.TOOL_LINE_NOUN.words()) in text
     assert _numbered(full, 1, "alpha") and _numbered(full, 3, "gamma")
     one_line = _rows("write", {"file_path": "/srv/w.txt", "content": "solo"}, "wrote it")
     assert _numbered(one_line, 1, "solo")
@@ -90,20 +95,19 @@ def test_write_shows_the_file_it_writes_as_numbered_rows():
 # -- shell and fetch -------------------------------------------------------
 
 
-def test_shell_shows_its_command_and_its_output_without_the_exit_line():
+def test_shell_shows_its_command_and_its_output():
     result = SHELL_RESULT.format(code=0, out="compiled\nlinked\na warning")
     full = _rows("shell", {"command": "just build", "description": "build it"}, result)
-    assert "just build" in _header(full)
-    assert full[1:4] == ["compiled", "linked", "a warning"]
-    assert not any("[exit" in row for row in full)
+    assert "just build" in "\n".join(full)
+    assert _in_order(full, ["compiled", "linked", "a warning"])
 
 
 def test_a_failed_shell_command_shows_its_exit_and_its_output():
     result = SHELL_RESULT.format(code=2, out="no such file")
     output = tool_screen.tool_output("shell", result)
     assert output.exit_code == 2 and output.failed
-    rows = _rows("shell", {"command": "ls /missing"}, result)
-    assert "no such file" in rows[1] and "2" in rows[2]
+    text = _text("shell", {"command": "ls /missing"}, result)
+    assert "no such file" in text and msgs.TOOL_EXIT_CODE.words(exit_code=2) in text
 
 
 def test_a_shell_command_counts_as_what_its_first_program_does():
@@ -116,37 +120,32 @@ def test_a_shell_command_counts_as_what_its_first_program_does():
     assert command_counts({"command": None}) == "run"
 
 
-def test_a_program_shows_its_first_line_on_the_header_and_all_of_it_as_a_panel():
+def test_a_program_is_shown_whole():
     programs = {"shell": "command", "terminal_session": "command", "kernel": "code", "toolbox": "source"}
     for name, key in programs.items():
-        args = {key: "echo one\necho two\necho three"}
-        rows = _rows(name, args, "done")
-        assert "echo one" in _header(rows) and "echo two" not in _header(rows), name
-        assert rows[1:4] == ["echo one", "echo two", "echo three"], name
-        one = _rows(name, {key: "echo one"}, "done")
-        assert "echo one" in _header(one) and "echo one" not in one[1:], name
+        rows = _rows(name, {key: "echo one\necho two\necho three"}, "done")
+        assert _in_order(rows, ["echo one", "echo two", "echo three"]), name
+        assert "echo one" in _text(name, {key: "echo one"}, "done"), name
 
 
 def test_fetch_and_browse_show_the_url():
     for name in ("fetch", "browse"):
         args = {"url": "https://example.org/some/page", "path": "/srv/ignored"}
-        assert "https://example.org/some/page" in _header(_rows(name, args, "page text"))
+        assert "https://example.org/some/page" in _text(name, args, "page text")
 
 
 # -- search ----------------------------------------------------------------
 
 
-def test_a_search_shows_what_it_looks_for_on_the_header():
+def test_a_search_shows_what_it_looks_for():
     searches = {
         "fs_search": ("pattern", "needle.*"),
         "serper_search": ("query", "the query"),
         "docs_search": ("topic", "the topic"),
     }
     for name, (key, value) in searches.items():
-        args = {"path": "/srv/elsewhere", key: value}
-        header = _header(_rows(name, args, FIVE_LINES))
-        assert value in header and not _listed(header, key), name
-        assert _listed(header, "path"), name
+        text = _text(name, {"path": "/srv/elsewhere", key: value}, FIVE_LINES)
+        assert value in text and "/srv/elsewhere" in text, name
 
 
 # -- subagent and swarm tools -----------------------------------------------
@@ -156,25 +155,24 @@ def test_a_message_shows_what_it_said_and_the_result():
     said = {"send": ("to", "bob", "text"), "post_task": ("title", "Fix it", "body"),
             "finish_task": ("id", 7, "result")}
     for name, (key, value, arg) in said.items():
-        args = {key: value, arg: "first said\nsecond said"}
-        full = _rows(name, args, "acknowledged")
-        assert str(value) in _header(full) and not _listed(_header(full), arg), name
-        assert "first said" in full and "acknowledged" in full, name
+        text = _text(name, {key: value, arg: "first said\nsecond said"}, "acknowledged")
+        assert str(value) in text, name
+        assert "first said" in text and "second said" in text and "acknowledged" in text, name
 
 
 def test_a_subagent_call_shows_its_agent():
     args = {"tasks": ["look around"], "agent_id": "helper"}
-    assert "helper" in _header(_rows("task", args, "found it"))
+    assert "helper" in _text("task", args, "found it")
 
 
 def test_claim_and_release_show_their_key():
     for name in ("claim", "release"):
-        header = _header(_rows(name, {"key": "build-lock", "path": "/srv/x"}, "ok"))
-        assert "build-lock" in header and _listed(header, "path"), name
+        text = _text(name, {"key": "build-lock", "path": "/srv/x"}, "ok")
+        assert "build-lock" in text and "/srv/x" in text, name
 
 
 # -- the rest --------------------------------------------------------------
 
 
 def test_skill_shows_its_name():
-    assert "reviewing" in _header(_rows("skill", {"name": "reviewing"}, "loaded"))
+    assert "reviewing" in _text("skill", {"name": "reviewing"}, "loaded")

@@ -49,11 +49,12 @@ def test_the_startup_run_of_the_jsrc_leaves_a_resumed_session_s_effort_in_charge
 
 
 def test_collecting_the_config_twice_does_not_compound_fset_entries(tmp_path):
+    shipped = fset.lookup("MARK_AGENT")
     path = tmp_path / "jsrc"
     path.write_text("fset MARK_AGENT $MARK_AGENT>\n", encoding="utf-8")
     setting_layers.collect_settings(config_paths=[path], env={})
     setting_layers.collect_settings(config_paths=[path], env={})
-    assert fset.lookup("MARK_AGENT") == "●>"
+    assert fset.lookup("MARK_AGENT") == f"{shipped}>"
 
 
 def _closed(text: str) -> bool:
@@ -92,7 +93,7 @@ def test_save_names_what_a_file_the_jsrc_loads_sets_back(tmp_path, monkeypatch):
     settings.set_dotted(live, ("BANNER",), "-!-")
     fset.set_entry("THEME", "paper")
     result = settings_save.save_settings(saved, path, live, keys=["BANNER"], fset_names=["THEME"])
-    assert result.set_back == ("BANNER", "THEME")
+    assert sorted(result.set_back) == ["BANNER", "THEME"]
     fset.reset()
     loaded = settings.seed_defaults()
     setting_layers.load_config_files([saved, path], loaded)

@@ -101,9 +101,10 @@ def test_stats_outside_the_repl_prints_the_chats_cost_alone(project, tmp_path, m
 
     captured = capsys.readouterr()
     assert captured.out == "done\n"
-    assert msgs.COST_TOTAL.text(calls="1 call", cost="").removesuffix(".") in captured.err
+    assert msgs.COST_TOTAL.text(calls=msgs.plural(1, "call"), cost=msgs.COST_UNPRICED.text()) in captured.err
     # The run's box and the messages in context are the REPL's.
-    assert msgs.SUMMARY_NOT_SAVED.text() not in captured.err and "in context." not in captured.err
+    assert msgs.SUMMARY_NOT_SAVED.text() not in captured.err
+    assert msgs.TURNS_COUNT.text(messages="").strip() not in captured.err
 
 
 @pytest.mark.parametrize("flags", [(), ("--json",), ("--json-stream",)])

@@ -101,7 +101,8 @@ def test_resume_restarts_it_in_its_chat_and_kill_drops_it(tmp_path, monkeypatch)
     folder = _worker_chat(session, "subagents__do-01", (110.2, "t1.1"))
     context = ToolContext()
     [worker] = task_records.adopt(session, context)
-    assert "[interrupted]" in task_jobs.list_text(context.task_owner)
+    listed = task_jobs.list_text(context.task_owner)
+    assert worker.state == "interrupted" and worker.state in listed and "t1.1" in listed
 
     seen = {}
 
@@ -114,7 +115,8 @@ def test_resume_restarts_it_in_its_chat_and_kill_drops_it(tmp_path, monkeypatch)
     assert seen["workers"] == [worker] and worker.session_file == folder / "session.jsonl"
 
     said = subagents.task(action="kill", handle="t1.1", context=context)
-    assert said.startswith("killed t1.1")
+    # The chat's next resume reads the end of t1.1 out of this answer.
+    assert task_records._WORKER_ENDED.match(said)[1] == "t1.1"
     assert task_jobs.interrupted_workers(context.task_owner) == []
 
 

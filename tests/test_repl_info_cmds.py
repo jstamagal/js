@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from repl_driver import output_of, record_turns, run_async
 
+from js import messages as msgs
 from js.config import Config
 from js.memory import append_message
 
@@ -47,8 +47,13 @@ def _printed(monkeypatch, tmp_path, capsys, line: str, *, system: str = "SYSTEM"
     return printed[0]
 
 
-def test_stats_ends_with_the_message_count(tmp_path, monkeypatch, capsys):
-    # /stats prints len(state.messages) after the summary and the cost.
+def _wording(message: msgs.Message, *fields: str) -> str:
+    """The longest stretch of an entry's words that none of its fields fills."""
+    return max(message.words(**dict.fromkeys(fields, "\0")).split("\0"), key=len)
+
+
+def test_stats_gives_the_message_count(tmp_path, monkeypatch, capsys):
+    # /stats prints len(state.messages).
     cfg = make_cfg(tmp_path)
     for message in (
         {"role": "user", "content": "one"},
@@ -59,14 +64,14 @@ def test_stats_ends_with_the_message_count(tmp_path, monkeypatch, capsys):
 
     out = _printed(monkeypatch, tmp_path, capsys, "/stats")
 
-    assert re.search(r"(?<!\d)3(?!\d)", out.splitlines()[-1])
+    assert msgs.TURNS_COUNT.words(messages=msgs.plural(3, "message")) in out
 
 
 def test_agent_prompt_takes_nothing_after_it(tmp_path, monkeypatch, capsys):
     out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt now", system="YOU ARE A HELPFUL APE")
 
     assert "HELPFUL APE" not in out
-    assert "/agent [NAME | prompt]" in out
+    assert _wording(msgs.USAGE, "usage") in out and "/agent" in out
 
 
 def test_agent_prompt_prints_the_whole_system_prompt(tmp_path, monkeypatch, capsys):

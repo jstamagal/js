@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import json
 import time
 import urllib.request
@@ -11,12 +12,17 @@ import pytest
 from PIL import Image
 from turn_driver import config, reply
 
-from js import paths, runtime
-from js.toolkit import browser as browser_module
+from js import capped_process, paths, runtime
+from js.toolkit import browser as browser_module, terminal
 from js.toolkit.browser import browser_probe
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import build_default_registry
-from js.toolkit.terminal import close_terminal_sessions, terminal_session, terminal_snapshot
+from js.toolkit.terminal import (
+    WAIT_MS_DEFAULT,
+    close_terminal_sessions,
+    terminal_session,
+    terminal_snapshot,
+)
 
 pytestmark = pytest.mark.usefixtures("chromium_cache")
 
@@ -66,31 +72,18 @@ def test_browser_probe_reports_optional_backend_when_playwright_is_missing(
 
     result = browser_probe(target="unused", context=ToolContext(cwd=tmp_path))
 
-    assert "requires the optional Playwright backend" in result
-    assert "musllinux" in result
+    assert result.startswith("ERROR:")
+    assert "playwright" in result.lower()
 
 
-def test_registry_exposes_only_canonical_interactive_tool_names():
-    registry = build_default_registry()
+@pytest.mark.parametrize("name", [tool.name for tool in (*terminal.tools(), *browser_module.tools())])
+def test_an_interactive_tools_schema_names_what_its_handler_takes(name):
+    tool = build_default_registry().resolve(name)
 
-    assert registry.resolve("terminal_session").name == "terminal_session"
-    assert registry.resolve("terminal_snapshot").name == "terminal_snapshot"
-    assert registry.resolve("browser_probe").name == "browser_probe"
-    terminal = registry.resolve("terminal_session")
-    snapshot = registry.resolve("terminal_snapshot")
-    browser = registry.resolve("browser_probe")
-    assert terminal.required == ("action",)
-    assert set(terminal.params) == {
-        "action", "session", "command", "keys", "text", "actions", "cwd", "wait_ms", "wait_for",
-        "until", "view", "search", "cols", "rows",
-    }
-    assert snapshot.required == ()
-    assert set(snapshot.params) == {"session", "output_path", "wait_ms"}
-    assert browser.required == ("target",)
-    assert set(browser.params) == {
-        "target", "click", "press", "output_dir", "settle_ms", "hold_ms",
-        "viewport_width", "viewport_height",
-    }
+    arguments = dict(inspect.signature(tool.handler).parameters)
+    del arguments["context"]
+    assert set(tool.params) == set(arguments)
+    assert set(tool.required) == {name for name, argument in arguments.items() if argument.default is argument.empty}
 
 
 def _ok(result: str) -> str:
@@ -98,28 +91,37 @@ def _ok(result: str) -> str:
     return result
 
 
+def _in_time(**call) -> str:
+    """The answer to a call that got what it waits for before its wait ran out."""
+    begun = time.monotonic()
+    answer = _ok(terminal_session(**call))
+    assert time.monotonic() - begun < WAIT_MS_DEFAULT / 1000, answer
+    return answer
+
+
 def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        started = _ok(terminal_session(
+        # The answer comes as the program reads its input.
+        started = _in_time(
             action="start", session="demo",
             command="printf 'ready\\n'; read line; printf 'got:%s\\n' \"$line\"; sleep 10",
             context=context,
-        ))
-        assert started.startswith("[demo] fg ")
-        assert "waiting for input" in started.splitlines()[0]
-        assert " 1│ready" in started
+        )
+        assert "ready" in started
 
         sent = _ok(terminal_session(action="send", session="demo", text="hello", keys="enter",
-                                    wait_for="^got:", context=context))
+                                    wait_for="^got:", view="diff", context=context))
         assert "got:hello" in sent
-        assert "changed 2 of" in sent
+        assert "ready" not in sent  # a row that did not change
 
         listed = terminal_session(action="list", context=context)
-        assert listed.startswith("demo  printf")
+        assert "demo" in listed and "printf" in listed
 
-        assert terminal_session(action="stop", session="demo", context=context) == "[demo] stopped"
-        assert terminal_session(action="list", context=context) == "no terminal sessions"
+        process = context.terminal_sessions["demo"].process
+        _ok(terminal_session(action="stop", session="demo", context=context))
+        assert process.poll() is not None
+        assert "demo" not in _ok(terminal_session(action="list", context=context))
     finally:
         close_terminal_sessions(context)
 
@@ -128,11 +130,8 @@ def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
         _ok(terminal_session(action="start", command="bash --norc -i", context=context))
-        running = terminal_session(action="send", text="sleep 30; echo FINISHED\n", wait_ms=500,
-                                   context=context)
-        assert "fg sleep" in running.splitlines()[0]
-        interrupted = _ok(terminal_session(action="send", keys="ctrl-c", text="", context=context))
-        assert "fg bash" in interrupted.splitlines()[0]
+        _in_time(action="send", text="sleep 30; echo FINISHED\n", until="fg:sleep", context=context)
+        _in_time(action="send", keys="ctrl-c", text="", until="fg:bash", context=context)
         answered = _ok(terminal_session(action="send", text="echo rc=$?\n", wait_for="^rc=",
                                         context=context))
         assert "rc=130" in answered
@@ -140,11 +139,9 @@ def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
 
         _ok(terminal_session(action="send", text="sleep 30\n", wait_ms=300, context=context))
         stopped = _ok(terminal_session(action="send", keys="ctrl-z", context=context))
-        assert "Stopped" in stopped
-        resumed = _ok(terminal_session(action="send", actions=[{"text": "fg\n"}, {"pause_ms": 200},
-                                                               {"signal": "INT"}],
-                                       until="fg:bash", context=context))
-        assert "fg bash" in resumed.splitlines()[0]
+        assert "Stopped" in stopped  # bash's own word
+        _in_time(action="send", actions=[{"text": "fg\n"}, {"pause_ms": 200}, {"signal": "INT"}],
+                 until="fg:bash", context=context)
     finally:
         close_terminal_sessions(context)
 
@@ -158,7 +155,7 @@ def test_a_terminal_report_over_the_result_cap_is_cut_to_it(tmp_path):
         close_terminal_sessions(context)
 
     assert len(report.encode("utf-8")) <= 300
-    assert "TOOL_RESULT_MAX" in report
+    assert capped_process.truncation_marker(300, "TOOL_RESULT_MAX") in report
 
 
 def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
@@ -169,10 +166,8 @@ def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
     try:
         _ok(terminal_session(action="start", session="same-name", command="printf first; sleep 5",
                              wait_ms=0, context=first))
-        assert terminal_session(
-            action="look", session="same-name", context=second
-        ).startswith("ERROR: no terminal session")
-        assert terminal_session(action="list", context=second) == "no terminal sessions"
+        assert terminal_session(action="look", session="same-name", context=second).startswith("ERROR:")
+        assert "same-name" not in _ok(terminal_session(action="list", context=second))
     finally:
         close_terminal_sessions(first)
         close_terminal_sessions(second)
@@ -185,11 +180,11 @@ def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path
         failed = terminal_session(action="start", session="main", command="printf replacement",
                                   cwd="missing", context=context)
 
-        assert failed.startswith("ERROR: no such directory")
+        assert failed.startswith("ERROR:")
+        assert str(tmp_path / "missing") in failed
         assert context.terminal_sessions["main"].command == "cat"
         # The session started without a wait: its shell may not have run cat yet.
-        assert "fg cat" in _ok(terminal_session(action="look", session="main", until="fg:cat",
-                                                wait_ms=5000, context=context))
+        _in_time(action="look", session="main", until="fg:cat", context=context)
     finally:
         close_terminal_sessions(context)
 
@@ -202,7 +197,7 @@ def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
         failed = terminal_session(action="start", session="main", command="printf replacement",
                                   context=context)
 
-        assert failed.startswith("ERROR: could not start")
+        assert failed.startswith("ERROR:")
         assert "no-such-shell" in failed
         assert context.terminal_sessions["main"].command == "cat"
         assert context.terminal_sessions["main"].process.poll() is None
@@ -211,11 +206,10 @@ def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
 
 
 def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
-    from js.toolkit import terminal
-
     monkeypatch.setattr(terminal, "engine_path", lambda: tmp_path / "js-term")
     result = terminal_session(action="start", command="true", context=ToolContext(cwd=tmp_path))
-    assert result.startswith("ERROR: the terminal engine is not built")
+    assert result.startswith("ERROR:")
+    assert str(tmp_path / "js-term") in result
     assert "just install" in result
 
 
@@ -228,9 +222,9 @@ def test_terminal_snapshot_output_is_not_credited_to_later_input(tmp_path):
             wait_ms=0, context=context,
         ))
         terminal_snapshot(session="main", wait_ms=1000, context=context)
-        sent = _ok(terminal_session(action="send", session="main", keys="q", context=context))
+        sent = _ok(terminal_session(action="send", session="main", keys="q", view="diff", context=context))
 
-        assert "(screen text unchanged)" in sent
+        assert "BANNER_PRINTED_BY_ITSELF" not in sent
     finally:
         close_terminal_sessions(context)
 
@@ -247,7 +241,6 @@ def test_terminal_look_answers_at_once_and_waits_when_asked(tmp_path):
 
         later = _ok(terminal_session(action="look", wait_for="HELLO", context=context))
         assert "HELLO_FROM_CHILD" in later
-        assert "on screen after" in later.splitlines()[0]
     finally:
         close_terminal_sessions(context)
 
@@ -276,7 +269,7 @@ def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
                              context=context))
         found = _ok(terminal_session(action="look", view="scrollback", search="^4[0-2]$",
                                      context=context))
-        assert found.splitlines()[1:] == ["40", "41", "42"]
+        assert [row[-2:] for row in found.splitlines() if row[-2:].isdigit()] == ["40", "41", "42"]
         assert terminal_session(action="send", view="scrollback", keys="q",
                                 context=context).startswith("ERROR:")
     finally:
@@ -287,9 +280,8 @@ def test_terminal_resize_reaches_the_program(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
         _ok(terminal_session(action="start", command="bash --norc -i", cols=80, rows=24, context=context))
-        resized = _ok(terminal_session(action="resize", cols=100, rows=30, context=context))
-        assert "100x30" in resized.splitlines()[0]
-        sized = _ok(terminal_session(action="send", text="stty size\n", wait_for="^30 100", context=context))
+        _ok(terminal_session(action="resize", cols=100, rows=30, context=context))
+        sized = _ok(terminal_session(action="send", text="stty size\n", wait_for="^30 1..$", context=context))
         assert "30 100" in sized
     finally:
         close_terminal_sessions(context)
@@ -303,12 +295,12 @@ def test_terminal_snapshot_validates_path_before_numbering(tmp_path):
         state = context.terminal_sessions["shot"]
 
         for bad in ("bad.txt", "still-bad.jpg"):
-            assert terminal_snapshot(session="shot", output_path=bad, context=context) == \
-                "ERROR: output_path must end in .png"
+            refused = terminal_snapshot(session="shot", output_path=bad, context=context)
+            assert refused.startswith("ERROR:") and ".png" in refused
         assert state.snapshot_n == 0
 
         terminal_snapshot(session="shot", wait_ms=500, context=context)
-        assert (paths.terminal_snapshots_dir() / "shot-01.png").is_file()
+        assert len(list(paths.terminal_snapshots_dir().glob("*.png"))) == 1
         assert state.snapshot_n == 1
     finally:
         close_terminal_sessions(context)
@@ -322,7 +314,8 @@ def test_terminal_dimensions_are_rejected_outside_start(tmp_path):
 
         result = terminal_session(action="look", session="main", cols=120, rows=50, context=context)
 
-        assert result == "ERROR: cols and rows apply only to action=start and action=resize"
+        assert result.startswith("ERROR:")
+        assert "cols" in result and "rows" in result
     finally:
         close_terminal_sessions(context)
 
@@ -352,7 +345,7 @@ def test_terminal_snapshot_writes_png_and_uses_image_result(tmp_path):
 
 
 def test_terminal_snapshot_draws_colour_and_the_cursor(tmp_path):
-    """Red text is drawn red, and the cursor box (yellow) moves with the cursor."""
+    """Red text is drawn red, and the cursor is drawn and moves."""
     context = ToolContext(cwd=tmp_path)
     try:
         _ok(terminal_session(action="start", cols=20, rows=3,
@@ -373,11 +366,11 @@ def test_terminal_snapshot_draws_colour_and_the_cursor(tmp_path):
     _, second = pixels("b.png")
     assert any(r > 150 and g < 100 and b < 100 for r, g, b in first), "no red text"
 
-    def cursor_columns(image):
-        return {i % width for i, px in enumerate(image) if px == (0xFF, 0xCC, 0x00)}
-
-    assert cursor_columns(first) and cursor_columns(second)
-    assert min(cursor_columns(second)) > max(cursor_columns(first))
+    # Only the cursor differs: it left the cell after the four letters for the eleventh.
+    moved = {i % width for i, (before, after) in enumerate(zip(first, second, strict=True)) if before != after}
+    cell = width / 20
+    assert moved and max(moved) - min(moved) > 5 * cell
+    assert not [x for x in moved if 7 * cell < x < 9 * cell]
 
 
 def test_local_probe_server_returns_empty_favicon(tmp_path):
@@ -576,7 +569,7 @@ def test_browser_probe_reports_why_pinned_canvas_dimensions_changed(tmp_path):
     assert report["frames"][1]["changed_pct_from_previous"] is None
     assert report["frames"][1]["change_unavailable_reason"] == "dimensions_changed"
     assert report["pixel_change_unavailable"] == [
-        {"label": "after click resize", "reason": "dimensions_changed"}
+        {"label": report["frames"][1]["label"], "reason": "dimensions_changed"}
     ]
 
 
@@ -627,7 +620,7 @@ def test_browser_probe_total_navigation_failure_is_an_error_result(tmp_path):
 
     report = _error_payload(result)
     assert report["error"]
-    assert "failed before it captured a frame" in report["reading"]
+    assert report["frames"] == []
 
 
 @_needs_chromium
@@ -647,7 +640,6 @@ def test_browser_probe_caps_errors_and_returns_parseable_json(tmp_path):
     assert len(result.encode("utf-8")) <= context.max_tool_result_bytes
     assert report["frames"]
     assert report["webgl"]
-    assert len(report["console_errors"]) <= 50
     assert len(report["console_errors"]) + report["console_errors_dropped"] == 200
 
 

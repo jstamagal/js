@@ -22,18 +22,18 @@ def test_shell_command_summary_uses_same_width_cap(tmp_path, length, encoded):
     [row] = [row for row in session_text.parse(path).rows() if row.role == "tool"]
     result = row.call
 
-    expected = "$ " + "x" * length
-    if len(expected) > session_text._ARG_WIDTH:
-        expected = expected[:session_text._ARG_WIDTH - 1] + "…"
-    assert result == expected
     assert len(result) <= session_text._ARG_WIDTH
+    # Whole, or cut only where the width ends.
+    kept = result.count("x")
+    assert "x" * kept in result
+    assert kept == length or len(result) == session_text._ARG_WIDTH
     assert "second line" not in result
     assert arguments == before
 
 
 def test_command_summary_cap_preserves_full_journal_and_tool_name(tmp_path):
     path = session_store.claim(session_store.folder_for(tmp_path), "repl")
-    command = "x" * 1000 + "\nsecond line"
+    command = "x" * (5 * session_text._ARG_WIDTH) + "\nsecond line"
     message = {"role": "assistant", "content": "run command", "tool_calls": [{
         "id": "cmd1", "function": {"name": "shell", "arguments": json.dumps({"command": command})},
     }]}
@@ -45,10 +45,10 @@ def test_command_summary_cap_preserves_full_journal_and_tool_name(tmp_path):
     rendered = transcript.text()
     indexed = "\n".join(line[1] for line in transcript.search_lines())
 
-    assert "tool:shell" in rendered
-    assert "$ " + "x" * 197 + "…" in rendered
-    assert "x" * 1000 not in rendered
-    assert "x" * 1000 not in indexed
+    assert "shell" in rendered
+    assert "x" * (session_text._ARG_WIDTH // 2) in rendered
+    assert "x" * (5 * session_text._ARG_WIDTH) not in rendered
+    assert "x" * (5 * session_text._ARG_WIDTH) not in indexed
     assert path.read_bytes() == journal
     stored = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     saved = next(record["message"] for record in stored if record.get("kind") == "message")

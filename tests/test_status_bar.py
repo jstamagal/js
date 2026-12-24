@@ -76,14 +76,15 @@ def test_a_duration_has_the_right_hours_minutes_and_seconds():
 def test_turn_status_estimates_tokens_until_the_provider_counts_them():
     status = TurnStatus()
     status.stream("abcdefgh")
-    assert status.output_tokens == 2
+    estimate = status.output_tokens
+    assert estimate > 0
 
     status.settle(40)
     assert status.output_tokens == 40
-    status.stream("abcd")
-    assert status.output_tokens == 41
+    status.stream("abcdefgh")
+    assert status.output_tokens == 40 + estimate
     status.settle(0)                      # no usage: the estimate stands
-    assert status.output_tokens == 41
+    assert status.output_tokens == 40 + estimate
 
     status.reset()
     assert status == TurnStatus()

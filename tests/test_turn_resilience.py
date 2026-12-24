@@ -42,7 +42,7 @@ def offline_metadata(monkeypatch):
 
 def _config(tmp_path, runtime_settings: dict | None = None, *, window: int = 1_000_000, **fields):
     # A window set for the budget keeps the compaction triggers out of these turns.
-    settings = {"CONTEXT_SIZE": window}
+    settings = {"CONTEXT_SIZE": window, "OUTPUT_TOKENS_RETRY_MAX": 64000, "OUTPUT_RESUMES_MAX": 3}
     if runtime_settings:
         settings.update(runtime_settings)
     return replace(config(tmp_path, settings), **fields)

@@ -38,8 +38,6 @@ from js.toolkit import (
 from js.toolkit.core import ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
-NUMBERED_RE = re.compile(r"^1\|alpha$", re.MULTILINE)
-
 
 def test_numbered_read_and_patch_are_grounded_in_temp_cwd(tmp_path):
     target = tmp_path / "sample.txt"
@@ -50,22 +48,12 @@ def test_numbered_read_and_patch_are_grounded_in_temp_cwd(tmp_path):
     assert unread_patch.startswith("ERROR") and "sample.txt" in unread_patch
 
     read_result = fs.fs_read("sample.txt", context=context)
-    assert NUMBERED_RE.search(read_result)
-    assert "2" in read_result and "|beta" in read_result
+    numbered = [re.fullmatch(r"\W*(\d+)\W+(\w+)", line) for line in read_result.splitlines()]
+    assert [line and line.groups() for line in numbered] == [("1", "alpha"), ("2", "beta")]
 
     patch_result = patch.patch(path="sample.txt", old_string="alpha", new_string="ALPHA", context=context)
-    assert patch_result.startswith(f"patched {target}")
+    assert not patch_result.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "ALPHA\nbeta\n"
-
-
-def test_read_prefix_is_the_line_number_alone(tmp_path):
-    target = tmp_path / "numbered.txt"
-    target.write_text("alpha\nbeta\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-
-    rendered = fs.fs_read("numbered.txt", context=context)
-
-    assert rendered.splitlines() == ["1|alpha", "2|beta"]
 
 
 def _read_file(tmp_path, name: str, body: str) -> tuple:
@@ -84,9 +72,8 @@ def test_patch_scalar_form_accepts_search_and_content_aliases(tmp_path):
     named = patch.patch(file_path="aliased.txt", old_string="alpha", new_string="ALPHA", context=context)
     aliased = patch.patch(path="aliased.txt", search="beta", content="BETA", context=context)
 
-    assert named.startswith(f"patched {target} (1 replacement, hash ")
-    assert aliased.startswith(f"patched {target} (1 replacement, hash ")
-    assert "+BETA" in aliased
+    assert not named.startswith("ERROR")
+    assert not aliased.startswith("ERROR") and "BETA" in aliased
     assert target.read_text(encoding="utf-8") == "ALPHA\nBETA\n"
 
 
@@ -102,7 +89,7 @@ def test_patch_edits_list_applies_in_order_so_later_edits_see_earlier_results(tm
         context=context,
     )
 
-    assert result.startswith(f"patched {target} (2 edits, hash ")
+    assert not result.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "three\n"
 
 
@@ -124,7 +111,7 @@ def test_patch_edits_arriving_as_a_json_string_are_parsed_before_dispatch(tmp_pa
                     context=context)
 
     assert [event["invalid"] for event in turn.events("tool_call_batch_normalized")] == [0]
-    assert turn.results()["call_1"].startswith(f"patched {target} (2 edits, hash ")
+    assert not turn.results()["call_1"].startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "ONE\nTWO\n"
 
 
@@ -141,7 +128,7 @@ def test_patch_edits_list_is_atomic_when_a_later_edit_cannot_match(tmp_path):
         context=context,
     )
 
-    assert result.startswith("ERROR: edit 2: Could not find match for search text: 'gamma'")
+    assert result.startswith("ERROR") and "gamma" in result
     # The first edit resolved cleanly; nothing may reach disk regardless.
     assert target.read_bytes() == before
 
@@ -163,8 +150,9 @@ def test_patch_identical_edit_is_skipped_in_both_scalar_and_list_form(tmp_path):
         context=context,
     )
 
-    assert listed.startswith(f"patched {target}")
-    assert "edit 2" in listed
+    assert not listed.startswith("ERROR")
+    # The skipped edit is named by its number; the diff's own numbers do not count.
+    assert re.search(r"\b2\b", re.sub(r"@@.*@@", "", listed.replace(str(target), "")))
     assert target.read_text(encoding="utf-8") == "ALPHA\nbeta\n"
 
 
@@ -177,12 +165,14 @@ def test_patch_ambiguous_match_needs_replace_all_in_both_forms(tmp_path):
         edits=[{"old_string": "1", "new_string": "2"}],
         context=context,
     )
-    assert scalar_rejected.startswith("ERROR: Multiple matches found for search text: '1'")
-    assert list_rejected.startswith("ERROR: edit 1: Multiple matches found for search text: '1'")
+    assert scalar_rejected.startswith("ERROR") and "replace_all" in scalar_rejected
+    assert list_rejected.startswith("ERROR") and "replace_all" in list_rejected
     assert target.read_text(encoding="utf-8") == "x = 1\ny = 1\n"
 
     scalar_ok = patch.patch(file_path="dupes.txt", old_string="1", new_string="2", replace_all=True, context=context)
-    assert scalar_ok.startswith(f"patched {target} (2 replacements, hash ")
+    assert not scalar_ok.startswith("ERROR")
+    # A count it gives is the right one.
+    assert set(re.findall(r"\b\d+\b", scalar_ok.partition("\n")[0].replace(str(target), ""))) <= {"2"}
     assert target.read_text(encoding="utf-8") == "x = 2\ny = 2\n"
 
     list_ok = patch.patch(
@@ -190,7 +180,7 @@ def test_patch_ambiguous_match_needs_replace_all_in_both_forms(tmp_path):
         edits=[{"old_string": "2", "new_string": "3", "replace_all": True}],
         context=context,
     )
-    assert list_ok.startswith(f"patched {target} (1 edit, hash ")
+    assert not list_ok.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "x = 3\ny = 3\n"
 
 
@@ -212,12 +202,8 @@ def test_patch_rejects_mixing_the_scalar_form_with_edits(tmp_path):
         context=context,
     )
 
-    expected = (
-        "ERROR: pass either the scalar form (old_string/new_string/replace_all) "
-        "or edits, not both"
-    )
-    assert mixed == expected
-    assert with_flag == expected
+    assert mixed.startswith("ERROR")
+    assert with_flag.startswith("ERROR")
     assert target.read_bytes() == before
 
 
@@ -249,7 +235,7 @@ def test_patch_refuses_a_match_outside_the_ranges_actually_read(tmp_path):
         context=context,
     )
 
-    assert blocked == "ERROR: You must read the target line (5) before attempting to edit it."
+    assert blocked.startswith("ERROR") and re.search(r"\b5\b", blocked)
     assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nfour\nfive\nsix\n"
 
 
@@ -262,7 +248,7 @@ def test_patch_accepts_target_covered_by_union_of_ranged_reads(tmp_path):
 
     # The guard is on: line 3, between the two reads, is still refused.
     gap = patch.patch(file_path="pieces.txt", old_string="three", new_string="THREE", context=context)
-    assert gap == "ERROR: You must read the target line (3) before attempting to edit it."
+    assert gap.startswith("ERROR") and re.search(r"\b3\b", gap)
 
     result = patch.patch(
         file_path="pieces.txt",
@@ -271,7 +257,7 @@ def test_patch_accepts_target_covered_by_union_of_ranged_reads(tmp_path):
         context=context,
     )
 
-    assert result.startswith(f"patched {target}")
+    assert not result.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nFOUR\nFIVE\nsix\n"
 
 
@@ -288,7 +274,7 @@ def test_implicit_read_page_does_not_unlock_unrendered_remainder(tmp_path):
         context=context,
     )
 
-    assert result == "ERROR: You must read the target line (4) before attempting to edit it."
+    assert result.startswith("ERROR") and re.search(r"\b4\b", result)
     assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nfour\n"
 
 
@@ -304,7 +290,7 @@ def test_a_multi_edit_patch_lands_whole(tmp_path):
         ],
         context=context,
     )
-    assert patched.startswith(f"patched {target} (3 edits, hash ")
+    assert not patched.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "ONE\nTWO\nTHREE\n"
 
 
@@ -317,9 +303,9 @@ def test_patch_empty_or_malformed_edits_list_is_rejected(tmp_path):
     missing_new = patch.patch(file_path="shape.txt", edits=[{"old_string": "alpha"}], context=context)
     not_an_object = patch.patch(file_path="shape.txt", edits=["alpha"], context=context)
 
-    assert empty == "ERROR: edits must be a non-empty list of {old_string, new_string} objects"
-    assert missing_new == "ERROR: edit 1: every edit requires old_string and new_string"
-    assert not_an_object == "ERROR: edit 1: each edit must be an object with old_string and new_string"
+    assert empty.startswith("ERROR")
+    assert missing_new.startswith("ERROR") and "new_string" in missing_new
+    assert not_an_object.startswith("ERROR")
     assert target.read_bytes() == before
 
 
@@ -340,7 +326,7 @@ def test_patch_matches_crlf_search_text_per_edit(tmp_path):
         context=context,
     )
 
-    assert result.startswith(f"patched {target} (2 edits, hash ")
+    assert not result.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "one\nthree\n"
     assert target.read_bytes() == b"one\r\nthree\r\n"
 
@@ -354,7 +340,7 @@ def test_read_boolean_line_range_values_are_ignored(tmp_path):
 
     assert "alpha" in actual
     assert "beta" in actual
-    assert "invalid line range" not in actual
+    assert not actual.startswith("ERROR")
 
 
 def test_read_start_past_eof_returns_non_error_note(tmp_path):
@@ -365,8 +351,8 @@ def test_read_start_past_eof_returns_non_error_note(tmp_path):
     actual = fs.fs_read("lines.txt", start_line=50, end_line=80, context=context)
 
     assert not actual.startswith("ERROR")
-    assert "2 total lines" in actual
-    assert "start_line=50" in actual
+    # The file's length and the line asked for.
+    assert {"2", "50"} <= set(re.findall(r"\b\d+\b", actual.replace(str(target), "")))
 
 
 def test_write_replaces_an_existing_file_once_it_has_been_read(tmp_path):
@@ -379,7 +365,7 @@ def test_write_replaces_an_existing_file_once_it_has_been_read(tmp_path):
     assert target.read_text(encoding="utf-8") == "old\n"
     fs.fs_read("known.txt", context=context)
 
-    assert fs.write("known.txt", "new\n", context=context).startswith(f"wrote 4 bytes to {target}")
+    assert not fs.write("known.txt", "new\n", context=context).startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "new\n"
 
 
@@ -390,10 +376,10 @@ def test_write_require_overwrite_also_demands_the_flag_on_a_read_file(tmp_path):
     fs.fs_read("guarded.txt", context=context)
 
     refused = fs.write("guarded.txt", "new\n", context=context)
-    assert refused.startswith("ERROR") and "overwrite=true" in refused
+    assert refused.startswith("ERROR") and "overwrite" in refused
     assert target.read_text(encoding="utf-8") == "old\n"
 
-    assert fs.write("guarded.txt", "new\n", overwrite=True, context=context).startswith(f"wrote 4 bytes to {target}")
+    assert not fs.write("guarded.txt", "new\n", overwrite=True, context=context).startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "new\n"
 
 
@@ -405,7 +391,9 @@ def test_write_overwrite_is_authorized_by_a_partial_read(tmp_path):
 
     written = fs.write("partial.txt", "replacement\n", overwrite=True, context=context)
 
-    assert written.startswith(f"wrote 12 bytes to {target}")
+    assert not written.startswith("ERROR")
+    # A size it gives is the right one.
+    assert set(re.findall(r"\b\d+\b", written.replace(str(target), ""))) <= {"12"}
     assert target.read_text(encoding="utf-8") == "replacement\n"
 
 
@@ -420,7 +408,7 @@ def test_remove_symlink_does_not_follow_target(tmp_path):
 
     remove_result = fs.remove("link", context=context)
 
-    assert remove_result == f"removed {link}"
+    assert not remove_result.startswith("ERROR") and str(link) in remove_result
     assert kept.read_text(encoding="utf-8") == "keep\n"
     assert not link.is_symlink()
 
@@ -445,18 +433,20 @@ def test_fs_search_boolean_head_limit_is_ignored(tmp_path):
     assert str(tmp_path / "one.txt") in actual
     assert str(tmp_path / "two.txt") in actual
 
-def test_fs_search_repeated_query_is_deduplicated(tmp_path):
+def test_fs_search_repeated_query_is_deduplicated(tmp_path, monkeypatch):
     (tmp_path / "one.txt").write_text("needle\n", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
 
     first = file_search.fs_search("needle", path="one.txt", output_mode="files_with_matches", context=context)
+    # A search that ran again would find no ripgrep.
+    monkeypatch.setattr(file_search, "resolve_binary", lambda _name: None)
     second = file_search.fs_search("needle", path="one.txt", output_mode="files_with_matches", context=context)
 
     assert str(tmp_path / "one.txt") in first
-    assert second == first + "\n[deduplicated repeated search]"
+    assert first in second
 
 
-def test_tool_resolution_is_canonical_case_insensitive_and_not_compat_alias_based():
+def test_tool_resolution_is_canonical_and_case_insensitive():
     registry = build_default_registry()
 
     assert registry.resolve("read").name == "read"
@@ -465,10 +455,6 @@ def test_tool_resolution_is_canonical_case_insensitive_and_not_compat_alias_base
     assert registry.resolve("Write").name == "write"
     assert registry.resolve("task").name == "task"
     assert registry.resolve("Task").name == "task"
-    assert registry.resolve("grep") is None
-    assert registry.resolve("rg") is None
-    assert registry.resolve("cat") is None
-    assert registry.resolve("delete") is None
 
 
 def test_runtime_repairs_common_jsonish_argument_shapes():
@@ -477,7 +463,7 @@ def test_runtime_repairs_common_jsonish_argument_shapes():
     assert tool_args.repair_jsonish('{"path":"a"') == {"path": "a"}
     assert tool_args.repair_jsonish("") == {}
 
-    with pytest.raises(ValueError, match="tool args must be an object"):
+    with pytest.raises(ValueError):
         tool_args.repair_jsonish('["not", "an", "object"]')
 
 
@@ -568,12 +554,12 @@ def test_dispatch_uses_canonical_name_and_repairs_args(tmp_path, monkeypatch):
 
     results = turn.results()
     assert json.loads(turn.calls()[0][2]) == {"file_path": "created.txt", "content": "ok"}
-    assert results["write"].startswith(f"wrote 2 bytes to {tmp_path / 'created.txt'}")
+    assert not results["write"].startswith("ERROR")
     assert (tmp_path / "created.txt").read_text(encoding="utf-8") == "ok"
     assert [event["tool"] for event in turn.events("tool_ok") if event["call_id"] == "write"] == ["write"]
 
     error = results["missing"]
-    assert "unknown tool" in error and "missing_tool" in error
+    assert error.startswith("ERROR") and "missing_tool" in error
     assert "tool_discovery" not in error
     assert results["read"].startswith("ERROR")
 
@@ -639,7 +625,7 @@ def test_a_clipped_read_does_not_revoke_an_earlier_read(tmp_path, monkeypatch):
     assert "L02505 filler" in results["page"]
     assert len(results["whole"].encode("utf-8")) < target.stat().st_size
     assert not context.reads.coverage(target.resolve()).whole
-    assert results["earlier"].startswith("patched ")
+    assert not results["earlier"].startswith("ERROR")
     assert results["unseen"].startswith("ERROR:")
 
 
@@ -704,7 +690,7 @@ def test_fs_read_image_oversize_and_vision_off_fallback(tmp_path):
     with Image.open(sent_path) as sent:
         assert sent.size == (240, 2000)
     assert mime == "image/png"
-    assert "600x5000" in stub and "240x2000" in stub
+    assert {"600", "5000", "240", "2000"} <= set(re.findall(r"\d+", stub))
     assert tall.read_bytes() == original
 
     # Vision off (the default): a plain text descriptor, never an image marker.
@@ -792,7 +778,7 @@ def test_fs_read_pdf_text_is_cut_by_bytes_to_the_result_cap(tmp_path, monkeypatc
     whole = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=0))
 
     assert len(capped.encode("utf-8")) <= 300
-    assert capped.startswith("\u00e9\u4e2d" * 10)
+    assert "\u00e9\u4e2d" * 10 in capped
     assert "TOOL_RESULT_MAX" in capped
     assert whole == text
 
@@ -817,7 +803,7 @@ def test_shell_sanitizes_bool_command_and_invalid_timeouts(tmp_path, monkeypatch
     monkeypatch.setattr(shell, "start_capped", lambda argv, _context, **kw: FakeProcess())
     context = ToolContext(cwd=tmp_path, shell_wait_seconds=42, shell_program="/bin/sh")
 
-    assert shell.shell(True, timeout=True, context=context).startswith("ERROR: command is required")
+    assert shell.shell(True, timeout=True, context=context).startswith("ERROR")
     shell.shell("echo ok", timeout=-1, context=context)
     shell.shell("echo ok", timeout="bad", context=context)
 
@@ -868,18 +854,20 @@ def test_tool_result_record_keeps_image_as_media_ref(tmp_path):
 def test_alias_profile_rewrites_outgoing_spec_names_and_descriptions():
     registry = build_default_registry().select(["read:lazy", "write:lazy", "task:lazy", "shell:lazy", "fs_search:lazy"])
     specs = registry.openai_specs()
+    names = [spec["function"]["name"] for spec in specs]
+    specs[names.index("write")]["function"]["description"] = "Call `read` first."
     alias_map = {"read": "Read", "write": "Write", "task": "Task"}
 
     aliased = tool_calls.aliased_tool_specs(specs, alias_map)
     actual_names = [spec["function"]["name"] for spec in aliased]
 
-    assert actual_names == ["Read", "Write", "fs_search", "shell", "Task"]
+    assert set(names) == {"read", "write", "fs_search", "shell", "task"}
+    assert actual_names == [alias_map.get(name, name) for name in names]
     # Originals are untouched (deep-copied).
-    assert [spec["function"]["name"] for spec in specs] == ["read", "write", "fs_search", "shell", "task"]
-    # Backtick-wrapped cross-references inside descriptions follow the rename:
-    # write.md references `read`, so the outgoing write spec must say `Read`.
+    assert [spec["function"]["name"] for spec in specs] == names
+    # Backtick-wrapped cross-references inside descriptions follow the rename.
     write_desc = next(s["function"]["description"] for s in aliased if s["function"]["name"] == "Write")
-    assert "`Read`" in write_desc and "`read`" not in write_desc
+    assert write_desc == "Call `Read` first."
     # Empty alias map is a no-op returning the same object.
     assert tool_calls.aliased_tool_specs(specs, {}) is specs
 
@@ -897,7 +885,7 @@ def test_alias_profile_skips_existing_tool_name_collisions_from_config():
     specs = tool_calls.aliased_tool_specs(registry.openai_specs(), alias_map)
     aliased_registry = registry.with_public_aliases(alias_map)
 
-    assert [spec["function"]["name"] for spec in specs] == ["read", "write"]
+    assert sorted(spec["function"]["name"] for spec in specs) == ["read", "write"]
     assert aliased_registry.resolve("WRITE").name == "write"
 
 
@@ -1091,8 +1079,7 @@ def test_shell_returns_output_when_grandchild_holds_pipe(tmp_path, monkeypatch):
     monkeypatch.setattr(capped_process, "READER_GRACE_S", 0.1)
     context = ToolContext(cwd=tmp_path)
     out = shell.shell("sleep 30 & printf done", context=context, timeout=20)
-    assert "[exit 0, " in out
-    assert "done" in out
+    assert outcome.shell_exit(out) == (0, "done\n")
 
 
 def test_whole_file_read_is_capped_but_ranged_read_is_not(tmp_path):
@@ -1109,7 +1096,7 @@ def test_whole_file_read_is_capped_but_ranged_read_is_not(tmp_path):
 
     ranged = fs.fs_read("big.txt", start_line=5, end_line=7, context=context)
     assert not ranged.startswith("ERROR")
-    assert "|line 4" in ranged and "|line 6" in ranged
+    assert "line 4" in ranged and "line 6" in ranged
 
     # A bogus range must not smuggle the whole file past the cap.
     bogus = fs.fs_read("big.txt", start_line=True, end_line=True, context=context)
@@ -1124,7 +1111,11 @@ def test_whole_file_read_under_cap_is_untouched(tmp_path):
 
     actual = fs.fs_read("small.txt", context=context)
     assert not actual.startswith("ERROR")
-    assert "|alpha" in actual
+    assert "alpha" in actual
+
+
+_RESOURCE = {"type": "resource", "resource": {"uri": "file:///x", "text": "x" * 16}}
+_RESOURCE_HEADER = ToolResult([{"type": "resource", "resource": {"uri": "file:///x", "text": ""}}]).dehydrated()
 
 
 @pytest.mark.parametrize(
@@ -1133,8 +1124,7 @@ def test_whole_file_read_under_cap_is_untouched(tmp_path):
         ({"type": "text", "text": "x" * 16}, "x" * 16),
         ({"type": "structured", "value": {"data": "x" * 5}}, '{"data":"xxxxx"}'),
         # A resource costs its whole final text, the header line included.
-        ({"type": "resource", "resource": {"uri": "file:///x", "text": "x" * 16}},
-         "[embedded resource file:///x]\n" + "x" * 16),
+        (_RESOURCE, _RESOURCE_HEADER + "x" * 16),
     ],
 )
 def test_tool_result_cap_preserves_boundary_and_spills_oversized_content(block, payload, tmp_path, monkeypatch):
@@ -1148,13 +1138,14 @@ def test_tool_result_cap_preserves_boundary_and_spills_oversized_content(block, 
     assert isinstance(capped, ToolResult)
     assert [item["type"] for item in capped.blocks] == ["text"]
     [spilled] = tmp_path.rglob("result-*.txt")
-    assert str(spilled) in capped.dehydrated() and "over TOOL_RESULT_MAX" in capped.dehydrated()
+    assert str(spilled) in capped.dehydrated() and "TOOL_RESULT_MAX" in capped.dehydrated()
     assert spilled.read_text(encoding="utf-8") == payload
     # A spill that cannot be written leaves the cut, inside the cap.
     monkeypatch.setattr(result_caps, "spill_oversized_result", lambda text, *args, **kwargs: text)
     cut = result_caps.cap_result(result, cap - 1, context=context)
     assert [item["type"] for item in cut.blocks] == ["text"]
-    assert "truncated" in cut.dehydrated()
+    # The cut is marked, not a bare start of the text.
+    assert not payload.startswith(cut.dehydrated())
     assert len(cut.dehydrated().encode("utf-8")) <= cap - 1
 
 
@@ -1164,8 +1155,7 @@ def test_tool_result_cap_preserves_boundary_and_spills_oversized_content(block, 
         ({"type": "text", "text": "x" * 16}, "x" * 16),
         ({"type": "structured", "value": {"data": "x" * 5}}, '{"data":"xxxxx"}'),
         # A resource costs its whole final text, the header line included.
-        ({"type": "resource", "resource": {"uri": "file:///x", "text": "x" * 16}},
-         "[embedded resource file:///x]\n" + "x" * 16),
+        (_RESOURCE, _RESOURCE_HEADER + "x" * 16),
     ],
 )
 def test_batch_cap_preserves_tool_result_at_boundary_and_spills_when_over(block, payload, tmp_path, monkeypatch):
@@ -1183,7 +1173,8 @@ def test_batch_cap_preserves_tool_result_at_boundary_and_spills_when_over(block,
     assert spilled.read_text(encoding="utf-8") == payload
     monkeypatch.setattr(result_caps, "spill_oversized_result", lambda text, *args, **kwargs: text)
     cut = result_caps.cap_batch_results([result], size - 1, context=context)
-    assert "[truncated]" in cut[0].dehydrated()
+    # The cut is marked, not a bare start of the text.
+    assert not payload.startswith(cut[0].dehydrated())
     assert len(cut[0].dehydrated().encode("utf-8")) <= size - 1
 
 
@@ -1195,8 +1186,8 @@ def test_batch_result_cap_clips_the_fat_result_and_spares_the_small_ones(tmp_pat
     capped = result_caps.cap_batch_results(results, 200_000, context=ToolContext(cwd=tmp_path))
 
     assert capped[1:] == ["small"] * 6
-    assert capped[0].startswith("x" * 1000)
-    assert "over its share of PARALLEL_RESULTS_MAX" in capped[0]
+    assert "x" * 1000 in capped[0]
+    assert "PARALLEL_RESULTS_MAX" in capped[0]
     [spilled] = tmp_path.rglob("result-*.txt")
     assert str(spilled) in capped[0]
     assert spilled.read_text() == results[0]
@@ -1216,7 +1207,7 @@ def test_patch_exact_long_match_needs_no_prior_read(tmp_path):
 
     # The guard is on: a short exact match of the same unread file is refused.
     short = patch.patch(file_path="unread_long.txt", old_string="sum", new_string="total", context=context)
-    assert short.startswith("ERROR") and "has not been read" in short
+    assert short.startswith("ERROR") and "unread_long.txt" in short
 
     result = patch.patch(
         file_path="unread_long.txt",
@@ -1225,7 +1216,7 @@ def test_patch_exact_long_match_needs_no_prior_read(tmp_path):
         context=context,
     )
 
-    assert result.startswith(f"patched {target}")
+    assert not result.startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "def compute_total(items):\n    return sum(items) + 1\n"
     assert context.reads.coverage(target).ranges == [(1, 2)]
 

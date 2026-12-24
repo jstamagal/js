@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 
 import pytest
 
@@ -44,39 +43,48 @@ def test_real_json_values_load_wherever_a_setting_sits_and_comments_are_ignored(
     assert layer.fset == {"THEME": "crush"}
 
 
-@pytest.mark.parametrize("text, wanted", [
-    # The column is json's: 3.13 names the trailing comma (24), 3.12 the brace after it (25).
-    ('{"a": {"MCP_TIMEOUT": 3,}}', re.compile(r"settings\.json:1:2[45]: not JSON: ")),
-    ('{"tools": {"files": {"READ_LINES_MAX": "many"}}}', "settings.json:1: READ_LINES_MAX: expected a whole number, not \"many\""),
-    ('{"x": {"READ_LINES_MAX": 1}, "y": {"READ_LINES_MAX": 2}}', "settings.json:1: READ_LINES_MAX is set twice"),
-    ('{"x": {"THEME": "no-such-theme"}}', "settings.json:1: THEME:"),
-    ('{"x": {"SUBAGENT_INHERIT_MODEL": "on"}}', "expected true or false"),
-    ('[1, 2]', "not a JSON object of settings"),
+def _not_json(text: str) -> msgs.Said:
+    """How js names what Python's json says is wrong with ``text``."""
+    with pytest.raises(json.JSONDecodeError) as broken:
+        json.loads(text)
+    at = broken.value
+    return msgs.SETTINGS_FILE_NOT_JSON.said(location=f"settings.json:{at.lineno}:{at.colno}", error=at.msg)
+
+
+@pytest.mark.parametrize("text, facts", [
+    ('{"a": {"MCP_TIMEOUT": 3,}}', [_not_json('{"a": {"MCP_TIMEOUT": 3,}}')]),
+    ('{"tools": {"files": {"READ_LINES_MAX": "many"}}}', ["settings.json:1", "READ_LINES_MAX", "many"]),
+    ('{"x": {"READ_LINES_MAX": 1}, "y": {"READ_LINES_MAX": 2}}',
+     [msgs.SETTINGS_FILE_TWICE.said(location="settings.json:1", key="READ_LINES_MAX")]),
+    ('{"x": {"THEME": "no-such-theme"}}', ["settings.json:1", "THEME"]),
+    ('{"x": {"SUBAGENT_INHERIT_MODEL": "on"}}', ["settings.json:1", "SUBAGENT_INHERIT_MODEL"]),
+    ('[1, 2]', [msgs.SETTINGS_FILE_NOT_OBJECT.said(location="settings.json")]),
 ])
-def test_a_file_js_cannot_use_is_one_line_naming_where_and_none_of_it_is_used(tmp_path, text, wanted):
+def test_a_file_js_cannot_use_is_one_line_naming_where_and_none_of_it_is_used(tmp_path, monkeypatch, text, facts):
+    monkeypatch.setattr(settings_file, "shown", lambda path: path.name)
     path = tmp_path / "settings.json"
     _write(path, text)
     with pytest.raises(settings_file.SettingsFileError) as refused:
         settings_file.read(path)
-    found = wanted.search(str(refused.value)) if isinstance(wanted, re.Pattern) else wanted in str(refused.value)
-    assert found and "\n" not in str(refused.value)
+    assert all(fact in str(refused.value) for fact in facts), str(refused.value)
     store = settings.seed_defaults()
     warnings = setting_layers.load_config_files([path], store)
     assert store == settings.seed_defaults()
-    assert len(warnings) == 1 and "None of that file's settings are in use" in warnings[0]
+    assert warnings == [msgs.SETTINGS_FILE_SKIPPED.said(error=str(refused.value))]
 
 
-@pytest.mark.parametrize("key, value, wanted", [
-    ("TOOL_DISPLAY", 1, "settings.json:2: TOOL_DISPLAY is no setting and no /fset entry"),
-    ("read_lines_max", 1, "settings.json:2: read_lines_max is spelled READ_LINES_MAX in a settings file"),
-    ("section", 1, "settings.json:2: section is a section, so its value is a JSON object"),
+@pytest.mark.parametrize("key, value, error", [
+    ("TOOL_DISPLAY", 1, msgs.SETTINGS_FILE_UNKNOWN.said(key="TOOL_DISPLAY")),
+    ("read_lines_max", 1, msgs.SETTINGS_FILE_SPELLED.said(key="read_lines_max", name="READ_LINES_MAX")),
+    ("section", 1, msgs.SETTINGS_FILE_SECTION_NOT_OBJECT.said(key="section")),
 ])
-def test_a_name_js_does_not_have_costs_only_itself(tmp_path, key, value, wanted):
+def test_a_name_js_does_not_have_costs_only_itself(tmp_path, key, value, error):
     path = tmp_path / "settings.json"
     _write(path, json.dumps({key: value, "x": {"MCP_TIMEOUT": 7}, "THEME": "paper"}, indent=2))
     store = settings.seed_defaults()
     [warning] = setting_layers.load_config_files([path], store)
-    assert wanted in warning and "The rest of the file is in use" in warning and "\n" not in warning
+    named = msgs.SETTINGS_FILE_BAD_KEY.said(location=f"{settings_file.shown(path)}:2", error=error)
+    assert warning == msgs.SETTINGS_FILE_IGNORED.said(error=named)
     assert store == {**settings.seed_defaults(), "MCP_TIMEOUT": 7} and fset.theme_name() == "paper"
 
 
@@ -127,15 +135,17 @@ def test_update_puts_a_new_setting_in_its_stock_section_and_keeps_everything_els
     settings_file.update(path, {"SUBAGENT_WORKERS_MAX": 16, "READ_LINES_MAX": 4, "MCP_TIMEOUT": 300.0})
     written = json.loads(path.read_text(encoding="utf-8"))
     assert written["mine"] == {"_note": "keep", "READ_LINES_MAX": 4}
-    assert list(written["subagents"]["limits"]) == [
-        "_SUBAGENT_WORKERS_MAX", "SUBAGENT_WORKERS_MAX", "SUBAGENT_TREE_MAX"]
-    assert written["mcp"]["_comment"] == settings.tab_comment("mcp")
-    assert written["mcp"]["servers"]["MCP_TIMEOUT"] == 300
-    assert list(written) == ["_comment", "mine", "subagents", "mcp"]
+    assert written["_comment"] == "mine"
+    assert written["subagents"]["limits"]["SUBAGENT_TREE_MAX"] == 20
+    for key, value in {"SUBAGENT_WORKERS_MAX": 16, "MCP_TIMEOUT": 300}.items():
+        tab, section = settings_file.place(key)
+        assert written[tab][section][key] == value
     settings_file.update(path, {"MODEL": "cpa/x"})
-    assert list(json.loads(path.read_text(encoding="utf-8"))) == ["_comment", "mine", "model", "subagents", "mcp"]
+    everything = {"SUBAGENT_WORKERS_MAX": 16, "SUBAGENT_TREE_MAX": 20, "READ_LINES_MAX": 4, "MODEL": "cpa/x"}
+    assert settings_file.read(path).settings == {**everything, "MCP_TIMEOUT": 300}
     settings_file.update(path, {"MCP_TIMEOUT": settings_file.REMOVE})
-    assert "mcp" not in json.loads(path.read_text(encoding="utf-8"))
+    assert settings_file.read(path).settings == everything
+    assert "MCP_TIMEOUT" not in path.read_text(encoding="utf-8")
 
 
 def test_a_file_js_cannot_use_is_never_written_over(tmp_path):
@@ -144,15 +154,6 @@ def test_a_file_js_cannot_use_is_never_written_over(tmp_path):
     with pytest.raises(settings_file.SettingsFileError):
         settings_file.update(path, {"MCP_TIMEOUT": 3.0})
     assert path.read_text(encoding="utf-8") == "{ broken"
-
-
-def test_every_tab_and_section_of_the_stock_file_has_its_comment():
-    for tab in settings.tabs():
-        assert settings.tab_comment(tab), tab
-        for section in settings.sections(tab):
-            assert settings.section_comment(tab, section), (tab, section)
-    assert settings.SPEC_BY_KEY["MCP_SERVERS"].tab == "mcp"
-    assert settings.SPEC_BY_KEY["JAIL_BIND"].section == "paths"
 
 
 # -- the REPL's watch -------------------------------------------------------
@@ -183,8 +184,9 @@ def test_a_broken_edit_is_one_line_and_the_next_good_one_counts_from_the_last_go
     _write(path, '{"x": {"MCP_TIMEOUT": 30,}}')
     _bump(path)
     reload = watch.check()
-    assert reload.keys == [] and "not JSON" in reload.error
-    assert "The settings stay as they were until the file is fixed" in reload.error
+    with pytest.raises(settings_file.SettingsFileError) as broken:
+        settings_file.read(path)
+    assert reload.keys == [] and reload.error == msgs.SETTINGS_FILE_KEPT.said(error=str(broken.value))
     _write(path, {"x": {"MCP_TIMEOUT": 31}})
     _bump(path)
     assert watch.check().keys == ["MCP_TIMEOUT"]

@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
-import pytest
-from turn_driver import config, registry, run
+import re
 
-from js import cli, context_window, logins, run_assembly, setting_layers
+import pytest
+from turn_driver import ExchangeConsole, config, registry, run
+
+from js import cli, context_window, logins, messages as msgs, run_assembly, setting_layers
 from js.config import from_env
-from js.endpoint_uri import DUMMY_KEY, EndpointSpecError, from_env as endpoint_from_env, parse
+from js.endpoint_uri import (
+    DUMMY_KEY,
+    EndpointSpecError,
+    from_env as endpoint_from_env,
+    parse,
+    shown,
+)
 from js.logins import Login
 
 LOGIN_BASE = "http://localhost:8050/v1"
@@ -153,8 +161,9 @@ def test_settings_are_emitted_in_the_form_extra_accepts():
     "m[openai]@http://h/v1",
 ])
 def test_a_bracket_is_refused(spec):
-    with pytest.raises(EndpointSpecError, match=r"-r"):
+    with pytest.raises(EndpointSpecError) as exc:
         parse(spec)
+    assert str(exc.value) == msgs.ENDPOINT_BRACKET.format(spec=shown(spec))
     assert cli.main(["-u", spec, "-p", "hi"]) == 2
 
 
@@ -181,13 +190,19 @@ def test_an_error_never_prints_the_key():
 # ---- banner --------------------------------------------------------------------
 
 
+class _RunLineConsole(ExchangeConsole):
+    """An output sink that draws the run line on the console and nothing else."""
+
+    EVENTS = frozenset({"run_line"})
+
+
 def _banner(monkeypatch, tmp_path, capsys, *, provider_id, api_key) -> str:
     """The run line a traced turn on model m at http://h/v1 shows."""
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
     cfg = config(tmp_path, {"DEBUG": True}, model="m", provider_id=provider_id, provider_base_url="http://h/v1",
                  provider_api_key=api_key)
     capsys.readouterr()
-    run(tmp_path, monkeypatch, registry(), [], cfg=cfg, trace=True, suppress_output=False)
+    run(tmp_path, monkeypatch, registry(), [], cfg=cfg, sink=_RunLineConsole(), trace=True, suppress_output=False)
     return capsys.readouterr().out
 
 
@@ -197,17 +212,17 @@ def _banner(monkeypatch, tmp_path, capsys, *, provider_id, api_key) -> str:
     ("anthropic-custom", "anthropic"),
     (None, "openai"),
 ])
-def test_banner_names_model_key_and_wire(monkeypatch, tmp_path, capsys, provider_id, wire):
-    shown = _banner(monkeypatch, tmp_path, capsys, provider_id=provider_id, api_key="sk-secret-value")
-    assert "model=m" in shown
-    assert "key=set" in shown
-    assert f"wire={wire}" in shown
-    assert "sk-secret-value" not in shown
+def test_banner_names_model_and_wire_and_never_the_key(monkeypatch, tmp_path, capsys, provider_id, wire):
+    line = _banner(monkeypatch, tmp_path, capsys, provider_id=provider_id, api_key="sk-secret-value")
+    assert {"m", wire} <= set(re.findall(r"[\w-]+", line))
+    assert "sk-secret-value" not in line
 
 
 @pytest.mark.parametrize("api_key", [None, "", DUMMY_KEY])
-def test_banner_says_key_none_without_a_real_key(monkeypatch, tmp_path, capsys, api_key):
-    assert "key=none" in _banner(monkeypatch, tmp_path, capsys, provider_id="openai-completions", api_key=api_key)
+def test_banner_tells_no_key_from_a_real_one(monkeypatch, tmp_path, capsys, api_key):
+    without, real = (_banner(monkeypatch, tmp_path, capsys, provider_id="openai-completions", api_key=key)
+                     for key in (api_key, "sk-secret-value"))
+    assert without and without != real
 
 
 # ---- JS_BASE_URL -------------------------------------------------------------------
@@ -261,7 +276,7 @@ def test_a_plain_js_base_url_is_not_rewritten():
     ({"JS_BASE_URL": "anthropic+http://m@h/v1", "JS_PROVIDER": "openai-completions"},
      ("anthropic", "openai-completions", "JS_PROVIDER")),
     ({"JS_BASE_URL": "responses+http://h/v1"}, ("JS_MODEL",)),
-    ({"JS_BASE_URL": "http://m[max]@h/v1"}, ("-r",)),
+    ({"JS_BASE_URL": "http://m[max]@h/v1"}, ("m[max]",)),
 ])
 def test_js_base_url_contradictions_name_both_and_exit_2(monkeypatch, capsys, env, needles):
     with pytest.raises(EndpointSpecError) as exc:

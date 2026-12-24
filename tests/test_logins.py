@@ -224,7 +224,7 @@ def test_test_login_with_metadata_reads_ids_and_limits_from_one_listing(monkeypa
         )
     )
 
-    assert models == ["plain-model", "served-model"]
+    assert sorted(models) == ["plain-model", "served-model"]
     assert metadata == {"served-model": logins.ModelCacheMetadata(
         context_window=32768, training_context_window=262144)}
     [request] = requests

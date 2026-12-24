@@ -10,7 +10,7 @@ import pytest
 from turn_driver import config, one_turn, reply
 
 from js import memory, runtime, skills as skills_mod
-from js.toolkit import ToolContext, fs, fs_tools
+from js.toolkit import ToolContext, fs
 from js.toolkit.registry import build_default_registry
 
 SELECTION = ['read:eager', 'write:eager', 'patch:eager', 'skill:lazy']
@@ -117,7 +117,7 @@ def test_first_matching_touch_offers_the_skill_once(project, monkeypatch):
     offered = _reminders(results[1:2])
     assert len(offered) == 1
     assert 'rust-style' in offered[0]
-    assert 'tool_discovery {"load":"skill:rust-style"}' in offered[0]
+    assert 'tool_discovery' in offered[0] and 'skill:rust-style' in offered[0]
     assert 'plain' not in offered[0]
     assert _reminders(results[2:]) == []
     assert (project / 'src' / 'main.rs').read_text() == 'fn start() {}\n'
@@ -192,7 +192,7 @@ def test_offer_survives_a_result_spilled_past_the_inline_cap(project, monkeypatc
     context = ToolContext(cwd=project)
     context.max_tool_result_inline_bytes = 51200
     results = _turn(project, monkeypatch, config(project), [('read', {'file_path': 'big.rs'})], context)
-    assert 'TOOL_RESULT_INLINE_MAX' in results[0]
+    assert list(project.rglob('tool-results/result-*'))
     offered = _reminders(results)
     assert len(offered) == 1 and 'rust-style' in offered[0]
 
@@ -228,17 +228,3 @@ def test_a_disabled_skill_is_absent_from_tool_discovery_and_cannot_be_loaded(pro
     assert discovery_load.startswith('ERROR') and skill_load.startswith('ERROR')
     assert 'Body of plain' not in discovery_load + skill_load
     assert 'Body of rust-style' in other
-
-
-def test_file_suite_can_leave_results_unwrapped(tmp_path):
-    from types import SimpleNamespace
-
-    path = tmp_path / "example.txt"
-    path.write_text("content")
-    context = ToolContext(cwd=tmp_path)
-    offers = []
-    context.tool_registry = SimpleNamespace(offer_path_skills=lambda *args: offers.append(args))
-    tool = next(tool for tool in fs_tools.tools(result_wrapper=lambda handler: handler) if tool.name == "read")
-    result = tool.handler(file_path=str(path), context=context)
-    assert "content" in result
-    assert offers == []

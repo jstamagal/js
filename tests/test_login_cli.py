@@ -106,7 +106,7 @@ def test_auth_login_key_link_tracks_file_and_survives_model_edits(tmp_path, caps
 
     assert auth_cli.main(["login", "box", "--add-model", "m2", "--offline", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["api_key"] == link
-    assert logins.load_model_cache()["box"] == ["m1", "m2"]
+    assert sorted(logins.load_model_cache()["box"]) == ["m1", "m2"]
     assert path.read_text() == before
     assert auth_cli.main(["list"]) == 0
     assert link in capsys.readouterr().out
@@ -173,8 +173,8 @@ def test_login_registry_includes_modelsdotdev_provider(tmp_path: Path):
     logins.set_config_dir(tmp_path)
     try:
         rows = {provider.id: provider.display_name for provider in providers.login_providers()}
-        assert rows["alibaba"] == "Alibaba"
-        assert rows["openai"] == "OpenAI API"
+        for provider_id in ("alibaba", "openai"):
+            assert rows[provider_id].strip()
     finally:
         _reset_logins()
 
@@ -207,7 +207,7 @@ def test_fetch_models_passes_through_live_list_without_allowlist(monkeypatch):
         provider_base_url="https://opencode.ai/zen/go/v1",
         provider_api_key="k",
     )
-    assert logins.test_login(login) == live  # nothing filtered out
+    assert sorted(logins.test_login(login)) == sorted(live)  # nothing filtered out
 
 
 def test_run_login_caches_server_model_metadata(monkeypatch):
@@ -235,19 +235,13 @@ def test_login_typed_extras_survive_cache_and_list_models(monkeypatch, capsys):
 
     typed = ["--add-model", "gpt-5.4", "--add-model", "gpt-5.3-codex-spark", "--add-model", "gpt-5.4-mini"]
     assert cli.main(["--login", "openai", "--api-key", "sk", "--all-models", *typed]) == 0
-    assert logins.load_model_cache()["openai"] == [
-        "gpt-5.5", "gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini",
-    ]
+    kept = ["gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5"]
+    assert sorted(logins.load_model_cache()["openai"]) == kept
 
     capsys.readouterr()
     assert listings.print_model_list("openai", None) == 0
-    out = capsys.readouterr().out
-    assert out == (
-        "openai/gpt-5.5\n"
-        "openai/gpt-5.3-codex-spark\n"
-        "openai/gpt-5.4\n"
-        "openai/gpt-5.4-mini\n"
-    )
+    listed = [word for word in capsys.readouterr().out.split() if word.startswith("openai/")]
+    assert sorted(listed) == [f"openai/{model}" for model in kept]
 
 
 def test_run_logout_reports_corrupt_logins_file_cleanly_instead_of_raising(monkeypatch, capsys):
@@ -384,11 +378,11 @@ def test_provider_choices_show_saved_env_and_registry(monkeypatch):
 
 
 def test_dialect_map_tags_anthropic_models():
-    # claude-* on opencode is anthropic-dialect; glm-* is openai. Cosmetic tag
-    # on the checklist row, but it must read provider_config.npm correctly off
-    # the live catalog.
+    # claude-* on opencode is anthropic-dialect; glm-* is openai, which the
+    # checklist leaves untagged. provider_config.npm must be read correctly
+    # off the live catalog.
     tags = login_cli.dialect_map("opencode-go")
-    assert tags["claude-opus-4-8"] == "anthropic"
+    assert tags["claude-opus-4-8"] == login_cli._NPM_DIALECT["@ai-sdk/anthropic"]
     assert tags["glm-5.2"] == "openai"
 
 
@@ -429,14 +423,14 @@ def test_select_models_non_tty_keeps_all(monkeypatch):
     models = ["glm-5.2", "glm-5.1", "kimi-k2.7-code"]
     _fetch(monkeypatch, models)
     assert cli.main(["--login", "opencode-go", "--api-key", "sk"]) == 0
-    assert logins.load_model_cache()["opencode-go"] == models
+    assert sorted(logins.load_model_cache()["opencode-go"]) == sorted(models)
 
 
 def test_login_without_a_terminal_keeps_every_fetched_model(monkeypatch):
     _no_provider_env(monkeypatch, "deepseek")
     _fetch(monkeypatch, ["m1", "m2"])
     assert cli.main(["--login", "deepseek", "--api-key", "sk"]) == 0
-    assert logins.load_model_cache()["deepseek"] == ["m1", "m2"]
+    assert sorted(logins.load_model_cache()["deepseek"]) == ["m1", "m2"]
 
 
 def test_registered_local_placeholder_is_used_for_keyless_login(monkeypatch):

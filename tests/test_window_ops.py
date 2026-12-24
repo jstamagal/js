@@ -38,10 +38,10 @@ def test_show_splits_the_screen_and_hide_gives_the_rows_back():
     windows.show(2)
     windows.show(3)
 
-    assert windows.visible == [1, 2, 3]
+    assert sorted(windows.visible) == [1, 2, 3]
     assert windows.current == 3
     assert windows.hide()
-    assert windows.visible == [1, 2]
+    assert sorted(windows.visible) == [1, 2]
     assert windows.current == 2
     windows.hide_others()
     assert windows.visible == [2]
@@ -215,7 +215,7 @@ def test_window_new_launches_its_agent_on_the_first_line_and_resumes_after(monke
         await on_line("/window new agent subagents/worker name scratch")
         view = windows.windows.view()
         assert view.number == 2 and view.name == "scratch"
-        assert windows.windows.visible == [1, 2]
+        assert sorted(windows.windows.visible) == [1, 2]
         await on_line("first")
         await _until(lambda: len(seen) == 1 and not view.owner.busy())
         await on_line("second")

@@ -15,6 +15,7 @@ from turn_driver import config
 from js import (
     cli,
     command_line,
+    endpoint_uri,
     jail,
     loop_controller,
     memory,
@@ -127,7 +128,7 @@ def test_a_project_started_by_key_takes_its_jsrc_and_the_named_endpoint_each_tim
         assert json.loads(capsys.readouterr().out)["model"] == "nemochonk-nano"
         assert jails.now[0].root == root
     first, second = runs
-    assert first[:-2] == ("reel-director", "nemochonk-nano", "openai-completions", "http://box.test/v1", "sk-dummy-key",
+    assert first[:-2] == ("reel-director", "nemochonk-nano", "openai-completions", "http://box.test/v1", endpoint_uri.DUMMY_KEY,
                           "high", servers, binds)
     assert second[:-1] == first[:-1]
     assert (first[-1], second[-1]) == (["first"], ["first", "second"])
@@ -251,6 +252,7 @@ def test_a_repeat_under_a_relative_c_names_the_whole_path(jails, monkeypatch):
 def test_the_env_file_in_the_jail_does_not_configure_the_run_that_resumes_it(jails, monkeypatch):
     _resume(jails, monkeypatch, "--session-key")
     _repeats(monkeypatch)
+    monkeypatch.setenv("JS_DOTENV_WALK_UP", "on")
     (jails.root / ".env").write_text("JS_JAIL_BIND=/\n")
     (jails.root.parent / ".env").write_text("ABOVE=read\n")
     assert js(monkeypatch, "--session-key", "k") == 0

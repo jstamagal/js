@@ -189,7 +189,7 @@ def test_a_control_works_only_on_a_server_the_list_does_not_ban(tmp_path):
         surface.discover(load="mcp:mcp_resource_list")
         control = surface.by_name["mcp_resource_list"].handler
         assert "file:///x" in await control(server="ptyd")
-        with pytest.raises(ValueError, match="not initialized"):
+        with pytest.raises(ValueError, match="cua"):
             await control(server="cua")
         await mcp.close()
 

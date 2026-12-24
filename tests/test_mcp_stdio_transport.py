@@ -82,7 +82,7 @@ def test_cancellation_reaches_subprocess_and_connection_remains_usable():
             on_notification=lambda _method, params: params.get("data") == "cancelled" and cancelled.set(),
         )
         await client.initialize()
-        with pytest.raises(MCPClientError, match="timed out"):
+        with pytest.raises(MCPClientError):
             await client.connection.request("test/slow", {}, timeout=0.05)
         await asyncio.wait_for(cancelled.wait(), 1)
         assert [tool["name"] for tool in await client.list_tools()] == ["alpha", "beta"]

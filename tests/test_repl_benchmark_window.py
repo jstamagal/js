@@ -16,7 +16,7 @@ import pyte
 import pytest
 from jail_probe import needs_bwrap
 
-from js import memory, session_catalog
+from js import jail, memory, messages as msgs, paths, repl_workspace_commands, session_catalog
 
 
 class Drawn:
@@ -30,10 +30,22 @@ class Drawn:
         self.screen = pyte.Screen(columns, rows)
         self.stream = pyte.Stream(self.screen)
 
+    def _shows(self, text: str) -> bool:
+        """Whether ``text``, wrapped or not, is on the screen in rows of
+        which one was drawn since the last wait."""
+        cells = [(char, row) for row, line in enumerate(self.screen.display) for char in line if not char.isspace()]
+        shown, wanted = "".join(char for char, _ in cells), "".join(text.split())
+        at = shown.find(wanted)
+        while at >= 0:
+            if self.screen.dirty.intersection(row for _, row in cells[at:at + len(wanted)]):
+                return True
+            at = shown.find(wanted, at + 1)
+        return False
+
     def wait(self, text: str, timeout: float = 15) -> None:
-        """Until a row drawn since the last wait shows ``text``."""
+        """Until the screen shows ``text``, drawn since the last wait."""
         deadline = time.monotonic() + timeout
-        while not any(text in self.screen.display[row] for row in self.screen.dirty):
+        while not self._shows(text):
             if time.monotonic() > deadline:
                 raise AssertionError(f"{text!r} was not drawn; the screen:\n" + "\n".join(self.screen.display))
             with contextlib.suppress(pexpect.TIMEOUT):
@@ -127,13 +139,14 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
 
                 if jailed:
                     repl.sendline(f"/jail add {work}:rw")
-                    drawn.wait("is visible in the jail")
+                    access = repl_workspace_commands._access(jail.Bind(work, rw=True))
+                    drawn.wait(msgs.ADD_DONE.words(path=work, access=access))
                 repl.sendline(f"/cd {work}")
-                drawn.wait("Working directory:")
+                drawn.wait(msgs.CD_DONE.words(path=work))
 
                 # Selecting in slot 1 moves the original chat to slot 2.
                 repl.sendline("/agent worker")
-                drawn.wait("the next line starts a new conversation")
+                drawn.wait(msgs.WINDOW_AGENT_SET.words(number=1, agent="worker"))
                 repl.sendline("worker-turn")
                 assert "worker-turn" in prompt()
                 drawn.wait("offline reply")
@@ -152,7 +165,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert key not in child.environ().values()
 
                 repl.sendline("/window new agent worker")
-                drawn.wait("the next line starts a new conversation")
+                drawn.wait(msgs.WINDOW_AGENT_SET.words(number=3, agent="worker"))
                 repl.sendline("worker-during-suite")
                 assert "worker-during-suite" in prompt()
                 drawn.wait("offline reply")
@@ -169,7 +182,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert "CASE-TWO" in second and str(work) in second
                 assert "2-benchmark" in second
                 repl.sendline("/window 1")
-                drawn.wait("exited with status 0")
+                drawn.wait(msgs.WINDOW_BENCH_EXIT.words(agent="suite", code=0))
 
                 # Reuse the finished slot and interrupt a second run mid-case.
                 release.clear()
@@ -178,12 +191,12 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 if jailed:
                     stopped = next(proc for proc in psutil.Process(repl.pid).children()
                                    if "js.repl_benchmark" in proc.cmdline())
-                    jail_root = home / "var" / "cache" / "jail"
+                    jail_root = home / paths.jail_private_root().relative_to(paths.home())
                     private = list(jail_root.glob(f"{stopped.pid}-*"))
                     assert private
                     stopped.suspend()
                 repl.sendcontrol("c")
-                drawn.wait("benchmark suite cancelled")
+                drawn.wait(msgs.WINDOW_BENCH_CANCELLED.words(agent="suite"))
                 if jailed:
                     assert not any(directory.exists() for directory in private)
                     assert list(jail_root.glob(f"{repl.pid}-*"))
@@ -202,7 +215,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
             finally:
                 release.set()
                 server.shutdown()
-    sessions = list(home.rglob("session.jsonl"))
+    sessions = list(home.rglob(paths.SESSION_FILE))
     assert sessions
     assert all(key not in session.read_text() for session in sessions)
     if jailed:
@@ -263,9 +276,9 @@ def test_a_suite_from_a_no_save_repl_saves_no_chat(tmp_path):
                                encoding="utf-8", dimensions=(48, 120), timeout=15) as repl:
                 drawn = Drawn(repl, 48, 120)
                 repl.sendline("/agent suite")
-                drawn.wait("exited with status 0")
+                drawn.wait(msgs.WINDOW_BENCH_EXIT.words(agent="suite", code=0))
                 repl.sendline("exit")
                 repl.expect(pexpect.EOF)
         finally:
             server.shutdown()
-    assert list(home.rglob("session.jsonl")) == []
+    assert list(home.rglob(paths.SESSION_FILE)) == []

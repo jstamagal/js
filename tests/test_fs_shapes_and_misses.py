@@ -36,7 +36,7 @@ def test_a_batch_with_an_identical_edit_applies_the_others(tmp_path):
 
     assert not result.startswith("ERROR"), result
     assert target.read_text(encoding="utf-8") == "## Purpose\nALPHA\nBETA\n"
-    assert "edit 2" in result.splitlines()[0]
+    assert "edit 2" in result
 
 
 def test_an_edit_identical_after_line_ending_normalization_is_skipped(tmp_path):
@@ -122,7 +122,7 @@ def test_a_line_range_wins_over_a_byte_range_with_a_note(numbered, tmp_path, mon
 
     plain = fs.fs_read(str(target), start_line=3, end_line=4, context=ToolContext(cwd=target.parent))
     assert result.startswith(plain)
-    assert result.count("\n") == plain.count("\n") + 1
+    assert result[len(plain):].strip()
 
 
 def test_a_line_range_of_a_file_over_file_bytes_max_is_streamed(tmp_path):

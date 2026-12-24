@@ -91,7 +91,7 @@ def test_fetch_fallback_warning_is_an_event(monkeypatch, tmp_path, capsys):
     with output.using_sink(SimpleNamespace(emit=events.append)):
         fetch.fetch("https://example.invalid/file", save="file", context=ToolContext(cwd=tmp_path))
     assert len(events) == 1
-    assert dict(events[0].fields)["fields"]["purpose"] == "fetch(save=...)"
+    assert "fetch" in dict(events[0].fields)["fields"]["purpose"]
     assert capsys.readouterr() == ("", "")
 
 
@@ -172,7 +172,8 @@ def test_invalid_login_section_emits_a_warning(tmp_path, capsys):
     # Quarantined: a later save writes the bad section back unchanged.
     assert tomllib.loads((tmp_path / "logins.toml").read_text(encoding="utf-8"))["broken"] == 1
     assert len(events) == 1
-    assert dict(events[0].fields)["fields"]["name"] == "logins.toml [broken]"
+    name = dict(events[0].fields)["fields"]["name"]
+    assert "logins.toml" in name and "broken" in name
     assert capsys.readouterr() == ("", "")
 
 
