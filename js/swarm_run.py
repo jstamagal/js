@@ -731,7 +731,7 @@ class _Launcher:
         read, write = os.pipe()
         try:
             path.write_text(json.dumps({**spec, "control": read}), encoding="utf-8")
-            process = subprocess.Popen([sys.executable, "-m", "js.swarm", "run", str(path)], stdout=subprocess.PIPE,
+            process = subprocess.Popen([sys.executable, "-P", "-m", "js.swarm", "run", str(path)], stdout=subprocess.PIPE,
                                        pass_fds=(read, *(agent["seat"] for agent in spec["agents"])))
         except BaseException:
             os.close(write)

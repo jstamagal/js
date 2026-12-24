@@ -220,7 +220,7 @@ def refresh_in_background(age_max: float) -> bool:
 
 def _start_refresher(age_max: float) -> None:
     subprocess.Popen(
-        [sys.executable, "-m", "js.model_catalog", str(age_max)],
+        [sys.executable, "-P", "-m", "js.model_catalog", str(age_max)],
         env={**os.environ, "JS_HOME": str(paths.home())}, cwd=str(paths.home()),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True)

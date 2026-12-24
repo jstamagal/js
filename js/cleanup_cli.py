@@ -109,7 +109,7 @@ def task(run: cleanup.Cleanup, undescribed: list[Path]) -> str:
 def agent_argv(run: cleanup.Cleanup, prompt: str, extras: list[str], *, model: str | None,
                reasoning: str | None) -> list[str]:
     """The `js` command line of the agent's run over ``run``'s workspace."""
-    argv = [sys.executable, "-m", "js", "--home", str(_paths.home()), "-C", str(run.workspace),
+    argv = [sys.executable, "-P", "-m", "js", "--home", str(_paths.home()), "-C", str(run.workspace),
             "-a", AGENT, "--no-agents-md", "--no-local-config", "-q", "-p", prompt]
     for extra in extras:
         argv += ["--extra", extra]

@@ -175,7 +175,7 @@ def refresh_in_background(age_max: float) -> None:
 
 def _start_refresher(age_max: float) -> None:
     subprocess.Popen(
-        [sys.executable, "-m", "js.opencode_go_prices", str(age_max)],
+        [sys.executable, "-P", "-m", "js.opencode_go_prices", str(age_max)],
         env={**os.environ, "JS_HOME": str(paths.home())}, cwd=str(paths.home()),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True)

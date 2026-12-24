@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 from js import cli, commit_cli, messages as msgs, paths, prompt_run
 from js.config import InvocationSources
@@ -69,7 +70,7 @@ def test_run_commit_auto_inits_non_repo_and_injects_survey(tmp_path, monkeypatch
     prompt = calls[0]["prompt"]
     assert "Initial deterministic commit_helper survey" in prompt
     assert "?? work.txt" in prompt
-    assert "python -m js.commit_helper -C" in prompt
+    assert f"{sys.executable} -P -m js.commit_helper -C" in prompt
     assert "stage <file> <hunks|all>" in prompt
     assert calls[0]["kwargs"]["agent"] == "util/commit"
     assert calls[0]["kwargs"]["tool_context"].cwd == target.resolve(strict=False)

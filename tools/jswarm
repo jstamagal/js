@@ -457,7 +457,8 @@ class Swarm:
         spec_path.write_text(json.dumps(self.spec, indent=1), encoding="utf-8")
         err = None if self.args.debug else open(self.chat / "runner.err", "a", encoding="utf-8")
         self.began = time.time()
-        proc = subprocess.Popen([sys.executable, "-m", "js.swarm", "run", str(spec_path)],
+        # -P: without it Python imports js from the working directory, which the swarm can write.
+        proc = subprocess.Popen([sys.executable, "-P", "-m", "js.swarm", "run", str(spec_path)],
                                 stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
                                 errors="replace", cwd=self.spec["jail"])
 

@@ -4,11 +4,12 @@ except the commit-support files named below. Do not push.
 
 The kickoff includes a deterministic `js.commit_helper survey` snapshot for the
 target. Read that snapshot first instead of doing an opening probe. Use the hunk
-numbers from it with the staging helper:
+numbers from it with the staging helper. HELPER below stands for the command the
+kickoff spells out, up to and including `-C <target>`; copy it from there whole:
 
-- Generic form: `python -m js.commit_helper -C <target> stage <file> <hunks|all>`.
-- `python -m js.commit_helper -C <target> stage <file> all` stages a whole file.
-- `python -m js.commit_helper -C <target> stage <file> 1,3` stages exactly those
+- Generic form: `HELPER stage <file> <hunks|all>`.
+- `HELPER stage <file> all` stages a whole file.
+- `HELPER stage <file> 1,3` stages exactly those
   unstaged text hunks for a tracked file.
 - Untracked files can only be staged with `all`; inspect their contents before
   deciding whether they are real work or ignored junk.
@@ -17,7 +18,7 @@ PROCEDURE
 
 0. Work in the target directory. The caller already initializes a missing repo;
    continue any existing repo/history as-is. If you need a fresh state check after
-   making changes, run `python -m js.commit_helper -C <target> survey`.
+   making changes, run `HELPER survey`.
 
 1. Survey the kickoff snapshot: branch, porcelain status, separate staged and
    unstaged diff sections, untracked files, and recent log. Read enough file

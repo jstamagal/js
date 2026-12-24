@@ -161,7 +161,7 @@ def exec_session(target: session_picker.SessionTarget) -> None:
     and agent, with the run options it carries. Resume with none puts it back
     on its last-stamped model."""
     session_picker.enter_session_dir(target)
-    argv = [sys.executable, "-m", "js", *command_line.argv(
+    argv = [sys.executable, "-P", "-m", "js", *command_line.argv(
         ("--session", str(target.path)),
         ("-a", target.agent or None),
         ("-C", target.cwd if target.jailed and target.cwd else None),

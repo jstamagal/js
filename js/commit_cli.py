@@ -6,6 +6,7 @@ import contextlib
 import io
 import shlex
 import shutil
+import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -112,9 +113,11 @@ def run_commit(target: str | None,
         msgs.warn(msgs.SURVEY_FAILED, path=target_dir, error=detail)
         return 1
 
-    helper_stage = f'python -m js.commit_helper -C {shlex.quote(str(target_dir))} stage <file> <hunks|all>'
-    helper_survey = f'python -m js.commit_helper -C {shlex.quote(str(target_dir))} survey'
-    helper_commit = f'python -m js.commit_helper -C {shlex.quote(str(target_dir))} commit <message-file>'
+    # -P: the agent runs it in the target, whose own `js` package is not js's.
+    helper = f'{shlex.quote(sys.executable)} -P -m js.commit_helper -C {shlex.quote(str(target_dir))}'
+    helper_stage = f'{helper} stage <file> <hunks|all>'
+    helper_survey = f'{helper} survey'
+    helper_commit = f'{helper} commit <message-file>'
     prompt = (
         snippets.render('commit-task', DIRECTORY=target_dir, STAGE=helper_stage, COMMIT=helper_commit, SURVEY_COMMAND=helper_survey, SURVEY=survey)
     )
