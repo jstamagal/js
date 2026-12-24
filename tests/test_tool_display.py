@@ -329,7 +329,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
         console.trace_result(telemetry, context, name, "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
     console.settle_tool_trace(telemetry)
     assert closed and all(expanded for _, expanded in closed)
-    assert "one" in SGR.sub("", closed[0][1]) and "alpha_line" in SGR.sub("", closed[-1][1])
+    assert "one" in SGR.sub("", str(closed[0][1])) and "alpha_line" in SGR.sub("", str(closed[-1][1]))
 
 
 def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form():
@@ -343,7 +343,7 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
             pass
 
         def close(self, rendered, expanded=None):
-            closed.append((SGR.sub("", rendered), expanded and SGR.sub("", expanded)))
+            closed.append((SGR.sub("", rendered), expanded and SGR.sub("", str(expanded))))
 
     telemetry = runtime.Telemetry(None)
     telemetry.exchange_factory = Exchange
@@ -371,7 +371,7 @@ def test_a_failed_repeat_of_a_quiet_call_leaves_the_earlier_result_in_the_whole_
             pass
 
         def close(self, rendered, expanded=None):
-            closed.append(expanded and SGR.sub("", expanded))
+            closed.append(expanded and SGR.sub("", str(expanded)))
 
     telemetry = runtime.Telemetry(None)
     telemetry.exchange_factory = Exchange
@@ -419,7 +419,7 @@ def test_a_resumed_tool_row_folds_with_its_whole_form_like_a_live_one(monkeypatc
     # The screen draws a tool exchange through this; the resumed one is recorded.
     monkeypatch.setattr(screen, "ScreenExchange", lambda *_args: Exchange())
     assert type_into_js(monkeypatch, [], "--session", "resumed") == 0
-    assert closed and closed[0] and all(f"line {n}" in SGR.sub("", closed[0]) for n in range(20))
+    assert closed and closed[0] and all(f"line {n}" in SGR.sub("", str(closed[0])) for n in range(20))
     shown = SGR.sub("", capsys.readouterr().out)
     assert "build it" in shown and "done" in shown
 
@@ -530,3 +530,20 @@ def test_a_fold_hint_never_splits_a_header_that_wraps(rail, monkeypatch):
     finally:
         fset.bind_settings(None)
     assert header.endswith("echo ab") and following.endswith("c" * 50)
+
+
+def test_rows_are_drawn_the_same_once_the_working_directory_is_gone(tmp_path, monkeypatch):
+    """js-vkpw: a command may delete the directory js was started in."""
+    here = tmp_path / "gone"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(tool_display.STOCK_CONTEXT, "cwd", here)
+    monkeypatch.setattr(fset, "LOOKUP_S", 0.0)
+
+    def drawn() -> list[str]:
+        return [_shown("read", "1|x = 1", 1, args={"path": str(here / "notes.py")}), msgs.NO_JOBS.line()]
+
+    before = drawn()
+    assert "notes.py" in before[0] and str(here) not in before[0]
+    here.rmdir()
+    assert drawn() == before

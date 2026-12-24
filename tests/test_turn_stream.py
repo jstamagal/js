@@ -19,10 +19,10 @@ class _Display:
     def speaker(self, mark, indent):
         pass
 
-    def chunk(self, kind, text):
-        self.log.append((kind, text))
+    def chunk(self, text):
+        self.log.append(("text", text))
 
-    def finish(self):
+    def end(self):
         self.log.append(("finish",))
 
 
