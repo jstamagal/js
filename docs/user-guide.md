@@ -188,6 +188,20 @@ carry across prompts. In-memory shell, terminal and kernel handles last for
 the turn that opened them, and what a command left running ends with it. The ACP input supports text, images and text
 resources.
 
+In Zed, add js to `settings.json` and pick it in the agent panel's `+` menu:
+
+```json
+{
+  "agent_servers": {
+    "js": {"type": "custom", "command": "js", "args": ["--acp"], "env": {}}
+  }
+}
+```
+
+A message sent while js works waits in Zed's queue; **Send Now** steers. Skills
+are in the `/` menu as `$NAME`. The row of a `task` call leads to the thread of
+each subagent.
+
 ## Interactive REPL
 
 ```bash

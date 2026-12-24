@@ -389,10 +389,11 @@ def _script(*main, worker=()):
     return reply
 
 
-def _drive(workspace, text):
-    """The updates of a prompt that says ``text``."""
+def _drive(workspace, text, capabilities=None):
+    """The updates of a prompt that says ``text``, to a client with ``capabilities``."""
     async def run():
         agent = acp_agent.Agent([])
+        await agent.initialize(1, acp.ClientCapabilities.model_validate(capabilities or {}))
         session = (await agent.new_session(str(workspace))).session_id
         agent.on_connect(client := _Client())
         async with asyncio.timeout(30):
@@ -432,3 +433,22 @@ def test_a_subagent_s_calls_end_as_they_went_and_each_reply_is_a_message(tmp_pat
         if isinstance(each, acp.AgentMessageChunk):
             said[each.message_id] = said.get(each.message_id, "") + each.content.text
     assert list(said.values()) == ["It looks.", "It looked."]
+
+
+def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(
+        tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="echo one; sleep 1; echo two; exit 3"),
+                      _call("task", tasks=["HELPER, look"], agent_id="look"), ({"content": "It looks."}, "stop"),
+                      ({"content": "It looked."}, "stop"), worker=(({"content": "Seen."}, "stop"),))
+    with model_server(replies) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "task:eager\n  - shell:eager")
+        updates = _drive(workspace, "look", {"subagents": {}, "_meta": {"terminal_output": True}})
+    command, task = [each for each in updates if isinstance(each, acp.ToolCallStart)]
+    terminal = command.field_meta["terminal_info"]["terminal_id"]
+    assert [each.terminal_id for each in command.content] == [terminal]
+    told = [each.field_meta for each in updates if isinstance(each, acp.ToolCallProgress) and each.field_meta]
+    assert "".join(each["terminal_output"]["data"] for each in told) == "one\ntwo\n"
+    assert told[-1]["terminal_exit"] == {"terminal_id": terminal, "exit_code": 3}
+    child, = {each.session_id for each in updates if isinstance(each, acp.SessionUpdateSubagentUpdate)}
+    done = [each for each in updates if getattr(each, "tool_call_id", None) == task.tool_call_id][-1]
+    assert [each.session_id for each in done.content if each.type == "session"] == [child]

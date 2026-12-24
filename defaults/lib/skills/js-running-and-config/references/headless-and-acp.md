@@ -225,7 +225,10 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   output ≤ 8192 chars, `rawOutput.exitCode` for a command), `usage_update`,
   `session_info_update` after `/name`. A subagent's calls are titled
   `[HANDLE] …`, and its `task` row stays open until it is done; a client that
-  advertises `subagents` gets child sessions instead. `compaction_update`
+  advertises `subagents` gets child sessions instead, and the `task` row refers
+  to them. One that advertises `_meta.terminal_output` gets a command's output
+  as a display terminal (`_meta.terminal_info`, `terminal_output`,
+  `terminal_exit`) instead of text. `compaction_update`
   and `notice` (a retry) go to clients that advertise `session.compaction`
   and `session.notices`.
 - **Permission**: every tool call goes through

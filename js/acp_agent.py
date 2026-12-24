@@ -271,6 +271,8 @@ class Agent:
         self.shows = frozenset(name for name, held in (
             ("subagents", client_capabilities), ("compaction", session), ("notices", session),
         ) if getattr(held, name, None) is not None)
+        if (getattr(client_capabilities, "field_meta", None) or {}).get("terminal_output") is True:
+            self.shows |= {"terminal_output"}
         return acp.InitializeResponse(
             protocol_version=1,
             agent_info=acp.Implementation(name="js", version=version("js")),

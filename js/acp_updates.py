@@ -71,6 +71,8 @@ class Call:
     workers: dict[str, dict] = field(default_factory=dict)
     # It returned, while subagents it started still run.
     returned: bool = False
+    # What the client's terminal for this command shows; None without one.
+    printed: str | None = None
 
     @property
     def workers_left(self) -> bool:
@@ -89,7 +91,8 @@ class TurnUpdates:
         # The tools the user allowed for the whole session.
         self.allowed = allowed if allowed is not None else set()
         # What the client can show of `subagents` (as sessions of their own),
-        # `compaction` and `notices`.
+        # `compaction`, `notices` and `terminal_output` (a command's output in
+        # a terminal of its own, told in `_meta`).
         self.shows = shows
         self.compacting: set[str] = set()
         self.children: dict[str, str] = {}
@@ -218,9 +221,22 @@ class TurnUpdates:
         due = len(args["tasks"]) if (call.get("name") == "task" and isinstance(args, dict)
                                      and isinstance(args.get("tasks"), list)) else 0
         made = self.calls[worker, call.get("id")] = Call(uuid4().hex, session_id, fields, workers_due=due)
-        await self.send(acp.ToolCallStart(tool_call_id=made.row, status="pending", content=self._proposed(call),
-                                          **fields), session_id)
+        content, meta = self._proposed(call), None
+        if fields["kind"] == "execute" and "terminal_output" in self.shows:
+            made.printed = ""
+            content = [acp.TerminalToolCallContent(type="terminal", terminal_id=made.row)]
+            meta = {"terminal_info": {"terminal_id": made.row, "cwd": str(self.cwd)}}
+        await self.send(acp.ToolCallStart(tool_call_id=made.row, status="pending", content=content,
+                                          field_meta=meta, **fields), session_id)
         return made
+
+    @staticmethod
+    def _print(call: Call, text: str) -> dict:
+        """What the client's terminal has to add to show ``text``: the new end
+        of it, or all of it on a cleared screen."""
+        old, call.printed = call.printed or "", text
+        data = text[len(old):] if text.startswith(old) else f"\x1b[H\x1b[2J\x1b[3J{text}"
+        return {"terminal_output": {"terminal_id": call.row, "data": data}}
 
     async def _finish(self, key: tuple[str | None, Any], ok: bool, text: str, *, output: str | None = None,
                       exit_code: int | None = None, diffs: list | None = None) -> None:
@@ -229,11 +245,18 @@ class TurnUpdates:
         content = _diffs(diffs or [])
         if not content and text:
             content = [_text(_fenced(shown(text)) if call.fields["kind"] in _FENCED else shown(text))]
+        content = (content or []) + self._sessions(call)
         raw = shown(text if output is None else output)
+        meta = None
+        if call.printed is not None:
+            content = None  # it is in the terminal
+            meta = self._print(call, raw if exit_code is not None else shown(text))
+            meta["terminal_exit"] = {"terminal_id": call.row, "exit_code": exit_code}
         if exit_code is not None:
             raw = {"output": raw, "exitCode": exit_code}
         await self.send(acp.ToolCallProgress(
             tool_call_id=call.row, status="completed" if ok else "failed", content=content, raw_output=raw,
+            field_meta=meta,
         ), call.session_id)
 
     async def finish_pending(self, message: str) -> None:
@@ -301,8 +324,10 @@ class TurnUpdates:
         if call is None or not call.running:
             return
         text = shown(event["text"])
+        terminal = call.printed is not None
         await self.send(acp.ToolCallProgress(tool_call_id=call.row, status="in_progress",
-                                             content=[_text(_fenced(text))], raw_output=text),
+                                             content=None if terminal else [_text(_fenced(text))], raw_output=text,
+                                             field_meta=self._print(call, text) if terminal else None),
                         call.session_id)
 
     async def _done(self, event: dict) -> None:
@@ -329,7 +354,13 @@ class TurnUpdates:
         said = self._workers_said(call)
         if said:
             await self.send(acp.ToolCallProgress(tool_call_id=call.row, status="in_progress",
-                                                 content=[_text(said)], raw_output=said), call.session_id)
+                                                 content=[_text(said), *self._sessions(call)], raw_output=said),
+                            call.session_id)
+
+    def _sessions(self, call: Call) -> list:
+        """The sessions of the subagents ``call`` started, for a client that shows them."""
+        return [acp.ToolCallContentSession(session_id=self.children[handle])
+                for handle in call.workers if handle in self.children]
 
     async def _subagent(self, event: dict) -> None:
         """A subagent began or ended: its `task` call is open until all of it are done."""
