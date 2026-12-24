@@ -69,6 +69,19 @@ FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "
 
 
 @dataclass(frozen=True)
+class Found:
+    """What a short name or a family turned out to mean: ``model`` ("" for
+    none) of ``provider_id``; with ``at_url`` on the URL that was asked for,
+    not on that provider's own login. ``unread``: the lists that could not be
+    read, with why."""
+
+    model: str = ""
+    provider_id: str | None = None
+    at_url: bool = False
+    unread: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class Ask:
     """What one source asks of the route; None is no say.
 
@@ -83,10 +96,9 @@ class Ask:
     ``roles`` is the MODEL_ROLES table (`model_roles.table`) this ask and the
     ones after it name roles of. ``role`` is the role a stamp's ``model`` was
     running for: its other entries take over from that model. ``found`` is
-    what each family and short name this ask led to turned out to mean, by the
-    name, the provider and the URL it was looked up at: its `provider/model`
-    ("" for none), and the lists that could not be read, with why. A copy of
-    the ask shares it."""
+    what each family and short name this ask led to means, by the name and the
+    provider and URL that were chosen themselves (`_Point.own`). A copy of the
+    ask shares it."""
 
     source: str
     model: str | None = None
@@ -102,8 +114,7 @@ class Ask:
     stand_in: str | None = None
     roles: Mapping[str, Any] | None = None
     role: str | None = None
-    found: dict[tuple[str, str, str | None], tuple[str, list[tuple[str, str]]]] = field(
-        default_factory=dict, compare=False, repr=False)
+    found: dict[tuple[str, str | None, str | None], Found] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -240,7 +251,8 @@ class _Point:
     an ask so far named a URL, or a provider itself and not in front of a
     model id; ``pinned``: the PROVIDER setting did.
     ``general``: the key asked for before anything was chosen, which goes to
-    whichever provider a model id names."""
+    whichever provider a model id names. ``own`` is where the asks lead but for
+    the models they name: a default model that changes does not move it."""
 
     model: str = ""
     provider_id: str | None = None
@@ -255,6 +267,7 @@ class _Point:
     roles: Mapping[str, Any] | None = None
     pick: model_roles.Pick | None = None
     short: str | None = None
+    own: _Point | None = None
 
 
 def _moved(at: _Point, provider_id: str | None, **changes: Any) -> _Point:
@@ -286,14 +299,13 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     if role is None:
         if ask.whole or model_roles.short_name(ask.model) is None:
             return _named(at, ask, env, sources)
-        to, unread = _short(at, ask, None, lookup, sources)
+        to, unread = _meant(at, ask, None, lookup, sources)
         if not to.model:
-            name = model_roles.short_name(ask.model)
-            return replace(to, pick=model_roles.Pick(name, passed=tuple(unread), short=True))
+            return replace(to, pick=model_roles.Pick(model_roles.short_name(ask.model), passed=unread, short=True))
         return to
     written = model_roles.lookup(role, at.roles)
     models = model_roles.entries(role, at.roles)
-    login = providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models)
+    login = providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models, env)
     # Each entry as written, and what is asked for it: a stamp's own model
     # first, then the role's. `here` would send a provider/model with no login
     # to the provider in use.
@@ -325,18 +337,11 @@ def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
            sources: Mapping[str, str]) -> tuple[_Point | None, str]:
     """``at`` on the role's entry ``ask`` names, or None and why it cannot be."""
     stray = False
-    if not ask.role and model_roles.short_name(ask.model):
-        to, unread = _short(at, ask, login, lookup, sources)
+    if not ask.role and (model_roles.short_name(ask.model) or model_roles.FAMILY.fullmatch(ask.model)):
+        to, unread = _meant(at, ask, login, lookup, sources)
         if not to.model:
             return None, (msgs.ROLE_ENTRY_UNREAD.format(unread=model_roles.reasons(unread)) if unread
                           else msgs.ROLE_ENTRY_UNLISTED)
-    elif not ask.role and model_roles.FAMILY.fullmatch(ask.model):
-        key = ask.model, login or "", None
-        model = ask.found[key][0] if key in ask.found else model_roles.model_of(ask.model, login)
-        if model is None:
-            return None, msgs.ROLE_ENTRY_UNLISTED
-        ask.found[key] = model, []
-        to = _named(at, replace(ask, model=model), lookup.env, sources)
     else:
         to = _named(at, ask, lookup.env, sources)
         stray = not ask.role and _stray(at, ask.model, sources)
@@ -345,37 +350,63 @@ def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
     return None, msgs.ROLE_ENTRY_NO_LOGIN
 
 
-def _short(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
-           sources: Mapping[str, str]) -> tuple[_Point, list[tuple[str, str]]]:
-    """`_step` for an ask that names its model by a short name: the one it
-    meant here when it was asked for (`Ask.found`), else the newest one on the
-    provider in use, or on ``login`` with none in use, else on the other
-    logins. With no such model the point has none, and the lists that js could
-    not read come with it."""
+def _meant(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
+           sources: Mapping[str, str]) -> tuple[_Point, tuple[tuple[str, str], ...]]:
+    """`_step` for an ask that names its model by a short name or a family:
+    the one it meant when it was asked for (`Ask.found`), as long as its login
+    is here, else the newest one on the provider in use, or on ``login`` with
+    none in use, else on the other logins. With no such model the point has
+    none, and the lists that js could not read come with it."""
     at = _named(at, replace(ask, model=None), lookup.env, sources)
     at = replace(at, model="", unlogged=None, pick=None, short=None)
-    in_use = "" if _other_url(at) else at.provider_id
-    here = login if in_use is None else in_use
-    key = ask.model, here or "", at.base_url
+    key = ask.model, at.own.provider_id, at.own.base_url
     known = ask.found.get(key)
-    model, unread = known or ("", [])
-    if not model and (known is None or lookup.last):
-        found, left = _short_models(at, here, [ask.model], lookup.env,
-                                    fetch=lookup.fetch and lookup.last and known is None)
-        model = next(iter(found[ask.model]), "")
-        if in_use == "" and at.base_url in dict(left):
+    if known is not None and known.model:
+        if (to := _on_found(at, ask, known, lookup.env, sources)) is not None:
+            return to, ()
+        known = None
+    if known is not None and not lookup.last:
+        return at, known.unread
+    url = _other_url(at)
+    here = "" if url else at.provider_id or login
+    if model_roles.short_name(ask.model):
+        models, left = _short_models(at, here, [ask.model], lookup.env,
+                                     fetch=lookup.fetch and lookup.last and known is None)
+        model = next(iter(models[ask.model]), "")
+        if url and at.base_url in dict(left):
             model = f"/{ask.model}"  # only that server can say whether it has a model of that name itself
-        unread = [(login, dict(unread).get(login, why)) for login, why in left]
-        if known is None and left and not lookup.fetch:
-            lookup.unread = lookup.unread or lookup.last
-        else:
-            ask.found[key] = model, unread
-    if not model:
-        return at, unread
-    provider_id, _, bare = model.partition("/")
-    to = (replace(at, model=bare) if provider_id == in_use else
-          _named(_moved(at, None), Ask(ask.source, model=model, strict=True, beside=ask.beside), lookup.env, sources))
-    return replace(to, short=model_roles.short_name(ask.model)), []
+        provider_id, _, bare = model.partition("/")
+        at_url = not provider_id
+    else:
+        left = []
+        provider_id, _, bare = (model_roles.model_of(ask.model, login) or "").partition("/")
+        at_url = url and provider_id == at.provider_id
+    found = Found(bare, at.provider_id if at_url else provider_id, at_url, tuple(
+        (name, dict(known.unread if known is not None else ()).get(name, why)) for name, why in left))
+    if known is None and left and not (lookup.fetch and lookup.last):
+        lookup.unread = lookup.unread or lookup.last
+    elif bare or key not in ask.found:  # a login that is gone can come back
+        ask.found[key] = found
+    if not bare:
+        return at, found.unread
+    return _on_found(at, ask, found, lookup.env, sources) or at, ()
+
+
+def _on_found(at: _Point, ask: Ask, found: Found, env: Mapping[str, str],
+              sources: Mapping[str, str]) -> _Point | None:
+    """``at`` on the model ``found`` for ``ask``, wherever the models named
+    before it lead now; None when its login is not here."""
+    place = next((place for place in (at, at.own) if place.provider_id == found.provider_id and not _other_url(place)), None)
+    if found.at_url:
+        place = replace(at if at.base_url else at.own, provider_id=found.provider_id)
+    if place is not None:
+        place = replace(place, model=found.model, roles=at.roles, own=at.own)
+    elif not _routed(found.provider_id, env):
+        return None
+    else:
+        model = providers.qualified_model_id(found.provider_id, found.model)
+        place = _named(_moved(at, None), Ask(ask.source, model=model, strict=True, beside=ask.beside), env, sources)
+    return replace(place, short=model_roles.short_name(ask.model))
 
 
 def _other_url(at: _Point) -> bool:
@@ -430,10 +461,15 @@ def _stray(at: _Point, model: str, sources: Mapping[str, str]) -> bool:
             and sources.get("BASE_URL") not in (CONFIG, ENV, FLAG, SET))
 
 
-def _first_login(models: Sequence[str]) -> str | None:
-    """The provider the first of ``models`` that names one names."""
+def _routed(provider_id: str | None, env: Mapping[str, str]) -> bool:
+    """Whether a model id led by ``provider_id`` goes there without a general key."""
+    return _saved_login(provider_id) is not None or has_prefix_env_key(providers.get_provider(provider_id), env)
+
+
+def _first_login(models: Sequence[str], env: Mapping[str, str]) -> str | None:
+    """The first provider with a login that one of ``models`` names."""
     for model in models:
-        if not model_roles.FAMILY.fullmatch(model) and (named := providers.parse_model_prefix(model)[0]):
+        if not model_roles.FAMILY.fullmatch(model) and _routed(named := providers.parse_model_prefix(model)[0], env):
             return named
     return None
 
@@ -495,7 +531,7 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None, *, fetch:
     - Otherwise, with PROVIDER set, such an id goes whole to the provider in
       use, as a gateway's own id, unless the ask says otherwise (`Ask.here`,
       `strict`); or the route is `ModelRoute.unlogged`.
-    - A short name goes to the newest model it means (`_short`), or the route
+    - A short name goes to the newest model it means (`_meant`), or the route
       is one `require` refuses. ``fetch``: a model list it needs that is not
       cached is asked for, which can take seconds. Where a model is named to
       run on it, that is right; what only shows a route, or runs on the REPL's
@@ -517,11 +553,13 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None, *, fetch:
 
 def _fold(asks: Sequence[Ask], lookup: _Lookup) -> tuple[_Point, dict[str, str]]:
     """Where ``asks`` lead to, and which `Ask.source` decided each of FIELDS."""
-    at = _Point()
+    at = _Point(own=_Point())
     sources: dict[str, str] = {}
     last = max((index for index, ask in enumerate(asks) if ask.model), default=0)
     for index, ask in enumerate(asks):
         lookup.last = index == last
+        if ask.source != RESUME:  # a stamp says where the chat was, as a model id would
+            at = replace(at, own=_named(at.own, replace(ask, model=None), lookup.env, sources))
         before, at = at, _step(at, ask, lookup, sources)
         for key, name in FIELDS.items():
             value = getattr(at, name)

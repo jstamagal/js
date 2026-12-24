@@ -62,7 +62,7 @@ from . import (
 )
 from .config import Config, apply_route
 from .conversation import Conversation, compact_and_say
-from .routing import ModelRoute
+from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs
 
@@ -121,6 +121,8 @@ class SubagentWindow(_Launched):
         self._resume: Callable[[str], Awaitable[None]] | None = None
         self._chat: Conversation | None = None
         self.first_route: ModelRoute | None = None
+        # The last /model here while its model list is read; None once the route changed.
+        self.asking: Ask | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
         self.benchmark_dirs: tuple[Path, ...] = ()
@@ -240,11 +242,14 @@ class SubagentWindow(_Launched):
         if self.first_route is not None:
             return apply_route(parent, self.first_route, asks=self.first_route.asks)
         spec = run_assembly.load_spec(subagents.agent_prompt_config(parent, self.agent))
-        model, source = subagents.choose_model(parent, spec, role=subagents.role_of(self.agent, parent))
+        if (role := subagents.role_of(self.agent, parent)) is not None:
+            return apply_route(parent, role, asks=role.asks)
+        model, source = subagents.choose_model(parent, spec)
         return parent if source == "parent" else run_assembly.route(parent, model)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
+        self.asking = None
         chat = self._chat
         if chat is None:
             self.first_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,

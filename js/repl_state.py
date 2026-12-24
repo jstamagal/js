@@ -51,6 +51,8 @@ class ReplState:
     # /model asked for since.
     asked: tuple[routing.Ask, ...] | None = None
     typed: tuple[routing.Ask, ...] = ()
+    # The last /model while its model list is read; None once the route changed.
+    asking: routing.Ask | None = None
     # The live settings store /set, /fset and the config files' startup run write.
     settings: dict = field(default_factory=dict)
     # The `/set` and resumed-session layers of the login-default settings.
@@ -197,7 +199,7 @@ def ask_route(state: ReplState, cfg: Config, typed: Iterable[routing.Ask]) -> No
     in the settings store too: it belongs to the endpoint it was set with. So
     is an effort when the chat moves to a role that brings its own."""
     before, was = _typed(state.typed), state.route(cfg).pick
-    state.typed = tuple(typed)
+    state.typed, state.asking = tuple(typed), None
     route = state.route(cfg)
     sources, pick = route.sources, route.pick
     state.typed = tuple(_without(state.typed, *(

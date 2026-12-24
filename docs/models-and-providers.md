@@ -232,8 +232,9 @@ a list again when a new model is out. A provider that lists a model called exact
 
 **When it is looked up.** When you ask for it: at the start of a chat, with
 `/model opus`, or when a setting that names it changes. The chat then stays on that
-model, whatever a list gains meanwhile, and so do the subagents it starts. A family
-in `MODEL_ROLES` (`gpt-luna >= 6`) works the same.
+model, whatever a list gains or your default becomes meanwhile, and so do the
+subagents it starts; only when you log out of its provider does js look again. A
+family in `MODEL_ROLES` (`gpt-luna >= 6`) works the same.
 
 **To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}`.
 A role always wins over a short name, and `glm flash`, `glm-flash` and `GLM Flash`
