@@ -299,8 +299,7 @@ class ModelPicker:
                 provider_api_key=api_key if api_key is not None else login.provider_api_key,
             )
         try:
-            models = await logins.fetch_models(login)
-            logins.cache_models(provider.id, models)
+            logins.cache_models(provider.id, *await logins.fetch_models_with_metadata(login))
             if self.current_provider() is provider:
                 selected = self.selection()
                 self._load_models(selected["model"] if selected is not None else None)

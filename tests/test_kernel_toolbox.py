@@ -158,7 +158,7 @@ def test_non_string_history_models_do_not_break_listing_or_saving(ctx, model):
 
 def test_save_writes_a_parseable_provenance_header_with_model_note_and_revision(ctx):
     save_global(Path(ctx.cwd), "adder", "def adder(a, b):\n    return a + b\n",
-                         model="qwen", note="first cut", stamp=time.time())
+                         model="qwen", note="first cut")
 
     path = tbmod.layers(Path(ctx.cwd))[0].directory / "adder.py"
     header = saved_header(path)

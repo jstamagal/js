@@ -15,7 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from .capped_process import descendants
+from .capped_process import descendants, kill_pids
 
 # The exit code of a run that was interrupted, as a hold does to an idle one.
 INTERRUPTED = 130
@@ -123,12 +123,6 @@ async def _stderr_tail(stream) -> str:
     return tail.decode("utf-8", errors="replace").strip()
 
 
-def _kill_descendants(descendants: set[int]) -> None:
-    for pid in descendants:
-        with suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
-
-
 async def _stop(process, stderr: asyncio.Task) -> None:
     process.stdin.close()
     children = {pid for pid, _ in descendants(process.pid)}
@@ -146,7 +140,7 @@ async def _stop(process, stderr: asyncio.Task) -> None:
         children.update(pid for pid, _ in descendants(process.pid))
         with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        _kill_descendants(children)
+        kill_pids(children)
         await process.wait()
         await asyncio.gather(drain, stderr)
 
@@ -622,7 +616,7 @@ def _worker() -> int:
             return cli.main()
         finally:
             prompt_run.prompt_client.reset(token)
-            _kill_descendants({pid for pid, _ in descendants(os.getpid())})
+            kill_pids(pid for pid, _ in descendants(os.getpid()))
 
 
 if __name__ == "__main__":

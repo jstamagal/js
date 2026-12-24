@@ -180,7 +180,7 @@ def test_test_login_uses_effective_provider_id(monkeypatch, tmp_logins_dir):
         return Provider()
 
     monkeypatch.setattr(logins.ai, "get_provider", fake_get_provider)
-    models = logins.test_login(
+    models, _ = logins.test_login_with_metadata(
         logins.Login(
             provider_id="my-proxy",
             sdk_provider_id="openai",

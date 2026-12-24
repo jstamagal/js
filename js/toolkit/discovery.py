@@ -11,7 +11,7 @@ from functools import lru_cache
 from string import punctuation
 from typing import Any
 
-from .core import CatalogEntry, Tool, ToolContext
+from .core import CatalogEntry, Tool, ToolContext, sorted_json
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 
@@ -56,10 +56,6 @@ def discovery_tool(surface: Any) -> Tool:
         },
         presentation=Presentation(key=("query",)),
     )
-
-
-def compact_result(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 # A tool's definition as a message carries it: its name, description and
@@ -278,7 +274,7 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
     searching = bool(str(query).strip())
     cap = 8192 if searching else 4096
     result: dict[str, Any] = {"results": [], "total": len(matches), "truncated": False}
-    size = len(compact_result(result).encode("utf-8"))
+    size = len(sorted_json(result).encode("utf-8"))
     cursor = min(offset, len(matches))
     skipped = 0
     while cursor < len(matches):
@@ -288,7 +284,7 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
         if searching or not item.loadable:
             row["description"] = item.description[:160 if item.loadable else 512]
         # Reserve room for pagination metadata even when identifiers are huge.
-        row_size = len(compact_result(row).encode("utf-8"))
+        row_size = len(sorted_json(row).encode("utf-8"))
         if row_size > cap - 256:
             skipped += 1
             cursor += 1
@@ -305,4 +301,4 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
         result.update(truncated=True, next_offset=cursor)
     if not matches:
         result["hint"] = 'Browse with an empty query; narrow with kind or source.'
-    return compact_result(result)
+    return sorted_json(result)

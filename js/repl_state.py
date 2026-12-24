@@ -272,16 +272,7 @@ def emit_repl_event(
     event: str,
     **payload,
 ) -> events.EventEmission:
-    emission = state.events.emit(event, **payload)
-    for result in emission.results:
-        if result.error:
-            telemetry.event(
-                "event_handler_error",
-                event=emission.event,
-                handler=result.hook.handler,
-                error=result.error,
-            )
-    return emission
+    return events.emit_recorded(state.events, telemetry, event, payload)
 
 
 def emit_session_event(state: ReplState, telemetry: runtime.Telemetry, cfg: Config, event: str) -> None:

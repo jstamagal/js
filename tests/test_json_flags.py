@@ -110,10 +110,10 @@ def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir, capsy
 # --------------------------------------------------------------------------
 
 def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
-    # Stub the network boundary (logins.test_login) the way prompt-mode tests
+    # Stub the network boundary (logins.test_login_with_metadata) the way prompt-mode tests
     # stub stream_model, then assert the {"models": [...]} envelope.
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
-    monkeypatch.setattr(logins, "test_login", lambda login: ["m-alpha", "m-beta"])
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (["m-alpha", "m-beta"], {}))
 
     assert sorted(listings.models_json()["models"]) == ["deepseek/m-alpha", "deepseek/m-beta"]
 
@@ -126,7 +126,7 @@ def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, 
     def unreachable(login):
         raise ConnectionError("down")
 
-    monkeypatch.setattr(logins, "test_login", unreachable)
+    monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
     rc = cli.main(["models", "--json"])
     payload = _stdout_json(capsys)
 
@@ -144,7 +144,7 @@ def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, ca
 
     def fake_test_login(login):
         seen.append(login.provider_id)
-        return ["cfg-model"]
+        return ["cfg-model"], {}
 
     logins.save_login(
         logins.Login(
@@ -155,7 +155,7 @@ def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, ca
         )
     )
     monkeypatch.setenv("JS_PROVIDER", "that-provider")
-    monkeypatch.setattr(logins, "test_login", fake_test_login)
+    monkeypatch.setattr(logins, "test_login_with_metadata", fake_test_login)
 
     rc = cli.main(["models", "--json"])
     payload = _stdout_json(capsys)
@@ -183,7 +183,7 @@ def test_models_loads_the_preset_on_its_command_line(monkeypatch, tmp_logins_dir
 
 def test_models_human_output_is_provider_slash_model(monkeypatch, tmp_logins_dir, capsys):
     logins.save_login(logins.Login(provider_id="openai", provider_api_key="sk"))
-    monkeypatch.setattr(logins, "test_login", lambda login: ["gpt-5.4", "gpt-5.5"])
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (["gpt-5.4", "gpt-5.5"], {}))
 
     rc = listings.print_model_list("openai", None)
     out = capsys.readouterr().out
@@ -203,7 +203,7 @@ def test_models_no_arg_covers_every_saved_login(monkeypatch, tmp_logins_dir, cap
     def _no_live(*_a, **_k):
         raise AssertionError("cache hit should avoid a live fetch")
 
-    monkeypatch.setattr(logins, "test_login", _no_live)
+    monkeypatch.setattr(logins, "test_login_with_metadata", _no_live)
     rc = listings.print_model_list(None, SimpleNamespace(provider_id=None))
     out = capsys.readouterr().out
 
@@ -234,7 +234,7 @@ def searchable(monkeypatch, tmp_logins_dir):
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
     logins.cache_models("deepseek", ["deepseek-v4-flash", "deepseek-v4-pro"])
     logins.cache_models("opencode-go", ["GLM-5.1", "deepseek-v4-flash", "kimi-k3"])
-    monkeypatch.setattr(logins, "test_login", lambda login: pytest.fail("cached search went online"))
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: pytest.fail("cached search went online"))
     monkeypatch.setattr(listings, "_models_cached_or_live", _cached_only)
 
 
@@ -369,7 +369,7 @@ def test_text_and_json_model_listings_cover_the_same_cached_routes(monkeypatch, 
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
     logins.cache_models("deepseek", ["a"])
     logins.cache_models("opencode-go", ["b"])
-    monkeypatch.setattr(logins, "test_login", lambda login: pytest.fail("cached listing went online"))
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: pytest.fail("cached listing went online"))
     cfg = SimpleNamespace(provider_id=None)
     assert listings.print_model_list(None, cfg) == 0
     text = [word for word in capsys.readouterr().out.split() if word.startswith(("deepseek/", "opencode-go/"))]

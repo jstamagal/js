@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import display, message_times, output, settings as _settings, usage as usage_mod
+from . import display, events, message_times, output, settings as _settings, usage as usage_mod
 
 
 class TurnEvents:
@@ -39,16 +39,7 @@ class TurnEvents:
         self._emit_sink(event, {**payload, **(sink_extra or {})})
         if self._hooks is None:
             return None
-        emission = self._hooks.emit(event, **payload)
-        for result in emission.results:
-            if result.error:
-                self._telemetry.event(
-                    "event_handler_error",
-                    event=emission.event,
-                    handler=result.hook.handler,
-                    error=result.error,
-                )
-        return emission
+        return events.emit_recorded(self._hooks, self._telemetry, event, payload)
 
     def start(self, message_count: int) -> None:
         self.emit("turn_start", model=self._model, provider_id=self._provider_id, message_count=message_count)

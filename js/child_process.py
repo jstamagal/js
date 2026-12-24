@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import jail, text_layout
-from .capped_process import descendants
+from .capped_process import descendants, kill_pids
 
 
 def environment() -> dict[str, str]:
@@ -73,9 +73,7 @@ async def _stop(process: asyncio.subprocess.Process, output: asyncio.Task) -> No
         children.update(pid for pid, _ in descendants(process.pid))
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        for pid in children:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+        kill_pids(children)
         await output
         process.stdin.close()
         if await process.wait() == -signal.SIGKILL:

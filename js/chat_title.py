@@ -311,8 +311,8 @@ def parse_answer(raw: str) -> tuple[str | None, bool]:
     return line, refine
 
 
-def project_name(cwd: Path | None = None) -> str | None:
-    root = paths.project_root(cwd)
+def project_name() -> str | None:
+    root = paths.project_root()
     return root.name if root is not None else None
 
 
