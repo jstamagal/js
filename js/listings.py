@@ -76,7 +76,7 @@ def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
         known = {provider_id.lower(): provider_id for provider_id in providers.known_provider_ids()}
         for word in term.split():
             if (named := known.get(word.removeprefix("^").partition("/")[0].lower())) is not None:
-                ids.add(providers.normalize_provider_id(named) or named)
+                ids.add(providers.normalize_provider_id(named))
     return sorted(ids)
 
 

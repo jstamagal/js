@@ -166,7 +166,7 @@ def is_name(text: str) -> bool:
 def known_provider(provider_id: str) -> providers.ProviderDef | None:
     """The provider js itself knows under ``provider_id``, or None: a saved
     login of your own is not one."""
-    wanted = _normalize_provider_id(provider_id)
+    wanted = providers.normalize_provider_id(provider_id)
     return next((provider for provider in providers.login_providers() if provider.id == wanted), None)
 
 
@@ -183,7 +183,7 @@ def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
 
 def get_login(provider_id: str) -> Login | None:
     """The stored login for ``provider_id``, or None."""
-    return _current_store().logins.get(_normalize_provider_id(provider_id))
+    return _current_store().logins.get(providers.normalize_provider_id(provider_id))
 
 
 @dataclass
@@ -335,7 +335,7 @@ def _parse_store(ident: tuple, data: dict[str, Any]) -> _Store:
             unusable[provider_id] = raw
             output.notice(msgs.ENV_SETTING_IGNORED, name=f"logins.toml [{provider_id}]", error=exc)
             continue
-        key = _normalize_provider_id(provider_id)
+        key = providers.normalize_provider_id(provider_id) or provider_id
         logins[key], tables[key] = login, raw
     return _Store(ident, logins, unusable | tables)
 
@@ -459,7 +459,7 @@ def save_login(login: Login) -> None:
 
 def _save_into(store: _Store, login: Login) -> None:
     """Write ``store`` back with ``login`` in it, under the caller's store lock."""
-    login = replace(login, provider_id=_normalize_provider_id(login.provider_id))
+    login = replace(login, provider_id=providers.normalize_provider_id(login.provider_id))
     previous = store.logins.get(login.provider_id)
     if previous is not None:
         login = replace(
@@ -502,7 +502,7 @@ def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | 
     """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():
         store = _read_store(strict=True)
-        current = store.logins.get(_normalize_provider_id(provider_id))
+        current = store.logins.get(providers.normalize_provider_id(provider_id))
         if current is None:
             return None
         updated = update(current)
@@ -510,17 +510,13 @@ def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | 
         return updated
 
 
-def _normalize_provider_id(provider_id: str) -> str:
-    return providers.normalize_provider_id(provider_id) or provider_id
-
-
 def rename_login(provider_id: str, new_provider_id: str) -> bool:
     """Move a saved login and its cache under the store lock, refusing collisions."""
-    provider_id = _normalize_provider_id(provider_id)
+    provider_id = providers.normalize_provider_id(provider_id)
     new_provider_id = new_provider_id.strip()
     if not is_name(new_provider_id):
         raise ValueError("Provider names must use letters, digits, '.', '_' or '-'.")
-    new_provider_id = _normalize_provider_id(new_provider_id)
+    new_provider_id = providers.normalize_provider_id(new_provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
         login = store.logins.get(provider_id)
@@ -560,7 +556,7 @@ def remove_login(provider_id: str) -> bool:
     Raises LoginsCorruptError instead of proceeding if the existing file
     fails to parse.
     """
-    provider_id = _normalize_provider_id(provider_id)
+    provider_id = providers.normalize_provider_id(provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
         existed = provider_id in store.logins
@@ -780,7 +776,7 @@ def login_path() -> Path:
 
 
 def login_for_provider(provider_id: str | None, base_url: str | None, api_key: str | None) -> Login:
-    canonical_id = providers.normalize_provider_id(provider_id) or provider_id
+    canonical_id = providers.normalize_provider_id(provider_id)
     if not canonical_id:
         raise ValueError(msgs.NO_PROVIDER_SET.said())
     saved = load_logins().get(canonical_id)
