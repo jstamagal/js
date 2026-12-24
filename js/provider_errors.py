@@ -9,6 +9,7 @@ import ai
 import httpx2
 
 from . import messages as msgs, model_roles, routing
+from .text_bytes import elide
 
 if TYPE_CHECKING:
     from .retry import StreamLimits
@@ -64,11 +65,7 @@ OUTPUT_CAP_FINISH = "length"
 
 def _detail(exc: BaseException) -> str:
     text = " ".join(str(exc).split())
-    if not text:
-        return exc.__class__.__name__
-    if len(text) > 220:
-        return text[:219].rstrip() + "…"
-    return text
+    return elide(text, 220) if text else exc.__class__.__name__
 
 
 def friendly_provider_error(
