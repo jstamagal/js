@@ -756,17 +756,6 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
     return model_ids, metadata
 
 
-async def fetch_models(login: Login) -> list[str]:
-    """Fetch model ids from a provider; raises on failure."""
-    models, _metadata = await fetch_models_with_metadata(login)
-    return models
-
-
-def test_login(login: Login) -> list[str]:
-    """Validate a login by fetching its model list. Returns models or raises."""
-    return asyncio.run(fetch_models(login))
-
-
 def test_login_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCacheMetadata]]:
     """Validate a login and return fetched models plus best-effort metadata."""
     return asyncio.run(fetch_models_with_metadata(login))
@@ -810,4 +799,4 @@ def login_for_provider(provider_id: str | None, base_url: str | None, api_key: s
 
 
 def models_for_provider(provider_id: str | None, base_url: str | None, api_key: str | None) -> list[str]:
-    return test_login(login_for_provider(provider_id, base_url, api_key))
+    return test_login_with_metadata(login_for_provider(provider_id, base_url, api_key))[0]

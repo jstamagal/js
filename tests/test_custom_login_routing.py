@@ -329,9 +329,9 @@ def test_openrouter_lists_models_using_its_env_key(monkeypatch, tmp_path, capsys
         assert login.effective_provider_id == "openai"
         assert login.provider_base_url == "https://openrouter.ai/api/v1"
         assert login.provider_api_key == "openrouter-env-key"
-        return [model]
+        return [model], {}
 
-    monkeypatch.setattr(logins, "test_login", list_models)
+    monkeypatch.setattr(logins, "test_login_with_metadata", list_models)
     assert js(monkeypatch, "models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]
 
