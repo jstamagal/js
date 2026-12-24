@@ -1343,6 +1343,32 @@ def test_a_path_directory_that_is_a_symlink_shows_in_the_jail(jailed, tmp_path, 
     assert run_shell(f"ls {linked}; linked-tool", jailed) == (0, "again\nlinked-tool\nfound\n")
 
 
+def test_hiding_one_entry_of_a_read_only_bind_keeps_its_others(jailed, tmp_path):
+    """The read-only bind lies in a writable one, whose own mount the blank covers."""
+    shelf = tmp_path / "data" / "shelf"
+    (shelf / "secret").mkdir(parents=True)
+    (shelf / "secret" / "key").write_text("key\n")
+    (shelf / "note.txt").write_text("shown\n")
+    jailed.jail_bind = (f"{shelf.parent}:rw", f"{shelf}:ro")
+    jailed.jail_hide = (str(shelf / "secret"),)
+
+    assert run_shell(f"cd {shelf}; ls . secret; cat note.txt; touch new 2>/dev/null || echo refused", jailed) == (
+        0, ".:\nnote.txt\nsecret\n\nsecret:\nshown\nrefused\n")
+
+
+def test_a_spilled_result_reads_back_where_the_js_home_is_under_tmp(jailed, tmp_path, monkeypatch):
+    results = tmp_path / "js-home" / "tool-results"
+    monkeypatch.setattr(jail, "_RESULT_DIRS", {})
+    jail.share_results(results)
+    results.mkdir(parents=True)
+    (results / "result.txt").write_text("whole\n")
+
+    assert run_shell(f"cat {results}/result.txt", jailed) == (0, "whole\n")
+    assert jailed.resolve_path(str(results / "result.txt")) == results / "result.txt"
+    with pytest.raises(jail.JailError, match="read-only"):
+        jailed.resolve_path(str(results / "result.txt"), write=True)
+
+
 @needs_bwrap
 @pytest.mark.parametrize("rw", [False, True])
 def test_an_added_symlink_inside_dir_shows_what_it_names(jailed, tmp_path, rw):

@@ -366,37 +366,33 @@ def unshown_roots(view: str) -> list[Path]:
     return [Path("/", name) for name in sorted(names) if Path("/", name) not in shown]
 
 
-def _root_args(network: set[Path], view: str = "full") -> list[str]:
-    """bwrap arguments for the jail's /, on bwrap's own root (made read-only
-    at the end) unless the host / is bound whole.
+# One mount of the jail, as bwrap is told it: the option, the host path (for a
+# symlink, its target) when there is one, and the path in the jail, which is
+# last. The rows apply in order: a later one covers what it is mounted on.
+_Row = tuple[str, ...]
+_COVERS = {"--tmpfs", "--bind", "--bind-try", "--ro-bind", "--ro-bind-try"}
+
+
+def _as_it_is(path: Path, at: Path, link: bool) -> _Row:
+    """The row that shows host path ``path`` at ``at``, read-only: a symlink
+    (``link``) as the same symlink."""
+    return ("--symlink", os.readlink(path), str(at)) if link else ("--ro-bind-try", str(path), str(at))
+
+
+def _root_rows(network: set[Path], view: str = "full") -> list[_Row]:
+    """The jail's /, on bwrap's own root (made read-only at the end) unless
+    the host / is bound whole.
 
     `full`: the host / bound read-only, or, with a network mount directly in
     /, each other entry of / bound one by one and the mount an empty
-    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries, a symlink as
-    the same symlink, and a fresh /proc. Read from /'s own listing; no
-    network mount is looked into."""
-    if view == "system":
-        out = []
-        for path in system_dirs():
-            if path in network:
-                out += ["--dir", str(path)]
-            elif path.is_symlink():
-                out += ["--symlink", os.readlink(path), str(path)]
-            else:
-                out += ["--ro-bind-try", str(path), str(path)]
-        return [*out, "--proc", "/proc"]
-    if _binds_whole_root(network):
-        return ["--ro-bind", "/", "/"]
-    out: list[str] = []
-    for entry in os.scandir("/"):
-        path = Path(entry.path)
-        if path in network:
-            out += ["--dir", str(path)]
-        elif entry.is_symlink():
-            out += ["--symlink", os.readlink(path), str(path)]
-        else:
-            out += ["--ro-bind-try", str(path), str(path)]
-    return out
+    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries and a fresh
+    /proc. Read from /'s own listing; no network mount is looked into."""
+    if view != "system" and _binds_whole_root(network):
+        return [("--ro-bind", "/", "/")]
+    entries = system_dirs() if view == "system" else [Path(entry.path) for entry in os.scandir("/")]
+    rows = [("--dir", str(path)) if path in network else _as_it_is(path, path, path.is_symlink())
+            for path in entries]
+    return [*rows, ("--proc", "/proc")] if view == "system" else rows
 
 
 def _network_parents(network: set[Path], other_hidden: list[Path]) -> list[Path]:
@@ -419,59 +415,63 @@ def _network_parents(network: set[Path], other_hidden: list[Path]) -> list[Path]
     return parents
 
 
-def _mask_network_mounts(network: set[Path], other_hidden: list[Path]) -> list[str]:
-    """bwrap arguments that leave every network mount out of the jail without
-    mounting anything on it: mounting over a mount point looks the mount up,
-    and a dead NFS server stalls that lookup for seconds on every command.
-    The mount's parent directory gets a tmpfs instead, and the parent's other
-    entries are bound back, read from the parent's own listing (no stat of a
-    network mount). A mount inside another hidden tree needs nothing."""
-    out: list[str] = []
+def _mask_network_mounts(network: set[Path], other_hidden: list[Path]) -> list[_Row]:
+    """Leave every network mount out of the jail without mounting anything on
+    it: mounting over a mount point looks the mount up, and a dead NFS server
+    stalls that lookup for seconds on every command. The mount's parent
+    directory gets a tmpfs instead, and the parent's other entries are bound
+    back, read from the parent's own listing (no stat of a network mount). A
+    mount inside another hidden tree needs nothing."""
+    out: list[_Row] = []
     for parent in _network_parents(network, other_hidden):
-        out += ["--tmpfs", str(parent), *_bind_back(parent, network)]
+        out += [("--tmpfs", str(parent)), *_rebuild(parent, parent, network)]
     return out
 
 
-def _read_only_covers(argv: list[str], covers: list[Path]) -> list[str]:
-    """``--remount-ro`` for each tmpfs in ``covers`` that bwrap ``argv``
-    still shows: a tmpfs that stands in for a read-only directory (its
-    entries bound back) is made read-only once everything is mounted in it.
-    One with a later mount at or above it is left as it is: that mount is
-    what shows there now."""
-    mount_ops = {"--tmpfs": 1, "--bind": 2, "--bind-try": 2, "--ro-bind": 2, "--ro-bind-try": 2}
-    out: list[str] = []
-    for cover in dict.fromkeys(covers):
-        last = max((i for i, arg in enumerate(argv[:-1])
-                    if arg == "--tmpfs" and argv[i + 1] == str(cover)), default=None)
-        if last is None:
-            continue
-        later = [Path(argv[i + mount_ops[arg]]) for i, arg in enumerate(argv) if i > last
-                 and arg in mount_ops and i + mount_ops[arg] < len(argv)]
-        if not any(_under(cover, target) for target in later):
-            out += ["--remount-ro", str(cover)]
-    return out
+def _covering(rows: list[_Row], path: Path) -> _Row | None:
+    """The mount that shows at jail path ``path``: the last one at or above it."""
+    return next((row for row in reversed(rows) if row[0] in _COVERS and _under(path, Path(row[-1]))), None)
 
 
-def _bind_back(directory: Path, network: set[Path]) -> list[str]:
-    """bwrap arguments that show ``directory``'s entries again under a tmpfs,
-    leaving out the network mounts in it (each stays an empty directory)."""
-    out: list[str] = []
+def _read_only_covers(rows: list[_Row], covers: list[Path]) -> list[_Row]:
+    """A tmpfs that stands in for a read-only directory (its entries bound
+    back) is made read-only once everything is mounted in it, unless a later
+    mount at or above it is what shows there now."""
+    return [("--remount-ro", str(cover)) for cover in dict.fromkeys(covers)
+            if _covering(rows, cover) == ("--tmpfs", str(cover))]
+
+
+def _rebuild(parent: Path, at: Path, network: set[Path], hidden: frozenset[Path] = frozenset(),
+             kept: list[Path] = [], blank: Callable[[Path], _Row] | None = None,  # noqa: B006 - never changed
+             whole: Callable[[Path, Path], None] | None = None) -> list[_Row]:
+    """Show ``parent``'s entries again at jail path ``at``, under a tmpfs: a
+    network mount as an empty directory, one of ``hidden`` as an empty one
+    (a file by the row ``blank`` gives), and an entry holding either rebuilt
+    the same way, unless it holds a hidden path and more than `_REBUILD_MAX`
+    entries: then it is bound whole and ``whole`` is told. The ``kept`` jail
+    paths are left to their own bind, which goes on top."""
+    out: list[_Row] = []
     try:
-        entries = list(os.scandir(directory))
+        entries = list(os.scandir(parent))
     except OSError:
         return out
     for entry in entries:
-        path = Path(entry.path)
-        if path in network:
-            out += ["--dir", str(path)]
+        path, here = parent / entry.name, at / entry.name
+        if any(_under(here, root) for root in kept):
             continue
         try:
-            if entry.is_symlink():
-                out += ["--symlink", os.readlink(path), str(path)]
-            elif any(_under(point, path) for point in network):
-                out += ["--dir", str(path), *_bind_back(path, network)]
+            holds_network = any(_under(point, path) for point in network)
+            if path in hidden:
+                out.append(("--dir", str(here)) if entry.is_dir(follow_symlinks=False) else blank(here))
+            elif path in network:
+                out.append(("--dir", str(here)))
+            elif entry.is_symlink() or not (holds_network or any(_under(p, path) for p in hidden)):
+                out.append(_as_it_is(path, here, entry.is_symlink()))
+            elif not holds_network and _many_entries(path):
+                out.append(_as_it_is(path, here, False))
+                whole(path, here)
             else:
-                out += ["--ro-bind-try", str(path), str(path)]
+                out += [("--dir", str(here)), *_rebuild(path, here, network, hidden, kept, blank, whole)]
         except OSError:
             continue
     return out
@@ -612,10 +612,11 @@ class _Layout:
         if _under(path, self.js_tmp):
             return self.jail.js_tmp / path.relative_to(self.js_tmp)
         # Over the private /tmp come DIR and the binds, a hidden tree (it stays
-        # hidden) and a PATH directory.
+        # hidden), the tool results and a PATH directory.
         if (not _under(path, Path("/tmp"))
                 or any(_under(path, b.path) or _under(path, real) for b, real in self.explicit.items())
                 or any(_under(path, root) for root in self.hidden_roots)
+                or any(_under(path, b.path) for b in self.results)
                 or any(_under(real_path(path), d) for d in self.path_dirs)):
             return path
         return self.jail.tmp / path.relative_to("/tmp")
@@ -799,7 +800,7 @@ class Jail:
              extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
              tty: bool = False, gpu: bool = False, hide: object = None, view: str = "full") -> list[str]:
         """``argv`` wrapped to run in the jail, whose / is ``view``
-        (`JAIL_ROOT`: `full` or `system`, `_root_args`).
+        (`JAIL_ROOT`: `full` or `system`, `_root_rows`).
 
         ``env_path`` is the PATH the command runs with; its directories under a
         hidden tree or the host /tmp are bound back read-only. ``extra_ro``/``extra_rw`` bind
@@ -816,16 +817,15 @@ class Jail:
         # The entries of / the view leaves out are out of the jail like a
         # hidden tree, but get no tmpfs: nothing shows where they were.
         unshown = unshown_roots(view)
-        private = ["--bind", str(self.js_tmp), str(js_tmp), "--bind", str(self.private), str(self.private)]
-        out = [self.bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts",
-               "--unshare-cgroup-try", *_root_args(network, view), "--dev", "/dev"]
+        private = [("--bind", str(self.js_tmp), str(js_tmp)), ("--bind", str(self.private), str(self.private))]
+        rows = [*_root_rows(network, view), ("--dev", "/dev")]
         if gpu:
-            out += ["--dev-bind-try", "/dev/dri", "/dev/dri", "--ro-bind-try", "/sys", "/sys"]
-        out += ["--bind", str(self.tmp), "/tmp"]
+            rows += [("--dev-bind-try", "/dev/dri", "/dev/dri"), ("--ro-bind-try", "/sys", "/sys")]
+        rows.append(("--bind", str(self.tmp), "/tmp"))
         # The host /tmp is replaced whole by the private one: a network mount
         # under it is already out of the jail.
         masked = [*(root for root in hidden if root not in network), Path("/tmp"), *unshown]
-        out += _mask_network_mounts(network, masked)
+        rows += _mask_network_mounts(network, masked)
         # A home on a network mount still gets its writable tmpfs: the mask
         # above already covers the mount, so the tmpfs lands on the cover.
         # The homes get theirs in every view: programs write their dotfiles there.
@@ -834,8 +834,8 @@ class Jail:
             if root not in homes and any(_under(root, gone) for gone in unshown):
                 continue
             if root not in network or (root in homes and not _under(root, Path("/tmp"))):
-                out += ["--tmpfs", str(root)]
-        out += private
+                rows.append(("--tmpfs", str(root)))
+        rows += private
 
         # Each bind with the path it resolves to.
         writable = {Bind(Path(p), True): real_path(Path(p)) for p in extra_rw}
@@ -862,11 +862,12 @@ class Jail:
         # /jail add entry, or a PATH directory.
         own = {**{b: b.path for b in layout.results}, **{Bind(p): real_path(p) for p in given}, **writable}
         plan, placeholders = self._mount_plan(layout, binds, own, replaced, unshown)
-        out += plan
         # The selected profile's private tmp and the private directory go on
         # top of DIR, the binds and the blanks.
-        out += private
-        out += _read_only_covers(out, [*_network_parents(network, masked), *placeholders])
+        rows += [*plan, *private]
+        rows += _read_only_covers(rows, [*_network_parents(network, masked), *placeholders])
+        out = [self.bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+               *itertools.chain.from_iterable(rows)]
         # A read-only bind over /tmp (`"/tmp"` in JAIL_BIND, to read files the
         # operator left there) covers the private one; temp files go to the
         # private one where it still shows, under the private directory.
@@ -907,8 +908,8 @@ class Jail:
         return [str(p) for p in dict.fromkeys(deny)], [str(p) for p in dict.fromkeys(allow)]
 
     def _mount_plan(self, layout: _Layout, binds: dict[Bind, Path], own: dict[Bind, Path],
-                    replaced: list[Path], unshown: list[Path]) -> tuple[list[str], list[Path]]:
-        """bwrap arguments for the binds and the `JAIL_HIDE` blanks, in one
+                    replaced: list[Path], unshown: list[Path]) -> tuple[list[_Row], list[Path]]:
+        """The rows of the binds and the `JAIL_HIDE` blanks, in one
         order: outer paths first, so a writable bind (DIR, a :rw entry) inside
         a blanked or covered tree is mounted again on top and keeps its mode.
 
@@ -930,9 +931,9 @@ class Jail:
         entry of / that the view leaves out (``unshown``) needs nothing either,
         unless a bind shows it.
 
-        Returns the arguments and the jail paths of the covered parents."""
+        Returns the rows and the jail paths of the covered parents."""
         hides, network = layout.hides, layout.network
-        ops: list[tuple[int, int, list[str]]] = []
+        shown: list[_Row] = []
 
         def area(path: Path) -> Bind | None:
             """The innermost bind showing host path ``path``, or None."""
@@ -960,7 +961,7 @@ class Jail:
             if at != bind.path and any(_under(at, other.path) and (other.rw or not bind.rw)
                                        for other, own_real in binds.items() if other.path == own_real):
                 continue  # another bind shows what the link names
-            ops.append((len(at.parts), 1, ["--bind-try" if bind.rw else "--ro-bind-try", str(at), str(at)]))
+            shown.append(("--bind-try" if bind.rw else "--ro-bind-try", str(at), str(at)))
 
         # The binds mounted at a path reached through a symlink.
         linked = {bind: at for bind, at in binds.items() if bind.path != at and spot(bind.path) == bind.path}
@@ -978,7 +979,13 @@ class Jail:
                     out_views.setdefault(bind.path / real.relative_to(real_at), bind.rw)
             return list(out_views.items())
 
-        empty = self.private / "empty"
+        def blank(at: Path) -> _Row:
+            """An empty file nothing may write, at jail path ``at``."""
+            empty = self.private / "empty"
+            if not empty.exists():
+                empty.touch(mode=0o444)
+            return ("--ro-bind", str(empty), str(at))
+
         placeholders: dict[Path, Path] = {}   # jail path of a covered parent -> host parent
         direct: list[Path] = []               # jail paths blanked where they are
         for hidden in hides:
@@ -1006,71 +1013,30 @@ class Jail:
                 placeholders.setdefault(at, parent)
             # A bind of the hidden path itself, through a symlink, is blanked at the link.
             direct += [bind.path for bind, real_at in linked.items() if exists and _under(real_at, hidden)]
-        hidden_set = set(hides)
 
-        writable_roots = [spot(bind.path) for bind in binds if bind.rw]
+        def blank_inside(path: Path, at: Path) -> None:
+            direct.extend(at / p.relative_to(path) for p in hides if _under(p, path) and os.path.lexists(p))
 
-        def rebuild(parent: Path, at: Path) -> None:
-            """Bind ``parent``'s entries back at ``at`` (under a tmpfs): a
-            hidden entry as an empty one, a network mount as an empty
-            directory, and an entry holding either rebuilt the same way,
-            unless it has more than `_REBUILD_MAX` entries: then it is bound
-            whole and its hidden paths are blanked in place. DIR and a
-            writable bind are left to their own bind, which goes on top."""
-            try:
-                entries = list(os.scandir(parent))
-            except OSError:
-                return
-            for entry in entries:
-                real_entry, entry_at = parent / entry.name, at / entry.name
-                depth = len(entry_at.parts)
-                if any(_under(entry_at, root) for root in writable_roots):
-                    continue
-                try:
-                    if real_entry in hidden_set:
-                        if entry.is_dir(follow_symlinks=False):
-                            ops.append((depth, 0, ["--dir", str(entry_at)]))
-                        else:
-                            if not empty.exists():
-                                empty.touch(mode=0o444)
-                            ops.append((depth, 0, ["--ro-bind", str(empty), str(entry_at)]))
-                    elif real_entry in network:
-                        ops.append((depth, 0, ["--dir", str(entry_at)]))
-                    elif entry.is_symlink():
-                        ops.append((depth, 0, ["--symlink", os.readlink(real_entry), str(entry_at)]))
-                    elif (not any(_under(p, real_entry) for p in network)
-                          and any(_under(p, real_entry) for p in hidden_set)
-                          and _many_entries(real_entry)):
-                        ops.append((depth, 0, ["--ro-bind-try", str(real_entry), str(entry_at)]))
-                        direct.extend(entry_at / p.relative_to(real_entry) for p in hidden_set
-                                      if _under(p, real_entry) and os.path.lexists(p))
-                    elif any(_under(p, real_entry) for p in (*hidden_set, *network)):
-                        ops.append((depth, 0, ["--dir", str(entry_at)]))
-                        rebuild(real_entry, entry_at)
-                    else:
-                        ops.append((depth, 0, ["--ro-bind-try", str(real_entry), str(entry_at)]))
-                except OSError:
-                    continue
-
+        writable = [spot(bind.path) for bind in binds if bind.rw]
+        rebuilt: list[_Row] = []
+        covers: list[_Row] = []
         for at, parent in placeholders.items():
             if any(_under(parent, point) for point in network) or at in network:
                 continue
-            ops.append((len(at.parts), 2, ["--tmpfs", str(at)]))
-            rebuild(parent, at)
-        out: list[str] = []
-        for _depth, _order, args in sorted(ops, key=lambda op: (op[0], op[1])):
-            out += args
-        if direct and not empty.exists():
-            empty.touch(mode=0o444)
+            covers.append(("--tmpfs", str(at)))
+            rebuilt += _rebuild(parent, at, network, frozenset(hides),
+                                [root for root in writable if _under(root, at)], blank, blank_inside)
+        # Outer paths first; at one path a bind covers a rebuilt entry, and a
+        # tmpfs both.
+        out = sorted([*rebuilt, *shown, *covers], key=lambda row: len(Path(row[-1]).parts))
         for target in sorted(dict.fromkeys(direct), key=lambda p: len(p.parts)):
-            out += (["--tmpfs", str(target)] if real_path(target).is_dir()
-                    else ["--ro-bind", str(empty), str(target)])
+            out.append(("--tmpfs", str(target)) if real_path(target).is_dir() else blank(target))
         blanked = [*direct, *hides]
         for bind, real_bind in sorted(own.items(), key=lambda item: len(item[0].path.parts)):
             if any(real_bind != b and _under(real_bind, b) for b in blanked) or any(
                     _under(real_bind, p) for p in placeholders.values()):
                 src = str(spot(bind.path, blanked, own))
-                out += ["--bind-try" if bind.rw else "--ro-bind-try", src, src]
+                out.append(("--bind-try" if bind.rw else "--ro-bind-try", src, src))
         return out, list(placeholders)
 
     def self_test(self, *, setting: object = (), hide: object = None) -> str | None:
