@@ -1336,12 +1336,6 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     return jail
 
 
-def child_workspace(jail: Jail) -> dict:
-    """``jail`` as JSON for a child js process: its DIR and `/jail add` binds,
-    which the child enters a jail of its own with (`enter`)."""
-    return {"root": str(jail.root), "added": [bind.spec() for bind in jail.added]}
-
-
 def _activate(jail: Jail) -> None:
     """Make ``jail`` the one this process's tools run in, leaving any other."""
     global ACTIVE
