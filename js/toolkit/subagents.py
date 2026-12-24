@@ -559,11 +559,10 @@ async def _run_one_task_async(
         prompt_spec = await asyncio.to_thread(prepared)
         # How full its tree is: on its place note, its chat's first record
         # and its start event.
-        tree_started, tree_max = subagent_budget.held(worker, subagent_budget.tree_cap(parent_context))
+        tree = tree_started, tree_max = subagent_budget.held(worker, subagent_budget.tree_cap(parent_context))
         # Its system prompt opens with where it stands, so the agent's own
         # prompt stays the last word on its delivery and the task stays the
         # user message as given. Siblings of one call get the same note.
-        tree = tree_started, tree_max
         note = call.notes.get(tree)
         if note is None:
             note = call.notes[tree] = _place_note(total, parent_context, tree, _starts_subagents(registry))
@@ -795,15 +794,9 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
 
 def _waited_on(owner: str) -> bool:
     """What a subagent waits for before it ends: a task it stopped waiting
-    on to answer a message (`_cut_short`), or an observer still reading a
-    worker it started."""
-    return bool(_cut_short(owner)) or observer.pending(owner)
-
-
-def _cut_short(owner: str) -> list[task_jobs.TaskJob]:
-    """``owner``'s tasks it stopped waiting on to answer a message, still
-    running or with a result it has not had (`_left_running`)."""
-    return [job for job in task_jobs.outstanding(owner) if job.cut_short]
+    on to answer a message (`_left_running`), still running or with a result
+    it has not had, or an observer still reading a worker it started."""
+    return any(job.cut_short for job in task_jobs.outstanding(owner)) or observer.pending(owner)
 
 
 def close_child_tools(child_context: ToolContext) -> None:
@@ -1035,11 +1028,7 @@ def _when_idle(context: ToolContext) -> str:
 def _in_background(background: Any, context: ToolContext) -> bool:
     """Always on where results come back (`_results_come_back`); elsewhere
     ``background`` as given, off when unset."""
-    if _results_come_back(context):
-        return True
-    if background is None or background == "":
-        return False
-    return _flag(background)
+    return _results_come_back(context) or _flag(background)
 
 
 # The handle that names every interrupted subagent of the caller.
@@ -1332,25 +1321,13 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
     caller's agent.yaml `subagents:` is refused before anything starts."""
     patterns = getattr(tool.handler, "_js_subagents", None)
     agent_id = str(args.get("agent_id", "")).strip()
-    if _job_action(args.get("action", "run")) == "run" and patterns is not None and not may_start(agent_id, patterns):
+    if _job_action(args.get("action", "run")) == "run" and not may_start(agent_id, patterns):
         names = ", ".join(name for name, _ in getattr(tool.handler, "_js_agents", ())) or "none"
         return (f"ERROR: this agent may start only the agents its agent.yaml `subagents:` names, "
                 f"and {agent_id!r} is not one of them. agent_id is one of: {names}")
-    return await task_async(
-        tasks=args.get("tasks"),
-        agent_id=str(args.get("agent_id", "")).strip(),
-        session_id=args.get("session_id"),
-        model=args.get("model", ""),
-        background=args.get("background"),
-        action=args.get("action", "run"),
-        handle=args.get("handle"),
-        timeout=args.get("timeout"),
-        context=context,
-        reasoning=args.get("reasoning", ""),
-        message=args.get("message", ""),
-        detail=args.get("detail"),
-        labels=args.get("labels"),
-    )
+    taken = ("tasks", "session_id", "model", "background", "action", "handle", "timeout", "reasoning", "message",
+             "detail", "labels")
+    return await task_async(agent_id=agent_id, context=context, **{name: args[name] for name in taken if name in args})
 
 
 def _task_params(flags: tuple[str, ...]) -> dict:
@@ -1403,7 +1380,6 @@ def _handler(agents: tuple[tuple[str, str], ...], patterns: tuple[str, ...] | No
     def run(*args: Any, **kwargs: Any) -> str:
         return task(*args, **kwargs)
 
-    run._js_fan_out = True  # type: ignore[attr-defined]
     run._js_agents = agents  # type: ignore[attr-defined]
     run._js_subagents = patterns  # type: ignore[attr-defined]
     return run
