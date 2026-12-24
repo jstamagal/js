@@ -89,3 +89,23 @@ def test_a_fork_knows_the_chat_and_leaves_it_alone(tmp_path, monkeypatch):
     said = [[str(each["content"]) for each in body["messages"] if each["role"] == "user"] for _, body in requests]
     assert [len(each) for each in said] == [1, 2, 2]
     assert "first" in said[1][0] and "in the fork" in said[1][1] and "in the source" in said[2][1]
+
+
+def test_a_replayed_call_through_tool_discovery_is_the_tool_it_ran(tmp_path, monkeypatch):
+    replies = _script(_call("tool_discovery", load="read"),
+                      _call("tool_discovery", call="read", arguments={"file_path": "workspace-note.txt"}),
+                      ({"content": "It says note."}, "stop"))
+    with model_server(replies) as (base_url, _requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "read:lazy")
+
+        async def run():
+            first, live = _agent()
+            session = (await first.new_session(str(workspace))).session_id
+            await first.prompt(session, _said("what is in the note?"))
+            second, client = _agent()
+            await second.load_session(session, str(workspace))
+            return [[each.title for each in told.updates if isinstance(each, acp.ToolCallStart)]
+                    for told in (live, client)]
+
+        live, replayed = asyncio.run(run())
+    assert replayed == live

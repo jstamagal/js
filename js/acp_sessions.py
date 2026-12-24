@@ -24,6 +24,7 @@ from . import (
     skills,
 )
 from .acp_updates import TurnUpdates
+from .toolkit.discovery import DISCOVERY_TOOL_NAME
 
 # The name `session/new` gives a chat.
 ACP_NAME = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
@@ -140,6 +141,15 @@ async def replay(chat: Path, updates: TurnUpdates) -> None:
             await _reply(message, results, updates)
 
 
+def _called(name: str, args: Any) -> tuple[str, Any]:
+    """The tool a saved call ran: one reached through tool_discovery's `call`
+    is that tool's own call, as it is while a turn runs."""
+    given = headless._arguments(args)
+    if name == DISCOVERY_TOOL_NAME and isinstance(given, dict) and given.get("call"):
+        return str(given["call"]).strip(), given.get("arguments") or {}
+    return name, args
+
+
 async def _reply(message: dict, results: dict[Any, dict], updates: TurnUpdates) -> None:
     updates._next_message()
     thought = message.get("reasoning_content") or "\n\n".join(
@@ -149,7 +159,7 @@ async def _reply(message: dict, results: dict[Any, dict], updates: TurnUpdates) 
     await updates.emit({"type": "text", "delta": _words(message)})
     for call in message.get("tool_calls") or ():
         function = call.get("function") or {}
-        name, args = str(function.get("name") or ""), function.get("arguments")
+        name, args = _called(str(function.get("name") or ""), function.get("arguments"))
         result = results.get(call.get("id"), {}).get("content") or ""
         made = await updates.start_tool({"id": call.get("id"), "name": name, "arguments": args})
         made.workers_due = 0  # its subagents have long ended
