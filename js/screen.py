@@ -964,12 +964,6 @@ def build_app(
         # A frame follows every key's handler: prompt_toolkit asks for it.
         return lambda event: act(*args)
 
-    def _window_command(line: str):
-        def handler(event) -> None:
-            on_line(line)
-            event.app.invalidate()
-        return handler
-
     def _window_goto(event) -> None:
         if input_buffer.text.strip():
             input_buffer.append_to_history()
@@ -1033,8 +1027,8 @@ def build_app(
         "window_active": Handler(_window_active),
         "window_up": Handler(_act(windows.up)),
         "window_goto": Handler(_window_goto),
-        "window_list": Handler(_window_command("/window")),
-        "window_keys": Handler(_window_command("/window keys")),
+        "window_list": Handler(_act(on_line, "/window")),
+        "window_keys": Handler(_act(on_line, "/window keys")),
         "window_hide": Handler(_act(windows.hide)),
         "window_kill": Handler(lambda event: windows.kill(windows.current)),
         # Without an agents pane the agents key does nothing.
