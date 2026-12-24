@@ -10,12 +10,17 @@ import os
 import sys
 from pathlib import Path
 
-from . import config, demo, fset, messages as msgs, settings
+from . import config, fset, messages as msgs, settings
+
+# The demo's groups, in order (`js.demo.GROUPS`), and the word for all of
+# them: here, since `js.demo` loads the whole screen.
+GROUPS = ("conversation", "tools", "notices", "chrome", "colors")
+ALL = "all"
 
 
 def parser() -> argparse.ArgumentParser:
     p = msgs.ArgumentParser(prog="js demo", allow_abbrev=False, description=msgs.COMMAND_DEMO.words())
-    groups = ", ".join(demo.GROUPS)
+    groups = ", ".join(GROUPS)
     p.add_argument("groups", nargs="*", metavar="GROUP", help=msgs.DEMO_OPT_GROUPS.words(groups=groups))
     p.add_argument("-o", "--output", metavar="FILE", help=msgs.DEMO_OPT_OUTPUT.words())
     p.add_argument("--width", type=int, metavar="N", help=msgs.DEMO_OPT_WIDTH.words())
@@ -28,6 +33,8 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str]) -> int:
     p = parser()
     args = p.parse_args(argv)
+    from . import demo
+
     groups, refused = demo.parse_groups(args.groups)
     if refused is not None:
         p.error(refused)

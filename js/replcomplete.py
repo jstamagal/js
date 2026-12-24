@@ -181,9 +181,9 @@ class JsCompleter(Completer):
         if source == "path":
             return path_candidates(token), len(token)
         if source == "demo":
-            from . import demo
+            from . import demo_cli
 
-            return _prefix([*demo.GROUPS, demo.ALL], token), len(token)
+            return _prefix([*demo_cli.GROUPS, demo_cli.ALL], token), len(token)
         return [], len(token)
 
     def get_completions(self, document, complete_event):
