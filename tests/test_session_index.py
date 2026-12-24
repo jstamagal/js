@@ -110,6 +110,19 @@ def test_an_entry_made_in_pieces_is_the_entry_made_whole(tmp_path, seed):
             assert _stored(path) == (*session_index.entry(session_text.parse(path)), path.stat().st_size), step
 
 
+def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path):
+    path = _session(tmp_path / "proj")
+    append_title(path, "before")
+    assert session_text.title_shown(path) == "before"
+    shown = []
+    with session_text._entry(path).lock:
+        session_store.append(path, {"kind": "title", "ts": 1.0, "title": "after"})
+        drawing = threading.Thread(target=lambda: shown.append(session_text.title_shown(path)), daemon=True)
+        drawing.start()
+        drawing.join(10)
+    assert shown == ["before"] and session_text.title_shown(path) == "after"
+
+
 def test_a_piece_is_not_added_to_an_entry_another_js_made_since(tmp_path):
     path = _session(tmp_path / "proj")
     _say(path, "first", "one")

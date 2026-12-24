@@ -741,6 +741,20 @@ def current(session_file: Path) -> _Transcript:
         return parsed.transcript
 
 
+def title_shown(session_file: Path) -> str | None:
+    """The chat's title for a screen that is drawn now: while a thread takes
+    in what the chat gained, which in a long one lasts, the title before that."""
+    parsed = _entry(session_file)
+    if parsed.lock.acquire(blocking=False):
+        try:
+            parsed.catch_up(session_file)
+        except OSError:
+            return None
+        finally:
+            parsed.lock.release()
+    return parsed.transcript.title
+
+
 def _index(session_file: Path, parsed: _Parsed) -> None:
     """Store the kept parse of ``session_file`` in the session index: what
     came since the entry there was made, or all of it."""
