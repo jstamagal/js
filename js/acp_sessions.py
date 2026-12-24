@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from . import (
     memory,
     paths,
     session_binary,
+    session_catalog,
     session_index,
     session_store,
     skills,
@@ -102,6 +104,25 @@ def hide(chat: Path) -> None:
             (chat / name).unlink(missing_ok=True)
         if not any(chat.iterdir()):
             chat.rmdir()
+
+
+def fork(chat: Path, copy: Path, cwd: Path) -> None:
+    """Make ``copy`` a chat with all that was said in ``chat``."""
+    last = None
+    if (record_file := session_store.session_file_of(chat)).exists():
+        with session_store.journal(record_file) as stream:
+            for _, _, record in session_store.records(stream) if stream is not None else ():
+                if record is not None and record.get("kind") == "message" and session_store.on_path(record):
+                    last = record["id"]
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    if last is None:
+        copy.mkdir()
+    else:
+        start = session_catalog.first_metadata(record_file) or {}
+        branch = session_catalog.branch_session(record_file, last, cwd=cwd, agent=start.get("agent"), mode="-p")
+        shutil.move(session_store.chat_of(branch), copy)
+    if (chat / "model").exists():
+        shutil.copyfile(chat / "model", copy / "model")
 
 
 async def replay(chat: Path, updates: TurnUpdates) -> None:

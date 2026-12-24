@@ -71,3 +71,21 @@ def test_closing_a_session_ends_its_turn(tmp_path, monkeypatch):
                 return (await turn).stop_reason
 
         assert asyncio.run(run()) == "cancelled"
+
+
+def test_a_fork_knows_the_chat_and_leaves_it_alone(tmp_path, monkeypatch):
+    with model_server(lambda _body, number: ({"content": f"Reply {number}."}, "stop")) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+
+        async def run():
+            agent, _ = _agent()
+            source = (await agent.new_session(str(workspace))).session_id
+            await agent.prompt(source, _said("first"))
+            fork = (await agent.fork_session(source, str(workspace))).session_id
+            await agent.prompt(fork, _said("in the fork"))
+            await agent.prompt(source, _said("in the source"))
+
+        asyncio.run(run())
+    said = [[str(each["content"]) for each in body["messages"] if each["role"] == "user"] for _, body in requests]
+    assert [len(each) for each in said] == [1, 2, 2]
+    assert "first" in said[1][0] and "in the fork" in said[1][1] and "in the source" in said[2][1]

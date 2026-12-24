@@ -193,7 +193,8 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Transport**: ACP v1 JSON-RPC over stdio, 4 MiB message limit; js's own
   stdout is moved to stderr while serving.
 - **Methods**: `initialize`, `session/new`, `session/load`,
-  `session/resume`, `session/list`, `session/close`, `session/delete`,
+  `session/resume`, `session/fork` (at the end of the chat), `session/list`,
+  `session/close`, `session/delete`,
   `session/set_config_option`, `session/prompt`, `session/cancel`. Not
   implemented: `authenticate`, `session/set_mode`.
 - **List, load, delete** (`js/acp_sessions.py`): the list has ACP chats and

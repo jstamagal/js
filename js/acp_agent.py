@@ -279,7 +279,7 @@ class Agent:
                 load_session=True,
                 session_capabilities=acp.SessionCapabilities(
                     resume=acp.SessionResumeCapabilities(), list=acp.SessionListCapabilities(),
-                    delete=acp.SessionDeleteCapabilities(), close=acp.SessionCloseCapabilities()),
+                    fork=acp.SessionForkCapabilities(), delete=acp.SessionDeleteCapabilities(), close=acp.SessionCloseCapabilities()),
                 prompt_capabilities=acp.PromptCapabilities(embedded_context=True, image=True),
             ),
         )
@@ -314,6 +314,23 @@ class Agent:
                                   TurnUpdates(self.connection, session_id, path, shows=self.shows))
         self._tell_commands(session_id, path)
         return acp.LoadSessionResponse(config_options=options)
+
+    async def fork_session(
+        self, session_id: str, cwd: str, cursor_id: str | None = None, mcp_servers: list | None = None, **kwargs: Any,
+    ) -> acp.ForkSessionResponse:
+        if cursor_id is not None:
+            raise RequestError.invalid_params({"message": "js forks a session at its end"})
+        path, servers = _cwd(cwd), _servers(mcp_servers or [])
+        source = self.sessions.get(session_id)
+        chat = acp_sessions.marker(source.cwd if source is not None else path, session_id)
+        if not chat.is_dir():
+            raise RequestError.resource_not_found(session_id)
+        forked = uuid4().hex
+        copy = acp_sessions.marker(path, forked)
+        await asyncio.to_thread(acp_sessions.fork, _restored(chat), copy, path)
+        self.sessions[forked] = Session(path, servers)
+        self._tell_commands(forked, path)
+        return acp.ForkSessionResponse(session_id=forked, config_options=self._options(path, _chosen(copy)))
 
     async def list_sessions(self, cwd: str | None = None, cursor: str | None = None,
                             **kwargs: Any) -> acp.ListSessionsResponse:
