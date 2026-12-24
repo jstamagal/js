@@ -5,7 +5,7 @@ day a new generation ships."""
 
 from __future__ import annotations
 
-from js import model_metadata
+from js import model_catalog, model_metadata
 from js.config import vision_enabled_for_model
 
 
@@ -29,10 +29,10 @@ def test_text_only_models_stay_disabled():
 
 def test_the_makers_modalities_beat_a_resellers(monkeypatch):
     rows = (
-        model_metadata._ModelRow("zai", "glm-9", 1_000_000, 131072, None, "glm", "2027-01-01", False),
-        model_metadata._ModelRow("resellerx", "glm-9", 1_000_000, 131072, None, "glm", "2027-01-01", True),
+        model_catalog.ModelRow("zai", "glm-9", 1_000_000, 131072, None, "glm", "2027-01-01", False),
+        model_catalog.ModelRow("resellerx", "glm-9", 1_000_000, 131072, None, "glm", "2027-01-01", True),
     )
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
 
     assert model_metadata.accepts_image_input("cpa/glm-9-high") is False
 
@@ -56,7 +56,7 @@ def test_knob_forces_vision_on_or_off():
 
 
 def _rows(*rows):
-    return tuple(model_metadata._ModelRow(*row) for row in rows)
+    return tuple(model_catalog.ModelRow(*row) for row in rows)
 
 
 def test_a_finetune_or_a_short_name_answers_as_its_family(monkeypatch):
@@ -69,7 +69,7 @@ def test_a_finetune_or_a_short_name_answers_as_its_family(monkeypatch):
         ("meta", "llama-4-scout", 10_000_000, 65536, None, "llama", "2025-04-05", True),
         ("meta", "llama-4-maverick", 1_000_000, 65536, None, "llama", "2025-04-05", True),
     )
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
 
     for name in ("qwen4-35b", "qwen4-35b-unbound", "Qwen4-35B-A3B", "qwen/qwen4-35b-a3b"):
         assert model_metadata.accepts_image_input(name) is True
@@ -90,7 +90,7 @@ def test_a_reseller_row_is_outvoted_by_any_row_that_takes_image(monkeypatch):
         ("r1", "text-9", 8192, 8192, None, "text", "2026-06-09", False),
         ("r2", "text-9", 131072, 8192, None, "text", "2026-06-09", False),
     )
-    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+    monkeypatch.setattr(model_metadata, "_rows", lambda word: rows)
 
     assert model_metadata.accepts_image_input("gemma-4-12b-it") is True
     assert model_metadata.accepts_image_input("gemma-4-12b") is True

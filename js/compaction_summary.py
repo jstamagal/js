@@ -225,9 +225,8 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
     """The output cap a summary request to ``model`` sends:
     COMPACTION_SUMMARY_TOKENS_MAX, held to the model's own output limit where
     that is known."""
-    cap = compaction_settings.get_int(
-        cfg, "COMPACTION_SUMMARY_TOKENS_MAX",
-        max_value=compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX"))
+    cap = min(compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_TOKENS_MAX"),
+              compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX"))
     known = model_metadata.resolve_max_output(model, provider_id)
     return min(cap, known) if known else cap
 
@@ -294,14 +293,8 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
     current history. When `replay_messages` can extend that request to
     ``history``, the summary request replays it."""
 
-    route = routing.resolve_model_route(
-        model,
-        configured_provider_id=cfg.provider_id,
-        configured_base_url=cfg.provider_base_url,
-        configured_api_key=cfg.provider_api_key,
-        configured_headers=cfg.provider_headers,
-        explicit_model=True,
-    )
+    ask = routing.Ask("compaction", model=model, whole=model == cfg.model, here=True, beside=True)
+    route = routing.require(routing.resolve((*routing.asks_of(cfg), ask)))
     extra = ""
     if focus:
         extra += f'\nFocus: {focus.strip()}\n'

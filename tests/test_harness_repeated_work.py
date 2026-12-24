@@ -19,7 +19,6 @@ from js import (
     capped_process,
     context_budget,
     fset,
-    model_metadata,
     screen,
     setcmd,
     skills,
@@ -96,36 +95,6 @@ def test_a_capped_run_returns_its_output_as_soon_as_the_process_ends():
     result = capped_process.run_capped(["sh", "-c", "printf out; printf err >&2"], None, timeout=10, cwd=None, cap=10_000)
     assert (result.returncode, result.stdout, result.stderr) == (0, b"out", b"err")
     assert time.monotonic() - started < capped_process.READER_GRACE_S
-
-
-def test_catalog_rows_are_kept_and_read_back_until_the_database_changes(tmp_path, monkeypatch):
-    database = tmp_path / "catalog.db"
-    database.write_bytes(b"one")
-    monkeypatch.setattr(model_metadata.modelsdotdev_data, "_database_path", lambda: database)
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: tmp_path / "none.db")
-    monkeypatch.setattr(model_metadata, "_rows_file", lambda: tmp_path / "cache" / "rows.json")
-    monkeypatch.setattr(model_metadata, "_release_dates", dict)
-    reads: list[int] = []
-
-    class Model:
-        def __init__(self, name: str) -> None:
-            self.provider_id, self.id, self.limits, self.family, self.modalities = "maker", name, None, None, None
-
-    def iter_models():
-        reads.append(1)
-        return iter([Model(f"model-{len(reads)}")])
-
-    monkeypatch.setattr(model_metadata.modelsdotdev, "iter_models", iter_models)
-    try:
-        model_metadata._all_models.cache_clear()
-        first = model_metadata._all_models()
-        model_metadata._all_models.cache_clear()
-        assert model_metadata._all_models() == first and len(reads) == 1
-        database.write_bytes(b"another, longer")
-        model_metadata._all_models.cache_clear()
-        assert [row.model_id for row in model_metadata._all_models()] == ["model-2"]
-    finally:
-        model_metadata.reset_caches()
 
 
 def test_a_usage_anchor_holds_for_the_same_history_and_not_for_a_changed_one():

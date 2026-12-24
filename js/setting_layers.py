@@ -18,9 +18,10 @@ Precedence, lowest to highest:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ from .settings import (
     SettingSpec,
     child_key,
     env_names_for,
+    knob,
     package_settings,
     seed_defaults,
     set_dotted,
@@ -67,7 +69,7 @@ def parse_extra_arg(arg: str, settings: dict | None = None) -> tuple[tuple[str, 
         value, error = coerce_value(spec, raw_value)
         if error is not None:
             raise ValueError(msgs.EXTRA_BAD_VALUE.said(key=spec.key, error=error))
-        return spec.path, value
+        return (spec.key,), value
     key = child_key(key)
     spec = map_spec(key)
     if spec is None:
@@ -89,38 +91,36 @@ def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
 # Env layer
 # ---------------------------------------------------------------------------
 
-def apply_env_overrides(settings: dict, env: dict[str, str] | None = None) -> dict:
+def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None) -> dict:
     """Overlay env vars onto ``settings``: each setting's ``JS_<KEY>``, or
-    its ``spec.env`` name when ``JS_<KEY>`` is not set."""
+    its ``spec.env`` name when ``JS_<KEY>`` is not set. A ``JS_BASE_URL`` in
+    the ``-u`` form gives MODEL, PROVIDER, BASE_URL and API_KEY together."""
     source = env if env is not None else os.environ
-    endpoint = _env_endpoint(source)
-    for spec in REGISTRY:
-        if endpoint is not None and spec.key in endpoint:
-            if endpoint[spec.key] is not _SKIP_ENV:
-                set_dotted(settings, spec.path, endpoint[spec.key])
-            continue
-        missing = object()
-        value = env_value(spec, source, missing, warn=True)
-        if value is not missing:
-            set_dotted(settings, spec.path, value)
+    missing = object()
+    in_url = endpoint_uri.is_endpoint_form(source.get("JS_BASE_URL", ""))
+    values = {spec.key: value for spec in REGISTRY if not (in_url and spec.key == "BASE_URL")
+              and (value := env_value(spec, source, missing, warn=True)) is not missing}
+    if in_url:
+        try:
+            endpoint = endpoint_uri.from_env(source, settings={**settings, **{
+                key: value for key, value in values.items() if key == "ENDPOINT_DEFAULT_KEY"}})
+        except endpoint_uri.EndpointSpecError as exc:
+            output.notice(msgs.ENV_SETTING_IGNORED, name="JS_BASE_URL", error=exc)
+        else:
+            values |= {"MODEL": endpoint.model, "PROVIDER": endpoint.provider_id,
+                       "BASE_URL": endpoint.base_url, "API_KEY": endpoint.api_key}
+    with one_layer(settings):
+        settings.update(values)
     return settings
 
 
-_SKIP_ENV = object()
-
-
-def _env_endpoint(env: Mapping[str, str]) -> dict[str, Any] | None:
-    """MODEL, PROVIDER, BASE_URL and API_KEY from a ``JS_BASE_URL`` written in
-    the ``-u`` form; None for a plain base URL, or one js cannot read (named)."""
+def endpoint_model(env: Mapping[str, str]) -> str | None:
+    """The model a ``JS_BASE_URL`` in the ``-u`` form names; None without one."""
     try:
-        spec = endpoint_uri.from_env(env)
-    except endpoint_uri.EndpointSpecError as exc:
-        output.notice(msgs.ENV_SETTING_IGNORED, name="JS_BASE_URL", error=exc)
-        return {"BASE_URL": _SKIP_ENV}
-    if spec is None:
+        endpoint = endpoint_uri.from_env(env)
+    except endpoint_uri.EndpointSpecError:
         return None
-    return {"MODEL": spec.model, "PROVIDER": spec.provider_id,
-            "BASE_URL": spec.base_url, "API_KEY": spec.api_key}
+    return endpoint.model if endpoint is not None else None
 
 
 def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *, warn: bool = False) -> Any:
@@ -229,11 +229,57 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
         if not path.exists():
             continue
         if settings_file.is_settings_file(path):
-            settings_file.apply_file(path, settings, warnings)
+            with one_layer(settings):
+                settings_file.apply_file(path, settings, warnings)
         else:
-            apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands,
-                       baseline=copy.deepcopy(settings))
+            baseline = copy.deepcopy(settings)
+            with one_layer(settings):
+                apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands, baseline=baseline)
     return warnings
+
+
+@contextlib.contextmanager
+def aside() -> Iterator[None]:
+    """A block that loads config files to see what they give, and leaves the
+    live /fset entries and banner as they were (a BANNER line speaks the
+    banner as it loads)."""
+    banner = msgs.BANNER
+    try:
+        with fset.held():
+            yield
+    finally:
+        msgs.set_banner(banner)
+
+
+class _Below(str):
+    """A value the layers below left, while the next one is laid over them."""
+
+
+@contextlib.contextmanager
+def one_layer(settings: dict) -> Iterator[None]:
+    """The body lays one layer over ``settings``. A key belongs to the endpoint
+    it was set with, so a layer that names another provider than the layers
+    below it does not take their URL or key, and one that names another URL
+    gets ENDPOINT_DEFAULT_KEY in place of their key, as a -u URL without a key
+    does: no login's or environment's key follows it there. A key set with
+    neither is the general one and stays."""
+    provider, url = settings.get("PROVIDER"), settings.get("BASE_URL")
+    settings.update({key: _Below(settings[key]) for key in ("BASE_URL", "API_KEY") if settings.get(key)})
+    try:
+        yield
+    finally:
+        below = [key for key in ("BASE_URL", "API_KEY") if isinstance(settings.get(key), _Below)]
+        moved = bool(provider) and settings.get("PROVIDER") != provider
+        for key in below:
+            if moved:
+                del settings[key]
+            else:
+                settings[key] = str(settings[key])
+        if not moved and "API_KEY" in below and url and settings.get("BASE_URL") != url:
+            if settings.get("BASE_URL"):
+                settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
+            else:
+                del settings["API_KEY"]
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
@@ -250,59 +296,56 @@ def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
 # The layers each list of config files was last collected with, to collect it
 # again (`collect_again`) or to lay over a config layer the REPL ran
 # (`over_jsrc_layer`).
-_COLLECTED: dict[tuple[Path, ...], tuple[dict[str, str] | None, list[str] | None]] = {}
+_COLLECTED: dict[tuple[Path, ...], tuple[Mapping[str, str] | None, tuple[str, ...]]] = {}
+
+
+def collect_files(paths: list[Path], warnings: list[str] | None = None) -> dict:
+    """defaults/settings.json < the config files ``paths``, in order. The
+    /fset entries they set are rebuilt with the settings. ``warnings``
+    receives the loader's diagnostics."""
+    settings = seed_defaults()
+    fset.reset()
+    diagnostics = load_config_files(paths, settings)
+    if warnings is not None:
+        warnings.extend(diagnostics)
+    return settings
+
+
+def overlay(settings: dict, paths: list[Path], env: Mapping[str, str] | None = None,
+            extras: Iterable[str] | None = None) -> dict:
+    """Lay the environment, then the --extra arguments, over ``settings``,
+    what the config files ``paths`` gave; and remember both for ``paths``."""
+    extras = tuple(extras or ())
+    apply_env_overrides(settings, env=env)
+    with one_layer(settings):
+        apply_cli_extras(settings, extras)
+    _COLLECTED[tuple(paths)] = (env, extras)
+    return settings
 
 
 def collect_settings(
     config_paths: list[Path] | None = None,
-    env: dict[str, str] | None = None,
-    extras: list[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    extras: Iterable[str] | None = None,
     *,
     warnings: list[str] | None = None,
 ) -> dict:
     """Run precedence: defaults/settings.json < config files (in order) < env
-    < CLI extras.
-
-    ``config_paths`` defaults to the home's ``settings.json`` and ``jsrc``.
-    ``js.config.from_env`` passes every layer's files explicitly
-    (`js.config.config_files`). If supplied, ``warnings`` receives the
-    loader's diagnostics.
-    """
-    settings = seed_defaults()
-
-    # The /fset entries the config files set are rebuilt with the settings.
-    fset.reset()
-
+    < CLI extras. ``config_paths`` defaults to the home's ``settings.json``
+    and ``jsrc``; a run passes every layer's (`js.config.config_files`)."""
     paths = config_paths if config_paths is not None else _paths.home_config_files()
-    diagnostics = load_config_files(paths, settings)
-    if warnings is not None:
-        warnings.extend(diagnostics)
-
-    apply_env_overrides(settings, env=env)
-    if extras:
-        apply_cli_extras(settings, extras)
-    _COLLECTED[tuple(paths)] = (env, list(extras) if extras else None)
-    return settings
+    return overlay(collect_files(paths, warnings), paths, env, extras)
 
 
 def collect_again(paths: list[Path]) -> dict:
     """The settings ``paths`` give under the env and CLI layers they were last
-    collected with (`collect_settings`); the config files alone when they
-    were never collected."""
-    if tuple(paths) not in _COLLECTED:
-        settings = seed_defaults()
-        load_config_files(paths, settings)
-        return settings
-    env, extras = _COLLECTED[tuple(paths)]
-    return collect_settings(paths, env=env, extras=extras)
+    collected with (`overlay`); the config files alone when they were never
+    collected."""
+    return over_jsrc_layer(paths, collect_files(paths))
 
 
 def over_jsrc_layer(paths: list[Path], layer: dict) -> dict:
     """``layer``, the settings the config files ``paths`` set, under the env and
     CLI layers they were last collected with."""
-    settings = copy.deepcopy(layer)
-    env, extras = _COLLECTED.get(tuple(paths), ({}, None))
-    apply_env_overrides(settings, env=env)
-    if extras:
-        apply_cli_extras(settings, extras)
-    return settings
+    env, extras = _COLLECTED.get(tuple(paths), ({}, ()))
+    return overlay(copy.deepcopy(layer), paths, env, extras)

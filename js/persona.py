@@ -18,6 +18,7 @@ from . import (
     model_profiles,
     paranoid,
     paths,
+    routing,
     secret_patterns,
     session_store,
     settings,
@@ -25,9 +26,8 @@ from . import (
 )
 from .agent_files import AGENT_MANIFEST
 from .cli_options import current
-from .config import apply_route
+from .config import asked
 from .promptexpand import Confinement, expand_prompt, session_variables
-from .routing import resolve_model_route
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
@@ -388,32 +388,14 @@ def load_prompt_spec(
 
 
 
-def agent_model_applies(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) -> bool:
-    """Whether the agent's agent.yaml `model:` picks the model: it names one,
-    no ``model`` was given for this run, and the operator pinned none."""
-    agent_model = getattr(prompt_spec, "model", "") if prompt_spec is not None else ""
-    pinned = getattr(cfg, "explicit_model" if config_pins else "invocation_model", False)
-    return bool(agent_model) and model is None and not pinned
-
-
 def apply_agent_model(cfg, prompt_spec, model: str | None, *, config_pins: bool = True):
-    """``cfg`` routed to the agent's agent.yaml `model:`, unless the operator
-    pinned a model. -m, a JS_* env var and --extra always pin; a jsrc `MODEL`
-    pins only when ``config_pins``."""
-    if not agent_model_applies(cfg, prompt_spec, model, config_pins=config_pins):
+    """``cfg`` routed to the agent's agent.yaml `model:`, unless this run names
+    ``model`` or the operator pinned one. A JS_* env var and --extra always
+    pin; a jsrc `MODEL` pins only when ``config_pins``."""
+    pins = (routing.ENV, routing.FLAG, *((routing.CONFIG,) if config_pins else ()))
+    if model is not None or not prompt_spec.model or routing.asks_of(cfg)[0].source in pins:
         return cfg
-
-    route = resolve_model_route(
-        prompt_spec.model,
-        configured_provider_id=cfg.provider_id,
-        configured_base_url=cfg.provider_base_url,
-        configured_api_key=cfg.provider_api_key,
-        unscoped_api_key=getattr(cfg, "unscoped_api_key", None),
-        configured_headers=getattr(cfg, "provider_headers", {}),
-        explicit_model=True,
-        prefix_overrides_provider=not getattr(cfg, "explicit_provider", False),
-    )
-    return apply_route(cfg, route)
+    return asked(cfg, routing.Ask(f"agent {cfg.agent_id}", model=prompt_spec.model))
 
 
 def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:

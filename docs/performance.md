@@ -285,7 +285,7 @@ A start that found the catalog older than `MODEL_CATALOG_AGE_MAX` downloaded
 models.dev and rebuilt the database before the first prompt, and waited out
 the failure when offline (0.4 s here for a refused connection, a download and
 13,000 rows written otherwise). A lookup now uses the catalog there is and
-returns in a millisecond or two; `python -m js.catalog_refresh` is started
+returns in a millisecond or two; `python -m js.model_catalog` is started
 detached, at most once in five minutes across every js process, holds a lock
 while it works, and prints nothing. Running processes drop their lookups when
 the database file changes. `--refresh-model-catalog` and

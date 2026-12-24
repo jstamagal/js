@@ -24,6 +24,7 @@ from js import (
     settings,
     tool_display,
     toolstats,
+    turn_settings,
 )
 from js.headless import tool_result_summary
 from js.history_record import history_to_ai_messages
@@ -33,7 +34,7 @@ from js.toolkit.core import Output, ToolContext, ToolOutput, ToolResult
 from js.toolkit.tool_screen import ScreenResult, outcome_of, tool_output
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
-TABLE = ToolContext().shell_answer_exits
+TABLE = turn_settings.answer_exits(settings.default_value("SHELL_ANSWER_EXITS"))
 
 
 def _shell_result(code: int, output: str = "") -> str:

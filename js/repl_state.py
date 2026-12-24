@@ -4,19 +4,16 @@ carries live settings into the state, and the `on` events a state emits."""
 
 from __future__ import annotations
 
-import os
 import threading
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from . import (
     events,
     login_defaults,
-    logins,
     messages as msgs,
-    providers,
     routing,
     run_assembly,
     runtime,
@@ -24,7 +21,7 @@ from . import (
     turn_settings,
 )
 from .compaction import AutoCompactState
-from .config import Config, _norm_effort, apply_route, vision_enabled_for_model
+from .config import Config, _norm_effort, apply_route
 from .toolkit import policy as tool_policy
 
 if TYPE_CHECKING:
@@ -46,18 +43,11 @@ class ReplState:
     # The conversation and the system prompt it is sent with.
     messages: list[dict] = field(default_factory=list)
     system: str = ""
-    # The route the next turn takes. `model_source` names where `model` came
-    # from when it is not the settings store's MODEL (the --model flag, the
-    # agent's agent.yaml, the /model command), for the effective /set view.
-    model: str | None = None
-    model_source: str | None = None
-    provider_id: str | None = None
-    provider_base_url: str | None = None
-    provider_api_key: str | None = None
-    has_unscoped_api_key: bool = False
-    # Route fields selected interactively outside the settings store.
-    route_overrides: set[str] = field(default_factory=set)
-    provider_headers: dict[str, str] = field(default_factory=dict)
+    # What the route is resolved from (`routing.resolve`), in order: the asks
+    # the run started with (None: the session Config's), then what /set and
+    # /model asked for since.
+    asked: tuple[routing.Ask, ...] | None = None
+    typed: tuple[routing.Ask, ...] = ()
     # The live settings store /set, /fset and the config files' startup run write.
     settings: dict = field(default_factory=dict)
     # The `/set` and resumed-session layers of the login-default settings.
@@ -113,13 +103,13 @@ class ReplState:
         """The Config a turn started now runs with: ``cfg`` on the live route
         and settings, and the login-default settings resolved over every layer
         (login_defaults)."""
-        active = self.config_for_route(cfg)
+        asks = self.asks(cfg)
+        active = apply_route(cfg, routing.resolve(asks), settings=self.settings, asks=asks)
         agent_default, agent = login_defaults.agent_layers(self.prompt_spec)
         return login_defaults.for_turn(replace(
             active,
             **turn_settings.project(self.settings, fallback=active),
             settings=self.settings,
-            has_unscoped_api_key=self.has_unscoped_api_key,
             reasoning_effort=live_reasoning_effort(self.settings, active.reasoning_effort),
             layer_agent_default=agent_default,
             layer_agent=agent,
@@ -127,43 +117,19 @@ class ReplState:
             layer_resume=dict(self.live_resume),
         ))
 
-    def config_for_route(self, cfg: Config) -> Config:
-        """``cfg`` on the live model and provider fields, routed."""
-        model = self.model
-        if not (isinstance(model, str) and model):
-            model = cfg.model
-        try:
-            route = routing.resolve_model_route(
-                model,
-                configured_provider_id=self.provider_id,
-                configured_base_url=self.provider_base_url,
-                configured_api_key=self.provider_api_key,
-                configured_headers=self.provider_headers,
-                env=os.environ,
-                explicit_model=True,
-                use_saved_login=False,
-                parse_prefix=not (getattr(cfg, "literal_model", False) and model == cfg.model
-                                  and self.provider_id == cfg.provider_id),
-            )
-        except routing.ProviderNotLoggedInError:
-            # A live `/model vendor/x` naming an un-logged-in provider with nothing
-            # pinned can't resolve. This runs on every /set display and tool-registry
-            # sync, not just turns, so it must never crash: carry the raw request with
-            # no provider so the turn surfaces the friendly not-logged-in error at the
-            # model boundary instead.
-            route = routing.ModelRoute(model=model, provider_id=None, base_url=None, api_key=None)
-        route_vision = vision_enabled_for_model(
-            route.model, self.settings, provider_id=route.provider_id, base_url=route.base_url)
-        if (
-            route.model != cfg.model
-            or route.provider_id != cfg.provider_id
-            or route.base_url != cfg.provider_base_url
-            or route.api_key != cfg.provider_api_key
-            or route.headers != getattr(cfg, "provider_headers", {})
-            or route_vision != cfg.vision_enabled
-        ):
-            return apply_route(cfg, route, settings=self.settings)
-        return cfg
+    def asks(self, cfg: Config) -> tuple[routing.Ask, ...]:
+        """Everything the route of a turn started now is resolved from."""
+        return (*self.loaded(cfg), *self.typed)
+
+    def loaded(self, cfg: Config) -> tuple[routing.Ask, ...]:
+        """The asks the run started with, first what its settings ask."""
+        return routing.asks_of(cfg) if self.asked is None else self.asked
+
+    def route(self, cfg: Config) -> routing.ModelRoute:
+        """The route a turn started now takes. One without a login for its
+        model's provider has no provider (`ModelRoute.unlogged`), and its
+        turn is refused when it sends."""
+        return routing.resolve(self.asks(cfg))
 
 
 def live_reasoning_effort(live_settings: dict, default: str | None) -> str | None:
@@ -207,49 +173,73 @@ def disabled_skills(state: ReplState) -> tuple[str, ...]:
     return turn_settings.project(state.settings)["skills_disabled"]
 
 
-def model_from_live_settings(live_settings: dict) -> str | None:
-    raw = _settings.get_dotted(live_settings, ("MODEL",), None)
-    return raw if isinstance(raw, str) and raw else None
+def _typed(asks: Iterable[routing.Ask]) -> set[str]:
+    """The route fields the /set lines among ``asks`` hold."""
+    return {name for ask in asks if ask.source == routing.SET for name in routing.FIELDS.values() if getattr(ask, name)}
 
 
-def sync_model_from_live_settings(state: ReplState) -> None:
-    model = model_from_live_settings(state.settings)
-    if model is not None:
-        state.model = model
-        # The store now drives the model, so it is no longer a flag/command override.
-        state.model_source = None
+def _without(asks: Iterable[routing.Ask], *names: str) -> list[routing.Ask]:
+    """``asks`` without each /set of one of the fields ``names``."""
+    return [ask for ask in asks if not _typed([ask]) & set(names)]
 
 
-def provider_from_live_settings(live_settings: dict) -> tuple[str | None, str | None, str | None]:
-    def _value(path: tuple[str, str]) -> str | None:
-        raw = _settings.get_dotted(live_settings, path, None)
-        return raw if isinstance(raw, str) and raw else None
+def ask_route(state: ReplState, cfg: Config, typed: Iterable[routing.Ask]) -> None:
+    """Make ``typed`` what was asked of the route since the start. A URL or
+    key /set before the route moved to another provider or URL is forgotten,
+    in the settings store too: it belongs to the endpoint it was set with."""
+    before = _typed(state.typed)
+    state.typed = tuple(typed)
+    sources = state.route(cfg).sources
+    state.typed = tuple(_without(state.typed, *(
+        routing.FIELDS[key] for key in ("BASE_URL", "API_KEY") if sources.get(key) != routing.SET)))
+    baseline = cfg.settings if isinstance(cfg.settings, dict) else {}
+    for key, name in routing.FIELDS.items():
+        if name in before - _typed(state.typed):
+            state.settings[key] = baseline.get(key)
 
-    return (
-        _value(("PROVIDER",)),
-        _value(("BASE_URL",)),
-        _value(("API_KEY",)),
-    )
+
+def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:
+    """A typed `/set KEY value`, which the store holds now, or `/set -KEY`
+    (``unset``): that takes each /set of KEY back out, and with PROVIDER or
+    BASE_URL each URL and key set after it, which went with it."""
+    name, value = routing.FIELDS[key], state.settings.get(key) or None
+    if value is not None and not unset:
+        typed = [*state.typed, routing.Ask(routing.SET, here=True, **{name: value})]
+    else:
+        at = next((at for at, ask in enumerate(state.typed) if name in _typed([ask])), len(state.typed))
+        follows = {"provider_id": ("base_url", "api_key"), "base_url": ("api_key",)}.get(name, ())
+        typed = [*state.typed[:at], *_without(state.typed[at:], name, *follows)]
+        if name == "model":
+            # The store held the picked model as it holds a /set one.
+            typed = [ask for ask in typed if ask.source != routing.PICK]
+        elif value is not None or not unset:
+            # `/set KEY ""` empties what the run loaded; `/set -KEY` puts it back.
+            first, *rest = state.loaded(cfg)
+            state.asked = (replace(first, **{name: value}), *rest)
+    ask_route(state, cfg, typed)
+    state.settings[key] = value
 
 
-def sync_provider_from_live_settings(state: ReplState, changed_keys: list[str]) -> None:
-    provider_id, base_url, api_key = provider_from_live_settings(state.settings)
-    changed = set(changed_keys)
-    if "PROVIDER" in changed:
-        state.route_overrides.clear()
-        if provider_id is None:
-            state.provider_id = None
-            state.provider_base_url = None
-            state.provider_api_key = None
-            state.provider_headers = {}
-        else:
-            set_provider_state(state, provider_id)
-    if "BASE_URL" in changed:
-        state.provider_base_url = base_url
-    if "API_KEY" in changed:
-        state.provider_api_key = api_key
-    state.route_overrides.difference_update(changed)
-    state.has_unscoped_api_key = bool(api_key) and not (provider_id or base_url or state.route_overrides)
+def reload_route(state: ReplState, cfg: Config, keys: Iterable[str]) -> None:
+    """The settings files changed ``keys``, as the store has them now. A new
+    URL or key stands where the old one did; a new MODEL or PROVIDER, with the
+    URL and key it goes with, comes over what was chosen since the start."""
+    new = {name: state.settings.get(key) or None for key, name in routing.FIELDS.items()}
+    changed = {name: new[name] for key, name in routing.FIELDS.items() if key in keys}
+    if "model" in changed and not changed["model"]:
+        del changed["model"]
+    if not changed:
+        return
+    first, *rest = state.loaded(cfg)
+    if "model" in changed:
+        first = replace(first, source=routing.CONFIG, whole=False)
+    state.asked = (replace(first, **changed), *rest)
+    typed = [replace(ask, **dict.fromkeys(changed)) if ask.source in (routing.SET, routing.CONFIG) else ask
+             for ask in state.typed]
+    over = {name: changed[name] for name in ("model", "provider_id") if changed.get(name)}
+    if "provider_id" in over:
+        over |= {"base_url": new["base_url"], "api_key": new["api_key"]}
+    ask_route(state, cfg, [*typed, routing.Ask(routing.CONFIG, here=True, **over)])
 
 
 def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> Exception | None:
@@ -268,33 +258,6 @@ def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> Exce
         msgs.say(msgs.TOOL_SURFACE_KEPT, error=exc)
         return exc
     return None
-
-
-def apply_saved_login_to_state(state: ReplState, provider_name: str) -> bool:
-    provider_id = providers.normalize_provider_id(provider_name) or provider_name
-    login = logins.load_logins().get(provider_id)
-    if not login:
-        return False
-    state.route_overrides = {"PROVIDER"}
-    state.has_unscoped_api_key = False
-    state.provider_id = login.provider_id
-    state.provider_headers = dict(login.provider_headers)
-    state.provider_base_url = login.provider_base_url
-    state.provider_api_key = login.provider_api_key
-    return True
-
-
-def set_provider_state(state: ReplState, provider_id: str) -> None:
-    canonical_id = providers.normalize_provider_id(provider_id) or provider_id
-    state.has_unscoped_api_key = False
-    if apply_saved_login_to_state(state, canonical_id):
-        return
-    state.route_overrides = {"PROVIDER"}
-    provider_def = providers.provider_for_login(canonical_id)
-    state.provider_id = canonical_id
-    state.provider_headers = {}
-    state.provider_base_url = providers.provider_base_url(provider_def, None, os.environ)
-    state.provider_api_key = providers.provider_api_key(provider_def, None, os.environ)
 
 
 def emit_repl_event(
@@ -324,7 +287,7 @@ def emit_session_event(state: ReplState, telemetry: runtime.Telemetry, cfg: Conf
         state, telemetry, event,
         session=str(cfg.session_file),
         agent=cfg.agent_id,
-        model=state.model,
+        model=state.route(cfg).model,
         cwd=str(runtime.T.STOCK_CONTEXT.cwd),
         messages=len(state.messages),
     )

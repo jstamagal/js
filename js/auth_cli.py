@@ -593,7 +593,7 @@ def resolve_default(raw: str, name: str) -> tuple[str, str | None]:
 
 def _home_model() -> str | None:
     """MODEL as the home's settings.json sets it, or None."""
-    from . import settings, settings_file
+    from . import settings_file
 
     path = paths.global_settings_file()
     if not path.exists():
@@ -602,7 +602,7 @@ def _home_model() -> str | None:
         layer = settings_file.read(path)
     except (OSError, ValueError):
         return None
-    value = settings.get_dotted(layer.settings, settings.spec_for("MODEL").path, None)
+    value = layer.settings.get("MODEL")
     return value if isinstance(value, str) and value else None
 
 

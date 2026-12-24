@@ -36,8 +36,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import agent_files, logins, messages as msgs, paths, persona
-from .routing import resolve_model_route
+from . import agent_files, logins, messages as msgs, paths, persona, routing
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
@@ -144,8 +143,8 @@ class _Models:
 
     def check(self, model: str) -> tuple[Problem | None, str | None]:
         try:
-            route = resolve_model_route(model, configured_provider_id=self.provider, explicit_model=True,
-                                        prefix_overrides_provider=True)
+            route = routing.require(routing.resolve(
+                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)]))
         except ValueError as exc:
             return Problem("model", msgs.CATALOG_MODEL_UNROUTED.format(model=model, error=exc)), None
         if not route.provider_id:

@@ -116,10 +116,11 @@ def vision_enabled_for_model(
 _CFG_SETTINGS = object()
 
 
-def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS):
+def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks: tuple[_routing.Ask, ...] = ()):
     """``cfg`` on ``route``: its model, provider id, base URL, API key and
     headers, and ``vision_enabled`` for the route's model under ``settings``
-    (``cfg.settings`` when not given)."""
+    (``cfg.settings`` when not given). ``asks`` are the asks it came from;
+    without them a later ask starts from the route itself."""
     if settings is _CFG_SETTINGS:
         settings = getattr(cfg, "settings", None)
     return replace(
@@ -131,7 +132,15 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS):
         provider_headers=route.headers,
         vision_enabled=vision_enabled_for_model(
             route.model, settings, provider_id=route.provider_id, base_url=route.base_url),
+        asks=asks,
     )
+
+
+def asked(cfg, *asks: _routing.Ask):
+    """``cfg`` on the route its own asks and then ``asks`` lead to
+    (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
+    every = (*_routing.asks_of(cfg), *asks)
+    return apply_route(cfg, _routing.require(_routing.resolve(every)), asks=every)
 
 
 def _require_model() -> str:
@@ -171,12 +180,9 @@ class Config(_turn_settings.ConfigSettings):
     session_file: Path = field(default_factory=lambda: Path(os.devnull))
     prompts_dir: Path | tuple[Path, ...] = None  # type: ignore[assignment]  # None: found in prompt_roots
     provider_headers: dict[str, str] = field(default_factory=dict)
-    explicit_model: bool = False  # MODEL was set by JS_MODEL or config (not the built-in default); gates --agent agent.yaml model
-    explicit_provider: bool = False  # PROVIDER was set by config/env/CLI extras, not inferred from a model prefix
-    invocation_model: bool = False  # MODEL was set by a JS_* env var or --extra, not a config file
-    has_unscoped_api_key: bool = False  # settings["API_KEY"] was supplied without PROVIDER or BASE_URL
+    # What the route fields above were resolved from (`routing.resolve`), in order.
+    asks: tuple[_routing.Ask, ...] = ()
     vision_enabled: bool = False
-    literal_model: bool = False  # cfg.model is the downstream id of the settled route
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)
     prompt_roots: tuple[Path, ...] = field(default_factory=tuple, compare=False)
@@ -207,33 +213,10 @@ class Config(_turn_settings.ConfigSettings):
             raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(unknown)))
 
 
-    @property
-    def unscoped_api_key(self) -> str | None:
-        """The generic API_KEY available to an explicit model choice."""
-        return self.settings.get("API_KEY") if self.has_unscoped_api_key else None
-
-
-# A settings store holds each setting under its name. A flat name's value is
-# what the setting takes (a map setting's contents are free); a dotted display
-# setting sits in its section's dict, which holds nothing else.
-_FLAT_SETTINGS = frozenset(spec.key for spec in _settings.REGISTRY if len(spec.path) == 1)
-_SECTION_KEYS: dict[str, frozenset[str]] = {}
-for _spec in _settings.REGISTRY:
-    if len(_spec.path) == 2:
-        _SECTION_KEYS[_spec.path[0]] = _SECTION_KEYS.get(_spec.path[0], frozenset()) | {_spec.path[1]}
-
 
 def _unknown_setting_keys(store: dict) -> list[str]:
-    """The keys of ``store`` that are not settings, as dotted names."""
-    unknown: list[str] = []
-    for key, value in store.items():
-        if key in _FLAT_SETTINGS:
-            continue
-        if key in _SECTION_KEYS and isinstance(value, dict):
-            unknown += [f"{key}.{child}" for child in value if child not in _SECTION_KEYS[key]]
-        else:
-            unknown.append(str(key))
-    return sorted(unknown)
+    """The keys of ``store`` that are not settings."""
+    return sorted(str(key) for key in store if key not in _settings.SPEC_BY_KEY)
 
 
 # The chat kind of each start mode a run records (`session_catalog.session_leases`).
@@ -520,12 +503,23 @@ def resolve_agent_id(
     return agent_from_settings(run_settings(sources=sources), agent_id)
 
 
-def _set_by_invocation(key: str, env: Mapping[str, str], extras: tuple[str, ...]) -> bool:
-    """True when a JS_* env var or a --extra argument sets ``key`` for this run."""
-    spec = _settings.SPEC_BY_KEY[key]
-    if any(name in env for name in _settings.env_names_for(spec)):
-        return True
-    return any(tuple(setting_layers.parse_extra_arg(arg)[0]) == tuple(spec.path) for arg in extras)
+def configured_ask(settings: dict, env: Mapping[str, str], sources: InvocationSources) -> _routing.Ask:
+    """What the settings a run loads ask of its route. The source is where
+    MODEL came from; an empty JS_MODEL names no model."""
+    model = settings.get("MODEL")
+    url_model = setting_layers.endpoint_model(env)
+    if any(tuple(setting_layers.parse_extra_arg(arg)[0]) == ("MODEL",) for arg in sources.extras):
+        source = _routing.FLAG
+    elif url_model or any(env.get(name) for name in _settings.env_names_for(_settings.SPEC_BY_KEY["MODEL"])):
+        source = _routing.ENV
+    else:
+        source = _routing.CONFIG if model and model != _settings.default_value("MODEL") else _routing.STOCK
+    return _routing.Ask(
+        source, model=model or _settings.default_value("MODEL"),
+        provider_id=settings.get("PROVIDER"), base_url=settings.get("BASE_URL"), api_key=settings.get("API_KEY"),
+        stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"),
+        # A -u URL, on the command line or in JS_BASE_URL, names the endpoint's own id.
+        whole=sources.explicit_endpoint or (source == _routing.ENV and url_model is not None))
 
 
 def from_env(
@@ -563,72 +557,28 @@ def from_env(
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     config_paths = config_files(project_dir, sources)
 
-    jsrc_settings = setting_layers.collect_settings(
-        config_paths=config_paths,
-        env={},
-        extras=None,
-    )
     jsrc_warnings: list[str] = []
-    js_root_settings = setting_layers.collect_settings(
-        config_paths=config_paths,
-        extras=sources.extras,
-        warnings=jsrc_warnings,
-    )
+    js_root_settings = setting_layers.collect_files(config_paths, jsrc_warnings)
+    # The layers js.login_defaults resolves the login-default settings from.
+    layer_jsrc = _login_defaults.session_values(js_root_settings)
+    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras)
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
-    default_model = _settings.default_value("MODEL")
 
     model_metadata.bind_settings(js_root_settings)
-    raw_model = _settings.get_dotted(js_root_settings, ("MODEL",)) or default_model
-    # Any env name that feeds MODEL makes the model invocation-explicit.
-    invocation_explicit_model = any(
-        env.get(name) for name in _settings.env_names_for(_settings.SPEC_BY_KEY["MODEL"]))
-    explicit_model = _set_by_invocation("MODEL", env, sources.extras) or raw_model != default_model
-    _cfg_provider_id = _settings.get_dotted(js_root_settings, ("PROVIDER",))
-    explicit_provider = _cfg_provider_id is not None
-    _cfg_base_url = _settings.get_dotted(js_root_settings, ("BASE_URL",))
-    _cfg_api_key = _settings.get_dotted(js_root_settings, ("API_KEY",))
-    has_unscoped_api_key = bool(_cfg_api_key) and not explicit_provider and not _cfg_base_url
-    try:
-        route = _routing.resolve_model_route(
-            raw_model,
-            configured_provider_id=_cfg_provider_id,
-            configured_base_url=_cfg_base_url,
-            configured_api_key=_cfg_api_key,
-            unscoped_api_key=_cfg_api_key if has_unscoped_api_key else None,
-            env=env,
-            explicit_model=explicit_model,
-            prefix_overrides_provider=invocation_explicit_model and not explicit_provider,
-            parse_prefix=not sources.explicit_endpoint,
-        )
-    except _routing.ProviderNotLoggedInError:
-        if invocation_explicit_model:
-            raise
-        # The base/default model names a provider the operator never logged into.
-        # Don't fail config-build: a -m override, an agent `model:`, or a later
-        # /model may replace it, and a plain run surfaces the friendly
-        # not-logged-in error at the model boundary (model_client). Carry NO
-        # provider so nothing farms the vendor's env keys in the meantime.
-        else:
-            route = _routing.ModelRoute(
-                model=raw_model,
-                provider_id=None,
-                base_url=_cfg_base_url,
-                api_key=_cfg_api_key,
-            )
-    model = route.model
-    provider_id = route.provider_id
-    provider_base_url = route.base_url
-    provider_api_key = route.api_key
-    provider_headers = route.headers
+    ask = configured_ask(js_root_settings, env, sources)
+    route = _routing.resolve((ask,), env)
+    if ask.source == _routing.ENV:
+        # Only a model named in the environment is refused here. A default one
+        # whose provider has no login may still give way to -m, an agent's
+        # `model:` or a /model; a run left on it is refused at its first
+        # request (model_client).
+        _routing.require(route)
 
-    # The layers js.login_defaults resolves the login-default settings from.
-
-    layer_jsrc = _login_defaults.session_values(jsrc_settings)
     layer_env = _login_defaults.env_layer(env)
     layer_flag = _login_defaults.flag_layer(sources.extras)
 
-    reasoning_effort = _settings.get_dotted(js_root_settings, ("EFFORT",))
+    reasoning_effort = js_root_settings.get("EFFORT")
 
     options = current()
     mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings)
@@ -670,29 +620,25 @@ def from_env(
     return _login_defaults.for_turn(Config(
         agent_id=agent_id,
         agent_dir=state_dir,
-        model=model,
-        provider_id=provider_id,
-        provider_base_url=provider_base_url,
-        provider_api_key=provider_api_key,
-        provider_headers=provider_headers,
+        model=route.model,
+        provider_id=route.provider_id,
+        provider_base_url=route.base_url,
+        provider_api_key=route.api_key,
+        provider_headers=route.headers,
+        asks=(ask,),
         reasoning_effort=_norm_effort(reasoning_effort),
         jsrc_warnings=tuple(jsrc_warnings),
         sessions_dir=sessions_dir,
         session_file=session_file,
         history_file=history_file,
         vision_enabled=vision_enabled_for_model(
-            model, js_root_settings, provider_id=provider_id, base_url=provider_base_url),
-        literal_model=sources.explicit_endpoint,
+            route.model, js_root_settings, provider_id=route.provider_id, base_url=route.base_url),
         settings=js_root_settings,
         prompt_roots=prompt_roots,
         prompts_dir=prompts_dir,
         agents_files=instruction_files,
         project_dir=project_dir,
         mcp=mcp,
-        explicit_model=explicit_model,
-        explicit_provider=explicit_provider,
-        invocation_model=_set_by_invocation("MODEL", env, sources.extras),
-        has_unscoped_api_key=has_unscoped_api_key,
         layer_jsrc=layer_jsrc,
         layer_env=layer_env,
         layer_flag=layer_flag,

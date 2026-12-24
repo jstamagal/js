@@ -37,14 +37,15 @@ claude-sonnet-5              bare id: goes to the pinned PROVIDER (or BASE_URL);
 `providers.parse_model_prefix` splits only when the first segment is a known
 provider: a builtin id or alias, a models.dev provider, or a saved login id.
 
-A known prefix **routes only when it is authorized** (`routing.resolve_model_route`):
+A known prefix **routes only when it is authorized** (`routing.resolve`):
 
 1. a saved login exists for it (`js --login <id>`). This beats a pinned `PROVIDER`;
 2. or it equals the pinned `PROVIDER` / `JS_PROVIDER`;
-3. or it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
+3. or an `API_KEY` is set with no `PROVIDER` or `BASE_URL`: that general key goes to the provider the id names;
+4. or no `PROVIDER` is pinned, it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
 
-An unauthorized known prefix gives a login error when no provider is pinned or the invocation explicitly overrides the provider by prefix. Otherwise the pinned gateway receives the whole model ID, including the prefix.
-An API key in the environment alone does **not** make `anthropic/...` or
+An unauthorized known prefix gives a login error when no provider is pinned. Otherwise the pinned gateway receives the whole model ID, including the prefix.
+A provider's own API key in the environment alone does **not** make `anthropic/...` or
 `deepseek/...` route. Log in, or pin the provider.
 
 The stock default is `"MODEL": "cpa/claude-opus-5-5"` (`defaults/settings.json`).

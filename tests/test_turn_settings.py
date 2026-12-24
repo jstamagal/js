@@ -3,7 +3,10 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
-from js import settings, turn_settings
+from repl_driver import run_async
+from turn_driver import config, reply
+
+from js import retry, runtime, settings, tool_errors, turn_settings
 from js.turn_settings import INVALID, TURN_SETTINGS, inherit, install, project
 
 
@@ -182,3 +185,29 @@ def test_startup_policy_is_read_again_when_the_environment_or_directory_changes(
     assert len(calls) == 4
     settings.live_value("SWARM_SPAWN_MAX")
     assert len(calls) == 4
+
+
+def test_a_live_set_of_a_setting_read_by_key_reaches_the_next_turn(monkeypatch, tmp_path):
+    """These have no row: the turn reads them from its Config's settings."""
+    cfg = config(tmp_path, settings=settings.seed_defaults())
+    cfg.prompts_dir.mkdir(parents=True)
+    (cfg.prompts_dir / "01-prompt.md").write_text("SYS\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    asked = []
+
+    async def model(**kwargs):
+        asked.append(dict(kwargs["settings"]))
+        return reply(text="done")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    run_async(monkeypatch, cfg, [
+        "one", "/set TOOL_ERRORS_MAX 2", "/set RETRY_BACKOFF_START 7", "/set ANTHROPIC_PROMPT_CACHE off", "two",
+    ], wait=True, live_settings=settings.seed_defaults())
+
+    def used(turn: dict) -> tuple:
+        return (tool_errors.ToolErrorTracker.from_settings(turn).limit, retry.Budget.from_settings(turn).backoff_start,
+                settings.knob(turn, "ANTHROPIC_PROMPT_CACHE"))
+
+    before, after = asked
+    assert used(before) == used(settings.seed_defaults()) != used(after)
+    assert used(after) == (2, 7, False)

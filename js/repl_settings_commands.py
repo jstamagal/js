@@ -4,9 +4,10 @@ view, and live state following a changed setting (`apply_settings_result`)."""
 from __future__ import annotations
 
 import copy
+import functools
 import os
+from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 
 from . import (
     context_window,
@@ -28,8 +29,6 @@ from . import (
 )
 from .config import Config
 from .repl_state import Command, ReplState
-from .sampling import Sampling
-from .session_catalog import record_model_switch
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -47,81 +46,50 @@ def _sampling_env_var(field: str, environ) -> str:
     return ""
 
 
-def _live_settings_overlay(
-    settings_store: dict,
-    *,
-    live_model: str | None,
-    model_source: str | None,
-    provider_id: str | None,
-    provider_base_url: str | None,
-    provider_api_key: str | None,
-    saved_login,
-    provider_default_base_url: str | None,
-    eff_sampling: Sampling,
-    env_sampling: Sampling,
-    manifest_sampling: Sampling,
-    environ,
-) -> dict[str, setcmd.LiveValue]:
-    """Build the per-knob live overlay for `setcmd.show_lines`.
-
-    Pure: every effective value and its source is passed in, so the display and
-    source-detection logic is testable without a Config/login store. Only knobs
-    whose effective value differs from the settings store get an entry."""
-    overlay: dict[str, setcmd.LiveValue] = {}
-
-    def _mark(key: str, value, source: str) -> None:
-        spec = settings.SPEC_BY_KEY[key]
-        overlay[key] = setcmd.LiveValue(
-            display=setcmd.render_value(spec, value, masked=setcmd.masks_secrets(settings_store)),
-            source=source,
-        )
-
-    # MODEL — the --model flag / `/model` command never lands in the store.
-    store_model = settings.get_dotted(settings_store, ("MODEL",))
-    if live_model and model_source and live_model != store_model:
-        _mark("MODEL", live_model, model_source)
-
-    # provider.* — a saved login / provider default fills these outside the store.
-    store_pid = settings.get_dotted(settings_store, ("PROVIDER",))
-    if provider_id and provider_id != store_pid:
-        _mark("PROVIDER", provider_id, msgs.SETTING_SOURCE_LOGIN.words(provider_id=provider_id) if saved_login is not None else msgs.SETTING_SOURCE_SESSION.words())
-
-    store_base = settings.get_dotted(settings_store, ("BASE_URL",))
-    if provider_base_url and provider_base_url != store_base:
-        if saved_login is not None and saved_login.provider_base_url == provider_base_url:
-            source = msgs.SETTING_SOURCE_LOGIN.words(provider_id=provider_id)
-        elif provider_default_base_url and provider_default_base_url == provider_base_url:
+def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> dict[str, setcmd.LiveValue]:
+    """The route settings whose value the next turn takes from somewhere else
+    than the store: another source asked for it, or the login or the provider
+    filled it in."""
+    login = routing._saved_login(route.provider_id)
+    provider = providers.get_provider(route.provider_id)
+    session = msgs.SETTING_SOURCE_SESSION.words()
+    overlay = {}
+    for key, name in routing.FIELDS.items():
+        value, stored = getattr(route, name), store.get(key) or None
+        if value == stored:
+            continue
+        source = session
+        if key == "MODEL":
+            if providers.parse_model_prefix(stored or "") == (route.provider_id, value):
+                continue
+            source = route.sources.get(key, session)
+        elif login is not None and value == getattr(login, name if key == "PROVIDER" else f"provider_{name}"):
+            source = msgs.SETTING_SOURCE_LOGIN.words(provider_id=route.provider_id)
+        elif key == "BASE_URL" and provider is not None and value == providers.provider_base_url(provider, None, os.environ):
             source = msgs.SETTING_SOURCE_PROVIDER_DEFAULT.words()
-        else:
-            source = msgs.SETTING_SOURCE_SESSION.words()
-        _mark("BASE_URL", provider_base_url, source)
+        overlay[key] = live(key, value, source)
+    return overlay
 
-    store_key = settings.get_dotted(settings_store, ("API_KEY",))
-    if provider_api_key and provider_api_key != store_key:
-        if saved_login is not None and saved_login.provider_api_key == provider_api_key:
-            source = msgs.SETTING_SOURCE_LOGIN.words(provider_id=provider_id)
-        else:
-            source = msgs.SETTING_SOURCE_SESSION.words()
-        _mark("API_KEY", provider_api_key, source)
 
-    # Sampling — js/sampling.py reads JS_TEMPERATURE/JS_TOP_K/... itself, and
-    # the agent manifest is off-store too.
+def _sampling_overlay(store: dict, turn: Config, live: Callable) -> dict[str, setcmd.LiveValue]:
+    """The sampling settings a JS_* variable or the agent sets for the next turn."""
+    sent = login_defaults.sampling(turn)
+    env = login_defaults.layer_sampling(turn.layer_env)
+    agent = login_defaults.layer_sampling(turn.layer_agent)
+    overlay = {}
     for field in _SAMPLING_FIELDS:
-        eff = getattr(eff_sampling, field)
-        if eff is None:
+        value = getattr(sent, field)
+        if value is None or _same_number(store.get(field.upper()), value):
             continue
-        store_val = settings.get_dotted(settings_store, (field.upper(),))
-        if store_val is not None and _same_number(store_val, eff):
-            continue
-        if getattr(env_sampling, field) is not None and _same_number(getattr(env_sampling, field), eff):
-            env_var = _sampling_env_var(field, environ)
-            source = msgs.SETTING_SOURCE_ENVIRONMENT_VARIABLE.words(env_var=env_var) if env_var else msgs.SETTING_SOURCE_ENVIRONMENT.words()
-        elif getattr(manifest_sampling, field) is not None and _same_number(getattr(manifest_sampling, field), eff):
+        if _same_number(getattr(env, field), value):
+            env_var = _sampling_env_var(field, os.environ)
+            source = (msgs.SETTING_SOURCE_ENVIRONMENT_VARIABLE.words(env_var=env_var) if env_var
+                      else msgs.SETTING_SOURCE_ENVIRONMENT.words())
+        elif _same_number(getattr(agent, field), value):
             source = msgs.SETTING_SOURCE_AGENT_SAMPLING.words()
         else:
             source = msgs.SETTING_SOURCE_SESSION.words()
-        _mark(field.upper(), eff, source)
-
+        overlay[field.upper()] = live(field.upper(), value, source)
     return overlay
 
 
@@ -132,34 +100,20 @@ def _same_number(a, b) -> bool:
         return a == b
 
 
-def _live_settings_overlay_for_state(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
-    """Resolve the same route the next turn uses and diff it against the store."""
+def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
+    """Each setting whose value in the next turn is not the store's, with
+    that value and where it comes from."""
     turn_cfg = state.config_for_turn(cfg)
-    provider_id = turn_cfg.provider_id
-    saved_login = routing._saved_login(provider_id) if provider_id else None
-    provider_def = providers.get_provider(provider_id) if provider_id else None
-    provider_default_base_url = (
-        providers.provider_base_url(provider_def, None, os.environ) if provider_def is not None else None
-    )
-    eff_sampling = login_defaults.sampling(turn_cfg)
-    manifest_sampling = login_defaults.layer_sampling(turn_cfg.layer_agent)
-    overlay = _live_settings_overlay(
-        state.settings,
-        live_model=turn_cfg.model,
-        model_source=state.model_source,
-        provider_id=provider_id,
-        provider_base_url=turn_cfg.provider_base_url,
-        provider_api_key=turn_cfg.provider_api_key,
-        saved_login=saved_login,
-        provider_default_base_url=provider_default_base_url,
-        eff_sampling=eff_sampling,
-        env_sampling=login_defaults.layer_sampling(turn_cfg.layer_env),
-        manifest_sampling=manifest_sampling,
-        environ=os.environ,
-    )
+    masked = setcmd.masks_secrets(state.settings)
+
+    def live(key: str, value, source: str) -> setcmd.LiveValue:
+        return setcmd.LiveValue(display=setcmd.render_value(settings.SPEC_BY_KEY[key], value, masked=masked),
+                                source=source)
+
+    overlay = (_route_overlay(state.settings, state.route(cfg), live)
+               | _sampling_overlay(state.settings, turn_cfg, live))
     # The login-default settings show their resolved value and its layer.
     login = login_defaults.login_for(turn_cfg.provider_id, turn_cfg.provider_base_url)
-    masked = setcmd.masks_secrets(state.settings)
     values, sources = login_defaults.resolve(login_defaults.layers_of(turn_cfg))
     for key in login_defaults.KEYS:
         source = sources.get(key)
@@ -169,10 +123,7 @@ def _live_settings_overlay_for_state(cfg: Config, state: ReplState) -> dict[str,
             continue
         label = (msgs.SETTING_SOURCE_LOGIN_LAYER.words(provider_id=login.provider_id, source=source) if source in ("server", "model") and login is not None
                  else source or msgs.SETTING_SOURCE_UNSET.words())
-        overlay[key] = setcmd.LiveValue(
-            display=setcmd.render_value(settings.SPEC_BY_KEY[key], values.get(key), masked=masked),
-            source=label,
-        )
+        overlay[key] = live(key, values.get(key), label)
     return overlay
 
 
@@ -183,45 +134,27 @@ def _rc_lines(state: ReplState) -> list[str]:
     return lines + [f"alias {name} {body}" for name, body in state.aliases.items()]
 
 
-def mark_saved(state: ReplState) -> None:
+def mark_saved(state: ReplState, cfg: Config) -> None:
     """Record the settings, /fset entries, `on` and `alias` lines and model as
     they stand now: what `/save` compares against, so it writes only what
     the operator changed after this."""
+    route = state.route(cfg)
     state.saved = {
         "settings": copy.deepcopy(state.settings),
         "fset": fset.overrides(),
         "lines": _rc_lines(state),
-        "model": (state.provider_id, state.model),
+        "model": (route.provider_id, route.model),
     }
 
 
-def _changed_model_key(keys: list[str]) -> bool:
-    return "MODEL" in keys
-
-
-def _changed_provider_key(keys: list[str]) -> bool:
-    return any(key in {"PROVIDER", "BASE_URL", "API_KEY"} for key in keys)
-
-
-def _changed_registry_key(keys: list[str]) -> bool:
-    return "SUBAGENT_MODEL_LOCK" in keys
-
-
-def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> str | None:
-    """Print a settings verb's output and carry changed keys into live state."""
+def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config, *,
+                          route: Callable[[], None] | None = None) -> str | None:
+    """Print a settings verb's output and carry changed keys into live state.
+    ``route`` carries them into the route, when one of them is a part of it."""
     keys = result.changed_keys
-    if _changed_model_key(keys):
-        session = getattr(cfg, "session_file", None)
-        recorded = session is not None and session != Path(os.devnull)
-        previous = repl_model_commands.live_stamp(cfg, state) if recorded else None
-        repl_state.sync_model_from_live_settings(state)
-        if recorded:
-            stamp = repl_model_commands.live_stamp(cfg, state)
-            if stamp != previous:
-                record_model_switch(session, stamp=stamp, previous=previous)
-    if _changed_provider_key(keys):
-        repl_state.sync_provider_from_live_settings(state, keys)
-    if _changed_registry_key(keys):
+    if route is not None and result.error is None:
+        repl_model_commands.switch(state, cfg, route)
+    if "SUBAGENT_MODEL_LOCK" in keys:
         repl_state.sync_tool_registry_from_live_settings(cfg, state)
     if "BANNER" in keys:
         msgs.set_banner(str(settings.knob(state.settings, "BANNER")))
@@ -237,6 +170,13 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
     if any(key.startswith("CONTEXT_SIZE") for key in keys):
         context_window.install_context_window_overrides(state.config_for_turn(cfg))
     return None
+
+
+def apply_reloaded(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> None:
+    """`apply_settings_result` for a change of the settings files."""
+    keys = result.changed_keys
+    apply_settings_result(result, state, cfg, route=(
+        functools.partial(repl_state.reload_route, state, cfg, keys) if routing.FIELDS.keys() & set(keys) else None))
 
 
 def apply_reload(reload, state: ReplState, cfg: Config) -> None:
@@ -262,12 +202,12 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
     lines: list[str] = []
     for key in reload.keys:
         spec = settings.SPEC_BY_KEY[key]
-        value = settings.get_dotted(reload.settings, spec.path, missing)
+        value = reload.settings.get(key, missing)
         for store in stores:
             if value is missing:
-                setcmd._delete_dotted(store, spec.path)
+                store.pop(key, None)
             else:
-                settings.set_dotted(store, spec.path, copy.deepcopy(value))
+                store[key] = copy.deepcopy(value)
         lines.append(msgs.line_for(msgs.SETTING_CHANGED, key=key, value=setcmd.render_value(
             spec, None if value is missing else value, masked=masked)))
     for name, value in reload.entries.items():
@@ -283,15 +223,15 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
         lines.extend(setcmd.fset_rows(name))
     count = len(reload.keys) + len(reload.entries)
     msgs.say(msgs.SETTINGS_FILE_RELOADED, path=shown, count=msgs.plural(count, "setting"))
-    apply_settings_result(setcmd.CommandResult(handled=True, changed=True, lines=lines,
-                                               changed_keys=list(reload.keys)), state, cfg)
+    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, lines=lines,
+                                        changed_keys=list(reload.keys)), state, cfg)
     _say_reach(reload.keys)
 
 
 def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None:
     """Render the values the NEXT turn uses, annotating knobs whose live source
     bypasses the store."""
-    overlay = _live_settings_overlay_for_state(cfg, state)
+    overlay = _live_overlay(cfg, state)
     result = setcmd.show_lines(state.settings, key, overlay, columns=text_layout.block_width())
     for out in result.lines:
         print(out)
@@ -317,10 +257,12 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
     result = setcmd.set_command(state.settings, arg, baseline, columns=columns)
     if state.rc_replay:
         return _replayed(result)
+    unset = parts[0].startswith("-")
     if result.error is None:
-        unset = parts[0].startswith("-")
         _note_live_set(state, parts[0][1:] if unset else parts[0], unset=unset)
-    error = apply_settings_result(result, state, cfg)
+    error = apply_settings_result(result, state, cfg, route=(
+        functools.partial(repl_state.set_route, state, cfg, spec.key, unset=unset)
+        if spec is not None and spec.key in routing.FIELDS else None))
     if error is None:
         if model_scope:
             _say_model_scope(state, cfg)
@@ -358,7 +300,7 @@ def _note_live_set(state: ReplState, name: str, *, unset: bool) -> None:
     if spec is None or spec.key not in login_defaults.KEYS:
         return
     live = dict(state.live_set)
-    value = None if unset else settings.get_dotted(state.settings, spec.path)
+    value = None if unset else state.settings.get(spec.key)
     if value is None:
         live.pop(spec.key, None)
     else:
@@ -400,9 +342,9 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     }
     live = copy.deepcopy(state.settings)
     keys = settings_save.changed_keys(saved["settings"], live)
-    provider_id, model = state.provider_id, state.model
-    if (provider_id, model) != saved["model"] and "MODEL" not in keys and isinstance(model, str) and model:
-        settings.set_dotted(live, ("MODEL",), providers.qualified_model_id(provider_id, model))
+    route = state.route(cfg)
+    if (route.provider_id, route.model) != saved["model"] and "MODEL" not in keys:
+        live["MODEL"] = providers.qualified_model_id(route.provider_id, route.model)
         keys.append("MODEL")
     fset_names = settings_save.changed_fset_names(saved["fset"])
     extra = [line for line in _rc_lines(state) if line not in saved["lines"]]
@@ -421,7 +363,7 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
         msgs.say(msgs.SAVED, lines=msgs.plural(result.lines, "line"), path=settings_file.shown(jsrc_path))
     for key in result.set_back:
         msgs.say(msgs.SAVE_SET_BACK, key=key, path=settings_file.shown(jsrc_path))
-    mark_saved(state)
+    mark_saved(state, cfg)
     if state.settings_watch is not None:
         state.settings_watch.saw_own_write()
     return None

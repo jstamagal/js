@@ -1,5 +1,6 @@
 """Named resumes and printed recipes retain the session's jail."""
 
+import json
 import os
 import shlex
 from pathlib import Path
@@ -91,6 +92,45 @@ def test_jailed_prompt_and_named_resume_reuse_the_same_session(tmp_path, monkeyp
     assert active[0].root == root
     users = [msg["content"] for msg in memory.load_replay_messages(path) if msg["role"] == "user"]
     assert users == ["first", "second", "third"]
+
+
+def test_a_project_started_by_key_takes_its_jsrc_and_the_named_endpoint_each_time(tmp_path, monkeypatch, capsys, jails):
+    """`js -a AGENT -C DIR --session-key K --json -q -u URL -p TASK` from
+    another directory, as a program that owns DIR starts it: twice, one chat."""
+    home, root = Path.home() / ".js", jails.root
+    home.mkdir(parents=True, exist_ok=True)
+    # Another endpoint at home: neither its URL nor its key is the run's.
+    (home / "settings.json").write_text(json.dumps(
+        {"MODEL": "home-model", "PROVIDER": "openai-completions", "BASE_URL": "http://home.test/v1", "API_KEY": "home-key"}))
+    agent = home / "etc" / "agents" / "reel-director"
+    agent.mkdir(parents=True)
+    (agent / "agent.yaml").write_text("reasoning: high\ntools:\n  - read:eager\n")
+    (agent / "01-prompt.md").write_text("You assemble videos.\n")
+    servers = {"reel": {"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer t"}}}
+    binds = ["~/.gitconfig", str(tmp_path)]
+    (root / ".js").mkdir(parents=True, exist_ok=True)
+    (root / ".js" / "jsrc").write_text(f"set MCP_SERVERS {json.dumps(servers)}\nset JAIL_BIND {json.dumps(binds)}\n")
+    runs = []
+
+    async def turn(cfg, _system, messages, *_args, **_kwargs):
+        runs.append((cfg.agent_id, cfg.model, cfg.provider_id, cfg.provider_base_url, cfg.provider_api_key,
+                     cfg.reasoning_effort, cfg.settings["MCP_SERVERS"], cfg.settings["JAIL_BIND"], cfg.session_file,
+                     [message["content"] for message in messages if message["role"] == "user"]))
+        messages.append({"role": "assistant", "content": "done"})
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    for task in ("first", "second"):
+        jails.now.clear()
+        monkeypatch.chdir(tmp_path / "elsewhere")
+        assert js(monkeypatch, "-a", "reel-director", "-C", str(root), "--session-key", "reel:p1", "--json", "-q",
+                  "-u", "http://nemochonk-nano@box.test/v1", "-p", task) == 0
+        assert json.loads(capsys.readouterr().out)["model"] == "nemochonk-nano"
+        assert jails.now[0].root == root
+    first, second = runs
+    assert first[:-2] == ("reel-director", "nemochonk-nano", "openai-completions", "http://box.test/v1", "sk-dummy-key",
+                          "high", servers, binds)
+    assert second[:-1] == first[:-1]
+    assert (first[-1], second[-1]) == (["first"], ["first", "second"])
 
 
 def test_continue_of_unjailed_run_has_no_c(tmp_path, monkeypatch):
