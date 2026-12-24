@@ -11,7 +11,7 @@ import functools
 from collections.abc import Callable, Iterator
 
 from prompt_toolkit import renderer
-from prompt_toolkit.application import application, get_app
+from prompt_toolkit.application import Application, application, get_app
 from prompt_toolkit.application.application import _CombinedRegistry
 from prompt_toolkit.cache import SimpleCache
 from prompt_toolkit.data_structures import Point
@@ -23,6 +23,7 @@ from prompt_toolkit.layout import Container, HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.screen import Screen
+from prompt_toolkit.utils import in_main_thread
 
 from .screen_scrollback import Row, _rows_of, rows_of
 
@@ -136,6 +137,18 @@ renderer._output_screen_diff = _write_changed_rows
 # prompt_toolkit makes its own 1,100 bindings again for each application; a
 # picker over the REPL has the REPL's.
 application.load_key_bindings = functools.cache(application.load_key_bindings)
+
+_poll_size = Application._poll_output_size
+
+
+async def _poll_size_without_signal(app: Application) -> None:
+    """Ask for the terminal's size twice a second only where SIGWINCH does
+    not arrive: after it, the poll would erase and draw the screen again."""
+    if not in_main_thread():
+        await _poll_size(app)
+
+
+Application._poll_output_size = _poll_size_without_signal
 
 
 class Stack(HSplit):
