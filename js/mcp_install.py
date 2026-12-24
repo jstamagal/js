@@ -21,7 +21,7 @@ def add_server(path: Path, name: str, server: dict) -> bool:
     """Add ``server`` as MCP_SERVERS[``name``] in the settings file at
     ``path``. Whether it was added: False when ``name`` is already there."""
     spec = _s.SPEC_BY_KEY["MCP_SERVERS"]
-    current = _s.get_dotted(settings_file.read(path).settings, spec.path, None) or {}
+    current = settings_file.read(path).settings.get(spec.key) or {}
     if name in current:
         return False
     servers = {**current, name: server}

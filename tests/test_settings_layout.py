@@ -19,7 +19,7 @@ def test_settings_values_wrap_under_the_value(monkeypatch, tmp_path, capsys, col
     monkeypatch.setattr(text_layout, "terminal_width", lambda: columns)
     values = settings.seed_defaults()
     spec = settings.spec_for(key)
-    settings.set_dotted(values, spec.path, {"example": {"command": "word " * 60, "url": "https://example.org/" + "a" * 180}})
+    values[spec.key] = {"example": {"command": "word " * 60, "url": "https://example.org/" + "a" * 180}}
     shown = []
 
     async def typing(enter):
@@ -64,7 +64,7 @@ def test_settings_custom_format_without_unique_value_stays_bounded(monkeypatch, 
 def test_settings_list_wraps_and_still_masks_secret_values():
     values = {"PARANOID_MODE": "on"}
     spec = settings.spec_for("MCP_SERVERS")
-    settings.set_dotted(values, spec.path, {"secret": "private" * 30})
+    values[spec.key] = {"secret": "private" * 30}
     result = setcmd.show_lines(values, key="*_SERVERS", columns=40)
     assert all(text_layout.cells(line) <= 40 for line in result.lines)
     plain = "".join(result.lines)
@@ -102,8 +102,8 @@ def test_set_confirmation_wraps_and_preserves_ordinary_words(monkeypatch, capsys
 def test_unset_confirmation_wraps_restored_value():
     spec = settings.spec_for("CLEANUP_DIRS")
     values, baseline = {}, {}
-    settings.set_dotted(values, spec.path, {"old": "short"})
-    settings.set_dotted(baseline, spec.path, {"new": "word " * 50})
+    values[spec.key] = {"old": "short"}
+    baseline[spec.key] = {"new": "word " * 50}
     result = setcmd.set_command(values, "-CLEANUP_DIRS", baseline, columns=50)
     assert not result.error
     assert all(text_layout.cells(line) <= 50 for line in result.lines)

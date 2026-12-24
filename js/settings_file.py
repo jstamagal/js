@@ -65,8 +65,8 @@ class SettingsFileError(ValueError):
 
 @dataclass
 class Layer:
-    """What one settings file sets: ``settings``, a store keyed as every
-    store is (`js.settings.set_dotted`), None for a `null`; ``fset``, the
+    """What one settings file sets: ``settings``, a store as every one is,
+    value by setting, None for a `null`; ``fset``, the
     /fset entries, None for one the file clears."""
 
     settings: dict = field(default_factory=dict)
@@ -193,10 +193,10 @@ def _read_section(section: Mapping, layer: Layer, text: str, where: str) -> None
             if error is not None:
                 raise SettingsFileError(msgs.SETTINGS_FILE_BAD_VALUE.said(
                     location=_location(where, text, key), key=key, error=error))
-            if _s.get_dotted(layer.settings, spec.path, REMOVE) is not REMOVE:
+            if key in layer.settings:
                 raise SettingsFileError(msgs.SETTINGS_FILE_TWICE.said(
                     location=_location(where, text, key), key=key))
-            _s.set_dotted(layer.settings, spec.path, held)
+            layer.settings[key] = held
         elif is_entry_name(key):
             held, error = _entry_value(key, value)
             if error is not None:
@@ -235,25 +235,16 @@ def apply(layer: Layer, settings: dict) -> None:
     """Lay ``layer`` over ``settings`` and the live /fset entries. A `null`
     of a setting whose stock value is none leaves it out of ``settings``, as
     the stock layer does."""
-    for spec in _s.REGISTRY:
-        value = _s.get_dotted(layer.settings, spec.path, REMOVE)
-        if value is REMOVE:
-            continue
-        if value is None and _s.default_value(spec.key) is None:
-            _delete(settings, spec.path)
+    for key, value in layer.settings.items():
+        if value is None and _s.default_value(key) is None:
+            settings.pop(key, None)
         else:
-            _s.set_dotted(settings, spec.path, copy.deepcopy(value))
+            settings[key] = copy.deepcopy(value)
     for name, value in layer.fset.items():
         if value is None:
             fset.unset_entry(name)
         else:
             fset.set_entry(name, value)
-
-
-def _delete(settings: dict, path: tuple[str, ...]) -> None:
-    holder = _s.get_dotted(settings, path[:-1]) if len(path) > 1 else settings
-    if isinstance(holder, dict):
-        holder.pop(path[-1], None)
 
 
 def apply_file(path: Path, settings: dict, warnings: list[str]) -> bool:

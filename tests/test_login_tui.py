@@ -36,7 +36,7 @@ def _layer() -> dict:
 
 
 def _roles() -> dict:
-    return settings.get_dotted(_layer(), settings.spec_for("MODEL_ROLES").path, None)
+    return _layer().get("MODEL_ROLES")
 
 
 def _fetch(monkeypatch, models=(), metadata=None) -> list[logins.Login]:

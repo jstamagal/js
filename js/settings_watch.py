@@ -93,7 +93,7 @@ class SettingsWatch:
         except (FileNotFoundError, ValueError) as exc:
             return Reload(paths=changed, error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
         keys = [spec.key for spec in _s.REGISTRY
-                if _s.get_dotted(found, spec.path, _MISSING) != _s.get_dotted(self._settings, spec.path, _MISSING)]
+                if found.get(spec.key, _MISSING) != self._settings.get(spec.key, _MISSING)]
         names = {name: entries.get(name) for name in set(entries) | set(self._entries)
                  if entries.get(name) != self._entries.get(name)}
         self._settings, self._entries = found, entries

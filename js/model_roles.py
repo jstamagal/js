@@ -160,7 +160,7 @@ def set_role(settings_path, role: str, model: str | None, effort: str | None = N
     current = None
     if Path(settings_path).exists():
         layer = settings_file.read(Path(settings_path))
-        current = _settings.get_dotted(layer.settings, spec.path, None)
+        current = layer.settings.get(spec.key)
     if not isinstance(current, dict):
         current = spec.default
     roles = dict(current) if isinstance(current, dict) else {}

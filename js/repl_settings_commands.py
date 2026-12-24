@@ -202,12 +202,12 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
     lines: list[str] = []
     for key in reload.keys:
         spec = settings.SPEC_BY_KEY[key]
-        value = settings.get_dotted(reload.settings, spec.path, missing)
+        value = reload.settings.get(key, missing)
         for store in stores:
             if value is missing:
-                setcmd._delete_dotted(store, spec.path)
+                store.pop(key, None)
             else:
-                settings.set_dotted(store, spec.path, copy.deepcopy(value))
+                store[key] = copy.deepcopy(value)
         lines.append(msgs.line_for(msgs.SETTING_CHANGED, key=key, value=setcmd.render_value(
             spec, None if value is missing else value, masked=masked)))
     for name, value in reload.entries.items():
@@ -300,7 +300,7 @@ def _note_live_set(state: ReplState, name: str, *, unset: bool) -> None:
     if spec is None or spec.key not in login_defaults.KEYS:
         return
     live = dict(state.live_set)
-    value = None if unset else settings.get_dotted(state.settings, spec.path)
+    value = None if unset else state.settings.get(spec.key)
     if value is None:
         live.pop(spec.key, None)
     else:

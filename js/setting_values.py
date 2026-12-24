@@ -19,7 +19,7 @@ from . import (
     sampling as _sampling,
     setting_choices,
 )
-from .settings import SettingSpec, default_value, get_dotted, parent_spec, set_dotted
+from .settings import SettingSpec, default_value, parent_spec, set_dotted
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
@@ -116,11 +116,10 @@ def coerce_map_entry(spec: SettingSpec, settings: dict, key: str, raw: str) -> t
     with the entry set is checked as a whole value of it would be."""
     decoded = jsrc_line.from_line_literal(raw.strip())
     value = decoded if decoded != raw.strip() else coerce_extra_value(raw)
-    current = get_dotted(settings, spec.path, None)
-    merged: dict = {}
-    set_dotted(merged, spec.path, copy.deepcopy(current) if isinstance(current, dict) else {})
+    current = settings.get(spec.key)
+    merged = {spec.key: copy.deepcopy(current) if isinstance(current, dict) else {}}
     set_dotted(merged, tuple(key.split(".")), value)
-    _merged, error = coerce_value(spec, json.dumps(get_dotted(merged, spec.path, None), default=str))
+    _merged, error = coerce_value(spec, json.dumps(merged[spec.key], default=str))
     return (value, None) if error is None else (None, error)
 
 

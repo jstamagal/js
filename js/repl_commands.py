@@ -375,9 +375,9 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
         ran = setting_layers.over_jsrc_layer(paths, layer)
         changed: list[str] = []
         for spec in settings.REGISTRY:
-            value = settings.get_dotted(ran, spec.path)
-            if settings.get_dotted(found, spec.path) != value:
-                settings.set_dotted(live, spec.path, copy.deepcopy(value))
+            value = ran.get(spec.key)
+            if found.get(spec.key) != value:
+                live[spec.key] = copy.deepcopy(value)
                 changed.append(spec.key)
         # The model, provider and the rest of the state follow only what the
         # run changed: the flags and the resumed session stay over the jsrc.

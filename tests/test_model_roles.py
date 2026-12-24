@@ -12,7 +12,7 @@ def _file(path) -> dict:
 
 
 def _roles(path) -> dict:
-    return settings.get_dotted(_file(path), settings.spec_for("MODEL_ROLES").path, None)
+    return _file(path).get("MODEL_ROLES")
 
 
 def test_a_role_with_an_effort_is_written_as_an_object(tmp_path):

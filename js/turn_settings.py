@@ -252,7 +252,7 @@ def project(settings: dict | None, fallback: object | None = None) -> dict[str, 
     store = settings if isinstance(settings, dict) else {}
     values: dict[str, Any] = {}
     for row in TURN_SETTINGS:
-        raw = _settings.get_dotted(store, tuple(row.key.split(".")), _MISSING)
+        raw = store.get(row.key, _MISSING)
         value = INVALID if raw is _MISSING else _in_range(row, row.read(raw))
         if value is INVALID:
             value = getattr(fallback, row.attr, _MISSING) if fallback is not None else _MISSING

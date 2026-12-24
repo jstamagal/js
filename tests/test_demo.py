@@ -32,7 +32,7 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 def _render(*groups: str, **values) -> tuple[str, demo.Stage]:
     live = settings.seed_defaults()
     for key, value in values.items():
-        settings.set_dotted(live, settings.SPEC_BY_KEY[key].path, value)
+        live[key] = value
     fset.bind_settings(live)
     return demo.render(groups, live, columns=100)
 

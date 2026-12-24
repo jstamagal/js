@@ -68,7 +68,7 @@ def parse_extra_arg(arg: str, settings: dict | None = None) -> tuple[tuple[str, 
         value, error = coerce_value(spec, raw_value)
         if error is not None:
             raise ValueError(msgs.EXTRA_BAD_VALUE.said(key=spec.key, error=error))
-        return spec.path, value
+        return (spec.key,), value
     key = child_key(key)
     spec = map_spec(key)
     if spec is None:

@@ -190,4 +190,4 @@ def test_save_round_trip_reproduces_the_values_it_is_given(tmp_path):
         "TEMPERATURE",
     ):
         spec = settings.SPEC_BY_KEY[key]
-        assert settings.get_dotted(reloaded, spec.path) == settings.get_dotted(store, spec.path)
+        assert reloaded.get(spec.key) == store.get(spec.key)
