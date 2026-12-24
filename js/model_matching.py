@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
-_EFFORT = re.compile(r"-(off|low|med|medium|high|xhigh|max|minimal)$")
+_EFFORT = r"-(off|low|med|medium|high|xhigh|max|minimal)$"
 _TAIL = re.compile(r"[:@\[][^:@\[]*$")
 _VARIANTS = {
     "mini", "nano", "super", "ultra", "lite", "image", "tts", "audio",
@@ -28,7 +28,7 @@ def name_key(value: str) -> str:
 
 
 def without_effort(value: str) -> str:
-    return _EFFORT.sub("", value)
+    return re.sub(_EFFORT, "", value)
 
 
 def spellings(request: str, rows: tuple[Any, ...]) -> Iterator[str]:
@@ -162,7 +162,7 @@ def _date(value: str | None) -> str:
 
 
 _DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
-_VERSION = re.compile(r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])")
+_VERSION = r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])"
 # What a route puts behind the name of a model it always serves the newest of,
 # and Ollama's mark of one that runs on its own servers.
 _ROUTE_END = re.compile(r"(-latest|:cloud)$")
@@ -175,7 +175,7 @@ def family_version(name: str) -> tuple[str, tuple[int, ...]]:
     # Fireworks writes 5.3 as `5p3`.
     key = re.sub(r"(?<=\d)p(?=\d)", "-", same_model(name)[0])
     key = _DATE.sub("", _ROUTE_END.sub("", _SPELLINGS.get(key, (key,))[0]))
-    found = _VERSION.search(key)
+    found = re.search(_VERSION, key)
     if found is None:
         return key, ()
     words = (key[:found.start()] + "-" + key[found.end():]).split("-")
@@ -281,7 +281,7 @@ _DERIVATIVE = {
     "unbound", "abliterated", "uncensored", "heretic", "derestricted",
     "decensored", "jailbroken", "unfiltered", "ablated",
 }
-_PACKAGING = re.compile(
+_PACKAGING = (
     r"(gguf|ggml|awq|gptq|exl\d|mlx|hqq|bnb|eetq|marlin|dwq|qat|ud|iqr|nvfp4|mxfp4|"
     r"bf16|fp\d+|f\d+|int\d+|q\d+|iq\d+[a-z]*|hi\d+|w\d+a\d+|\d+bit)"
 )
@@ -296,7 +296,7 @@ def _base_names(request: str) -> list[str]:
     A `:tag` (ollama spelling) reads as one more `-` word."""
     words = name_key(request).replace("-latest", "").replace(":", "-").split("-")
     for index, word in enumerate(words):
-        if word in _DERIVATIVE or _PACKAGING.fullmatch(word):
+        if word in _DERIVATIVE or re.fullmatch(_PACKAGING, word):
             words = words[:index]
             break
     names = ["-".join(words)]

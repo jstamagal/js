@@ -68,13 +68,13 @@ _PROGRAMS = {
     **dict.fromkeys(("ls", "tree", "du", "eza"), "list"),
 }
 # It writes a file, so it is no reading: a redirect (not to /dev/null or another stream), tee, sed -i, find -delete.
-_WRITES = re.compile(r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S|\btee\b|\bsed\s+(?:-\w+\s+)*-i|\s-(?:delete|exec)\b")
+_WRITES = r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S|\btee\b|\bsed\s+(?:-\w+\s+)*-i|\s-(?:delete|exec)\b"
 
 
 def command_counts(args: dict) -> str:
     """What a call's shell command counts as, by the first program in it that is not `cd` or `export`."""
     command = args.get("command")
-    if not isinstance(command, str) or _WRITES.search(command):
+    if not isinstance(command, str) or re.search(_WRITES, command):
         return "run"
     for part in re.split(r"\s*(?:&&|\|\||;|\||\n)\s*", command.strip()):
         words = part.split()

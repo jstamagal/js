@@ -92,7 +92,7 @@ class PriceFilterError(ValueError):
     """A search word that starts like a price filter (`<`, `>`) but is not one."""
 
 
-_PRICE_FILTER = re.compile(r"(<=|>=|<|>)\$?(\d+(?:\.\d*)?|\.\d+)")
+_PRICE_FILTER = r"(<=|>=|<|>)\$?(\d+(?:\.\d*)?|\.\d+)"
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 PriceFilter = Callable[[float], bool]
 
@@ -107,7 +107,7 @@ def _split_price_filters(words: list[str]) -> tuple[list[str], list[PriceFilter]
         if not word.startswith(("<", ">")):
             text.append(word)
             continue
-        match = _PRICE_FILTER.fullmatch(word)
+        match = re.fullmatch(_PRICE_FILTER, word)
         if match is None:
             raise PriceFilterError(msgs.MODEL_PRICE_FILTER_BAD.text(word=word))
         compare, limit = _COMPARE[match[1]], float(match[2])

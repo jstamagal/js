@@ -48,7 +48,10 @@ _XZ_PRESET = 6
 _GZIP_LEVEL = 6
 # Compression format name -> the suffix its archive files carry.
 FORMATS = {"xz": ".xz", "gz": ".gz"}
-_OPEN = {".xz": lzma.open, ".gz": gzip.open}
+
+
+def _opener(archived: Path):
+    return lzma.open if archived.suffix == ".xz" else gzip.open
 
 
 def compressor(fmt: str):
@@ -124,7 +127,7 @@ def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) ->
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
     is_live = found == Path(live)
-    opener = open if is_live else _OPEN[found.suffix]
+    opener = open if is_live else _opener(found)
     with opener(found, "rb") if binary else opener(found, "rt", encoding="utf-8", errors="replace") as stream:
         if shared_lock and is_live:
             fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
@@ -139,7 +142,7 @@ def archived_under(live_root: Path, pattern: str = "*") -> set[Path]:
     if base is None:
         return set()
     return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob(f"{pattern}.*")
-            if archived.suffix in _OPEN and not archived.name.startswith(".") and archived.is_file()}
+            if archived.suffix in FORMATS.values() and not archived.name.startswith(".") and archived.is_file()}
 
 
 # --- moving bytes ------------------------------------------------------------
@@ -171,7 +174,7 @@ def _bytes_held(archived: Path, live: Path) -> int | None:
     None when they are not, or cannot be read."""
     size = 0
     try:
-        with _OPEN[archived.suffix](archived, "rb") as packed, open(live, "rb") as plain:
+        with _opener(archived)(archived, "rb") as packed, open(live, "rb") as plain:
             while chunk := packed.read(_CHUNK):
                 if plain.read(len(chunk)) != chunk:
                     return None
@@ -298,7 +301,7 @@ def restore(live: Path) -> bool:
         _make_dirs(live.parent)
         staging = live.with_name(f".{live.name}.{secrets.token_hex(4)}.tmp")
         try:
-            with _OPEN[archived.suffix](archived, "rb") as packed, open(staging, "wb") as out:
+            with _opener(archived)(archived, "rb") as packed, open(staging, "wb") as out:
                 try:
                     shutil.copyfileobj(packed, out, _CHUNK)
                 except (EOFError, lzma.LZMAError, zlib.error) as exc:

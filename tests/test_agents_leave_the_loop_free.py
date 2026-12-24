@@ -150,7 +150,7 @@ def test_a_save_does_not_wait_for_the_disk(tmp_path, monkeypatch):
         assert len(chat.read_text().splitlines()) == 2
     finally:
         release.set()
-        session_store._disk.submit(lambda: None).result(10)
+        session_store._disk().submit(lambda: None).result(10)
 
 
 def test_a_failed_disk_sync_is_raised_by_the_next_save(tmp_path, monkeypatch):
@@ -161,7 +161,7 @@ def test_a_failed_disk_sync_is_raised_by_the_next_save(tmp_path, monkeypatch):
     with monkeypatch.context() as patched:
         patched.setattr(session_store.os, "fsync", broken)
         session_store.append(chat, {"role": "user"})
-        session_store._disk.submit(lambda: None).result(10)
+        session_store._disk().submit(lambda: None).result(10)
     with pytest.raises(OSError, match="disk gone"):
         session_store.append(chat, {"role": "assistant"})
     session_store.append(chat, {"role": "assistant"})

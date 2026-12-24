@@ -105,11 +105,6 @@ class _Duplicate(Exception):
     pass
 
 
-def is_entry_name(key: str) -> bool:
-    """``key`` is an /fset entry spelled as js holds it."""
-    return fset.name_for(key) == key
-
-
 def _typed(spec: _s.SettingSpec, value: Any) -> str | None:
     """The JSON type ``spec`` takes, when ``value`` is not of it; else None."""
     kind = spec.type
@@ -198,7 +193,7 @@ def _read_section(section: Mapping, layer: Layer, text: str, where: str) -> None
                 raise SettingsFileError(msgs.SETTINGS_FILE_TWICE.said(
                     location=_location(where, text, key), key=key))
             layer.settings[key] = held
-        elif is_entry_name(key):
+        elif fset.is_held(key):
             held, error = _entry_value(key, value)
             if error is not None:
                 raise SettingsFileError(msgs.SETTINGS_FILE_BAD_VALUE.said(

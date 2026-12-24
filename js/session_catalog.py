@@ -284,13 +284,13 @@ def last_stamp(session_file: Path) -> dict[str, Any] | None:
 
 
 # A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
-_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)")
+_IN_CHAT = re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)"
 
 
 def _named_files(text: str, chat: Path, into: Path) -> Iterator[tuple[Path, Path]]:
     """Each file inside ``chat`` that the records in ``text`` name and the chat
     ``into`` has not, and its place there, whose directory is made."""
-    for relative in _IN_CHAT.findall(text):
+    for relative in re.findall(_IN_CHAT, text):
         source, target = chat / relative, into / relative
         if ".." not in Path(relative).parts and source.is_file() and not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)

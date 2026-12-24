@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from .config import Config
 
 SESSION_FILE = paths.SESSION_FILE
-_GENERATED = re.compile("(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?")
+_GENERATED = "(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?"
 _SUBAGENT = re.compile(r".+-\d{2,}")
 # The kind of a session's start record (`js.session_catalog.record_session_start`).
 START_KIND = "session_metadata"
@@ -144,7 +144,7 @@ def run_path(session_file: Path) -> str:
 
 def is_generated(name: str) -> bool:
     """Whether a chat name is one js generated (`paths.chat_name`)."""
-    return bool(_GENERATED.fullmatch(name))
+    return bool(re.fullmatch(_GENERATED, name))
 
 
 def is_subagent(session_file: Path) -> bool:
@@ -666,7 +666,11 @@ def _write(stream: IO[bytes], data: bytes) -> None:
 
 # The thread that puts saved records on the disk, so a turn sends its next
 # request meanwhile, and what went wrong there, by `file_key`.
-_disk = ThreadPoolExecutor(1, "js-disk")
+@functools.cache
+def _disk() -> ThreadPoolExecutor:
+    return ThreadPoolExecutor(1, "js-disk")
+
+
 _disk_errors: dict[str, OSError] = {}
 
 
@@ -733,7 +737,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
         chain.offset = size + len(data)
     if sync:
         try:
-            _disk.submit(_sync, session_file, key)
+            _disk().submit(_sync, session_file, key)
         except RuntimeError:    # the interpreter is ending: its threads take no more work
             _sync(session_file, key)
     return written

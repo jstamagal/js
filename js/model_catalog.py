@@ -63,7 +63,9 @@ def bundled_db_path() -> Path:
 
 def _connect(path: Path) -> contextlib.closing[sqlite3.Connection]:
     """``path`` opened read-only, so a database that is gone is not created."""
-    return contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+    # The three characters SQLite reads in a file URI; `Path.as_uri` loads urllib's web client.
+    name = os.fsencode(path.resolve()).replace(b"%", b"%25").replace(b"?", b"%3f").replace(b"#", b"%23")
+    return contextlib.closing(sqlite3.connect(b"file://" + name + b"?mode=ro", uri=True))
 
 
 def _has_release_dates(connection: sqlite3.Connection) -> bool:

@@ -45,6 +45,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import contextvars
+import functools
 import itertools
 import os
 import pwd
@@ -55,6 +56,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -1068,7 +1070,13 @@ def active() -> Jail | None:
 # bwrap's --die-with-parent kills the jailed command when the thread that
 # started bwrap ends, and a tool call's thread ends with its batch. This one
 # ends with js, so a jailed kernel or background command lives until then.
-_STARTER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-jail-start")
+@functools.cache
+def _starter() -> ThreadPoolExecutor:
+    return ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-jail-start")
+
+
+# One starter is made: the thread of a second one would end with its caller.
+_making_starter = threading.Lock()
 
 
 def start(launch: Callable, *args, **kwargs):
@@ -1076,7 +1084,9 @@ def start(launch: Callable, *args, **kwargs):
     command of: under a jail on the thread that lives as long as js."""
     if active() is None:
         return launch(*args, **kwargs)
-    return _STARTER.submit(contextvars.copy_context().run, launch, *args, **kwargs).result()
+    with _making_starter:
+        starter = _starter()
+    return starter.submit(contextvars.copy_context().run, launch, *args, **kwargs).result()
 
 
 def apply_environment_map(env: dict[str, str], source: object) -> None:

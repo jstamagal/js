@@ -297,28 +297,31 @@ _SOURCE = ['"""The demo."""', "", "from __future__ import annotations", "", "imp
 _LISTING = "\n".join(f"{n:>4} js/{name}.py" for n, name in ((88, "usage_display"), (230, "status_bar"),
                                                              (651, "display")))
 
-# Arguments and a result for the stock tools a chat calls most, as a model
-# calls them. Any other tool is drawn from its schema (`_generic`).
-SAMPLES: dict[str, tuple[dict, Any]] = {
-    "shell": ({"command": _SCRIPT, "description": "the three longest modules"}, shell_result(_LISTING)),
-    "read": ({"file_path": "js/demo.py", "start_line": 1, "end_line": 6},
-             read_result(_SOURCE, total=640)),
-    "write": ({"file_path": "notes/theme.md", "content": "# Theme notes\n\n- error rows: slot 04\n- ok rows: slot 03\n"},
-              "wrote 52 bytes to notes/theme.md (new file, hash 0d7f3a91c2e4b856)"),
-    "patch": ({"file_path": "js/display.py", "old_string": "def theme():\n",
-               "new_string": "def theme():\n    \"\"\"The colours /fset gives now.\"\"\"\n"},
-              patch_result("js/display.py", _BEFORE, _AFTER)),
-    "fs_search": ({"pattern": "def render_", "path": "js", "output_mode": "content"},
-                  "js/display.py:280:def render_markdown(source: str, width: int) -> str:\n"
-                  "js/tool_display.py:607:def render_exchange(name, args, result=None, *, width=None):"),
-    "fetch": ({"url": "https://no-color.org/"},
-              "NO_COLOR\n\nCommand-line software which adds ANSI color to its output by default should check\n"
-              "for a NO_COLOR environment variable that, when present and not an empty string,\n"
-              "prevents the addition of ANSI color."),
-    "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "look"},
-             "t1: 1 task done\n[t1.1 look] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
-    "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
-}
+
+def samples() -> dict[str, tuple[dict, Any]]:
+    """Arguments and a result for the stock tools a chat calls most, as a
+    model calls them. Any other tool is drawn from its schema (`_generic`)."""
+    return {
+        "shell": ({"command": _SCRIPT, "description": "the three longest modules"}, shell_result(_LISTING)),
+        "read": ({"file_path": "js/demo.py", "start_line": 1, "end_line": 6},
+                 read_result(_SOURCE, total=640)),
+        "write": ({"file_path": "notes/theme.md",
+                   "content": "# Theme notes\n\n- error rows: slot 04\n- ok rows: slot 03\n"},
+                  "wrote 52 bytes to notes/theme.md (new file, hash 0d7f3a91c2e4b856)"),
+        "patch": ({"file_path": "js/display.py", "old_string": "def theme():\n",
+                   "new_string": "def theme():\n    \"\"\"The colours /fset gives now.\"\"\"\n"},
+                  patch_result("js/display.py", _BEFORE, _AFTER)),
+        "fs_search": ({"pattern": "def render_", "path": "js", "output_mode": "content"},
+                      "js/display.py:280:def render_markdown(source: str, width: int) -> str:\n"
+                      "js/tool_display.py:607:def render_exchange(name, args, result=None, *, width=None):"),
+        "fetch": ({"url": "https://no-color.org/"},
+                  "NO_COLOR\n\nCommand-line software which adds ANSI color to its output by default should check\n"
+                  "for a NO_COLOR environment variable that, when present and not an empty string,\n"
+                  "prevents the addition of ANSI color."),
+        "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "look"},
+                 "t1: 1 task done\n[t1.1 look] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
+        "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
+    }
 
 
 def _sample_value(name: str, schema: dict, *, body: bool = False, lexer: str | None = None) -> Any:
@@ -364,7 +367,7 @@ def _generic(tool: Any) -> tuple[dict, Any]:
 
 def tool_call(tool: Any) -> tuple[dict, Any]:
     """The arguments and result the demo draws ``tool`` with."""
-    return SAMPLES.get(tool.name) or _generic(tool)
+    return samples().get(tool.name) or _generic(tool)
 
 
 def _exchange(stage: Stage, context: Any, name: str, args: dict | None, result: Any = None, *,
@@ -456,7 +459,7 @@ def _run(stage: Stage) -> None:
             *(("read", {"file_path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
             ("fs_search", {"pattern": "COLOR_OK", "path": "defaults"}, "defaults/etc/fset:20:fset ..."),
             ("shell", {"command": "rg -l COLOUR_ defaults"}, shell_result("", exit_code=1)),
-            ("patch", *SAMPLES["patch"]),
+            ("patch", *samples()["patch"]),
             ("shell", {"command": "just lint"}, shell_result("All checks passed!")),
             ("shell", {"command": "just test"}, shell_result("FAILED tests/test_demo.py", exit_code=1)),
             ("read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")):
@@ -725,14 +728,6 @@ class _Running:
         return False
 
 
-class _SampleWindows(screen.Windows):
-    """Allow all six sample windows regardless of the configured limit."""
-
-    @staticmethod
-    def limit() -> int:
-        return 6
-
-
 def _split(stage: Stage) -> tuple[Any, list[dict]]:
     """Windows for the split screen and /window: window 2 running a tool
     with a line queued for it, on screen and current; under it window 3,
@@ -740,7 +735,14 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
     finished; window 5 new; and one closed. Their /window list rows."""
     from .subagent_windows import ERROR, OK, SubagentWindow, SubagentWindows
 
-    windows = _SampleWindows()
+    class SampleWindows(screen.Windows):
+        """Allow all six sample windows regardless of the configured limit."""
+
+        @staticmethod
+        def limit() -> int:
+            return 6
+
+    windows = SampleWindows()
     windows.set_main(screen_scrollback.Scrollback())
     owner = SubagentWindows(windows, SimpleNamespace(loop=None))
     windows.view(1).scrollback.append(display.user_line(_USER_LINES[0]))

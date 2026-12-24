@@ -12,6 +12,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import command_line
 
         command_line.parser().parse_args(given)
-    from .loading import load
+    from . import cli, loading
 
-    return load("js.cli").main(argv)
+    loading.start()
+    return cli.main(argv)

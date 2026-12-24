@@ -50,7 +50,11 @@ if TYPE_CHECKING:
 
 SETTING = "MODEL_ROLES"
 DEFAULT = "default"
-FAMILY = re.compile(r"([a-z][a-z0-9-]*)\s*>=\s*(\d+(?:\.\d+)*)", re.IGNORECASE)
+
+
+def family_from(text: str) -> re.Match[str] | None:
+    """`FAMILY>=VERSION` as (family, version); None for any other text."""
+    return re.fullmatch(r"([a-z][a-z0-9-]*)\s*>=\s*(\d+(?:\.\d+)*)", text, re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -225,7 +229,7 @@ def check(value: dict[str, Any]) -> None:
             raise ValueError(msgs.ROLE_SHAPE_BAD.said(role=role))
         for entry in (shape["model"], *(shape.get("fallback") or ())):
             if (not isinstance(entry, str) or not entry
-                    or re.search(r"[\s<>]", entry) and not FAMILY.fullmatch(entry) and not short_name(entry)):
+                    or re.search(r"[\s<>]", entry) and not family_from(entry) and not short_name(entry)):
                 raise ValueError(msgs.ROLE_CHOICE_BAD.said(role=role, choice=entry))
 
 
@@ -374,7 +378,7 @@ def model_of(entry: str, login: str | None = None) -> str | None:
     or on nothing yet and no other login has one."""
     if short_name(entry) is not None:
         return next(iter(short_models(entry, cached_lists(login), login)), None)
-    family = FAMILY.fullmatch(entry)
+    family = family_from(entry)
     if family is None:
         return entry
     named = model_matching.family_version(family[1])[0]

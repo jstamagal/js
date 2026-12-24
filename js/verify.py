@@ -42,7 +42,7 @@ def _idle_entries(live: dict, provider: str | None) -> list[str]:
     def runs(entry: str) -> bool:
         if model_roles.short_name(entry) and model_roles.is_role(entry, roles):
             return True  # its own entries have their lines
-        if model_roles.FAMILY.fullmatch(entry):
+        if model_roles.family_from(entry):
             return model_roles.model_of(entry, provider) is not None
         return models.check(entry)[0] is None
 

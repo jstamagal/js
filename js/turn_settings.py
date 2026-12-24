@@ -62,7 +62,7 @@ def optional_text(raw: Any) -> Any:
     return raw if raw is None or isinstance(raw, str) else INVALID
 
 
-_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ENV_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
 def choice(key: str) -> Callable[[Any], Any]:
@@ -111,7 +111,7 @@ def variable_map(raw: Any) -> Any:
         return ()
     if isinstance(raw, dict) and all(
         isinstance(name, str) and isinstance(source, str)
-        and _ENV_NAME.fullmatch(name) and _ENV_NAME.fullmatch(source)
+        and re.fullmatch(_ENV_NAME, name) and re.fullmatch(_ENV_NAME, source)
         for name, source in raw.items()
     ):
         return tuple(sorted(raw.items()))

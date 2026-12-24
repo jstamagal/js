@@ -432,7 +432,7 @@ def _reported_image(payload: Any) -> bool | None:
     return None
 
 
-_WEIGHTS_FILE = re.compile(r"\.(gguf|rad|safetensors|bin|pt|pth|onnx)$", re.IGNORECASE)
+_WEIGHTS_FILE = r"(?i)\.(gguf|rad|safetensors|bin|pt|pth|onnx)$"
 _SNAPSHOT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -448,8 +448,8 @@ def _loaded_names(value: Any) -> list[str]:
         return []
     parts = [part for part in re.split(r"[\\/]+", value.strip()) if part]
     names = []
-    if parts and _WEIGHTS_FILE.search(parts[-1]):
-        names.append(_WEIGHTS_FILE.sub("", parts.pop()))
+    if parts and re.search(_WEIGHTS_FILE, parts[-1]):
+        names.append(re.sub(_WEIGHTS_FILE, "", parts.pop()))
     cached = [part.split("--", 2)[-1] for part in parts if part.startswith("models--")]
     names += cached
     if parts and not cached and not _SNAPSHOT.fullmatch(parts[-1]):

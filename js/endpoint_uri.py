@@ -194,7 +194,7 @@ def from_env(env: Mapping[str, str], *, settings: dict | None = None) -> Endpoin
     return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=provider)
 
 
-_URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s<>\"\\]+", re.IGNORECASE)
+_URL = r"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"\\]+"
 _SENSITIVE_QUERY = frozenset({
     "key", "apikey", "xapikey", "xgoogapikey", "token", "accesstoken", "refreshtoken",
     "password", "passwd", "secret", "clientsecret", "auth", "authorization", "signature", "sig",
@@ -219,4 +219,4 @@ def _masked_url(match: re.Match[str]) -> str:
 
 def mask_credentials(text: str) -> str:
     """``text`` with the logins and keys of the URLs in it masked."""
-    return _URL.sub(_masked_url, text) if "://" in text else text
+    return re.sub(_URL, _masked_url, text) if "://" in text else text

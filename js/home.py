@@ -68,7 +68,8 @@ def current_layout(home: Path | None = None) -> bool:
     if not var.is_dir() or var.is_symlink():
         return False
     for root, dirs, files in os.walk(var):
-        dirs[:] = [name for name in dirs if Path(root, name) != var / "cache"]
+        if root == str(var):
+            dirs[:] = [name for name in dirs if name != "cache"]
         if files or any(os.path.islink(os.path.join(root, name)) for name in dirs):
             return True
     return False
@@ -99,10 +100,11 @@ def settle_strays(home: Path | None = None) -> list[str]:
     that are there again: each one that holds no file is removed; the names
     of those that hold files are returned, left as they are."""
     home = paths.home() if home is None else home
-    if not current_layout(home):
+    found = old_dirs(home)
+    if not found or not current_layout(home):
         return []
     kept = []
-    for name in old_dirs(home):
+    for name in found:
         _prune(home / name)
         if (home / name).is_dir() and not (home / name).is_symlink():
             kept.append(name)
