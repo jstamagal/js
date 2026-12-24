@@ -191,9 +191,9 @@ class ToolResult:
             if kind == "text":
                 lines.append(str(block.get("text", "")))
             elif kind in {"image", "audio"}:
-                lines.append('[{kind} {value_1} omitted from history]'.format(kind=kind, value_1=block.get('mimeType', 'application/octet-stream')))
+                lines.append(f"[{kind} {block.get('mimeType', 'application/octet-stream')} omitted from history]")
             elif kind == "resource_link":
-                lines.append('[resource link {block_get_name}: {block_get_uri}]'.format(block_get_name=block.get('name', ''), block_get_uri=block.get('uri', '')))
+                lines.append(f"[resource link {block.get('name', '')}: {block.get('uri', '')}]")
             elif kind == "resource":
                 resource = block.get("resource")
                 if isinstance(resource, dict):

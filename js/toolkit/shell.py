@@ -132,10 +132,7 @@ def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
         mine = [job for job in _JOBS.values() if job.owner == owner]
         if handle:
             return next((job for job in mine if job.id == str(handle)), None)
-        running = [j for j in mine if j.running()]
-        if running:
-            return running[-1]
-        return mine[-1] if mine else None
+        return ([job for job in mine if job.running()] or mine or [None])[-1]
 
 
 def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:

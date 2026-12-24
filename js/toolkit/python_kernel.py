@@ -828,8 +828,7 @@ def _tell_error(output: CellOutput) -> None:
         view(error=output.error)
 
 
-def _died(context: ToolContext, session: KernelSession, notes: list[str],
-          cell: str) -> str:
+def _died(session: KernelSession, notes: list[str], cell: str) -> str:
     session.namespace = {}
     session.visible_names = set()
     session.handles = {}
@@ -840,8 +839,7 @@ def _died(context: ToolContext, session: KernelSession, notes: list[str],
     return "\n".join([*notes, message, "NAMESPACE (none)"])
 
 
-def _busy(context: ToolContext, session: KernelSession, notes: list[str],
-          live: CellHandle) -> str:
+def _busy(context: ToolContext, notes: list[str], live: CellHandle) -> str:
     message = (f'ERROR: the previous cell is still running ({live.first_line()}); interrupt it or wait')
     hint = (f'handle {live.id}: action="poll" for new output, action="interrupt" to stop it, action="wait" to block for it. A cell blocked in a syscall that ignores SIGINT needs restart=true')
     return cap_for_model("\n".join([*notes, message, hint, f"HANDLE {live.id} RUNNING"]), context)
@@ -862,7 +860,7 @@ def _follow(context: ToolContext, session: KernelSession, notes: list[str],
     output = poll_cell(session, live)
     _tell_error(output)
     if live.died or not session.alive():
-        return _died(context, session, notes, live.id)
+        return _died(session, notes, live.id)
     if mode != "interrupt":
         status = f'cell {live.id} {"finished" if live.finished else "is still running"}'
     elif already_finished:
@@ -902,8 +900,7 @@ def kernel(
         try:
             session.restart()
         except Exception as exc:  # noqa: BLE001
-            message = f"ERROR: kernel restart failed: {type(exc).__name__}: {exc}"
-            return message
+            return f"ERROR: kernel restart failed: {type(exc).__name__}: {exc}"
         notes.append("kernel restarted; the namespace is empty")
         if mode == "run" and not code.strip():
             return "\n".join([*notes, "NAMESPACE (none)"])
@@ -917,23 +914,21 @@ def kernel(
 
     live = busy_handle(session)
     if live is not None:
-        return _busy(context, session, notes, live)
+        return _busy(context, notes, live)
 
     if not code.strip():
-        added, removed = refresh_namespace(session)
-        live = ", ".join(sorted(session.namespace)) or "(none)"
-        return "\n".join([*notes, f"NAMESPACE {live}"])
+        refresh_namespace(session)
+        return "\n".join([*notes, *_namespace_footer(session, [], [])])
 
     session.executions += 1
     window = min(wait_seconds(context), limit)
     try:
         live, output = submit_cell(session, code, window, label=str(session.executions))
     except Exception as exc:  # noqa: BLE001
-        message = f"ERROR: kernel execution failed: {type(exc).__name__}: {exc}"
-        return message
+        return f"ERROR: kernel execution failed: {type(exc).__name__}: {exc}"
 
     if live.died or not session.alive():
-        return _died(context, session, notes, live.id)
+        return _died(session, notes, live.id)
 
     _tell_error(output)
     if live.finished:

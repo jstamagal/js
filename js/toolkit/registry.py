@@ -144,7 +144,7 @@ class ToolRegistry:
             error += f' Did you mean {closest}?'
         if has_discovery:
             return (f'{error} Use {public_discovery_name} to find an allowed tool and load its exact catalog id before calling it.')
-        return "{error} This agent's tools: {join_names}.".format(error=error, join_names=', '.join(names))
+        return f"{error} This agent's tools: {', '.join(names)}."
 
     @cached_property
     def by_name(self) -> dict[str, Tool]:
@@ -738,7 +738,7 @@ class TurnToolSurface:
             snippets.render('skill-offer', SKILL=skill.name, PATH=relative, DESCRIPTION=' '.join(skill.description.split()), CATALOG_ID=item_id)
             for item_id, skill in offers
         ]
-        return '<js-reminder>{join_lines}</js-reminder>'.format(join_lines=' '.join(lines)) if lines else ""
+        return f"<js-reminder>{' '.join(lines)}</js-reminder>" if lines else ""
 
     def note_skill_loaded(self, name: str) -> None:
         """Record that ``name``'s instructions are in the conversation, so no
@@ -877,7 +877,7 @@ class TurnToolSurface:
         try:
             loaded = load_skill(self._skill_catalog, skill.name, tool_registry=self)
         except (OSError, ValueError):
-            return f'ERROR: skill {skill.name!r} instructions could not be read'
+            loaded = None
         if loaded is None:
             return f'ERROR: skill {skill.name!r} instructions could not be read'
         self._loaded_ids.add(item_id)

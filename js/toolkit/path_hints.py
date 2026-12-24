@@ -91,11 +91,10 @@ def missing_path_hint(context: ToolContext, target: Path) -> str:
         close = [name for name in difflib.get_close_matches(target.name, names, n=_PATH_HINT_SHOWN * 2, cutoff=0.6)
                  if not hidden(ancestor / name)][:_PATH_HINT_SHOWN]
         if close:
-            lines.append('Close names there: {names}'.format(names=", ".join(close)))
+            lines.append('Close names there: ' + ", ".join(close))
     same_tail = _same_tail_paths(context, target)
     if same_tail:
-        lines.append('Existing paths that end the same way:{paths}'.format(
-            paths="".join(f"\n  {path}" for path in same_tail)))
+        lines.append('Existing paths that end the same way:' + "".join(f"\n  {path}" for path in same_tail))
     return "".join(f"\n{line}" for line in lines)
 
 
