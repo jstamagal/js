@@ -25,7 +25,7 @@ exact. Line numbers are left out on purpose because they drift.
 | Caller | Path to `run_turn_async` |
 |---|---|
 | `js -p` | `prompt_run` → `Conversation.turn` (startup exchanges via `agent_messages.initialize`), on a loop from `owning_loop.run_owning_loop` |
-| REPL | `repl._turn_consumer` → `_run_repl_turn` → `_supervised_turn` → supervisor job `_do_turn` → `run_turn_async` |
+| REPL | `repl.Turns.advance` → supervisor job `Turns._start` → `Turns.run_turn` → `Conversation.turn` |
 | Subagent (`task`) | `toolkit/subagents.py` → `agent_messages.initialize` + `Conversation.turn`, awaited on the parent's loop |
 | Swarm member | `swarm_run` → `Conversation.turn` with `settled.turn_kwargs(...)` |
 | `--bench` | `bench.py` → `run_turn_async` / `agent_messages.initialize` |
@@ -234,8 +234,8 @@ transcript, it is the loop, not the operator.
 ## After the batch
 
 - `checkpoint()`: `Conversation.checkpoint` →
-  `memory.persist_messages(..., refresh_text=False)`. The REPL passes
-  `_persist_turn_messages`. A killed process keeps every completed batch.
+  `memory.persist_messages(..., refresh_text=False)`. A killed process keeps every
+  completed batch.
 - `ToolErrorTracker`: each ERROR result from the same tool with the same
   signature (quotes, paths and numbers blanked) adds to a streak. At
   `TOOL_ERRORS_MAX` (4), one steered user message is sent, with one
@@ -280,19 +280,19 @@ cell, shuts an HTTP connection; `shell` `wait` only stops waiting) and each one
 begun afterwards as it begins. The loop waits on the shielded worker future, so
 the batch is drained before the cancellation goes up.
 
-REPL `_do_turn` on CancelledError:
+REPL `Turns.run_turn` on CancelledError:
 - emits the `cancel` event
-- if the turn made progress (`_turn_has_progress`): "Turn interrupted. Partial work kept.", persist, `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
-- otherwise: "Turn aborted.", the user message is discarded, queued notes are re-queued, `turn_aborted` mark
+- if the turn added anything: "Turn interrupted. Partial work kept.", `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
+- otherwise: `TURN_ABORTED` is said, the user message is discarded, queued notes are re-queued, `turn_aborted` mark
 
-The REPL's ^C handler (`_interrupt_turn_and_queue`) cancels every `turn`-kind
-job and drops the queued lines **and the steer inbox**.
+The REPL's ^C handler (`Turns.interrupt`) cancels the running turn and drops
+everything that waits, the lines that would steer it included.
 
 ## Steering in each front end
 
 | Front end | `steer` callable | What it hands the turn |
 |---|---|---|
-| REPL | `_supervised_turn.take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
+| REPL | `Turns._take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
 | `-p` | `prompt_run` `finished_tasks` (`turn_kwargs.setdefault("steer", ...)`) | finished background-task notes |
 | Subagent (no `steered` flag) | its window's lines, its inbox and its tasks' results, read together by the `steer` of `subagents._run_one_task_async` | lines typed in the subagent's window, messages sent to the worker |
 | Swarm | `swarm` member `steer` | its bus inbox, rendered as one steered message |

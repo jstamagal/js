@@ -40,7 +40,9 @@ def resume_parts(messages: list[dict], count: int, *, width: int,
     hung off the agent's mark as Markdown at `width` (plain text when
     `markdown` is off), ("call", (name, args, result)) for each tool call,
     result None when none came back. An exchange starts at a user message
-    that was not steered into a turn."""
+    that was not steered into a turn; js's own request to go on after a reply
+    the output limit cut (``resume_nudge``) is not the user's, and not drawn."""
+    messages = [message for message in messages if not message.get("resume_nudge")]
     starts = [i for i, message in enumerate(messages)
               if message.get("role") == "user" and not message.get("steered")]
     if count <= 0 or not starts:

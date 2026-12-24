@@ -216,7 +216,7 @@ def test_a_line_typed_after_the_chat_went_on_elsewhere_continues_all_of_it(monke
 def _drive(keys: list[str], windows: screen.Windows) -> list[str]:
     lines: list[str] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def main() -> None:

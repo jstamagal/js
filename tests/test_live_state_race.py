@@ -1,73 +1,37 @@
 """A turn's cfg comes from one consistent view of the REPL's live state.
 
-Commands run on an executor thread and write the live state; the turn consumer
-snapshots it on the loop. Each `pair<i>.jsrc` switches the base URL with /set
-and the model with /model, so a turn built from one command's effects always
-carries a matching `m<i>` and `http://h<i>.invalid`.
+Commands and turns share the REPL's loop. Each `pair<i>.jsrc` switches the base
+URL with /set and the model with /model, so a turn built from one file's
+effects always carries a matching `m<i>` and `http://h<i>.invalid`.
 """
 
 from __future__ import annotations
 
-import asyncio
-import threading
+from repl_driver import record_turns, run_on_screen, until
 
-from repl_driver import run_async
-
-from js import cli, repl_model_commands
 from js.config import from_env
 
 
-def _setup(monkeypatch, tmp_path, pairs: int) -> list[tuple[str, str | None]]:
+def test_turn_start_waits_for_a_command_that_is_half_applied(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    for i in range(pairs):
+    for i, between in enumerate(("", f"exec cd {tmp_path}; touch halfway; until [ -e release ]; do sleep 0.01; done\n")):
         (tmp_path / f"pair{i}.jsrc").write_text(
-            f"set BASE_URL http://h{i}.invalid\n"
-            + "set STEER_MODE one\n" * 8  # widens the window between the two
-            + f"model m{i}\n",
-            encoding="utf-8",
-        )
-    seen: list[tuple[str, str | None]] = []
+            f"set BASE_URL http://h{i}.invalid\n{between}model m{i}\n", encoding="utf-8")
+    turns = record_turns(monkeypatch)
 
-    async def run_turn_async_stub(cfg, system, messages, telemetry, **kwargs):
-        seen.append((cfg.model, cfg.provider_base_url))
-        messages.append({"role": "assistant", "content": "ok"})
+    async def script(live):
+        await live.enter("/load pair0.jsrc")
+        live._pipe.send_text("/load pair1.jsrc\r")
+        await until((tmp_path / "halfway").exists, "the file to be half loaded")
+        live._pipe.send_text("go\r")
+        await until(lambda: "go" in live.scrollback.text, "the prompt to be sent")
+        assert turns == []
+        (tmp_path / "release").touch()
+        await live.idle()
 
-    monkeypatch.setattr(cli.runtime, "run_turn_async", run_turn_async_stub)
-    return seen
+    run_on_screen(monkeypatch, from_env(), script)
 
-
-def test_turn_start_waits_for_a_command_that_is_half_applied(monkeypatch, tmp_path):
-    seen = _setup(monkeypatch, tmp_path, pairs=2)
-    halfway = threading.Event()
-    turn_ran = threading.Event()
-    real_set_model = repl_model_commands.ask_route
-
-    def set_model_after_a_pause(state, cfg, typed):
-        if typed[-1].model == "m1":
-            # /set already applied h1; hold here until a turn has run, or give up.
-            halfway.set()
-            turn_ran.wait(timeout=0.5)
-        real_set_model(state, cfg, typed)
-
-    monkeypatch.setattr(repl_model_commands, "ask_route", set_model_after_a_pause)
-
-    async def stub_turn_marks(cfg, system, messages, telemetry, **kwargs):
-        seen.append((cfg.model, cfg.provider_base_url))
-        turn_ran.set()
-        messages.append({"role": "assistant", "content": "ok"})
-
-    monkeypatch.setattr(cli.runtime, "run_turn_async", stub_turn_marks)
-
-    async def script(on_line):
-        loop = asyncio.get_running_loop()
-        await on_line(f"/load {tmp_path / 'pair0.jsrc'}")
-        command = asyncio.ensure_future(on_line(f"/load {tmp_path / 'pair1.jsrc'}"))
-        assert await loop.run_in_executor(None, halfway.wait, 5)
-        await on_line("go")
-        await command
-
-    run_async(monkeypatch, from_env(), script)
-    assert seen == [("m1", "http://h1.invalid")]
+    assert [(turn.cfg.model, turn.cfg.provider_base_url) for turn in turns] == [("m1", "http://h1.invalid")]

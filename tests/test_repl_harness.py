@@ -24,6 +24,7 @@ from js import (
     repl,
     runtime,
     settings,
+    supervisor,
 )
 from js.config import Config
 from js.memory import append_message, load_replay_messages
@@ -148,15 +149,14 @@ def test_repl_cancelled_turn_emits_cancel_event(monkeypatch, tmp_path, capsys):
     append_message(cfg.session_file, {"role": "user", "content": "existing"})
     seen: list[tuple[str, dict]] = []
 
-    class RecordingHooks(events.EventHooks):
-        def emit(self, event: str, **payload):
-            seen.append((event, payload))
-            return super().emit(event, **payload)
+    def recording_emit(self, event: str, _emit=events.EventHooks.emit, **payload):
+        seen.append((event, payload))
+        return _emit(self, event, **payload)
 
     def run_turn_stub(*args, **kwargs):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(events, "EventHooks", RecordingHooks)
+    monkeypatch.setattr(events.EventHooks, "emit", recording_emit)
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
     run_async(monkeypatch, cfg, ["interrupt me", "exit"], wait=True)
@@ -173,8 +173,6 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", context)
     state, prompt_spec = repl_state(cfg, live_settings=settings.seed_defaults())
     user = {"role": "user", "content": "discard this prompt"}
-    state.messages.append(user)
-    append_message(cfg.session_file, user)
     started = asyncio.Event()
     calls = []
 
@@ -189,7 +187,8 @@ def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
 
     async def cancel_then_idle():
         loop = asyncio.get_running_loop()
-        turn = loop.create_task(repl._do_turn(cfg, state, runtime.Telemetry(None), user, cfg))
+        turns = repl.Turns(cfg, state, runtime.Telemetry(None), supervisor.Supervisor(loop))
+        turn = loop.create_task(turns.run_turn(user, cfg, []))
         await within(started.wait(), "the provider request to start")
         cached = context.cached_request
         assert cached is not None

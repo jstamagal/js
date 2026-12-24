@@ -79,7 +79,7 @@ def test_picker_rebuilds_model_state_cached_before_switches_were_parsed(tmp_path
     transcript = session_text.parse(path)
     transcript.last_stamp = STAMP
     info = path.stat()
-    session_index.store(path, transcript, size=info.st_size, mtime_ns=info.st_mtime_ns)
+    session_index.store(path, session_index.entry(transcript), size=info.st_size, mtime_ns=info.st_mtime_ns)
     with sqlite3.connect(session_index.db_path()) as connection:
         connection.execute("PRAGMA user_version = 1")
     session_index.close()

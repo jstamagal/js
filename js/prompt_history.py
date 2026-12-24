@@ -27,7 +27,7 @@ from pathlib import Path
 
 from prompt_toolkit.history import History
 
-from . import pastes
+from . import jsrc_line, pastes, settings
 
 
 @dataclass(frozen=True)
@@ -89,18 +89,10 @@ def browse_order(entries: Iterable[Entry], cwd: str, *, cwd_first: bool) -> list
     """The texts of ``entries`` (oldest first) as Up offers them: newest
     first, those typed in ``cwd`` ahead of the rest when ``cwd_first``, each
     text once."""
-    # Of two entries with one ts, the later one in the file is the newer.
-    newest = sorted(entries, key=lambda entry: entry.ts)[::-1]
+    newest = list(entries)[::-1]
     if cwd_first:
-        newest = ([entry for entry in newest if entry.cwd == cwd]
-                  + [entry for entry in newest if entry.cwd != cwd])
-    seen: set[str] = set()
-    texts: list[str] = []
-    for entry in newest:
-        if entry.text not in seen:
-            seen.add(entry.text)
-            texts.append(entry.text)
-    return texts
+        newest.sort(key=lambda entry: entry.cwd != cwd)
+    return list(dict.fromkeys(entry.text for entry in newest))
 
 
 def _line(entry: Entry) -> bytes:
@@ -134,9 +126,18 @@ def append_entry(path: Path, entry: Entry) -> None:
         os.close(fd)
 
 
+def _sets_secret(line: str) -> bool:
+    """Whether ``line`` is a `/set` of a setting whose value is a secret."""
+    line = line.strip()
+    verb, arg = (line.startswith("/") and jsrc_line.split_command(line)) or ("", "")
+    spec = settings.spec_for(jsrc_line.first_word(arg)[0]) if verb == "set" else None
+    return spec is not None and spec.secret
+
+
 class PromptHistory(History):
     """The prompt history file as the input line's history. ``origin()`` is
-    read when an entry is stored and when the history loads."""
+    read when an entry is stored and when the history loads. A line that sets
+    a secret, an API key say, is not kept."""
 
     def __init__(self, path: Path, origin: Callable[[], Origin], *,
                  cwd_first: bool = True, limit: int | None = None) -> None:
@@ -149,6 +150,10 @@ class PromptHistory(History):
     def load_history_strings(self) -> Iterable[str]:
         entries = read_entries(self.path, self._limit)
         return browse_order(entries, self._origin().cwd, cwd_first=self._cwd_first)
+
+    def append_string(self, string: str) -> None:
+        if not _sets_secret(string):
+            super().append_string(string)
 
     def store_string(self, string: str) -> None:
         # A prompt is sent whether or not its history line could be written.

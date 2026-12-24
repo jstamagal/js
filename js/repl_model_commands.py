@@ -3,6 +3,7 @@ the provider's models and `refresh` of the model catalog."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +19,7 @@ from . import (
     routing,
 )
 from .config import Config
-from .repl_state import Command, ReplState, ask_route
+from .repl_state import Command, Outcome, ReplState, ask_route
 from .session_catalog import record_model_switch
 
 
@@ -41,12 +42,11 @@ def switch(state: ReplState, cfg: Config, change: Callable[[], None]) -> dict:
     return stamp
 
 
-def asked_model(arg: str, route: routing.ModelRoute) -> routing.Ask | None:
-    """What `/model ARG` asks of a chat on ``route``; with no argument, the
-    row chosen in the picker, None when it is left without one."""
-    if arg:
-        return routing.Ask("/model command", model=arg, here=True)
-    selected = picker.pick_model(
+async def _picked_model(route: routing.ModelRoute) -> routing.Ask | None:
+    """The row chosen in the picker, opened on ``route``; None when it is left
+    without one."""
+    selected = await asyncio.to_thread(
+        picker.pick_model,
         provider_id=route.provider_id,
         provider_base_url=route.base_url,
         provider_api_key=route.api_key,
@@ -61,7 +61,22 @@ def asked_model(arg: str, route: routing.ModelRoute) -> routing.Ask | None:
         headers=dict(selected.get("provider_headers") or {}))
 
 
-def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
+def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing.Ask], None]) -> Outcome:
+    """Call ``use`` with what `/model ARG` asks of a chat on ``route``. With no
+    argument that is the row chosen in the picker, and nothing follows a
+    picker left without one."""
+    if arg:
+        use(routing.Ask("/model command", model=arg, here=True))
+        return None
+
+    async def pick() -> None:
+        if (ask := await _picked_model(route)) is not None:
+            use(ask)
+
+    return pick()
+
+
+async def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
     """`/model list [N]`: the provider's models, the first 50 or N."""
     max_models = 50
     if arg:
@@ -72,7 +87,8 @@ def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
     if not route.provider_id:
         return msgs.NO_PROVIDER.said()
     try:
-        model_ids = logins.models_for_provider(route.provider_id, route.base_url, route.api_key)
+        model_ids = await asyncio.to_thread(logins.models_for_provider, route.provider_id, route.base_url,
+                                            route.api_key)
     except Exception as e:  # noqa: BLE001
         return msgs.MODELS_NOT_LISTED.said(error=f"{type(e).__name__}: {e}")
     for mid in model_ids[:max_models]:
@@ -82,47 +98,47 @@ def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
     return None
 
 
-def _refresh_model_catalog(arg: str) -> str | None:
+async def _refresh_model_catalog(arg: str) -> str | None:
     """`/model refresh`: the models.dev catalog, downloaded now."""
     if arg:
         return msgs.USAGE.said(usage="/model refresh")
-    model_metadata.force_refresh_model_catalog()
+    await asyncio.to_thread(model_metadata.force_refresh_model_catalog)
     return None
 
 
-def names_no_model(arg: str) -> bool:
-    """Whether ``arg`` is `list` or `refresh` and what follows it, not a
-    model: the same command in every window."""
-    return jsrc_line.first_word(arg)[0] in ("list", "refresh")
-
-
-def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_model(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
     from .repl_window_commands import window_model
 
-    if names_no_model(arg):
-        verb, rest = jsrc_line.first_word(arg)
-        return _list_models(rest, state.route(cfg)) if verb == "list" else _refresh_model_catalog(rest)
+    verb, rest = jsrc_line.first_word(arg)
+    if verb == "list":
+        return _list_models(rest, state.route(cfg))
+    if verb == "refresh":
+        return _refresh_model_catalog(rest)
     if state.windows is not None:
-        return window_model(arg, state, cfg, state.windows.windows.main, pick=not arg)
+        view = window.view if window is not None else state.windows.windows.main
+        return window_model(arg, state, cfg, view, pick=not arg)
     return main_model(arg, state, cfg)
 
 
 def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
-               pick: bool = True) -> None:
-    if arg or pick:
-        if (ask := asked_model(arg, state.route(cfg))) is None:
-            return
+               pick: bool = True) -> Outcome:
+    def say_model(stamp: dict) -> None:
+        model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
+        if number is None:
+            msgs.say(msgs.MODEL_SET, model=model)
+        else:
+            say_window_model(number, model)
+
+    def use(ask: routing.Ask) -> None:
         if ask.source == routing.PICK:
             # The store holds a pick, so /save writes it.
             state.settings["MODEL"] = providers.qualified_model_id(ask.provider_id, ask.model)
-        stamp = switch(state, cfg, lambda: ask_route(state, cfg, (*state.typed, ask)))
-    else:
-        stamp = live_stamp(cfg, state)
-    model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
-    if number is None:
-        msgs.say(msgs.MODEL_SET, model=model)
-    else:
-        say_window_model(number, model)
+        say_model(switch(state, cfg, lambda: ask_route(state, cfg, (*state.typed, ask))))
+
+    if arg or pick:
+        return with_asked_model(arg, state.route(cfg), use)
+    say_model(live_stamp(cfg, state))
+    return None
 
 
 def say_window_model(number: int, model: str) -> None:
@@ -130,5 +146,5 @@ def say_window_model(number: int, model: str) -> None:
 
 
 COMMANDS: dict[str, Command] = {
-    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL),
+    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, in_window=True),
 }

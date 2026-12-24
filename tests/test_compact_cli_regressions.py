@@ -3,6 +3,7 @@
 import io
 
 import pytest
+from repl_driver import turn_stub
 from test_agent_messages import _agent
 from turn_driver import config
 
@@ -64,7 +65,7 @@ def test_compact_only_deduplicates_already_published_skip(monkeypatch, tmp_path,
         emit("post_compact", marker=True)
         return result
 
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact))
     monkeypatch.setattr(cli.compaction, "printing", lambda *args: lambda event, **payload: observed.append((event, payload)))
     monkeypatch.setattr(cli.msgs, "say", lambda message, **fields: done.append((message, fields)))
     _run_compact_route(monkeypatch, cfg, route)

@@ -87,7 +87,7 @@ the life of the app, for what is printed without a pane in hand:
 One row above the scrollback, drawn by `screen.build_app(topbar=...)` in the
 status bar's style (`class:status`, so a theme recolours both). Its format is the
 /fset entry `TOPBAR_FORMAT`, the same %-codes as the status bar plus `%T` (the
-chat's `/name` title, read by `repl._chat_title`, cached on the file's mtime and
+chat's `/name` title, read by `repl._title_at`, cached on the file's mtime and
 size) and `%D` (the working directory, `~`-shortened, the first field to give
 way). Stock: `%{*COLOR_STATUS_ACCENT}js%C — %T%|%D`. `TOPBAR_FORMAT none` hides
 the row. The title usually comes from `js/chat_title.py`: after a saved turn the
@@ -95,7 +95,7 @@ REPL calls `chat_title.after_turn`, which asks the `smol` model role
 (`js/model_roles.py`, setting `MODEL_ROLES`) for a title with T3 Code's prompts
 when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it.
 
-## Status bar (`js/status_bar.py`, data from `repl._status_bar_line`)
+## Status bar (`js/status_bar.py`, data from `Repl.status`)
 
 The bar is drawn in the /fset entry `STATUS_FORMAT` (`status_bar.status_format`,
 `parse_format`, `render_group`), js's own %-codes. Its stock value,

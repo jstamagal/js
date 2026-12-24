@@ -42,8 +42,8 @@ before the batch when the reply has text and tool calls.
 | `turn_end` | `TurnEvents.end` | reason, model, provider_id, + extras (`finish_reason`, `incomplete_reason`, `error`); the sink also gets `usage` |
 | `pre_compact` / `post_compact` | `compaction` via `TurnBudget` (`emit=events.emit`) | phase, forced, focus, model, messages, keep_from / summarized |
 | `mcp_log`, `mcp_progress`, `mcp_resource_updated`, `mcp_server_error`, `mcp_catalog_collision` | `mcp/host.py` (`mcp_host.event_sink = events.emit`) | notification params + server |
-| `input` | REPL `_supervised_turn` and `take_steer`, `-p` | text, attachments |
-| `cancel` | REPL `_do_turn`, `-p` | reason="cancelled" |
+| `input` | REPL `Turns._start` and `Turns._take_steer`, `-p` | text, attachments |
+| `cancel` | REPL `Turns.run_turn`, `-p` | reason="cancelled" |
 | `session_start` / `session_end` | REPL, `-p` (`repl_state.emit_session_event`) | session, agent, model, cwd, messages |
 
 The last three go through `repl_state.emit_repl_event` / `emit_session_event`:
@@ -69,8 +69,9 @@ first and only then raises.
   (`standalone_hooks.table`), only `stands_alone` commands are admitted, `/exec` among them.
 - `emit` runs the handlers in order, each under `events.current_call()`
   (`HandlerCall`). A handler exception becomes `EventHandlerResult.error`
-  (telemetry `event_handler_error`) and never aborts the turn. A nested emit
-  during dispatch is skipped (`dispatch_skipped=True`), so a hook cannot loop.
+  (telemetry `event_handler_error`) and never aborts the turn. An event
+  emitted by a handler reaches the observers but runs no handler, so a hook
+  cannot loop.
 - Only `tool_call` (`REFUSABLE_EVENTS`) carries a refusal or a rewrite back
   (see tool-dispatch.md §3).
 - Subagent turns get `events.RefusableOnly(parent_hooks)`, which forwards

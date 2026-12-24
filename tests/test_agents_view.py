@@ -116,20 +116,23 @@ def test_agents_commands_act_on_any_node_by_handle(tree, monkeypatch, capsys):
     dig_a, dig_b = lead.descendants()
     orphan = job.workers[1].descendants()[0]
 
-    assert repl_commands.handle_command("/agents", state, None)
+    def enter(line):
+        repl_commands.finished_here(repl_commands.handle_command(line, state, None))
+
+    enter("/agents")
     listed = capsys.readouterr().out
     assert all(worker.handle in listed for worker in job.nodes())
 
-    repl_commands.handle_command(f"/agents send {dig_a.handle} finish", state, None)
+    enter(f"/agents send {dig_a.handle} finish")
     _until(lambda: dig_a.state == "done", "dig a got the message")
 
-    repl_commands.handle_command(f"/agents pause {dig_b.handle}", state, None)
+    enter(f"/agents pause {dig_b.handle}")
     _until(lambda: task_tree.activity(dig_b)[0] == "paused", "dig b paused")
-    repl_commands.handle_command(f"/agents resume {dig_b.handle}", state, None)
+    enter(f"/agents resume {dig_b.handle}")
     _until(lambda: not dig_b.paused, "dig b resumed")
 
     capsys.readouterr()
-    repl_commands.handle_command(f"/agents stop {job.workers[1].handle}", state, None)
+    enter(f"/agents stop {job.workers[1].handle}")
     stopped = capsys.readouterr().out
     # The spawner had finished; its orphan, still running beneath it, stops.
     assert orphan.handle in stopped and orphan.state == "stopped"

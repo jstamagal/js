@@ -1,5 +1,5 @@
 """The async REPL drives one real turn end-to-end on its loop: Enter handler →
-queue → supervised _do_turn → run_turn_async → persist → clean EOF shutdown.
+queue → supervised Turns.run_turn → run_turn_async → persist → clean EOF shutdown.
 Headless: a stub app feeds lines, run_turn_async is stubbed, and stdio capture
 is neutralized (prompt_toolkit's terminal machinery is its own concern)."""
 
@@ -134,6 +134,7 @@ def test_mcp_channel_wakes_idle_repl_and_persists_literal_content(monkeypatch, t
     reloaded = load_replay_messages(_session_file(tmp_path))
     assert [m["role"] for m in reloaded] == ["user", "assistant"] * len(turns)
     assert reloaded[-2]["content"] == turns[-1]
+    assert [m.get("author") for m in reloaded if m["role"] == "user"] == [None, "js"][-len(turns):]
     assert host.channel_sink is None
 
 

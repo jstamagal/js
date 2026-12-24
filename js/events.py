@@ -65,7 +65,6 @@ class EventEmission:
     payload: dict
     hooks: list[EventHook]
     results: list[EventHandlerResult] = field(default_factory=list)
-    dispatch_skipped: bool = False
 
 
 EventHandlerDispatcher = Callable[[EventHook, EventEmission], EventHandlerResult]
@@ -140,7 +139,6 @@ class EventHooks:
         self._hooks: dict[str, list[EventHook]] = {event: [] for event in CANONICAL_EVENT_NAMES}
         self._dispatcher = dispatcher
         self._admit = admit
-        self._dispatch_depth: ContextVar[int] = ContextVar("js_event_dispatch_depth", default=0)
         self._observers: list[Callable[[str, dict], None]] = []
 
     def observe(self, observer: Callable[[str, dict], None]) -> Callable[[], None]:
@@ -173,61 +171,39 @@ class EventHooks:
         return hook
 
     def handlers_for(self, event: str) -> list[EventHook]:
-        name = normalize_event_name(event)
-        if name is None:
-            return []
-        return list(self._hooks.get(name, ()))
+        return list(self._hooks[event])
 
     def emit(self, event: str, **payload) -> EventEmission:
-        name = normalize_event_name(event)
-        if name is None:
+        """Announce ``event`` and run its handlers; one emitted while a
+        handler runs reaches the observers alone."""
+        if event not in self._hooks:
             raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         for observer in tuple(self._observers):
             try:
-                observer(name, payload)
+                observer(event, payload)
             except Exception:  # noqa: BLE001 - an observer never stops the event source
                 pass
-        hooks = self.handlers_for(name)
-        emission = EventEmission(event=name, payload=dict(payload), hooks=hooks)
-        if self._dispatcher is None or not hooks:
+        emission = EventEmission(event=event, payload=dict(payload), hooks=self.handlers_for(event))
+        if self._dispatcher is None or current_call() is not None:
             return emission
-        if self._dispatch_depth.get() > 0:
-            return EventEmission(
-                event=name,
-                payload=dict(payload),
-                hooks=hooks,
-                dispatch_skipped=True,
-            )
-
-        depth_token = self._dispatch_depth.set(self._dispatch_depth.get() + 1)
-        try:
-            for hook in hooks:
-                call = HandlerCall(hook=hook, emission=emission)
-                token = _CURRENT_CALL.set(call)
-                try:
-                    result = self._dispatcher(hook, emission)
-                except Exception as e:  # noqa: BLE001 - hook failures are data
-                    result = EventHandlerResult(
-                        hook=hook,
-                        error=f"{type(e).__name__}: {e}",
-                    )
-                finally:
-                    _CURRENT_CALL.reset(token)
-                if not isinstance(result, EventHandlerResult):
-                    result = EventHandlerResult(
-                        hook=hook,
-                        error=f"invalid event handler result: {type(result).__name__}",
-                    )
-                if call.refusal and result.refusal is None and name in REFUSABLE_EVENTS:
-                    result = replace(result, refusal=call.refusal)
-                if call.arguments is not None and result.arguments is None and name in REFUSABLE_EVENTS:
-                    result = replace(result, arguments=call.arguments)
-                if result.arguments is not None:
-                    # The next handler reads the call as this one left it.
-                    emission.payload["arguments"] = result.arguments
-                emission.results.append(result)
-        finally:
-            self._dispatch_depth.reset(depth_token)
+        for hook in emission.hooks:
+            call = HandlerCall(hook=hook, emission=emission)
+            token = _CURRENT_CALL.set(call)
+            try:
+                result = self._dispatcher(hook, emission)
+            except Exception as e:  # noqa: BLE001 - hook failures are data
+                result = EventHandlerResult(hook=hook, error=f"{type(e).__name__}: {e}")
+            finally:
+                _CURRENT_CALL.reset(token)
+            if not isinstance(result, EventHandlerResult):
+                result = EventHandlerResult(hook=hook, error=f"invalid event handler result: {type(result).__name__}")
+            if event in REFUSABLE_EVENTS:
+                result = replace(result, refusal=result.refusal or call.refusal,
+                                 arguments=call.arguments if result.arguments is None else result.arguments)
+            if result.arguments is not None:
+                # The next handler reads the call as this one left it.
+                emission.payload["arguments"] = result.arguments
+            emission.results.append(result)
         return emission
 
     def all(self) -> dict[str, list[EventHook]]:
@@ -243,12 +219,9 @@ class RefusableOnly:
         self._hooks = hooks
 
     def emit(self, event: str, **payload) -> EventEmission:
-        name = normalize_event_name(event)
-        if name is None:
-            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
-        if name in REFUSABLE_EVENTS:
-            return self._hooks.emit(name, **payload)
-        return EventEmission(event=name, payload=dict(payload), hooks=[])
+        if event in REFUSABLE_EVENTS:
+            return self._hooks.emit(event, **payload)
+        return EventEmission(event=event, payload=dict(payload), hooks=[])
 
 
 # A program that assembles js from its parts can hold each tool call until a

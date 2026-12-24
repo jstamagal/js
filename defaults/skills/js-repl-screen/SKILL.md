@@ -38,7 +38,7 @@ start_repl (js/repl.py)                    once per process
     screen.build_app(...)                  -> Application + window 1 Scrollback
     telemetry.pane = window 1's Pane       -> the turn draws into the scrollback
     screen.capture_stdio                   -> sys.stdout/stderr = the scrollback
-    _turn_consumer task                    -> runs queued lines one at a time
+    Turns (state.turns)                    -> the sent lines that wait, run in order
     status_bar.tick task                   -> repaints 10x/s busy, 1x/s idle
   print_resume_hint; maybe exec_session (/session, /new re-exec js)
 ```
@@ -55,8 +55,8 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 
 | Part | Module | Key names |
 |---|---|---|
-| Startup, input loop, queue, steering, status-bar data, resume replay | `js/repl.py` | `start_repl`, `Repl.run`, `_on_line`, `_turn_consumer`, `_supervised_turn`, `_do_turn`, `_status_bar_line`, `_show_resume` |
-| Live session state, `Command` row, `LIVE_STATE_LOCK` | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
+| Startup, input loop, queue, steering, status-bar data, resume replay | `js/repl.py` | `start_repl`, `Repl.run`, `Repl._on_line`, `Turns.send`, `Turns.advance`, `Turns.run_turn`, `Repl.status`, `Repl._show_resume` |
+| Live session state, `Command` row | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
 | Command table, dispatch, `/help` `/load` `/alias`, jsrc replay | `js/repl_commands.py` | `COMMANDS`, `_ROWS`, `handle_command`, `run_command` |
 | The other commands, by area | `js/repl_{agent,hook,job,model,session,settings,window,workspace}_commands.py` | each exports `COMMANDS` |
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
@@ -88,58 +88,58 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 
 ## Input loop, turn queue, steering
 
-`Repl.run._on_line(line)` gets every submitted line, after
-`pastes.expand(...).strip()`. It takes the first of these branches that applies:
+`Repl._on_line(line)` gets every submitted line on the event loop, as Enter is
+read. Nothing in it waits. It takes the first of these branches that applies:
 
-1. **A subagent window is on screen** (`child_windows.on_screen()`): a table
-   command runs there, and its output goes to that window
-   (`screen.writing_to`). Anything else goes to that subagent with
-   `SubagentWindow.send` (queued while it runs, otherwise a new turn on its
-   session).
-2. **A turn-state command while a turn runs** (`Command.turn_state`: `new`,
-   `session`, `compact`, `cd`): refused with `TURN_RUNNING`. `/compact auto
-   on|off` goes through; `/jail drop` refuses itself.
-3. **`repl_commands.handle_command`** runs on an executor thread, under
-   `LIVE_STATE_LOCK`. If it handled the line, that is the end of it. Quit words
-   (`exit`, `quit`, `:q`) are handled here. An unknown `/word` is refused with
-   "Unknown command" and is NOT sent to the model; `/usr/bin/x …` and `//x` are
-   prose and are sent. `/cancel queued` is a table command like the rest: it
-   drops the queue and the steer inbox on the loop (`ReplState.drop_pending`)
-   and leaves the running turn alone, typed, through an alias or `/load`, or
-   as an `on` handler.
-4. **A turn is running and `STEER_MODE` is `now`** (the default): the line is
-   appended to `steer_inbox`. The runtime takes it at the turn's next tool
-   boundary (`take_steer`) as a `{"steered": True}` user message. A line it
-   never reached runs as one message right after the turn.
-5. **Otherwise** the line goes on `asyncio.Queue`, and `QUEUED` prints if
-   something is ahead of it.
+1. **`repl_commands.handle_command`** takes the line when it is a command, its
+   output going to the window it was typed in (`screen.writing_to`). Quit words
+   (`exit`, `quit`, `:q`) are handled here. A `turn_state` command (`new`,
+   `session`, `compact`, `cd`) is refused with `TURN_RUNNING` while a turn runs;
+   `/compact auto on|off` goes through, and `/jail drop` refuses itself. An
+   unknown `/word` is refused with "Unknown command" and is NOT sent to the
+   model; `/usr/bin/x …` and `//x` are prose and are sent. A command runs on the
+   loop. What would hold up the screen (a program, a request, a picker) is a
+   coroutine it returns, which `Turns.run_command` runs, one at a time, beside
+   the turns.
+2. **A subagent window is on screen** (`SubagentWindows.on_screen()`): the line
+   goes to that subagent with `SubagentWindow.send` (queued while it runs,
+   otherwise a new turn on its session).
+3. **Otherwise** `Turns.send` puts it at the end of `Turns.waiting`. With a turn
+   running and `STEER_MODE` `now` (the default) it steers: the runtime takes it
+   at the turn's next tool boundary (`Turns._take_steer`) as a
+   `{"steered": True}` user message, and a line it never reached runs as one
+   message right after the turn. Else it waits, and `QUEUED` says how much is
+   ahead of it.
+
+A prompt waits for the commands sent before it. `/cancel queued` and ^C drop
+what waits (`Turns.drop`).
 
 `STEER_MODE` takes the values `now | batch | one` (`setting_values.STEER_MODES`):
-- `batch`: when the consumer takes a line, it joins every queued string into
-  one message.
+- `batch`: a turn that starts takes every prompt that waits, up to the next
+  command, as one message.
 - `one`: each queued line is its own turn.
 
-`_turn_consumer` is the only writer of `state.messages`; that is why turns are
-serialised. Each item becomes `sup.spawn(_do_turn(...), kind="turn")`. An item
-can be:
-- a string (a typed line);
-- a dict (an MCP channel push, already a user message);
-- a callable (the agent's startup exchanges, or idle compaction from the cache
-  keepalive);
-- `_WAKE`, queued when a background `task` of the main agent finished unread
-  and `SUBAGENT_WAKE` is on.
+`Turns.advance` starts what can start: one turn at a time, as a supervisor job of
+kind `turn`, which keeps `state.messages` single-writer. A turn runs:
+- a prompt: typed lines, or an MCP channel push (already a user message);
+- `_Work`: the agent's startup exchanges, or idle compaction from the cache
+  keepalive;
+- a wake, only with nothing waiting: a background `task` of the main agent
+  finished unread, or something came for it on the board, and `SUBAGENT_WAKE`
+  is on.
 
-`_supervised_turn` builds the user message. It does these in order:
+`Turns._start` builds the user message. It does these in order:
 1. splits off `@path` and pasted-image attachments
    (`attach.split_repl_attachments`);
 2. emits the `input` event (`on input` hooks);
 3. expands `/skill name …` or a markdown `/cmd`;
 4. snapshots the config with `state.config_for_turn` (so `/set` and `/model`
    take effect at the next turn, not mid-turn);
-5. adds the queued notes, saves the message (`conversation.append_turn`), and
-   spawns the job.
+5. reads and encodes the attachments on a thread, so typing goes on;
+6. adds the queued notes and calls `Turns.run_turn`, which saves the message
+   (`conversation.append_turn`) and runs `Conversation.turn`.
 
-**Cancel.** `_do_turn` owns cancellation:
+**Cancel.** `Turns.run_turn` owns cancellation:
 - Ctrl-C or Esc cancels the Task.
 - If the turn made progress, it is kept with `TURN_INTERRUPTED_KEPT`, the
   orphaned tool calls are balanced and a `turn_interrupted` mark is added.
@@ -206,7 +206,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `Exchange.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
 | Reasoning leaks, never folds, or folds too early | `console._on_reasoning`, `ReasoningBlock.render` / `answer_started`, `REASONING_DISPLAY` |
 | Grey too dim, a colour wrong | `defaults/fset` role → slot (`COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`), the active theme's `PALETTE_nn`, `fset.hex_for`, `NO_COLOR` |
-| Status bar field missing or cut | `/fset STATUS_FORMAT` (the bar's %-codes), `status_bar.status_line` (fields drop out in a fixed order), `repl._status_bar_line`, the `STATUS_*` formats |
+| Status bar field missing or cut | `/fset STATUS_FORMAT` (the bar's %-codes), `status_bar.status_line` (fields drop out in a fixed order), `Repl.status`, the `STATUS_*` formats |
 | `ms finish= … tok/s` line missing | `console.call_stats_fields`: in the REPL it shows only at `NET_DISPLAY` ≥ 3 |
 | Any message's wording or colour | `/fset NAME` shows its format; `messages.py` has the `Message` |
 | Old text disappears | `SCROLLBACK_LINES_MAX` (5000) trims from the top; unfolded spans add their rows |
@@ -274,8 +274,8 @@ def test_hi(monkeypatch, tmp_path, capsys):
 ## Source map
 
 ```
-js/repl.py                 start_repl, Repl.run, _on_line, queue/steer, status data, resume
-js/repl_state.py           ReplState, Command, LIVE_STATE_LOCK, QUIT_WORDS
+js/repl.py                 start_repl, Repl, Turns (queue/steer), status data, resume
+js/repl_state.py           ReplState, Command, QUIT_WORDS
 js/repl_commands.py        COMMANDS table, handle_command, run_command, /help /load /alias, rc replay
 js/repl_*_commands.py      agent hook job model session settings window workspace command rows
 js/setcmd.py               /set /fset /on implementations

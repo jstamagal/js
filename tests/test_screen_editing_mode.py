@@ -18,7 +18,7 @@ def _drive(keys: list[str], mode: str, ex_runner=None, completer=None) -> tuple[
     lines: list[str] = []
     ex: list[tuple[str, str]] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def on_ex(text: str, editor: screen.InputEditor) -> None:

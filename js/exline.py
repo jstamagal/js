@@ -30,7 +30,7 @@ class Editor(Protocol):
 
     def insert(self, text: str) -> None: ...
 
-    def submit(self) -> Awaitable[None]: ...
+    def submit(self) -> None: ...
 
     def run(self, argv: list[str]) -> Awaitable[int | None]: ...
 
@@ -86,7 +86,7 @@ def _text(editor: Editor) -> str:
     return pastes.shown(pastes.expand(editor.text))
 
 
-Dispatch = Callable[[str], Awaitable[None]]
+Dispatch = Callable[[str], None]
 ExCommand = Callable[[str, Editor, Dispatch], Awaitable[None]]
 
 
@@ -99,7 +99,7 @@ def _write_file(arg: str, editor: Editor) -> Path:
 
 async def _write_quit(arg: str, editor: Editor, dispatch: Dispatch) -> None:
     _write_file(arg, editor)
-    await editor.submit()
+    editor.submit()
 
 
 async def _write(arg: str, editor: Editor, dispatch: Dispatch) -> None:
@@ -108,11 +108,11 @@ async def _write(arg: str, editor: Editor, dispatch: Dispatch) -> None:
 
 
 async def _submit(arg: str, editor: Editor, dispatch: Dispatch) -> None:
-    await editor.submit()
+    editor.submit()
 
 
 async def _quit(arg: str, editor: Editor, dispatch: Dispatch) -> None:
-    await dispatch(f"/quit {arg}".rstrip())
+    dispatch(f"/quit {arg}".rstrip())
 
 
 async def _edit(arg: str, editor: Editor, dispatch: Dispatch) -> None:
@@ -146,7 +146,7 @@ async def run_ex(
     editor: Editor,
     *,
     is_command: Callable[[str], bool],
-    dispatch: Callable[[str], Awaitable[None]],
+    dispatch: Dispatch,
     program_allowed: Callable[[str], bool] | None = None,
     commands: Mapping[str, ExCommand] | None = None,
 ) -> None:
@@ -159,7 +159,7 @@ async def run_ex(
         if (command := table.get(verb)) is not None:
             await command(arg, editor, dispatch)
         elif is_command(verb.lower()):
-            await dispatch(f"/{verb} {arg}".rstrip())
+            dispatch(f"/{verb} {arg}".rstrip())
         elif (shutil.which(verb) if program_allowed is None else program_allowed(verb)):
             await edit_buffer(editor, [verb, *shlex.split(arg)])
         else:

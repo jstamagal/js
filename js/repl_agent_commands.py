@@ -3,11 +3,11 @@ carries."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import fnmatch
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 from . import (
@@ -27,7 +27,7 @@ from . import (
     turn_settings,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 from .toolkit import discovery, policy as tool_policy
 from .toolkit.registry import (
     ToolRegistry,
@@ -54,16 +54,8 @@ def _print_tool_chain(state: ReplState, cfg: Config) -> None:
 def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]:
     """The surface the next turn builds (runtime.run_turn_async): the agent's
     tools on the live model, with the session's loads and `/tools` change
-    restored; an MCP tool counts once the host knows it, so the eager MCP
-    servers the REPL connects as it starts are waited for. Also the journal
+    restored; an MCP tool counts once the host knows it. Also the journal
     it was restored from, and every tool js has."""
-    if state.mcp_eager_ready is not None and state.mcp_host is not None:
-        state.mcp_eager_ready.wait(timeout=2 * state.mcp_host.request_timeout)
-    return _surface_now(state, cfg)
-
-
-def _surface_now(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]:
-    """`_next_surface` with what the MCP host knows now."""
     turn_cfg = state.config_for_turn(cfg)
     # What can run is judged as the turn judges it: on the turn's settings
     # (a keyed search tool by its API key, MODEL_POLICY), not on what the
@@ -87,10 +79,8 @@ async def connect_eager_mcp(state: ReplState, cfg: Config) -> None:
     agent's tools as the next turn has them, under the jail settings that
     turn runs with; `state.mcp_eager_ready` is set when it is done. A server
     that does not start is said by the first turn."""
-    import asyncio
-
     try:
-        surface = (await asyncio.get_running_loop().run_in_executor(None, _surface_now, state, cfg))[0]
+        surface = (await asyncio.to_thread(_next_surface, state, cfg))[0]
         context = runtime.T.STOCK_CONTEXT
         turn_settings.install(context, state.config_for_turn(cfg))
         if state.mcp_host is not None:
@@ -282,7 +272,7 @@ def _queue_tools_note(state: ReplState, before: list[str], names: list[str]) -> 
     removed = [name for name in seen if name not in names]
     added = [name for name in names if name not in seen]
     if removed or added:
-        repl_state.queue_note(state, tools_note(names, removed=removed, added=added))
+        state.pending_notes.append(tools_note(names, removed=removed, added=added))
 
 
 def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = False) -> str | None:
@@ -340,8 +330,7 @@ def _description_edited(name: str, target: Path, before: str, state: ReplState, 
     """The live registry reads ``name``'s description again from ``target``.
     An edit js cannot build the tool from is moved aside to
     ``<target>.rejected`` and ``before``, the text it replaced, put back: a
-    description js cannot read breaks every turn that follows. The caller
-    holds LIVE_STATE_LOCK."""
+    description js cannot read breaks every turn that follows."""
     reload_descriptions()
     try:
         build_default_registry()
@@ -360,25 +349,17 @@ def _description_edited(name: str, target: Path, before: str, state: ReplState, 
     msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
 
 
-def _description_edited_locked(name: str, target: Path, before: str, state: ReplState, cfg: Config) -> None:
-    with repl_state.LIVE_STATE_LOCK:
-        _description_edited(name, target, before, state, cfg)
-
-
-async def _edit_on_screen(argv: list[str], name: str, target: Path, before: str, state: ReplState,
-                          cfg: Config) -> None:
-    import asyncio
-
+async def _edit_description(argv: list[str], name: str, target: Path, before: str, state: ReplState,
+                            cfg: Config) -> str | None:
     try:
         await screen.InputEditor.run([*argv, str(target)])
     except OSError as exc:
-        msgs.say(msgs.FAILED, error=exc)
-        return
-    await asyncio.get_running_loop().run_in_executor(None, _description_edited_locked, name, target, before,
-                                                     state, cfg)
+        return msgs.FAILED.said(error=exc)
+    _description_edited(name, target, before, state, cfg)
+    return None
 
 
-def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _tools_edit(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """Edit a tool's description in the home's copy, seeded from the one js
     reads now; the live surface reads it from the next model call."""
     if not arg.split():
@@ -408,19 +389,25 @@ def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
         before = target.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         return msgs.FAILED.said(error=exc)
-    if state.schedule_on_screen is not None:
-        state.schedule_on_screen(_edit_on_screen(argv, name, target, before, state, cfg))
-        return None
-    try:
-        subprocess.call([*argv, str(target)])
-    except OSError as exc:
-        return msgs.FAILED.said(error=exc)
-    # The command already holds LIVE_STATE_LOCK.
-    _description_edited(name, target, before, state, cfg)
-    return None
+    return _edit_description(argv, name, target, before, state, cfg)
 
 
-def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> Outcome:
+    """`/tools [VERB [NAME...]]`. The eager MCP servers the REPL connects as
+    it starts are waited for: their tools count."""
+    ready, host = state.mcp_eager_ready, state.mcp_host
+    if ready is None or host is None or ready.is_set():
+        return _tools(arg, state, cfg)
+
+    async def once_connected() -> str | None:
+        await asyncio.to_thread(ready.wait, 2 * host.request_timeout)
+        outcome = _tools(arg, state, cfg)
+        return await outcome if asyncio.iscoroutine(outcome) else outcome
+
+    return once_connected()
+
+
+def _tools(arg: str, state: ReplState, cfg: Config) -> Outcome:
     verb, _, rest = arg.strip().partition(" ")
     if not verb:
         msgs.say(msgs.TOOLS_VERBS)
@@ -440,7 +427,7 @@ def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
     return msgs.TOOLS_UNKNOWN_VERB.said(verb=arg.strip())
 
 
-def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
+async def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Bare `/skill` opens the skill picker; Enter there sets SKILLS_DISABLED
     to the skills left switched off. `/skill <name> [request]` typed at the
     input line never reaches the table: it is a turn (see
@@ -449,7 +436,7 @@ def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
         return msgs.SKILL_IS_A_TURN.said(name=arg.split(maxsplit=1)[0])
     current = repl_state.disabled_skills(state)
     try:
-        chosen = skill_picker.pick_skills(Path.cwd(), current)
+        chosen = await asyncio.to_thread(skill_picker.pick_skills, Path.cwd(), current)
     except Exception as exc:  # noqa: BLE001
         return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
     if chosen is None or tuple(chosen) == current:

@@ -43,7 +43,7 @@ import weakref
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from . import (
     agents_view,
@@ -58,15 +58,12 @@ from . import (
     screen,
     screen_scrollback,
     status_bar,
-    stream_transport,
 )
 from .config import Config, apply_route
+from .conversation import Conversation, compact_and_say
 from .routing import ModelRoute
 from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs
-
-if TYPE_CHECKING:
-    from .conversation import Conversation
 
 # What a window's run ended as: subagent_end's outcomes.
 OK, ERROR, CANCELLED = "ok", "error", "cancelled"
@@ -277,17 +274,14 @@ class SubagentWindow(_Launched):
         cfg = chat.cfg
         with self.writing():
             try:
-                with subagents.worker_session(cfg.session_file), stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
+                with subagents.worker_session(cfg.session_file):
                     # The journal may have advanced since this window's last turn.
                     chat.messages = memory.load_replay_messages(cfg.session_file)
                     if (worker := chat.context.task_worker) is not None:
                         worker.messages = chat.messages
-                    emit, skipped = compaction.track_compact_skips(compaction.printing())
-                    result = await compaction.compact_now(
+                    await compact_and_say(
                         cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
-                        context=chat.context, emit=emit)
-                if result not in skipped:
-                    msgs.say(msgs.COMPACTION_DONE, result=result)
+                        context=chat.context, emit=compaction.printing())
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
                 msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
             finally:

@@ -3,9 +3,9 @@
 `Conversation` is the session lifecycle the REPL runs around each turn,
 without the REPL: replay the session file, run the turn, save what it
 added, then the between-turn compaction check. A program gives it a Config,
-a system prompt and a tool registry; everything else is optional. `-p`
-(`cli`), swarm agents (`swarm_run`) and subagents (`toolkit.subagents`) run
-their turns through `Conversation.turn`.
+a system prompt and a tool registry; everything else is optional. The REPL
+(`repl.Turns`), `-p` (`cli`), swarm agents (`swarm_run`) and subagents
+(`toolkit.subagents`) run their turns through `Conversation.turn`.
 
     chat = Conversation(cfg, system, registry=tools)
     await chat.ask("what is in this directory?")
@@ -230,6 +230,18 @@ def note_model_switch(cfg: Config, message: dict) -> dict:
 
 def append_turn(cfg: Config, message: dict) -> None:
     memory.append_message(cfg.session_file, message)
+
+
+async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emit: Callable[..., Any],
+                          **options: Any) -> None:
+    """A `/compact` of any window's chat: compact ``messages`` in place and
+    say what came of it, once: ``emit`` has said why a skip was one.
+    ``options`` go to `compaction.compact_now`."""
+    emit, skipped = compaction.track_compact_skips(emit)
+    with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
+        result = await compaction.compact_now(cfg, system, messages, emit=emit, **options)
+    if result not in skipped:
+        msgs.say(msgs.COMPACTION_DONE, result=result)
 
 
 async def idle_compact_async(cfg: Config, state: ReplState) -> None:

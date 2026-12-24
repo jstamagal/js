@@ -63,7 +63,9 @@ def chat(tmp_path, monkeypatch):
 
         def run(self, line):
             said.clear()
-            assert repl_commands.handle_command(line, self.state, cfg)
+            handled = repl_commands.handle_command(line, self.state, cfg)
+            assert handled
+            repl_commands.finished_here(handled)
             return list(said)
 
         def sent_tools(self, *replies):

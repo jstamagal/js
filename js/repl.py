@@ -13,18 +13,20 @@ import contextvars
 import copy
 import errno
 import functools
+import inspect
+import itertools
 import json
 import os
 import sys
 import threading
 import time
-import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
+from prompt_toolkit.application import Application
 from prompt_toolkit.key_binding import merge_key_bindings
 
 from . import (
@@ -47,6 +49,7 @@ from . import (
     exline,
     fset,
     herdr,
+    history_record,
     jsrc_line,
     keys as keys_mod,
     login_defaults,
@@ -178,10 +181,28 @@ def _command_completions(state: ReplState) -> dict[str, str | None]:
 
 
 def _event_dispatcher(state: ReplState, cfg: Config):
-    """Run `on` handler text through the command table."""
+    """Run `on` handler text through the command table, while what raised the
+    event waits. On the REPL's loop only the quick part of a command is waited
+    for: its slow part runs beside the turns, as that of a typed one does. A
+    kernel cell's tool call raises its events on the cell's thread, where a
+    command that reads or changes the live state is run on the loop."""
+
+    async def on_loop(line: str) -> tuple[bool, str | None]:
+        handled, outcome = repl_commands.run_command(line, state, cfg)
+        return handled, await repl_commands.finished(outcome)
 
     def dispatch(hook: events.EventHook, emission: events.EventEmission) -> events.EventHandlerResult:
-        handled, error = repl_commands.run_command(setcmd.expand_line(hook.handler, state.settings), state, cfg)
+        line = setcmd.expand_line(hook.handler, state.settings)
+        turns = state.turns
+        here = turns is not None and threading.get_ident() == turns.thread
+        if turns is None or here or repl_commands.standalone(line) is not None:
+            handled, error = repl_commands.run_command(line, state, cfg)
+            if here and inspect.iscoroutine(error):
+                turns.run_command(repl_commands.say_when_finished(error), main=False)
+                error = None
+            error = repl_commands.finished_here(error)
+        else:
+            handled, error = asyncio.run_coroutine_threadsafe(on_loop(line), turns.sup.loop).result()
         if not handled:
             parsed = jsrc_line.split_command(hook.handler)
             error = msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value=parsed[0] if parsed else '<blank>')
@@ -196,12 +217,6 @@ def _session_mcp_host(cfg, telemetry):
     from .mcp.host import MCPHost
 
     return MCPHost(cfg.mcp, telemetry=telemetry)
-
-
-async def _close_session_mcp_host(state: ReplState) -> None:
-    host = state.mcp_host
-    if host is not None:
-        await host.close()
 
 
 def _isolation_lines() -> list[str]:
@@ -263,17 +278,15 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     if tool_registry is None:
         tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
                                                               subagents=prompt_spec.subagents)
-    event_hooks = events.EventHooks()
     state = ReplState(
         messages=messages,
         system=system,
         settings=live_settings,
         prompt_spec=prompt_spec,
-        events=event_hooks,
         tool_registry=tool_registry,
         tool_selectors=prompt_spec.tool_selectors,
     )
-    event_hooks.set_dispatcher(_event_dispatcher(state, cfg))
+    state.events.set_dispatcher(_event_dispatcher(state, cfg))
     return state
 
 
@@ -287,32 +300,11 @@ def _repl_history(cfg: Config) -> prompt_history.PromptHistory:
     )
 
 
-def _persist_turn_messages(cfg: Config, messages: list[dict]) -> None:
-    """Persist the turn; `cfg` is the one the turn ran on, so its stamp is the turn's model."""
-    M.persist_messages(cfg.session_file, messages, stamp=M.config_stamp(cfg))
-
-
 def _turn_user_index(messages: list[dict], user_message: dict) -> int | None:
     for index in range(len(messages) - 1, -1, -1):
         if messages[index] is user_message or messages[index] == user_message:
             return index
     return None
-
-
-def _turn_has_progress(messages: list[dict], user_message: dict) -> bool:
-    index = _turn_user_index(messages, user_message)
-    return bool(messages) if index is None else index < len(messages) - 1
-
-
-def _discard_unstarted_turn(cfg: Config, messages: list[dict], user_message: dict,
-                            prior_request: cache_keepalive.CachedRequest | None) -> None:
-    context = runtime.T.STOCK_CONTEXT
-    if context.cached_request is not prior_request:
-        cache_keepalive.forget(context)
-    index = _turn_user_index(messages, user_message)
-    if index is not None:
-        del messages[index:]
-    _persist_turn_messages(cfg, messages)
 
 
 def _attachment_room(cfg: Config, state: ReplState, messages: list[dict]) -> context_window.AttachmentRoom:
@@ -339,11 +331,6 @@ def _take_pending_notes(cfg: Config, state: ReplState, message: dict) -> list[st
     return [*queued, *_finished_task_notes(cfg, state, _with_notes(message, queued))]
 
 
-# Queued when a background task of the main agent finished while nothing
-# else would hand it the result: the consumer runs a turn that does.
-_WAKE = object()
-
-
 class _Asked:
     """Whether what lands in the main window now is what the owner asked for:
     what a line he sent prints (its command, the turn it starts or steers),
@@ -352,14 +339,12 @@ class _Asked:
     line while he is idle) is unasked: it leaves his view where it is
     (`Scrollback.unasked`), and the status bar says there is output below."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
+    def __init__(self, sup: supervisor.Supervisor) -> None:
+        self._sup = sup
         # Owner actions whose output may still be on its way to the screen.
         self._acting = 0
-        # Whether the item the turn consumer runs now is the owner's, and
-        # which item that is.
+        # Whether the turn that runs now is the owner's; js's startup counts as one.
         self.turn = True
-        self._item = 0
         # The main window's `Scrollback.release`: a view held while the
         # owner asked for nothing follows the tail again when his turn starts.
         self.release: Callable[[], None] = lambda: None
@@ -367,54 +352,40 @@ class _Asked:
     def unasked(self) -> bool:
         return not (self._acting or self.turn)
 
-    def acting(self) -> None:
-        """An owner action begins: what it prints until `acted` is asked for."""
+    @contextlib.contextmanager
+    def acting(self):
+        """An owner action: what it prints is asked for, the writes it queued
+        on the loop included, which land before the count goes down."""
         self._acting += 1
-
-    def acted(self) -> None:
-        """Its work is done; the writes it queued on the loop land first."""
-        self._loop.call_soon(self._done_acting)
+        try:
+            yield
+        finally:
+            self._sup.loop.call_soon(self._done_acting)
 
     def _done_acting(self) -> None:
         self._acting -= 1
 
-    def item(self, asked: bool) -> int:
-        """The consumer takes an item, the owner's or not; its number."""
-        self._item += 1
+    def turn_starts(self, asked: bool) -> None:
+        """A turn starts, the owner's or not."""
         self.turn = asked
         if asked:
             self.release()
-        return self._item
 
-    def started(self) -> None:
-        """js's startup output (banner, resume) has been written: from when it
-        lands, what arrives with no item running is unasked."""
-        self.item_done(0)
+    def turn_ended(self) -> None:
+        """A turn, or js's startup, has ended: once the writes it queued on
+        the loop have landed, what arrives with no turn running is unasked."""
+        self._sup.loop.call_soon(self._none_runs)
 
-    def item_done(self, item: int) -> None:
-        """Item ``item`` has ended; the writes it queued on the loop land first."""
-        self._loop.call_soon(self._end_item, item)
-
-    def _end_item(self, item: int) -> None:
-        if item == self._item:
-            self.turn = False
-
-
-def _asked_item(line) -> bool:
-    """Whether a queued item is one the owner asked for: a line he typed, or
-    the agent's startup exchanges as js starts."""
-    return isinstance(line, str) or (callable(line) and getattr(line, "job_label", "startup") == "startup")
-
-
-def _wake_on(state: ReplState) -> bool:
-    return bool(settings.live_bool_setting(state.settings, ("SUBAGENT_WAKE",), True))
+    def _none_runs(self) -> None:
+        self.turn = self.turn and self._sup.turn_active()
 
 
 def _wake_due(state: ReplState) -> bool:
     """SUBAGENT_WAKE is on, and a background task of the main agent finished
     unread or something came for it on the board."""
     main = runtime.T.STOCK_CONTEXT
-    return state.running and _wake_on(state) and (task_jobs.unread(main.task_owner) or board.wake_due(main.seat))
+    return (state.running and bool(settings.live_bool_setting(state.settings, ("SUBAGENT_WAKE",), True))
+            and (task_jobs.unread(main.task_owner) or board.wake_due(main.seat)))
 
 
 def _new_work(state: ReplState, cfg: Config) -> str:
@@ -425,124 +396,10 @@ def _new_work(state: ReplState, cfg: Config) -> str:
     return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {settings_file.shown(Path.cwd())}"
 
 
-def _wake_message() -> dict:
-    finished = task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
-    return {"role": "user", "content": snippets.render(
-        "background-task-wake" if finished else "board-wake").strip()}
-
-
 def _with_notes(message: dict, notes: list[str]) -> dict:
     for note in notes:
         message = attach.with_note(message, note)
     return message
-
-
-def _requeue_notes(state: ReplState, notes) -> None:
-    """Put ``notes`` back in front of the queue: the turn that carried them was discarded."""
-    if notes:
-        state.pending_notes = [*notes, *state.pending_notes]
-
-
-def _reload_changed_settings(state: ReplState, cfg: Config) -> bool:
-    """Apply an edit of a settings file to the session (one poll of the
-    watcher); False when it did not look. It runs on the event loop, so it
-    never waits for LIVE_STATE_LOCK: a command holds that lock on its
-    executor thread while it waits for the loop (a picker: /session,
-    /skill, /model), and waiting for it here would stop the loop for
-    good. A held lock is left for the next poll."""
-    watch = state.settings_watch
-    if watch is None or not repl_state.LIVE_STATE_LOCK.acquire(blocking=False):
-        return False
-    try:
-        reload = watch.check()
-        if reload is not None:
-            repl_settings_commands.apply_reload(reload, state, cfg)
-    finally:
-        repl_state.LIVE_STATE_LOCK.release()
-    return True
-
-
-def _live_cfg_snapshot(cfg: Config, state: ReplState) -> Config:
-    """The turn cfg from live state, never from a half-applied command."""
-    with repl_state.LIVE_STATE_LOCK:
-        return state.config_for_turn(cfg)
-
-
-async def _do_turn(cfg, state, telemetry, user_message, turn_cfg, steer=None, notes=()) -> None:
-    """One main turn on the async loop. Runs the turn, syncs live-settings
-    deltas, persists new messages, then awaits auto-compaction. Owns cancellation
-    ENTIRELY: on ^C the turn Task is cancelled, and this handler — never the
-    caller — persists partial work and heals orphaned tool_calls, then re-raises
-    so the job ends cancelled.
-
-    ``steer`` hands the runtime lines typed during the turn. ``notes`` are
-    the queued reminders ``user_message`` carries; a discarded turn puts
-    them back in the queue.
-    """
-    prior_request = runtime.T.STOCK_CONTEXT.cached_request
-    try:
-        before_turn_lock = settings.live_bool_setting(
-            state.settings, ("SUBAGENT_MODEL_LOCK",), cfg.lock_subagent_model
-        )
-        await runtime.run_turn_async(
-            turn_cfg,
-            state.system,
-            state.messages,
-            telemetry,
-            trace_override=bool(
-                settings.get_dotted(state.settings, ("TRACE",), cfg.trace)
-            ),
-            reasoning_effort_override=turn_cfg.reasoning_effort,
-            max_output_override=turn_cfg.max_output_tokens,
-            tool_registry=state.tool_registry,
-            sampling=login_defaults.sampling(turn_cfg),
-            event_hooks=state.events,
-            mcp_host=state.mcp_host,
-            steer=steer,
-            checkpoint=lambda: _persist_turn_messages(turn_cfg, state.messages),
-        )
-        after_turn_lock = settings.live_bool_setting(
-            state.settings, ("SUBAGENT_MODEL_LOCK",), cfg.lock_subagent_model
-        )
-        if after_turn_lock != before_turn_lock:
-            repl_state.sync_tool_registry_from_live_settings(cfg, state)
-        _persist_turn_messages(turn_cfg, state.messages)
-        chat_title.after_turn(turn_cfg, state.messages)
-        await conversation.maybe_auto_compact_async(turn_cfg, state)
-    except asyncio.CancelledError:
-        repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
-        if _turn_has_progress(state.messages, user_message):
-            print()
-            msgs.say(msgs.TURN_INTERRUPTED_KEPT)
-            _persist_turn_messages(turn_cfg, state.messages)
-            M.append_mark(cfg.session_file, "turn_interrupted")
-            state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
-        else:
-            print()
-            msgs.say(msgs.TURN_ABORTED)
-            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
-            _requeue_notes(state, notes)
-            M.append_mark(cfg.session_file, "turn_aborted")
-        raise
-    except snippets.SnippetError:
-        if _turn_has_progress(state.messages, user_message):
-            _persist_turn_messages(turn_cfg, state.messages)
-        else:
-            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
-            _requeue_notes(state, notes)
-        raise
-    except Exception as e:  # noqa: BLE001
-        msgs.say(msgs.FAILED, error=network_display.error_text(e))
-        if isinstance(e, OSError) and e.errno == errno.ESTALE:
-            cache_keepalive.forget(runtime.T.STOCK_CONTEXT)
-            state.messages = M.load_replay_messages(turn_cfg.session_file)
-            return
-        if _turn_has_progress(state.messages, user_message):
-            _persist_turn_messages(turn_cfg, state.messages)
-        else:
-            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
-            _requeue_notes(state, notes)
-        M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
 
 def _steer_mode(state: ReplState) -> str:
@@ -551,169 +408,10 @@ def _steer_mode(state: ReplState) -> str:
     )
 
 
-def _take_queued(queue: asyncio.Queue) -> list[str]:
-    """Every line waiting in ``queue``, in order. Loop-thread only."""
-    lines = []
-    while True:
-        try:
-            lines.append(queue.get_nowait())
-        except asyncio.QueueEmpty:
-            return lines
-        queue.task_done()
-
-
-async def _turn_consumer(queue, sup, cfg, state, telemetry,
-                         steer_inbox: list[str] | None = None, asked: _Asked | None = None) -> None:
-    """Serialize main turns: one at a time, pulled FIFO from the input queue.
-    This is what keeps state.messages single-writer while the input line
-    stays live — the producer (`Repl.run`) never blocks on a turn.
-
-    ``steer_inbox`` holds lines typed during a turn at STEER_MODE=now. The
-    running turn takes them at its next tool boundary; what it never reached
-    runs as one message right after it. At STEER_MODE=batch, the lines
-    queued behind a turn run as one message. ``asked`` hears whether each
-    item is one the owner asked for, and when it ends.
-    """
-    steer_inbox = steer_inbox if steer_inbox is not None else []
-    while True:
-        line = await queue.get()
-        item = asked.item(_asked_item(line)) if asked is not None else 0
-        try:
-            if line is _WAKE:
-                lines = [_wake_message()] if _wake_due(state) else []
-                # What came on the board is the agents pane's and `js board`'s
-                # to show: the chat gets only the agent's answer to it.
-                if lines and task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner):
-                    msgs.say(msgs.TASK_WAKE)
-            elif callable(line):
-                # The agent's startup exchanges, queued ahead of the first typed
-                # line, or the idle compaction the cache keepalive queues: a
-                # turn like any other, so ^C cancels it.
-                job = sup.spawn(line(), kind="turn", label=getattr(line, "job_label", "startup"))
-                with contextlib.suppress(asyncio.CancelledError):
-                    await job.task
-                lines = []
-            else:
-                lines = [line]
-            if lines and line is not _WAKE and _steer_mode(state) == "batch":
-                # A queued wake has nothing to add: these lines carry the notes.
-                pending = [item for item in [line, *_take_queued(queue)] if item is not _WAKE]
-                lines = []
-                for item in pending:
-                    if isinstance(item, str) and lines and isinstance(lines[-1], str):
-                        lines[-1] += "\n" + item
-                    else:
-                        lines.append(item)
-            for item in lines:
-                await _run_repl_turn(item, sup, cfg, state, telemetry, steer_inbox)
-            # The startup exchanges take no steered lines: what was typed
-            # while they ran is the next message, like a turn's leftovers.
-            while steer_inbox:
-                leftover = "\n".join(steer_inbox)
-                steer_inbox.clear()
-                await _run_repl_turn(leftover, sup, cfg, state, telemetry, steer_inbox)
-            # A task that finished after the turn's last tool boundary.
-            if queue.empty() and _wake_due(state):
-                queue.put_nowait(_WAKE)
-        finally:
-            if asked is not None:
-                asked.item_done(item)
-            queue.task_done()
-
-
 def _draw_turn_rule() -> None:
     """The TURN_RULE line under a finished turn, where the turn wrote."""
     if rule := display_mod.turn_rule():
         sys.stdout.write(rule)
-
-
-async def _run_repl_turn(line, sup, cfg, state, telemetry, steer_inbox: list[str]) -> None:
-    """Run ``line`` as one supervised turn and wait for it to end, then draw
-    the turn rule under it. An error that escapes the turn is shown and ends
-    it, and the consumer takes the next line; a snippet failure ends the REPL."""
-    try:
-        await _supervised_turn(line, sup, cfg, state, telemetry, steer_inbox)
-    except snippets.SnippetError:
-        raise
-    except Exception as e:  # noqa: BLE001
-        msgs.say(msgs.FAILED, error=network_display.error_text(e))
-    _draw_turn_rule()
-
-
-async def _supervised_turn(line, sup, cfg, state, telemetry, steer_inbox: list[str]) -> None:
-    """Build ``line``'s user message, start its turn as a supervised job and
-    wait for the job to end."""
-    external_message = line if isinstance(line, dict) else None
-    prompt_text, line_attachments = (
-        (external_message["content"], []) if external_message is not None
-        else attach.split_repl_attachments(line)
-    )
-    repl_state.emit_repl_event(
-        state, telemetry, "input", text=prompt_text, attachments=line_attachments
-    )
-    try:
-        if external_message is None:
-            prompt_text = _expand_skill_line(prompt_text, state)
-        turn_cfg = await asyncio.to_thread(_live_cfg_snapshot, cfg, state)
-        # The notes that will follow the attachments take their room first.
-        notes = [note for note in (conversation.mode_switch_note(cfg, "repl"),
-                                   conversation.model_switch_note(turn_cfg), *state.pending_notes) if note]
-        user_message = external_message or attach.build_user_message(
-            prompt_text, line_attachments, turn_cfg, missing_ok=True,
-            reference_over=turn_cfg.attachment_inline_max,
-            room=_attachment_room(turn_cfg, state, [*state.messages, {"role": "user", "content": "\n\n".join(notes)}]
-                                  if notes else state.messages))
-    except snippets.SnippetError:
-        raise
-    except ValueError as e:
-        # AttachmentError / SkillInvocationError (ValueErrors) or a login-gate
-        # routing error from re-resolving the live model: degrade to one friendly
-        # line, keep the REPL.
-        msgs.say(msgs.FAILED, error=e)
-        return
-    user_message = conversation.note_mode_switch(cfg, user_message, "repl")
-    user_message = conversation.note_model_switch(turn_cfg, user_message)
-    notes = _take_pending_notes(turn_cfg, state, user_message)
-    user_message = _with_notes(user_message, notes)
-    state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
-    state.messages.append(user_message)
-    conversation.append_turn(cfg, user_message)
-
-    async def take_steer() -> dict | None:
-        # The inbox is loop-owned: it is read and cleared here, on the loop.
-        # Skill expansion, attachment reads and encoding run in the executor.
-        # Settings that an input hook changes apply from the next turn, through
-        # _do_turn's post-turn delta sync. A background task that finished
-        # since the last boundary hands the model its result here.
-        if not steer_inbox:
-            return board.handover(_finished_task_notes(turn_cfg, state))
-        text = "\n".join(steer_inbox)
-        steer_inbox.clear()
-        steer_text, steer_attachments = attach.split_repl_attachments(text)
-        repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=steer_attachments)
-        try:
-            built = await asyncio.to_thread(lambda: attach.build_user_message(
-                _expand_skill_line(steer_text, state), steer_attachments, turn_cfg,
-                missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
-                room=_attachment_room(turn_cfg, state, state.messages),
-            ))
-        except snippets.SnippetError:
-            raise
-        except ValueError as e:
-            msgs.say(msgs.FAILED, error=e)
-            # A result that is due still goes to the model.
-            return board.handover(_finished_task_notes(turn_cfg, state))
-        # Results are taken once the line is built: a turn cancelled while it
-        # was being built has taken none.
-        return _with_notes({**built, "steered": True}, _finished_task_notes(turn_cfg, state, built))
-
-    job = sup.spawn(
-        _do_turn(cfg, state, telemetry, user_message, turn_cfg, steer=take_steer, notes=notes),
-        kind="turn",
-        label=prompt_text[:40],
-    )
-    with contextlib.suppress(asyncio.CancelledError):
-        await job.task  # _do_turn persists partial work on cancel; keep looping
 
 
 def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
@@ -730,30 +428,413 @@ def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
     return prompt_text if expanded is None else expanded
 
 
-# Turns already cancelling that a press has said are still being waited on.
-_TOLD_CANCELLING: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
+@dataclass(eq=False)
+class _Prompt:
+    """A line typed for the main agent, or a message for it (a channel's push)."""
+
+    message: str | dict
+    # Typed at STEER_MODE=now while a turn ran: that turn takes it at its next tool boundary.
+    steers: bool = False
+    asked: bool = True
 
 
-def _interrupt_turn_and_queue(sup, drop_pending) -> bool:
-    """Cancel the running turn and drop the queued prompts; true when it did
-    either. A turn already cancelling cannot be cancelled again: the first
-    press that finds it so says what it is still waiting on, and the press
-    counts toward exit as at an idle prompt."""
-    turns = [job.task for job in sup.jobs("turn") if not job.task.done()]
-    cancelled = sup.cancel_kind("turn")
-    if cancelled:
-        msgs.say(msgs.CANCELLING, jobs=msgs.plural(cancelled, "turn"))
-    elif turns and not all(task in _TOLD_CANCELLING for task in turns):
-        _TOLD_CANCELLING.update(turns)
-        tool = runtime.T.STOCK_CONTEXT.turn_status.tool
-        if tool:
-            msgs.say(msgs.CANCEL_WAITING_ON_TOOL, tool=tool)
+@dataclass(eq=False)
+class _Work:
+    """A turn that carries no message of its own: the agent's startup
+    exchanges, or an idle compaction. ^C cancels it like any other turn."""
+
+    run: Callable[[], Coroutine]
+    label: str
+    # Whether the owner asked for it, as he does for what js starts with.
+    asked: bool = False
+
+
+@dataclass(eq=False)
+class _Command:
+    """The slow part of a sent command, waiting for the one before it, or
+    running as ``task``. ``context`` is the one it was sent in: its output
+    goes to that window."""
+
+    slow: Coroutine
+    # Typed in the main window: what is typed there after it waits for it.
+    main: bool
+    context: contextvars.Context
+    task: asyncio.Task | None = None
+
+
+class Turns:
+    """The session's main turns and what was sent and has not started.
+
+    ``waiting`` holds that in the order it was sent: prompts, `_Work`, and
+    commands, the one that runs included. It belongs to the loop: only its
+    thread reads or changes it, and nothing that hands a line over waits.
+    `advance` starts what can start. Turns run one at a time, which keeps
+    ``state.messages`` single-writer while the input line stays live; the
+    slow parts of commands run one at a time beside them. A prompt waits for
+    the turn that runs and for the commands sent before it. With nothing
+    waiting, what finished or came for the main agent starts a turn."""
+
+    def __init__(self, cfg: Config, state: ReplState, telemetry: runtime.Telemetry,
+                 sup: supervisor.Supervisor) -> None:
+        self.cfg, self.state, self.telemetry, self.sup = cfg, state, telemetry, sup
+        self.waiting: list[_Prompt | _Work | _Command] = []
+        self.thread = threading.get_ident()
+        self.asked = _Asked(sup)
+        # Whether the starting turn's `input` event is with its handlers.
+        self._greeting = False
+        # Called after each turn and command, with what it raised.
+        self.on_end: Callable[[BaseException | None], None] = lambda error: None
+        # What a turn runs in: `start`'s context, not that of what started it.
+        self._context: contextvars.Context | None = None
+        # Set while nothing runs and nothing waits.
+        self._quiet = asyncio.Event()
+        self._quiet.set()
+        # The cancelling turn a press of ^C has said is still being waited on.
+        self._told_cancelling: asyncio.Task | None = None
+        # The MCP servers whose channel instructions the model has been given.
+        self._channel_instructed: set[str] = set()
+
+    def busy(self) -> bool:
+        """Whether a turn or a command runs or waits."""
+        return self.sup.turn_active() or bool(self.waiting)
+
+    def holds_chat(self) -> bool:
+        """Whether a turn has the message list: it has from the handlers of
+        its `input` event on, which may still start a new chat."""
+        return self.sup.turn_active() and not self._greeting
+
+    async def quiet(self) -> None:
+        """Return once nothing runs and nothing waits."""
+        await self._quiet.wait()
+
+    # What asks for a turn.
+
+    def send(self, line: str) -> None:
+        """A line typed for the main agent: it steers the running turn or
+        waits for it, per STEER_MODE, or starts one."""
+        prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
+        if prompt.steers:
+            # The rest of the turn answers it: the owner asked for it.
+            self.asked.turn = True
+        self._add(prompt)
+        if prompt in self.waiting and not prompt.steers:
+            msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
+
+    def run_command(self, slow: Coroutine, *, main: bool) -> None:
+        """Run the slow part of a command sent in the caller's context."""
+        self._add(_Command(slow, main, contextvars.copy_context()))
+
+    def channel_message(self, server: str, params: dict) -> None:
+        """A push from an MCP server's channel, queued as a message."""
+        content = params.get("content")
+        if not isinstance(content, str) or not content.strip() or not self.state.running:
+            return
+        text = f"External MCP channel {json.dumps(server)}\n"
+        if server not in self._channel_instructed:
+            # The server's rules for its channel ride the first push from it.
+            self._channel_instructed.add(server)
+            instructions = self.state.mcp_host.server_instructions(server=server).get(server)
+            if instructions:
+                text += f"Server instructions: {instructions}\n"
+        if isinstance(params.get("meta"), dict):
+            text += f"Metadata: {json.dumps(params['meta'], ensure_ascii=False)}\n"
+        self._add(_Prompt(history_record.js_message(text + "\n" + content), asked=False))
+
+    def compact_when_idle(self) -> None:
+        self._add(_Work(lambda: conversation.idle_compact_async(self.cfg, self.state), "idle compaction"))
+
+    def _add(self, item: _Prompt | _Work | _Command) -> None:
+        self.waiting.append(item)
+        self.advance()
+
+    # What stops one.
+
+    def interrupt(self) -> bool:
+        """Cancel the running turn and drop what waits; true when it did
+        either. A turn already cancelling cannot be cancelled again: the first
+        press that finds it so says what it is still waiting on, and the press
+        counts toward exit as at an idle prompt."""
+        running = next((job.task for job in self.sup.jobs("turn") if not job.task.done()), None)
+        if running is not None:
+            # What the stopped turn says as it ends is the owner's to see.
+            self.asked.turn = True
+        with self.asked.acting():
+            cancelled = self.sup.cancel_kind("turn")
+            if cancelled:
+                msgs.say(msgs.CANCELLING, jobs=msgs.plural(cancelled, "turn"))
+            elif running is not None and running is not self._told_cancelling:
+                self._told_cancelling = running
+                if tool := runtime.T.STOCK_CONTEXT.turn_status.tool:
+                    msgs.say(msgs.CANCEL_WAITING_ON_TOOL, tool=tool)
+                else:
+                    msgs.say(msgs.CANCEL_WAITING)
+            dropped = self.drop()
+            if dropped:
+                msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(dropped, "queued prompt"))
+        return bool(cancelled or dropped)
+
+    def drop(self) -> int:
+        """Drop everything that waits; how many. A command that runs goes on."""
+        kept = [item for item in self.waiting if isinstance(item, _Command) and item.task is not None]
+        dropped = [item for item in self.waiting if item not in kept]
+        for item in dropped:
+            if isinstance(item, _Command):
+                item.slow.close()
+        self.waiting = kept
+        self._note_quiet()
+        return len(dropped)
+
+    async def stop(self) -> None:
+        """Drop what waits, cancel what runs and wait for it to end. Nothing
+        starts after this."""
+        self._context = None
+        self.drop()
+        self.sup.cancel_kind("turn")
+        running = [job.task for job in self.sup.jobs("turn")]
+        for command in self.waiting:
+            command.task.cancel()
+            running.append(command.task)
+        if running:
+            await asyncio.wait(running)
+
+    # What starts one.
+
+    def start(self) -> None:
+        """Take up what waits, now and from here on, in the caller's context.
+        What finished for the main agent before now goes with its first message."""
+        self._context = contextvars.copy_context()
+        if self.waiting:
+            self.advance()
+
+    def advance(self) -> None:
+        """Start what can start: a turn when none runs, a command when none runs."""
+        if self._context is not None:
+            if not self.sup.turn_active() and (turn := self._next_turn()) is not None:
+                self.asked.turn_starts(turn.asked)
+                run, label = ((turn.run(), turn.label) if isinstance(turn, _Work)
+                              else (self._run_message(turn.message), ""))
+                job = self._context.copy().run(self.sup.spawn, run, kind="turn", label=label)
+                job.task.add_done_callback(self._turn_ended)
+            command = next((item for item in self.waiting if isinstance(item, _Command)), None)
+            if command is not None and command.task is None:
+                command.task = self.sup.loop.create_task(self._run_command(command), context=command.context)
+                command.task.add_done_callback(functools.partial(self._command_ended, command))
+        self._note_quiet()
+
+    def _note_quiet(self) -> None:
+        if self.busy():
+            self._quiet.clear()
         else:
-            msgs.say(msgs.CANCEL_WAITING)
-    flushed = drop_pending()
-    if flushed:
-        msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(flushed, "queued prompt"))
-    return bool(cancelled or flushed)
+            self._quiet.set()
+
+    def _in_reach(self) -> list[_Prompt | _Work]:
+        """What waits for a turn alone: nothing sent after a command that has
+        not ended, except one of another window."""
+        reach = itertools.takewhile(lambda item: not (isinstance(item, _Command) and item.main), self.waiting)
+        return [item for item in reach if not isinstance(item, _Command)]
+
+    def _next_turn(self) -> _Prompt | _Work | None:
+        """Take what the next turn runs. Lines typed one after another become
+        one message at STEER_MODE=batch, and so do those the last turn was
+        steered with and never reached. With nothing waiting it is what
+        finished or came for the main agent, when `_wake_due`."""
+        found = self._in_reach()
+        if not found:
+            return _Work(self._wake, "wake") if not self.waiting and _wake_due(self.state) else None
+        first, *rest = found
+        self.waiting.remove(first)
+        if isinstance(first, _Work) or not isinstance(first.message, str):
+            return first
+        batch = _steer_mode(self.state) == "batch"
+        lines = [first.message]
+        for item in rest:
+            if not (isinstance(item, _Prompt) and isinstance(item.message, str)
+                    and (batch or (first.steers and item.steers))):
+                break
+            self.waiting.remove(item)
+            lines.append(item.message)
+        return _Prompt("\n".join(lines))
+
+    async def _wake(self) -> None:
+        finished = task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
+        # What came on the board is the agents pane's and `js board`'s
+        # to show: the chat gets only the agent's answer to it.
+        if finished:
+            msgs.say(msgs.TASK_WAKE)
+        await self._run_message(history_record.js_message(snippets.render(
+            "background-task-wake" if finished else "board-wake").strip()))
+
+    def _turn_ended(self, task: asyncio.Task) -> None:
+        self.asked.turn_ended()
+        self.on_end(None if task.cancelled() else task.exception())
+        self.advance()
+
+    async def _run_command(self, command: _Command) -> None:
+        with self.asked.acting() if command.main else contextlib.nullcontext():
+            await command.slow
+
+    def _command_ended(self, command: _Command, task: asyncio.Task) -> None:
+        self.waiting.remove(command)
+        command.slow.close()  # cancelled before it started, it never ran
+        self.on_end(None if task.cancelled() else task.exception())
+        self.advance()
+
+    async def _run_message(self, message: str | dict) -> None:
+        """Run a typed line, or a message, as one turn, then draw the turn
+        rule under it. An error that escapes the turn is shown and ends it; a
+        snippet failure ends the REPL."""
+        try:
+            await self._start(message)
+        except asyncio.CancelledError:
+            _draw_turn_rule()
+            raise
+        except snippets.SnippetError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            msgs.say(msgs.FAILED, error=network_display.error_text(e))
+        _draw_turn_rule()
+
+    async def _start(self, message: str | dict) -> None:
+        """Build the user message of ``message``, put it in the history and
+        run its turn. The files it names are read off the loop."""
+        cfg, state = self.cfg, self.state
+        typed = isinstance(message, str)
+        text, attachments = attach.split_repl_attachments(message) if typed else (message["content"], [])
+        self._greeting = True
+        try:
+            repl_state.emit_repl_event(state, self.telemetry, "input", text=text, attachments=attachments)
+        finally:
+            self._greeting = False
+        try:
+            if typed:
+                text = _expand_skill_line(text, state)
+            for job in self.sup.jobs("turn"):
+                job.label = text[:40]
+            turn_cfg = state.config_for_turn(cfg)
+            user_message = message
+            if typed:
+                # The notes that will follow the attachments take their room first.
+                notes = [note for note in (conversation.mode_switch_note(cfg, "repl"),
+                                           conversation.model_switch_note(turn_cfg), *state.pending_notes) if note]
+                before = [*state.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else state.messages
+                user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
+        except asyncio.CancelledError:
+            repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
+            print()
+            msgs.say(msgs.TURN_ABORTED)
+            raise
+        except snippets.SnippetError:
+            raise
+        except ValueError as e:
+            # AttachmentError / SkillInvocationError (ValueErrors) or a login-gate
+            # routing error from re-resolving the live model: degrade to one friendly
+            # line, keep the REPL.
+            msgs.say(msgs.FAILED, error=e)
+            return
+        user_message = conversation.note_mode_switch(cfg, user_message, "repl")
+        user_message = conversation.note_model_switch(turn_cfg, user_message)
+        notes = _take_pending_notes(turn_cfg, state, user_message)
+        user_message = _with_notes(user_message, notes)
+        state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
+        await self.run_turn(user_message, turn_cfg, notes)
+
+    def _build(self, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
+        """The user message of ``text`` and its attachments, after ``before``."""
+        return attach.build_user_message(
+            text, attachments, turn_cfg, missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
+            room=_attachment_room(turn_cfg, self.state, before))
+
+    async def _take_steer(self, turn_cfg: Config) -> dict | None:
+        """What the running turn takes at a tool boundary: the lines typed
+        since the last one, and the result of a background task that finished
+        since. Skill expansion, attachment reads and encoding run in the
+        executor. A setting an input hook changes applies from the next turn."""
+        state, telemetry = self.state, self.telemetry
+        typed = [item for item in self._in_reach() if isinstance(item, _Prompt) and item.steers]
+        if not typed:
+            return board.handover(_finished_task_notes(turn_cfg, state))
+        for item in typed:
+            self.waiting.remove(item)
+        text = "\n".join(item.message for item in typed)
+        steer_text, attachments = attach.split_repl_attachments(text)
+        repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
+        try:
+            built = await asyncio.to_thread(lambda: self._build(
+                _expand_skill_line(steer_text, state), attachments, turn_cfg, state.messages))
+        except snippets.SnippetError:
+            raise
+        except ValueError as e:
+            msgs.say(msgs.FAILED, error=e)
+            # A result that is due still goes to the model.
+            return board.handover(_finished_task_notes(turn_cfg, state))
+        # Results are taken once the line is built: a turn cancelled while it
+        # was being built has taken none.
+        return _with_notes({**built, "steered": True}, _finished_task_notes(turn_cfg, state, built))
+
+    async def run_turn(self, user_message: dict, turn_cfg: Config, notes: list[str]) -> None:
+        """One main turn on ``user_message``, then auto-compaction. The turn is
+        `Conversation.turn`, which saves what it added however it ends; what the
+        REPL adds is what it says of a turn that did not finish, and that one
+        that added nothing leaves the history as it was (`_discard_unstarted`).
+
+        ``notes`` are the queued reminders ``user_message`` carries."""
+        cfg, state, telemetry = self.cfg, self.state, self.telemetry
+        context = runtime.T.STOCK_CONTEXT
+        prior_request = context.cached_request
+        chat = conversation.Conversation(turn_cfg, state.system, registry=state.tool_registry, context=context,
+                                         telemetry=telemetry, messages=state.messages)
+        try:
+            await chat.turn(
+                user_message,
+                started=lambda: conversation.append_turn(cfg, user_message),
+                trace_override=bool(
+                    settings.get_dotted(state.settings, ("TRACE",), cfg.trace)
+                ),
+                reasoning_effort_override=turn_cfg.reasoning_effort,
+                max_output_override=turn_cfg.max_output_tokens,
+                sampling=login_defaults.sampling(turn_cfg),
+                event_hooks=state.events,
+                mcp_host=state.mcp_host,
+                steer=lambda: self._take_steer(turn_cfg),
+            )
+            chat_title.after_turn(turn_cfg, state.messages)
+            await conversation.maybe_auto_compact_async(turn_cfg, state)
+        except asyncio.CancelledError:
+            repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
+            discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
+            print()
+            msgs.say(msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
+            M.append_mark(cfg.session_file, "turn_aborted" if discarded else "turn_interrupted")
+            state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
+            raise
+        except snippets.SnippetError:
+            self._discard_unstarted(chat, user_message, notes, prior_request)
+            raise
+        except Exception as e:  # noqa: BLE001
+            msgs.say(msgs.FAILED, error=network_display.error_text(e))
+            if isinstance(e, OSError) and e.errno == errno.ESTALE:
+                cache_keepalive.forget(context)
+                state.messages = M.load_replay_messages(turn_cfg.session_file)
+                return
+            self._discard_unstarted(chat, user_message, notes, prior_request)
+            M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
+
+    def _discard_unstarted(self, chat: conversation.Conversation, user_message: dict, notes: list[str],
+                           prior_request: cache_keepalive.CachedRequest | None) -> bool:
+        """Take the message of a turn that added nothing after it out of the
+        history again, and queue its reminders for the next one. False when
+        the turn did add something, which is kept."""
+        messages = chat.messages
+        index = _turn_user_index(messages, user_message)
+        if messages and (index is None or index < len(messages) - 1):
+            return False
+        if chat.context.cached_request is not prior_request:
+            cache_keepalive.forget(chat.context)
+        if index is not None:
+            del messages[index:]
+        chat.save()
+        self.state.pending_notes = [*notes, *self.state.pending_notes]
+        return True
 
 
 def _quit_without_waiting() -> None:
@@ -782,9 +863,7 @@ def _echoes(line: str, state: ReplState) -> bool:
 
 def _quits(line: str, state: ReplState) -> bool:
     """Whether a typed line ends the session: a quit word, or /quit or an
-    alias of it. The screen hands it over without waiting for the lines sent
-    before it: a second `exit` is what stops the first one's wait on a tool
-    call nothing can interrupt."""
+    alias of it."""
     if line in repl_state.QUIT_WORDS:
         return True
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
@@ -794,196 +873,42 @@ def _quits(line: str, state: ReplState) -> bool:
     return parsed is not None and table.get(parsed[0]) is repl_session_commands.COMMANDS["quit"]
 
 
-def _is_turn_state_command(line: str) -> bool:
-    """Commands that rotate or compact the live message list. Running one while
-    a turn appends to state.messages races the single-writer discipline the turn
-    queue enforces (empty the list mid-turn -> IndexError, dropped output, spurious
-    rollback marks) — refuse until the active turn ends."""
-    parsed = jsrc_line.split_command(line) if line.startswith("/") else None
-    table = repl_commands.COMMANDS
-    return (parsed is not None and parsed[0] in table
-            and repl_commands.waits_for_turn(table[parsed[0]], parsed[1]))
-
-
-def _drain_queue(queue: asyncio.Queue) -> int:
-    """Drop every pending input line, balancing task_done() so the teardown
-    queue.join() still completes. Loop-thread only — asyncio.Queue is not
-    thread-safe, so this never runs from the repl_commands.handle_command executor hop."""
-    return len(_take_queued(queue))
-
-
-def _live_level(state: ReplState, key: str) -> int:
-    """A 0-3 display level from live settings; its stock value when bad."""
-    default = settings.default_value(key)
-    value = settings.knob(state.settings, key)
-    return value if isinstance(value, int) and value in range(4) else default
-
-
 def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentWindows) -> bool:
     """Whether the status bar's throbber turns: the window on screen runs a
-    turn (`_status_bar_line`). Subagents streaming in hidden windows change
+    turn (`Repl.status`). Subagents streaming in hidden windows change
     only the activity mark, which their windows redraw for themselves."""
     shown = windows.on_screen()
     return shown.busy() if shown is not None else sup.turn_active()
 
 
-def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: int,
-                     keepalive_at: float | None = None, *, fmt: str | None = None,
-                     top: bool = False) -> str:
-    """The REPL status bar from live state: what is running, on what, how full.
-    In a subagent's window it is that subagent's: its model, agent, session
-    and turn."""
-    context = runtime.T.STOCK_CONTEXT
-    route = state.route(cfg)
-    provider, model = route.provider_id, route.model
-    agent_id, session_file = cfg.agent_id, cfg.session_file
-    effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
-    windows = state.windows
-    window = activity = below = None
-    benchmark = False
-    if windows is not None:
-        if len(windows.windows.numbers()) > 1:
-            window = windows.windows.current
-        activity = windows.windows.activity()
-        if windows.windows.below():
-            below = msgs.STATUS_BELOW.with_keymap(state.keymap or keys_mod.default_keymap(), keys_mod.default_keymap()).line()
-        shown = windows.on_screen()
-        if shown is not None:
-            launch = shown.launch
-            benchmark = shown.benchmark
-            if benchmark:
-                provider = model = context = effort = None
-            agent_id, session_file = shown.agent, None
-            if isinstance(shown, subagent_windows.SubagentWindow) and not benchmark:
-                route = shown.config or shown.first_route
-                context = shown.context
-                provider = model = None
-                effort = None
-                if launch is not None:
-                    provider, model = launch["provider"], launch["model"]
-                    session_file = Path(launch["session_file"]) if launch["session_file"] else None
-                    effort = launch.get("effort") or None
-                if route is not None:
-                    provider, model = route.provider_id, route.model
-                    effort = getattr(route, "reasoning_effort", None) or effort
-            turn_active = shown.busy()
-    if provider and isinstance(model, str) and model.startswith(f"{provider}/"):
-        model = model[len(provider) + 1:]
-    prompt_tokens = int(getattr(context, "last_prompt_tokens", 0) or 0)
-    cached_tokens = int(getattr(context, "last_cached_tokens", 0) or 0)
-    now = time.monotonic()
-    phase, output_tokens, throbber, keepalive = "", None, "", None
-    if turn_active:
-        throbber = status_bar.throbber_frame(now)
-        if benchmark:
-            phase = msgs.WINDOW_BENCH_LABEL.words()
-        elif context is not None:
-            phase, output_tokens = status_bar.turn_centre(context.turn_status, now=now)
-    elif context is runtime.T.STOCK_CONTEXT and keepalive_at is not None:
-        keepalive = cache_keepalive.clock_text(keepalive_at)
-    return status_bar.status_line(
-        width,
-        clock=time.strftime("%H:%M"),
-        provider=provider,
-        model=model,
-        context_tokens=int(getattr(context, "context_tokens", 0) or 0),
-        phase=phase,
-        output_tokens=output_tokens,
-        throbber=throbber,
-        agent_id=agent_id,
-        session_short=status_bar.session_short(session_file) if session_file is not None else None,
-        cache_pct=int(100 * cached_tokens / prompt_tokens) if prompt_tokens else None,
-        cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
-        cap=run_cap.status_text(),
-        window=window,
-        activity=activity,
-        keepalive=keepalive,
-        below=below,
-        effort=effort,
-        editing=settings.knob(state.settings, "EDITING_MODE"),
-        fmt=fmt,
-        title=_chat_title(session_file) if top and session_file is not None else None,
-        directory=settings_file.shown(Path.cwd()) if top else None,
-    )
+def _net_level(state: ReplState) -> int:
+    """The live NET_DISPLAY level, 0-3; its stock value when bad."""
+    value = settings.knob(state.settings, "NET_DISPLAY")
+    return value if isinstance(value, int) and value in range(4) else settings.default_value("NET_DISPLAY")
 
 
-_TITLE_CACHE: dict[Path, tuple[tuple[int, int], str | None]] = {}
+@functools.lru_cache(maxsize=16)
+def _title_at(session_file: Path, stamp: tuple[int, int] | None) -> str | None:
+    """The chat's /name title in its file as it is at ``stamp``: the top bar
+    asks for it on every repaint."""
+    return None if stamp is None else session_catalog.session_title(session_file)
 
 
-def _chat_title(session_file: Path) -> str | None:
-    """The chat's /name title, read again only when its file changed: the
-    top bar asks for it on every repaint."""
-    try:
-        info = session_file.stat()
-    except OSError:
-        return None
-    key = (info.st_mtime_ns, info.st_size)
-    cached = _TITLE_CACHE.get(session_file)
-    if cached is not None and cached[0] == key:
-        return cached[1]
-    title = session_catalog.session_title(session_file)
-    _TITLE_CACHE[session_file] = (key, title)
-    return title
-
-
-def _show_resume(state: ReplState, telemetry: runtime.Telemetry, width: int) -> None:
-    """Draw the last RESUME_EXCHANGES exchanges of the session the way a turn
-    draws them: its text printed, its tool calls through the turn's tool trace,
-    so a resumed row folds, carries its whole form and unfolds as a live one
-    does. ``telemetry``'s pane is the window's, when there is a screen."""
-    live = state.settings
-    count = settings.knob(live, "RESUME_EXCHANGES")
-    replay = runtime.Telemetry(None)
-    replay.pane = telemetry.pane
-    context = SimpleNamespace(config=SimpleNamespace(settings=live))
-    for kind, part in resume_view.resume_parts(state.messages, count if isinstance(count, int) else 0,
-                                               width=width, markdown=display_mod.markdown_enabled(live)):
-        if kind == "text":
-            console.settle_tool_trace(replay)
-            print(msgs.for_stream(part), end="", flush=True)
-            continue
-        name, args, result = part
-        if result is None:
-            # A call the session holds no result for is drawn as it was left, running.
-            console.settle_tool_trace(replay)
-            print(msgs.for_stream(tool_display.render_exchange(
-                name, args, None, level=tool_display.tools_level(live), preview=tool_display.preview_lines(live),
-                settings=live)), end="")
-            continue
-        opened = console.trace_call(replay, context, name, args)
-        console.trace_result(replay, context, name, result, args=args, exchange=opened)
-    console.settle_tool_trace(replay)
-
-
-async def _initialize_repl_agent(cfg, state, telemetry, prompt_spec) -> None:
-    """Run the agent's startup exchanges as the REPL draws a turn: each fired
-    user line, then its reply as it streams."""
-    if not prompt_spec.exchanges or state.messages:
-        return
-    turn_cfg = state.config_for_turn(cfg)
-    try:
-        await agent_messages.initialize(
-            turn_cfg, prompt_spec, state.messages, telemetry, system=state.system,
-            tool_registry=state.tool_registry,
-            sampling=login_defaults.sampling(turn_cfg),
-            event_hooks=state.events, mcp_host=state.mcp_host,
-            echo_user=display_mod.echo_user,
-        )
-    except (KeyboardInterrupt, asyncio.CancelledError):
-        msgs.warn(msgs.TURN_INTERRUPTED)
-    except snippets.SnippetError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
-    _draw_turn_rule()
+async def _stop_tasks(tasks: list[asyncio.Task]) -> None:
+    """Cancel ``tasks`` and wait for them to end. What one failed with is raised."""
+    for task in tasks:
+        task.cancel()
+    for ended in await asyncio.gather(*tasks, return_exceptions=True):
+        if isinstance(ended, Exception):
+            raise ended
 
 
 @dataclass(eq=False)
 class Repl:
     """One REPL session as `start_repl` settles it: the Config, the live
     state, the agent's prompt spec, the input history and the startup banner.
-    It builds the telemetry its turns report to, the completer and the
-    status line; `run` runs the session over a screen."""
+    It builds the telemetry its turns report to and the completer; `run` runs
+    the session over a screen, and sets what lives as long as that screen."""
 
     cfg: Config
     state: ReplState
@@ -995,9 +920,15 @@ class Repl:
     save_session: bool = True
     telemetry: runtime.Telemetry = field(init=False)
     completer: replcomplete.JsCompleter = field(init=False)
-    _sup: supervisor.Supervisor | None = field(init=False, default=None)
-    _queue: asyncio.Queue | None = field(init=False, default=None)
-    _keepalive: cache_keepalive.CacheKeepalive | None = field(init=False, default=None)
+    turns: Turns = field(init=False)
+    windows: subagent_windows.SubagentWindows = field(init=False)
+    app: Application = field(init=False)
+    _seat: swarm.Agent = field(init=False)
+    _keepalive: cache_keepalive.CacheKeepalive = field(init=False)
+    # The closing of the screen, once `exit` or EOF has asked for it.
+    _closing: asyncio.Future | None = field(init=False, default=None)
+    # The snippet failure that ends the session.
+    _failure: snippets.SnippetError | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.telemetry = runtime.Telemetry(session_file=self.cfg.session_file,
@@ -1009,23 +940,6 @@ class Repl:
             spell=replcomplete.hunspell_suggest,
             bare_words=repl_state.QUIT_WORDS,
         )
-
-    def status(self, width: int, *, fmt: str | None = None, top: bool = False) -> str:
-        """The status bar, `width` columns wide."""
-        turn_active = self._sup is not None and self._sup.turn_active()
-        keepalive_at = self._keepalive.next_at if self._keepalive is not None else None
-        return _status_bar_line(self.cfg, self.state, turn_active, width, keepalive_at, fmt=fmt, top=top)
-
-    def topbar(self, width: int) -> str | None:
-        """The top bar, `width` columns wide; None when TOPBAR_FORMAT is none."""
-        fmt = status_bar.topbar_format()
-        return None if fmt is None else self.status(width, fmt=fmt, top=True)
-
-    async def idle(self) -> None:
-        """Return once every line the running session has taken has had its
-        turn end."""
-        if self._queue is not None:
-            await self._queue.join()
 
     async def run(self, build_screen=None) -> ReplState:
         """Run the session on the running event loop until its screen
@@ -1039,402 +953,440 @@ class Repl:
         lands in the scrollback and never touches the input line. ^C cancels
         the active turn instead of killing the process; a line typed during a
         turn steers it or queues behind it, per STEER_MODE."""
-        cfg, state, telemetry, prompt_spec = self.cfg, self.state, self.telemetry, self.prompt_spec
-        loop = asyncio.get_running_loop()
+        async with contextlib.AsyncExitStack() as ending:
+            self._start(ending, build_screen or screen.build_app)
+            await self.app.run_async()
+        if self._failure is not None:
+            raise self._failure
+        return self.state
+
+    def _start(self, ending: contextlib.AsyncExitStack, build_screen: Callable) -> None:
+        """Build the session's parts and set them going. What undoes each goes
+        on ``ending``, which runs it last first, however the session ends."""
+        cfg, state, telemetry = self.cfg, self.state, self.telemetry
+        loop, main = asyncio.get_running_loop(), runtime.T.STOCK_CONTEXT
         loop.set_default_executor(ThreadPoolExecutor(max_workers=32, thread_name_prefix="js-dispatch"))
-        sup = self._sup = supervisor.Supervisor(loop)
-        supervisor.set_current(sup)
-        queue: asyncio.Queue = asyncio.Queue()
-        self._queue = queue
-        steer_inbox: list[str] = []
-        asked = _Asked(loop)
-        mcp_host = state.mcp_host
-        # Each subagent a turn launches gets a window; set before the consumer
-        # starts, so every turn it runs inherits it.
-        windows = screen.Windows()
-        options = cli_options.current()
-
-        def run_benchmark(owner):
-            return repl_benchmark.run(
-                owner.agent, cfg, owner.benchmark_dirs, self.sources, options, self.benchmark_overrides,
-                state.settings, Path.cwd(), owner.scrollback, save_session=self.save_session,
-            )
-
-        child_windows = subagent_windows.SubagentWindows(windows, sup, run_benchmark=run_benchmark)
-        state.windows = child_windows
-
-        def window_parent_context():
-            # A window's subagent launches from the main conversation, on its live settings.
-            context = copy.copy(runtime.T.STOCK_CONTEXT)
-            context.config = state.config_for_turn(cfg)
-            turn_settings.install(context, context.config)
-            context.tool_call_hooks = state.events
-            context.delivers_task_results = False
-            # Its agents report to the owner, who launched them, not to the main agent.
-            context.seat = board.OwnerSeat(main_seat.room)
-            return context
-
-        child_windows.parent_context = window_parent_context
-        # The operator's agents view of the main agent's task tree.
-        agents = agents_view.AgentsView(
-            lambda: task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner),
-            defaults=lambda: _new_work(state, cfg),
-            open_window=child_windows.show_worker,
-            window_of=child_windows.window_of,
-        )
-        state.agents_view = agents
-        opener_token = subagents.window_opener.set(child_windows.open)
-        def wake() -> None:
-            if not (sup.turn_active() or steer_inbox or not queue.empty()) and _wake_due(state):
-                queue.put_nowait(_WAKE)
-
-        def task_settled(job: task_jobs.TaskJob) -> None:
-            if job.depth == 0 and job.owner == runtime.T.STOCK_CONTEXT.task_owner:
-                with contextlib.suppress(RuntimeError):  # the loop has closed
-                    loop.call_soon_threadsafe(wake)
-
-        task_jobs.listener = task_settled
-        runtime.T.STOCK_CONTEXT.delivers_task_results = True
+        sup = supervisor.Supervisor(loop)
+        turns = self.turns = Turns(cfg, state, telemetry, sup)
+        turns.on_end = self._after
+        if state.mcp_host is not None:
+            ending.push_async_callback(state.mcp_host.close)
+        ending.callback(repl_state.emit_session_event, state, telemetry, cfg, "session_end")
         # The main agent's seat on the board: its workers' posts and `js say`
         # reach it there, at its next tool call or as a wake when it is idle.
-        main_seat = board.open_main(runtime.T.STOCK_CONTEXT, cfg)
+        self._seat = board.open_main(main, cfg)
+        ending.callback(board.close, self._seat)
         # What that seat receives, on the screen's board panel: read from the
         # board's log, so the agent's inbox is left as it is.
-        panel = board_panel.BoardPanel(main_seat)
-
-        async def settings_changes() -> None:
-            # An edit of a settings file reaches the session as a /set of what it changed.
-            while True:
-                await asyncio.sleep(settings_watch.POLL_S)
-                _reload_changed_settings(state, cfg)
-
-        async def board_wakes() -> None:
-            while True:
-                await swarm.next_look()
-                if board.wake_due(main_seat):
-                    wake()
-
-        channel_instructed: set[str] = set()
-
-        def channel_message(server: str, params: dict) -> None:
-            content = params.get("content")
-            if not isinstance(content, str) or not content.strip() or not state.running:
-                return
-            text = f"External MCP channel {json.dumps(server)}\n"
-            if server not in channel_instructed:
-                # The server's rules for its channel ride the first push from it.
-                channel_instructed.add(server)
-                instructions = mcp_host.server_instructions(server=server).get(server)
-                if instructions:
-                    text += f"Server instructions: {instructions}\n"
-            if isinstance(params.get("meta"), dict):
-                text += f"Metadata: {json.dumps(params['meta'], ensure_ascii=False)}\n"
-            message = {"role": "user", "content": text + "\n" + content}
-            queue.put_nowait(message)
-
-        eager_mcp = None
-        if mcp_host is not None:
-            mcp_host.channel_sink = channel_message
-            state.mcp_eager_ready = threading.Event()
-            eager_mcp = loop.create_task(repl_agent_commands.connect_eager_mcp(state, cfg))
-        if prompt_spec.exchanges and not state.messages:
-            # Runs inside the screen, as the first turn, so its output streams into
-            # the scrollback instead of being drawn after the fact.
-            queue.put_nowait(functools.partial(_initialize_repl_agent, cfg, state, telemetry, prompt_spec))
-        consumer = loop.create_task(
-            _turn_consumer(queue, sup, cfg, state, telemetry, steer_inbox, asked)
+        panel = board_panel.BoardPanel(self._seat)
+        # Each subagent a turn launches gets a window.
+        windows = self.windows = subagent_windows.SubagentWindows(
+            screen.Windows(), sup, run_benchmark=self._benchmark_runner(cli_options.current()))
+        windows.parent_context = self._window_parent_context
+        # The operator's agents view of the main agent's task tree.
+        agents = agents_view.AgentsView(
+            lambda: task_jobs.jobs(main.task_owner),
+            defaults=lambda: _new_work(state, cfg),
+            open_window=windows.show_worker,
+            window_of=windows.window_of,
         )
-
-        def queue_idle_compaction() -> None:
-            compact = functools.partial(conversation.idle_compact_async, cfg, state)
-            compact.job_label = "idle compaction"
-            queue.put_nowait(compact)
-
-        def live_cache_route():
-            active = _live_cfg_snapshot(cfg, state)
-            return (active.model, active.provider_id, active.provider_base_url, active.provider_api_key,
-                    model_client.turn_headers(active.provider_headers, active))
-
-        keepalive = self._keepalive = cache_keepalive.CacheKeepalive(
-            context=runtime.T.STOCK_CONTEXT,
+        self._keepalive = cache_keepalive.CacheKeepalive(
+            context=main,
             live=lambda: state.settings,
-            busy=lambda: (sup.turn_active() or not queue.empty() or bool(steer_inbox)
-                          or runtime.T.STOCK_CONTEXT.turn_status.compacting),
-            route=live_cache_route,
-            compact=queue_idle_compaction,
+            busy=lambda: turns.busy() or main.turn_status.compacting,
+            route=self._cache_route,
+            compact=turns.compact_when_idle,
             telemetry=telemetry,
         )
+        telemetry.pane = pane = self._build_screen(build_screen, agents, panel)
+        ending.callback(setattr, telemetry, "pane", None)
+        ending.enter_context(self._registered(agents))
+        ending.enter_context(screen.capture_stdio(pane))
+        ending.callback(network_display.install_sink, None)
+        self._print_startup(pane.width())
+        turns.asked.turn_ended()
+        background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
+                      agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
+                      self._settings_changes(), self._keepalive.run()]
+        if state.mcp_host is not None:
+            state.mcp_eager_ready = threading.Event()
+            background.append(repl_agent_commands.connect_eager_mcp(state, cfg))
+        ending.push_async_callback(_stop_tasks, [loop.create_task(work) for work in background])
+        if (cap := run_cap.active()) is not None:
+            # A --cap that runs out ends the session as ^D does: the
+            # turn and its subagents stop, the chat is saved.
+            cap.arm(lambda: loop.call_soon_threadsafe(self._on_eof))
+            ending.callback(cap.disarm)
+        # The first to run: stdout is still the scrollback while the turn ends,
+        # so nothing it prints reaches the terminal after the screen has closed.
+        ending.push_async_callback(self._stop_work)
+        if self.prompt_spec.exchanges and not state.messages:
+            # The first turn, so its output streams into the scrollback
+            # instead of being drawn after the fact.
+            turns.waiting.append(_Work(self._startup_exchanges, "startup", asked=True))
+        # From inside `_registered`, so every turn has its window opener.
+        turns.start()
 
-        def drop_pending() -> int:
-            dropped = _drain_queue(queue) + len(steer_inbox)
-            steer_inbox.clear()
-            return dropped
-
-        state.drop_pending = drop_pending
-
-        async def _on_line(line: str) -> None:
-            if not line:
-                return
-            # A command and a subagent get the line as text; a turn attaches its images.
-            text = pastes.shown(line)
-            shown = child_windows.on_screen()
-            if shown is not None:
-                # Reserve the focused chat before yielding to another input.
-                parsed = jsrc_line.split_command(line) if line.startswith("/") else None
-                if (parsed is not None
-                        and repl_commands.COMMANDS.get(parsed[0]) is repl_session_commands.COMMANDS["compact"]
-                        and not repl_session_commands.sets_auto(parsed[1])
-                        and not repl_commands.is_skill_invocation(line)):
-                    with screen.writing(shown.pane):
-                        if error := repl_session_commands.compact_window(parsed[1], state, shown):
-                            msgs.say_said(error)
-                    return
-                if _is_turn_state_command(line) and sup.turn_active():
-                    with screen.writing(shown.pane):
-                        msgs.say(msgs.TURN_RUNNING, command=line.split()[0])
-                    return
-                command = contextvars.copy_context()
-                command.run(screen.writing_to.set, shown.pane)
-                handle = functools.partial(repl_commands.handle_command, text, state, cfg, window=shown)
-                handled = await loop.run_in_executor(None, command.run, handle)
-                if handled:
-                    if not state.running:
-                        await close()
-                    return
-                shown.send(text)
-                return
-            if _is_turn_state_command(line) and sup.turn_active():
-                msgs.say(msgs.TURN_RUNNING, command=line.split()[0])
-                return
-            # In this task's context, so a command that takes the terminal (/view) finds the screen.
-            handled = await loop.run_in_executor(None, contextvars.copy_context().run,
-                                                 repl_commands.handle_command, text, state, cfg)
-            if handled:
-                if not state.running:
-                    await close()
-                return
-            if sup.turn_active() and _steer_mode(state) == "now":
-                steer_inbox.append(line)
-                # The rest of the turn answers it: the owner asked for it.
-                asked.turn = True
-                return
-            queue.put_nowait(line)
-            if sup.turn_active() or queue.qsize() > 1:
-                msgs.say(msgs.QUEUED, ahead=queue.qsize())
-
-        snippet_failures: list[snippets.SnippetError] = []
-
-        def fail_snippet(error: snippets.SnippetError) -> None:
-            snippet_failures.append(error)
-            state.running = False
-            app.exit()
-
-        async def on_line(line: str) -> None:
-            main_window = child_windows.on_screen() is None
-            if main_window:
-                asked.acting()
-            try:
-                await _on_line(line)
-            except snippets.SnippetError as exc:
-                fail_snippet(exc)
-            finally:
-                if main_window:
-                    asked.acted()
-
-        def consumer_done(task: asyncio.Task) -> None:
-            if not task.cancelled() and isinstance(error := task.exception(), snippets.SnippetError):
-                fail_snippet(error)
-
-        consumer.add_done_callback(consumer_done)
-
-        def on_interrupt() -> bool:
-            shown = child_windows.on_screen()
-            if shown is not None:
-                # In a subagent's window the key stops what runs there.
-                return shown.cancel()
-            # What the stopped turn says as it ends is the owner's to see.
-            if sup.turn_active():
-                asked.turn = True
-            asked.acting()
-            try:
-                return _interrupt_turn_and_queue(sup, drop_pending)
-            finally:
-                asked.acted()
-
-        async def wind_down() -> None:
-            # Cancels the running turn, and any turn the consumer starts from a
-            # line it took before the queue emptied, and waits for them to end.
-            drop_pending()
-            joined = loop.create_task(queue.join())
-            while not joined.done() and not consumer.done():
-                sup.cancel_kind("turn")
-                await asyncio.wait({joined}, timeout=0.05)
-            joined.cancel()
-
-        closing: list[asyncio.Future] = []
-
-        async def close_screen() -> None:
-            on_interrupt()
-            await wind_down()
-            app.exit()
-
-        def close() -> asyncio.Future:
-            # exit and EOF cancel a running turn as ^C does. The screen closes
-            # once it has ended, so everything the turn prints lands in the
-            # scrollback. A turn already told to stop that still runs waits
-            # on a tool call nothing can interrupt: quitting stops waiting
-            # for it, and the process exit ends the call.
-            if any(job.task.cancelling() for job in sup.jobs("turn") if not job.task.done()):
-                _quit_without_waiting()
-            if not closing:
-                closing.append(asyncio.ensure_future(close_screen()))
-            return closing[0]
-
-        def on_eof() -> asyncio.Future:
-            state.running = False
-            return close()
-
-        cap = run_cap.active()
-
-        async def on_ex(line: str, editor: screen.InputEditor) -> None:
-            await exline.run_ex(
-                line,
-                editor,
-                is_command=lambda verb: verb in repl_commands.COMMANDS or verb in state.aliases,
-                dispatch=on_line,
-            )
-
-        def unregister() -> None:
-            # What this session registered in js's globals, undone.
-            if mcp_host is not None:
-                mcp_host.channel_sink = None
-            supervisor.set_current(None)
-            task_jobs.listener = None
-            runtime.T.STOCK_CONTEXT.delivers_task_results = False
-            subagents.window_opener.reset(opener_token)
-            state.windows = None
-            state.agents_view = None
-            if cap is not None:
-                cap.disarm()
-
-        if build_screen is None and sys.stdin.isatty() and sys.stdout.isatty():
+    def _build_screen(self, build_screen: Callable, agents: agents_view.AgentsView,
+                      panel: board_panel.BoardPanel) -> screen.Pane:
+        """Build the app, with the main chat in its first window, whose pane
+        this returns."""
+        state, turns, windows = self.state, self.turns, self.windows
+        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
             # A band of the screen is drawn a hair off the terminal's own
             # background: ask it for that once, before the screen reads the keys.
             terminal_background.query()
-        try:
-            app, scrollback = (build_screen or screen.build_app)(
-                prompt=display_mod.prompt,
-                history=self.history,
-                completer=self.completer,
-                on_line=on_line,
-                on_interrupt=on_interrupt,
-                on_eof=on_eof,
-                turn_active=lambda: _bar_turning(sup, child_windows),
-                status=self.status,
-                topbar=self.topbar,
-                editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
-                echo=lambda line: _echoes(line, state),
-                quits=lambda line: _quits(line, state),
-                running=lambda: state.running,
-                on_ex=on_ex,
-                key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
-                                                 pastes.key_bindings(lambda: state.settings)]),
-                keymap=state.keymap,
-                windows=windows,
-                agents=agents,
-                board=panel,
-            )
-        except BaseException:
-            # No screen, so no session: the finally below never runs.
-            consumer.cancel()
-            unregister()
-            raise
-
-        def schedule_on_screen(action) -> None:
-            asyncio.run_coroutine_threadsafe(action, loop)
-
-        windows.set_main(scrollback)
-        scrollback.unasked = asked.unasked
-        asked.release = scrollback.release
-        child_windows.attach(app)
-        agents.invalidate = app.invalidate
-        panel.invalidate = app.invalidate
+        app, scrollback = build_screen(
+            prompt=display_mod.prompt,
+            history=self.history,
+            completer=self.completer,
+            on_line=self._on_line,
+            on_interrupt=self._on_interrupt,
+            on_eof=self._on_eof,
+            turn_active=lambda: _bar_turning(turns.sup, windows),
+            status=self.status,
+            topbar=self.topbar,
+            editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
+            echo=lambda line: self._takes(line) and _echoes(line, state),
+            on_ex=self._on_ex,
+            key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
+                                             pastes.key_bindings(lambda: state.settings)]),
+            keymap=state.keymap,
+            windows=windows.windows,
+            agents=agents,
+            board=panel,
+        )
+        self.app = app
+        windows.windows.set_main(scrollback)
+        scrollback.unasked = turns.asked.unasked
+        turns.asked.release = scrollback.release
+        windows.attach(app)
+        agents.invalidate = panel.invalidate = app.invalidate
         if typed := terminal_background.typed():
             # Keys typed while the terminal answered: the screen reads them first.
             app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
-        telemetry.pane = windows.main.pane
-        ticker = loop.create_task(status_bar.tick(windows.refresh, lambda: _bar_turning(sup, child_windows)))
-        pane_ticker = loop.create_task(agents_view.tick(agents))
-        board_ticker = loop.create_task(board_wakes())
-        panel_ticker = loop.create_task(board_panel.tick(panel))
-        settings_ticker = loop.create_task(settings_changes())
+        return windows.windows.main.pane
+
+    @contextlib.contextmanager
+    def _registered(self, agents: agents_view.AgentsView):
+        """What the session registers in js's globals and in the live state
+        while it runs, undone when it ends."""
+        state, turns = self.state, self.turns
+        loop, main = turns.sup.loop, runtime.T.STOCK_CONTEXT
+
+        def task_settled(job: task_jobs.TaskJob) -> None:
+            if job.depth == 0 and job.owner == main.task_owner:
+                with contextlib.suppress(RuntimeError):  # the loop has closed
+                    loop.call_soon_threadsafe(turns.advance)
+
+        supervisor.set_current(turns.sup)
+        task_jobs.listener = task_settled
+        main.delivers_task_results = True
+        opener = subagents.window_opener.set(self.windows.open)
+        state.turns, state.windows, state.agents_view = turns, self.windows, agents
+        if state.mcp_host is not None:
+            state.mcp_host.channel_sink = turns.channel_message
         try:
-            with screen.capture_stdio(windows.main.pane):
-                try:
-                    network_display.install_sink(network_display.NetSink(
-                        level=lambda: _live_level(state, "NET_DISPLAY"),
-                        emit=lambda line: print(line, flush=True),
-                    ))
-                    if self.banner:
-                        print(self.banner)
-                    model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
-                    threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
-                    herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
-                                 chat=lambda: herdr_chat(cfg),
-                                 resume=lambda: resume_command(cfg, state))
-                    repl_state.emit_session_event(state, telemetry, cfg, "session_start")
-                    _show_resume(state, telemetry, windows.main.pane.width())
-                    asked.started()
-                    keepalive_task = loop.create_task(keepalive.run())
-                    try:
-                        state.schedule_on_screen = schedule_on_screen
-                        if cap is not None:
-                            # A --cap that runs out ends the session as ^D does: the
-                            # turn and its subagents stop, the chat is saved.
-                            cap.arm(lambda: loop.call_soon_threadsafe(on_eof))
-                        await app.run_async()
-                    finally:
-                        state.schedule_on_screen = None
-                        keepalive_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await keepalive_task
-                        self._keepalive = None
-                finally:
-                    # Whatever still runs ends while stdout is the scrollback, so
-                    # nothing reaches the terminal after the screen has closed.
-                    await wind_down()
-                    benchmarks = [job.task for job in sup.jobs("benchmark")]
-                    for task in benchmarks:
-                        if not task.cancelling():
-                            task.cancel()
-                    await asyncio.gather(*benchmarks, return_exceptions=True)
-                    for task in closing:
-                        with contextlib.suppress(Exception):
-                            await task
+            yield
         finally:
-            network_display.install_sink(None)
-            ticker.cancel()
-            pane_ticker.cancel()
-            board_ticker.cancel()
-            panel_ticker.cancel()
-            settings_ticker.cancel()
-            board.close(main_seat)
-            telemetry.pane = None
-            unregister()
-            consumer.cancel()
-            with contextlib.suppress(asyncio.CancelledError, snippets.SnippetError):
-                await consumer
-            if eager_mcp is not None:
-                eager_mcp.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await eager_mcp
-            for job in sup.jobs():  # backstop: cancel any straggler
-                job.task.cancel()
-            repl_state.emit_session_event(state, telemetry, cfg, "session_end")
-            await _close_session_mcp_host(state)
-        if snippet_failures:
-            raise snippet_failures[0]
-        return state
+            if state.mcp_host is not None:
+                state.mcp_host.channel_sink = None
+            state.turns = state.windows = state.agents_view = None
+            subagents.window_opener.reset(opener)
+            main.delivers_task_results = False
+            task_jobs.listener = None
+            supervisor.set_current(None)
+
+    def _print_startup(self, width: int) -> None:
+        """Print what js starts with, and start what loads while it is read."""
+        cfg, state = self.cfg, self.state
+        network_display.install_sink(network_display.NetSink(
+            level=lambda: _net_level(state),
+            emit=lambda line: print(line, flush=True),
+        ))
+        if self.banner:
+            print(self.banner)
+        model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
+        threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
+        herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
+                     chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(cfg, state))
+        repl_state.emit_session_event(state, self.telemetry, cfg, "session_start")
+        self._show_resume(width)
+
+    async def _stop_work(self) -> None:
+        """End what still runs once the screen has closed: the turn, the
+        commands, the windows' benchmarks and any other job."""
+        sup = self.turns.sup
+        await self.turns.stop()
+        benchmarks = [job.task for job in sup.jobs("benchmark")]
+        for task in benchmarks:
+            if not task.cancelling():
+                task.cancel()
+        await asyncio.gather(*benchmarks, return_exceptions=True)
+        if self._closing is not None:
+            with contextlib.suppress(Exception):
+                await self._closing
+        for job in sup.jobs():
+            job.task.cancel()
+
+    # What runs beside the screen.
+
+    async def _settings_changes(self) -> None:
+        # An edit of a settings file reaches the session as a /set of what it changed.
+        while True:
+            await asyncio.sleep(settings_watch.POLL_S)
+            if self.state.settings_watch is not None and (reload := self.state.settings_watch.check()) is not None:
+                repl_settings_commands.apply_reload(reload, self.state, self.cfg)
+
+    async def _board_wakes(self) -> None:
+        while True:
+            await swarm.next_look()
+            if board.wake_due(self._seat):
+                self.turns.advance()
+
+    # What the input line and the keys do.
+
+    def _takes(self, line: str) -> bool:
+        """Whether a sent line is read: once the session ends only another
+        `exit` is, which stops the wait on a tool call nothing can interrupt."""
+        return self.state.running or _quits(line, self.state)
+
+    def _on_line(self, line: str) -> None:
+        """A line sent from the input line, taken as Enter is read: a command,
+        or text for the agent of the window on screen."""
+        if not line or not self._takes(line):
+            return
+        shown = self.windows.on_screen()
+        # A command and a subagent get the line as text; a turn attaches its images.
+        text = pastes.shown(line)
+        try:
+            if shown is None:
+                with self.turns.asked.acting():
+                    if not self._command(text, None):
+                        self.turns.send(line)
+            else:
+                with screen.writing(shown.pane):
+                    handled = self._command(text, shown)
+                if not handled:
+                    shown.send(text)
+        except snippets.SnippetError as error:
+            self._fail(error)
+        if not self.state.running and self._failure is None:
+            self._close()
+
+    def _command(self, line: str, shown: subagent_windows.SubagentWindow | None) -> bool:
+        """Run ``line`` when it is a command, its output going to the window it
+        was typed in. False when it is none."""
+        outcome = repl_commands.handle_command(line, self.state, self.cfg, window=shown)
+        if inspect.iscoroutine(outcome):
+            self.turns.run_command(outcome, main=shown is None)
+        return bool(outcome)
+
+    async def _on_ex(self, line: str, editor: screen.InputEditor) -> None:
+        await exline.run_ex(
+            line,
+            editor,
+            is_command=lambda verb: verb in repl_commands.COMMANDS or verb in self.state.aliases,
+            dispatch=self._on_line,
+        )
+
+    def _on_interrupt(self) -> bool:
+        """^C: in a subagent's window it stops what runs there."""
+        shown = self.windows.on_screen()
+        return shown.cancel() if shown is not None else self.turns.interrupt()
+
+    def _on_eof(self) -> asyncio.Future:
+        self.state.running = False
+        return self._close()
+
+    def _after(self, error: BaseException | None) -> None:
+        """A turn or a command's slow part has ended, with ``error`` when it
+        failed: a snippet failure ends the session, any other is shown. One
+        that ended the session (`on turn_end quit`) closes the screen."""
+        if isinstance(error, snippets.SnippetError):
+            self._fail(error)
+        elif error is not None:
+            msgs.say(msgs.FAILED, error=network_display.error_text(error))
+        if not self.state.running and self._failure is None and self._closing is None:
+            self._close()
+
+    def _close(self) -> asyncio.Future:
+        """End the session. exit and EOF cancel a running turn as ^C does. The
+        screen closes once it has ended, so everything the turn prints lands in
+        the scrollback. A turn already told to stop that still runs waits on a
+        tool call nothing can interrupt: quitting stops waiting for it, and the
+        process exit ends the call."""
+        if any(job.task.cancelling() for job in self.turns.sup.jobs("turn") if not job.task.done()):
+            _quit_without_waiting()
+        if self._closing is None:
+            self._closing = asyncio.ensure_future(self._close_screen())
+        return self._closing
+
+    async def _close_screen(self) -> None:
+        self._on_interrupt()
+        await self.turns.stop()
+        self.app.exit()
+
+    def _fail(self, error: snippets.SnippetError) -> None:
+        """End the session on a snippet failure, which `run` raises."""
+        self._failure = error
+        self.state.running = False
+        with contextlib.suppress(Exception):  # the screen has closed already
+            self.app.exit()
+
+    # What the screen shows.
+
+    async def idle(self) -> None:
+        """Return once every line the running session has taken has had its
+        turn end."""
+        await self.turns.quiet()
+
+    def topbar(self, width: int) -> str | None:
+        """The top bar, `width` columns wide; None when TOPBAR_FORMAT is none."""
+        fmt = status_bar.topbar_format()
+        return None if fmt is None else self.status(width, fmt=fmt, top=True)
+
+    def status(self, width: int, *, fmt: str | None = None, top: bool = False) -> str:
+        """The status bar, `width` columns wide, from live state: what is
+        running, on what, how full. In a subagent's window it is that
+        subagent's: its model, agent, session and turn."""
+        cfg, state, windows = self.cfg, self.state, self.windows.windows
+        main = context = runtime.T.STOCK_CONTEXT
+        agent_id, session_file = cfg.agent_id, cfg.session_file
+        route = state.route(cfg)
+        provider, model = route.provider_id, route.model
+        effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
+        shown = self.windows.on_screen()
+        benchmark = shown is not None and shown.benchmark
+        if shown is not None:
+            agent_id, session_file = shown.agent, None
+            if benchmark:
+                provider = model = context = effort = None
+            elif isinstance(shown, subagent_windows.SubagentWindow):
+                launch, route, context = shown.launch or {}, shown.config or shown.first_route, shown.context
+                provider, model, effort = launch.get("provider"), launch.get("model"), launch.get("effort") or None
+                session_file = Path(launch["session_file"]) if launch.get("session_file") else None
+                if route is not None:
+                    provider, model = route.provider_id, route.model
+                    effort = getattr(route, "reasoning_effort", None) or effort
+        if provider and isinstance(model, str) and model.startswith(f"{provider}/"):
+            model = model[len(provider) + 1:]
+        prompt_tokens = int(getattr(context, "last_prompt_tokens", 0) or 0)
+        cached_tokens = int(getattr(context, "last_cached_tokens", 0) or 0)
+        phase, output_tokens, throbber, keepalive = "", None, "", None
+        if _bar_turning(self.turns.sup, self.windows):
+            now = time.monotonic()
+            throbber = status_bar.throbber_frame(now)
+            if benchmark:
+                phase = msgs.WINDOW_BENCH_LABEL.words()
+            elif context is not None:
+                phase, output_tokens = status_bar.turn_centre(context.turn_status, now=now)
+        elif context is main and self._keepalive.next_at is not None:
+            keepalive = cache_keepalive.clock_text(self._keepalive.next_at)
+        below = None
+        if windows.below():
+            default = keys_mod.default_keymap()
+            below = msgs.STATUS_BELOW.with_keymap(state.keymap or default, default).line()
+        return status_bar.status_line(
+            width,
+            clock=time.strftime("%H:%M"),
+            provider=provider,
+            model=model,
+            context_tokens=int(getattr(context, "context_tokens", 0) or 0),
+            phase=phase,
+            output_tokens=output_tokens,
+            throbber=throbber,
+            agent_id=agent_id,
+            session_short=status_bar.session_short(session_file) if session_file is not None else None,
+            cache_pct=int(100 * cached_tokens / prompt_tokens) if prompt_tokens else None,
+            cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
+            cap=run_cap.status_text(),
+            window=windows.current if len(windows.numbers()) > 1 else None,
+            activity=windows.activity(),
+            keepalive=keepalive,
+            below=below,
+            effort=effort,
+            editing=settings.knob(state.settings, "EDITING_MODE"),
+            fmt=fmt,
+            title=_title_at(session_file, _paths.file_stamp(session_file)) if top and session_file is not None else None,
+            directory=settings_file.shown(Path.cwd()) if top else None,
+        )
+
+    def _show_resume(self, width: int) -> None:
+        """Draw the last RESUME_EXCHANGES exchanges of the session the way a turn
+        draws them: its text printed, its tool calls through the turn's tool trace,
+        so a resumed row folds, carries its whole form and unfolds as a live one
+        does."""
+        live = self.state.settings
+        count = settings.knob(live, "RESUME_EXCHANGES")
+        replay = runtime.Telemetry(None)
+        replay.pane = self.telemetry.pane
+        context = SimpleNamespace(config=SimpleNamespace(settings=live))
+        for kind, part in resume_view.resume_parts(self.state.messages, count if isinstance(count, int) else 0,
+                                                   width=width, markdown=display_mod.markdown_enabled(live)):
+            if kind == "text":
+                console.settle_tool_trace(replay)
+                print(msgs.for_stream(part), end="", flush=True)
+                continue
+            name, args, result = part
+            if result is None:
+                # A call the session holds no result for is drawn as it was left, running.
+                console.settle_tool_trace(replay)
+                print(msgs.for_stream(tool_display.render_exchange(
+                    name, args, None, level=tool_display.tools_level(live), preview=tool_display.preview_lines(live),
+                    settings=live)), end="")
+                continue
+            opened = console.trace_call(replay, context, name, args)
+            console.trace_result(replay, context, name, result, args=args, exchange=opened)
+        console.settle_tool_trace(replay)
+
+    async def _startup_exchanges(self) -> None:
+        """Run the agent's startup exchanges as the REPL draws a turn: each fired
+        user line, then its reply as it streams."""
+        state = self.state
+        turn_cfg = state.config_for_turn(self.cfg)
+        try:
+            await agent_messages.initialize(
+                turn_cfg, self.prompt_spec, state.messages, self.telemetry, system=state.system,
+                tool_registry=state.tool_registry,
+                sampling=login_defaults.sampling(turn_cfg),
+                event_hooks=state.events, mcp_host=state.mcp_host,
+                echo_user=display_mod.echo_user,
+            )
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            msgs.warn(msgs.TURN_INTERRUPTED)
+        except snippets.SnippetError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
+        _draw_turn_rule()
+
+    # What its windows and the cache keepalive ask it for.
+
+    def _benchmark_runner(self, options: cli_options.RunOptions):
+        def run_benchmark(owner):
+            return repl_benchmark.run(
+                owner.agent, self.cfg, owner.benchmark_dirs, self.sources, options, self.benchmark_overrides,
+                self.state.settings, Path.cwd(), owner.scrollback, save_session=self.save_session,
+            )
+
+        return run_benchmark
+
+    def _window_parent_context(self):
+        """A window's subagent launches from the main conversation, on its live settings."""
+        context = copy.copy(runtime.T.STOCK_CONTEXT)
+        context.config = self.state.config_for_turn(self.cfg)
+        turn_settings.install(context, context.config)
+        context.tool_call_hooks = self.state.events
+        context.delivers_task_results = False
+        # Its agents report to the owner, who launched them, not to the main agent.
+        context.seat = board.OwnerSeat(self._seat.room)
+        return context
+
+    def _cache_route(self):
+        active = self.state.config_for_turn(self.cfg)
+        return (active.model, active.provider_id, active.provider_base_url, active.provider_api_key,
+                model_client.turn_headers(active.provider_headers, active))
 
 
 def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str | None) -> int:

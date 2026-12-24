@@ -5,16 +5,21 @@ the startup run of the jsrc files."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import copy
+import inspect
 import io
 import re
 import textwrap
+from collections.abc import Coroutine, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (
     fset as _fset,
     jsrc_line,
     messages as msgs,
+    owning_loop,
     prompt_commands,
     repl_agent_commands,
     repl_hook_commands,
@@ -31,11 +36,10 @@ from . import (
     settings,
     settings_file,
     skills,
-    supervisor,
     text_layout,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 
 # --------------------------------------------------------------------------
 # The command table. Every REPL command, rc line, /load line, `on` handler
@@ -74,7 +78,7 @@ def _cmd_alias(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_load(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """Run each line of a file through the command table, in order. The first
     error stops the file and names the line."""
     stack = state.load_stack
@@ -92,16 +96,32 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeError) as e:
         return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(e).__name__}: {e}")
-    stack.append(path)
+    return _run_loaded((*stack, path), enumerate(lines, 1), state, cfg)
+
+
+def _run_loaded(stack: tuple[Path, ...], lines: Iterator[tuple[int, str]], state: ReplState, cfg: Config) -> Outcome:
+    """Run the numbered ``lines`` of the last file of ``stack``. What follows
+    a line with a slow part is run by the coroutine returned, after it."""
+    path = stack[-1]
+    outer, state.load_stack = state.load_stack, stack
     try:
-        for lineno, raw in enumerate(lines, 1):
-            error = _run_script_line(raw, state, cfg)
-            if error:
-                return msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
+        for lineno, raw in lines:
+            outcome = _run_script_line(raw, state, cfg)
+            if inspect.iscoroutine(outcome):
+                return _load_after(outcome, lineno, stack, lines, state, cfg)
+            if outcome:
+                return msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=outcome)
     finally:
-        stack.pop()
+        state.load_stack = outer
     msgs.say(msgs.LOADED, path=path)
     return None
+
+
+async def _load_after(slow: Coroutine, lineno: int, stack: tuple[Path, ...], lines: Iterator[tuple[int, str]],
+                      state: ReplState, cfg: Config) -> str | None:
+    if error := await slow:
+        return msgs.SCRIPT_LINE_FAILED.said(path=stack[-1], lineno=lineno, error=error)
+    return await finished(_run_loaded(stack, lines, state, cfg))
 
 
 def _say_help(key: str, doc: str, choices: setting_choices.Choices | None, listing: list[str]) -> None:
@@ -239,10 +259,37 @@ def waits_for_turn(command: Command, arg: str) -> bool:
             and not (command is repl_session_commands.COMMANDS["compact"] and repl_session_commands.sets_auto(arg)))
 
 
+async def finished(outcome: Outcome) -> str | None:
+    """What a command returned, its slow part waited for."""
+    return await outcome if inspect.iscoroutine(outcome) else outcome
+
+
+def finished_here(outcome: Outcome) -> str | None:
+    """`finished` for a caller that cannot await: a jsrc line, an `on` handler.
+    The slow part runs on a loop of its own while this thread waits."""
+    if not inspect.iscoroutine(outcome):
+        return outcome
+    with ThreadPoolExecutor(max_workers=1) as thread:
+        return thread.submit(contextvars.copy_context().run, owning_loop.run_owning_loop, outcome).result()
+
+
+def _turn_running(state: ReplState) -> bool:
+    return state.turns is not None and state.turns.holds_chat()
+
+
+async def _unless_a_turn_runs(verb: str, slow: Coroutine, state: ReplState) -> str | None:
+    """``slow``, the slow part of a `turn_state` command, refused when a turn
+    started while it waited for the command before it."""
+    if _turn_running(state):
+        slow.close()
+        return msgs.TURN_RUNNING.said(command=f"/{verb}")
+    return await slow
+
+
 def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
-                window=None) -> tuple[bool, str | None]:
+                window=None) -> tuple[bool, Outcome]:
     """Dispatch one command line (leading `/` optional) through COMMANDS and
-    aliases. Returns ``(handled, error)``; ``handled`` is False for a verb that
+    aliases. Returns ``(handled, outcome)``; ``handled`` is False for a verb that
     is neither."""
     parsed = jsrc_line.split_command(line)
     if parsed is None:
@@ -258,19 +305,19 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         # The body's $NAMEs expand once; the typed arguments never do.
         body = setcmd.expand_line(body, state.settings)
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
-        handled, error = run_command(expanded, state, cfg, depth + 1, window=window)
-        return True, error if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
-    if window is not None:
-        if command is repl_session_commands.COMMANDS["compact"] and not repl_session_commands.sets_auto(arg):
-            return True, repl_session_commands.compact_window(arg, state, window)
-        if command is repl_model_commands.COMMANDS["model"] and not repl_model_commands.names_no_model(arg):
-            return True, repl_window_commands.window_model(arg, state, cfg, window.view, pick=not arg)
-    if waits_for_turn(command, arg) and (sup := supervisor.get_current()) is not None and sup.turn_active():
+        handled, outcome = run_command(expanded, state, cfg, depth + 1, window=window)
+        return True, outcome if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
+    if window is not None and command.in_window:
+        return True, command.run(arg, state, cfg, window)
+    if not waits_for_turn(command, arg):
+        return True, command.run(arg, state, cfg)
+    if _turn_running(state):
         return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
-    return True, command.run(arg, state, cfg)
+    outcome = command.run(arg, state, cfg)
+    return True, _unless_a_turn_runs(verb, outcome, state) if inspect.iscoroutine(outcome) else outcome
 
 
-def _run_script_line(line: str, state: ReplState, cfg: Config) -> str | None:
+def _run_script_line(line: str, state: ReplState, cfg: Config) -> Outcome:
     """One line from a file of commands, its $NAMEs expanded once: an
     unknown verb is an error. In the startup run of the jsrc files a
     setting's short name is that setting, as config load read it: `model X`
@@ -281,27 +328,37 @@ def _run_script_line(line: str, state: ReplState, cfg: Config) -> str | None:
     if (state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None
             and not setcmd.model_subcommand(*parsed)):
         line = f"set {parsed[0]} {parsed[1]}"
-    handled, error = run_command(line, state, cfg)
+    handled, outcome = run_command(line, state, cfg)
     if not handled:
         return msgs.UNKNOWN_COMMAND.said(verb=jsrc_line.split_command(line)[0])
-    return error
+    return outcome
 
 
-def handle_command(line: str, state: ReplState, cfg: Config, *, window=None) -> bool:
-    """Return True if `line` was a command (already handled), False otherwise."""
+def _say_error(error: str | None) -> None:
+    if isinstance(error, msgs.Said):
+        msgs.say_said(error)
+    elif error:
+        msgs.say(msgs.COMMAND_REFUSED, error=error)
+
+
+async def say_when_finished(slow: Coroutine) -> None:
+    _say_error(await slow)
+
+
+def handle_command(line: str, state: ReplState, cfg: Config, *, window=None) -> bool | Coroutine:
+    """Run ``line`` if it is a command: False when it is none, True once it
+    has run, or the coroutine that ends it when it has a slow part."""
     if line in repl_state.QUIT_WORDS:
         state.running = False
         return True
     if not line.startswith("/") or is_skill_invocation(line):
         return False
-    with repl_state.LIVE_STATE_LOCK:
-        handled, error = run_command(line, state, cfg, window=window)
+    handled, outcome = run_command(line, state, cfg, window=window)
+    if inspect.iscoroutine(outcome):
+        return say_when_finished(outcome)
     if not handled and is_unknown_command(line):
-        handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said(verb=line.split(maxsplit=1)[0])
-    if isinstance(error, msgs.Said):
-        msgs.say_said(error)
-    elif error:
-        msgs.say(msgs.COMMAND_REFUSED, error=error)
+        handled, outcome = True, msgs.UNKNOWN_SLASH_COMMAND.said(verb=line.split(maxsplit=1)[0])
+    _say_error(outcome)
     return handled
 
 
@@ -338,7 +395,6 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
     is dropped; the errors come back for the banner."""
 
     errors: list[str] = []
-    stack = state.load_stack
     live = state.settings
     found = setting_layers.collect_again(paths)
     layer = settings.seed_defaults()
@@ -358,17 +414,17 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                 lines = path.read_text(encoding="utf-8-sig").splitlines()
             except (OSError, UnicodeError):
                 continue
-            stack.append(path.resolve(strict=False))
+            state.load_stack = (path.resolve(strict=False),)
             state.rc_baseline = copy.deepcopy(state.settings)
             try:
                 with setting_layers.one_layer(layer):
                     for lineno, raw in enumerate(lines, 1):
                         with contextlib.redirect_stdout(io.StringIO()):
-                            error = _run_script_line(raw, state, cfg)
+                            error = finished_here(_run_script_line(raw, state, cfg))
                         if error:
                             errors.append(msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error))
             finally:
-                stack.pop()
+                state.load_stack = ()
     finally:
         state.settings = live
         state.rc_replay = False

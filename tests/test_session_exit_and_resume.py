@@ -135,6 +135,7 @@ def test_quit_with_a_note_records_it_for_the_next_turn(monkeypatch, tmp_path):
     assert [m["role"] for m in messages] == ["user"]
     assert "back in an hour" in messages[0]["content"]
     assert "js-reminder" in messages[0]["content"]
+    assert messages[0]["author"] == "js"
 
 
 def test_a_closing_note_never_leaves_two_user_messages_in_a_row(monkeypatch, tmp_path):

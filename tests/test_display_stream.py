@@ -10,7 +10,15 @@ from dataclasses import replace
 
 from repl_driver import run_async
 
-from js import control_sequences, display, rich_text, screen_scrollback, text_layout, tool_display
+from js import (
+    control_sequences,
+    display,
+    resume_view,
+    rich_text,
+    screen_scrollback,
+    text_layout,
+    tool_display,
+)
 from js.config import from_env
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -307,3 +315,15 @@ def test_strong_emphasis_is_drawn_bold_without_its_stars():
     rendered = rich_text.render_markdown("**js:** done", 400)
     assert ANSI.sub("", rendered).rstrip("\n") == "js: done"
     assert "\x1b[1mjs:" in rendered
+
+
+def test_the_resumed_tail_leaves_out_jss_own_request_to_go_on():
+    messages = [
+        {"role": "user", "content": "write the report"},
+        {"role": "assistant", "content": "part one"},
+        {"role": "user", "content": "NUDGE", "resume_nudge": True},
+        {"role": "assistant", "content": "part two"},
+    ]
+    shown = "".join(text for kind, text in resume_view.resume_parts(messages, 1, width=80) if kind == "text")
+    assert "write the report" in shown and "part one" in shown and "part two" in shown
+    assert "NUDGE" not in shown

@@ -20,7 +20,7 @@ def _paste_then_enter(text: str, live_settings: dict | None = None) -> tuple[lis
     """Paste ``text`` into a real screen, press Enter; the lines sent and the scrollback."""
     lines: list[str] = []
 
-    async def on_line(line: str) -> None:
+    def on_line(line: str) -> None:
         lines.append(line)
 
     async def main() -> str:

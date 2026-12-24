@@ -238,7 +238,7 @@ def record_session_start(
 def append_title(session_file: Path, title: str) -> None:
     """Pin `title` as the session's name."""
     session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title})
-    session_text.refresh(session_file)
+    session_text.refresh_soon(session_file)
 
 
 def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: dict[str, Any]) -> None:
@@ -247,7 +247,7 @@ def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: 
     stamp (model, provider, reasoning)."""
     session_store.append(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
                                         "stamp": dict(stamp), "previous": dict(previous)})
-    session_text.refresh(session_file)
+    session_text.refresh_soon(session_file)
 
 
 def session_title(session_file: Path) -> str | None:

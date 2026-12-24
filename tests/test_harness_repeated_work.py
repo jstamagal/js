@@ -124,7 +124,7 @@ def test_an_edited_skill_file_is_indexed_again(tmp_path):
 def test_the_screen_redraw_cap_follows_its_setting():
     async def main() -> tuple[float | None, float | None]:
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
-            async def on_line(line: str) -> None:
+            def on_line(line: str) -> None:
                 return None
 
             app, _scrollback = screen.build_app(

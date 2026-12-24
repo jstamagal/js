@@ -628,7 +628,8 @@ Notes and `:w` saves live in `~/.js/var/lib/notes/`.
 
 `/view [N]` opens the last assistant answer (or the answer N back, like
 `/copy [N]`) in the editor. Closing the editor returns to js without sending
-anything or saving edits to the conversation. `/view`, `:e`, and `:n` use
+anything or saving edits to the conversation. In a subagent's window both take
+that window's answers. `/view`, `:e`, and `:n` use
 `EDITOR_PROGRAM` (`JS_EDITOR_PROGRAM`), then `$VISUAL`, then `$EDITOR`, or
 look for `nvim`, `vim`, `vi`, and `nano` on PATH in that order.
 
@@ -750,7 +751,9 @@ Output that is not a terminal, such as `js -p ... | less`, is plain text.
 Ctrl-C cancels the active turn and drops queued and steering lines;
 `/cancel queued` drops them without touching the turn, typed or run by an alias
 or an `on` handler (`on error cancel queued` stops the prompts queued behind a
-turn that failed). `exit` or Ctrl-D during a turn does what
+turn that failed). A slow command (`/exec`, a picker, `/name auto`) runs beside
+all this: typing goes on, quick commands run at once, and a prompt sent after it
+shows at once and waits for it. `exit` or Ctrl-D during a turn does what
 Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
 the screen closes once the turn has ended.
 

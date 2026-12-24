@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from .keys import Keymap
     from .mcp.host import MCPHost
     from .persona import PromptSpec
+    from .repl import Turns
     from .session_picker import SessionTarget
     from .subagent_windows import SubagentWindows
     from .toolkit.registry import ToolRegistry
@@ -60,7 +61,7 @@ class ReplState:
     prompt_spec: PromptSpec | None = None
     tool_selectors: tuple[str, ...] = ()
     tool_registry: ToolRegistry | None = None
-    events: events.EventHooks | None = None
+    events: events.EventHooks = field(default_factory=events.EventHooks)
     aliases: dict[str, str] = field(default_factory=dict)
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
@@ -68,7 +69,7 @@ class ReplState:
     tools_seen: list[str] = field(default_factory=list)
     auto_compact: AutoCompactState = field(default_factory=AutoCompactState)
     # The files `/load` and the jsrc run are reading, innermost last.
-    load_stack: list = field(default_factory=list)
+    load_stack: tuple[Path, ...] = ()
     # True while the startup run of the jsrc files runs.
     rc_replay: bool = False
     # While the jsrc replays: what the files before the running one set, the
@@ -85,12 +86,8 @@ class ReplState:
     windows: SubagentWindows | None = None
     # The agents view (`js.agents_view.AgentsView`), while the screen is up.
     agents_view: AgentsView | None = None
-    # Runs a coroutine on the screen's loop, while the screen is up.
-    schedule_on_screen: Callable[[Coroutine], None] | None = None
-    # Drops the prompts queued behind the running turn and the lines typed to
-    # steer it, and returns how many. Set while the REPL runs; the queue is the
-    # loop's, so this is called on the loop thread.
-    drop_pending: Callable[[], int] | None = None
+    # The main turns and the sent lines that wait for one, while the REPL runs.
+    turns: Turns | None = None
     running: bool = True
     # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None
@@ -143,11 +140,19 @@ def live_reasoning_effort(live_settings: dict, default: str | None) -> str | Non
 QUIT_WORDS = ("exit", "quit", ":q")  # quit without the leading '/'
 
 
+# What a command returns: what went wrong or None, or, when it has something
+# slow to wait for, a coroutine that gives that once it is over.
+Outcome = str | None | Coroutine[Any, Any, str | None]
+
+
 @dataclass(frozen=True)
 class Command:
-    """One command: ``run(arg, state, cfg)`` returns an error string or None."""
+    """One command. ``run(arg, state, cfg)`` runs on the REPL's loop, where
+    the live state is read and changed. What would hold up the screen (a
+    program, a request, a picker) it leaves to the coroutine it returns, which
+    waits for it off the loop."""
 
-    run: Callable[[str, ReplState | None, Config], str | None]
+    run: Callable[[str, ReplState | None, Config], Outcome]
     usage: str
     doc: msgs.Message
     complete: str | None = None  # argument completion source (see replcomplete)
@@ -155,17 +160,9 @@ class Command:
     # Reads and changes no REPL state: runs with a ``state`` of None, as an
     # `on` handler of a run outside the REPL.
     stands_alone: bool = False
-
-
-# Orders the async REPL's live-state writes against turn starts. A command holds
-# it for its whole run on its executor thread; a turn takes its cfg snapshot under
-# it, also off the loop thread (repl._live_cfg_snapshot), so a command that waits on
-# the loop (a modal picker) never deadlocks it and a slow command never stalls input.
-LIVE_STATE_LOCK = threading.Lock()
-
-
-def queue_note(state: ReplState, note: str) -> None:
-    state.pending_notes.append(note)
+    # Acts on the chat of the window it is typed in: there it is called as
+    # ``run(arg, state, cfg, window)``.
+    in_window: bool = False
 
 
 def disabled_skills(state: ReplState) -> tuple[str, ...]:
@@ -266,10 +263,7 @@ def emit_repl_event(
     event: str,
     **payload,
 ) -> events.EventEmission:
-    hook_table = state.events
-    if hook_table is None:
-        return events.EventEmission(event=event, payload=dict(payload), hooks=[])
-    emission = hook_table.emit(event, **payload)
+    emission = state.events.emit(event, **payload)
     for result in emission.results:
         if result.error:
             telemetry.event(

@@ -145,7 +145,7 @@ async def type_line(cfg, messages, line, during=None):
 
         async def run_async(self):
             await asyncio.sleep(0)
-            await self.on_line(line)
+            self.on_line(line)
             if during is not None:
                 await during(self.on_interrupt, session.idle)
             await session.idle()

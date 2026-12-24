@@ -26,7 +26,7 @@ Paths below are relative to the js checkout. Line numbers drift, but names don't
 | # | Step | Where |
 |---|------|-------|
 | 1 | Settle the run once: Config + agent + model → `SettledRun` (system prompt, registry, `turn_kwargs()`) | `run_assembly.settle` |
-| 2 | Append the user message, run the turn, save in `finally` | `Conversation.turn` (`-p`, swarm, subagents); `repl._do_turn` (REPL) |
+| 2 | Append the user message, run the turn, save in `finally` | `Conversation.turn` (every front end) |
 | 3 | Apply login defaults and overrides, build the frozen `ModelRequest` | `login_defaults.for_turn`, `runtime._turn_request` |
 | 4 | Narrow the registry (`tool_ceiling`, alias profile), build `TurnConvo`, start an MCP host if the turn owns one, then `runnable` and `lazy_surface` | `run_turn_async` |
 | 5 | Copy this turn's settings onto the ToolContext | `runtime._prepare_turn_context` → `turn_settings.install` |
@@ -95,12 +95,11 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 
 - **Steer** = a user message appended at a tool boundary,
   after a batch's results, when another round follows. The model reads it
-  before its next call. It never interrupts a running call or stream. The REPL,
-  `-p` and swarm mark it `"steered": True`, so `last_user_message_index` does
-  not treat it as the start of a new turn. Subagent steers (window lines, job
-  inbox) carry no such flag.
-- REPL `STEER_MODE` (default `now`): `now` puts lines typed mid-turn in
-  `steer_inbox`, the turn takes them at its next boundary, and leftovers run
+  before its next call. It never interrupts a running call or stream. It is
+  marked `"steered": True`, so `last_user_message_index` does not treat it as
+  the start of a new turn.
+- REPL `STEER_MODE` (default `now`): `now` marks lines typed mid-turn as
+  steering, the turn takes them at its next boundary, and leftovers run
   as one message after the turn. `batch` joins the lines queued behind a turn
   into one message. `one` queues each line as its own turn.
 - `-p` steers with finished background-task notes only (a protocol client
@@ -185,7 +184,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 | `%%PASS%%`/`%%LOOP%%`/`%%HALT%%` | `js/agent_messages.py` `control_word`, `initialize` |
 | `--loop`, exit codes 75/76 | `js/loop_controller.py` |
 | Request dump format (`--debug-file`) | `js/debug_trace.py`; `FLIGHT` lines and recorded events in `runtime.Telemetry.event` |
-| REPL queue, STEER_MODE, ^C handler | `js/repl.py` `_turn_consumer`, `_supervised_turn`, `_on_line`, `_do_turn` |
+| REPL queue, STEER_MODE, ^C handler | `js/repl.py` `Turns`, `Repl._on_line` |
 | Subagent turn setup | `js/toolkit/subagents.py` `_child_context`, `dispatch_fan_out_async` |
 
 ## Mistakes agents make here

@@ -593,7 +593,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
             clean = len(healed) == len(unchecked) and all(a is b for a, b in zip(healed, unchecked))
             messages.saved = list(messages) if clean else None
     if refresh_text:
-        session_text.refresh(memory_file)
+        session_text.refresh_soon(memory_file)
 
 
 def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) -> list[dict]:
@@ -632,7 +632,7 @@ def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:
     the message that follows brings the fsync and the transcript."""
     _append(memory_file, [_mark_record(marker)], sync=sync)
     if sync:
-        session_text.refresh(memory_file)
+        session_text.refresh_soon(memory_file)
 
 
 EVENT_MARK = "event:"

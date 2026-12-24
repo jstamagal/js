@@ -13,7 +13,6 @@ from . import (
     jsrc_line,
     memory as M,
     messages as msgs,
-    repl_state,
     runtime,
     settings,
     snippets,
@@ -63,7 +62,7 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
         if jail.hidden_test(settings.knob(state.settings, "JAIL_HIDE"))(_jail.real_path(target)):
             return msgs.CD_HIDDEN_IN_JAIL.said(path=target)
     set_working_dir(target)
-    repl_state.queue_note(state, snippets.render("working-directory", PATH=target))
+    state.pending_notes.append(snippets.render("working-directory", PATH=target))
     _record_workspace(cfg)
     msgs.say(msgs.CD_DONE, path=target)
     return None
@@ -85,7 +84,7 @@ def _jail_add(arg: str, state: ReplState, cfg: Config) -> str | None:
     if jail.hidden_test(settings.knob(state.settings, "JAIL_HIDE"))(_jail.real_path(bind.path)):
         return msgs.ADD_HIDDEN.said(path=bind.path)
     jail.add(bind)
-    repl_state.queue_note(state, snippets.render("jail-path-added", PATH=bind.path, ACCESS=_access(bind)))
+    state.pending_notes.append(snippets.render("jail-path-added", PATH=bind.path, ACCESS=_access(bind)))
     _record_workspace(cfg)
     msgs.say(msgs.ADD_DONE, path=bind.path, access=_access(bind))
     return None
@@ -106,7 +105,7 @@ def _jail_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
     if not jail.bound(runtime.T.STOCK_CONTEXT.cwd, settings.knob(state.settings, "JAIL_BIND")):
         jail.add(dropped)
         return msgs.DROP_CWD.said(path=path)
-    repl_state.queue_note(state, snippets.render("jail-path-removed", PATH=path))
+    state.pending_notes.append(snippets.render("jail-path-removed", PATH=path))
     _record_workspace(cfg)
     msgs.say(msgs.DROP_DONE, path=path)
     return None

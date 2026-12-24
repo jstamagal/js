@@ -35,9 +35,6 @@ from .toolkit import subagents
 # Effective /set view — annotate knobs whose live value bypasses the store
 # ---------------------------------------------------------------------------
 
-_SAMPLING_FIELDS: tuple[str, ...] = sampling_mod.SAMPLING_FIELDS
-
-
 def _sampling_env_var(field: str, environ) -> str:
     """The env var actually setting ``field``, or ''."""
     for name in sampling_mod._ENV_KEYS.get(field, ()):
@@ -77,7 +74,7 @@ def _sampling_overlay(store: dict, turn: Config, live: Callable) -> dict[str, se
     env = login_defaults.layer_sampling(turn.layer_env)
     agent = login_defaults.layer_sampling(turn.layer_agent)
     overlay = {}
-    for field in _SAMPLING_FIELDS:
+    for field in sampling_mod.SAMPLING_FIELDS:
         value = getattr(sent, field)
         if value is None or _same_number(store.get(field.upper()), value):
             continue
@@ -129,9 +126,7 @@ def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
 
 def _rc_lines(state: ReplState) -> list[str]:
     """The session's `on` and `alias` lines, as a jsrc writes them."""
-    hooks = state.events
-    lines = setcmd.event_lines(hooks) if hooks is not None else []
-    return lines + [f"alias {name} {body}" for name, body in state.aliases.items()]
+    return setcmd.event_lines(state.events) + [f"alias {name} {body}" for name, body in state.aliases.items()]
 
 
 def mark_saved(state: ReplState, cfg: Config) -> None:

@@ -168,10 +168,10 @@ def test_quitting_mid_turn_interrupts_it_and_writes_nothing_after_the_screen_clo
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
 
     async def script(screen):
-        await screen.on_line("tell me everything")
+        screen.on_line("tell me everything")
         await asyncio.wait_for(streaming.wait(), 10)
         if how == "exit":
-            await screen.on_line("exit")
+            screen.on_line("exit")
         else:
             await screen.on_eof()
 

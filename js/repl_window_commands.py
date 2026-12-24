@@ -37,8 +37,7 @@ from . import (
     text_layout,
 )
 from .config import Config
-from .repl_job_commands import _on_loop
-from .repl_state import Command, ReplState
+from .repl_state import Command, Outcome, ReplState
 from .screen import View, Windows
 from .subagent_windows import SubagentWindow
 
@@ -519,15 +518,16 @@ def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> 
         directories = paths.agent_dirs(agent, roots)
         if any(directory.is_dir() for directory in directories):
             benchmark_dirs = directories if persona.has_benchmarks(directories) else ()
-            return _on_loop(lambda: state.windows.set_agent(number, agent, benchmark_dirs=benchmark_dirs))
+            return state.windows.set_agent(number, agent, benchmark_dirs=benchmark_dirs)
     except ValueError as exc:
         return msgs.COMMAND_REFUSED.said(error=str(exc))
     agents_dir = paths.global_agents_dir()
     return msgs.NO_SUCH_AGENT.said(agent=agent, agents_dir=agents_dir, new_dir=agents_dir / paths.agent_path(agent))
 
 
-def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: bool = False) -> msgs.Said | None:
-    """Show or change the model in this view, using the same router as main."""
+def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: bool = False) -> Outcome:
+    """Show or change the model in this view, using the same router as main.
+    With ``pick`` it comes from the picker."""
     with screen.writing(view.pane):
         if view is state.windows.windows.main:
             return repl_model_commands.main_model(arg, state, cfg, number=view.number, pick=pick)
@@ -537,19 +537,26 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
         changing = bool(arg) or pick
         if changing and owner.busy():
             return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
+
+        def say_model(cfg: Config) -> None:
+            repl_model_commands.say_window_model(view.number, providers.qualified_model_id(cfg.provider_id, cfg.model))
+
         try:
             active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))
         except (run_assembly.RunNotSettled, routing.ProviderNotLoggedInError) as exc:
             return msgs.COMMAND_REFUSED.said(error=str(exc))
-        if changing:
-            asks = routing.asks_of(active)
-            if (ask := repl_model_commands.asked_model(arg, routing.resolve(asks))) is None:
-                return None
-            asks = (*asks, ask)
-            active = login_defaults.for_turn(config_mod.apply_route(active, routing.resolve(asks), asks=asks))
-            _on_loop(lambda: owner.set_model_config(active))
-        repl_model_commands.say_window_model(view.number, providers.qualified_model_id(active.provider_id, active.model))
-    return None
+        if not changing:
+            say_model(active)
+            return None
+        asks = routing.asks_of(active)
+
+        def use(ask: routing.Ask) -> None:
+            asked = (*asks, ask)
+            now = login_defaults.for_turn(config_mod.apply_route(active, routing.resolve(asked), asks=asked))
+            owner.set_model_config(now)
+            say_model(now)
+
+        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), use)
 
 
 def _current(state: ReplState) -> int:
@@ -578,7 +585,7 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
         _print_system_prompt(state)
         return None
     if not agent:
-        owner = _on_loop(lambda: state.windows.on_screen()) if state.windows is not None else None
+        owner = state.windows.on_screen() if state.windows is not None else None
         from .demo import DemoWindow
 
         if isinstance(owner, DemoWindow):
@@ -619,7 +626,7 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
         return refused
     agent = state.config_for_turn(cfg).agent_id if any(op == "new" for op, _ in steps) else ""
     run = _Run(windows, agent, keymap_of(state), state=state, cfg=cfg)
-    refused = _on_loop(lambda: _apply(run, steps))
+    refused = _apply(run, steps)
     say_lines(run.lines)
     return refused
 
@@ -639,12 +646,12 @@ def _cmd_fold(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     if windows is None:
         msgs.say(msgs.REPL_ONLY, command="/fold")
         return None
-    if not _on_loop(lambda: windows.windows.fold_all(_FOLD_WORDS[word])):
+    if not windows.windows.fold_all(_FOLD_WORDS[word]):
         msgs.say(msgs.FOLD_NONE)
     return None
 
 
-def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/demo [group]...`: the demo in its window, made current; with
     no screen, printed."""
     from . import demo
@@ -658,7 +665,7 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
         write(msgs.for_stream(text))
         sys.stdout.flush()
         return None
-    return demo.open_window(state, groups, _on_loop)
+    return demo.open_window(state, groups)
 
 
 COMMANDS: dict[str, Command] = {
