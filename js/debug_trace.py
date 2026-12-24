@@ -93,12 +93,8 @@ def _message_to_debug(msg: ai.messages.Message) -> Any:
     try:
         return msg.model_dump(mode="json")
     except Exception:
-        parts = []
-        for part in getattr(msg, "parts", None) or []:
-            parts.append(
-                {k: getattr(part, k) for k in ("text", "tool_name", "tool_args", "tool_call_id")
-                 if hasattr(part, k)}
-            )
+        parts = [{k: getattr(part, k) for k in ("text", "tool_name", "tool_args", "tool_call_id") if hasattr(part, k)}
+                 for part in getattr(msg, "parts", None) or []]
         return {"role": getattr(msg, "role", "?"), "parts": parts}
 
 
@@ -139,13 +135,14 @@ def emit_request_trace(
     if sink is None:
         return
     try:
+        tools = tools or []
         header = {
             "model_id": model_id,
             "provider_id": provider_id,
             "base_url": provider_base_url or "provider-default",
             "message_count": len(messages),
-            "tool_count": len(tools) if tools else 0,
-            "tool_names": [tool.name for tool in tools] if tools else [],
+            "tool_count": len(tools),
+            "tool_names": [tool.name for tool in tools],
         }
         if params is not None:
             try:
@@ -160,9 +157,9 @@ def emit_request_trace(
                 sys_txt = getattr(first_parts[0], "text", "") if first_parts else ""
             blocks.append("── SYSTEM PROMPT (unclipped) ──")
             blocks.append(sys_txt)
-            blocks.append(f"── TOOL SCHEMAS ({len(tools) if tools else 0}) ──")
-            blocks.append(_debug_json([_tool_to_debug(t) for t in (tools or [])]))
-        new_msgs = messages[dump_from:] if dump_from else messages
+            blocks.append(f"── TOOL SCHEMAS ({len(tools)}) ──")
+            blocks.append(_debug_json([_tool_to_debug(t) for t in tools]))
+        new_msgs = messages[dump_from:]
         blocks.append(f"── MESSAGES (+{len(new_msgs)}) ──")
         blocks.append(_debug_json([_message_to_debug(m) for m in new_msgs]))
         sink.write("\n".join(blocks) + "\n")

@@ -335,7 +335,7 @@ def _take_pending_notes(cfg: Config, state: ReplState, message: dict) -> list[st
     """The reminders queued since the last user message, and one for each
     background task that finished unread since then, removed from the queue."""
     queued, state.pending_notes = state.pending_notes, []
-    return [*queued, *_finished_task_notes(cfg, state, _with_notes(message, queued))]
+    return [*queued, *_finished_task_notes(cfg, state, conversation.noted(message, queued))]
 
 
 def _wake_due(state: ReplState, stopped: float | None = None) -> bool:
@@ -353,12 +353,6 @@ def _new_work(state: ReplState, cfg: Config) -> str:
     live = state.config_for_turn(cfg)
     effort = live.reasoning_effort or ""
     return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {settings_file.shown(Path.cwd())}"
-
-
-def _with_notes(message: dict, notes: list[str]) -> dict:
-    for note in notes:
-        message = attach.with_note(message, note)
-    return message
 
 
 def _steer_mode(state: ReplState) -> str:
@@ -718,7 +712,7 @@ class Turns:
         user_message = conversation.note_mode_switch(cfg, user_message, "repl")
         user_message = conversation.noted(user_message, conversation.switch_notes(turn_cfg, state.messages))
         notes = _take_pending_notes(turn_cfg, state, user_message)
-        user_message = _with_notes(user_message, notes)
+        user_message = conversation.noted(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
         await self.run_turn(user_message, turn_cfg, notes, message if typed else "")
 
@@ -754,7 +748,7 @@ class Turns:
         # cancelled while it was being built has taken none.
         self._taken(typed)
         notes = _finished_task_notes(turn_cfg, state, built)
-        steered = _with_notes({**built, "steered": True}, notes)
+        steered = conversation.noted({**built, "steered": True}, notes)
         self._steered = steered["content"], text, notes
         return steered
 

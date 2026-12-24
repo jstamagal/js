@@ -248,8 +248,6 @@ class CacheKeepalive:
             try:
                 with stream_transport.net_role(msgs.KEEPALIVE_ROLE.words()), output.using_sink(output.Unattended()):
                     result = await self._send(cached)
-            except asyncio.CancelledError:
-                raise
             except Exception as exc:  # noqa: BLE001 - a failed refresh ends the refreshing, never the REPL
                 self._stop(msgs.KEEPALIVE_WHY_FAILED.words(error=msgs.of_error(exc)))
                 return

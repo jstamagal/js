@@ -10,6 +10,7 @@ that found no old tool results to clear (`microcompact.recover_overflow`).
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import time
 from collections.abc import Callable
@@ -32,8 +33,9 @@ from . import (
     snippets,
     toolkit as T,
 )
-from .compaction_attempt import NOTICE as NOTICE, printing as printing
+from .compaction_attempt import NOTICE as NOTICE
 from .config import Config
+from .console import compaction_events as printing
 from .toolkit import file_bytes
 from .toolkit.fs import detect_visual_mime
 
@@ -57,9 +59,7 @@ def cache_expired(cfg: Config, context: Any) -> bool:
     ``COMPACTION_CACHE_TTL``. No request yet counts as expired."""
     ttl = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_CACHE_TTL")
     last = context.last_request_at
-    if ttl == 0 or last is None:
-        return True
-    return time.time() - last >= ttl
+    return ttl == 0 or last is None or time.time() - last >= ttl
 
 
 def note_response(context: Any, *, model_key: str, cache_read: int | None, now: float) -> str | None:
@@ -172,35 +172,28 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
     byte_limit = math.ceil(per_file_tokens * room.chars_per_token) * 4
     for path in paths[:max_files]:
         try:
-            header = file_bytes.read_regular_bytes(path, 4096)
-            if detect_visual_mime(path, header) or b"\x00" in header:
-                add(snippets.render('compaction-file-nontext', PATH=path))
-                continue
-            if path.stat().st_size > byte_limit:
-                add(snippets.render('compaction-file-too-large', PATH=path))
-                continue
-            data = file_bytes.read_regular_bytes(path, byte_limit + 1)
-            if len(data) > byte_limit:
-                add(snippets.render('compaction-file-too-large', PATH=path))
-                continue
-            if b"\x00" in data:
-                add(snippets.render('compaction-file-nontext', PATH=path))
-                continue
-            body = data.decode("utf-8")
+            data = file_bytes.read_regular_bytes(path, max(4096, byte_limit + 1))
+            if detect_visual_mime(path, data[:4096]) or b"\x00" in data[:4096]:
+                notice = 'compaction-file-nontext'
+            elif len(data) > byte_limit:
+                notice = 'compaction-file-too-large'
+            elif b"\x00" in data:
+                notice = 'compaction-file-nontext'
+            else:
+                body = data.decode("utf-8")
+                est = cost_of(body)
+                if est > per_file_tokens:
+                    notice = 'compaction-file-too-large'
+                elif spent + est <= token_budget and add(f'### {path}\n{body}'):
+                    spent += est
+                    continue
+                else:
+                    notice = 'compaction-file-budget'
         except UnicodeError:
-            add(snippets.render('compaction-file-nontext', PATH=path))
-            continue
+            notice = 'compaction-file-nontext'
         except OSError:
-            add(snippets.render('compaction-file-unavailable', PATH=path))
-            continue
-        est = cost_of(body)
-        if est > per_file_tokens:
-            add(snippets.render('compaction-file-too-large', PATH=path))
-            continue
-        if spent + est > token_budget or not add(f'### {path}\n{body}'):
-            add(snippets.render('compaction-file-budget', PATH=path))
-            continue
-        spent += est
+            notice = 'compaction-file-unavailable'
+        add(snippets.render(notice, PATH=path))
     if not sections:
         return None
     return history_record.js_message(snippets.render("compaction-rehydrate", FILES="\n\n".join(sections)))
@@ -230,15 +223,10 @@ def tail_start(messages: list[dict], tail_tokens: int, tokens: context_budget.To
             break
     # Back up so an assistant tool_calls message is never separated from the
     # tool result messages that immediately answer it.
-    while start > 0:
-        prev = messages[start - 1]
-        if prev.get("role") == "assistant" and prev.get("tool_calls"):
-            start -= 1
-            continue
-        if messages[start].get("role") == "tool":
-            start -= 1
-            continue
-        break
+    while start > 0 and (
+            messages[start].get("role") == "tool"
+            or messages[start - 1].get("role") == "assistant" and messages[start - 1].get("tool_calls")):
+        start -= 1
     return start
 
 
@@ -328,20 +316,17 @@ async def compact_now(
         attempt.note(model=compact_model, guidance=guidance)
         summary = await compaction_summary.summarize(cfg, compact_model, messages[:keep_from], focus, guidance,
                                                      cached=context.cached_request, history=messages)
-        recorded_trigger = {**(trigger or {"phase": "manual"}), "attempt_id": attempt.id}
+        mark = functools.partial(M.compaction_mark, messages, keep_from, summary=summary, forced=forced,
+                                 trigger={**(trigger or {"phase": "manual"}), "attempt_id": attempt.id})
         # The re-attached files fill no more than the request holds after the
         # summary and the tail, so they never set off another compaction.
-        _, summarized = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
-                                          trigger=recorded_trigger)
+        bare = mark()
         rehydrated = _post_compact_rehydration(
-            cfg, context, context_window.attachment_room(cfg, system, summarized, context=context))
-        marker, after = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
-                                          trigger=recorded_trigger, rehydrated=rehydrated)
+            cfg, context, context_window.attachment_room(cfg, system, bare[1], context=context))
+        marker, after = mark(rehydrated=rehydrated)
         required_savings = 1 if forced else min_savings
-        if original_est - tokens.estimate(after) < required_savings and rehydrated:
-            rehydrated = None
-            marker, after = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
-                                              trigger=recorded_trigger)
+        if rehydrated and original_est - tokens.estimate(after) < required_savings:
+            marker, after = bare
         savings = original_est - tokens.estimate(after)
         if savings < required_savings:
             result = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=savings, required=required_savings)

@@ -12,17 +12,10 @@ from typing import Any
 from uuid import uuid4
 
 from . import memory, messages as msgs, output
-from .console import compaction_events
 
 ACTIVE: ContextVar[CompactionAttempt | None] = ContextVar("compaction_attempt", default=None)
 
 NOTICE = "compaction_notice"
-
-
-def printing(emit: Callable[..., Any] | None = None, *,
-             warn: Callable[..., Any] | None = None) -> Callable[..., Any]:
-    """The console adapter for compaction's callback protocol."""
-    return compaction_events(emit, warn=warn)
 
 
 class CompactionAttempt:
