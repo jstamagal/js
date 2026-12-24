@@ -19,7 +19,7 @@ import pytest
 from test_status_bar import _cfg
 from turn_driver import reply
 
-from js import model_client, network_display, output, runtime, stream_transport, turn_call
+from js import model_client, network_display, output, retry, runtime, stream_transport
 from js.model_client import ModelStreamResult
 from js.toolkit.core import ToolContext, TurnStatus
 
@@ -285,7 +285,7 @@ def _flaky_model(monkeypatch, failures: list[Exception]) -> list[int]:
 
     monkeypatch.setattr(model_client, "resolve_model", lambda *a, **k: _FakeModel())
     monkeypatch.setattr(model_client, "_stream_async", fake_stream_async)
-    monkeypatch.setattr(turn_call, "_backoff", lambda *_: 0)
+    monkeypatch.setattr(retry, "backoff", lambda *_: 0)
     return calls
 
 

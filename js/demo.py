@@ -494,8 +494,8 @@ def _kernel(stage: Stage, verbosity: str) -> None:
                                       "stdout": many + "\n", "cell": 3})
     stage.emit("kernel_note", context=context, kind="event", level=verbosity,
                content="Kernel died: exit 137. Restarting.", style="COLOR_WARN", verbose_only=False)
-    stage.emit("kernel_note", context=context, kind="note", level=verbosity,
-               content=[[("", "toolbox: saved tool "), ("", "wc_lines")]], style="COLOR_ACCENT", verbose_only=True)
+    stage.emit("kernel_note", context=context, kind="entry", level=verbosity,
+               content=[("", "toolbox: saved tool "), ("", "wc_lines")], style="COLOR_ACCENT", verbose_only=True)
 
 
 # ---------------------------------------------------------------------------

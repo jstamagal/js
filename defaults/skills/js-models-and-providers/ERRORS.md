@@ -51,7 +51,7 @@ Outages are worded through `network_display.outage_failure` (`... is overloaded 
 | Signed reasoning refused | "invalid `signature` in `thinking` block", "cannot be modified", `invalid_encrypted_content`, ... | `SIGNED_REASONING_RECOVERY on`: once per call, restart the thinking turn or drop signed reasoning, then resend |
 | Images refused | "does not support vision", "image_url is only supported", "accepts text only", ... | mark the model text-only for the run, drop images, resend |
 | Output cap cut the reply | finish `length` | escalate the cap once (up to `OUTPUT_TOKENS_RETRY_MAX` 64000) if nothing was shown, then up to `OUTPUT_RESUMES_MAX` (3) resume nudges |
-| Escalated cap refused | non-retryable error on the larger cap | fall back to the configured cap |
+| Escalated cap refused | non-retryable error on the larger cap | keep the reply the configured cap cut; resume nudges go on from it |
 | Auth failure | `ai.ProviderAuthenticationError` | fatal: `Provider 'x' authentication failed: ... Run `js --login x` or `set API_KEY <value>`.` |
 | Content policy / safety refusal (e.g. an upstream `cyber_policy`) | no special handling | a 400 is fatal; `finish_reason content_filter` gives `Response incomplete: content_filter`. **There is no fallback model.** |
 

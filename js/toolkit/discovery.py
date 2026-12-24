@@ -173,21 +173,20 @@ def tokenize(text: str) -> list[str]:
     """
     words: list[str] = []
     for word in re.findall(r"[^\W_]+", str(text)):
+        folded = word.casefold()
+        if word[1:].islower() or folded == word:
+            words.append(folded)
+            continue
         spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", word)
         spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", spaced)
         parts = spaced.casefold().split()
-        words += parts if len(parts) == 1 else [*parts, word.casefold()]
+        words += parts if len(parts) == 1 else [*parts, folded]
     return [_stem(token) for token in words if token not in _STOP_WORDS]
 
 
 def search_tokens(text: str) -> set[str]:
     """The distinct terms of ``text``."""
     return set(tokenize(text))
-
-
-def query_terms(query: str) -> set[str]:
-    """Query terms that carry intent; stop words and single letters carry none."""
-    return {token for token in search_tokens(query) if len(token) > 1}
 
 
 def schema_search_text(schema: Any) -> str:
@@ -237,15 +236,17 @@ def _bm25(fields: list[list[str]], terms: list[str]) -> list[float]:
     counts = [Counter(field) for field in fields]
     lengths = [len(field) for field in fields]
     average = sum(lengths) / len(fields) or 1.0
+    idf = {}
+    for term in terms:
+        df = sum(1 for count in counts if term in count)
+        idf[term] = math.log(1 + (len(fields) - df + 0.5) / (df + 0.5))
     scores = []
     for count, length in zip(counts, lengths):
         norm = _BM25_K1 * (1 - _BM25_B + _BM25_B * length / average)
         score = 0.0
         for term in terms:
             if count[term]:
-                df = sum(1 for other in counts if term in other)
-                idf = math.log(1 + (len(fields) - df + 0.5) / (df + 0.5))
-                score += idf * count[term] * (_BM25_K1 + 1) / (count[term] + norm)
+                score += idf[term] * count[term] * (_BM25_K1 + 1) / (count[term] + norm)
         scores.append(score)
     return scores
 
@@ -260,7 +261,8 @@ def ranked_entries(entries: Iterable[CatalogEntry], query: str) -> list[CatalogE
     items = list(entries)
     if not str(query).strip():
         return sorted(items, key=lambda item: item.id)
-    terms = sorted(query_terms(query))
+    # Stop words and single letters carry no intent.
+    terms = sorted(term for term in search_tokens(query) if len(term) > 1)
     # A query of nothing but stop words asks for nothing; return no matches
     # rather than the whole catalog.
     if not terms or not items:
@@ -283,6 +285,7 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
     searching = bool(str(query).strip())
     cap = 8192 if searching else 4096
     result: dict[str, Any] = {"results": [], "total": len(matches), "truncated": False}
+    size = len(compact_result(result).encode("utf-8"))
     cursor = min(offset, len(matches))
     skipped = 0
     while cursor < len(matches):
@@ -292,12 +295,14 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
         if searching or not item.loadable:
             row["description"] = item.description[:160 if item.loadable else 512]
         # Reserve room for pagination metadata even when identifiers are huge.
-        if len(compact_result(row).encode("utf-8")) > cap - 256:
+        row_size = len(compact_result(row).encode("utf-8"))
+        if row_size > cap - 256:
             skipped += 1
             cursor += 1
             continue
-        candidate = {**result, "results": [*result["results"], row]}
-        if len(compact_result(candidate).encode("utf-8")) > cap - 256 or len(result["results"]) >= 40:
+        # A comma goes before each row but the first.
+        size += row_size + bool(result["results"])
+        if size > cap - 256 or len(result["results"]) >= 40:
             break
         result["results"].append(row)
         cursor += 1

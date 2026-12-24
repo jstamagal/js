@@ -115,7 +115,6 @@ async def run_turn_async(cfg, system, messages, telemetry,
 ```text
 while True:                                     # ends when the model stops
     reply = await caller.call(phase="preflight" | "midturn")
-    None  → notice RETRY_BUDGET_EXHAUSTED, turn_end retry_budget_exhausted
     pending, incomplete, dispatch_registry = _record_assistant(reply, ...)
     resuming? → _send_resume_nudge; continue
     no pending → turn_end "incomplete" | "stop"; return
@@ -130,13 +129,15 @@ after. It only labels the budget check.
 
 ## One model call: ModelCaller.call
 
-The attempt loop runs at most `retry.attempts + 1 + overflow_rounds_max + 3` times.
+The request goes out again until a reply is kept or an error is raised. Every
+reason to send again is counted: the retry budget, the overflow rounds, one
+larger cap, one resend without signed reasoning, one without images.
 Each attempt:
 
 1. `sink.clear()`, then `mcp_host.refresh()`.
 2. `specs = alias(registry.openai_specs())`, re-read on every attempt, so a
    tool loaded last round is offered now.
-3. The first attempt only runs `await budget.fit(phase=, specs=)` (see below).
+3. The first attempt only runs `await budget.fit(phase=, specs=)` (see below); when it changed the history, tool definitions it dropped are appended again. Steps 1 to 3 are `_prepare`.
 4. `_stream(...)` emits the `prompt` event, records the request for the cache
    keepalive, and calls `model_client.stream_model_async(... on_text=sink.text,
    on_reasoning=sink.reasoning, trace_request=..., trace_sink=...)`. The function
@@ -144,7 +145,6 @@ Each attempt:
    It returns a `ModelStreamResult` (text, tool_calls, reasoning, usage,
    finish_reason, assistant_message, first_token_s, elapsed_s).
 5. `_reply(...)`:
-   - takes `incomplete_reason` from the result or the provider metadata
    - records usage (`usage_mod.record`) and sets `context.last_prompt_tokens`, `last_cached_tokens` and `last_output_tokens`
    - runs prompt-cache break detection (`compaction.note_response`)
    - writes the `turn_complete` telemetry record (this record is per call, despite its name)
@@ -154,13 +154,13 @@ Each attempt:
    - **Cut off by its cap** (`cut_off_by_cap`: max-output incomplete and no runnable call). Once per turn, if nothing has been shown, js resends with `escalated_max_output(...)` = `min(OUTPUT_TOKENS_RETRY_MAX, model ceiling, room left in window)`, which has to exceed the old cap. Notice: `MAX_OUTPUT_ESCALATED` / `MAX_OUTPUT_DEFAULT_ESCALATED`.
    - Otherwise the reply is returned.
 7. On `ai.ProviderAPIError`:
-   - Escalated cap refused (not retryable): fall back to the configured cap (`max_output_escalation_rejected`).
-   - Context overflow error, rounds left: `recover_overflow`, then resend (`context_overflow_error`).
-   - Signed-reasoning rejection (`SIGNED_REASONING_RECOVERY on`, once per call): Anthropic thinking → `history_record.restart_thinking_turn`, otherwise `drop_signed_reasoning`. Then `convo.rebuild()` and resend.
-   - Image rejection while the convo has vision: `mark_text_only(model)`, `convo.drop_vision()`, resend (`images_refused`).
-   - Retryable error: wait for `Retry-After`, or `retry.backoff(...)`. Give up after `RETRY_COUNT_MAX` retries, or when Retry-After exceeds `RETRY_WAIT_MAX`: this emits `error` and `turn_end error` and raises.
-   - Anything else (and `ConfigurationError`, `InstallationError`, `UnsupportedProviderError`, `ValueError`): `fatal_error`, `error`, `turn_end error`, then raise.
-8. If the attempts run out, the call returns None, and the loop ends the turn with `retry_budget_exhausted`.
+   - Larger cap refused (not retryable): the reply that was cut at the configured cap is returned after all (`max_output_escalation_rejected`); resume nudges carry on from it.
+   - The recoveries (`self._recoveries`), in order. Each takes the error and says whether it changed the request; the first that did sends it again.
+     - `_shed_history`: a context overflow with rounds left, `recover_overflow` (`context_overflow_error`; a silent one from step 6 goes through it too).
+     - `_drop_signed_reasoning` (`SIGNED_REASONING_RECOVERY on`, once per call): Anthropic thinking → `history_record.restart_thinking_turn`, otherwise `drop_signed_reasoning`. Then `convo.rebuild()`.
+     - `_drop_images`: an image rejection while the convo has vision: `mark_text_only(model)`, `convo.drop_vision()` (`images_refused`).
+   - Otherwise `retry.next_delay` says how long to wait before the retry: `Retry-After`, or `retry.backoff(...)`. None after `RETRY_COUNT_MAX` retries, when Retry-After exceeds `RETRY_WAIT_MAX`, or when the error is not retryable: this emits `error` and `turn_end error` and raises.
+   - `ConfigurationError`, `InstallationError`, `UnsupportedProviderError`, `ValueError`: `fatal_error`, `error`, `turn_end error`, then raise.
 
 Overflow rounds (`COMPACTION_OVERFLOW_ROUNDS_MAX`, 3) and the single escalated
 resend are counted **across the whole turn** (`self._overflow_rounds`,
@@ -204,15 +204,16 @@ compaction is not done here. That is `Conversation.maybe_compact` /
 3. `dispatch_registry = registry.dispatch_registry()` freezes what may run.
 4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md): every
    distinct call is kept; an exact duplicate in the same reply is dropped.
-5. `assistant_message_with_tool_calls` rewrites the SDK message to the
-   normalized calls. A signed reasoning part after a dropped or renamed call is
-   left out, because its signature no longer matches.
-6. `history_record.assistant_record(...)` builds the record: text, tool_calls,
+5. `history_record.assistant_record(...)` builds the record: text, tool_calls,
    reasoning, reasoning blocks, provider metadata, incomplete_reason, model and
-   provider. `convo.append(record, message=sanitized)` adds it.
+   provider. A signed reasoning part after a dropped or renamed call is left
+   out, because its signature no longer matches.
+6. `convo.append(record)` adds it. Every later request sends what
+   `history_record.history_to_ai_messages` builds from the record, in this turn
+   as in a resumed session.
 7. `sink.clear()`. The reply is now recorded, so a later ^C does not append it again.
-8. Token accounting (`record_provider_usage`, `current_context_tokens`) and
-   `context.context_tokens`.
+8. `record_provider_usage` takes the provider's count and returns what
+   `context.context_tokens` holds.
 9. A `response` event is emitted only when there is text: `{text, finish_reason[, incomplete_reason]}`.
 
 ## Output-cap handling and its notices

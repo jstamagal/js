@@ -351,7 +351,7 @@ def test_text_attachment_room_is_what_the_configured_window_holds(monkeypatch, t
 def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     monkeypatch, tmp_path, max_files, reattached,
 ):
-    from js import compaction
+    from js import compaction, model_client
 
     project = _isolated_home(monkeypatch, tmp_path)
     user = tmp_path / "home" / ".js" / "jsrc"
@@ -368,7 +368,7 @@ def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     async def stream_stub(**_kwargs):
         return reply(text="Summary")
 
-    monkeypatch.setattr(compaction.model_client, "stream_model_async", stream_stub)
+    monkeypatch.setattr(model_client, "stream_model_async", stream_stub)
     messages = [
         {"role": "user", "content": "old " * 20000},
         {"role": "assistant", "content": "done"},

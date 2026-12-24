@@ -10,9 +10,10 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import ai
 import pytest
 
-from js import mcp_config, runtime
+from js import mcp_config, model_client, runtime
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import discovery
@@ -229,9 +230,9 @@ def test_a_turn_sends_an_eager_server_s_tools_in_its_first_request(monkeypatch, 
 
         async def stream_stub(**kwargs):
             sent.append([tool.name for tool in kwargs.get("tools") or []])
-            return SimpleNamespace(text="done", tool_calls=[], reasoning="",
+            return model_client.ModelStreamResult(text="done", tool_calls=[], reasoning="",
                                    usage=SimpleNamespace(input_tokens=1, output_tokens=1),
-                                   finish_reason="stop", assistant_message=SimpleNamespace(parts=[]))
+                                   finish_reason="stop", assistant_message=ai.assistant_message("done"))
 
         monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
         from js.config import Config

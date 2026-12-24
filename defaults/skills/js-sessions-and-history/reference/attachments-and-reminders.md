@@ -20,10 +20,9 @@ Runs on every REPL line and steered line (`attach.split_repl_attachments`). A
 `-p` prompt is never read for `@`, typed, piped or `"$(cat x)"`: js cannot tell
 those apart, so `-f` is how a `-p` run attaches.
 
-- Tokenized as shell words: `@"my file.png"` and `@my\ file.png` work. With an
-  unbalanced quote in the line (an apostrophe), only `@` tokens get quote
-  handling.
-- A token is an attachment when it **starts** with `@` and the rest names a
+- `@"my file.png"`, `"@my file.png"` and `@my\ file.png` name a path with
+  spaces. Any other quote in the line, an apostrophe among them, is prose.
+- A word is an attachment when it **starts** with `@` and the rest names a
   file or directory that exists, relative to the cwd. Prose punctuation after
   the name (`@notes.md,`) stays in the text. Anything else stays text as typed
   (`@all`, `@pytest.mark.parametrize(`, a mistyped path); one with a path's

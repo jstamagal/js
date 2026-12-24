@@ -28,20 +28,7 @@
      "kind": "text",
      "provider_metadata": {
       "openai": {
-       "item_id": "msg_1",
-       "raw_item": {
-        "content": [
-         {
-          "annotations": [],
-          "text": "Reading the file.",
-          "type": "output_text"
-         }
-        ],
-        "id": "msg_1",
-        "role": "assistant",
-        "status": "completed",
-        "type": "message"
-       }
+       "item_id": "msg_1"
       }
      },
      "text": "Reading the file."
@@ -50,15 +37,7 @@
      "kind": "tool_call",
      "provider_metadata": {
       "openai": {
-       "item_id": "fc_1",
-       "raw_item": {
-        "arguments": "{\"path\": \"a\"}",
-        "call_id": "call_1",
-        "id": "fc_1",
-        "name": "no_such_tool",
-        "status": "completed",
-        "type": "function_call"
-       }
+       "item_id": "fc_1"
       }
      },
      "tool_args": "{\"path\": \"a\"}",
@@ -75,24 +54,7 @@
    },
    "role": "assistant",
    "turn_id": null,
-   "usage": {
-    "cache_read_tokens": 0,
-    "cache_write_tokens": null,
-    "input_tokens": 5,
-    "output_tokens": 5,
-    "raw": {
-     "input_tokens": 5,
-     "input_tokens_details": {
-      "cached_tokens": 0
-     },
-     "output_tokens": 5,
-     "output_tokens_details": {
-      "reasoning_tokens": 0
-     },
-     "total_tokens": 10
-    },
-    "reasoning_tokens": 0
-   }
+   "usage": null
   }
  ],
  "live_body": [
@@ -112,6 +74,19 @@
  "records": [
   {
    "content": "Reading the file.",
+   "part_metadata": [
+    null,
+    {
+     "openai": {
+      "item_id": "msg_1"
+     }
+    },
+    {
+     "openai": {
+      "item_id": "fc_1"
+     }
+    }
+   ],
    "provider_metadata": {
     "openai": {
      "model": "m",
@@ -192,12 +167,20 @@
     },
     {
      "kind": "text",
-     "provider_metadata": null,
+     "provider_metadata": {
+      "openai": {
+       "item_id": "msg_1"
+      }
+     },
      "text": "Reading the file."
     },
     {
      "kind": "tool_call",
-     "provider_metadata": null,
+     "provider_metadata": {
+      "openai": {
+       "item_id": "fc_1"
+      }
+     },
      "tool_args": "{\"path\": \"a\"}",
      "tool_call_id": "call_1",
      "tool_name": "no_such_tool"
@@ -221,19 +204,12 @@
    "type": "item_reference"
   },
   {
-   "content": [
-    {
-     "text": "Reading the file.",
-     "type": "output_text"
-    }
-   ],
-   "role": "assistant"
+   "id": "msg_1",
+   "type": "item_reference"
   },
   {
-   "arguments": "{\"path\": \"a\"}",
-   "call_id": "call_1",
-   "name": "no_such_tool",
-   "type": "function_call"
+   "id": "fc_1",
+   "type": "item_reference"
   }
  ]
 }

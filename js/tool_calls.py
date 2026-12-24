@@ -1,12 +1,10 @@
-"""The tool calls a model made, made fit to run and to record: aliases resolved, arguments repaired and canonical, a batch normalized, the assistant message that carries them."""
+"""The tool calls a model made, made fit to run and to record: aliases resolved, arguments repaired and canonical, a batch normalized."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
 from typing import Any
-
-import ai
 
 from . import held, snippets, tool_args
 from .toolkit.core import Output, ToolContext, ToolResult, compact_json
@@ -261,52 +259,6 @@ def normalize_tool_call_batch(
     )
 
 
-def assistant_message_with_tool_calls(
-    message: ai.messages.Message,
-    calls: list[PendingToolCall],
-) -> ai.messages.Message:
-    """Replace raw SDK tool-call parts with the normalized batch.
-
-    Parts keep their order. A call normalization numbered is matched to its
-    part by position, others by id. A signed reasoning part after a call the
-    batch dropped or gave a new id is left out: its signature covers the
-    parts before it.
-    """
-    by_source = {call.source_index: call for call in calls if call.source_index is not None}
-    kept = {call.id: call for call in calls if call.source_index is None}
-    source_index = 0
-    parts: list[Any] = []
-    placed: set[str] = set()
-    dropped_call = False
-    for part in message.parts:
-        if isinstance(part, ai.types.messages.ToolCallPart):
-            call = by_source.get(source_index) or kept.get(part.tool_call_id)
-            source_index += 1
-            if call is None or call.id in placed:
-                dropped_call = True
-                continue
-            placed.add(call.id)
-            parts.append(part.model_copy(update={
-                "tool_call_id": call.id, "tool_name": call.name, "tool_args": call.arguments(),
-            }))
-            if call.id != part.tool_call_id:
-                dropped_call = True
-        elif isinstance(part, ai.types.messages.ReasoningPart) and part.provider_metadata and dropped_call:
-            continue
-        else:
-            parts.append(part)
-    for call in calls:
-        if call.id not in placed:
-            parts.append(ai.types.messages.ToolCallPart(
-                tool_call_id=call.id,
-                tool_name=call.name,
-                tool_args=call.arguments(),
-            ))
-    if not parts:
-        parts.append(ai.types.messages.TextPart(text=""))
-    return message.model_copy(update={"parts": parts})
-
-
 # How many times in a row one call is made when its result tells the model so.
 REPEAT_REMINDED_AT = frozenset({3, 5, 8})
 
@@ -352,25 +304,6 @@ def truncated_tool_call_notice(reason: str, pending_calls: list[PendingToolCall]
     joined = ", ".join(names)
     suffix = f' for {joined}' if joined else ""
     return snippets.render('incomplete-tool-call', REASON=reason, TOOLS=suffix)
-
-
-def sanitize_assistant_message(msg: ai.messages.Message) -> ai.messages.Message:
-    """Repair raw tool-call args inside an SDK assistant message before it is
-    resent as history, so the SDK's integrity pass does not blank them to
-    ``{}``. Returns the message unchanged when nothing needs repair (frozen
-    pydantic models require a copy to mutate)."""
-    new_parts: list[Any] = []
-    changed = False
-    for part in msg.parts:
-        if isinstance(part, ai.types.messages.ToolCallPart):
-            fixed = tool_args.canonical_tool_args(part.tool_args)
-            if fixed != part.tool_args:
-                part = part.model_copy(update={"tool_args": fixed})
-                changed = True
-        new_parts.append(part)
-    if not changed:
-        return msg
-    return msg.model_copy(update={"parts": new_parts})
 
 
 def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegistry) -> PendingToolCall:

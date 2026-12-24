@@ -121,11 +121,6 @@ class Message:
         parts = self.runs(**fields)
         return fset.to_ansi(parts) if colour else fset.to_plain(parts)
 
-    def plain(self, **fields: Any) -> str:
-        """The message through its /fset format as plain text, for a file or
-        a dump that is not a screen."""
-        return fset.to_plain(self.runs(**fields))
-
     def body_runs(self, **fields: Any) -> list[fset.Run]:
         """The entry's runs without the banner glyph its format leads with
         (`%G `, alone or in one colour): a piece of a row, or a line for a
@@ -193,11 +188,6 @@ class Said(str):
     def words(self) -> str:
         """Its wording through its entry's format, plain (`Message.words`)."""
         return self.message.words(**self.fields)
-
-
-def banner(text: str) -> str:
-    """`text` behind the banner slot, the BANNER setting."""
-    return f"{fset.banner_text()} {text}"
 
 
 def set_banner(value: str) -> None:
@@ -1437,7 +1427,6 @@ NO_SUCH_AGENT = Message(
 # The turn's own report lines. `label` is "" or the caller's, "Subagent 2: ".
 RUN_LINE = Message("run  {fields}")
 CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}")
-RETRY_BUDGET_EXHAUSTED = Message("Turn stopped: the model call failed on every retry.")
 MCP_EAGER_SERVER_DOWN = Message("MCP server {server!r} is eager but did not start, so its tools are not on the surface: {error}")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")

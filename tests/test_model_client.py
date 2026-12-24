@@ -892,7 +892,7 @@ def test_blocks_go_back_on_their_own_message_when_answers_repeat():
     assert second["reasoning_blocks"] == _BLOCKS
 
 
-def test_reasoning_blocks_count_in_both_token_estimates():
+def test_reasoning_blocks_count_in_the_token_estimate():
     from js import context_budget
 
     blocks = [{"type": "thinking", "thinking": "t" * 4000, "signature": "s" * 40000}]
@@ -901,12 +901,8 @@ def test_reasoning_blocks_count_in_both_token_estimates():
 
     history_plain = context_budget.estimate_message_tokens(plain)
     history_signed = context_budget.estimate_message_tokens(signed)
-    sdk_plain, = history_record.history_to_ai_messages("", [plain])
-    sdk_signed = history_record.with_reasoning_blocks(sdk_plain, blocks)
 
     assert history_signed >= history_plain + 10000
-    assert (context_budget.estimate_message_tokens(sdk_signed)
-            >= context_budget.estimate_message_tokens(sdk_plain) + 10000)
 
 
 def test_blocks_go_back_only_to_the_model_that_wrote_them(monkeypatch, tmp_path):

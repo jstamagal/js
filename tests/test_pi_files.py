@@ -90,7 +90,7 @@ def test_pi_edit_match_original_and_preserve_bom_and_mixed_endings(tmp_path):
     target.write_bytes("\ufeffone\r\n‘two’  \nretain —\r\nlast".encode())
     edits = [{"oldText": "one", "newText": "one\ninserted"}, {"oldText": "'two'", "newText": "second"}]
     assert pi_edit("sample", edits, context=context) == "Successfully replaced 2 block(s) in sample."
-    assert target.read_bytes() == "\ufeffone\r\ninserted\r\nsecond\nretain —\r\nlast".encode()
+    assert target.read_bytes() == "\ufeffone\r\ninserted\r\nsecond  \nretain —\r\nlast".encode()
 
 
 def test_pi_edit_rejects_overlap_and_replacement_dependent_matches(tmp_path):
@@ -112,3 +112,26 @@ def test_pi_edit_preserves_bytes_on_invalid_utf8(tmp_path):
     result = pi_edit("sample", [{"oldText": "TARGET", "newText": "changed"}], context=context)
     assert result.startswith("ERROR")
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("body, old, new, expected", [
+    ("wait… “now”\n", 'wait... "now"', 'wait... "later"', 'wait... "later"\n'),
+    ("ＡＢＣ = 1\n", "ABC = 1", "ABC = 2", "ＡＢＣ = 2\n"),
+    ("cafe\u0301 ﬁne\n", "caf\u00e9 fine", "caf\u00e9 fast", "caf\u00e9 fast\n"),
+    ("ﬁx\n", "f", "g", "gix\n"),
+    ("one\ftwo\u2028three\n", "two", "2", "one\f2\u2028three\n"),
+])
+def test_pi_edit_matches_characters_by_their_compatible_form(tmp_path, body, old, new, expected):
+    target = tmp_path / "sample"
+    target.write_text(body, encoding="utf-8")
+    result = pi_edit("sample", [{"oldText": old, "newText": new}], context=ToolContext(cwd=tmp_path))
+    assert result == "Successfully replaced 1 block(s) in sample."
+    assert target.read_text(encoding="utf-8") == expected
+
+
+def test_pi_edit_prefers_the_exact_match_over_a_loose_one(tmp_path):
+    target = tmp_path / "sample"
+    target.write_text('a = "x"\nb = “x”\n', encoding="utf-8")
+    result = pi_edit("sample", [{"oldText": '"x"', "newText": '"y"'}], context=ToolContext(cwd=tmp_path))
+    assert result == "Successfully replaced 1 block(s) in sample."
+    assert target.read_text(encoding="utf-8") == 'a = "y"\nb = “x”\n'

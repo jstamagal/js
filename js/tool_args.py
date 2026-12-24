@@ -4,55 +4,52 @@ from __future__ import annotations
 
 import functools
 import json
+import re
+from collections.abc import Iterator
 from typing import Any
 
 from . import settings as _settings
 from .toolkit.core import compact_json
 
+# A string, closed or not, or a `,` directly before `}` or `]`: a comma inside
+# a string is matched as part of it.
+_STRING_OR_TRAILING_COMMA = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|,(?=[ \t\r\n]*[}\]])', re.DOTALL)
+
 
 def _strip_commas_outside_strings(text: str) -> str:
-    """Drop `,` that sit outside any string, directly before `}` or `]`.
-
-    One scan tracking whether the cursor is inside a string and whether the
-    previous backslash escaped the current character, so a `, }` that is part
-    of a string VALUE is never touched.
-    """
-    out: list[str] = []
-    in_string = False
-    escaped = False
-    length = len(text)
-    for index, char in enumerate(text):
-        if in_string:
-            out.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
-            in_string = True
-            out.append(char)
-            continue
-        if char == ",":
-            lookahead = index + 1
-            while lookahead < length and text[lookahead] in " \t\r\n":
-                lookahead += 1
-            if lookahead < length and text[lookahead] in "}]":
-                continue  # drop the comma and its trailing whitespace
-            out.append(char)
-            continue
-        out.append(char)
-    return "".join(out)
+    """Drop `,` that sit outside any string, directly before `}` or `]`; a
+    `, }` that is part of a string VALUE is never touched."""
+    return _STRING_OR_TRAILING_COMMA.sub(lambda found: "" if found[0] == "," else found[0], text)
 
 
-def _close_object(text: str) -> str | None:
-    """`{"a": 1,` with one missing closing brace, else None."""
-    stripped = text.strip()
-    if stripped.startswith("{") and not stripped.endswith("}"):
-        return stripped + "}"
-    return None
+def _closed(texts: list[str]) -> list[str]:
+    """Each of ``texts`` that is `{"a": 1,` with one missing closing brace, closed."""
+    return [text + "}" for text in map(str.strip, texts) if text.startswith("{") and not text.endswith("}")]
+
+
+def _repairs(raw: str) -> Iterator[str]:
+    """``raw``, then each mended form of it, made only as it is asked for."""
+    stripped = raw.strip()
+    texts = [raw, stripped]
+    yield from texts
+    if stripped.startswith('"') and stripped.endswith('"'):
+        try:
+            decoded = json.loads(stripped, strict=False)
+        except json.JSONDecodeError:
+            decoded = None
+        if isinstance(decoded, str):
+            # Unwrap BEFORE scanning: the encoded form hides its commas
+            # behind escapes, so stripping must run on the decoded text.
+            unwrapped = [decoded, decoded.strip()]
+            yield from unwrapped
+            texts += unwrapped
+    # Structure-only comma strip on every candidate, and the closing brace
+    # both before and after the strip, so `{"a": 1,` and `{"a": 1,}` both mend.
+    closed = _closed(texts)
+    yield from closed
+    bare = [_strip_commas_outside_strings(text) for text in (*texts, *closed)]
+    yield from bare
+    yield from _closed(bare)
 
 
 def repair_jsonish(raw: str) -> dict:
@@ -65,38 +62,16 @@ def repair_jsonish(raw: str) -> dict:
         if not isinstance(parsed, dict):
             raise ValueError(f"tool args must be an object, got {type(parsed).__name__}")
         return parsed
-    stripped = raw.strip()
-    candidates = [raw, stripped]
-    if stripped.startswith('"') and stripped.endswith('"'):
-        try:
-            decoded = json.loads(stripped, strict=False)
-            if isinstance(decoded, str):
-                # Unwrap BEFORE scanning: the encoded form hides its commas
-                # behind escapes, so stripping must run on the decoded text.
-                candidates.extend([decoded, decoded.strip()])
-        except json.JSONDecodeError:
-            pass
-    # Structure-only comma strip on every candidate, and the closing brace
-    # both before and after the strip, so `{"a": 1,` and `{"a": 1,}` both mend.
-    for item in list(candidates):
-        closed = _close_object(item)
-        if closed is not None:
-            candidates.append(closed)
-    candidates.extend(_strip_commas_outside_strings(item) for item in list(candidates))
-    for item in list(candidates):
-        closed = _close_object(item)
-        if closed is not None:
-            candidates.append(closed)
-    last_error: Exception | None = None
-    for candidate in candidates:
+    for candidate in _repairs(raw):
         try:
             parsed = json.loads(candidate, strict=False)
-            if not isinstance(parsed, dict):
-                raise ValueError(f"tool args must be an object, got {type(parsed).__name__}")
+        except (ValueError, RecursionError) as exc:
+            problem = str(exc)
+            continue
+        if isinstance(parsed, dict):
             return parsed
-        except (json.JSONDecodeError, ValueError, RecursionError) as exc:
-            last_error = exc
-    raise ValueError(str(last_error) if last_error else "could not parse arguments")
+        problem = f"tool args must be an object, got {type(parsed).__name__}"
+    raise ValueError(problem)
 
 
 _JSON_CONTAINERS = {"array": list, "object": dict}
@@ -126,6 +101,20 @@ def _scalar_from_string(value: str, types: list) -> object:
     return value
 
 
+def _branches(schema: dict) -> list[dict]:
+    """``schema``'s `anyOf` and `oneOf` branches. A `$ref` is left
+    unresolved (no resolver lives in this file)."""
+    return [branch for variants in (schema.get("anyOf"), schema.get("oneOf")) if isinstance(variants, list)
+            for branch in variants if isinstance(branch, dict) and "$ref" not in branch]
+
+
+def _declared_types(schema: dict) -> list[str]:
+    """The types ``schema`` and its branches name, in order."""
+    declared = schema.get("type")
+    types = declared if isinstance(declared, list) else [] if declared is None else [declared]
+    return [*types, *(name for branch in _branches(schema) for name in _declared_types(branch))]
+
+
 def coerce_to_schema(value: object, schema: object) -> object:
     """Convert arguments a model serialized as *strings* to the type its
     schema declares.
@@ -144,34 +133,11 @@ def coerce_to_schema(value: object, schema: object) -> object:
     """
     if _settings.live_value("TOOL_ARGUMENT_STRICT") or not isinstance(schema, dict):
         return value
-    declared = schema.get("type")
-    types = list(declared) if isinstance(declared, list) else [declared]
     # `anyOf`/`oneOf` branches count as declared types: a stringified object
     # under anyOf[object, array] would otherwise stay a string and fail the
     # very validation this coercion exists to pass. A branch that declares
-    # string means the string is already valid - leave it alone. `$ref` is
-    # left unresolved (no resolver lives in this file).
-    def _collect(schema_part: dict) -> None:
-        branch_type = schema_part.get("type")
-        if isinstance(branch_type, list):
-            types.extend(branch_type)
-        elif branch_type is not None:
-            types.append(branch_type)
-        for combiner in ("anyOf", "oneOf"):
-            branches = schema_part.get(combiner)
-            if isinstance(branches, list):
-                for branch in branches:
-                    if isinstance(branch, dict) and "$ref" not in branch:
-                        _collect(branch)
-
-    for combiner in ("anyOf", "oneOf"):
-        branches = schema.get(combiner)
-        if isinstance(branches, list):
-            for branch in branches:
-                if isinstance(branch, dict) and "$ref" not in branch:
-                    _collect(branch)
-    seen_types: set = set()
-    types = [t for t in types if not (t in seen_types or seen_types.add(t))]
+    # string means the string is already valid - leave it alone.
+    types = _declared_types(schema)
     if isinstance(value, str) and "string" not in types:
         for name in types:
             expected = _JSON_CONTAINERS.get(name)
@@ -198,13 +164,7 @@ def coerce_to_schema(value: object, schema: object) -> object:
         if isinstance(items, dict):
             value = [coerce_to_schema(item, items) for item in value]
     if isinstance(value, (dict, list)):
-        branches = [
-            branch
-            for variants in (schema.get("anyOf"), schema.get("oneOf"))
-            if isinstance(variants, list)
-            for branch in variants
-            if isinstance(branch, dict) and "$ref" not in branch
-        ]
+        branches = _branches(schema)
         if branches:
             from referencing.exceptions import Unresolvable
 

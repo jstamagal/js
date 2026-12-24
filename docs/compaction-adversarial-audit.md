@@ -26,10 +26,9 @@ histories are the oracles. These check mechanics, not a model's summary quality.
 | Tail selection | A 100-token tail included a 60,000-character old message | Check the next message against remaining tail space; preserve tool pairs |
 | Replay | Reattached files and cleared tool bodies differed after restart | Journal mutations and include rehydration in compaction marks |
 | Active-turn save | Current user was summarized away and saving raised | Persist the current list against journal state, not old user identity |
-| Child isolation | Parent files appeared in child compaction | Pass the active tool context for calibration and rehydration |
+| Child isolation | Parent files appeared in child compaction | Pass the active tool context for token counts and rehydration |
 | Between-turn count | 6,000 input plus 3,200 output was counted as 6,000 | Read current token tracker |
 | Skip outcome | A skipped summary incremented successful-compaction count | Count committed replacements only |
-| Calibration | A prefix including output was calibrated against input alone | Compare the matching input-plus-output scope; reject stale prefix |
 | Missing input usage | A large request became a 20-token output-only anchor | Fall back to estimation when prompt usage is absent |
 | Small windows | Between-turn limit 2,000; in-turn limit zero | Cap the combined reserve/buffer consistently |
 | Recovery retries | Third recovery changed history but got no subsequent request | Separate transport retries from overflow rounds |

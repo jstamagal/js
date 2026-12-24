@@ -48,7 +48,7 @@ The DeepSeek wire also gets `max_reasoning_tokens = DEEPSEEK_REASONING_TOKENS_MA
 
 **`THINKING_BUDGET N`** makes `thinking={"type":"enabled","budget_tokens":N}`.
 - It replaces adaptive thinking, but only when an effort is set and is not `off`.
-- With a budget in force js drops `temperature` and `top_k` (Anthropic rejects them with budget thinking).
+- While `thinking` is on, budgeted or adaptive, js drops `temperature` and `top_k` (Anthropic rejects them beside it).
 - Claude 4.7 and later reject budgets, per `docs/models-and-providers.md`. js does not check this; the endpoint answers 400.
 
 A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefault`).

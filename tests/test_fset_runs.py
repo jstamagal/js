@@ -78,7 +78,7 @@ def test_every_style_js_opens_on_a_speaker_line_is_closed(monkeypatch):
                 fset.set_entry("COLOR_USER_MARK", "$NOT_A_COLOUR")
                 fset.set_entry("COLOR_AGENT_MARK", "$NOT_A_COLOUR")
             for text in (display.user_line("hello"), display.prompt(), display.agent_speaker()[0],
-                         msgs.SAVE_FAILED.line(error="x"), fset.render("%C04a%C b $0", ["c"])):
+                         msgs.SAVE_FAILED.line(error="x"), fset.to_ansi(fset.runs("%C04a%C b $0", fset.words(["c"])))):
                 assert _closed(text), (no_color, mark_colour, repr(text))
 
 
@@ -123,7 +123,7 @@ def test_every_fallback_printer_writes_plain_text_to_a_stream_that_is_not_a_term
     msgs.warn(msgs.SAVE_FAILED, error="disk full")
     answer = display.Display.for_stream(out)
     answer.speaker(*display.agent_speaker())
-    answer.chunk("text", "an answer\n")
+    answer.chunk("an answer\n")
     answer.finish()
     display.echo_user("a question")
     display.print_answer("**bold** answer", out)

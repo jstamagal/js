@@ -133,7 +133,7 @@ def _setting_lines(message: msgs.Message, key: str, value: str, *,
 
     marker = "\x00"
     marked = said(marker)
-    plain = marked.message.plain(**marked.fields)
+    plain = marked.message.line(colour=False, **marked.fields)
     # Here, not at the top: text_layout needs prompt_toolkit, and js.swarm
     # (which reaches this module) is imported by programs that have only the
     # standard library.
@@ -141,7 +141,7 @@ def _setting_lines(message: msgs.Message, key: str, value: str, *,
 
     indent = text_layout.cells(plain.partition(marker)[0]) if plain.count(marker) == 1 else 0
     line = said(value)
-    unwrapped = line.message.plain(**line.fields)
+    unwrapped = line.message.line(colour=False, **line.fields)
     if indent > columns // 2 and any(text_layout.cells(row) > columns for row in unwrapped.splitlines()):
         value = "\n" + value
         indent = min(4, columns // 2)
