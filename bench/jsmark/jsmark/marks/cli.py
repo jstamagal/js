@@ -280,17 +280,17 @@ def listing_cases() -> list[CliCase]:
         CliCase(T, "models-provider-json", P("models", "openai-compatible", "--json"), exits=(0, 1)),
         CliCase(T, "sessions-json", P("sessions", "--json"), contains="jsmark-standard"),
         CliCase(T, "providers-json", P("providers", "--json")),
-        CliCase(T, "providers-text", P("providers")),
         CliCase(T, "logins-json", P("auth", "list", "--json")),
-        CliCase(T, "logins-text", P("auth", "list")),
         CliCase(T, "sessions-empty-home", P("sessions", "--json"), home="empty"),
         CliCase(T, "agents-empty-home", P("agents", "--json"), home="empty"),
     ]
     if jsapi.commands_were_flags():
-        # with no terminal the picker says so and exits 2
-        return [*out, CliCase(T, "sessions-text", P("sessions"), exits=(2,))]
+        # what draws a table now was a picker that needs a terminal, or needed --json: each says so and exits 2
+        return out + [CliCase(T, f"{name}-text", P(*words), exits=(2,))
+                      for name, words in (("sessions", ["sessions"]), ("providers", ["providers"]), ("logins", ["auth", "list"]))]
     return out + [
         CliCase(T, "sessions-table", P("sessions"), contains="jsmark-standard"),
+        CliCase(T, "providers-table", P("providers")), CliCase(T, "logins-table", P("auth", "list")),
         CliCase(T, "models-names", P("models", "names", "--json"), contains="opus"),
         CliCase(T, "models-help", P("models", "-h")), CliCase(T, "models-help-long", P("models", "--help")),
         CliCase(T, "models-extra", P("models", "--extra", "MODEL=opus")),
