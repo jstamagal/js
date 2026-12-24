@@ -223,7 +223,11 @@ HANDOVER = "handover"
 
 def handover(notes: list[str]) -> dict | None:
     """``notes`` as the steer message a tool boundary takes; None for none."""
-    return {"role": "user", "content": "\n\n".join(notes), "steered": True, HANDOVER: True} if notes else None
+    if not notes:
+        return None
+    from . import history_record  # it needs `js.toolkit.core`, whose loading starts here
+
+    return history_record.js_message("\n\n".join(notes), steered=True, **{HANDOVER: True})
 
 
 def _asks(msgs: list[swarm.Msg], seat: swarm.Agent, answer_with: str) -> str:

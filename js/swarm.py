@@ -674,7 +674,7 @@ class Agent:
         msgs = self._take(self.inbox.drain(skip=RUNNER_KINDS))
         if not msgs:
             return None
-        return {"role": "user", "content": render(msgs, self.name), "steered": True}
+        return self._message(msgs, steered=True)
 
     async def sleep_async(self) -> list[Msg]:
         """Wait until something lands, or the alarm set by `wake_me` goes off.
@@ -713,7 +713,14 @@ class Agent:
         return Msg(0, time.time(), CLOCK, self.name, TICK, 'The time you asked to be woken after has passed.')
 
     def wake_message(self, msgs: list[Msg]) -> dict:
-        return {"role": "user", "content": render(msgs, self.name)}
+        return self._message(msgs)
+
+    def _message(self, msgs: list[Msg], **flags: bool) -> dict:
+        """``msgs`` as one user message, from their sender when they have one, else from js."""
+        from . import history_record  # `js.swarm send` never needs the SDK it loads
+
+        senders = {m.sender for m in msgs}
+        return history_record.js_message(render(msgs, self.name), author=senders.pop() if len(senders) == 1 else "js", **flags)
 
     def send(self, to: str, body: str, kind: str = "say") -> Msg:
         return self.room.send(self.name, to, body, kind)
