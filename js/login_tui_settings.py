@@ -254,13 +254,11 @@ def as_text(entry: Entry, value: Any) -> str:
     """``value`` as it is typed back in."""
     if value is None:
         return ""
-    if isinstance(value, bool):
-        return "on" if value else "off"
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     if isinstance(value, (dict, list)):
         return json.dumps(value, indent=2, ensure_ascii=False)
-    return str(value)
+    return setting_values.config_value_text(value)
 
 
 def parse(entry: Entry, text: str) -> tuple[Any, str | None]:
