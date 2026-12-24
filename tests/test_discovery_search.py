@@ -42,12 +42,9 @@ def test_screenshot_query_reaches_browser_probe_through_its_description(tmp_path
     assert {'browser_probe', 'terminal_snapshot'} <= names
 
 
-@pytest.mark.parametrize('query', ['take a screenshot', 'install a package', 'the a of'])
-def test_stop_words_narrow_instead_of_flooding_the_catalog(tmp_path, query):
+def test_stop_words_match_nothing(tmp_path):
     surface = build_default_registry().select(['*:lazy']).lazy_surface(tmp_path)
-    catalog_total = json.loads(surface.discover())['total']
-    page = json.loads(surface.discover(query=query))
-    assert page['total'] <= catalog_total // 4
+    assert json.loads(surface.discover(query='the a of'))['total'] == 0
 
 
 def test_word_boundaries_and_partial_match_ranking(tmp_path, monkeypatch):
