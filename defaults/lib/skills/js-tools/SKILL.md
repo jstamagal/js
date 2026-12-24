@@ -28,7 +28,7 @@ Deeper references sit beside this file:
 
 ## The tools js ships
 
-A stock home registers 44 tools, all built in and grouped in suites. `tool_discovery` and the MCP controls are built per turn and are not in the registry. To list the tools yourself:
+A stock home registers 38 tools, all built in and grouped in suites. `tool_discovery` and the MCP controls are built per turn and are not in the registry. To list the tools yourself:
 
 ```sh
 cd ~/js && JS_HOME=/tmp/probe .venv/bin/python -c "
@@ -49,6 +49,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | meta | `skill` `task` | `toolkit/skill.py`, `subagents.py` | Load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
 | pi | `pi_read` `pi_write` `pi_edit` `pi_bash` | `toolkit/pi_files.py`, `pi_bash.py` | Ports of Pi's four tools, with no read gate. `--pi` publishes them as read/write/edit/bash |
 | swarm | `send` `who` `claim` `release` `subscribe` `wake_me` `retire` `recruit` `post_task` `take_task` `finish_task` `tasks` | `toolkit/bus_tools.py` | Message bus. Swarm members get these automatically |
+| board | `post` `ask` | `toolkit/bus_tools.py` | A subagent's posts to its board, and its questions |
 | media | `generate` | `toolkit/generate.py` | Images, video, speech, transcripts, music, sfx through `js generate`'s pipeline; its prompt writers are the agents under `media/` |
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 

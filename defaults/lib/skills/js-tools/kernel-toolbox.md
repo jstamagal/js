@@ -159,7 +159,7 @@ kernel  code="import re\nfrom collections import Counter as C\ndef count_acme_wo
 → DEFINED C, count_acme_words(text, limit=3), re
   NAMESPACE count_acme_words
 toolbox action=save name=count_acme_words note="first cut: regex word count"
-→ saved count_acme_words r1 [shelf] <home>/bin/-tmp-proj/count_acme_words.py
+→ saved count_acme_words r1 [shelf] <home>/bin/.shelves/<project-path-hash>/count_acme_words.py
   authors: <the session's model>
   hoisted into the file: from collections import Counter as C; import re
 
