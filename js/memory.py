@@ -28,6 +28,7 @@ from typing import IO, Any
 from . import (
     endpoint_uri,
     history_record,
+    jail,
     media,
     message_times,
     messages as msgs,
@@ -836,11 +837,13 @@ def first_turn_mode(memory_file: Path) -> str | None:
 _WORKSPACE_MARK = "workspace:"
 
 
-def append_workspace_mark(memory_file: Path, *, root: str | None, cwd: str, binds: list[str]) -> None:
+def append_workspace_mark(memory_file: Path, cwd: Path) -> None:
     """Record where the session works after a /cd, /jail add or /jail drop: the -C
     root it ran under (None without one), its working directory, and the
     /jail add binds."""
-    payload = {"root": root, "cwd": cwd, "binds": binds}
+    active = jail.active()
+    payload = {"root": str(active.root) if active else None, "cwd": str(cwd),
+               "binds": [bind.spec() for bind in active.added] if active else []}
     append_mark(memory_file, _WORKSPACE_MARK + json.dumps(payload, separators=(",", ":")))
 
 
