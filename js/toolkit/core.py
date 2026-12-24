@@ -44,19 +44,31 @@ Handler = Callable[..., Any]
 _VIEW: contextvars.ContextVar[dict | None] = contextvars.ContextVar("js_tool_call_view", default=None)
 
 
+def _enter(*values: tuple[contextvars.ContextVar, Any]) -> list[contextvars.Token]:
+    return [variable.set(value) for variable, value in values]
+
+
+def leave_call(tokens: list[contextvars.Token]) -> None:
+    """End what `enter_call` began."""
+    for token in reversed(tokens):
+        token.var.reset(token)
+
+
+def enter_call(call_id: str, registry: Any, observer: Any) -> list[contextvars.Token]:
+    """`call_scope` and `registry_scope` for the model's call ``call_id``, until `leave_call`."""
+    return _enter((_reads.CALL_ID, call_id), (_reads.FOR_MODEL, True), (_VIEW, {}),
+                  (_REGISTRY, registry), (_OBSERVER, observer))
+
+
 @contextmanager
 def call_scope(call_id: str, *, for_model: bool = True):
     """Run the body as tool call ``call_id``. ``for_model`` is False when the
     result goes to code rather than to the model's history."""
-    token = _reads.CALL_ID.set(call_id)
-    model_token = _reads.FOR_MODEL.set(for_model)
-    view_token = _VIEW.set({})
+    tokens = _enter((_reads.CALL_ID, call_id), (_reads.FOR_MODEL, for_model), (_VIEW, {}))
     try:
         yield
     finally:
-        _VIEW.reset(view_token)
-        _reads.FOR_MODEL.reset(model_token)
-        _reads.CALL_ID.reset(token)
+        leave_call(tokens)
 
 
 def view(**fields: Any) -> None:
@@ -87,13 +99,11 @@ _OBSERVER: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_observe
 def registry_scope(registry: Any, observer: Any = None):
     """Run the body as a call dispatched through ``registry``; ``observer``
     is told about the tool calls made on the body's behalf."""
-    token = _REGISTRY.set(registry)
-    observer_token = _OBSERVER.set(observer)
+    tokens = _enter((_REGISTRY, registry), (_OBSERVER, observer))
     try:
         yield
     finally:
-        _OBSERVER.reset(observer_token)
-        _REGISTRY.reset(token)
+        leave_call(tokens)
 
 
 def current_registry() -> Any:

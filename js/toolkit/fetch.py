@@ -54,8 +54,8 @@ _HREF_RE = (
 # remaining tags are swept away below. A block ends a line; a table cell ends a
 # space, so `<td>A</td><td>B</td>` reads as "A B" rather than "AB".
 _BLOCK_CLOSE_RE = (
-    r"(?i)</(?:div|h[1-6]|li|tr|ul|ol|dl|dt|dd|blockquote|pre|section|article|"
-    r"header|footer|aside|main|nav|figure|figcaption|form|table|title)\s*>|<hr\s*/?>"
+    r"(?i)<(?:/(?:div|h[1-6]|li|tr|ul|ol|dl|dt|dd|blockquote|pre|section|article|"
+    r"header|footer|aside|main|nav|figure|figcaption|form|table|title)\s*|hr\s*/?)>"
 )
 _CELL_CLOSE_RE = re.compile(r"(?i)</t[dh]\s*>")
 
@@ -78,8 +78,8 @@ def _html_to_text(raw: str, base_url: str) -> str:
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     text = absolutize(text, base_url)
-    lines = "\n".join(line.strip() for line in text.splitlines())
-    return re.sub(r"\n{3,}", "\n\n", lines).strip()
+    lines = "\n".join(map(str.strip, text.splitlines()))
+    return re.sub(r"\n\n\n+", "\n\n", lines).strip()
 
 
 # What may land in RAM for an INLINE result. A saved download is a different

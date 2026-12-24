@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from . import archive, atomic, history_record, memory, session_index, session_store, settings
-from .text_bytes import elide, well_formed
+from .text_bytes import byte_size, elide, well_formed
 from .toolkit import outcome as _outcomes
 
 USER = "you"
@@ -191,7 +191,7 @@ def _runs_commands(name: str) -> bool:
 
 def _outcome(name: str, content: Any, script: str = "") -> str:
     text = _content_text(content)
-    size = f"{len(text) if text.isascii() else len(text.encode('utf-8', 'replace'))}B"
+    size = f"{len(text) if text.isascii() else byte_size(text)}B"
     if _runs_commands(name) and (finished := _outcomes.shell_exit(text)) is not None:
         if finished[0] != 0:
             answered = _outcomes.of_text(text, False, command=True, script=script)
@@ -401,7 +401,7 @@ class _Transcript:
 
     def _switched(self, stamp: Any) -> None:
         """The chat goes on on the model of ``stamp``."""
-        if isinstance(stamp, dict) and isinstance(stamp.get("model"), str) and stamp["model"]:
+        if stamp_model(stamp) is not None:
             self.last_stamp = dict(stamp)
 
     def _agent(self, mark: dict) -> None:
@@ -544,7 +544,7 @@ class _Transcript:
 
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
-        return sum(row.typed for row in list(self.entries.values()))
+        return sum(row.typed for row in self.rows())
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no
@@ -552,7 +552,7 @@ class _Transcript:
         what it wrote beside tool calls, answered or not."""
         said: dict[int, tuple[str, list[str]]] = {}
         # A copy: the chat is read here while a thread takes in its next records.
-        for row in list(self.entries.values()):
+        for row in self.rows():
             if row.typed:
                 said[row.number] = "user", _operator_lines(row.lines)
             elif row.role == "assistant":

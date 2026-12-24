@@ -314,7 +314,7 @@ def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypat
     calls = [tool_display.RunCall(name, args, running=False, failed=name == "shell", exit_code=2 if name == "shell" else None,
                                   tail=("  no such file",) if name == "shell" else ())
              for name, args in (("read", {"path": "a.py"}), ("write", {"path": "b.py", "content": "x"}), ("shell", {"command": "make"}))]
-    counted = fset.to_plain(tool_display._run_words(calls, tool_display.theme()))
+    counted = fset.to_plain(tool_display._run_words(calls, tool_display.Theme()))
     # As wide as the row, which its indent then breaks in two.
     monkeypatch.setattr(tool_display, "block_width", lambda: len(counted))
     drawn = tool_display.render_run(calls)
@@ -326,7 +326,8 @@ def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypat
 
 def test_copied_reasoning_is_the_text_as_the_model_wrote_it(monkeypatch):
     monkeypatch.setattr(screen_scrollback.text_layout, "block_width", lambda: 40)
-    text = "one two three four " * 12 + "\n" + "y" * 100 + " end"
+    # The last line: a word as wide as a row, and what comes after it.
+    text = "one two three four " * 12 + "\n" + "y" * 100 + " end\n" + "z" * 40 + " and more"
     scrollback = screen_scrollback.Scrollback()
     block = scrollback.reasoning()
     for at in range(0, len(text), 5):

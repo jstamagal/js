@@ -33,6 +33,8 @@ CALL_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("js_tool_ca
 FOR_MODEL: contextvars.ContextVar[bool] = contextvars.ContextVar("js_tool_call_for_model", default=True)
 _anonymous_calls = itertools.count()
 
+_compact = json.JSONEncoder(separators=(",", ":")).encode
+
 # Upper bound on the bytes remember_content keeps; the oldest entries go first.
 _KNOWN_CONTENT_MAX_BYTES = 64 * 1024 * 1024
 
@@ -116,6 +118,8 @@ class _FileRead:
     # hash, first line, last line, numbered) maps to the read call's id and
     # the text it returned.
     shown: dict[tuple, tuple[str, str]] = field(default_factory=dict)
+    # Its entry in the ledger's file, None when the coverage changed since.
+    entry: str | None = None
 
     def coverage(self) -> Coverage:
         ranges = merge_line_ranges([*self.ranges, *(span for spans, _whole in self.calls.values() for span in spans)])
@@ -177,6 +181,7 @@ class ReadLedger:
             if total_lines is not None:
                 record.total_lines = total_lines
             record.calls[call_id] = (spans, whole_file)
+            record.entry = None
             self._save()
 
     def remember_content(self, path: Path, content_hash: str, data: bytes) -> None:
@@ -278,13 +283,13 @@ class ReadLedger:
         """Write the coverage to the ledger's file. Caller holds _lock."""
         if self._file is None:
             return
-        rows = {}
         for path, record in self._files.items():
-            seen = record.coverage()
-            rows[str(path)] = {"hash": seen.content_hash, "ranges": seen.ranges, "total": record.total_lines,
-                               "whole": seen.whole}
+            if record.entry is None:
+                seen = record.coverage()
+                row = {"hash": seen.content_hash, "ranges": seen.ranges, "total": record.total_lines, "whole": seen.whole}
+                record.entry = f"{_compact(str(path))}:{_compact(row)}"
         try:
-            atomic.write(self._file, json.dumps(rows, separators=(",", ":")).encode("utf-8"))
+            atomic.write(self._file, f"{{{','.join([record.entry for record in self._files.values()])}}}".encode())
         except OSError:
             pass
 
@@ -307,6 +312,7 @@ class ReadLedger:
             record = self._record(Path(raw), content_hash)
             record.ranges = merge_line_ranges([*record.ranges, *ranges])
             record.whole = record.whole or bool(row.get("whole"))
+            record.entry = None
             if isinstance(total, int):
                 record.total_lines = total
 
@@ -336,6 +342,7 @@ class ReadLedger:
             else:
                 spans = []
             record.calls[call_id] = (spans, False)
+            record.entry = None
             self._save()
 
     def settle(self) -> None:

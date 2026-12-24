@@ -22,7 +22,8 @@ The groups, in order, are `GROUPS`; a group name shows one.
 from __future__ import annotations
 
 import asyncio
-import copy
+import functools
+import itertools
 import json
 import re
 import sys
@@ -107,11 +108,11 @@ class Stage:
         self.emit("notice", message=message, fields=fields, stderr=True, flush=True)
 
     def say(self, message: msgs.Message, /, **fields: Any) -> None:
-        print(message.line(colour=msgs.is_terminal(_stdout()), **fields), flush=True)
+        print(message.line(colour=msgs.is_terminal(sys.stdout), **fields), flush=True)
 
     def write(self, text: str) -> None:
-        _stdout().write(text)
-        _stdout().flush()
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
     def group(self, name: str, about: msgs.Message) -> None:
         self.write("\n")
@@ -125,26 +126,6 @@ class Stage:
     def item(self, message: msgs.Message, /, **fields: Any) -> None:
         _settle(self)
         self.say(msgs.DEMO_ITEM, label=message.words(**fields))
-
-    def setting(self, key: str) -> Any:
-        return _settings.knob(self.settings, key)
-
-    def at(self, **values: Any) -> dict:
-        """The live settings with ``values`` set over them."""
-        return {**copy.deepcopy(self.settings), **values}
-
-    def context(self, **values: Any) -> SimpleNamespace:
-        """A tool call's context as the console reads it, on the live
-        settings with ``values`` set over them."""
-        changed = self.at(**values)
-        return SimpleNamespace(config=SimpleNamespace(settings=changed))
-
-    def width(self) -> int:
-        return text_layout.block_width()
-
-
-def _stdout() -> Any:
-    return sys.stdout
 
 
 class _Recorder:
@@ -387,7 +368,8 @@ def _settle(stage: Stage) -> None:
 
 
 def draw_tools(stage: Stage) -> None:
-    context = stage.context()
+    # A call's context, as far as the console reads it.
+    context = SimpleNamespace(config=SimpleNamespace(settings=stage.settings))
     stage.section(msgs.DEMO_TOOLS_RUN)
     _run(stage)
     stage.section(msgs.DEMO_TOOLS_STATES)
@@ -405,7 +387,7 @@ def _states(stage: Stage, context: Any) -> None:
     command = {"command": "just test"}
     stage.item(msgs.DEMO_STATE_LIVE)
     live = ["tests/test_display.py ........", "tests/test_fset.py ......", "tests/test_demo.py ..."]
-    stage.pane.exchange().open(
+    stage.pane.exchange().update(
         tool_display.render_exchange("shell", command, settings=context.config.settings, live=live, elapsed="12s")
         if display.debugging() else
         tool_display.render_run([tool_display.RunCall("shell", command, elapsed="12s", tail=live)]))
@@ -465,7 +447,7 @@ def _run(stage: Stage) -> None:
             ("read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")):
         calls.append(tool_display.RunCall(name, args))
         calls[-1].finish(tool_output(name, result, args), None)
-    stage.pane.exchange().open(tool_display.render_run(calls))
+    stage.pane.exchange().update(tool_display.render_run(calls))
 
 
 # ---------------------------------------------------------------------------
@@ -661,29 +643,27 @@ def _bar(width: int, *, status: TurnStatus | None = None, turn: bool = True, win
 
 
 def draw_chrome(stage: Stage) -> None:
-    columns = stage.width()
+    columns = text_layout.block_width()
     stage.section(msgs.DEMO_STATUS)
     now = time.monotonic()
-    states = (
-        (msgs.DEMO_BAR_IDLE, columns, lambda width: _bar(width)),
-        (msgs.DEMO_BAR_TURN, columns, lambda width: _bar(width, status=TurnStatus(output_tokens=2410))),
-        (msgs.DEMO_BAR_TOOL, columns,
-         lambda width: _bar(width, status=TurnStatus(tool="shell", tool_extra=2, tool_started=now - 14))),
-        (msgs.DEMO_BAR_COMPACTING, columns, lambda width: _bar(width, status=TurnStatus(compacting=True))),
-        (msgs.DEMO_BAR_FIRST_BYTE, columns, lambda width: _bar(width, status=TurnStatus(waiting_since=now - 7))),
-        (msgs.DEMO_BAR_RETRY, columns,
-         lambda width: _bar(width, status=TurnStatus(retry=2, retry_of=5, retry_at=now + 4))),
-        (msgs.DEMO_BAR_WINDOWS, columns, lambda width: _bar(width, window=2, activity=[3])),
-        (msgs.DEMO_BAR_WARM, columns, lambda width: _bar(width, keepalive="13:04", cost="$0.4210")),
-        (msgs.DEMO_BAR_NARROW, min(columns, 48),
-         lambda width: _bar(width, status=TurnStatus(output_tokens=12800), cost="$0.4210")),
+    bars: tuple[tuple[msgs.Message, dict], ...] = (
+        (msgs.DEMO_BAR_IDLE, {}),
+        (msgs.DEMO_BAR_TURN, {"status": TurnStatus(output_tokens=2410)}),
+        (msgs.DEMO_BAR_TOOL, {"status": TurnStatus(tool="shell", tool_extra=2, tool_started=now - 14)}),
+        (msgs.DEMO_BAR_COMPACTING, {"status": TurnStatus(compacting=True)}),
+        (msgs.DEMO_BAR_FIRST_BYTE, {"status": TurnStatus(waiting_since=now - 7)}),
+        (msgs.DEMO_BAR_RETRY, {"status": TurnStatus(retry=2, retry_of=5, retry_at=now + 4)}),
+        (msgs.DEMO_BAR_WINDOWS, {"window": 2, "activity": [3]}),
+        (msgs.DEMO_BAR_WARM, {"keepalive": "13:04", "cost": "$0.4210"}),
+        (msgs.DEMO_BAR_NARROW, {"status": TurnStatus(output_tokens=12800), "cost": "$0.4210"}),
     )
-    for label, width, status in states:
+    for label, shown in bars:
         stage.item(label)
-        painted = screen.snapshot(_repl_screen(stage, width, 3, status)).split("\n")
+        width = min(columns, 48) if label is msgs.DEMO_BAR_NARROW else columns
+        painted = screen.snapshot(_repl_screen(stage, width, 3, functools.partial(_bar, **shown))).split("\n")
         stage.write("\n".join(painted[1:]))
     stage.section(msgs.DEMO_SPINNER)
-    frames = str(stage.setting("SPINNER_FRAMES") or "")
+    frames = str(_settings.knob(stage.settings, "SPINNER_FRAMES") or "")
     stage.write("  ".join(msgs.STATUS_SPINNER.line(spinner=frame) for frame in frames) + "\n")
     stage.section(msgs.DEMO_SPLIT)
     split, rows = _split(stage)
@@ -710,22 +690,11 @@ def draw_chrome(stage: Stage) -> None:
         pane.help = shown_help
         painted = screen.snapshot(_repl_screen(stage, columns, 40, lambda width: _bar(width), agents=pane))
         # The pane sits above the bar; the empty scrollback above it is left out.
-        rows = painted.split("\n")
-        while rows and not fset.plain(rows[0]).strip():
-            rows.pop(0)
-        stage.write("\n".join(rows))
+        stage.write("\n".join(itertools.dropwhile(lambda row: not fset.plain(row).strip(), painted.split("\n"))))
     stage.section(msgs.DEMO_PICKER_SKILLS)
     stage.write(screen.snapshot(_skills(columns)))
     stage.section(msgs.DEMO_PICKER_MODELS)
     stage.write(screen.snapshot(_models(columns)))
-
-
-class _Running:
-    """A task that has not ended."""
-
-    @staticmethod
-    def done() -> bool:
-        return False
 
 
 def _split(stage: Stage) -> tuple[Any, list[dict]]:
@@ -761,7 +730,7 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
         window = view.owner = SubagentWindow(owner, view, launch, agent="theme", parent=made.get(parent))
         made[key] = window
         if state == "running":
-            window.task = _Running()
+            window.task = SimpleNamespace(done=lambda: False)
             window.started, window.task_text = now - 74, _LABELS[0]
             window.context = SimpleNamespace(turn_status=TurnStatus(tool="shell", tool_started=now - 14))
             window.inbox.append("and the paper theme")
@@ -878,7 +847,7 @@ def draw_colours(stage: Stage) -> None:
         stage.write(_colour_row(name) + "\n")
         stage.drawn["colours"].add(name)
     stage.section(msgs.DEMO_PALETTE)
-    across = max(1, stage.width() // 22)
+    across = max(1, text_layout.block_width() // 22)
     slots = [fset.palette_name(slot) for slot in range(fset.PALETTE_SIZE)]
     for start in range(0, len(slots), across):
         runs: list[fset.Run] = []
@@ -888,7 +857,7 @@ def draw_colours(stage: Stage) -> None:
             stage.drawn["colours"].add(name)
         stage.write(fset.to_ansi(runs).rstrip() + "\n")
     stage.section(msgs.DEMO_SETTINGS)
-    listing = setcmd.show_lines(stage.settings, _settings.DISPLAY_TAB, columns=stage.width())
+    listing = setcmd.show_lines(stage.settings, _settings.DISPLAY_TAB, columns=text_layout.block_width())
     for line in listing.lines:
         print(line)
 

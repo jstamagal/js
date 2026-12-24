@@ -11,7 +11,6 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -234,28 +233,26 @@ class _StreamCapture:
                        path if self._spilled else None)
 
 
-def _processes() -> Iterator[tuple[int, int, int, int]]:
-    """The pid, parent, process group and session of every process, read from
-    /proc (nothing where there is none)."""
-    with contextlib.suppress(OSError), os.scandir("/proc") as entries:
-        for entry in entries:
-            if not entry.name.isdecimal():
-                continue
-            try:
-                with open(f"/proc/{entry.name}/stat", "rb") as file:
-                    stat = file.read()
-            except OSError:
-                continue
-            # Fields after the command name, which may hold spaces and ')'.
-            _state, parent, group, session = stat[stat.rfind(b")") + 2:].split(maxsplit=4)[:4]
-            yield int(entry.name), int(parent), int(group), int(session)
+def _pids() -> list[int]:
+    """Every process there is (none where there is no /proc)."""
+    try:
+        return [int(name) for name in os.listdir("/proc") if name.isdecimal()]
+    except OSError:
+        return []
 
 
 def descendants(root_pid: int) -> list[tuple[int, int]]:
     """Pids and process groups below a process, including children in new sessions."""
     children: dict[int, list[tuple[int, int]]] = {}
-    for pid, parent, group, _session in _processes():
-        children.setdefault(parent, []).append((pid, group))
+    for pid in _pids():
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as file:
+                stat = file.read()
+        except OSError:
+            continue
+        # Fields after the command name, which may hold spaces and ')'.
+        _state, parent, group = stat[stat.rfind(b")") + 2:].split(maxsplit=3)[:3]
+        children.setdefault(int(parent), []).append((pid, int(group)))
     found = []
     pending = [root_pid]
     while pending:
@@ -266,7 +263,15 @@ def descendants(root_pid: int) -> list[tuple[int, int]]:
 
 
 def session_members(sid: int) -> list[int]:
-    return [pid for pid, _parent, _group, session in _processes() if session == sid]
+    """The pids in session ``sid``, a zombie's too."""
+    members = []
+    for pid in _pids():
+        try:
+            if os.getsid(pid) == sid:
+                members.append(pid)
+        except OSError:
+            continue
+    return members
 
 
 def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
@@ -483,7 +488,7 @@ def start_capped(
     )
     captures = {
         name: _StreamCapture(
-            cap, None if spill_prefix is None else spill_prefix.with_name(f"{spill_prefix.name}-{name}.log"))
+            cap, None if spill_prefix is None else Path(f"{spill_prefix}-{name}.log"))
         for name in ("stdout", "stderr")
     }
     return CappedProcess(proc, captures, pipe_idle)

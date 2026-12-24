@@ -61,7 +61,7 @@ import sys
 import time
 import weakref
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +153,7 @@ class Cell:
         return f"task:{self.id}"
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        return dict(vars(self))
 
 
 class Room:
@@ -425,9 +425,9 @@ class Room:
         """Put work on the board and tell everyone with a `task` message."""
         check_name(by)
         with self._locked():
-            cells = self._cells()
-            cell = Cell(max((c.id for c in cells), default=0) + 1, title.strip(), body, by, time.time())
-            self._write_cells([*cells, cell])
+            rows = self._rows()
+            cell = Cell(max((row["id"] for row in rows), default=0) + 1, title.strip(), body, by, time.time())
+            self._write_rows([*rows, cell.as_dict()])
         self.send(by, BROADCAST, f'task #{cell.id}: {cell.title}' + (f'\n{body}' if body.strip() else ""), TASK)
         return cell
 
@@ -435,33 +435,32 @@ class Room:
         """Take cell `cell_id` for `who`: a claim on its key with no timer."""
         check_name(who)
         with self._locked():
-            cells = self._cells()
-            cell = next((c for c in cells if c.id == cell_id), None)
-            if cell is None:
-                raise KeyError(cell_id)
+            rows = self._rows()
+            row = _row(rows, cell_id)
+            cell = Cell(**row)
             if cell.status == "done":
                 return False, cell.holder, 0.0
             yours, holder, expires = self._claim_locked(cell.key, who, None)
             if yours:
-                self._write_cells([replace(c, status="taken", holder=who) if c.id == cell_id else c
-                                   for c in cells])
+                row.update(status="taken", holder=who)
+                self._write_rows(rows)
             return yours, holder, expires
 
     def finish_cell(self, cell_id: int, who: str, result: str = "") -> Cell:
         """Mark the cell done with `result`, free its claim, tell everyone with a `done` message."""
         check_name(who)
         with self._locked():
-            cells = self._cells()
-            done = next((c for c in cells if c.id == cell_id), None)
-            if done is None:
-                raise KeyError(cell_id)
+            rows = self._rows()
+            row = _row(rows, cell_id)
+            done = Cell(**row)
             claims = self._claims()
             if done.status == "done":
                 raise PermissionError(f'ERROR: task #{cell_id} is already done')
             if claims.get(done.key, {}).get("holder") != who:
                 raise PermissionError(f'ERROR: task #{cell_id} is not held by you; take it before finishing')
-            done = replace(done, status="done", holder=who, result=result)
-            self._write_cells([done if c.id == cell_id else c for c in cells])
+            row.update(status="done", holder=who, result=result)
+            done = Cell(**row)
+            self._write_rows(rows)
             del claims[done.key]
             self._write_claims(claims)
         self.send(who, BROADCAST, f'done #{done.id}: {done.title}' + (f'\n{result}' if result.strip() else ""), DONE)
@@ -475,22 +474,27 @@ class Room:
         A taken cell whose claim was released is open again."""
         with self._locked():
             claims = self._claims()
-            cells = self._cells()
-        live = []
-        for c in cells:
-            if c.status == "done":
-                live.append(c)
-            elif c.key in claims:
-                live.append(replace(c, status="taken", holder=claims[c.key]["holder"]))
-            else:
-                live.append(replace(c, status="open", holder=""))
-        return sorted(live, key=lambda c: (c.status == "done", c.id))
+            rows = self._rows()
+        for row in rows:
+            if row.get("status") != "done":
+                claim = claims.get(f"task:{row['id']}")
+                row.update({"status": "taken", "holder": claim["holder"]} if claim else {"status": "open", "holder": ""})
+        return sorted([Cell(**row) for row in rows], key=lambda c: (c.status == "done", c.id))
 
-    def _cells(self) -> list[Cell]:
-        return [Cell(**d) for d in self._stored("cells.json", [])]
+    def _rows(self) -> list[dict]:
+        """The cells as cells.json has them."""
+        return self._stored("cells.json", [])
 
-    def _write_cells(self, cells: list[Cell]) -> None:
-        atomic.write(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False).encode())
+    def _write_rows(self, rows: list[dict]) -> None:
+        atomic.write(self.root / "cells.json", json.dumps(rows, ensure_ascii=False).encode())
+
+
+def _row(rows: list[dict], cell_id: int) -> dict:
+    """The row of cell ``cell_id``; a KeyError when the board has none."""
+    for row in rows:
+        if row["id"] == cell_id:
+            return row
+    raise KeyError(cell_id)
 
 
 class Inbox:
@@ -624,8 +628,9 @@ def board_text(cells: list[Cell]) -> str:
     from . import messages as msgs
 
     lines = []
+    states = {"open": msgs.SWARM_BOARD_OPEN.words(), "taken": msgs.SWARM_BOARD_TAKEN, "done": msgs.SWARM_BOARD_DONE}
     for c in cells:
-        state = {"open": msgs.SWARM_BOARD_OPEN.words(), "taken": msgs.SWARM_BOARD_TAKEN.format(holder=c.holder), "done": msgs.SWARM_BOARD_DONE.format(holder=c.holder)}[c.status]
+        state = states[c.status] if c.status == "open" else states[c.status].format(holder=c.holder)
         lines.append(msgs.SWARM_BOARD_ROW.format(id=c.id, state=state, title=c.title) + (msgs.SWARM_BOARD_FROM.format(by=c.by) if c.by else ""))
         first = (c.result if c.status == "done" else c.body).strip().splitlines()
         if first:
