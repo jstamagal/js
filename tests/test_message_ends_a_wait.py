@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from repl_driver import run_on_screen, until, within
+from test_terminal_reader import _gone
 from turn_driver import config, reply
 
 from js import runtime
@@ -224,3 +225,15 @@ def test_a_terminal_sessions_start_that_is_left_keeps_the_session(context):
         assert context.terminal_sessions["main"].pid > 1
     finally:
         terminal.close_terminal_sessions(context)
+
+
+def test_a_terminal_session_whose_wait_was_left_lists_and_closes_at_once(context):
+    terminal.terminal_session("start", command="sleep 60", wait_ms=2000, context=context)
+    pid = context.terminal_sessions["main"].pid
+    tell(context, 0.2)
+    terminal.terminal_session("look", wait_for="never shown", wait_ms=30000, context=context)
+    listed, took = timed(terminal.terminal_session, "list", context=context)
+    assert took < 3 and "busy" in listed
+    _, took = timed(terminal.close_terminal_sessions, context)
+    assert took < 3
+    assert _gone(pid)

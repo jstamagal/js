@@ -122,18 +122,22 @@ class _Session:
         """How the program stands, without waiting behind a call in flight."""
         if not self.lock.acquire(timeout=1):
             return "busy: a call is waiting on it"
+        answered = time.monotonic() + 1
         try:
-            reply = self._ask({"status": {}}, 5)
+            reply = self._ask({"status": {}}, 5, lambda: time.monotonic() >= answered)
         except EngineError as exc:
             return str(exc)
+        except WaitLeft:
+            return "busy: a wait a call left is not over"
         finally:
             self.lock.release()
         return reply["text"]
 
     def close(self) -> None:
         """Stop the program and the engine. A call waiting on the session
-        holds its lock; then the engine is killed and the program's group with it."""
-        if self.process.poll() is None and self.lock.acquire(timeout=0.5):
+        holds its lock, and the engine is still at one a call left; then the
+        engine is killed and the program's group with it."""
+        if self.process.poll() is None and not self._owed and self.lock.acquire(timeout=0.5):
             try:
                 self._ask({"stop": {}}, 5)
             except EngineError:

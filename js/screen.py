@@ -820,14 +820,13 @@ def build_app(
     false (no turn to cancel), the key clears an input line with text, which
     the history keeps, and arms the exit; on an empty line, or while a turn
     is still stopping, a press within `EXIT_ARM_TIMEOUT` of the last one
-    quits, else arms. The cancel_turn key calls ``on_escape``
-    while a turn runs. The eof key quits at an empty line,
-    deletes the character under the cursor inside a line, and at the end of
-    a line with text arms the exit, quitting on a second press within the
-    same window. A row under the input says so for as long, as it says that
-    the cancel_turn key found no turn to stop and what ``windows.hint`` is
-    given. A
-    sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
+    quits, else arms. The cancel_turn key calls ``on_escape`` while a turn
+    runs. The eof key quits at an empty line, deletes the character under the
+    cursor inside a line, and at the end of a line with text arms the exit,
+    quitting on a second press within the same window. The row under the input
+    says so for as long; it says too that the cancel_turn key found no turn to
+    stop, and what ``windows.hint`` is given.
+    A sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
     scrollback echoes the line as it was drawn when ``echo`` of the expanded line is true.
     A sent line is echoed and handed to ``on_line`` as its Enter is read,
     before the keys after it: what follows `/window 2` goes to window 2.

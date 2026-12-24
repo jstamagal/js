@@ -341,7 +341,7 @@ class OwnedTasks:
         self.jobs: list[Any] = []
 
 
-# What a call whose wait a message cut short says after its result.
+# What a call whose wait a message cut short says.
 MESSAGE_CAME = ("A message came for you while you waited; it follows this result. "
                 "Answer it, then wait again or carry on.")
 # Seconds a wait lasts at most when it begins with a message waiting: a short
