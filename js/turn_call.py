@@ -414,7 +414,14 @@ class ModelCaller:
         # stub patched onto stream_model_async that returns a result directly)
         # so the seam accepts either shape.
         result = await pending if inspect.isawaitable(pending) else pending
-        await owning_loop.one_per_pass()
+        try:
+            await owning_loop.one_per_pass()
+        except asyncio.CancelledError:
+            # The reply came whole, so it is charged and kept; the cancel
+            # comes again at the turn's next wait.
+            task = asyncio.current_task()
+            task.uncancel()
+            task.cancel()
         self._sink.close(getattr(result.usage, "reasoning_tokens", None))
         return result
 
