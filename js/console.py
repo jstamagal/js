@@ -4,8 +4,11 @@ the window the telemetry has a pane of (`Telemetry.pane`, `screen.Pane`)."""
 from __future__ import annotations
 
 import contextvars
+import errno
 import functools
+import os
 import sys
+import termios
 import threading
 import weakref
 from collections.abc import Callable
@@ -42,6 +45,26 @@ def _tool_settings(tool_context: ToolContext | None) -> Any:
     setting from when the operator's store does not hold it."""
     context = tool_context or T.STOCK_CONTEXT
     return getattr(getattr(context, "config", None), "settings", None)
+
+
+def closed_terminals() -> list[int]:
+    """Which of stdin, stdout and stderr are on a terminal that has closed."""
+    def closed(fd: int) -> bool:
+        try:
+            termios.tcgetattr(fd)
+        except termios.error as error:
+            return error.args[0] == errno.EIO
+        return False
+
+    return [fd for fd in range(3) if closed(fd)]
+
+
+def leave_closed_terminals() -> None:
+    """Put /dev/null in the place of a terminal that has closed, which fails
+    every write: a run that ends still has things to say on its way out."""
+    with open(os.devnull, "r+b", buffering=0) as nothing:
+        for fd in closed_terminals():
+            os.dup2(nothing.fileno(), fd)
 
 
 # Seconds between redraws of a running command's output, and how long a

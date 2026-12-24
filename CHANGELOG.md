@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **What `/exec` started ends with js.** It went on after the terminal had closed or its window was killed, and `/quit` waited for it, up to `EXEC_TIMEOUT`. A terminal that closes now ends the REPL as `/quit` does, so a running tool's command stops too. At its timeout a command is killed with what moved to a process group of its own (`timeout`).
+
 - **Tab after `/agent ` and `/model ` offers names.** The agents of this directory, and provider/model from the model lists your logins have; `js -a` and `js -m` completed them in the shell already.
 
 - **The input line stays when many windows share the screen.** With the board panel or the agents pane showing, enough `/window new` left no room for the input line and the status bar, and both disappeared.

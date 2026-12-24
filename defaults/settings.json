@@ -518,7 +518,7 @@
       "_comment": "`exec` commands and `on` handlers.",
       "_HOOK_SHELL_PROGRAM": "Shell that runs `on` hook commands. Empty = $SHELL, else /bin/sh.",
       "HOOK_SHELL_PROGRAM": "",
-      "_EXEC_TIMEOUT": "Seconds an `exec` command, typed or run by an `on` handler, may run before its process group is killed; 0 is no limit. A handler's command holds up the event that ran it for that long.",
+      "_EXEC_TIMEOUT": "Seconds an `exec` command, typed or run by an `on` handler, may run before it is killed with all it runs; 0 is no limit. A handler's command holds up the event that ran it for that long.",
       "EXEC_TIMEOUT": 30,
       "_EXEC_OUTPUT_MAX": "Bytes of an `exec` command's stdout and stderr kept; the stdout reaches the model as a js-reminder on the next message. 0 keeps all.",
       "EXEC_OUTPUT_MAX": 65536

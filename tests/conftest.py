@@ -248,14 +248,14 @@ def shared_envctx_bin(monkeypatch, _worker_envctx_bin):
 
 @pytest.fixture(autouse=True)
 def stop_signals_stay_as_they_were():
-    """A test that leaves its own SIGINT or SIGTERM handler behind changes
+    """A test that leaves its own SIGINT, SIGTERM or SIGHUP handler behind changes
     how this worker stops: GNU `timeout` signals the whole process group, and
     a handler that turns SIGTERM into ^C makes a timed-out run read as an
     interrupt. Each test ends with the handlers it started with."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     yield
     for sig, handler in before.items():
         if signal.getsignal(sig) is not handler and handler is not None:

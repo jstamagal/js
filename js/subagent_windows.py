@@ -440,6 +440,8 @@ class SubagentWindows:
         self.run_benchmark = run_benchmark
         # Takes the typed lines that will not run, for the input line.
         self.give_back: Callable[[str], None] = lambda typed: None
+        # Stops the commands typed in a pane's window.
+        self.stop_commands: Callable[[screen.Pane], None] = lambda pane: None
 
     def attach(self, app: Any) -> None:
         self.app = app
@@ -662,8 +664,8 @@ class SubagentWindows:
         view = self.windows.view()
         return view.owner if view is not None else None
 
-    @staticmethod
-    def _stop(view: screen.View) -> None:
+    def _stop(self, view: screen.View) -> None:
+        self.stop_commands(view.pane)
         if view.owner is not None:
             view.owner.cancel()
 
