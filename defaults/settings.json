@@ -436,7 +436,7 @@
       "_comment": "fetch, browse and downloads.",
       "_FETCH_TIMEOUT": "fetch() whole-request deadline in seconds, and the per-call timeout for the web-search backends' JSON calls.",
       "FETCH_TIMEOUT": 15,
-      "_HTTP_USER_AGENT": "User-Agent header fetch and the web-search backends send when a call names none.",
+      "_HTTP_USER_AGENT": "User-Agent header fetch and the web-search backends send when a call names none. A page a web firewall refuses under it is asked for once more in a browser's form that ends in this name. Naming a browser here from the start loses the sites that give browsers a puzzle to run first: kernel.org, freedesktop.org, archlinux.org.",
       "HTTP_USER_AGENT": "js-agent/0.1",
       "_BROWSE_TIMEOUT": "browse() page budget in seconds. obscura is told to give up one second earlier so its own graceful navigation-timeout path runs and partial content survives.",
       "BROWSE_TIMEOUT": 60,

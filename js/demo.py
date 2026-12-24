@@ -431,7 +431,7 @@ def _states(stage: Stage, context: Any, level: int) -> None:
 
     tracker = ToolErrorTracker()
     _exchange(stage, context, "fetch", {"url": "https://example.com/gone"},
-              tracker.record("fetch", "ERROR: HTTP 404 Not Found"))
+              tracker.record("fetch", "ERROR: HTTP 404 Not Found: there is nothing at this URL"))
     stage.item(msgs.DEMO_STATE_CANCELLED)
     _exchange(stage, context, "shell", {"command": "sleep 600"}, shell_result("", exit_code=137, seconds=41.2))
     stage.notice(msgs.TURN_INTERRUPTED_KEPT)

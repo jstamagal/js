@@ -117,6 +117,8 @@ Behaviour:
 - `file://` accepts only an empty host or localhost, and GET only. The path is checked like any tool path.
 - A redirect to another server leaves the credential headers behind (auth, cookie, token, key, secret or credential in the name).
 - Text is recognised by media type, or by its bytes when the type does not say.
+- A failure is one line: `ERROR: HTTP 403 Forbidden: the server refuses this request; browse, which is a browser, may get it. The page says: …`, `ERROR: timed out: HOST sent no answer in 15 s (FETCH_TIMEOUT); with save= it gets 300 s`, `ERROR: no such host: HOST`. Under it only an API's own body; `raw=true` gives an error page whole. The words are `_STATUS_MEANS`, `_timeout_text` and `_connection_text`.
+- A 403 page is asked for once more with `HTTP_USER_AGENT` in a browser's form (`_answer`): web firewalls refuse any other. Cloudflare's check (`cf-mitigated`) refuses that and `browse` too.
 - fetch runs in-process, so `-C` confines its paths but not its network.
 
 ## browse (`js/toolkit/web_search.py`, obscura)

@@ -296,6 +296,31 @@ credential in their name. The https of a plain http host counts as the same.
 Whether a body is text is decided by its media type, and by its bytes when the
 type does not say (`application/x-sh`, a `.ts` file).
 
+A fetch that failed says why in one line, and what to do next where js knows it:
+
+```text
+ERROR: HTTP 404 Not Found: there is nothing at this URL. The page says: Page not found …
+ERROR: HTTP 401 Unauthorized: it wants a login or a key; send one with headers=
+ERROR: HTTP 403 Forbidden: the server refuses this request; browse, which is a browser, may get it. The page says: …
+ERROR: HTTP 403 Forbidden: Cloudflare lets only a person's browser in; it refuses browse too. The page says: Just a moment...
+ERROR: timed out: api.example.com sent no answer in 15 s (FETCH_TIMEOUT); with save= it gets 300 s
+ERROR: no such host: gone.example
+```
+
+Of a web page sent with an error status, its first 300 characters of text are
+shown (`raw=true` gives it whole); an API's body follows the line, up to 16 KiB.
+An answer that ends before its `Content-Length` is an error, never a short page.
+
+Web firewalls (AWS WAF among them) refuse a `User-Agent` that is not in a
+browser's form. A GET or HEAD refused with a 403 page, or a 405 the firewall
+marks as its own, is asked for once more as `Mozilla/5.0 (X11; Linux x86_64)`
+followed by `HTTP_USER_AGENT`. That form is not the first one sent: sites behind
+Anubis (kernel.org, freedesktop.org, archlinux.org) give it a puzzle to run in
+place of the page. A Cloudflare check, a 403 with `Retry-After`, an API's 403,
+and a call with a `User-Agent` of its own are asked once.
+
+A space or a letter outside ASCII in the URL is escaped.
+
 ## Search And Docs
 
 The keys below are read from the environment, which `js` fills from `.env`

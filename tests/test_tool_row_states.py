@@ -352,8 +352,8 @@ def test_an_asked_for_kill_is_ok_and_a_deadline_kill_is_an_error(tmp_path):
 @pytest.mark.parametrize("name, result", [
     ("read", "ERROR: /no/such.txt does not exist"),                  # a read of a missing file
     ("patch", "ERROR: old_string not found in /x.py"),               # a patch that did not apply
-    ("fetch", "ERROR: HTTPError: HTTP Error 404: Not Found"),        # a fetch that got 404
-    ("fetch", "ERROR: fetch timed out after 30 seconds"),
+    ("fetch", "ERROR: HTTP 404 Not Found: there is nothing at this URL"),        # a fetch that got 404
+    ("fetch", "ERROR: timed out: example.com sent no answer in 15 s (FETCH_TIMEOUT); with save= it gets 300 s"),
     ("some_mcp_tool", ToolResult.text("refused", is_error=True)),
 ])
 def test_a_failed_call_of_any_tool_is_an_error(name, result):
