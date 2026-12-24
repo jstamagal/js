@@ -53,6 +53,7 @@ from . import (
     history_record,
     jsrc_line,
     keys as keys_mod,
+    loading,
     login_defaults,
     memory as M,
     messages as msgs,
@@ -94,7 +95,6 @@ from . import (
     supervisor,
     swarm,
     terminal_background,
-    tool_display,
     turn_dispatch,
     turn_settings,
     usage as usage_mod,
@@ -1109,8 +1109,7 @@ class Repl:
         network_display.install_sink(lambda line: print(line, flush=True))
         if self.banner:
             print(self.banner)
-        model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
-        threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
+        loading.first_turn(cfg.provider_id, cfg.provider_base_url)
         herdr.attach(state.events, tokens=lambda: herdr_tokens(turns.cfg, state),
                      chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(turns.cfg, state))
         repl_state.emit_session_event(state, self.telemetry, cfg, "session_start")
