@@ -17,8 +17,8 @@
 
 `console.ConsoleSink.emit` hands each event to its `_on_<name>` method:
 
-- **`_on_answer`** first settles any open tool fold. It then gets a `display.Display`: from `telemetry.display_factory(markdown)` (the REPL screen), or else `Display.for_stream(sys.stdout)`.
-- **`_on_reasoning`** drops the event at level 0 or when it is suppressed. Otherwise it uses `telemetry.reasoning_factory(level)`, or else `reasoning_display.StderrReasoning`.
+- **`_on_answer`** first settles any open tool fold. It then gets a `display.Display`: from `telemetry.pane.reply(markdown)` (the REPL screen), or else `Display.for_stream` over `telemetry.answer_stream` or `sys.stdout`.
+- **`_on_reasoning`** drops the event at level 0 or when it is suppressed. Otherwise it uses `telemetry.pane.reasoning(level)`, or else `reasoning_display.StderrReasoning`.
 - **`_on_tool_call` / `_on_tool_result`** go to `ToolTrace`.
 - **`_on_call_stats`** prints `CALL_STATS`. **`_on_run_line`** prints `RUN_LINE`.
 - The rest: notices, network and retry lines, `subagent_start` / `subagent_end`, kernel events (`kernel_display`), and `user_echo` (`display.user_line`).
@@ -44,7 +44,7 @@
 
 ### REPL vs `-p`
 
-- **REPL.** `Repl.run` installs three factories: `ScreenLive`, `ScreenReasoningDisplay` and `ScreenExchange` (see `screen-and-windows.md`). The answer width is the terminal's columns − 1, and at least 20.
+- **REPL.** `Repl.run` hands the turn window 1's `screen.Pane` as `telemetry.pane` (see `screen-and-windows.md`). The answer width is the terminal's columns − 1, and at least 20.
 - **`-p` without `-d`** (`prompt_run`): stdout is captured.
   - With `TRACE` on, tool exchanges and stats go to stderr.
   - Reasoning goes to stderr through `StderrReasoning`.
@@ -122,7 +122,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 ### Kernel and network
 
-- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `_ScreenStdout.write_folded`.
+- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `Pane.folded`.
 - **Network** (`network_display`): a line shows when `NET_DISPLAY` ≥ its level. In `-p`, the countdown is one stderr row redrawn with `\r\033[2K`.
 
 ## Reasoning

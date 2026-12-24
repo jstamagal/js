@@ -44,8 +44,8 @@ class _Reasoning:
 def _telemetry(log):
     return SimpleNamespace(
         event=lambda kind, **fields: log.append(("telemetry", kind)),
-        display_factory=lambda markdown: _Display(log, markdown),
-        reasoning_factory=lambda level: _Reasoning(log, level),
+        pane=SimpleNamespace(reply=lambda markdown: _Display(log, markdown),
+                             reasoning=lambda level: _Reasoning(log, level)),
     )
 
 

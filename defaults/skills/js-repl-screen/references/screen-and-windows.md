@@ -20,7 +20,7 @@ Tests swap parts through the hooks `application_factory` and
 The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 
 0. The board panel (`screen._board_panel`, `js/board_panel.py`), only while it has a row to show: see "The board panel" below.
-1. `windows.container(...)`: one pane per visible window. Each pane is a `ScrollbackControl` over that window's `Scrollback`, with `wrap_lines=True`: it hands prompt_toolkit only the rows the window asks for, each row's ANSI escapes parsed once and kept by its text, and reuses the frame while the scrollback's `generation` and cursor row are unchanged. Each view keeps its own prompt_toolkit `Window`.
+1. `windows.container(...)`: one pane per visible window. Each is a `ScrollbackWindow` over that window's `Scrollback`, kept by its view. It lays out only the lines on screen, keeps their rows while they are, and writes the same row objects into the next frame, which prompt_toolkit's diff then skips (`screen._write_changed_rows`).
 2. The status bar: one row, style `class:status`.
 3. The input buffer:
    - It wraps, and grows up to half the screen (at least 10 rows) before it scrolls.
@@ -39,30 +39,39 @@ Application flags:
 
 ## Getting text onto the screen
 
-`screen.capture_stdio(loop, scrollback)` sets `sys.stdout = sys.stderr =
-_ScreenStdout` for the life of the app:
-- `write(s)` → `loop.call_soon_threadsafe(scrollback.append, s)`. It is safe from any thread, and asks for no redraw: the scrollback's window does that when it is on screen (`Scrollback.changed`, `Windows`), so output to a hidden window costs no redraw.
-- The target is `screen.writing_to.get()` (a ContextVar) or window 1. `screen.writing(scrollback)` aims one context's prints at another window. Subagent tasks run inside it.
-- `isatty()` is True, and `fileno()` is the real terminal's.
-- `write_folded(folded, whole)` makes a fold that Ctrl-O opens. The kernel panel uses it.
+Each window has one `screen.Pane` (`View.pane`, made by `Windows.attach`), and
+everything drawn in the window goes through it. A turn is handed its pane as
+`Telemetry.pane`. Each call may come from any thread: it is queued on the loop,
+in order, and asks for no redraw. The scrollback's window does that when it is
+on screen (`Scrollback.changed`, `Windows`), so output to a hidden window costs
+no redraw.
 
-Three adapters queue onto the loop in the same order as plain writes:
-
-| Adapter | Scrollback call | Used for |
+| `Pane` | Block in the scrollback | Used for |
 |---|---|---|
-| `ScreenLive.update` / `commit` | `answer_update` / `answer_commit` | the streamed markdown answer; `width()` = columns − 1, at least 20 |
-| `ScreenExchange.open` / `update` / `close` | `exchange_open` / `exchange_update` / `exchange_close` | tool exchanges, redrawn in place |
-| `ScreenReasoningDisplay.append` / `answer_started` / `finish` | a `ReasoningBlock` from `scrollback.reasoning(level)` | reasoning |
+| `print(text)`, `flush()` | appended text | anything printed |
+| `reply(markdown)` | a `Reply` (with Markdown on), else appended text | the streamed answer, as a `display.Display`; `width()` = columns − 1, at least 20 |
+| `reasoning(level)` | a `ReasoningBlock`: `append` / `answer_started` / `finish` | reasoning |
+| `exchange()` | an `Exchange`: `open` / `update` / `close` | tool exchanges, redrawn in place |
+| `folded(folded, whole)` | an `Exchange` that is closed already | the kernel panel, unfolded with Ctrl-O |
+
+**An open reply is the last block.** Whatever else is drawn while it streams
+(a command's output, the echo of a line, a subagent's line) goes above it, so
+nothing splits an answer. The rule is `Scrollback._end`, and nowhere else.
+
+`screen.capture_stdio(pane)` sets `sys.stdout = sys.stderr = _ScreenStdout` for
+the life of the app, for what is printed without a pane in hand:
+- `write(s)` → `pane.print(s)`, on the pane in `screen.writing_to` (a ContextVar) or window 1's. `screen.writing(pane)` aims one context's prints at a window. Subagent tasks run inside it.
+- `isatty()` is True, and `fileno()` is the real terminal's.
 
 ## Scrollback (`js/screen_scrollback.py`)
 
-`Scrollback` is a list of blocks (`_Block`): runs of appended text (`_Run`, up to 64 rows or 16 KiB each) and the spans redrawn in place. For each block it keeps how many newlines the blocks up to it hold, so `line(n)` finds a row by bisection, and a change costs work in the size of the block that changed, however long the chat is: no whole text is joined, split or copied. `text`, `line_count`, `cursor_row()`, `scroll(rows)` and `following()` are what readers use; `clear()` drops every block. Only the loop thread touches it.
+`Scrollback` is a list of blocks (`_Block`): runs of appended text, answers (`Reply`) and the spans redrawn in place. For each block it keeps how many newlines the blocks up to it hold, so `line(n)` finds a row by bisection, and a change costs work in the size of the block that changed, however long the chat is: no whole text is joined, split or copied. `text`, `line_count`, `cursor_row()`, `scroll(rows)` and `following()` are what readers use; `clear()` drops every block. Only the loop thread touches it.
 
 - **`append(text)`** buffers text until it holds a newline or 200 characters, then commits it.
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
 - **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
-  - **`AnswerSpan`**: the live answer, or one tool exchange.
-    - An exchange closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); `FOLD_HINT_CHOOSE` (`{keys} to choose`) is shown once, by the first block that folds other than the marked one (`_chooser`), and every other block shows no hint (it keeps the rows one would take).
+  - **`Exchange`**: one tool exchange.
+    - One closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); `FOLD_HINT_CHOOSE` (`{keys} to choose`) is shown once, by the first block that folds other than the marked one (`_chooser`), and every other block shows no hint (it keeps the rows one would take).
     - Ctrl-O swaps the marked span to `expanded`.
   - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
     - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
@@ -71,7 +80,7 @@ Three adapters queue onto the loop in the same order as plain writes:
 - **Trimming.** `_trim` keeps the last `SCROLLBACK_LINES_MAX` lines (`lines_max` for one scrollback: 0 or less keeps every line, as the `/demo` window's does) plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out. A span still replaceable is dropped whole or kept whole; other blocks are cut at a line.
 - **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. After PageUp, new output does not yank you back down, nor does a line you send. Following resumes once PageDown brings the cursor back to the very end.
 - **Output nobody asked for holds the view.** `Scrollback.unasked` (window 1: `repl._Asked.unasked`) is true while what lands is not the owner's doing: a board wake's turn, a background task's result turn, idle compaction, a subagent's line while he is idle. Output then arriving under a view at the tail holds it on the last full line (`_arriving`, as a fold's `hold` does), so nothing on screen moves. A sent line, or the start of a turn for a line he typed (`release`), follows the tail again; PageDown to the end does too. `below` says output landed under the view; `Windows.below` puts `STATUS_BELOW` (`▼ new output below · PgDn`) on the status bar while the last line is off screen.
-- **Notices wait for a reply.** `notice(text)` appends at once, or, while a reply streams into this scrollback (`reply_open` / `reply_close`, from `screen.reply_display`), holds it until the reply ends, so a subagent line never splits an answer.
+- **`Reply`** is an answer as it streams: `commit` finishes text, `update` redraws the part after it, `end` lets later text follow it. Above an open one only whole lines are shown; one not yet ended waits.
 
 ## Top bar (`status_bar.topbar_format`, `Repl.topbar`)
 
@@ -198,7 +207,7 @@ There is no `close` op. The op is `kill`. Window ops run on the loop through
 
 ### Subagent windows (`js/subagent_windows.py`)
 
-- **What gets a window.** In the REPL, `subagents.window_opener` is set to `SubagentWindows.open`, so every subagent a `task` call launches gets a hidden window (if one is free). The child's telemetry draws its answer, reasoning and tool exchanges there, through the same `ScreenLive` / `ScreenExchange` / `ScreenReasoningDisplay` adapters, and its prints land there (`writing`).
+- **What gets a window.** In the REPL, `subagents.window_opener` is set to `SubagentWindows.open`, so every subagent a `task` call launches gets a hidden window (if one is free). The child's telemetry has that window's `Pane`, so its answer, reasoning and tool exchanges are drawn there, and its prints land there (`writing`).
 - **Typing in a subagent's window:**
   - While it runs, the line is queued in `inbox` and delivered at its next tool boundary (`steer`).
   - After it finishes, the line runs a new turn on the subagent's own session, with its agent, model, effort and tools. The parent is not told.
