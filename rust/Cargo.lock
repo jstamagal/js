@@ -404,7 +404,6 @@ dependencies = [
  "rayon",
  "regex",
  "rusqlite",
- "serde",
  "serde_json",
  "unicode-width",
 ]
