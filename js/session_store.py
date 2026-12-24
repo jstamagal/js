@@ -264,8 +264,12 @@ def claim(folder: Path, kind: str, now: float | None = None) -> Path:
 def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
-    (Path(parent_chat) / paths.AGENTS_DIR).mkdir(parents=True, exist_ok=True)
+    runs = Path(parent_chat) / paths.AGENTS_DIR
+    runs.mkdir(parents=True, exist_ok=True)
+    taken = set(os.listdir(runs))
     for number in range(1, _CLAIM_TRIES + 1):
+        if paths.subagent_run(agent, number) in taken:
+            continue
         chat = paths.subagent_dir(parent_chat, agent, number)
         if _new_dir(chat):
             return _claimed(chat)
@@ -764,7 +768,7 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
         if not _new_dir(directory):
             continue
         chat.mkdir(parents=True, exist_ok=True)
-        text = directory.relative_to(paths.home()).as_posix() + "\n"
+        text = str(directory).removeprefix(f"{paths.home()}/") + "\n"
         try:
             fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -789,11 +793,9 @@ def _recorded_workspace(record: Path) -> Path | None:
         text = record.read_text(encoding="utf-8").strip()
     except OSError:
         return None
-    relative = Path(text)
-    if not text or relative.is_absolute() or ".." in relative.parts:
-        return None
-    path = paths.home() / relative
-    return path if path != paths.work_dir() and path.is_relative_to(paths.work_dir()) else None
+    work = paths.work_dir()
+    parts = Path(text).parts
+    return work.joinpath(*parts[1:]) if len(parts) > 1 and parts[0] == work.name and ".." not in parts else None
 
 
 def session_hint_arg(cfg: Config) -> str:

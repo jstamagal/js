@@ -958,10 +958,15 @@ def chat_dir(project: Path | str, kind: str, started: datetime, number: int = 1)
     return sessions_root() / project_slug(project) / chat_name(kind, started, number)
 
 
+def subagent_run(agent: str, number: int) -> str:
+    """The name in its parent chat's `AGENTS_DIR` of the ``number``-th run of
+    subagent ``agent`` that chat started."""
+    return f"{agent_slug(agent)}-{number:02d}"
+
+
 def subagent_dir(parent_chat: Path, agent: str, number: int) -> Path:
-    """Where the ``number``-th run of subagent ``agent`` started by the chat in
-    ``parent_chat`` lives, named by `agent_slug`."""
-    return Path(parent_chat) / AGENTS_DIR / f"{agent_slug(agent)}-{number:02d}"
+    """Where the chat in ``parent_chat`` files that run."""
+    return Path(parent_chat) / AGENTS_DIR / subagent_run(agent, number)
 
 
 def shared_images_dir() -> Path:

@@ -12,7 +12,7 @@ import weakref
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from itertools import zip_longest
 from pathlib import Path
@@ -85,6 +85,8 @@ class _Call:
     resumed: bool = False
     told_no_window: bool = False
     settled: _Settled | None = None
+    # The place note by what the tree held when it was written.
+    notes: dict[tuple[int, int], str] = field(default_factory=dict)
 
 
 # Set in the coroutine each fan-out schedules, so it is the launching call's.
@@ -554,7 +556,10 @@ async def _run_one_task_async(
         # Its system prompt opens with where it stands, so the agent's own
         # prompt stays the last word on its delivery and the task stays the
         # user message as given. Siblings of one call get the same note.
-        note = _place_note(total, parent_context, (tree_started, tree_max), _starts_subagents(registry))
+        tree = tree_started, tree_max
+        note = call.notes.get(tree)
+        if note is None:
+            note = call.notes[tree] = _place_note(total, parent_context, tree, _starts_subagents(registry))
         prompt_spec = replace(prompt_spec, system=f"{note}\n\n{prompt_spec.system}")
         system = prompt_spec.system
 
@@ -568,7 +573,9 @@ async def _run_one_task_async(
         why = {"depth": context.task_depth, "model_from": settled.model_from, "effort_from": settled.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if saved:
-            handover = ([] if agent_left(session_file, agent_id) is None
+            new = os.stat(session_file).st_size == 0
+            handover = (memory.birth_marks(system, prompt_spec.source) if new
+                        else [] if agent_left(session_file, agent_id) is None
                         else memory.agent_marks(agent_id, memory.config_stamp(cfg), system, prompt_spec.source))
             # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(session_file, cwd=context.cwd, agent=agent_id, model=cfg.model,
@@ -576,7 +583,8 @@ async def _run_one_task_async(
                                  job_id=worker.handle,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": cfg.reasoning_effort}, handover=handover)
-            system = kept_system_prompt(session_file, system, prompt_spec.source)
+            if not new:
+                system = kept_system_prompt(session_file, system, prompt_spec.source)
         telemetry = Telemetry(session_file=session_file)
         chat = Conversation(cfg, system, registry=registry, context=context, telemetry=telemetry)
         launch = _launch_fields(idx, total, agent_id, cfg, len(registry.tools), worker, why)
