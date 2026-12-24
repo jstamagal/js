@@ -181,9 +181,6 @@ def _request_timeout(value: Any) -> float | None:
     the event loop in ``asyncio.wait_for``) on the first MCP call."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
         raise MCPConfigError(msgs.MCP_CONFIG_MCP_TIMEOUT_MUST_BE_A_POSITIVE_NUMBER.format(value=value))
-    number = float(value)
-    if not (math.isfinite(number) and number > 0):
-        raise MCPConfigError(msgs.MCP_CONFIG_MCP_TIMEOUT_MUST_BE_A_POSITIVE_NUMBER.format(value=value))
-    return number
+    return float(value)

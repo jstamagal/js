@@ -250,12 +250,7 @@ class ToolRecord:
 
     @property
     def authors(self) -> list[str]:
-        seen: list[str] = []
-        for entry in self.history:
-            who = _history_model(entry)
-            if who not in seen:
-                seen.append(who)
-        return seen
+        return list(dict.fromkeys(map(_history_model, self.history)))
 
     def summary(self) -> str:
         chain = " -> ".join(self.authors) or "unknown"
