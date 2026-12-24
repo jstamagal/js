@@ -31,6 +31,20 @@ def test_spawn_tracks_then_deregisters_on_completion():
     asyncio.run(drive())
 
 
+def test_a_job_whose_task_is_done_is_no_longer_listed():
+    async def drive():
+        sup, seen = Supervisor(asyncio.get_running_loop()), []
+
+        async def work():
+            # Runs once the task is done and before its done-callbacks.
+            asyncio.get_running_loop().call_soon(lambda: seen.append((sup.turn_active(), sup.jobs("turn"))))
+
+        await sup.spawn(work(), kind="turn").task
+        assert seen == [(False, [])]
+
+    asyncio.run(drive())
+
+
 def test_cancel_stops_a_running_job_and_preserves_partial():
     async def drive():
         sup = Supervisor(asyncio.get_running_loop())
