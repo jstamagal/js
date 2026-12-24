@@ -19,7 +19,7 @@ from typing import Any, Protocol
 
 from markdown_it.token import Token
 
-from . import fset, output, settings as _settings
+from . import fset, messages as msgs, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
 from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
 from .rich_text import Reading, render_markdown
@@ -171,7 +171,6 @@ class TtyLive:
     def commit(self, rendered: str) -> None:
         self._erase()
         self._write(rendered)
-        self._rows = 0
         self._flush()
 
 
@@ -191,12 +190,9 @@ class _PlainFlow:
         self._word, self._word_cells = "", 0
         self._row_start = True
 
-    def _measure(self) -> None:
-        self._room = block_width() - self._indent
-
     def feed(self, text: str) -> str:
         """What ``text`` adds to the screen."""
-        self._measure()
+        self._room = block_width() - self._indent
         out: list[str] = []
         for char in text:
             if char == "\n":
@@ -216,7 +212,7 @@ class _PlainFlow:
 
     def end(self) -> str:
         """The word and the spaces still held."""
-        self._measure()
+        self._room = block_width() - self._indent
         return self._place_word() + self._place_spaces()
 
     def _new_row(self, mark: str) -> str:
@@ -314,10 +310,7 @@ class Display:
     @classmethod
     def for_stream(cls, stream: Any, *, markdown: bool = True) -> Display:
         flush = getattr(stream, "flush", None)
-        try:
-            tty = bool(stream.isatty())
-        except Exception:  # noqa: BLE001 - a closed or foreign stream is not a terminal
-            tty = False
+        tty = msgs.is_terminal(stream)
         live = TtyLive(stream.write, flush) if (markdown and tty) else None
         return cls(stream.write, live=live, flush=flush, colour=tty and fset.colour_on())
 

@@ -70,10 +70,7 @@ class StderrReasoning:
     def __init__(self, stream) -> None:
         self.stream = stream
         self.broken = False
-        try:
-            self.tty = bool(stream.isatty())
-        except (AttributeError, ValueError, OSError):
-            self.tty = False
+        self.tty = msgs.is_terminal(stream)
         self.started = False
         self.closed = False
         self.last_newline = True
