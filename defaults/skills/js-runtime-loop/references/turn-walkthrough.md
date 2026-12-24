@@ -305,7 +305,8 @@ leftover lines run as the next message.
 
 ## Threads and loops
 
-- One event loop per front end. `-p` and `--bench` use `owning_loop.run_owning_loop(coro)`, which
+- One event loop per front end. `-p` holds one `owning_loop.owned_loop()` for all its turns and the
+  subagents they start; `--bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
   is `asyncio.Runner`, then `model_client.close_shared_http_clients()` on that
   loop, then a filter for the SDK's asyncgen-shutdown noise.
 - The REPL sets a 32-thread default executor (`js-dispatch`) for commands and

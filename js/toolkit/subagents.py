@@ -7,7 +7,6 @@ import asyncio
 import functools
 import os
 import re
-import threading
 import time
 import weakref
 from collections.abc import Callable, Coroutine
@@ -94,23 +93,20 @@ _CALL: ContextVar[_Call] = ContextVar("js_subagent_call")
 window_opener: ContextVar[Any] = ContextVar("js_subagent_window_opener", default=None)
 
 
-# The subagent turns running now, on every loop and at any depth. Each runs
-# on the settings its subagent started with.
+# The subagent turns running now, at any depth. Each runs on the settings its
+# subagent started with.
 _running = 0
-_running_lock = threading.Lock()
 
 
 @contextmanager
 def _running_turn():
     """Count the body as a running subagent turn."""
     global _running
-    with _running_lock:
-        _running += 1
+    _running += 1
     try:
         yield
     finally:
-        with _running_lock:
-            _running -= 1
+        _running -= 1
 
 
 def running_count() -> int:
@@ -246,7 +242,7 @@ def kept_system_prompt(session_file: Path, system: str, source: str) -> str:
         memory.append_system_prompt(session_file, system)
         return system
     if changed:
-        memory.append_message(session_file, {"role": "user", "content": snippets.render("prompt-changed")})
+        memory.append_message(session_file, history_record.js_message(snippets.render("prompt-changed")))
     return recorded
 
 

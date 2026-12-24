@@ -11,9 +11,9 @@ it: its workers count, and what they leave is what all of them may start
 between them. SUBAGENT_DEPTH_MAX (how deep) and SUBAGENT_WORKERS_MAX (how many
 run at once, `subagent_gate`) are separate.
 
-A start is admitted as its job opens (`refusal`, read by `task_jobs.open_job`
-under the jobs' lock), so siblings starting at once never take more than
-the tree has: the new nodes count from that moment.
+A start is admitted as its job opens (`refusal`, read by `task_jobs.open_job`,
+which never awaits), so siblings starting at once never take more than the
+tree has: the new nodes count from that moment.
 """
 
 from __future__ import annotations
