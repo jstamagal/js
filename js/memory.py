@@ -119,6 +119,28 @@ def _call_id(call: object) -> str | None:
     return cid if isinstance(cid, str) and cid else None
 
 
+def _balanced(messages: list[dict]) -> int:
+    """How many messages at the front `balance_orphaned_tool_calls` leaves as
+    they are, whatever follows them: each call with an id of its own, and its
+    result next in line."""
+    at, end = 0, len(messages)
+    while at < end:
+        message = messages[at]
+        role = message.get("role")
+        if role == "tool":
+            break
+        following = at + 1
+        if role == "assistant" and isinstance(calls := message.get("tool_calls"), list):
+            ids = [_call_id(call) for call in calls]
+            results = messages[following:following + len(ids)]
+            if (None in ids or len(set(ids)) < len(ids)
+                    or [result.get("tool_call_id") for result in results if result.get("role") == "tool"] != ids):
+                break
+            following += len(ids)
+        at = following
+    return at
+
+
 def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     """``messages`` with every assistant ``tool_calls`` message followed by exactly one tool
     message per ``tool_call_id`` — a hard requirement of OpenAI-shape providers
@@ -131,6 +153,8 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     with no usable id are dropped: a cancelled turn can land the real result
     after the synthetic one, and the SDK refuses to send either shape. Replay
     applies it to what it reads, the REPL to the live history before each turn."""
+    healthy = _balanced(messages)
+    kept, messages = messages[:healthy], messages[healthy:]
     results: dict[str, list[int]] = {}
     for position, message in enumerate(messages):
         if message.get("role") == "tool":
@@ -171,7 +195,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
                     "name": function.get("name", "") if isinstance(function, dict) else "",
                     "content": NOT_RECORDED,
                 })
-    return healed
+    return kept + healed
 
 
 # The key a walk that asks where a message came from tags it under.
