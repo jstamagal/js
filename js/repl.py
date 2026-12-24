@@ -158,12 +158,6 @@ _STOPPED_ENV = "JS_STOPPED"
 pending_switch: dict[str, object] = {}
 
 
-def _queue_switch(state: ReplState) -> None:
-    target = state.switch_session
-    if isinstance(target, session_picker.SessionTarget):
-        pending_switch.update(target=target)
-
-
 def exec_session(target: session_picker.SessionTarget) -> None:
     """Replace this process with js resuming `target` in its own directory
     and agent, with the run options it carries. Resume with none puts it back
@@ -308,10 +302,7 @@ def _repl_history(cfg: Config, agent: Callable[[], str]) -> prompt_history.Promp
 
 
 def _turn_user_index(messages: list[dict], user_message: dict) -> int | None:
-    for index in range(len(messages) - 1, -1, -1):
-        if messages[index] is user_message or messages[index] == user_message:
-            return index
-    return None
+    return next((index for index in reversed(range(len(messages))) if messages[index] == user_message), None)
 
 
 def _attachment_room(cfg: Config, state: ReplState, messages: list[dict]) -> context_window.AttachmentRoom:
@@ -1442,10 +1433,9 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         resumed_reasoning = None
     keymap, key_errors = keys_mod.load(keys_mod.keys_file(cfg.settings))
     live_settings = copy.deepcopy(cfg.settings) if isinstance(cfg.settings, dict) else {}
-    if args.reasoning is not None:
-        settings.set_dotted(live_settings, ("EFFORT",), args.reasoning)
-    elif resumed_reasoning is not None:
-        settings.set_dotted(live_settings, ("EFFORT",), resumed_reasoning)
+    reasoning = args.reasoning if args.reasoning is not None else resumed_reasoning
+    if reasoning is not None:
+        settings.set_dotted(live_settings, ("EFFORT",), reasoning)
     if args.max_out is not None:
         settings.set_dotted(live_settings, ("OUTPUT_TOKENS_MAX",), args.max_out)
     state = live_state(
@@ -1492,9 +1482,9 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         msgs.warn(message, **fields)
         code = run_cap.EXIT
     print_exit_summary(session.turns.cfg, state)
-    if code == 0:
+    if code == 0 and state.switch_session is not None:
         # A run its cap ended starts no other in its place.
-        _queue_switch(state)
+        pending_switch.update(target=state.switch_session)
     if state.stopped and pending_switch:
         os.environ[_STOPPED_ENV] = ", ".join(state.stopped)
     elif state.stopped:

@@ -472,15 +472,10 @@ class SubagentWindows:
         first: those whose agent has ended, that are not on screen and that
         are not named; the ones with nothing unseen before the rest, each
         group by how long ago it ended."""
-        found = []
-        for number in self.windows.numbers():
-            view = self.windows.view(number)
-            owner = view.owner
-            if (not isinstance(owner, SubagentWindow) or number in self.windows.visible or view.name
-                    or not owner.ended_here()):
-                continue
-            found.append(owner)
-        return sorted(found, key=lambda owner: (owner.view.active, owner.ended))
+        owners = [view.owner for view in map(self.windows.view, self.windows.numbers())
+                  if isinstance(view.owner, SubagentWindow) and view.owner.ended_here()
+                  and not view.name and view.number not in self.windows.visible]
+        return sorted(owners, key=lambda owner: (owner.view.active, owner.ended))
 
     def reclaim(self) -> bool:
         """Close the first window `closable` gives; False when there is none."""
@@ -636,10 +631,6 @@ class SubagentWindows:
                 return owner
         return None
 
-    def _closed_window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> SubagentWindow | None:
-        return next((owner for owner in self.closed_windows
-                     if getattr(owner.context, "task_worker", None) is worker), None)
-
     def window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> tuple[str, int | None]:
         """Where ``worker``'s conversation is (`agents_view.WINDOW_*`): in an
         open window, with its number now; in a closed one kept for `reopen`;
@@ -648,9 +639,8 @@ class SubagentWindows:
         owner = self._open_window_of(worker)
         if owner is not None:
             return agents_view.WINDOW_OPEN, owner.number
-        if self._closed_window_of(worker) is not None:
-            return agents_view.WINDOW_CLOSED, None
-        return agents_view.WINDOW_NONE, None
+        closed = any(getattr(owner.context, "task_worker", None) is worker for owner in self.closed_windows)
+        return (agents_view.WINDOW_CLOSED if closed else agents_view.WINDOW_NONE), None
 
     def show_worker(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> bool:
         """Show this worker's open window; False when it has none open."""
@@ -709,10 +699,8 @@ class SubagentWindows:
             who = owner.who()
             task = owner.label()
             parent = owner.parent
-            if parent is not None and parent is not self._shown_parent(owner):
-                started_by = parent.who()
-            elif parent is None and owner.parent_who:
-                started_by = owner.parent_who
+            started_by = (owner.parent_who if parent is None
+                          else "" if parent is self._shown_parent(owner) else parent.who())
             if owner.busy():
                 kind = "running"
                 state = msgs.WINDOW_STATE_RUNNING.words(elapsed=msgs.duration(now - (owner.started or now)))

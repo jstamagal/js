@@ -293,11 +293,8 @@ def _say_reach(keys: list[str]) -> None:
     """Say how each changed setting reaches the subagents running now, when
     it does not reach them at once (`settings.reach`)."""
     running = subagents.running_count()
-    if not running:
-        return
     for key in keys:
-        reach = settings.reach(key)
-        if reach == settings.REACH_LATER_AGENTS:
+        if running and settings.reach(key) == settings.REACH_LATER_AGENTS:
             msgs.say(msgs.SETTING_LATER_AGENTS, key=key, count=running)
 
 
