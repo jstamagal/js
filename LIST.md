@@ -10,6 +10,7 @@ The notes named in brackets are in /home/ronald_rump/.js/home/defaultagent/deslo
 6. js and the REPL taken apart
 7. Decided by the owner: Pi's read, write and edit replace js's read, write and patch, in Rust. Being built and measured by another agent outside the repo; land it when its numbers are in. The read and patch bugs below go away with it. js is to end up all Rust, after it is pared down.
    After it: fetch and browse become one fetch: plain first, a real browser when the page comes back empty or blocked or the model asks for it. browser_probe stays and takes the screenshots.
+   Names and texts, in the same go: patch becomes edit; docs_search becomes context7, with a short text that says when to use it; grok_search's text names the moments to use it unasked, not only when the user says "grok"; terminal_session and terminal_snapshot become ptyd. Before, week of Dec 18: docs_search used in 17% of the chats that had it, grok_search in 15%. Count again a week after.
 8. Kernel and toolbox: rewrite, pictures first (kernel.md), or out; the owner decides
 9. Trash: gomi behind rm (trash.md)
 10. --cap and --leg (cap.md)
