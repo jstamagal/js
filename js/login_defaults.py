@@ -52,6 +52,8 @@ KEYS: tuple[str, ...] = (
     *(field.upper() for field in SAMPLING_FIELDS),
 )
 
+_TURN_ROWS = tuple(row for row in turn_settings.TURN_SETTINGS if row.key in KEYS)
+
 
 def parse(text: str) -> dict[str, Any]:
     """``NAME=value`` entries split by ',' as setting values, each checked as
@@ -280,10 +282,7 @@ def for_turn(cfg: Any) -> Any:
     values, _sources = resolve(layers)
     settings = {k: v for k, v in (getattr(cfg, "settings", None) or {}).items() if k not in KEYS}
     settings.update(values)
-    projected = turn_settings.project(settings)
-    changes: dict[str, Any] = {
-        row.attr: projected[row.attr] for row in turn_settings.TURN_SETTINGS if row.key in KEYS
-    }
+    changes = turn_settings.project(settings, rows=_TURN_ROWS)
     changes["reasoning_effort"] = _norm_effort(values.get("EFFORT"))
     return replace(
         cfg,
