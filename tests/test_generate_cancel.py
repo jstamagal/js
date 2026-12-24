@@ -146,11 +146,10 @@ def test_repeated_interrupts_while_a_turn_is_still_cancelling_reach_exit_as_when
 
     pending = _presses_to_exit(stuck_turn=True)
     assert pending == idle
-    messages = [message for message, _fields in said]
-    assert messages.count(repl.msgs.CANCELLING) == 1
-    assert said[0] == (repl.msgs.CANCELLING, {"jobs": repl.msgs.plural(1, "turn")})
-    assert messages.count(repl.msgs.CANCEL_WAITING_ON_TOOL) == 1
-    assert dict(said)[repl.msgs.CANCEL_WAITING_ON_TOOL] == {"tool": "generate"}
+    # Every press says something.
+    assert said[0] == (repl.msgs.TURN_STOPPING, {})
+    assert len(said) > pending
+    assert all(line == (repl.msgs.TURN_STILL_STOPPING_TOOL, {"tool": "generate"}) for line in said[1:])
 
 
 def test_quitting_stops_a_cancelled_turn_waiting_on_a_call_nothing_interrupts(tmp_path, monkeypatch):

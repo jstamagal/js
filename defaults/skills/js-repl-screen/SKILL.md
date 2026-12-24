@@ -140,7 +140,9 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
    (`conversation.append_turn`) and runs `Conversation.turn`.
 
 **Cancel.** `Turns.run_turn` owns cancellation:
-- Ctrl-C or Esc cancels the Task.
+- Ctrl-C cancels the Task. Esc (`Repl._on_escape`) stops the running tool
+  calls and leaves the turn; again within `EXIT_ARM_TIMEOUT`, or with no tool
+  running, it is Ctrl-C.
 - If the turn made progress, it is kept with `TURN_INTERRUPTED_KEPT`, the
   orphaned tool calls are balanced and a `turn_interrupted` mark is added.
 - Otherwise the user message is discarded (`TURN_ABORTED`), its notes are
@@ -149,7 +151,7 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
 Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
 - it cancels the turn and drops the queue;
 - if nothing ran (idle, or the turn is already cancelling and waits on a tool
-  call: the first such press says which), it clears a non-empty input line
+  call: each such press says which), it clears a non-empty input line
   and arms exit;
 - on an empty line, a second press within `EXIT_ARM_TIMEOUT` (2.0 s) quits.
 

@@ -34,7 +34,7 @@ def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None):
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
             app, _ = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=completer,
-                on_line=lambda line: None, on_interrupt=interrupt, on_eof=lambda: None,
+                on_line=lambda line: None, on_interrupt=lambda: None, on_escape=interrupt, on_eof=lambda: None,
                 editing_mode=lambda: mode, turn_active=lambda: active,
                 keymap=keymap, handler_factory=handlers,
             )

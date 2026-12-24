@@ -286,7 +286,11 @@ REPL `Turns.run_turn` on CancelledError:
 - otherwise: `TURN_ABORTED` is said, the user message is discarded, queued notes are re-queued, `turn_aborted` mark
 
 The REPL's ^C handler (`Turns.interrupt`) cancels the running turn and drops
-everything that waits, the lines that would steer it included.
+everything that waits, the lines that would steer it included. Its Esc handler
+(`Repl._on_escape`) first cancels only the running batch of tool calls
+(`ToolContext.stop_tools`, the task in `context.stops.batch`):
+`_record_tool_results` sees that the turn itself is not cancelled, gives every
+call of the batch a result, and the loop goes on.
 
 ## Steering in each front end
 

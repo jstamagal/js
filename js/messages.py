@@ -654,8 +654,11 @@ NO_TURN_TO_CANCEL = Message("No turn is running.")
 WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
                                "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
-CANCEL_WAITING = Message("Still cancelling the turn.")
-CANCEL_WAITING_ON_TOOL = Message("Still cancelling the turn: waiting for {tool} to return.")
+# Esc and ^C while a turn runs. `key` is the key that was pressed.
+TOOL_STOPPING = Message("{tool}: stopping, {key} again stops the turn")
+TURN_STOPPING = Message("turn: stopping")
+TURN_STILL_STOPPING = Message("turn: still stopping")
+TURN_STILL_STOPPING_TOOL = Message("turn: still stopping, waiting for {tool}")
 QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
 QUIT_NOT_WAITING_ON_TOOL = Message("Quitting without waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
@@ -2866,7 +2869,7 @@ KEY_ACTION_EX_RUN = Message("Run the ex line.", banner=False)
 KEY_ACTION_EX_CANCEL = Message("Close the ex line without running it.", banner=False)
 
 KEY_ACTION_INTERRUPT = Message("Cancel the running turn and drop queued prompts; with none, clear the line, and pressed again, quit.", banner=False)
-KEY_ACTION_CANCEL_TURN = Message("Cancel the running turn from the input line.", banner=False)
+KEY_ACTION_CANCEL_TURN = Message("Stop the running tool; pressed again, or with no tool running, stop the turn.", banner=False)
 
 KEY_ACTION_EOF = Message("Delete the next character; on an empty line, quit; at the end of a line, pressed twice, quit.", banner=False)
 

@@ -489,8 +489,6 @@ class Turns:
         # Set while nothing runs and nothing waits.
         self._quiet = asyncio.Event()
         self._quiet.set()
-        # The cancelling turn a press of ^C has said is still being waited on.
-        self._told_cancelling: asyncio.Task | None = None
         # The MCP servers whose channel instructions the model has been given.
         self._channel_instructed: set[str] = set()
 
@@ -551,9 +549,9 @@ class Turns:
 
     def interrupt(self) -> bool:
         """Cancel the running turn and drop what waits; true when it did
-        either. A turn already cancelling cannot be cancelled again: the first
-        press that finds it so says what it is still waiting on, and the press
-        counts toward exit as at an idle prompt."""
+        either. A turn already cancelling cannot be cancelled again: a press
+        that finds it so says what it is still waiting on, and counts toward
+        exit as at an idle prompt."""
         running = next((job.task for job in self.sup.jobs("turn") if not job.task.done()), None)
         if running is not None:
             # What the stopped turn says as it ends is the owner's to see.
@@ -561,13 +559,12 @@ class Turns:
         with self.asked.acting():
             cancelled = self.sup.cancel_kind("turn")
             if cancelled:
-                msgs.say(msgs.CANCELLING, jobs=msgs.plural(cancelled, "turn"))
-            elif running is not None and running is not self._told_cancelling:
-                self._told_cancelling = running
+                msgs.say(msgs.TURN_STOPPING)
+            elif running is not None:
                 if tool := runtime.T.STOCK_CONTEXT.turn_status.tool:
-                    msgs.say(msgs.CANCEL_WAITING_ON_TOOL, tool=tool)
+                    msgs.say(msgs.TURN_STILL_STOPPING_TOOL, tool=tool)
                 else:
-                    msgs.say(msgs.CANCEL_WAITING)
+                    msgs.say(msgs.TURN_STILL_STOPPING)
             dropped = self.drop()
             if dropped:
                 msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(dropped, "queued prompt"))
@@ -1043,6 +1040,7 @@ class Repl:
             on_line=self._on_line,
             on_interrupt=self._on_interrupt,
             on_eof=self._on_eof,
+            on_escape=self._on_escape,
             turn_active=lambda: _bar_turning(turns.sup, windows),
             status=self.status,
             topbar=self.topbar,
@@ -1194,6 +1192,19 @@ class Repl:
         """^C: in a subagent's window it stops what runs there."""
         shown = self.windows.on_screen()
         return shown.cancel() if shown is not None else self.turns.interrupt()
+
+    def _on_escape(self) -> bool:
+        """Esc: stop the tool the window on screen runs; its turn goes on. With
+        no tool running, or pressed again within EXIT_ARM_TIMEOUT, it is ^C."""
+        shown = self.windows.on_screen()
+        context = runtime.T.STOCK_CONTEXT if shown is None else shown.context
+        if context is None or not context.stop_tools(settings.knob(self.state.settings, "EXIT_ARM_TIMEOUT")):
+            return self._on_interrupt()
+        keymap = self.state.keymap or keys_mod.default_keymap()
+        with self.turns.asked.acting() if shown is None else shown.writing():
+            msgs.say(msgs.TOOL_STOPPING, tool=context.turn_status.tool,
+                     key=msgs.describe_keys(keymap["cancel_turn"][0]))
+        return True
 
     def _on_eof(self) -> asyncio.Future:
         self.state.running = False

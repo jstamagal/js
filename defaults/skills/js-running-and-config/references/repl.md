@@ -70,7 +70,8 @@ The expanded body is sent as a normal turn.
   the line (drawn `[image #N]`) attaches too; a missing file becomes a note.
 - Ctrl-C: cancel the running turn (partial work kept) and drop queued lines;
   idle, or while a cancelled turn still waits on a tool call, two presses
-  within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc cancels a turn.
+  within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc stops the running tool and the turn goes
+  on; again within that time, or with no tool running, it stops the turn.
   Ctrl-D on an empty line quits.
 - `EDITING_MODE emacs` (stock): Enter sends, one line. `vi`: multi-line,
   Esc then `:` for the ex line — `:x` send, `:w [file]`, `:wq`, `:q [note]`,

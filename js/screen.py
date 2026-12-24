@@ -790,6 +790,7 @@ def build_app(
     on_line: Callable[[str], None],
     on_interrupt: Callable[[], bool | None],
     on_eof: Callable[[], Awaitable | None],
+    on_escape: Callable[[], bool | None] = lambda: None,
     turn_active: Callable[[], bool] = lambda: False,
     status: Callable[[int], str] = lambda width: "",
     topbar: Callable[[int], str | None] | None = None,
@@ -816,7 +817,8 @@ def build_app(
     key's handler. The interrupt key calls ``on_interrupt``; when that returns
     false (no turn to cancel), the key clears an input line with text and
     arms the exit, and on an empty line a press within `EXIT_ARM_TIMEOUT` of
-    the last one quits, else arms. The eof key quits at an empty line,
+    the last one quits, else arms. The cancel_turn key calls ``on_escape``
+    while a turn runs. The eof key quits at an empty line,
     deletes the character under the cursor inside a line, and at the end of
     a line with text arms the exit, quitting on a second press within the
     same window. While an exit is armed a row under the input says so, as it
@@ -928,7 +930,7 @@ def build_app(
             input_buffer.cancel_completion()
         elif not turn_active():
             _arm("cancel_turn")
-        elif on_interrupt():
+        elif on_escape():
             armed.clear()
 
     def _ctrl_d(event):

@@ -433,18 +433,29 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
     context.reads.keep_shown(_tool_results_in(messages))
     progress = turn_dispatch.DispatchProgress()
     context.turn_status.tool_begin([tool_calls.canonical_tool_call_name(pc.name, registry) for pc in pending_calls])
+    stopped = False
+    # A task of its own: Esc cancels the batch and the turn goes on.
+    context.stops.batch = asyncio.create_task(turn_dispatch.dispatch_batch(
+        pending_calls,
+        telemetry,
+        cfg.max_tool_result_bytes,
+        trace,
+        error_tracker,
+        dispatch_registry,
+        context,
+        asyncio.get_running_loop(),
+        progress,
+    ))
     try:
-        dispatch_records = await turn_dispatch.dispatch_batch(
-            pending_calls,
-            telemetry,
-            cfg.max_tool_result_bytes,
-            trace,
-            error_tracker,
-            dispatch_registry,
-            context,
-            asyncio.get_running_loop(),
-            progress,
-        )
+        await context.stops.batch
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+        stopped = True
+        progress.stopped.set()
+        for pc in pending_calls:
+            if pc.id not in progress.records:
+                progress.record(pc, {}, "")
     finally:
         context.turn_status.tool_end()
         # Also runs on cancellation, before the REPL persists the turn
@@ -464,6 +475,9 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             if (reminder := repeats.reminder(name, pc.arguments())) is not None:
                 new_result = tool_calls.with_reminder(new_result, reminder)
                 telemetry.event("tool_call_repeated", tool=name, call_id=pc.id, repeats=repeats.count)
+            if stopped and pc.id in progress.cut:
+                new_result = tool_calls.with_reminder(new_result, snippets.render("tool-stopped"))
+                telemetry.event("tool_call_stopped", tool=name, call_id=pc.id)
             reconciled.append((pc, args, new_result))
         dispatch_records = reconciled
         context.reads.settle()

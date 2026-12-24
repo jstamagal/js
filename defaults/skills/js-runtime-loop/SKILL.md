@@ -108,6 +108,10 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   instead of cancelling (`acp_agent.Agent.cancel`).
 - **^C mid-stream**: `StreamSink.commit_partial` appends what streamed as an
   assistant record with `incomplete_reason: "cancelled"`.
+- **Esc mid-batch** (`ToolContext.stop_tools`): the batch is its own task, and
+  Esc cancels that alone. It winds down as on ^C; the results cut short and the
+  calls that gave none carry the `tool-stopped` snippet, and the turn goes on
+  to its tool boundary.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
   killed as threads, so the cancel ends what each is blocked on
   (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),

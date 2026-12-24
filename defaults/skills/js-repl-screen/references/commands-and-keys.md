@@ -110,7 +110,7 @@ Defaults:
 | `:` | `ex_open` | vi normal mode only |
 | `enter` / `escape` | `ex_run` / `ex_cancel` (ex) | |
 | `c-c` | `interrupt` | cancel turn + drop queue; else (idle, or the turn already cancelling) clear line and arm exit; empty line twice within `EXIT_ARM_TIMEOUT` quits; quitting while a cancelled turn still waits on a tool that cannot be interrupted quits without waiting, and the process exit ends the tool |
-| `escape` | `cancel_turn` (input) | closes an open completion menu; else cancels the running turn; with none, the hint row says so (emacs mode). Not while searching or in vi insert. Eager when no key was read with it, so a lone Esc acts after `ttimeoutlen` (0.05 s) and Alt keys still work |
+| `escape` | `cancel_turn` (input) | closes an open completion menu; else stops the running tool, or the turn when none runs or a tool was stopped within `EXIT_ARM_TIMEOUT`; with no turn, the hint row says so (emacs mode). Not while searching or in vi insert. Eager when no key was read with it, so a lone Esc acts after `ttimeoutlen` (0.05 s) and Alt keys still work |
 | `c-d` | `eof` | empty line quits; mid-line deletes; at end of non-empty line arms then quits |
 | `c-z` | `suspend` | |
 | `c-o` | `fold_toggle` | unfold or fold the one marked block (reasoning, a folded tool row or a long result) in the current window |

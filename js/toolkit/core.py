@@ -286,6 +286,7 @@ class TurnStatus:
     retry: int = 0               # the retry being waited for; 0 when none
     retry_of: int = 0            # the retries the budget allows
     retry_at: float = 0.0        # time.monotonic() when that retry is sent
+    tools_stopped: float = float("-inf")   # time.monotonic() when the owner last stopped this turn's tools
     _settled: int = field(default=0, repr=False)     # tokens of the finished calls
     _chars: int = field(default=0, repr=False)       # streamed chars of this call
 
@@ -341,11 +342,13 @@ class OwnedTasks:
 
 
 class StopScope:
-    """The blocking waits of the tool calls running on one context, and how to
-    end each: a worker thread cannot be cancelled, so a cancelled turn ends
-    what its call is blocked on, and the call returns by itself."""
+    """The tool calls running on one context, ``batch`` the task that runs
+    them, and how to stop them: a worker thread cannot be cancelled, so a
+    cancelled batch ends what its calls are blocked on, and each call returns
+    by itself."""
 
     def __init__(self) -> None:
+        self.batch: asyncio.Task | None = None
         self._waits: list[tuple[Callable[[], Any], Any]] = []
         self._stopped = False
         self._lock = threading.Lock()
@@ -478,6 +481,16 @@ class ToolContext(_turn_settings.ContextSettings):
         """Around a blocking wait of a tool call: ``stop`` ends it, called from
         another thread when the turn is cancelled, at once when it already was."""
         return self.stops.stoppable(stop, what)
+
+    def stop_tools(self, again_s: float) -> bool:
+        """Stop the running tool calls, not their turn. False when none runs,
+        when they are being stopped already, and when the turn had some
+        stopped less than ``again_s`` seconds ago."""
+        batch, now = self.stops.batch, time.monotonic()
+        if batch is None or batch.done() or batch.cancelling() or now - self.turn_status.tools_stopped < again_s:
+            return False
+        self.turn_status.tools_stopped = now
+        return batch.cancel()
 
     def resolve_path(self, raw: str | os.PathLike[str], *, write: bool = False,
                      follow: bool = True) -> Path:

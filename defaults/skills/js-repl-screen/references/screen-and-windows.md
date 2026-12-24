@@ -212,7 +212,7 @@ There is no `close` op. The op is `kill`. Window ops run on the loop through
   - While it runs, the line is queued in `inbox` and delivered at its next tool boundary (`steer`).
   - After it finishes, the line runs a new turn on the subagent's own session, with its agent, model, effort and tools. The parent is not told.
   - A table command typed there runs as anywhere, with its output in that window.
-- **Ctrl-C in a subagent's window** cancels that subagent and drops its inbox. It does not touch the main turn.
+- **Ctrl-C in a subagent's window** cancels that subagent and drops its inbox. It does not touch the main turn. Esc there stops the subagent's running tool first, as in window 1.
 - **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.
 - **No free window.** When `WINDOW_MAX` windows are open and none can be reclaimed, the subagent runs with no window; only the first of a fan-out to find none says so.
 - **A window that runs no agent.** `screen.View.owner` may be another kind of owner: the `/demo` window (`js.demo.DemoWindow`). It names itself on the list (`who`, `state`), counts as no agent, and `/window agent` refuses it.

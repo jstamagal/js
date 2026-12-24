@@ -129,7 +129,7 @@ else:
    - any other call is a group of its own
    - a group of more than one runs in a `js-runtime-read` pool of
      `min(PARALLEL_TOOLS_MAX, len(group))` and is waited on before the next group starts
-4. Before starting, each queued call checks `progress.stopped` (set on ^C).
+4. Before starting, each queued call checks `progress.stopped` (set on ^C and Esc).
 
 `_is_read_only_call` is False for an unresolvable call, an invalid call, or
 arguments that do not parse. Otherwise it is `toolkit.core.call_is_read_only(tool,

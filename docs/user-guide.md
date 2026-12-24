@@ -748,6 +748,13 @@ list, fenced code) is highlighted once and stays put; only the block still
 being written is redrawn. `/set MARKDOWN off` writes the text as it arrives.
 Output that is not a terminal, such as `js -p ... | less`, is plain text.
 
+Esc stops the tool that runs and the turn goes on: a command is killed, the
+calls behind it do not run, and the model is told and carries on with the lines
+typed meanwhile. Esc again within `EXIT_ARM_TIMEOUT` seconds (2), or with no
+tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
+what runs there. Subagents in the background and commands the model left running
+go on; the agents pane and `/cancel ID` stop those.
+
 Ctrl-C cancels the active turn and drops queued and steering lines;
 `/cancel queued` drops them without touching the turn, typed or run by an alias
 or an `on` handler (`on error cancel queued` stops the prompts queued behind a
