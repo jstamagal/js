@@ -102,6 +102,8 @@ def run_pieces(parts: str | list[fset.Run], codes: str) -> Row:
 
 def expanded(line: Row) -> Row:
     """``line`` with each tab spaces to the next stop."""
+    if not any("\t" in text for _, text in line):
+        return line
     out: Row = []
     column = 0
     for codes, text in line:
@@ -173,8 +175,7 @@ def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False,
     moved = align in ("center", "right")
     rows: list[Row] = []
     for line in fset.split_lines(text):
-        if any("\t" in piece for _, piece in line):
-            line = expanded(line)
+        line = expanded(line)
         plain = fset.to_plain(line)
         cuts = word_breaks(plain, width)
         start = 0
