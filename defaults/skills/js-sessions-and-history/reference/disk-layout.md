@@ -168,7 +168,7 @@ none.
   schemas, each call's messages, and telemetry as `FLIGHT {json}` lines; under
   `-p` also the concise trace and the answer. Nothing writes this trace without
   the flag.
-- `-d`/`--debug` (`-p`) streams the concise trace and the answer live to stdout
+- `--debug` (`-p`) streams the concise trace and the answer live to stdout
   and writes no file. The two flags are mutually exclusive.
 - A failing log write never breaks a turn.
 

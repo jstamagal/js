@@ -153,7 +153,7 @@ def join(parent: swarm.Agent | OwnerSeat, handle: str, *, live: bool = False) ->
 
 
 # Called once, with the room, when the first subagent of the process takes
-# its seat: a `-d` run prints how to follow the board.
+# its seat: a `--debug` run prints how to follow the board.
 announce: Callable[[Path], None] | None = None
 
 

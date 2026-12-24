@@ -698,7 +698,7 @@ COST_MODEL = Message("  {model}: {calls}, {tokens} tokens, {cost}", banner=False
 COST_UNPRICED = Message("no price")
 COST_PARTLY_PRICED = Message("{cost} + {calls} with no price")
 # The session summary (`js.session_summary`): the box /stats and the REPL's
-# exit print, and the lines a -p -d run ends with. Every glyph, word and
+# exit print, and the lines a -p --debug run ends with. Every glyph, word and
 # layout is here; defaults/fset colours them with the COLOR_SUMMARY_* roles.
 SUMMARY_TOP = Message("┌──────[ js session ]──────────────────────---─--──-- -- -   -", banner=False)
 SUMMARY_DIVIDER = Message("├──────[ models ]──────────---─--──-- -- -", banner=False)
@@ -976,7 +976,7 @@ COMPLETIONS_OPT_SHELL = Message("bash, zsh or fish", banner=False)
 # `js board` and `js say` (`js.board_cli`).
 BOARD_DESCRIPTION = Message("Print the board log's latest entries and follow it as agents post: every board of "
                             "every run, or one.", banner=False)
-BOARD_OPT_WHICH = Message("a room (the start of its name, as `-d` prints it) or a seat (main, t1.2): "
+BOARD_OPT_WHICH = Message("a room (the start of its name, as `--debug` prints it) or a seat (main, t1.2): "
                           "only that board", banner=False)
 BOARD_OPT_LINES = Message("how many of the latest entries to print first (default 40)", banner=False)
 BOARD_OPT_NO_FOLLOW = Message("print them and stop", banner=False)
@@ -1038,6 +1038,7 @@ SHORT_HELP = Message(
     '  --tools LIST            Replace the agent\'s tools, agent.yaml grammar: "*:ban, jev".\n'
     '  --you-are TEXT          Use TEXT as the persona.\n'
     '  -n, --no-save           Run without saving a resumable session.\n'
+    '  --debug                 Show every tool call, request and thought whole.\n'
     '  -q                      Omit the Continue command.\n'
     '  --debug-file PATH       Write the full request trace.\n'
     '  --help-full             Show every option, grouped by job.\n',
@@ -1083,8 +1084,9 @@ OPT_CD = Message(
     "entries, a private /tmp, the network on. File tools refuse paths outside DIR and the "
     "bound paths. Needs bwrap.")
 OPT_DEBUG = Message(
-    "In prompt mode, stream the concise per-turn diagnostics and the answer live to the terminal: "
-    "run header, tool-call lines, per-call timing.")
+    "Show everything: every tool call whole, every model request with its speed, all reasoning. "
+    "With -p, the answer live too.")
+OPT_IGNORED = Message("Ignored.")
 OPT_DEBUG_FILE = Message(
     "Also write the full byte-honest request trace to PATH: unclipped system prompt, full tool-schema JSON "
     "with descriptions, the messages sent each call, and per-call timings. The clean final answer still "

@@ -10,7 +10,7 @@ saw it until it was over. The board makes every worker visible while it works.
 2. The agent that started it gets each post as it lands: at its next tool
    call, or the post wakes it if it is idle.
 3. The owner sees every board live: in the `/agents` panel, in one log file he
-   can `tail -f`, and with `js board` from any terminal (a `-d` run prints that
+   can `tail -f`, and with `js board` from any terminal (a `--debug` run prints that
    command when it starts its first subagent).
 4. A worker can ask a question and wait, costing nothing while it waits. Its
    parent answers it, or passes it to the owner.

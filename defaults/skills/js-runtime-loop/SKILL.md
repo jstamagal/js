@@ -143,8 +143,8 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   dumps (system prompt and tool schemas once per turn, then only new messages)
   and every telemetry record as a `FLIGHT {json}` line. Under `-p` it also gets
   the concise trace and the answer.
-- `-d`/`--debug` (`-p` only) shows the concise trace and the answer live on
-  stdout and writes no file; it can't be combined with `--debug-file`. `TRACE`
+- `--debug` shows every tool call, request and thought whole, under `-p` with
+  the answer live on stdout, and writes no file; it can't be combined with `--debug-file`. `TRACE`
   (default on) prints the run line and the tool exchanges.
 
 Failures of a chat: `jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | fromjson' <chat>/session.jsonl`.

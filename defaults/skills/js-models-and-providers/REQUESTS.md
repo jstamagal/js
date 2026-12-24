@@ -60,8 +60,8 @@ A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefau
 - **Through CLIProxyAPI on the OpenAI wire** (transport `cliproxyapi`), Claude's thinking blocks travel as `reasoning_blocks`, and js asks for them with `include_reasoning: true` (`CLAUDE_PROXY_INCLUDE_REASONING on`).
 - **Other operator-run OpenAI endpoints** replay reasoning as `reasoning_content` (`ReasoningContentProtocol`).
 
-**Seeing reasoning.** `REASONING_DISPLAY` (default `1`) and Ctrl-O control the display.
-- No chain of thought from an OpenAI-shaped proxy usually means the endpoint does not stream `reasoning_content`/`reasoning`. Check with `-d` and the request trace.
+**Seeing reasoning.** `REASONING_DISPLAY` (default `0`) and Ctrl-O control the display.
+- No chain of thought from an OpenAI-shaped proxy usually means the endpoint does not stream `reasoning_content`/`reasoning`. Check with `--debug` and the request trace.
 - Claude on the direct Anthropic wire only shows summaries (`display: summarized`).
 
 ## 2. Sampling

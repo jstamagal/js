@@ -169,7 +169,7 @@ before. Its colours are the /fset entries `COLOR_BOARD_TEXT` and
 `COLOR_BOARD_BACKGROUND`, its row the format `BOARD_PANEL_LINE`.
 
 `js board` prints the latest entries and follows the log; `js board WHICH`
-follows one room (the start of its name) or one seat. A `-d` run prints the
+follows one room (the start of its name) or one seat. A `--debug` run prints the
 command for its room when its first subagent starts. The agents pane shows a
 worker's latest board lines when its row is open.
 

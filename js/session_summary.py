@@ -2,9 +2,9 @@
 dollars, read from the chat's own records.
 
 `/stats` and the REPL's exit print it as a box (`box_runs`); a `-p` run
-under -d ends with a few lines of the same numbers on stderr
+under --debug ends with a few lines of the same numbers on stderr
 (`run_runs`). Every glyph, word and layout of both is an /fset format and
-every colour a COLOR_SUMMARY_* role, read each time they are drawn. Nothing else prints it: not a `-p` run without -d, a
+every colour a COLOR_SUMMARY_* role, read each time they are drawn. Nothing else prints it: not a `-p` run without --debug, a
 --json or headless run, or ACP.
 
 A run is the records stamped at or after the time it started, so a
@@ -474,10 +474,10 @@ def print_box(session_file: Path | None, since: float, *, resume: str | None = N
     return True
 
 
-# --- the -p -d lines --------------------------------------------------------------
+# --- the -p --debug lines ----------------------------------------------------------
 
 def run_runs(summary: Summary) -> list[list[fset.Run]]:
-    """A `-p` run's end under -d: the totals, then one line per model."""
+    """A `-p` run's end under --debug: the totals, then one line per model."""
     tools = summary.all_tools
     total = summary.total
     prefix = msgs.RUN_PREFIX.said()
@@ -509,7 +509,7 @@ def run_runs(summary: Summary) -> list[list[fset.Run]]:
 
 
 def print_run_lines(session_file: Path | None, since: float) -> None:
-    """A `-p -d` run's end on stderr: nothing for a session that is not
+    """A `-p --debug` run's end on stderr: nothing for a session that is not
     saved or a run with no model call and no tool call."""
     if session_file is None or str(session_file) in ("", os.devnull) or not since:
         return

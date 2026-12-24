@@ -173,7 +173,7 @@ fset PALETTE_97 #E2E2E2
 fset PALETTE_98 #FFFFFF
 
 # The session summary (js/session_summary.py): the box /stats and the REPL's exit
-# print, and the lines a -p -d run ends with, drawn in the COLOR_SUMMARY_* roles.
+# print, and the lines a -p --debug run ends with, drawn in the COLOR_SUMMARY_* roles.
 # %{NAME} draws what follows in colour entry NAME, %{*NAME} in it and bold.
 fset SUMMARY_TOP "%{COLOR_SUMMARY_FRAME}┌──────%{*COLOR_SUMMARY_TITLE}[ js session ]%{COLOR_SUMMARY_FRAME}──────────────────────---─--──-- -- -   -"
 fset SUMMARY_DIVIDER "%{COLOR_SUMMARY_FRAME}├──────%{*COLOR_SUMMARY_TITLE}[ models ]%{COLOR_SUMMARY_FRAME}──────────---─--──-- -- -"

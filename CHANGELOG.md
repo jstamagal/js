@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`--debug` shows everything**, in the REPL too: tool calls, requests and reasoning at 3. `-d` is ignored.
+
 - **Tokens per second count the time the model wrote**, from its first token to its last, reasoning and tool calls included. The wait for the first token was in it, so a slow start read as a slow model.
 
 - **A turn does not wait for the disk.** The chat is written at once and synced in the background; a sync that failed is reported at the next save.

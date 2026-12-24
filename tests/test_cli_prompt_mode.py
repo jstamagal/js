@@ -18,6 +18,7 @@ from turn_driver import CountedTokens, config, js, reply
 from js import (
     bench,
     cli,
+    command_line,
     commit_cli,
     compaction_settings,
     context_window,
@@ -256,6 +257,18 @@ def test_interactive_model_flag_with_provider_prefix_routes_provider_override(mo
     assert actual == 0
     assert seen["cfg_model"] == "gpt-5.5"
     assert seen["cfg_provider_id"] == "openai"
+
+
+@pytest.mark.parametrize(("argv", "shown"), [
+    ([], None), (["-d"], None), (["--debug"], "3"), (["-d", "--debug"], "3"),
+    (["--debug", "--extra", "TOOLS_DISPLAY=2"], "2"),
+])
+def test_debug_raises_every_view_and_d_alone_changes_nothing(argv, shown):
+    args = command_line.parser().parse_args([*argv, "-p", "hi"])
+    extras = dict(extra.split("=", 1) for extra in cli.invocation_sources(args).extras)
+    assert extras.get("TOOLS_DISPLAY") == shown
+    assert args.debug is ("--debug" in argv)
+    assert ("NET_DISPLAY" in extras) is ("REASONING_DISPLAY" in extras) is args.debug
 
 
 def test_cli_rejects_debug_and_debug_file_combination(monkeypatch):
@@ -716,7 +729,7 @@ def test_clustered_short_booleans_parse_with_prompt(monkeypatch):
         {
             "prompt": "hi",
             "model": None,
-            "debug": True,
+            "debug": False,
             "agent": None,
             "session": None,
             "save": False,

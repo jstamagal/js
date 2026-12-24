@@ -606,7 +606,7 @@ seconds since that request; at 3 every other model request, subagents
 included, also prints `*** Connecting` and `*** Connected ... Nms`,
 and the per-call stream stats line (`ms finish tok tok/s cache`)
 prints as well. In the screen that stats
-line follows `NET_DISPLAY`; `-p` still shows it with `-d`.
+line follows `NET_DISPLAY`; `-p` still shows it with `--debug`.
 
 `/set EDITING_MODE vi` makes the input line a vi buffer (the default is
 `emacs`, where Enter sends). In vi mode typing starts in insert mode, Enter is a
@@ -1018,9 +1018,11 @@ own `session` names the run. Relative stats paths resolve from the run
 directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
 streams events and ends with it.
 
-`--debug` streams the concise trace and the answer to stdout. `--debug-file` writes
+`--debug` shows everything: `TOOLS_DISPLAY`, `NET_DISPLAY` and
+`REASONING_DISPLAY` at 3, in the REPL and under `-p`, where the answer also
+streams to stdout as it comes. `-d` is ignored. `--debug-file` writes
 the full request trace (system prompt, tool schemas, messages) to a file and
-keeps stdout clean. They are mutually exclusive. With `TRACE`
+keeps stdout clean. `--debug` and `--debug-file` are mutually exclusive. With `TRACE`
 on, a plain one-shot run shows the trace on stderr and keeps stdout answer-only.
 
 `-q` / `--quiet` suppresses the `*** Continue: ...` resume hint that one-shot mode

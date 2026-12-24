@@ -45,11 +45,11 @@
 ### REPL vs `-p`
 
 - **REPL.** `Repl.run` hands the turn window 1's `screen.Pane` as `telemetry.pane` (see `screen-and-windows.md`). The answer width is the terminal's columns − 1, and at least 20.
-- **`-p` without `-d`** (`prompt_run`): stdout is captured.
+- **`-p` without `--debug`** (`prompt_run`): stdout is captured.
   - With `TRACE` on, tool exchanges and stats go to stderr.
   - Reasoning goes to stderr through `StderrReasoning`.
   - At the end, `display.print_answer` prints the answer once. On a tty it renders through `TtyLive`, which redraws by moving the cursor up and erasing below.
-- **`-p -d`**: the user lines, the trace and the answer stream live to stdout, reasoning to stderr.
+- **`-p --debug`**: the user lines, the trace and the answer stream live to stdout, reasoning to stderr.
 - **Colour off a terminal.** `msgs.for_stream()` strips colour from anything that is not written to a colour terminal.
 
 ## Tool exchanges (`js/tool_display.py`)
@@ -200,8 +200,8 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
   - status bar: `COLOR_STATUS_BACKGROUND`, `COLOR_STATUS_TEXT`, `COLOR_STATUS_ACCENT`;
   - between turns: `COLOR_TURN_RULE`;
   - panes that take the keys (the agents pane): `COLOR_PANE_BG`, empty by default: a hair off `COLOR_BACKGROUND`, else off the background the terminal reports (`js/terminal_background.py`), else `#1c1c24` (`#ebebef` under a light theme, one whose `PALETTE_00` is dark), `status_bar.pane_background`;
-  - the board panel at the top of the screen: `COLOR_BOARD_TEXT` (empty: the terminal's own) on `COLOR_BOARD_BACKGROUND` (empty: as an empty `COLOR_PANE_BG`), `status_bar.board_style`; its row is the format `BOARD_PANEL_LINE`;
-  - the session summary (the box `/stats` and the REPL's exit print, the `-:-` lines a `js -p -d` run ends with on stderr; `js/session_summary.py`): `COLOR_SUMMARY_FRAME`, `COLOR_SUMMARY_TITLE`, `COLOR_SUMMARY_LABEL`, `COLOR_SUMMARY_VALUE`, `COLOR_SUMMARY_QUIET`, `COLOR_SUMMARY_MONEY`, `COLOR_SUMMARY_GOOD`, `COLOR_SUMMARY_BAD`, `COLOR_SUMMARY_BAR`. Their defaults are `#rrggbb` values, not palette slots, so a theme does not repaint them; `/fset` does.
+  - the board panel at the top of the screen: `COLOR_BOARD_TEXT` (white; empty: the terminal's own) on `COLOR_BOARD_BACKGROUND` (teal; empty: as an empty `COLOR_PANE_BG`), `status_bar.board_style`; its row is the format `BOARD_PANEL_LINE`;
+  - the session summary (the box `/stats` and the REPL's exit print, the `-:-` lines a `js -p --debug` run ends with on stderr; `js/session_summary.py`): `COLOR_SUMMARY_FRAME`, `COLOR_SUMMARY_TITLE`, `COLOR_SUMMARY_LABEL`, `COLOR_SUMMARY_VALUE`, `COLOR_SUMMARY_QUIET`, `COLOR_SUMMARY_MONEY`, `COLOR_SUMMARY_GOOD`, `COLOR_SUMMARY_BAD`, `COLOR_SUMMARY_BAR`. Their defaults are `#rrggbb` values, not palette slots, so a theme does not repaint them; `/fset` does.
 
   `defaults/help/fset.txt` says what each one paints.
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.
@@ -230,7 +230,7 @@ Every glyph, word and line of the summary is an entry (`js/messages.py`, coloure
 - words: `SUMMARY_TAG_SUBAGENTS`, `SUMMARY_TAG_LOCAL`, `SUMMARY_NO_PRICE` (`—`), `SUMMARY_PARTLY_PRICED` (`$0+`), `SUMMARY_UNPRICED`.
 - counts, each an entry for one and one for many so `1 call` and `2 calls` both read right: `SUMMARY_CALLS_ONE`/`_MANY`, `SUMMARY_RUNS_*`, `SUMMARY_REQS_*`, `SUMMARY_ROWS_*`, `RUN_TOOL_CALLS_*`, `RUN_CALLS_*`, `RUN_MODELS_*`; `$0-` is the count.
 - the cost bar: `SUMMARY_BAR` is the empty bar, its length the bar's width; `SUMMARY_BAR_FILL` a filled cell and `SUMMARY_BAR_HALF` the cell more than half full. A row is filled in proportion to the priciest row's cost.
-- `js -p -d` (a plain `-p` run; not `--commit` or another mode that runs through it): `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
+- `js -p --debug` (a plain `-p` run; not `--commit` or another mode that runs through it): `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
 
 ### Codes in a format
 

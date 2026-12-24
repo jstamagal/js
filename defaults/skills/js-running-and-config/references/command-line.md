@@ -39,7 +39,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
 - Mutually exclusive pairs (exit 2): `-s`/`--session-key`, `--json`/
   `--json-stream`, `--tools`/`--no-tools`, `--pi`/`--pi-strict`,
   `--isolate`/`--no-isolate`, `--system-prompt-file`/`--system-prompt`/
-  `--you-are`. Also refused together: `-d` + `--debug-file`, `--last` +
+  `--you-are`. Also refused together: `--debug` + `--debug-file`, `--last` +
   `-s`, `-lp` + `-p`, `--bare` + `--agent`, `--agent` + `--commit`,
   `--agent` + `--bench`, `--commit` + `--compact`, `-f` + `--commit` or
   `--compact`.
@@ -126,7 +126,8 @@ name for this run).
 ### OUTPUT & DEBUG
 | Option | Meaning |
 |---|---|
-| `-d`, `--debug` | Prompt mode: stream the concise trace **and the answer** live to stdout. |
+| `--debug` | Every view whole: tool calls, requests and reasoning at 3. Prompt mode also streams the concise trace **and the answer** live to stdout. |
+| `-d` | Ignored. |
 | `--debug-file PATH` | Append the full byte-honest request trace to PATH: system prompt, tool schemas, messages, `FLIGHT` telemetry lines, the concise trace and the answer. stdout stays answer-only. js writes no request trace without it. |
 | `-q`, `--quiet` | Drop the `Continue:` line only. |
 | `--stats-json PATH`, `--stats-csv PATH` | Per-turn stats (ttft, tok/s, tokens). |

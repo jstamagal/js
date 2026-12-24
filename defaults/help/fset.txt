@@ -201,9 +201,9 @@ COLOR_BOARD_BACKGROUND
 
 COLOR_SUMMARY_FRAME
     The session summary's frame: its top, divider, bottom and left edge,
-    and the -:- of a js -p -d run's last lines. The summary is the box /stats
-    and the REPL's exit print; each of its glyphs, words and lines is a
-    SUMMARY_ format, and RUN_ formats are the -p -d lines.
+    and the -:- of a js -p --debug run's last lines. The summary is the box
+    /stats and the REPL's exit print; each of its glyphs, words and lines is
+    a SUMMARY_ format, and RUN_ formats are the -p --debug lines.
 
 COLOR_SUMMARY_TITLE
     The session summary's section titles, [ js session ] and [ models ].

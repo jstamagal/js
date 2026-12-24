@@ -186,8 +186,8 @@ def test_a_piped_answer_loads_nothing_that_draws(tmp_path, serve):
 
 
 # The terminal falls behind where the answer is written: plain -p reprints it
-# after the call's stats line; -d streams it as it arrives.
-@pytest.mark.parametrize(("flags", "stall_on"), [((), "finish=stop"), (("-d",), FIRST_ITEM)],
+# after the call's stats line; --debug streams it as it arrives.
+@pytest.mark.parametrize(("flags", "stall_on"), [((), "finish=stop"), (("--debug",), FIRST_ITEM)],
                          ids=["plain", "debug"])
 def test_the_answer_reaches_a_non_blocking_terminal(tmp_path, serve, flags, stall_on):
     code, drawn = _on_terminal(_argv(*flags), _env(tmp_path, serve(STREAM)), tmp_path, stall_on=stall_on)
