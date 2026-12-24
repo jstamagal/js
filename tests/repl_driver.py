@@ -31,6 +31,7 @@ from prompt_toolkit.output import DummyOutput
 
 from js import (
     cli,
+    demo,
     fset,
     keys,
     owning_loop,
@@ -141,9 +142,16 @@ def _screen(lines, wait, screen_parts, idle):
             self._out.write(text)
             super().append(text)
 
-        def answer_commit(self, rendered: str) -> None:
-            self._out.write(rendered)
-            super().answer_commit(rendered)
+        def reply(self) -> screen_scrollback.Reply:
+            reply = super().reply()
+            commit = reply.commit
+
+            def shown(text: str) -> None:
+                self._out.write(text)
+                commit(text)
+
+            reply.commit = shown
+            return reply
 
     def build_screen(*, on_line, on_eof, on_ex, **kwargs):
         if screen_parts is not None:
@@ -154,6 +162,12 @@ def _screen(lines, wait, screen_parts, idle):
 
 
 _run = repl.Repl.run
+
+
+def pane_on(scrollback: screen_scrollback.Scrollback, columns: int = 80) -> screen.Pane:
+    """The pane of ``scrollback`` in a window ``columns`` wide; what it is
+    sent is drawn at once, on this thread."""
+    return screen.Pane(demo.Now(), scrollback, demo.Unseen(columns))
 
 
 def stub_screen(monkeypatch, lines, *, wait: bool = False, screen_parts: dict | None = None) -> None:
@@ -293,18 +307,21 @@ class LiveScreen:
             if self.scrollback.text == text:
                 return
 
-    @property
-    def info(self):
-        """What window 1 showed at the last paint (prompt_toolkit's render info)."""
-        return self.windows.view(1).window.render_info
-
     def shown(self) -> tuple[int, int]:
         """The first and last line of window 1 on screen at the last paint."""
         return self.windows.shown_lines(self.windows.view(1))
 
     def row_of_line(self, line: int) -> int | None:
         """The screen row line ``line`` was on at the last paint; None off screen."""
-        return self.info.input_line_to_visible_line.get(line)
+        lines = self.windows.view(1).window.lines
+        return lines.index(line) if line in lines else None
+
+
+def painted_rows(app) -> list[str]:
+    """The text of every row of the terminal at the last paint, plain."""
+    data = app.renderer.last_rendered_screen.data_buffer
+    size = app.output.get_size()
+    return ["".join(data[y][x].char for x in range(size.columns)).rstrip() for y in range(size.rows)]
 
 
 @contextlib.asynccontextmanager
@@ -409,10 +426,7 @@ class ReplScreen:
         return [fset.plain(self.scrollback.line(n)) for n in range(top, bottom + 1)]
 
     def screen_rows(self) -> list[str]:
-        """The text of every row of the terminal at the last paint, plain."""
-        data = self.app.renderer.last_rendered_screen.data_buffer
-        size = self.app.output.get_size()
-        return ["".join(data[y][x].char for x in range(size.columns)).rstrip() for y in range(size.rows)]
+        return painted_rows(self.app)
 
     def status(self) -> str:
         """The status bar as it reads now."""

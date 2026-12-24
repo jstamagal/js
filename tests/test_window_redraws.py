@@ -6,26 +6,22 @@ when it is shown holds everything it was sent, at the row it was left."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
-import weakref
+import tracemalloc
 from types import SimpleNamespace
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
-from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output.vt100 import Vt100_Output
+from repl_driver import live_screen, painted_rows, pane_on
 
 from js import display, fset, repl, screen, screen_scrollback
 from js.control_sequences import SGR
-
-
-class _Loop:
-    """A writer's loop: every scheduled call runs at once, in order."""
-
-    def call_soon_threadsafe(self, fn, *args) -> None:
-        fn(*args)
 
 
 def _windows() -> tuple[screen.Windows, list[int]]:
@@ -38,16 +34,16 @@ def _windows() -> tuple[screen.Windows, list[int]]:
 
 def _write_everything(scrollback: screen_scrollback.Scrollback) -> None:
     """A tool round as a subagent draws it, through each of the screen's writers."""
-    loop = _Loop()
-    out = screen._ScreenStdout(loop, scrollback, io.StringIO())
-    thinking = screen.ScreenReasoningDisplay(loop, scrollback, 2)
-    exchange = screen.ScreenExchange(loop, scrollback)
-    live = screen.ScreenLive(loop, scrollback, SimpleNamespace())
+    pane = pane_on(scrollback)
+    out = screen._ScreenStdout(pane, io.StringIO())
+    thinking, exchange = pane.reasoning(2), pane.exchange()
+    reply = scrollback.reply()
     for n in range(20):
         thinking.append(f"thought {n} ")
     thinking.finish(40)
-    live.update("an answer so far\n")
-    live.commit("an answer\n")
+    reply.update("an answer so far\n")
+    reply.commit("an answer\n")
+    reply.end()
     exchange.open("● read a.py\n")
     exchange.update("● read a.py\n  │ line\n")
     exchange.close("● read a.py (1 line)\n", "● read a.py\n  │ line\n")
@@ -119,9 +115,9 @@ def test_the_scrollback_keeps_its_line_cap_as_blocks_change_size():
         scrollback.toggle_key = ""
         for n in range(40):
             scrollback.append(f"row {n}\n")
-            span = scrollback.exchange_open("● call\n" + "  │ out\n" * (n % 4))
-            scrollback.exchange_update(span, "● call\n" + "  │ out\n" * (n % 7))
-            scrollback.exchange_close(span, "● call done\n")
+            span = scrollback.exchange("● call\n" + "  │ out\n" * (n % 4))
+            span.update("● call\n" + "  │ out\n" * (n % 7))
+            span.close("● call done\n")
             assert scrollback.line_count <= 30
         for n in range(40, 70):
             scrollback.append(f"row {n}\n")
@@ -131,35 +127,39 @@ def test_the_scrollback_keeps_its_line_cap_as_blocks_change_size():
         fset.bind_settings(None)
 
 
-def test_the_control_draws_each_row_as_it_reads_now():
+def _painted(window: screen_scrollback.ScrollbackWindow, columns: int, rows: int) -> list[str]:
+    """The rows ``window`` paints, each run of one style as `<style>text`."""
+    painted = Screen()
+    window.write_to_screen(painted, MouseHandlers(), WritePosition(0, 0, columns, rows), "", False, None)
+    drawn = []
+    for y in range(rows):
+        row, last = "", ""
+        for x in range(columns):
+            cell = painted.data_buffer[y][x]
+            style = cell.style.replace("[transparent]", "").strip()
+            row += (f"<{style}>" if style != last else "") + cell.char
+            last = style
+        drawn.append(row.rstrip())
+    return drawn
+
+
+def test_the_window_draws_each_row_as_it_reads_now():
     scrollback = screen_scrollback.Scrollback()
-    control = screen_scrollback.ScrollbackControl(scrollback)
-    rows = ["\x1b[1mbold\x1b[0m plain", "\x1b[38;2;1;2;3mcolour\x1b[39m", "plain"]
-
-    def characters(fragments):
-        return [(style, character) for style, text in fragments for character in text]
-
-    span = scrollback.exchange_open(rows[1] + "\n")
-    scrollback.append(rows[2] + "\n")
-    assert characters(control.create_content(80, 10).get_line(0)) == to_formatted_text(ANSI(rows[1]))
-    scrollback.exchange_close(span, "\x1b[3mchanged\x1b[0m\n")
-    second = control.create_content(80, 10)
-
-    assert characters(second.get_line(0)) == to_formatted_text(ANSI("\x1b[3mchanged\x1b[0m"))
-    assert characters(second.get_line(1)) == to_formatted_text(ANSI(rows[2]))
+    window = screen_scrollback.ScrollbackWindow(scrollback)
+    span = scrollback.exchange("\x1b[38;2;1;2;3mcolour\x1b[39m\n")
+    scrollback.append("plain\n")
+    assert _painted(window, 20, 3) == ["<#010203>colour<>", "plain", ""]
+    span.close("\x1b[3mchanged\x1b[0m\n")
+    assert _painted(window, 20, 3) == ["<italic>changed<>", "plain", ""]
 
 
-def test_a_frame_of_an_unchanged_scrollback_leaves_nothing_behind():
+def test_a_row_breaks_at_the_last_column_and_a_wide_character_is_never_split():
     scrollback = screen_scrollback.Scrollback()
-    control = screen_scrollback.ScrollbackControl(scrollback)
-    scrollback.append("one\ntwo\n")
-    scrollback.flush()
-
-    # prompt_toolkit adds what each frame measured to the content it drew.
-    drawn = weakref.ref(control.create_content(80, 10))
-    control.create_content(80, 10)
-
-    assert drawn() is None
+    window = screen_scrollback.ScrollbackWindow(scrollback)
+    scrollback.append("abcdefgh\nabc漢字\ne\u0301nd e\u0301\n")
+    assert _painted(window, 4, 7) == ["abcd", "efgh", "abc", "漢字", "e\u0301nd", "e\u0301", ""]
+    # The tail stays on screen however the rows before it broke.
+    assert _painted(window, 4, 3) == ["e\u0301nd", "e\u0301", ""]
 
 
 class _Live:
@@ -278,3 +278,94 @@ def test_the_bar_turns_while_the_window_on_screen_runs_a_turn():
     assert repl._bar_turning(sup, SimpleNamespace(on_screen=lambda: None)) is False
     assert repl._bar_turning(SimpleNamespace(turn_active=lambda: True), SimpleNamespace(on_screen=lambda: None))
     assert repl._bar_turning(sup, SimpleNamespace(on_screen=lambda: window))
+
+
+def test_a_tick_redraws_only_when_a_line_on_screen_reads_otherwise():
+    clock = {"now": "12:00"}
+
+    async def main() -> None:
+        async with live_screen(status=lambda width: f"clock {clock['now']}") as live:
+            live.paint()
+            asked: list[int] = []
+            live.windows.invalidate = lambda: asked.append(1)
+            for _ in range(5):
+                live.windows.refresh()
+            assert not asked
+            clock["now"] = "12:01"
+            live.windows.refresh()
+            assert asked
+
+    asyncio.run(main())
+
+
+def test_keys_read_before_a_frame_lay_the_view_out_once_and_the_frame_draws_it(monkeypatch):
+    async def main() -> None:
+        async with live_screen() as live:
+            live.scrollback.append("".join(f"row {n}\n" for n in range(400)))
+            live.paint()
+            top, _ = live.shown()
+            laid: list[str] = []
+            real = screen_scrollback._rows_of
+            monkeypatch.setattr(screen_scrollback, "_rows_of", lambda text, *args: laid.append(text) or real(text, *args))
+            page = live.windows.page()
+            live.windows.scroll(-page)
+            live.windows.scroll(-page)
+            assert live.shown()[0] == top - 2 * page
+            keyed = len(laid)
+            live.paint()
+            assert live.shown()[0] == top - 2 * page
+            assert painted_rows(live.app)[live.windows.main.window.y].startswith(f"row {top - 2 * page}")
+            assert keyed == len(laid) == len(set(laid))
+
+    asyncio.run(main())
+
+
+def test_a_line_added_under_the_view_leaves_the_rows_above_it_unwritten():
+    async def main() -> None:
+        async with live_screen() as live:
+            live.scrollback.append("".join(f"row {n}\n" for n in range(10)))
+            live.paint()
+            written: list[str] = []
+            live.app.output.write = written.append
+            live.scrollback.append("another\n")
+            live.paint()
+            assert "another" in "".join(written)
+            assert "row" not in "".join(written)
+
+    asyncio.run(main())
+
+
+def test_a_bar_that_fails_to_render_leaves_the_rest_of_the_screen_up():
+    def broken(width: int) -> str:
+        raise RuntimeError("no status")
+
+    async def main() -> None:
+        async with live_screen(status=broken, topbar=broken) as live:
+            live.scrollback.append("still here\n")
+            live.paint()
+            assert "still here" in painted_rows(live.app)
+
+    asyncio.run(main())
+
+
+def test_frames_of_an_unchanged_screen_leave_nothing_behind():
+    async def main() -> None:
+        async with live_screen() as live:
+            live.scrollback.append("".join(f"row {n}\n" for n in range(100)))
+            live.paint()
+            tracemalloc.start()
+            try:
+                for _ in range(20):
+                    live.app._redraw()
+                gc.collect()
+                held = tracemalloc.get_traced_memory()[0]
+                for _ in range(300):
+                    live.app._redraw()
+                gc.collect()
+                # A UIContent kept over frames left 1.5 MB here: prompt_toolkit
+                # adds what each frame measured to it.
+                assert tracemalloc.get_traced_memory()[0] - held < 100_000
+            finally:
+                tracemalloc.stop()
+
+    asyncio.run(main())

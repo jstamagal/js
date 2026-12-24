@@ -930,11 +930,11 @@ def _show_resume(state: ReplState, telemetry: runtime.Telemetry, width: int) -> 
     """Draw the last RESUME_EXCHANGES exchanges of the session the way a turn
     draws them: its text printed, its tool calls through the turn's tool trace,
     so a resumed row folds, carries its whole form and unfolds as a live one
-    does. ``telemetry``'s exchange factory is the screen's, when there is one."""
+    does. ``telemetry``'s pane is the window's, when there is a screen."""
     live = state.settings
     count = settings.knob(live, "RESUME_EXCHANGES")
     replay = runtime.Telemetry(None)
-    replay.exchange_factory = getattr(telemetry, "exchange_factory", None)
+    replay.pane = telemetry.pane
     context = SimpleNamespace(config=SimpleNamespace(settings=live))
     for kind, part in resume_view.resume_parts(state.messages, count if isinstance(count, int) else 0,
                                                width=width, markdown=display_mod.markdown_enabled(live)):
@@ -1185,16 +1185,16 @@ class Repl:
                         and repl_commands.COMMANDS.get(parsed[0]) is repl_session_commands.COMMANDS["compact"]
                         and not repl_session_commands.sets_auto(parsed[1])
                         and not repl_commands.is_skill_invocation(line)):
-                    with screen.writing(shown.scrollback):
+                    with screen.writing(shown.pane):
                         if error := repl_session_commands.compact_window(parsed[1], state, shown):
                             msgs.say_said(error)
                     return
                 if _is_turn_state_command(line) and sup.turn_active():
-                    with screen.writing(shown.scrollback):
+                    with screen.writing(shown.pane):
                         msgs.say(msgs.TURN_RUNNING, command=line.split()[0])
                     return
                 command = contextvars.copy_context()
-                command.run(screen.writing_to.set, shown.scrollback)
+                command.run(screen.writing_to.set, shown.pane)
                 handle = functools.partial(repl_commands.handle_command, text, state, cfg, window=shown)
                 handled = await loop.run_in_executor(None, command.run, handle)
                 if handled:
@@ -1362,20 +1362,14 @@ class Repl:
         if typed := terminal_background.typed():
             # Keys typed while the terminal answered: the screen reads them first.
             app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
-        previous_reasoning_factory = telemetry.reasoning_factory
-        previous_display_factory = telemetry.display_factory
-        previous_exchange_factory = telemetry.exchange_factory
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
-        telemetry.display_factory = lambda markdown: screen.reply_display(
-            loop, scrollback, app, markdown, sys.stdout.write, sys.stdout.flush)
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
-        ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
+        telemetry.pane = windows.main.pane
+        ticker = loop.create_task(status_bar.tick(windows.refresh, lambda: _bar_turning(sup, child_windows)))
         pane_ticker = loop.create_task(agents_view.tick(agents))
         board_ticker = loop.create_task(board_wakes())
         panel_ticker = loop.create_task(board_panel.tick(panel))
         settings_ticker = loop.create_task(settings_changes())
         try:
-            with screen.capture_stdio(loop, scrollback):
+            with screen.capture_stdio(windows.main.pane):
                 try:
                     network_display.install_sink(network_display.NetSink(
                         level=lambda: _live_level(state, "NET_DISPLAY"),
@@ -1389,7 +1383,7 @@ class Repl:
                                  chat=lambda: herdr_chat(cfg),
                                  resume=lambda: resume_command(cfg, state))
                     repl_state.emit_session_event(state, telemetry, cfg, "session_start")
-                    _show_resume(state, telemetry, screen.ScreenLive(loop, scrollback, app).width())
+                    _show_resume(state, telemetry, windows.main.pane.width())
                     asked.started()
                     keepalive_task = loop.create_task(keepalive.run())
                     try:
@@ -1425,9 +1419,7 @@ class Repl:
             panel_ticker.cancel()
             settings_ticker.cancel()
             board.close(main_seat)
-            telemetry.reasoning_factory = previous_reasoning_factory
-            telemetry.display_factory = previous_display_factory
-            telemetry.exchange_factory = previous_exchange_factory
+            telemetry.pane = None
             unregister()
             consumer.cancel()
             with contextlib.suppress(asyncio.CancelledError, snippets.SnippetError):

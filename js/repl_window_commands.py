@@ -528,7 +528,7 @@ def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> 
 
 def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: bool = False) -> msgs.Said | None:
     """Show or change the model in this view, using the same router as main."""
-    with screen.writing(view.scrollback):
+    with screen.writing(view.pane):
         if view is state.windows.windows.main:
             return repl_model_commands.main_model(arg, state, cfg, number=view.number, pick=pick)
         owner = view.owner

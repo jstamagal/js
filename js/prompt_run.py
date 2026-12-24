@@ -320,17 +320,14 @@ class _Run:
         model runs."""
         telemetry = self.telemetry
         capture = trace_sink if trace_sink is not None else io.StringIO()
-        visible_display = telemetry.display_factory
         if self.cfg.trace:
-            answer_sink = capture
-            telemetry.display_factory = (
-                lambda markdown: display_mod.Display.for_stream(answer_sink, markdown=markdown))
+            telemetry.answer_stream = capture
             capture = debug_trace.StderrTee(trace_sink) if trace_sink is not None else sys.stderr
         try:
             with contextlib.redirect_stdout(capture):
                 yield
         finally:
-            telemetry.display_factory = visible_display
+            telemetry.answer_stream = None
 
     def _exchanges_and_prompt(self) -> None:
         """The agent's startup exchanges when the session has no messages, then
