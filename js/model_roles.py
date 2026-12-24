@@ -323,7 +323,8 @@ async def _ask(found: Assignment, prompt: str, cfg: Any, system: str | None, max
         on_text=lambda _text: None,
         # A model that never answers would keep the next one from its turn.
         stream_limits=replace(limits, first_byte=limits.first_byte or limits.idle),
-        settings=settings,
+        # Nothing reads this prompt again, and Anthropic charges a cache write 1.25 times the input.
+        settings={**(settings or {}), "ANTHROPIC_PROMPT_CACHE": False},
     )
     usage_mod.record(getattr(result, "usage", None), model=target.model, provider_id=target.provider_id,
                      session_file=getattr(cfg, "session_file", None), seconds=getattr(result, "elapsed_s", None))

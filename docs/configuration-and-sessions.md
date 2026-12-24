@@ -892,7 +892,9 @@ left out) loses all of these; a compaction mark drops
 them from its kept tail on load.
 
 `/name <text>` appends a `title` record; `/name` alone prints the title. The
-newest title is the session's name in `--list-sessions --json`.
+newest title is the session's name in `--list-sessions --json`. A title js wrote
+(`AUTO_TITLE`, `/name auto`) carries `"auto": true`: a check
+(`AUTO_TITLE_CHECK`) replaces only those.
 
 `load_replay_messages()` ignores:
 

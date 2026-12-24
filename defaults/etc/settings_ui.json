@@ -244,6 +244,13 @@
       "details": "After the first exchange in an unnamed chat, the smol model gives it a short title the way /name does, and tries once more after the next turn if the first title was only a guess. The name shows in the top bar and the session picker. Off: chats keep only the names you give them with /name.",
       "when": "next_turn"
     },
+    "AUTO_TITLE_CHECK": {
+      "label": "Messages Between Title Checks",
+      "help": "Your messages, not the agent's. 0 titles a chat once.",
+      "example": "3",
+      "details": "For chats that change direction. After this many of your messages the smol model reads the title and your last 20 messages with the agent's answers, without tools, and writes a new title when another subject has clearly taken over. A side trip keeps the title. A title you typed with /name is never replaced, and /name auto hands it back.",
+      "when": "next_turn"
+    },
     "OUTPUT_TOKENS_MAX": {
       "label": "Reply Length Limit",
       "help": "In tokens, thinking included. Empty uses the model's own limit.",

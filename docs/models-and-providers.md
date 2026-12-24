@@ -243,6 +243,15 @@ role that supplied it, `candidates` every model in order.
 candidate until one answers, and charges it to the chat. Only `smol` is used so
 far: `js/chat_title.py` names untitled chats with it (`AUTO_TITLE`).
 
+`AUTO_TITLE_CHECK` is for chats that change direction: after that many messages
+of yours `smol` gets the title and your last 20 messages with the agent's
+answers (no tools, no reasoning, nothing js wrote; one huge paste is cut in the
+middle) and says whether the title still fits. It renames the chat when another
+subject has clearly taken over; when it is unsure, the next check is told what
+it suspected and settles it, so a side trip keeps the title. 0, the stock value,
+titles a chat once. A title you set with `/name TEXT` is never replaced;
+`/name auto` writes one and hands it back to js.
+
 ## Model Override
 
 CLI:
