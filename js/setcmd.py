@@ -198,44 +198,31 @@ def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
               said: bool = True) -> CommandResult:
     """Set ``key`` to ``raw`` in ``settings``, coercing per the registry.
     ``said`` off leaves the confirmation lines out of the result."""
-    spec = _s.spec_for(key)
-    if spec is not None:
-        value, error = setting_values.coerce_value(spec, raw)
-        if error is not None:
-            return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=spec.key, error=error))
-        if _events.current_call() is not None and settings.get(spec.key, _UNSET) == value:
-            # An `on` handler that sets what is already set says nothing.
-            return CommandResult(handled=True)
-        settings[spec.key] = value
-        if spec.key == "BANNER":
-            # The confirmation already speaks under the new banner.
-            msgs.set_banner(str(value))
-        return CommandResult(
-            handled=True,
-            changed=True,
-            lines=_setting_lines(msgs.SETTING_CHANGED, spec.key,
-                                 render_value(spec, value, masked=masks_secrets(settings))
-                                 if spec.secret else raw.strip(), columns=columns) if said else [],
-            changed_keys=[spec.key],
-        )
-
-    # An entry of a map setting (EXTRA_PARAMS.organization). Any other name
-    # that is not a setting is refused.
-    key = _s.child_key(key)
-    spec = setting_values.map_spec(key)
+    spec, path = setting_values.setting_at(key)
+    key = ".".join(path)
     if spec is None:
         return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
-    value, error = setting_values.coerce_map_entry(spec, settings, key, raw)
+    value, error = setting_values.coerce_at(spec, settings, path, raw)
     if error is not None:
         return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=key, error=error))
-    _s.set_dotted(settings, tuple(key.split(".")), value)
-    shown = msgs.SETTING_VALUE_SECRET.words() if spec.secret and masks_secrets(settings) else raw.strip()
-    return CommandResult(
-        handled=True,
-        changed=True,
-        lines=_setting_lines(msgs.SETTING_CHANGED, key, shown, columns=columns) if said else [],
-        changed_keys=[key],
-    )
+    if len(path) == 1 and _events.current_call() is not None and settings.get(key, _UNSET) == value:
+        # An `on` handler that sets what is already set says nothing.
+        return CommandResult(handled=True)
+    _s.set_dotted(settings, path, value)
+    if key == "BANNER":
+        # The confirmation already speaks under the new banner.
+        msgs.set_banner(str(value))
+    result = CommandResult(handled=True, changed=True, changed_keys=[key])
+    if said:
+        shown = raw.strip()
+        if spec.secret:
+            masked = masks_secrets(settings)
+            if len(path) == 1:
+                shown = render_value(spec, value, masked=masked)
+            elif masked:
+                shown = msgs.SETTING_VALUE_SECRET.words()
+        result.lines = _setting_lines(msgs.SETTING_CHANGED, key, shown, columns=columns)
+    return result
 
 
 def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, columns: int | None = None,
@@ -243,16 +230,10 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, colum
     """`set -<key>` — clear a setting. With ``baseline`` (the layers below this
     one), the setting takes the baseline's value; a setting the baseline does not
     hold is removed from ``settings``."""
-    spec = _s.spec_for(key)
-    if spec is not None:
-        key, path = spec.key, (spec.key,)
-    else:
-        # Besides a setting, only an entry of a map setting can be unset.
-        key = _s.child_key(key)
-        owner = setting_values.map_spec(key)
-        if owner is None:
-            return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
-        path = tuple(key.split("."))
+    spec, path = setting_values.setting_at(key)
+    key = ".".join(path)
+    if spec is None:
+        return CommandResult(handled=True, error=msgs.UNKNOWN_SETTING.said(key=key))
     before = _s.get_dotted(settings, path, _UNSET)
     after = _s.get_dotted(baseline or {}, path, _UNSET)
     if after is not _UNSET:
@@ -266,12 +247,12 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, colum
     if not said:
         return result
     masked = masks_secrets(settings)
-    if spec is not None:
+    if len(path) == 1:
         display = render_value(spec, None if after is _UNSET else after, masked=masked)
     elif after is _UNSET:
         display = msgs.SETTING_VALUE_UNSET.words()
     else:
-        display = msgs.SETTING_VALUE_SECRET.words() if owner.secret and masked else str(after)
+        display = msgs.SETTING_VALUE_SECRET.words() if spec.secret and masked else str(after)
     result.lines = _setting_lines(msgs.SETTING_CHANGED if changed else msgs.SETTING_IS, key, display, columns=columns)
     return result
 
@@ -377,55 +358,18 @@ def on_command(hooks: _events.EventHooks, arg: str) -> CommandResult:
 # load paths
 # ---------------------------------------------------------------------------
 
-def _strip_load_comment(raw: str) -> str:
-    in_single = False
-    in_double = False
-    escaped = False
-    at_word_start = True
-    seen_word = False
-    for index, char in enumerate(raw):
-        if escaped:
-            escaped = False
-            at_word_start = False
-            seen_word = True
-            continue
-        if char == "\\" and not in_single:
-            escaped = True
-            continue
-        if char == "'" and not in_double:
-            in_single = not in_single
-            at_word_start = False
-            seen_word = True
-            continue
-        if char == '"' and not in_single:
-            in_double = not in_double
-            at_word_start = False
-            seen_word = True
-            continue
-        if not in_single and not in_double:
-            if char == "#":
-                if at_word_start and seen_word:
-                    return raw[:index].rstrip()
-                at_word_start = False
-                seen_word = True
-                continue
-            if char.isspace():
-                at_word_start = True
-                continue
-        at_word_start = False
-        seen_word = True
-    return raw
+# What stands before a `# comment`: a `#` that starts a word, neither quoted nor escaped.
+_COMMENTED = re.compile(r"""((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\\'"])+?)\s+#.*""", re.DOTALL)
 
-
-LOAD_VERBS = ("load",)
 MAX_LOAD_DEPTH = 16
 
 
 def load_path(arg: str, base: Path) -> tuple[Path | None, str | None]:
     """Resolve a `load` argument (one shell-quoted path, trailing `# comment`
     allowed) against ``base``. Returns ``(path, error)``."""
+    commented = _COMMENTED.fullmatch(arg)
     try:
-        parts = shlex.split(_strip_load_comment(arg))
+        parts = shlex.split(commented[1] if commented else arg)
     except ValueError as e:
         return None, str(e)
     if len(parts) != 1:

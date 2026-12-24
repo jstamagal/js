@@ -50,7 +50,6 @@ class SettingSpec:
     type: str            # "str" | "int" | "float" | "bool" | "json" | "map"
     env: str | None = None      # another env var also read (an older name, or the vendor's own); JS_<KEY> wins over it
     empty: str = EMPTY_NONE     # how an unset value renders
-    live: bool = True           # settable live in the REPL
     secret: bool = False        # mask the value `/set` shows
     aliases: tuple[str, ...] = ()  # jsrc verbs that set ``key``: `model X` is `set MODEL X`
 
@@ -190,7 +189,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("GROK_SEARCH_MODEL", "str"),
     SettingSpec("GROK_SEARCH_TIMEOUT", "int"),
     SettingSpec("SHELL_KILL_UNFINISHED", "bool"),
-    SettingSpec("KILL_LOG_FILE", "str", empty=EMPTY_NONE),
+    SettingSpec("KILL_LOG_FILE", "str"),
     SettingSpec("SHELL_MANAGED_PATH", "bool"),
     SettingSpec("SHELL_ANSWER_EXITS", "map"),
     SettingSpec("SEARCH_ONE_FILE_SYSTEM", "bool"),
@@ -229,22 +228,18 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TTS_MODEL", "str"),
     SettingSpec("STT_MODEL", "str"),
     SettingSpec("MODEL", "str", aliases=("model",)),
-    SettingSpec("MODEL_ROLES", "map", empty=EMPTY_NONE),
+    SettingSpec("MODEL_ROLES", "map"),
     SettingSpec("AUTO_TITLE", "bool"),
     SettingSpec("AUTO_TITLE_CHECK", "int"),
-    SettingSpec("OUTPUT_TOKENS_MAX", "int",
-                env="JS_MAX_OUTPUT_TOKENS", empty=EMPTY_NONE),
-    SettingSpec("CONTEXT_SIZE", "int",
-                env="JS_CONTEXT_WINDOW", empty=EMPTY_NONE),
-    SettingSpec("EFFORT", "str",
-                env="JS_REASONING", empty=EMPTY_NONE),
-    SettingSpec("THINKING_BUDGET", "int",
-                empty=EMPTY_NONE),
-    SettingSpec("VISION", "bool", empty=EMPTY_NONE),
+    SettingSpec("OUTPUT_TOKENS_MAX", "int", env="JS_MAX_OUTPUT_TOKENS"),
+    SettingSpec("CONTEXT_SIZE", "int", env="JS_CONTEXT_WINDOW"),
+    SettingSpec("EFFORT", "str", env="JS_REASONING"),
+    SettingSpec("THINKING_BUDGET", "int"),
+    SettingSpec("VISION", "bool"),
     # --- banner ---
     SettingSpec("BANNER", "str"),
-    SettingSpec("MOTD_FILE", "str", empty=EMPTY_NONE),
-    SettingSpec("MOTD_DIR", "str", empty=EMPTY_NONE),
+    SettingSpec("MOTD_FILE", "str"),
+    SettingSpec("MOTD_DIR", "str"),
     # --- display: /fset entries ---
     SettingSpec("DEBUG", "bool"),
     SettingSpec("GENERATE_PREVIEW", "str"),
@@ -252,31 +247,26 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("MARKDOWN", "bool"),
     SettingSpec("RESUME_EXCHANGES", "int"),
     SettingSpec("EDITING_MODE", "str"),
-    SettingSpec("EDITOR_PROGRAM", "str", empty=EMPTY_NONE),
+    SettingSpec("EDITOR_PROGRAM", "str"),
     SettingSpec("EXIT_ARM_TIMEOUT", "float"),
     SettingSpec("PASTE_IMAGE_KEY", "str"),
     SettingSpec("PASTE_COLLAPSE_LINES", "int"),
     SettingSpec("PASTE_COLLAPSE_CHARS", "int"),
-    SettingSpec("PASTE_IMAGE_COMMAND", "str",
-                empty=EMPTY_NONE),
-    SettingSpec("COPY_COMMAND", "str",
-                empty=EMPTY_NONE),
+    SettingSpec("PASTE_IMAGE_COMMAND", "str"),
+    SettingSpec("COPY_COMMAND", "str"),
     # --- history ---
-    SettingSpec("HISTORY_FILE", "str",
-                empty=EMPTY_NONE),
+    SettingSpec("HISTORY_FILE", "str"),
     SettingSpec("HISTORY_ORDER", "str"),
     SettingSpec("HISTORY_SIZE", "int"),
     # --- keys ---
-    SettingSpec("KEYBINDS_FILE", "str",
-                empty=EMPTY_NONE),
+    SettingSpec("KEYBINDS_FILE", "str"),
     # --- provider ---
-    SettingSpec("PROVIDER", "str", empty=EMPTY_NONE, aliases=("provider",)),
-    SettingSpec("BASE_URL", "str", empty=EMPTY_NONE, aliases=("baseurl",)),
-    SettingSpec("API_KEY", "str", empty=EMPTY_NONE, secret=True, aliases=("apikey",)),
-    SettingSpec("EXTRA_HEADERS", "str", empty=EMPTY_NONE, secret=True),
+    SettingSpec("PROVIDER", "str", aliases=("provider",)),
+    SettingSpec("BASE_URL", "str", aliases=("baseurl",)),
+    SettingSpec("API_KEY", "str", secret=True, aliases=("apikey",)),
+    SettingSpec("EXTRA_HEADERS", "str", secret=True),
     SettingSpec("PARANOID_MODE", "str"),
-    SettingSpec("EXTRA_PARAMS", "map",
-                empty=EMPTY_NONE, secret=True),
+    SettingSpec("EXTRA_PARAMS", "map", secret=True),
     # --- limits ---
     SettingSpec("SHELL_OUTPUT_MAX", "int"),
     SettingSpec("TOOL_RESULT_INLINE_MAX", "int"),
@@ -327,9 +317,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("EXEC_OUTPUT_MAX", "int"),
     # --- compact ---
     SettingSpec("COMPACTION_AUTO", "bool", empty=EMPTY_OFF),
-    SettingSpec("CONTEXT_SIZE_PER_MODEL", "map", empty=EMPTY_NONE),
-    SettingSpec("CONTEXT_SIZE_UNKNOWN", "int",
-                empty=EMPTY_NONE),
+    SettingSpec("CONTEXT_SIZE_PER_MODEL", "map"),
+    SettingSpec("CONTEXT_SIZE_UNKNOWN", "int"),
     SettingSpec("COMPACTION_WARN_AT", "float"),
     SettingSpec("COMPACTION_START_AT", "float"),
     SettingSpec("COMPACTION_FORCE_AT", "float"),
@@ -354,22 +343,17 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("CACHE_KEEPALIVE_IDLE_MAX", "int"),
     SettingSpec("CACHE_KEEPALIVE_COMPACTION", "bool"),
     SettingSpec("CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN", "int"),
-    SettingSpec("COMPACTION_HINT_COMMAND", "str",
-                empty=EMPTY_NONE),
+    SettingSpec("COMPACTION_HINT_COMMAND", "str"),
     # --- subagents ---
-    SettingSpec("SUBAGENT_INHERIT_MODEL", "bool",
-                empty=EMPTY_OFF),
-    SettingSpec("SUBAGENT_MODEL_LOCK", "bool",
-                empty=EMPTY_OFF),
+    SettingSpec("SUBAGENT_INHERIT_MODEL", "bool", empty=EMPTY_OFF),
+    SettingSpec("SUBAGENT_MODEL_LOCK", "bool", empty=EMPTY_OFF),
     SettingSpec("OBSERVER", "bool", empty=EMPTY_OFF),
-    SettingSpec("OBSERVER_MODEL", "str", empty=EMPTY_NONE),
-    SettingSpec("OBSERVER_EFFORT", "str", empty=EMPTY_NONE),
+    SettingSpec("OBSERVER_MODEL", "str"),
+    SettingSpec("OBSERVER_EFFORT", "str"),
     SettingSpec("OBSERVER_AGENTS", "json"),
     # --- tools ---
-    SettingSpec("TOOL_ALIASES", "json",
-                empty=EMPTY_NONE),
-    SettingSpec("TOOL_PROFILES", "json",
-                empty=EMPTY_NONE),
+    SettingSpec("TOOL_ALIASES", "json"),
+    SettingSpec("TOOL_PROFILES", "json"),
     SettingSpec("MODEL_POLICY", "json"),
     SettingSpec("HTTP_USER_AGENT", "str"),
     SettingSpec("JEV_MODEL", "str"),
@@ -379,40 +363,24 @@ REGISTRY: tuple[SettingSpec, ...] = (
     # --- notebook ---
     SettingSpec("NOTEBOOK_OUTPUT_LINES_MAX", "int"),
     # --- mcp ---
-    SettingSpec("MCP_SERVERS", "json",
-                empty=EMPTY_NONE, secret=True),
+    SettingSpec("MCP_SERVERS", "json", secret=True),
     SettingSpec("MCP_TIMEOUT", "float"),
     # --- sampling ---
-    SettingSpec("TEMPERATURE", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("TOP_P", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("TOP_K", "int",
-                empty=EMPTY_UNSET),
-    SettingSpec("REPETITION_PENALTY", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("PRESENCE_PENALTY", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("MIN_P", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("TOP_N_SIGMA", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("XTC_PROBABILITY", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("XTC_THRESHOLD", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("DRY_MULTIPLIER", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("DRY_BASE", "float",
-                empty=EMPTY_UNSET),
-    SettingSpec("DRY_ALLOWED_LENGTH", "int",
-                empty=EMPTY_UNSET),
-    SettingSpec("DRY_PENALTY_LAST_N", "int",
-                empty=EMPTY_UNSET),
-    SettingSpec("DRY_SEQUENCE_BREAKERS", "json",
-                empty=EMPTY_UNSET),
-    SettingSpec("TEMPLATE_KWARGS", "str",
-                empty=EMPTY_UNSET),
+    SettingSpec("TEMPERATURE", "float", empty=EMPTY_UNSET),
+    SettingSpec("TOP_P", "float", empty=EMPTY_UNSET),
+    SettingSpec("TOP_K", "int", empty=EMPTY_UNSET),
+    SettingSpec("REPETITION_PENALTY", "float", empty=EMPTY_UNSET),
+    SettingSpec("PRESENCE_PENALTY", "float", empty=EMPTY_UNSET),
+    SettingSpec("MIN_P", "float", empty=EMPTY_UNSET),
+    SettingSpec("TOP_N_SIGMA", "float", empty=EMPTY_UNSET),
+    SettingSpec("XTC_PROBABILITY", "float", empty=EMPTY_UNSET),
+    SettingSpec("XTC_THRESHOLD", "float", empty=EMPTY_UNSET),
+    SettingSpec("DRY_MULTIPLIER", "float", empty=EMPTY_UNSET),
+    SettingSpec("DRY_BASE", "float", empty=EMPTY_UNSET),
+    SettingSpec("DRY_ALLOWED_LENGTH", "int", empty=EMPTY_UNSET),
+    SettingSpec("DRY_PENALTY_LAST_N", "int", empty=EMPTY_UNSET),
+    SettingSpec("DRY_SEQUENCE_BREAKERS", "json", empty=EMPTY_UNSET),
+    SettingSpec("TEMPLATE_KWARGS", "str", empty=EMPTY_UNSET),
 )
 
 SPEC_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in REGISTRY}
@@ -480,20 +448,8 @@ def parent_spec(key: str) -> SettingSpec | None:
     """The registered setting ``key`` sits under (`EXTRA_PARAMS` for
     `extra_params.organization`, the setting's name in any case and
     spelling), or None."""
-    folded = spelling.fold(key)
-    for spec in REGISTRY:
-        if folded.startswith(spelling.fold(spec.key) + "."):
-            return spec
-    return None
-
-
-def child_key(key: str) -> str:
-    """``key`` with the setting it sits under spelled as registered and the
-    child's own part as typed: `extra_params.Team` is `EXTRA_PARAMS.Team`."""
-    spec = parent_spec(key)
-    if spec is None:
-        return key
-    return spec.key + "." + key.split(".", spec.key.count(".") + 1)[-1]
+    head, dot, _rest = key.partition(".")
+    return SPEC_BY_FOLDED.get(spelling.fold(head)) if dot else None
 
 
 # ---------------------------------------------------------------------------
@@ -598,21 +554,9 @@ def tabs() -> list[str]:
     return list(_stock().tabs)
 
 
-def tab_index(name: str) -> int:
-    """Where tab ``name`` sits among the tabs; past the last for no tab."""
-    names = tabs()
-    return names.index(name) if name in names else len(names)
-
-
 def sections(tab: str) -> list[str]:
     """The sections of ``tab``, in order."""
     return [section for (owner, section) in _stock().sections if owner == tab]
-
-
-def section_index(tab: str, name: str) -> int:
-    """Where section ``name`` sits in ``tab``; past the last for no section."""
-    names = sections(tab)
-    return names.index(name) if name in names else len(names)
 
 
 def tab_comment(tab: str) -> str:
