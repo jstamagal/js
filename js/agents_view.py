@@ -361,7 +361,8 @@ class AgentsView:
             head.append([("", text_layout.elide(self.note, width))])
         if self.help:
             head.extend([("", line)] for line in help_lines(width))
-        body: list[list[tuple[str, str]]] = []
+        # A row is made once it is known to be in view.
+        body: list[Row | list[tuple[str, str]]] = []
         selected_at = selected_end = 0
         sections = self.sections(now)
         current = self.current([row for _name, rows in sections for row in rows])
@@ -373,7 +374,7 @@ class AgentsView:
                 chosen = current is not None and row.worker is current.worker
                 if chosen:
                     selected_at = len(body)
-                body.append([("reverse" if chosen else "", self._row_text(row, width))])
+                body.append(row)
                 body.extend(self._detail_lines(row, width))
                 if chosen:
                     selected_end = len(body)
@@ -393,12 +394,11 @@ class AgentsView:
                 start = selected_at if block >= room else selected_at - (room - block) // 2
                 start = min(max(0, start), len(body) - room)
                 body = body[start:start + room]
-        lines = head + body
         out: list[tuple[str, str]] = []
-        for n, pieces in enumerate(lines):
-            out.extend(pieces)
-            if n < len(lines) - 1:
-                out.append(("", "\n"))
+        for line in head + body:
+            if isinstance(line, Row):
+                line = [("reverse" if line.worker is current.worker else "", self._row_text(line, width))]
+            out.extend([("", "\n"), *line] if out else line)
         return out
 
     # -- what its keys do ----------------------------------------------------

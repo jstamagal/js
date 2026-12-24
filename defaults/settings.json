@@ -16,7 +16,7 @@
       "OUTPUT_TOKENS_MAX": null,
       "_CONTEXT_SIZE": "Override the active model's context window. Unset = local runtime allocation, then models.dev metadata. Beats every other source; for a multi-model setup use CONTEXT_SIZE_PER_MODEL instead.",
       "CONTEXT_SIZE": null,
-      "_THINKING_BUDGET": "Thinking budget in tokens on the Anthropic wire, sent as thinking enabled with budget_tokens. Unset = no budget sent. Temperature and top_k are not sent while it is in force. Claude 4.7 and later answer a budget with a 400.",
+      "_THINKING_BUDGET": "Thinking budget in tokens on the Anthropic wire, sent as thinking enabled with budget_tokens. Unset = no budget sent. Claude 4.7 and later answer a budget with a 400.",
       "THINKING_BUDGET": null,
       "_VISION": "Send image bytes to the active model: on/off; unset = detect: a refusal seen this run, then what a local or self-hosted route's own server reports, then models.dev input modalities, then curated name hints. Clear with `set -VISION`.",
       "VISION": null
@@ -40,11 +40,11 @@
     },
     "sampling": {
       "_comment": "Sampling parameters; each is sent only when set.",
-      "_TEMPERATURE": "Provider-default sampling temperature; unset = do not send.",
+      "_TEMPERATURE": "Provider-default sampling temperature; unset = do not send. Not sent on the Anthropic wire while the model thinks.",
       "TEMPERATURE": null,
       "_TOP_P": "Provider-default nucleus sampling top_p; unset = do not send.",
       "TOP_P": null,
-      "_TOP_K": "Provider-default top_k sampling; unset = do not send.",
+      "_TOP_K": "Provider-default top_k sampling; unset = do not send. Not sent on the Anthropic wire while the model thinks.",
       "TOP_K": null,
       "_REPETITION_PENALTY": "Provider-default repetition penalty; unset = do not send.",
       "REPETITION_PENALTY": null,
@@ -663,7 +663,7 @@
       "COMPACTION_CONSECUTIVE_MAX": 2,
       "_COMPACTION_FAILURES_MAX": "Failed automatic summaries in a row that pause automatic compaction. A successful /compact resumes it.",
       "COMPACTION_FAILURES_MAX": 3,
-      "_COMPACTION_CHARS_PER_TOKEN": "Fallback/self-calibrating character-to-token estimate.",
+      "_COMPACTION_CHARS_PER_TOKEN": "Characters counted as one token where the provider has not counted: the least js estimates for a text.",
       "COMPACTION_CHARS_PER_TOKEN": 4.0
     },
     "keep": {

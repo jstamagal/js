@@ -52,17 +52,7 @@
    },
    "role": "assistant",
    "turn_id": null,
-   "usage": {
-    "cache_read_tokens": null,
-    "cache_write_tokens": null,
-    "input_tokens": 5,
-    "output_tokens": 5,
-    "raw": {
-     "input_tokens": 5,
-     "output_tokens": 5
-    },
-    "reasoning_tokens": null
-   }
+   "usage": null
   }
  ],
  "live_body": [
@@ -137,14 +127,12 @@
      "text": ""
     },
     {
-     "after_calls": 1,
      "provider_metadata": {
       "anthropic": {
        "signature": "S2"
       }
      },
-     "text": "progress note",
-     "text_before": 38
+     "text": "progress note"
     }
    ],
    "role": "assistant",
@@ -155,7 +143,6 @@
       "name": "no_such_tool"
      },
      "id": "toolu_1",
-     "text_before": 23,
      "type": "function"
     },
     {

@@ -54,3 +54,16 @@ def test_patch_that_reaches_following_unread_line_is_still_refused(tmp_path, new
 
     assert result.startswith("ERROR:")
     assert target.read_bytes() == original
+
+
+def test_a_deleted_line_does_not_count_the_line_after_it_as_read(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_bytes(b"one\ntwo\nthree\nfour\n")
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
+    fs.fs_read(str(target), start_line=1, end_line=2, context=context)
+
+    assert patch.patch(str(target), old_string="two\n", new_string="", context=context).startswith("patched ")
+
+    refused = patch.patch(str(target), old_string="three", new_string="THREE", context=context)
+    assert refused.startswith("ERROR:") and "(2)" in refused
+    assert target.read_bytes() == b"one\nthree\nfour\n"

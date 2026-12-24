@@ -18,7 +18,8 @@ js = "js.entry:main"
 One normal prompt run follows this path:
 
 1. `js.cli.main()` parses flags and hands a `-p` run to `js.prompt_run.run()`.
-2. `js.run_assembly.from_env()` builds `Config`.
+2. `js.run_opening.open_run()` opens the run, as every mode does: it builds
+   `Config`, settles the agent and model, holds the chat and reads its history.
 3. `js.persona.load_prompt_spec()` loads the selected agent from repo
    `defaults/agents/`, global `~/.js/etc/agents/`, and project `.js/etc/agents/`.
 4. `ToolRegistry.select()` filters the default registry by prompt selectors.
@@ -38,7 +39,7 @@ persists each completed turn.
 | --- | --- |
 | `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` and `--commit` dispatch |
 | `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, `completions`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
-| `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line (`say_continue`) |
+| `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
 | `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
@@ -49,7 +50,8 @@ persists each completed turn.
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
 | `js/shell_completion.py` | `js completions SHELL`: the bash, zsh and fish completion scripts, made by walking every command's argparse parser |
 | `js/complete_values.py` | the values those scripts ask for at Tab (agents, models, logins, sessions, presets): stdlib only, nothing else of js imported, under 20 ms |
-| `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
+| `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from; the command that reopens its chat (`resume_command`), the Continue line of `-p` and the Resume line of the REPL |
+| `js/run_opening.py` | `open_run`: how `-p`, the REPL, `--compact` and `--bench` each open a run on a session, with what to tell the owner and the model as data |
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |
 | `js/conversation.py` | a session's history across turns (`Conversation.turn`), as `-p` and swarm agents run them |
 | `js/history_record.py` | the history record of a message, and the SDK message it becomes |
@@ -128,7 +130,7 @@ persists each completed turn.
 | `js/events.py` | event names, `on` handler table, handler refusals, the approval a program passes to `run_turn_async` |
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
 | `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
-| `js/pastes.py` | large bracketed pastes kept behind `[paste #N ...]` markers |
+| `js/pastes.py` | the input line's parts: a large paste or a clipboard image is one character in the buffer, drawn as `[paste #N ...]` or `[image #N]` |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
 | `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js init agent -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
@@ -600,9 +602,9 @@ run. Then:
    prompt. This happens only when that is larger than the cap the cut reply
    had, so a model already at its limit or a full window skips it. It is also skipped when reply text is already on the
    screen or stdout, since a resend would print it twice. The cut reply is
-   discarded. If the provider rejects the larger cap with a non-retryable
-   error, a context-length error included, the request is sent again at the
-   configured cap without shedding history.
+   replaced by the new one. If the provider rejects the larger cap with a
+   non-retryable error, a context-length error included, the cut reply is
+   kept after all, without shedding history.
 2. A reply still cut off is recorded, with any truncated tool call dropped,
    followed by a user message marked `resume_nudge` telling the model to
    resume. This repeats up to `OUTPUT_RESUMES_MAX` times per turn

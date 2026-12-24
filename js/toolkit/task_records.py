@@ -291,10 +291,10 @@ def _folder(worker: Any) -> str:
     return str(folder) if folder is not None else msgs.SUBAGENT_INTERRUPTED_NO_CHAT
 
 
-def owner_lines(workers: list, *, file: Any = None) -> list[str]:
+def owner_notices(workers: list) -> list[msgs.Said]:
     """One line for the owner per interrupted worker: handle, label, agent, its chat."""
-    return [msgs.line_for(msgs.SUBAGENT_INTERRUPTED, file=file, handle=w.handle, label=w.label,
-                          agent=w.agent, folder=_folder(w)) for w in workers]
+    return [msgs.SUBAGENT_INTERRUPTED.said(handle=w.handle, label=w.label, agent=w.agent, folder=_folder(w))
+            for w in workers]
 
 
 def reminder(workers: list) -> str:

@@ -19,7 +19,7 @@ import pytest
 from ai.providers import history_utils
 from turn_driver import one_turn
 
-from js import memory, runtime, swarm, swarm_run
+from js import board, history_record, memory, runtime, swarm, swarm_run
 from js.config import Config
 from js.conversation import Conversation
 from js.model_client import ModelStreamResult, ModelToolCall
@@ -179,8 +179,16 @@ def test_inbox_messages_reach_the_model_at_the_tool_boundary(monkeypatch, tmp_pa
                      steer=agent.steer)
 
     assert [m["role"] for m in messages] == ["user", "assistant", "tool", "user", "assistant"]
-    assert messages[3].get("steered") is True
+    assert messages[3].get("steered") is True and messages[3]["author"] == "b"
     assert "[#1 b -> you" in messages[3]["content"] and "look left" in messages[3]["content"]
+
+
+def test_what_the_bus_brings_is_not_the_users(tmp_path):
+    agent = swarm.Agent(tmp_path / "bus" / "a")
+    one, two = agent.room.send("b", "a", "done"), agent.room.send("c", "a", "me too")
+    assert history_record.author(agent.wake_message([one])) == "b"
+    assert history_record.author(agent.wake_message([one, two])) == "js"
+    assert history_record.author(board.handover(["a task ended"])) == "js"
 
 
 # --------------------------------------------------------------------------

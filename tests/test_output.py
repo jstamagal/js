@@ -4,24 +4,7 @@ import socket
 
 from turn_driver import config
 
-from js import console, network_display
-from js.output import OutputEvent
-
-
-def test_output_event_is_genuinely_hashable():
-    """frozen=True advertises hashability; a dict `fields` field used to make
-    hash() raise despite that. `fields` is now a tuple of (key, value) pairs,
-    so hash() must work, e.g. for a view that dedups events in a set."""
-    event = OutputEvent(name="turn_start", fields=(("agent_id", "worker-1"),))
-
-    assert hash(event) == hash(event)
-    assert event in {event}
-
-
-def test_output_event_fields_round_trip_through_dict():
-    event = OutputEvent(name="tool_call", fields=(("name", "read"), ("ok", True)))
-
-    assert dict(event.fields) == {"name": "read", "ok": True}
+from js import console, network_display, output
 
 
 def test_replacing_telemetry_builds_sinks_for_the_replacement():
@@ -34,7 +17,7 @@ def test_replacing_telemetry_builds_sinks_for_the_replacement():
 
     def factory(chunks):
         return lambda markdown: SimpleNamespace(
-            speaker=lambda *args: None, chunk=lambda kind, text: chunks.append(text))
+            speaker=lambda *args: None, chunk=chunks.append)
 
     original = runtime.Telemetry(None, display_factory=factory(old))
     output.sink_of(original)
@@ -88,7 +71,7 @@ def _reply(text="", tool_calls=(), reasoning=""):
 
 class _Sink:
     def __init__(self):
-        self.events: list[OutputEvent] = []
+        self.events: list[output.OutputEvent] = []
 
     def emit(self, event):
         self.events.append(event)

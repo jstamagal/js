@@ -24,7 +24,7 @@ def line(msg: swarm.Msg, columns: int) -> str:
     """``msg`` as one row of the panel, ``columns`` wide at most."""
     text = next((part.strip() for part in msg.body.splitlines() if part.strip()), "")
     fields = {"seat": msg.sender, "kind": msg.kind, "text": text}
-    over = text_layout.cells(msgs.BOARD_PANEL_LINE.plain(**fields)) - columns
+    over = text_layout.cells(msgs.BOARD_PANEL_LINE.line(colour=False, **fields)) - columns
     if over > 0 and text:
         fields["text"] = text_layout.elide(text, max(text_layout.cells(text) - over, 1))
     shown = msgs.BOARD_PANEL_LINE.line(**fields)

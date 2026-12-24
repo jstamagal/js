@@ -123,9 +123,9 @@ def recover_overflow(
 
 def clear_for_budget(
     messages: list[dict], *, cfg: Config, system: str, trigger: dict,
-    over_budget: Any, emit: Callable[..., Any] | None = None,
+    over_budget: Callable[[], bool], emit: Callable[..., Any] | None = None,
 ) -> tuple[int, int]:
-    """Clear old tool-result bodies until ``over_budget(reclaimed_chars)`` is false.
+    """Clear old tool-result bodies until ``over_budget()`` is false.
 
     Starts with ``COMPACTION_KEEP_TOOL_RESULTS`` intact results and halves that
     each round down to one. An explicit zero clears all eligible results.
@@ -143,7 +143,7 @@ def clear_for_budget(
             cleared, chars = _clear_and_save(current, messages, keep_recent=keep_recent)
             total += cleared
             reclaimed += chars
-            still_over = over_budget(reclaimed)
+            still_over = over_budget()
             if not still_over or keep_recent <= 1:
                 break
             keep_recent = max(1, keep_recent // 2)

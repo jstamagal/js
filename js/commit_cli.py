@@ -15,6 +15,7 @@ from . import (
     messages as msgs,
     paths as _paths,
     prompt_run,
+    run_assembly,
     snippets,
 )
 from .config import (
@@ -87,7 +88,7 @@ def _snapshot_worktree(repo_dir: Path) -> Path | None:
 def run_commit(target: str | None,
                 model: str | None = None, debug: bool = False, debug_file: str | None = None,
                 session: str | None = None, save: bool = True,
-                reasoning: str | None = None, maxout: int | None = None,
+                reasoning: str | None = None,
                 extra_context: str | None = None,
                 sources: InvocationSources = InvocationSources()) -> int:
     target_dir = Path(target).expanduser() if target else Path.cwd()
@@ -149,9 +150,8 @@ def run_commit(target: str | None,
         save=save,
         resume_prefix=f"js --commit {target_dir}",
         reasoning=reasoning,
-        maxout=maxout,
         sources=sources,
-        config_pins=True,
+        mode=run_assembly.COMMIT,
         tool_context=ToolContext(cwd=target_dir),
     )
 

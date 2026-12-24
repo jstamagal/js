@@ -275,6 +275,12 @@ _ENCRYPTED_REASONING_CODE = "invalid_encrypted_content"
 _ENCRYPTED_REASONING_REJECTIONS = ("could not be verified", "could not be decrypted")
 
 
+# The Responses API's answer to a reply item named by an id it does not hold (it
+# keeps items for 30 days, and none for an endpoint or project that stores
+# nothing): "Item with id 'rs_...' not found. Items are not persisted when ...".
+_ITEM_NOT_HELD = "items are not persisted when"
+
+
 # A 400 for a request carrying an image the model route cannot take, in each
 # server's own words: omniroute, OpenAI, DeepSeek, llama.cpp, vLLM, Ollama.
 _IMAGE_REJECTIONS = (
@@ -305,8 +311,8 @@ def is_image_rejection(exc: BaseException) -> bool:
 def is_signed_reasoning_rejection(exc: BaseException) -> bool:
     """Whether ``exc`` is the provider refusing a replayed signed reasoning
     block (an Anthropic thinking signature, an OpenAI Responses encrypted
-    reasoning item)."""
-    if not isinstance(exc, ai.ProviderBadRequestError):
+    reasoning item) or an item of an earlier reply it no longer holds."""
+    if not isinstance(exc, (ai.ProviderBadRequestError, ai.ProviderNotFoundError)):
         return False
     if getattr(exc, "code", None) == _ENCRYPTED_REASONING_CODE:
         return True
@@ -315,7 +321,7 @@ def is_signed_reasoning_rejection(exc: BaseException) -> bool:
         return True
     if "encrypted content" in haystack and any(n in haystack for n in _ENCRYPTED_REASONING_REJECTIONS):
         return True
-    return any(needle in haystack for needle in _SIGNED_REASONING_REJECTIONS)
+    return _ITEM_NOT_HELD in haystack or any(needle in haystack for needle in _SIGNED_REASONING_REJECTIONS)
 
 
 def is_anthropic_thinking_rejection(exc: BaseException) -> bool:

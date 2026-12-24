@@ -9,6 +9,7 @@ import pytest
 
 from js.toolkit import fs, patch
 from js.toolkit.core import ToolContext
+from js.toolkit.pi_files import pi_edit
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"], ids=["lf", "crlf", "cr"])
@@ -175,6 +176,7 @@ import sys
 from pathlib import Path
 from js.toolkit import fs, patch
 from js.toolkit.core import ToolContext
+from js.toolkit.pi_files import pi_edit
 
 assert codecs.lookup(locale.getpreferredencoding(False)).name == "ascii"
 target = Path(sys.argv[1]) / "file.txt"
@@ -243,3 +245,55 @@ def test_a_new_file_is_written_with_the_bytes_the_model_sent(tmp_path):
 
     assert result.startswith("wrote ")
     assert target.read_bytes() == b"progress 10%\rprogress 100%\nend\n"
+
+
+MIXED = b"a\nb\r\nc\nd\r\n"
+
+
+def test_write_keeps_each_line_ending_of_a_mixed_file(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_bytes(MIXED)
+    context = ToolContext(cwd=tmp_path)
+    fs.fs_read(str(target), context=context)
+
+    assert fs.write(str(target), "a\nB\nadded\nc\nd\n", overwrite=True, context=context).startswith("wrote ")
+
+    # A line changed in place keeps its ending; an added one takes the one before it.
+    assert target.read_bytes() == b"a\nB\r\nadded\r\nc\nd\r\n"
+
+
+def test_append_to_a_mixed_file_ends_its_lines_as_the_last_one_does(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_bytes(MIXED)
+
+    assert fs.write(str(target), "e\nf\n", append=True, context=ToolContext(cwd=tmp_path)).startswith("appended ")
+
+    assert target.read_bytes() == MIXED + b"e\r\nf\r\n"
+
+
+def test_an_edit_matches_across_the_mixed_endings_of_a_file(tmp_path):
+    target = tmp_path / "file.txt"
+    context = ToolContext(cwd=tmp_path)
+    for edit in (
+        lambda: patch.patch(str(target), old_string="a\nb\nc\n", new_string="a\nB\nc\nnew\n", context=context),
+        lambda: pi_edit(str(target), [{"oldText": "a\nb\nc\n", "newText": "a\nB\nc\nnew\n"}], context=context),
+    ):
+        target.write_bytes(MIXED)
+        assert not edit().startswith("ERROR")
+        assert target.read_bytes() == b"a\nB\r\nc\nnew\nd\r\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes read-only files")
+def test_patching_a_file_js_may_not_write_is_an_error_result(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_bytes(b"alpha\n")
+    target.chmod(0o444)
+    context = ToolContext(cwd=tmp_path)
+    fs.fs_read(str(target), context=context)
+    coverage = context.reads.coverage(target)
+
+    result = patch.patch(str(target), old_string="alpha", new_string="beta", context=context)
+
+    assert result.startswith("ERROR: ") and "Permission denied" in result
+    assert target.read_bytes() == b"alpha\n"
+    assert context.reads.coverage(target) == coverage

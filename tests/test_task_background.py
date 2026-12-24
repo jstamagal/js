@@ -40,7 +40,6 @@ from js import (
     session_store,
     turn_budget,
 )
-from js.conversation import Conversation
 from js.toolkit import ToolContext, subagents, task_jobs
 from js.toolkit.registry import ToolRegistry
 
@@ -681,23 +680,32 @@ def test_an_idle_repl_with_subagent_wake_off_waits_for_the_next_line(workers, ct
     assert sent.startswith("next") and "result of alpha" in sent
 
 
-def test_a_prompt_run_gives_the_agent_each_background_result_before_it_ends(workers, ctx, monkeypatch, tmp_path):
-    from js import prompt_run
+def _prompt_turns(monkeypatch, first) -> list[str]:
+    """What each turn of a `-p` run is sent. ``first`` runs in the first turn, with its keywords."""
+    sent: list[str] = []
 
-    cfg = offline_config(tmp_path)
-    chat = Conversation(cfg, "sys", context=ctx, messages=[])
-    turns = record_turns(monkeypatch)
-    prepared = types.SimpleNamespace(cfg=cfg, inputs=types.SimpleNamespace(save=False))
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        sent.append(str(messages[-1]["content"]))
+        messages.append({"role": "assistant", "content": "done"})
+        if len(sent) == 1:
+            await first(cfg=cfg, system=system, messages=messages, **kwargs)
 
-    async def run() -> None:
-        await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    return sent
+
+
+def test_a_prompt_run_gives_the_agent_each_background_result_before_it_ends(workers, monkeypatch, tmp_path):
+    _prompt_agent(tmp_path, monkeypatch, {})
+
+    async def start(tool_context, **_kwargs):
+        await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=tool_context)
         threading.Timer(0.2, workers.release.set).start()
-        await prompt_run._background_turns(prepared, chat, None, False, {})
 
-    asyncio.run(run())
-    [turn] = turns
-    assert "result of alpha" in turn.messages[-1]["content"]
-    assert task_jobs.outstanding(ctx.task_owner) == []
+    sent = _prompt_turns(monkeypatch, start)
+    assert js(monkeypatch, "-n", "-p", "look") == 0
+    [first, second] = sent
+    assert first == "look" and "result of alpha" in second
+    assert task_jobs.outstanding(runtime.T.STOCK_CONTEXT.task_owner) == []
 
 
 def test_a_prompt_run_can_pick_up_explicit_background_work_mid_turn_with_wake_off(workers, monkeypatch, tmp_path):
@@ -754,33 +762,26 @@ def test_a_stopped_prompt_run_ends_its_subagents_first(monkeypatch, tmp_path, se
 
 
 @pytest.mark.parametrize("has_room", [True, False], ids=["room", "full"])
-def test_a_prompt_run_limits_background_results_to_the_models_remaining_room(
-    workers, ctx, monkeypatch, tmp_path, has_room,
-):
-    from js import prompt_run
-
+def test_a_prompt_run_limits_background_results_to_the_models_remaining_room(workers, monkeypatch, tmp_path, has_room):
+    _prompt_agent(tmp_path, monkeypatch, {})
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 8192)
-    cfg = offline_config(tmp_path)
-    history = "previous prompt" if has_room else "previous prompt " * 1050
-    chat = Conversation(cfg, "sys", context=ctx, messages=[{"role": "user", "content": history}])
-    turns = record_turns(monkeypatch)
-    room = context_window.attachment_room(cfg, chat.system, chat.messages, context=chat.context).bytes
-    prepared = types.SimpleNamespace(cfg=cfg, inputs=types.SimpleNamespace(save=False))
-    workers.release.set()
+    seen = {}
 
-    async def run() -> task_jobs.TaskJob:
-        started = await subagents.task_async(tasks=["界" * 40000], agent_id="coder", background=True, context=ctx)
-        await prompt_run._background_turns(prepared, chat, None, False, {})
-        return _job(_handle(started), ctx)
+    async def start(cfg, system, messages, tool_context, **_kwargs):
+        seen["room"] = context_window.attachment_room(cfg, system, messages, context=tool_context).bytes
+        job = seen["job"] = _job(_handle(await subagents.task_async(
+            tasks=["界" * 40000], agent_id="coder", background=True, context=tool_context)), tool_context)
+        workers.release.set()
+        await task_jobs.wait_async(job, 5)
 
-    job = asyncio.run(run())
+    sent = _prompt_turns(monkeypatch, start)
+    js(monkeypatch, "-n", "-p", "previous prompt " * (1 if has_room else 1050))
 
-    [turn] = turns
-    sent = turn.messages[-1]["content"]
-    size = sent.count("界") * len("界".encode())
-    assert size <= room
+    [_first, second] = sent
+    size = second.count("界") * len("界".encode())
+    assert size <= seen["room"]
     assert bool(size) == has_room
-    assert str(job.result_path) in sent
+    assert str(seen["job"].result_path) in second
 
 
 
@@ -1273,27 +1274,14 @@ def test_a_steer_cancelled_while_its_line_is_built_leaves_a_due_result_untaken(w
     assert taken == [False]
 
 
-def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_started(
-    workers, ctx, monkeypatch, tmp_path,
-):
-    from js import agent_messages, prompt_run
+def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_started(workers, monkeypatch, tmp_path):
+    _prompt_agent(tmp_path, monkeypatch, {"1-user.md": "start it"})
 
-    cfg = offline_config(tmp_path)
-    chat = Conversation(cfg, "sys", context=ctx, messages=[])
-    turns = record_turns(monkeypatch)
-
-    async def exchanges(*_args, **_kwargs):
-        await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=ctx)
+    async def start(tool_context, **_kwargs):
+        await subagents.task_async(tasks=["alpha"], agent_id="coder", background=True, context=tool_context)
         threading.Timer(0.2, workers.release.set).start()
-        return agent_messages.Initialization()
 
-    monkeypatch.setattr(agent_messages, "initialize", exchanges)
-    prepared = types.SimpleNamespace(
-        cfg=cfg, messages=chat.messages, user_message=None, control=None, prompt=None, attachments=[],
-        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx, stdin_attachment=None),
-        telemetry=runtime.Telemetry(),
-        settled=types.SimpleNamespace(system="sys", prompt_spec=types.SimpleNamespace(exchanges=[object()])))
-    asyncio.run(prompt_run._turns(prepared, chat, {}))
-    [turn] = turns
-    assert "result of alpha" in turn.messages[-1]["content"]
-
+    sent = _prompt_turns(monkeypatch, start)
+    assert js(monkeypatch, "-n") == 0
+    [first, second] = sent
+    assert first == "start it" and "result of alpha" in second

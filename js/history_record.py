@@ -3,15 +3,15 @@
 A turn keeps its conversation as records: OpenAI-shaped dicts (role,
 content, tool_calls, tool_call_id, name) with js's own fields. An assistant
 record may carry ``reasoning_content``; signed reasoning as
-``reasoning_parts`` with its ``reasoning_layout``, and ``text_before`` on its
-tool calls; Claude's ``reasoning_blocks``; ``reasoning_from``, the provider
-and model its signed reasoning came from; the reply's ``provider_metadata``;
-and an ``incomplete_reason``. A user record the user did not write names its
-``author`` (`js_message`); one may be ``steered`` or a ``resume_nudge``, and a
-user or tool record may list media (`media.MEDIA_KEY`).
+``reasoning_parts``, with the ``reasoning_layout`` and ``part_metadata`` of the
+reply it came in; Claude's ``reasoning_blocks``; ``reasoning_from``, the
+provider and model its signed reasoning came from; the reply's
+``provider_metadata``; and an ``incomplete_reason``. A user record the user
+did not write names its ``author`` (`js_message`); one may be ``steered`` or a
+``resume_nudge``, and a user or tool record may list media (`media.MEDIA_KEY`).
 
 `assistant_record` writes the record of a model reply, `history_to_ai_messages`
-turns records into the SDK messages a request sends, and
+turns records into the SDK messages every request sends, and
 `drop_signed_reasoning` and `restart_thinking_turn` edit records whose signed
 reasoning can no longer be replayed.
 """
@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import PurePath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import ai
 import ai.types.messages
@@ -29,6 +30,9 @@ import ai.types.messages
 # reasoning imports only after settings, which tool_args loads.
 from . import media, message_times, reasoning, routing, snippets, tool_args
 from .text_bytes import byte_prefix, byte_size, byte_suffix
+
+if TYPE_CHECKING:
+    from .tool_calls import PendingToolCall
 
 # Where js keeps an assistant message's `reasoning_blocks` on the SDK message.
 JS_METADATA_KEY = "js"
@@ -59,108 +63,88 @@ def with_reasoning_blocks(message: ai.messages.Message, blocks: list[dict[str, A
     return message.model_copy(update={"provider_metadata": metadata})
 
 
-# An assistant message's signed reasoning: the parts with their provider
-# metadata, where they sat in the reply, and the provider and model they came
-# from (`signed_reasoning_parts`, `reasoning.reasoning_origin`).
-SIGNED_REASONING_KEYS = ("reasoning_parts", "reasoning_from", "reasoning_blocks", "reasoning_layout")
+# What an assistant record keeps only for the provider and model it came from:
+# the reasoning parts with their provider metadata, that provider and model
+# (`reasoning.reasoning_origin`), and where each part of the reply stood.
+SIGNED_REASONING_KEYS = ("reasoning_parts", "reasoning_from", "reasoning_blocks", "reasoning_layout", "part_metadata")
 
 
-def signed_reasoning_parts(message: ai.messages.Message) -> list[dict] | None:
-    """The message's reasoning parts as history data, or None when no part
-    carries provider metadata (an Anthropic signature, an OpenAI Responses encrypted item).
-
-    Each entry is ``{"text", "provider_metadata"?, "after_calls"?, "text_before"?}``;
-    ``after_calls`` counts the tool calls that came before the part in the
-    response and ``text_before`` the characters of answer text, so replay puts
-    it back between the same calls and at the same place in the text.
-    """
-    out: list[dict] = []
-    calls = 0
-    text_before = 0
-    signed = False
-    for part in message.parts:
-        if isinstance(part, ai.types.messages.ToolCallPart):
-            calls += 1
-        elif isinstance(part, ai.types.messages.TextPart):
-            text_before += len(part.text)
-        elif isinstance(part, ai.types.messages.ReasoningPart):
-            entry: dict[str, Any] = {"text": part.text}
-            if part.provider_metadata:
-                entry["provider_metadata"] = json.loads(json.dumps(part.provider_metadata, default=str))
-                signed = True
-            if calls:
-                entry["after_calls"] = calls
-            if text_before:
-                entry["text_before"] = text_before
-            out.append(entry)
-    return out if signed else None
+def _kept_metadata(part: Any) -> dict | None:
+    """The provider metadata of a text or tool call part, without the raw
+    item: its id is what a request names it by, its content is the part's."""
+    kept = {name: {k: v for k, v in values.items() if k != "raw_item"} if isinstance(values, dict) else values
+            for name, values in (part.provider_metadata or {}).items()}
+    return json.loads(json.dumps(kept, default=str)) or None
 
 
-def tool_call_text_before(message: ai.messages.Message) -> dict[str, int]:
-    """The characters of answer text before each tool call that has answer
-    text after it in the response, by call id. A call missing here came after
-    all of the text."""
-    offsets: dict[str, int] = {}
-    text_before = 0
-    for part in message.parts:
-        if isinstance(part, ai.types.messages.ToolCallPart):
-            offsets[part.tool_call_id] = text_before
-        elif isinstance(part, ai.types.messages.TextPart):
-            text_before += len(part.text)
-    return {call_id: offset for call_id, offset in offsets.items() if offset < text_before}
-
-
-def assistant_record(message: ai.messages.Message, *, text: str, tool_calls: list[tuple[str, str, str]],
+def assistant_record(message: ai.messages.Message, calls: Sequence[PendingToolCall], *,
                      reasoning_content: str, reasoning_blocks: list[dict[str, Any]] | None,
                      provider_metadata: Any, incomplete_reason: str | None,
-                     provider_id: str | None, model_id: str | None) -> tuple[dict, ai.messages.Message]:
-    """The history record of a model reply, and the SDK message a live turn
-    keeps for it.
+                     provider_id: str | None, model_id: str | None) -> dict:
+    """The history record of the model reply ``message``, its parts in the
+    order they came. ``calls`` are the calls it makes, normalized: each
+    stands for the tool call part at its ``source_index``, and a part none
+    stands for was dropped. ``reasoning_blocks`` are Claude's thinking blocks
+    from a chat-completions reply.
 
-    ``message`` is the reply as the turn sends it back, its parts in the order
-    they came; ``text`` is its answer text and ``tool_calls`` the (id, name,
-    arguments) of the calls it makes. ``reasoning_blocks`` are Claude's
-    thinking blocks from a chat-completions reply. Signed reasoning is stored
-    under ``provider_id`` and ``model_id``. The message returned is ``message``,
-    given the reply's ``provider_metadata`` when it carries none of its own."""
-    record: dict = {"role": "assistant", "content": text}
-    if tool_calls:
+    A reply with provider metadata on a part (an Anthropic signature, an
+    OpenAI Responses item) also keeps its layout: the length of each text, and
+    "reasoning" or "tool_call" for each part `reasoning_parts` and
+    `tool_calls` hold, in order. Metadata after a dropped or renamed call is
+    left out, and signed reasoning with it: it covers the parts before it."""
+    kept = {call.source_index: call for call in calls}
+    texts: list[str] = []
+    layout: list[int | str] = []
+    thoughts: list[dict] = []
+    metadata: list[dict | None] = []
+    source_index = 0
+    signed = changed = False
+    for part in message.parts:
+        if isinstance(part, ai.types.messages.ToolCallPart):
+            call = kept.get(source_index)
+            source_index += 1
+            changed = changed or call is None or call.id != part.tool_call_id
+            if call is None:
+                continue
+            layout.append("tool_call")
+            metadata.append(None if changed else _kept_metadata(part))
+        elif isinstance(part, ai.types.messages.TextPart):
+            texts.append(part.text)
+            layout.append(len(part.text))
+            metadata.append(None if changed else _kept_metadata(part))
+        elif isinstance(part, ai.types.messages.ReasoningPart):
+            if changed and part.provider_metadata:
+                continue
+            thought: dict[str, Any] = {"text": part.text}
+            if part.provider_metadata:
+                thought["provider_metadata"] = json.loads(json.dumps(part.provider_metadata, default=str))
+                signed = True
+            thoughts.append(thought)
+            layout.append("reasoning")
+            metadata.append(None)
+    record: dict = {"role": "assistant", "content": "".join(texts)}
+    if calls:
         record["tool_calls"] = [
-            {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
-            for call_id, name, arguments in tool_calls
+            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments()}}
+            for call in calls
         ]
     if reasoning_content:
         record["reasoning_content"] = reasoning_content
     if reasoning_blocks:
         record["reasoning_blocks"] = reasoning_blocks
-    if isinstance(provider_metadata, dict):
-        # reasoning_blocks are recorded once, at the top level above.
-        provider_metadata = {k: v for k, v in provider_metadata.items() if k != JS_METADATA_KEY} or None
-    else:
-        provider_metadata = None
-    if provider_metadata:
+    if isinstance(provider_metadata, dict) and provider_metadata:
         record["provider_metadata"] = provider_metadata
     if incomplete_reason:
         record["incomplete_reason"] = incomplete_reason
-    signed = signed_reasoning_parts(message)
-    if signed:
-        record["reasoning_parts"] = signed
-        record["reasoning_layout"] = [
-            len(part.text) if isinstance(part, ai.types.messages.TextPart) else part.kind
-            for part in message.parts
-        ]
-        # A signature covers the reply's blocks in their order, so replay puts
-        # each call back before the answer text that followed it.
-        offsets = tool_call_text_before(message)
-        for call in record.get("tool_calls", []):
-            if call["id"] in offsets:
-                call["text_before"] = offsets[call["id"]]
-    if signed or record.get("reasoning_blocks"):
+    if signed or any(metadata):
+        if thoughts:
+            record["reasoning_parts"] = thoughts
+        record["reasoning_layout"] = layout
+        if any(metadata):
+            record["part_metadata"] = metadata
+    if "reasoning_layout" in record or reasoning_blocks:
         record["reasoning_from"] = reasoning.reasoning_origin(provider_id, model_id)
-    existing_metadata = getattr(message, "provider_metadata", None) or {}
-    if provider_metadata and not set(existing_metadata) - {JS_METADATA_KEY}:
-        message = message.model_copy(update={"provider_metadata": {**provider_metadata, **existing_metadata}})
-    return record, message
+    return record
 
 
 def _is_message_part(value: Any) -> bool:
@@ -188,75 +172,32 @@ def _coerce_parts(content: Any) -> list[Any]:
     raise ValueError(f"unsupported message content: {content!r}")
 
 
-def _replayed_signed_parts(msg: dict, provider_id: str | None, model_id: str | None) -> list[dict] | None:
-    parts = msg.get("reasoning_parts")
-    if not isinstance(parts, list) or not parts:
-        return None
-    if not reasoning.replays_signed_reasoning(msg.get("reasoning_from"), provider_id, model_id):
-        return None
-    return [part for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str)]
-
-
-def _after_calls(entry: dict, calls: list) -> int:
-    """How many of ``calls`` the signed part follows, capped at the calls kept."""
-    after = entry.get("after_calls")
-    return min(after if isinstance(after, int) and after > 0 else 0, len(calls))
-
-
-def _text_before(item: dict, default: int) -> int:
-    offset = item.get("text_before")
-    return offset if isinstance(offset, int) and offset >= 0 else default
-
-
-def _signed_reply_parts(content: Any, calls: list, signed: list[dict], layout: Any = None) -> list[Any]:
-    """An assistant record with signed reasoning as the parts of the response
-    it came from, in their order: each tool call at its ``text_before`` offset
-    in the answer text (after all of the text when it has none), and each
-    signed part between the same calls and at the same place in the text."""
-    if not isinstance(content, str):
-        parts: list[Any] = [_signed_part(entry) for entry in signed if _after_calls(entry, calls) == 0]
-        parts.extend(_coerce_parts(content) if content else [])
-        for index, tc in enumerate(calls, start=1):
-            parts.append(_tool_call_part(tc))
-            parts.extend(_signed_part(entry) for entry in signed if _after_calls(entry, calls) == index)
-        return parts
-    end = len(content)
-    if (isinstance(layout, list)
-            and all(type(item) is int and item >= 0 or item in ("reasoning", "tool_call") for item in layout)
-            and layout.count("reasoning") == len(signed)
+def _reply_parts(msg: dict) -> list[Any] | None:
+    """The parts of the reply an assistant record was written from, in their
+    order; None when the record holds no layout, or one its content, calls
+    and reasoning no longer fill."""
+    layout, content = msg.get("reasoning_layout"), msg.get("content")
+    calls, thoughts = msg.get("tool_calls") or [], msg.get("reasoning_parts") or []
+    metadata = msg.get("part_metadata")
+    if not (isinstance(layout, list) and isinstance(content, str)
+            and (metadata is None or len(metadata) == len(layout))
+            and layout.count("reasoning") == len(thoughts)
             and layout.count("tool_call") == len(calls)
-            and sum(item for item in layout if type(item) is int) == end):
-        thoughts = iter(signed)
-        tools = iter(calls)
-        parts = []
-        position = 0
-        for item in layout:
-            if item == "reasoning":
-                parts.append(_signed_part(next(thoughts)))
-            elif item == "tool_call":
-                parts.append(_tool_call_part(next(tools)))
-            else:
-                parts.append(ai.types.messages.TextPart(text=content[position:position + item]))
-                position += item
-        return parts
-    # (calls before, text before, 0 for a signed part and 1 for a call, part):
-    # a signed part at the same place as a call came before it, or it would
-    # count that call.
-    items: list[tuple[int, int, int, Any]] = [
-        (_after_calls(entry, calls), _text_before(entry, 0), 0, _signed_part(entry)) for entry in signed
-    ]
-    items += [(index, _text_before(tc, end), 1, _tool_call_part(tc)) for index, tc in enumerate(calls)]
-    items.sort(key=lambda item: item[:3])
-    parts = []
+            and sum(item for item in layout if type(item) is int) == len(content)):
+        return None
+    next_thought, next_call = iter(thoughts), iter(calls)
+    parts: list[Any] = []
     position = 0
-    for _calls, offset, _kind, part in items:
-        offset = min(max(offset, position), end)
-        if offset > position:
-            parts.append(ai.types.messages.TextPart(text=content[position:offset]))
-            position = offset
-        parts.append(part)
-    if position < end:
-        parts.append(ai.types.messages.TextPart(text=content[position:]))
+    for item, own in zip(layout, metadata or [None] * len(layout), strict=True):
+        if item == "reasoning":
+            thought = next(next_thought)
+            part = ai.thinking(thought["text"], provider_metadata=thought.get("provider_metadata"))
+        elif item == "tool_call":
+            part = _tool_call_part(next(next_call))
+        else:
+            part = ai.types.messages.TextPart(text=content[position:position + item])
+            position += item
+        parts.append(part.model_copy(update={"provider_metadata": own}) if own else part)
     return parts
 
 
@@ -267,11 +208,6 @@ def _tool_call_part(tc: dict) -> ai.types.messages.ToolCallPart:
         tool_name=fn.get("name", ""),
         tool_args=tool_args.sdk_safe_tool_args(fn.get("arguments", "")),
     )
-
-
-def _signed_part(entry: dict) -> ai.types.messages.ReasoningPart:
-    metadata = entry.get("provider_metadata")
-    return ai.thinking(entry["text"], provider_metadata=metadata if isinstance(metadata, dict) else None)
 
 
 def _file_parts(record: dict, vision: bool) -> list[ai.types.messages.FilePart]:
@@ -381,17 +317,15 @@ def history_to_ai_messages(
                 out.append(ai.user_message(*(_coerce_parts(content) if content else []), *files))
             continue
         if role == "assistant":
-            parts: list[Any] = []
             calls = msg.get("tool_calls", []) or []
-            signed = _replayed_signed_parts(msg, provider_id, model_id)
-            content = msg.get("content")
-            if signed is not None:
-                parts.extend(_signed_reply_parts(content, calls, signed, msg.get("reasoning_layout")))
-            else:
+            own = reasoning.replays_signed_reasoning(msg.get("reasoning_from"), provider_id, model_id)
+            parts = _reply_parts(msg) if own else None
+            if parts is None:
+                parts = []
                 reasoning_text = msg.get("reasoning_content")
-                if reasoning_text and (preserve_reasoning or msg.get("tool_calls")):
+                if reasoning_text and (preserve_reasoning or calls):
                     parts.append(ai.thinking(str(reasoning_text)))
-                if content:
+                if content := msg.get("content"):
                     parts.extend(_coerce_parts(content))
                 parts.extend(_tool_call_part(tc) for tc in calls)
             if not calls and not any(isinstance(part, ai.types.messages.TextPart) and part.text
@@ -412,8 +346,7 @@ def history_to_ai_messages(
             # Claude's thinking blocks are signed: they go back only to the
             # provider and model that wrote them, as signed reasoning parts do.
             blocks = valid_reasoning_blocks(msg.get("reasoning_blocks"))
-            if blocks is not None and reasoning.replays_signed_reasoning(
-                    msg.get("reasoning_from"), provider_id, model_id):
+            if blocks is not None and own:
                 assistant = with_reasoning_blocks(assistant, blocks)
             out.append(assistant)
             continue

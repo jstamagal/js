@@ -8,19 +8,23 @@ import copy
 from js import fset, messages as msgs, setcmd, setting_layers, settings, settings_save
 
 
+def _plain(fmt: str, line: list[str]) -> str:
+    return fset.to_plain(fset.runs(fmt, fset.words(line)))
+
+
 def test_holes_name_words_of_the_line_in_any_order():
     line = ["503", "127.0.0.1", "The server is unavailable"]
-    assert fset.render("$1 said $0", line, colour=False) == "127.0.0.1 said 503"
-    assert fset.render("$2-", line, colour=False) == "The server is unavailable"
-    assert fset.render("$3", line, colour=False) == "server"
-    assert fset.render("$*", line, colour=False) == "503 127.0.0.1 The server is unavailable"
-    assert fset.render("$7 and $7-|", line, colour=False) == " and |"
-    assert fset.render("no holes", line, colour=False) == "no holes"
-    assert fset.render("100%% $$5 $0", ["x"], colour=False) == "100% $5 x"
+    assert _plain("$1 said $0", line) == "127.0.0.1 said 503"
+    assert _plain("$2-", line) == "The server is unavailable"
+    assert _plain("$3", line) == "server"
+    assert _plain("$*", line) == "503 127.0.0.1 The server is unavailable"
+    assert _plain("$7 and $7-|", line) == " and |"
+    assert _plain("no holes", line) == "no holes"
+    assert _plain("100%% $$5 $0", ["x"]) == "100% $5 x"
 
 
 def test_a_field_before_the_last_is_one_word_whatever_it_holds():
-    assert fset.render("[$0] [$1-]", ["a path", "b c"], colour=False) == "[a path] [b c]"
+    assert _plain("[$0] [$1-]", ["a path", "b c"]) == "[a path] [b c]"
 
 
 def test_a_colour_code_paints_what_follows_and_bare_c_ends_it():

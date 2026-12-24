@@ -16,11 +16,16 @@ def _sample(entry: msgs.Message) -> dict:
     return entry.sample_fields(lambda index, _name: f"w{index} x{index}")
 
 
+def _banner(text: str) -> str:
+    """`text` as a banner entry shows it: the BANNER setting, then the text."""
+    return f"{fset.banner_text()} {text}"
+
+
 def _drawn(entry: msgs.Message, fmt: str, values: dict) -> str:
     """``entry`` drawn through format ``fmt`` with ``values``, as plain text."""
     with fset.held():
         assert fset.set_entry(entry.name, fmt) is None
-        return entry.plain(**values)
+        return entry.line(colour=False, **values)
 
 
 def _shipped_formats() -> dict[str, str]:
@@ -58,7 +63,7 @@ def test_every_shipped_fset_format_draws_its_entry_s_own_words():
             continue
         values = _sample(entry)
         drawn = _drawn(entry, fset.defaults()[name], values)
-        expected = msgs.banner(entry.text(**values)) if entry.banner else entry.text(**values)
+        expected = _banner(entry.text(**values)) if entry.banner else entry.text(**values)
         if drawn != expected.rstrip(" "):
             changed[name] = (drawn, expected)
     assert changed == {}
@@ -69,5 +74,5 @@ def test_an_entry_drawn_through_its_default_format_reads_as_its_text(name):
     entry = msgs.ENTRIES[name]
     values = _sample(entry)
     drawn = _drawn(entry, entry.default_format(), values)
-    expected = msgs.banner(entry.text(**values)) if entry.banner else entry.text(**values)
+    expected = _banner(entry.text(**values)) if entry.banner else entry.text(**values)
     assert drawn == expected.rstrip(" ")

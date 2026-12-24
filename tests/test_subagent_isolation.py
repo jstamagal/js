@@ -17,7 +17,7 @@ from js.memory import load_replay_messages
 from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
-from js.toolkit.registry import build_default_registry, select
+from js.toolkit.registry import build_default_registry
 from js.toolkit.subagents import task
 
 
@@ -692,7 +692,7 @@ def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path)
-    parent.tool_registry = select(["shell:lazy", "write:lazy"])
+    parent.tool_registry = build_default_registry().select(["shell:lazy", "write:lazy"])
     seen: dict[str, list[str]] = {}
 
     def completion_stub(**kwargs):

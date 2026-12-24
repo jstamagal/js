@@ -37,6 +37,9 @@ Nothing in the turn path writes to stdout. It emits an `OutputEvent`:
     fields{} named values (rich hooks, structured logs)
     text?   optional default rendering (fallback when no hook fires)
 
+(`js/output.py` has the name and the fields; source, args and text wait for
+the hooks that read them.)
+
 - js ships a DEFAULT irciipy script that formats each event. **No hardcoded
   English in the hot path.**
 - Example — `/set` list does NOT print rows. It emits `set_row` events with

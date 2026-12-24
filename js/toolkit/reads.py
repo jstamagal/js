@@ -10,9 +10,9 @@ are remembered so a repeated read can name the earlier one instead.
 from __future__ import annotations
 
 import contextvars
-import hashlib
 import itertools
 import json
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +43,8 @@ def require_read(context: ToolContext, path: Path, action: str, **kwargs: Any) -
     return context.reads.require(path, action, **kwargs) if context.file_require_read else None
 
 
-def _merge_line_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+def merge_line_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``ranges`` in order, those that touch or overlap made one."""
     merged: list[tuple[int, int]] = []
     for start, end in sorted(ranges):
         if not merged or start > merged[-1][1] + 1:
@@ -51,6 +52,27 @@ def _merge_line_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
         else:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
     return merged
+
+
+def _covers(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
+    """Whether merged ``ranges`` hold every line from ``start`` to ``end``."""
+    return start > end or any(low <= start and end <= high for low, high in ranges)
+
+
+def _shared_prefix(one: str, other: str) -> int:
+    """How many characters ``one`` and ``other`` start with in common."""
+    low, high = 0, min(len(one), len(other))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if one[low:middle] == other[low:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+# The number a line of a numbered read starts with.
+_LINE_NUMBER = re.compile(r"^(\d+)\|", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -65,14 +87,28 @@ class Coverage:
 
 
 @dataclass
-class _ReadWindow:
-    """One path's read coverage since the runtime last settled reads: the
-    coverage before the first of those reads, and what each read call added."""
+class _FileRead:
+    """What the model has seen of one content of one file."""
 
     content_hash: str
-    base_ranges: list[tuple[int, int]]
-    base_whole: bool
-    reads: dict[str, tuple[list[tuple[int, int]], bool]] = field(default_factory=dict)
+    ranges: list[tuple[int, int]] = field(default_factory=list)
+    whole: bool = False
+    total_lines: int | None = None
+    # The ranges, and whether it was the whole file, that each read call
+    # since the runtime last settled reads added. The runtime can clip a
+    # read's text after the handler returns; its share is then narrowed and
+    # what every other read delivered stays.
+    calls: dict[str, tuple[list[tuple[int, int]], bool]] = field(default_factory=dict)
+    # Line reads whose whole text reached the model: a read key (content
+    # hash, first line, last line, numbered) maps to the read call's id and
+    # the text it returned.
+    shown: dict[tuple, tuple[str, str]] = field(default_factory=dict)
+
+    def coverage(self) -> Coverage:
+        ranges = merge_line_ranges([*self.ranges, *(span for spans, _whole in self.calls.values() for span in spans)])
+        whole = (self.whole or any(whole for _spans, whole in self.calls.values())
+                 or (self.total_lines is not None and _covers(ranges, 1, self.total_lines)))
+        return Coverage(self.content_hash, ranges, whole)
 
 
 class ReadLedger:
@@ -82,24 +118,22 @@ class ReadLedger:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._file: Path | None = None
-        self._read_paths: set[Path] = set()
-        self._file_hashes: dict[Path, str] = {}
-        self._read_ranges: dict[Path, list[tuple[int, int]]] = {}
-        self._read_line_totals: dict[Path, int] = {}
-        self._fully_read_paths: set[Path] = set()
+        self._files: dict[Path, _FileRead] = {}
         # The bytes js last knew a file to hold, with their hash: set by read
         # and by every tool that writes the file. A later edit that finds the
         # file changed on disk diffs against this instead of asking for a re-read.
         self._known_content: dict[Path, tuple[str, bytes]] = {}
-        self._read_windows: dict[Path, _ReadWindow] = {}
-        # Line reads whose whole text reached the model. Per path, a read key
-        # (content hash, first line, last line, numbered) maps to the read
-        # call's id and the sha256 of the text it returned.
-        self._shown_reads: dict[Path, dict[tuple, tuple[str, str]]] = {}
         # Reads of the batch still running, by call id: (path, read key,
-        # sha256 of the text). settle moves the ones the runtime delivered
-        # whole into _shown_reads.
+        # text). settle records the ones the runtime delivered whole as shown.
         self._offered_reads: dict[str, tuple[Path, tuple, str]] = {}
+
+    def _record(self, path: Path, content_hash: str) -> _FileRead:
+        """What was seen of ``path`` as ``content_hash`` names it; nothing
+        yet when the reads so far were of other content."""
+        record = self._files.get(path)
+        if record is None or record.content_hash != content_hash:
+            record = self._files[path] = _FileRead(content_hash)
+        return record
 
     def remember(
         self,
@@ -119,63 +153,18 @@ class ReadLedger:
         """
         if whole_file is None:
             whole_file = start_line is None and end_line is None
+        spans: list[tuple[int, int]] = []
+        if whole_file:
+            spans = [(1, total_lines)] if total_lines else []
+        elif start_line is not None and end_line is not None and start_line <= end_line:
+            spans = [(start_line, end_line)]
+        call_id = CALL_ID.get() or f"anonymous-{next(_anonymous_calls)}"
         with self._lock:
-            previous_hash = self._file_hashes.get(path)
-            if previous_hash is not None and previous_hash != content_hash:
-                self._read_ranges.pop(path, None)
-                self._read_line_totals.pop(path, None)
-                self._fully_read_paths.discard(path)
-                self._read_windows.pop(path, None)
-                self._shown_reads.pop(path, None)
-            # The runtime can clip this read's text after the handler returns;
-            # narrow_to_delivered then narrows this call's share and keeps
-            # what earlier and concurrent reads delivered.
-            window = self._read_windows.get(path)
-            if window is None or window.content_hash != content_hash:
-                window = _ReadWindow(content_hash, list(self._read_ranges.get(path, [])),
-                                     path in self._fully_read_paths)
-                self._read_windows[path] = window
-            call_id = CALL_ID.get() or f"anonymous-{next(_anonymous_calls)}"
-            self._read_paths.add(path)
-            self._file_hashes[path] = content_hash
+            record = self._record(path, content_hash)
             if total_lines is not None:
-                self._read_line_totals[path] = max(0, total_lines)
-            if whole_file:
-                window.reads[call_id] = ([(1, total_lines)] if total_lines else [], True)
-                self._fully_read_paths.add(path)
-                if total_lines:
-                    self._read_ranges[path] = [(1, total_lines)]
-            elif start_line is None or end_line is None or end_line < start_line:
-                window.reads[call_id] = ([], False)
-            else:
-                window.reads[call_id] = ([(start_line, end_line)], False)
-                ranges = [*self._read_ranges.get(path, []), (start_line, end_line)]
-                self._read_ranges[path] = _merge_line_ranges(ranges)
-                total = self._read_line_totals.get(path)
-                if total == 0 or (total is not None and self._ranges_cover(path, 1, total)):
-                    self._fully_read_paths.add(path)
+                record.total_lines = total_lines
+            record.calls[call_id] = (spans, whole_file)
             self._save()
-
-    def _ranges_cover(
-        self,
-        path: Path,
-        start: int,
-        end: int,
-        seen_ranges: list[tuple[int, int]] | None = None,
-    ) -> bool:
-        with self._lock:
-            if seen_ranges is None and path in self._fully_read_paths:
-                return True
-            cursor = start
-            for seen_start, seen_end in seen_ranges if seen_ranges is not None else self._read_ranges.get(path, []):
-                if seen_end < cursor:
-                    continue
-                if seen_start > cursor:
-                    return False
-                cursor = max(cursor, seen_end + 1)
-                if cursor > end:
-                    return True
-            return cursor > end
 
     def remember_content(self, path: Path, content_hash: str, data: bytes) -> None:
         """Keep *data* as the content of *path* that *content_hash* names."""
@@ -200,15 +189,17 @@ class ReadLedger:
         it, read other content than ``content_hash``, or has not seen every
         line of ``line_ranges`` (checked against ``seen_ranges`` when given);
         None when it has."""
-        with self._lock:
-            if path not in self._read_paths:
-                return f'ERROR: {path} has not been read in this session; read it before attempting to {action}.'
-            known_hash = self._file_hashes.get(path)
-            if content_hash is not None and known_hash != content_hash:
-                return (
-                    f'ERROR: {path} changed since it was read (hash {known_hash} when read, {content_hash} now); read it again before attempting to {action}.'
-                )
-            unseen = [span for span in line_ranges or [] if not self._ranges_cover(path, *span, seen_ranges)]
+        seen = self.coverage(path)
+        if seen.content_hash is None:
+            return f'ERROR: {path} has not been read in this session; read it before attempting to {action}.'
+        if content_hash is not None and seen.content_hash != content_hash:
+            return (
+                f'ERROR: {path} changed since it was read (hash {seen.content_hash} when read, {content_hash} now); read it again before attempting to {action}.'
+            )
+        if seen_ranges is None and seen.whole:
+            return None
+        ranges = seen.ranges if seen_ranges is None else seen_ranges
+        unseen = [span for span in line_ranges or [] if not _covers(ranges, *span)]
         if unseen:
             rendered = ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in unseen)
             return (
@@ -220,25 +211,20 @@ class ReadLedger:
     def paths(self) -> list[Path]:
         """Every path the model has read."""
         with self._lock:
-            return list(self._read_paths)
+            return list(self._files)
 
     def coverage(self, path: Path) -> Coverage:
         """What the model has seen of ``path``."""
         with self._lock:
-            return Coverage(self._file_hashes.get(path), list(self._read_ranges.get(path, [])),
-                            path in self._fully_read_paths)
+            record = self._files.get(path)
+            return record.coverage() if record is not None else Coverage(None, [], False)
 
     def content_as_read(self, path: Path) -> tuple[str, bytes] | None:
         """The hash and bytes of the content the model read of ``path``, when
         js still holds that content; None otherwise."""
         with self._lock:
-            if path not in self._read_paths:
-                return None
-            known_hash = self._file_hashes.get(path)
-            cached = self._known_content.get(path)
-        if cached is None or cached[0] != known_hash:
-            return None
-        return cached
+            record, known = self._files.get(path), self._known_content.get(path)
+        return known if record is not None and known is not None and known[0] == record.content_hash else None
 
     def replace(
         self,
@@ -255,29 +241,15 @@ class ReadLedger:
             # Reads recorded before this replacement no longer describe the
             # coverage, so a later clip of one of them changes nothing, and
             # none of them is the read a later one repeats.
-            self._read_windows.pop(path, None)
-            self._forget_shown_reads(path)
-            self._read_paths.add(path)
-            self._file_hashes[path] = content_hash
-            self._read_ranges[path] = _merge_line_ranges(ranges)
-            self._read_line_totals[path] = max(0, total_lines)
-            if whole_file:
-                self._fully_read_paths.add(path)
-            else:
-                self._fully_read_paths.discard(path)
+            self._files[path] = _FileRead(content_hash, merge_line_ranges(ranges), whole_file, total_lines)
+            self._offered_reads = {call_id: offer for call_id, offer in self._offered_reads.items() if offer[0] != path}
             self._save()
 
     def clear(self) -> None:
         """Forget every read."""
         with self._lock:
-            self._read_paths.clear()
-            self._file_hashes.clear()
-            self._read_ranges.clear()
-            self._read_line_totals.clear()
-            self._fully_read_paths.clear()
+            self._files.clear()
             self._known_content.clear()
-            self._read_windows.clear()
-            self._shown_reads.clear()
             self._offered_reads.clear()
 
     def persist_to(self, file: Path | None) -> None:
@@ -286,52 +258,44 @@ class ReadLedger:
         previous process recorded there. None keeps it in memory only."""
         with self._lock:
             self._file = file
-            self._load()
+            if file is not None:
+                self._load(file)
 
     def _save(self) -> None:
         """Write the coverage to the ledger's file. Caller holds _lock."""
         if self._file is None:
             return
-        rows = {
-            str(path): {
-                "hash": self._file_hashes[path],
-                "ranges": self._read_ranges.get(path, []),
-                "total": self._read_line_totals.get(path),
-                "whole": path in self._fully_read_paths,
-            }
-            for path in self._read_paths
-            if path in self._file_hashes
-        }
+        rows = {}
+        for path, record in self._files.items():
+            seen = record.coverage()
+            rows[str(path)] = {"hash": seen.content_hash, "ranges": seen.ranges, "total": record.total_lines,
+                               "whole": seen.whole}
         try:
             atomic.write(self._file, json.dumps(rows, separators=(",", ":")).encode("utf-8"))
         except OSError:
             pass
 
-    def _load(self) -> None:
-        """Coverage a previous process recorded in the ledger's file. A file
-        that changed since stays gated: its hash no longer matches. Caller
-        holds _lock."""
+    def _load(self, file: Path) -> None:
+        """Coverage a previous process recorded in ``file``. A file that
+        changed since stays gated: its hash no longer matches. Caller holds
+        _lock."""
         try:
-            rows = json.loads(self._file.read_text(encoding="utf-8")) if self._file is not None else {}
+            rows = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
         if not isinstance(rows, dict):
             return
         for raw, row in rows.items():
             try:
-                path, content_hash = Path(raw), str(row["hash"])
+                content_hash, total = str(row["hash"]), row.get("total")
                 ranges = [(int(start), int(end)) for start, end in row.get("ranges") or []]
-                total = row.get("total")
             except (KeyError, TypeError, ValueError):
                 continue
-            self._read_paths.add(path)
-            self._file_hashes[path] = content_hash
-            if ranges:
-                self._read_ranges[path] = _merge_line_ranges(ranges)
+            record = self._record(Path(raw), content_hash)
+            record.ranges = merge_line_ranges([*record.ranges, *ranges])
+            record.whole = record.whole or bool(row.get("whole"))
             if isinstance(total, int):
-                self._read_line_totals[path] = total
-            if row.get("whole"):
-                self._fully_read_paths.add(path)
+                record.total_lines = total
 
     def narrow_to_delivered(self, path: Path, raw: str, delivered: str,
                             call_id: str | None = None) -> None:
@@ -342,40 +306,16 @@ class ReadLedger:
         the numbered lines fully present in the shared prefix, so a later edit is
         never authorized against lines the model never received. ``call_id``
         names the read call; it defaults to the call running in this thread."""
-        limit = 0
-        upper = min(len(raw), len(delivered))
-        while limit < upper and raw[limit] == delivered[limit]:
-            limit += 1
-        # A clip can land mid-line; that line's content was only partly shown.
-        complete = raw[:limit].rsplit("\n", 1)[0]
-        seen: list[tuple[int, int]] = []
-        for line in complete.splitlines():
-            head, separator, _text = line.partition("|")
-            if separator and head.isdigit():
-                number = int(head)
-                seen.append((number, number))
         call_id = call_id or CALL_ID.get()
         with self._lock:
-            if call_id is not None:
-                self._offered_reads.pop(call_id, None)
-            window = self._read_windows.get(path)
-            if window is None or call_id not in window.reads:
+            self._offered_reads.pop(call_id, None)
+            record = self._files.get(path)
+            if record is None or call_id not in record.calls:
                 return
-            # Restrict only this read's contribution: keep the coverage that
-            # predates the window and every other read's share, so a clip
-            # cannot revoke lines another read delivered in full.
-            window.reads[call_id] = (seen, False)
-            merged = _merge_line_ranges(
-                [*window.base_ranges, *(span for ranges, _whole in window.reads.values() for span in ranges)]
-            )
-            if merged:
-                self._read_ranges[path] = merged
-            else:
-                self._read_ranges.pop(path, None)
-            if window.base_whole or any(whole for _ranges, whole in window.reads.values()):
-                self._fully_read_paths.add(path)
-            else:
-                self._fully_read_paths.discard(path)
+            # A clip can land mid-line; that line's content was only partly shown.
+            complete = raw[:_shared_prefix(raw, delivered)].rpartition("\n")[0]
+            numbers = map(int, _LINE_NUMBER.findall(complete))
+            record.calls[call_id] = (merge_line_ranges([(number, number) for number in numbers]), False)
             self._save()
 
     def settle(self) -> None:
@@ -383,9 +323,12 @@ class ReadLedger:
         batch delivered whole as shown. The runtime calls it once a batch's
         results are final, after the last clip."""
         with self._lock:
-            self._read_windows.clear()
-            for call_id, (path, key, digest) in self._offered_reads.items():
-                self._shown_reads.setdefault(path, {})[key] = (call_id, digest)
+            for record in self._files.values():
+                if record.calls:
+                    seen = record.coverage()
+                    record.ranges, record.whole, record.calls = seen.ranges, seen.whole, {}
+            for call_id, (path, key, text) in self._offered_reads.items():
+                self._files[path].shown[key] = (call_id, text)
             self._offered_reads.clear()
 
     def shown_by(self, path: Path, key: tuple) -> str | None:
@@ -396,7 +339,8 @@ class ReadLedger:
         if not FOR_MODEL.get():
             return None
         with self._lock:
-            entry = self._shown_reads.get(path, {}).get(key)
+            record = self._files.get(path)
+            entry = record.shown.get(key) if record is not None else None
         return entry[0] if entry else None
 
     def offer(self, path: Path, key: tuple, text: str) -> None:
@@ -407,9 +351,8 @@ class ReadLedger:
         call_id = CALL_ID.get()
         if call_id is None or not FOR_MODEL.get():
             return
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         with self._lock:
-            self._offered_reads[call_id] = (path, key, digest)
+            self._offered_reads[call_id] = (path, key, text)
 
     def keep_shown(self, results: dict[str, str]) -> None:
         """Keep the shown reads whose text is still in the model's history.
@@ -418,19 +361,6 @@ class ReadLedger:
         for them. A read whose result was cleared, summarised or dropped is
         forgotten, so a later read of the same lines returns them in full."""
         with self._lock:
-            for path in list(self._shown_reads):
-                kept = {
-                    key: (call_id, digest)
-                    for key, (call_id, digest) in self._shown_reads[path].items()
-                    if call_id in results
-                    and hashlib.sha256(results[call_id].encode("utf-8")).hexdigest() == digest
-                }
-                if kept:
-                    self._shown_reads[path] = kept
-                else:
-                    del self._shown_reads[path]
-
-    def _forget_shown_reads(self, path: Path) -> None:
-        self._shown_reads.pop(path, None)
-        for call_id in [cid for cid, offer in self._offered_reads.items() if offer[0] == path]:
-            del self._offered_reads[call_id]
+            for record in self._files.values():
+                record.shown = {key: (call_id, text) for key, (call_id, text) in record.shown.items()
+                                if results.get(call_id) == text}

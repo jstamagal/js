@@ -6,9 +6,10 @@ from __future__ import annotations
 import json
 import shlex
 
+import pytest
 from repl_driver import run_async, stub_screen, turn_stub
 
-from js import cli
+from js import cli, logins
 from js.config import from_env
 from js.memory import load_replay_messages
 
@@ -60,6 +61,31 @@ def test_leaving_the_repl_prints_the_resume_command(monkeypatch, tmp_path, capsy
     assert _repl(monkeypatch, tmp_path, ["--session", "kept"], ["hello"], run_turn=_reply) == 0
 
     assert _resume_args(capsys.readouterr().out)[-2:] == ["--session", "kept"]
+
+
+@pytest.mark.parametrize("model", ["deepseek/x", "openrouter/google/x"], ids=["login", "environment key"])
+@pytest.mark.parametrize("after", [[], ["more"]], ids=["unused", "used"])
+def test_the_resume_command_comes_back_on_the_model_switched_to(monkeypatch, tmp_path, capsys, model, after):
+    monkeypatch.setattr(logins, "_CONFIG_DIR_OVERRIDE", tmp_path / "login-store")
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="saved-key"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    assert _repl(monkeypatch, tmp_path, ["--model", "cliapiproxy/claude-opus-5"],
+                 ["hello", f"/model {model}", *after], run_turn=_reply) == 0
+    args = _resume_args(capsys.readouterr().out)
+    ran = []
+
+    def record(cfg, system, messages, *a, **k):
+        ran.append((cfg.provider_id, cfg.model))
+        _reply(cfg, system, messages)
+
+    assert _repl(monkeypatch, tmp_path, args[1:], ["again"], run_turn=record) == 0
+    assert ran == [tuple(model.split("/", 1))]
+
+
+def test_the_resume_command_keeps_the_run_options(monkeypatch, tmp_path, capsys):
+    assert _repl(monkeypatch, tmp_path, ["--no-tools", "--session", "kept"], ["hello"], run_turn=_reply) == 0
+
+    assert "--no-tools" in _resume_args(capsys.readouterr().out)
 
 
 def test_no_resume_hint_for_a_session_with_nothing_in_it(monkeypatch, tmp_path, capsys):

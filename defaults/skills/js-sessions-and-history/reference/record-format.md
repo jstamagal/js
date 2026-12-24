@@ -61,7 +61,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
-| `prompt_seen:<sha256[:16]>` | every saved launch (REPL, `-p`, a subagent) | none; a changed hash adds the `prompt-changed` reminder |
+| `prompt_seen:<sha256[:16]>` | a saved launch (REPL, `-p`, a subagent) whose prompt files differ from the last hash; written once the model has the reminder | none; a changed hash adds the `prompt-changed` reminder |
 | `tool_list:{"version":1,"agent_id","specs"}` | the chat's first model call (again only when a surface without `tool_discovery` changes) | none; every later call and launch sends these tool specs byte for byte |
 | `turn_mode:repl` / `turn_mode:-p` | when the turn mode changes | none; adds the `mode-switch` reminder |
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
@@ -137,8 +137,8 @@ records; replay builds them from the compaction mark.
 - `content`: answer text (`""` when it only calls tools).
 - `tool_calls`: `[{"id","type":"function","function":{"name","arguments":"<raw JSON string>"}}]`.
 - `reasoning_content` (plain reasoning), `reasoning_parts`, `reasoning_layout`,
-  `reasoning_blocks`, `reasoning_from` (signed reasoning, replayed only to the
-  same provider+model), `provider_metadata`.
+  `part_metadata`, `reasoning_blocks`, `reasoning_from` (signed reasoning and
+  Responses item ids, replayed only to the same provider+model), `provider_metadata`.
 - `incomplete_reason`: `cancelled`, `max_output_tokens`, `content_filter`.
 - The model is in the record's `stamp`, not in the message; tokens are in `usage`
   records.

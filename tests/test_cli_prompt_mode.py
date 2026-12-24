@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from repl_driver import record_turns, stub_screen, turn_stub, type_into_js
-from turn_driver import config, js, reply
+from turn_driver import CountedTokens, config, js, reply
 
 from js import (
     bench,
@@ -721,7 +721,7 @@ def test_prompt_mode_auto_compact_uses_model_override_for_same(monkeypatch, tmp_
     seen: list[str] = []
 
     def run_turn_stub(cfg, system, messages, telemetry, **kwargs):
-        monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 120_000, raising=False)
+        monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(120_000))
         messages.insert(0, {"role": "user", "content": "previous history " * 200})
         messages.append({"role": "assistant", "content": "PROMPT_COMPACT_OK"})
 
@@ -756,28 +756,28 @@ def test_cli_refresh_model_catalog_flag_exits_after_forced_refresh(monkeypatch):
     assert seen == ["forced"]
 
 
-def test_prompt_mode_reasoning_off_and_maxout_forward_explicit_overrides(monkeypatch, tmp_path, capsys):
+def test_prompt_mode_reasoning_and_max_out_flags_beat_the_agent_and_the_environment(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JS_REASONING", "high")
-    prompts = tmp_path / "prompts"
-    prompts.mkdir()
-    (prompts / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-    cfg = replace(_prompt_cfg(tmp_path, prompts, "knobs"), reasoning_effort="high", max_output_tokens=99)
+    monkeypatch.setenv("JS_OUTPUT_TOKENS_MAX", "98")
+    agent = tmp_path / ".js" / "etc" / "agents" / "knobs"
+    agent.mkdir(parents=True)
+    (agent / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    (agent / "agent.yaml").write_text("reasoning: high\nmax_tokens: 99\ntools: []\n", encoding="utf-8")
     seen: dict[str, object] = {}
 
     def completion_stub(**kwargs):
-        seen["reasoning_effort_present"] = "reasoning_effort" in kwargs
+        seen["reasoning_effort"] = kwargs["reasoning_effort"]
         seen["max_output_tokens"] = kwargs["max_output_tokens"]
         return reply(text="KNOBS_OK")
 
-    monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
-    actual = js(monkeypatch, "--reasoning", "off", "--max-out", "321", "-p", "hi")
+    actual = js(monkeypatch, "-a", "knobs", "--reasoning", "off", "--max-out", "321", "-p", "hi")
 
     assert actual == 0
     assert capsys.readouterr().out.splitlines()[0] == "KNOBS_OK"
-    assert seen == {"reasoning_effort_present": True, "max_output_tokens": 321}
+    assert seen == {"reasoning_effort": "off", "max_output_tokens": 321}
 
 
 def test_warn_missing_binaries_once_per_binary(monkeypatch, capsys):
@@ -1026,7 +1026,7 @@ def _auto_state(cfg: Config) -> ReplState:
 def test_auto_compact_ineligible_history_remains_silent(monkeypatch, tmp_path, capsys):
     compact = AsyncMock(side_effect=AssertionError("a history with nothing to summarize is left alone"))
     monkeypatch.setattr(cli.compaction, "compact_now", compact)
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 95, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(95))
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
     state.messages[:] = [{"role": "user", "content": "hi"}]
@@ -1037,7 +1037,7 @@ def test_auto_compact_ineligible_history_remains_silent(monkeypatch, tmp_path, c
 
 def test_auto_compact_noops_when_disabled_or_paused(monkeypatch, tmp_path, capsys):
     calls: list[dict] = []
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 95, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(95))
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
 
     disabled = _auto_compact_cfg(tmp_path, compact={"COMPACTION_AUTO": False})
@@ -1057,11 +1057,11 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 49, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(49))
     _auto_compact(cfg, state)
     assert capsys.readouterr().out == ""
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 50, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(50))
     _auto_compact(cfg, state)
     first = capsys.readouterr().out
     _auto_compact(cfg, state)
@@ -1070,10 +1070,10 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     assert second == ""
     assert calls == []
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 40, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(40))
     _auto_compact(cfg, state)
     assert state.auto_compact.notified is False
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 50, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(50))
     _auto_compact(cfg, state)
     assert _armed(capsys.readouterr().out, 0.50)
 
@@ -1085,7 +1085,7 @@ def test_auto_compact_uses_active_model_for_same(monkeypatch, tmp_path):
         seen.append(cfg.model)
         return msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 80, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(80))
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=compact_stub))
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
@@ -1106,9 +1106,9 @@ def test_auto_compact_triggers_at_80_and_forces_at_90(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=compact_stub))
     cfg = _auto_compact_cfg(tmp_path)
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 80, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(80))
     _auto_compact(cfg, _auto_state(cfg))
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 90, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(90))
     _auto_compact(cfg, _auto_state(cfg))
 
     assert [call["forced"] for call in calls] == [False, True]
@@ -1117,14 +1117,14 @@ def test_auto_compact_triggers_at_80_and_forces_at_90(monkeypatch, tmp_path):
 def test_auto_compact_measures_fullness_after_truncated_replies(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 10, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(10))
     monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_incomplete_reason", "max_output_tokens", raising=False)
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
     for _ in range(3):
         _auto_compact(cfg, state)
     assert calls == []
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 95, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(95))
     _auto_compact(cfg, state)
     assert len(calls) == 1
     assert calls[0]["forced"] is True
@@ -1136,22 +1136,22 @@ def test_auto_compact_pauses_after_two_consecutive_fires_and_resets_below_trigge
     cfg = _auto_compact_cfg(tmp_path)
     state = _auto_state(cfg)
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 80, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(80))
     _auto_compact(cfg, state)
     assert state.auto_compact.consecutive == 1
     assert state.auto_compact.paused is False
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 80)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(80))
     _auto_compact(cfg, state)
     assert state.auto_compact.consecutive == 2
     assert state.auto_compact.paused is True
     _auto_compact(cfg, state)
     assert len(calls) == 2
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 79, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(79))
     _auto_compact(cfg, state)
     assert state.auto_compact.consecutive == 0
     assert state.auto_compact.paused is False
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 80, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(80))
     _auto_compact(cfg, state)
     assert len(calls) == 3
 
@@ -1176,7 +1176,7 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
     ):
         cfg = _auto_compact_cfg(tmp_path, compact=compact)
         monkeypatch.setattr(context_window, "resolve_context_window", lambda _model, _provider, _base_url=None: 131072)
-        monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 104858, raising=False)  # ~80% of mocked metadata window
+        monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(104858))  # ~80% of mocked metadata window
         _auto_compact(cfg, _auto_state(cfg))
 
     assert len(calls) == 2
@@ -1187,7 +1187,7 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
 
 def test_auto_compact_string_false_values_disable_auto(monkeypatch, tmp_path, capsys):
     calls: list[dict] = []
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 95, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(95))
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
 
     for raw in ("false", "0", "off", "no"):
@@ -1217,7 +1217,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
     )
     cfg = replace(cfg, max_output_tokens=8_000)
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 79_000, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(79_000))
     _auto_compact(cfg, _auto_state(cfg))
 
     assert len(calls) == 1
@@ -1239,7 +1239,7 @@ def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):
     )
     cfg = replace(cfg, max_output_tokens=128_000)
 
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 260_000, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(260_000))
     _auto_compact(cfg, _auto_state(cfg))
 
     # Same 260k now measured against 237,904 -> over 100%, compaction fires.
@@ -1257,7 +1257,7 @@ def test_context_window_fallback_only_applies_when_the_model_is_unknown(monkeypa
     )
     cfg = replace(cfg, max_output_tokens=128_000)
     # 300k is 81% of a 370k pin but 29% of the real 1.05M window.
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 300_000, raising=False)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(300_000))
     _auto_compact(cfg, _auto_state(cfg))
     assert calls == []
 
