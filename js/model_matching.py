@@ -27,6 +27,22 @@ def name_key(value: str) -> str:
     return key.replace("_", "-").replace(".", "-")
 
 
+_DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
+_VERSION = re.compile(r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])")
+
+
+def family_version(name: str) -> tuple[str, tuple[int, ...]]:
+    """The family a model belongs to, its name without version and date, and
+    its version: `cpa/x/gpt-5.6-luna` is ("gpt-luna", (5, 6)) and
+    `claude-haiku-4-5-20251001` ("claude-haiku", (4, 5)). () for no version."""
+    key = _DATE.sub("", name_key(name))
+    found = _VERSION.search(key)
+    if found is None:
+        return key, ()
+    words = (key[:found.start()] + "-" + key[found.end():]).split("-")
+    return "-".join(filter(None, words)), tuple(map(int, found[1].split("-")))
+
+
 def without_effort(value: str) -> str:
     return _EFFORT.sub("", value)
 

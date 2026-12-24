@@ -278,14 +278,18 @@ file, from the environment it started in (which wins), or nowhere, with its
 value masked as PARANOID_MODE masks keys. Enter edits a key in place (the file
 stays mode 600), `a` adds one, `d` clears one after asking.
 
-Roles gives each model role (`js.model_roles`) a model and an effort. DEFAULT
-is js's main model and effort, the `MODEL` and `EFFORT` settings, shown as
-`provider/model · effort`; a role without a model of its own shows `auto →`
-the model it falls back to. Enter opens a model picker of every kept
-`provider/model` with its context window and price where the model catalog
-knows them (type to search, Tab to pick a provider, a typed id no login lists
-can be used as typed), then the effort list. `e` changes only the effort, `n`
-adds a role, `d` takes a stock role back to auto or removes one of your own.
+Roles gives each model role (`js.model_roles`) its models and an effort. DEFAULT
+is js's main model and effort, the `MODEL` and `EFFORT` settings. Each row shows
+what the role runs on now as `provider/model · effort`; a role without a model of
+its own shows `auto →` the model it falls back to. Enter opens the role's choices
+in order, with what each one is here and which one runs now: `f` adds a family
+from a version up (`gpt-luna >= 6`), out of those your logins list, `m` adds one
+model, Enter changes the row, `K` and `J` move it up and down, `d` removes it.
+On DEFAULT, and on a role with no choices yet, Enter goes to the model picker:
+every kept `provider/model` with its context window and price where the model
+catalog knows them (type to search, Tab to pick a provider, a typed id no login
+lists can be used as typed), then the effort list. `e` changes only the effort,
+`n` adds a role, `d` takes a stock role back to auto or removes one of your own.
 Roles are written to `~/.js/settings.json`.
 
 Settings holds every setting `/set` changes, in the tabs and sections of

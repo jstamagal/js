@@ -7,8 +7,9 @@ Four tabs, each a stack of views (`js.login_tui_kit.View`):
              defaults, test it, rename or remove it (`js.login_tui_providers`).
   Keys       the keys js asks for at install (`install.KEYS`) and any other
              name in ~/.js/etc/auth/.env, edited in place.
-  Roles      a model and an effort per role (`js.model_roles`); DEFAULT is
-             js's main model and effort, MODEL and EFFORT.
+  Roles      the models, in order of choice, and an effort per role
+             (`js.model_roles`); DEFAULT is js's main model and effort,
+             MODEL and EFFORT.
   Settings   every setting `/set` changes, in tabs and sections, each
              described for a human, saved to ~/.js/settings.json at once
              (`js.login_tui_settings`).
@@ -70,7 +71,9 @@ from .login_tui_kit import (
     TRACK,
     Body,
     Line,
+    ListPicker,
     ListView,
+    PickItem,
     PromptView,
     View,
     described,
@@ -298,40 +301,41 @@ class KeysView(ListView):
 
 @dataclass(frozen=True)
 class RoleRow:
-    """A role: its own (model, effort), or else what it falls back to."""
+    """A role: its own (choices, effort), None when it has none, and what it
+    runs on here (`model_roles.resolve`), its own or one it falls back to."""
 
     name: str
     use: str
-    own: tuple[str, str | None] | None
+    own: tuple[str | list[str], str | None] | None
     auto: model_roles.Assignment | None
 
 
 def role_rows(settings: dict | None) -> list[RoleRow]:
     """Every role `model_roles.names` gives, in its order."""
-    rows: list[RoleRow] = []
-    for name in model_roles.names(settings):
-        own = model_roles.own(name, settings)
-        known = model_roles.BY_NAME.get(name)
-        rows.append(RoleRow(name, known.use if known else "", own,
-                            None if own is not None else model_roles.resolve(name, settings)))
-    return rows
+    known = model_roles.listed()
+    return [RoleRow(name, role.use if (role := model_roles.BY_NAME.get(name)) else "", model_roles.own(name, settings),
+                    model_roles.resolve(name, settings, known=known)) for name in model_roles.names(settings)]
+
+
+def _joined(model: str | list[str]) -> str:
+    return ", ".join(model_roles.choices(model))
 
 
 def role_cell(row: RoleRow) -> Line:
-    """A role's model and effort: `provider/model · effort`, or what it falls
-    back to."""
-    if row.own is not None:
-        model, effort = row.own
-        provider, slash, bare = model.partition("/")
-        parts: Line = [("quiet", provider + slash), ("value", bare)] if slash else [("value", model)]
-        return parts + ([("quiet", " · "), ("money", effort)] if effort else [])
-    if row.auto is not None:
+    """What a role runs on: `provider/model · effort`, and of how many
+    choices, or what it falls back to."""
+    if row.auto is None:
+        return [("quiet", msgs.LOGIN_ROLE_UNSET.text())] if row.own is None else [("bad", msgs.LOGIN_CHOICE_NOTHING.text())]
+    if row.own is None:
         return [("quiet", msgs.LOGIN_ROLE_AUTO.text(model=row.auto.model))]
-    return [("quiet", msgs.LOGIN_ROLE_UNSET.text())]
+    provider, slash, bare = row.auto.model.partition("/")
+    count = len(model_roles.choices(row.own[0]))
+    return ([("quiet", provider + slash), ("value", bare)] + ([("quiet", " · "), ("money", row.own[1])] if row.own[1] else [])
+            + ([("quiet", " " + msgs.LOGIN_ROLE_CHOICES.text(count=count))] if count > 1 else []))
 
 
 class RolesView(ListView):
-    """Each role's model and effort; DEFAULT first, as js's main model."""
+    """What each role runs on and its effort; DEFAULT first, as js's main model."""
 
     adds = (msgs.LOGIN_NEW_ROLE,)
 
@@ -372,6 +376,8 @@ class RolesView(ListView):
         else:
             text = msgs.LOGIN_ROLE_CUSTOM_HELP.text(role=row.name)
         extra: list[Line] = []
+        if row.own is not None and row.own[0] != (row.auto and row.auto.model):
+            extra.append([("label", elide(msgs.LOGIN_ROLE_CHOSEN.text(choices=_joined(row.own[0])), room))])
         chain = model_roles.chain(row.name)[1:]
         if chain:
             extra.append([("quiet", elide(msgs.LOGIN_ROLE_FALLS_BACK.text(chain=" → ".join(chain)), room))])
@@ -399,7 +405,7 @@ class RolesView(ListView):
         elif row is None:
             return False
         elif key == "enter":
-            self.assign(row.name)
+            self.open(row.name)
         elif key == "e" and row.own is None:
             self.app.say(msgs.LOGIN_ROLE_NEEDS_MODEL.text(role=row.name), "bad")
         elif key == "e":
@@ -411,16 +417,30 @@ class RolesView(ListView):
         return True
 
     def roles_holding(self, choice: str) -> list[str]:
-        held = [(row.name, row.own[1]) for row in self.rows if row.own is not None and row.own[0] == choice]
+        held = [(row.name, row.own[1]) for row in self.rows
+                if row.own is not None and choice in (*model_roles.choices(row.own[0]), row.auto and row.auto.model)]
         return [name + (f" ({effort})" if effort else "") for name, effort in held]
 
-    def assign(self, role: str) -> None:
+    def open(self, role: str) -> None:
+        """A role's choices, with the model picker over them while it has
+        none; DEFAULT takes one model."""
         own = model_roles.own(role, self.app.collected.settings)
-        self.app.push(ModelPicker(self.app, msgs.LOGIN_FRAME_PICK.text(role=role.upper()),
-                                  lambda model: self.pick_effort(role, model),
-                                  current=own[0] if own else None, roles=self.roles_holding))
+        if role == model_roles.DEFAULT:
+            self.pick_model(role, lambda model: self.pick_effort(role, model), own[0] if own else None)
+            return
+        self.app.push(ChoicesView(self, role))
+        if own is None:
+            def first(model: str) -> None:
+                self.app.pop()
+                self.pick_effort(role, model)
 
-    def pick_effort(self, role: str, model: str) -> None:
+            self.pick_model(role, first)
+
+    def pick_model(self, role: str, on_pick: Callable[[str], None], current: str | None = None) -> None:
+        self.app.push(ModelPicker(self.app, msgs.LOGIN_FRAME_PICK.text(role=role.upper()), on_pick,
+                                  current=current, roles=self.roles_holding))
+
+    def pick_effort(self, role: str, model: str | list[str]) -> None:
         own = model_roles.own(role, self.app.collected.settings)
         current = own[1] if own is not None else None
         if role == model_roles.DEFAULT:
@@ -432,11 +452,13 @@ class RolesView(ListView):
                 current = None
         else:
             inherit, inherit_help = msgs.LOGIN_EFFORT_AUTO.text(), msgs.LOGIN_EFFORT_MEANS_INHERIT.text()
-        self.app.push(EffortPicker(self.app, msgs.LOGIN_FRAME_EFFORT.text(role=role.upper()), role, model, current,
+        runs = next((one for choice in model_roles.choices(model) for one in model_roles.models_of(choice, self.app.listed)),
+                    _joined(model))
+        self.app.push(EffortPicker(self.app, msgs.LOGIN_FRAME_EFFORT.text(role=role.upper()), role, runs, current,
                                    lambda effort: self.save(role, model, effort), inherit=inherit,
                                    inherit_help=inherit_help))
 
-    def save(self, role: str, model: str, effort: str | None) -> None:
+    def save(self, role: str, model: str | list[str], effort: str | None) -> None:
         try:
             model_roles.set_role(self.app.settings_file, role, model, effort)
         except (OSError, ValueError) as exc:
@@ -452,7 +474,7 @@ class RolesView(ListView):
             return
         shown_effort = now[1] or ""
         message = msgs.LOGIN_ROLE_SET_EFFORT if shown_effort else msgs.LOGIN_ROLE_SET
-        self.app.say(message.text(role=role, model=model, effort=shown_effort))
+        self.app.say(message.text(role=role, model=_joined(model), effort=shown_effort))
 
     def ask_new(self) -> None:
         def named(text: str) -> str | None:
@@ -463,7 +485,7 @@ class RolesView(ListView):
                 return msgs.LOGIN_BAD_ROLE_NAME.text(name=name)
             if name in model_roles.names(self.app.collected.settings):
                 return msgs.LOGIN_ROLE_EXISTS.text(role=name)
-            self.assign(name)
+            self.open(name)
             return None
 
         self.app.push(PromptView(self.app, msgs.LOGIN_FRAME_NEW_ROLE.text(), msgs.LOGIN_FIELD_ROLE_NAME.text(), named,
@@ -473,26 +495,142 @@ class RolesView(ListView):
         if row.own is None:
             self.app.say(msgs.LOGIN_ROLE_NOT_SET.text(role=row.name), "bad")
             return
-        custom = row.name not in model_roles.BY_NAME
-
-        def clear() -> None:
-            try:
-                model_roles.set_role(self.app.settings_file, row.name, None)
-            except (OSError, ValueError) as exc:
-                self.app.say(msgs.LOGIN_FAILED.text(error=msgs.of_error(exc)), "bad")
-                return
-            self.app.reload_settings()
-            still = model_roles.own(row.name, self.app.collected.settings)
-            if custom and still is None:
-                self.app.say(msgs.LOGIN_ROLE_REMOVED.text(role=row.name))
-            elif still is None:
-                self.app.say(msgs.LOGIN_ROLE_CLEARED.text(role=row.name))
-            else:
-                self.app.say(msgs.LOGIN_ROLE_STILL.text(role=row.name, model=still[0]))
-
-        question = (msgs.LOGIN_CONFIRM_REMOVE_ROLE if custom else
+        question = (msgs.LOGIN_CONFIRM_REMOVE_ROLE if row.name not in model_roles.BY_NAME else
                     msgs.LOGIN_CONFIRM_CLEAR_DEFAULT if row.name == model_roles.DEFAULT else msgs.LOGIN_CONFIRM_CLEAR_ROLE)
-        self.app.confirm(question.text(role=row.name), clear)
+        self.app.confirm(question.text(role=row.name), lambda: self.unset(row.name))
+
+    def unset(self, role: str) -> None:
+        try:
+            model_roles.set_role(self.app.settings_file, role, None)
+        except (OSError, ValueError) as exc:
+            self.app.say(msgs.LOGIN_FAILED.text(error=msgs.of_error(exc)), "bad")
+            return
+        self.app.reload_settings()
+        still = model_roles.own(role, self.app.collected.settings)
+        if still is not None:
+            self.app.say(msgs.LOGIN_ROLE_STILL.text(role=role, model=_joined(still[0])))
+        else:
+            self.app.say((msgs.LOGIN_ROLE_CLEARED if role in model_roles.BY_NAME else msgs.LOGIN_ROLE_REMOVED).text(role=role))
+
+
+class ChoicesView(ListView):
+    """A role's choices in order, what each is here, and which one js runs now."""
+
+    adds = (msgs.LOGIN_ADD_FAMILY, msgs.LOGIN_ADD_MODEL)
+
+    def __init__(self, roles: RolesView, role: str) -> None:
+        super().__init__(roles.app)
+        self.roles, self.role = roles, role
+
+    @property
+    def rows(self) -> list[str]:  # type: ignore[override]
+        own = model_roles.own(self.role, self.app.collected.settings)
+        return model_roles.choices(own[0]) if own else []
+
+    def title(self) -> Line:
+        return [("title", msgs.LOGIN_FRAME_CHOICES.text(role=self.role.upper())), ("quiet", " · "),
+                ("label", settings_file.shown(self.app.settings_file))]
+
+    def body(self, room: int, height: int) -> Body:
+        rows, listed = self.rows, self.app.listed
+        here = [model_roles.models_of(choice, listed) for choice in rows]
+        runs = next((index for index, models in enumerate(here) if models), None)
+        choice_w = min(max([*map(get_cwidth, rows), 16]), max(16, room - 34))
+
+        def what(choice: str, models: list[str]) -> str:
+            if model_roles.FAMILY.fullmatch(choice):
+                return (msgs.LOGIN_CHOICE_NOTHING if not models else msgs.LOGIN_CHOICE_MORE if len(models) > 1
+                        else msgs.LOGIN_CHOICE_ONE).text(model=models[0] if models else "", more=len(models) - 1)
+            return (msgs.LOGIN_CHOICE_NO_LOGIN if not models else msgs.LOGIN_CHOICE_HERE if choice in listed
+                    else msgs.LOGIN_CHOICE_UNLISTED).text()
+
+        def draw(index: int, choice: str) -> Line:
+            now = index == runs
+            return [("good", ON + " ") if now else ("quiet", OFF + " "), ("quiet", f"{index + 1:>2} "),
+                    ("value", pad(choice, choice_w)), ("", "  "),
+                    ("plain" if here[index] else "bad", what(choice, here[index])),
+                    *([("good", "  " + msgs.LOGIN_CHOICE_RUNS.text())] if now else [])]
+
+        self.cursor = min(self.cursor, len(rows) + len(self.adds) - 1)
+        models = here[self.cursor] if self.cursor < len(rows) else []
+        extra: list[Line] = [[("label", line)] for line in wrap(msgs.LOGIN_CHOICE_ORDER.text(models=", ".join(models)), room)
+                             ] if len(models) > 1 else []
+        return self.listed(rows, draw, foot=described(msgs.LOGIN_CHOICES_HELP.text(), room, extra),
+                           foot_title=[("value", rows[self.cursor])] if self.cursor < len(rows) else [])
+
+    def hints(self) -> str:
+        return msgs.LOGIN_HINT_CHOICES.text()
+
+    def key(self, key: str, data: str = "") -> bool:
+        rows, at = self.rows, self.cursor
+        on = at < len(rows)
+        step = page_keys(key, letters=True)
+        if step is not None:
+            self.move(step)
+        elif key == "escape":
+            self.app.pop()
+        elif key == "f" or key == "enter" and at == len(rows):
+            self.pick_family()
+        elif key == "m" or key == "enter" and at == len(rows) + 1:
+            self.roles.pick_model(self.role, lambda model: self.put(len(rows), model))
+        elif not on:
+            return False
+        elif key == "enter" and (family := model_roles.FAMILY.fullmatch(rows[at])):
+            self.ask_version(at, family[1], family[2])
+        elif key == "enter":
+            self.roles.pick_model(self.role, lambda model: self.put(at, model), rows[at])
+        elif key in ("K", "s-up", "J", "s-down"):
+            to = at + (1 if key in ("J", "s-down") else -1)
+            if 0 <= to < len(rows):
+                rows = [*rows]
+                rows.insert(to, rows.pop(at))
+                self.save(rows, to)
+        elif key in ("d", "delete"):
+            self.app.confirm(msgs.LOGIN_CONFIRM_REMOVE_CHOICE.text(role=self.role, choice=rows[at]),
+                             lambda: self.save([*rows[:at], *rows[at + 1:]], at))
+        elif key == "e":
+            self.roles.pick_effort(self.role, rows)
+        else:
+            return False
+        return True
+
+    def pick_family(self) -> None:
+        """A family out of those the logins' models are of, then its lowest version."""
+        newest = model_roles.families(self.app.listed)
+        family_w = max(map(get_cwidth, newest), default=0) + 2
+        items = [PickItem((family, version), [("value", pad(family, family_w)), ("money", pad(version, 6)), ("quiet", model)],
+                          search=family) for family, (version, model) in newest.items()]
+        self.app.push(ListPicker(self.app, msgs.LOGIN_FRAME_FAMILY.text(role=self.role.upper()), items,
+                                 lambda picked: self.ask_version(len(self.rows), *picked),
+                                 placeholder=msgs.LOGIN_FAMILY_PLACEHOLDER.text()))
+
+    def ask_version(self, at: int, family: str, version: str) -> None:
+        def typed(text: str) -> str | None:
+            choice = f"{family} >= {text.strip()}"
+            if not model_roles.FAMILY.fullmatch(choice):
+                return msgs.LOGIN_BAD_VERSION.text(version=text.strip())
+            self.put(at, choice)
+            return None
+
+        self.app.push(PromptView(self.app, family, msgs.LOGIN_FIELD_VERSION.text(), typed, text=version,
+                                 help_text=msgs.LOGIN_VERSION_HELP.text(family=family)))
+
+    def put(self, at: int, choice: str) -> None:
+        """``choice`` in place ``at``, or under the last one."""
+        rows = self.rows
+        if choice in rows and rows.index(choice) != at:
+            self.cursor = rows.index(choice)
+            self.app.say(msgs.LOGIN_CHOICE_THERE.text(role=self.role, choice=choice), "bad")
+            return
+        self.save([*rows[:at], choice, *rows[at + 1:]], at)
+
+    def save(self, rows: list[str], cursor: int) -> None:
+        if not rows:
+            self.roles.unset(self.role)
+            return
+        own = model_roles.own(self.role, self.app.collected.settings)
+        self.roles.save(self.role, rows[0] if len(rows) == 1 else rows, own[1] if own else None)
+        self.cursor = max(0, min(cursor, len(rows) - 1))
 
 
 # ---------------------------------------------------------------------------
@@ -553,6 +691,8 @@ class LoginScreen:
         self.saved = dict(sorted(logins.load_logins().items()))
         self.known = {pid: providers.provider_for_login(pid) for pid in self.saved}
         self.cache = logins.load_model_cache()
+        self.listed = model_roles.listed()
+        self.roles = role_rows(self.collected.settings)
         self.file_values = _read_env(self.env_file)
         self.keys = key_rows(self.file_values, self.environ)
 

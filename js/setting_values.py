@@ -209,6 +209,12 @@ def _model_policy(value: Any) -> None:
     model_policy.parse(value)
 
 
+def _model_roles(value: Any) -> None:
+    from . import model_roles
+
+    model_roles.check(value)
+
+
 def _tool_profiles(value: Any) -> None:
     from . import model_profiles
 
@@ -243,7 +249,8 @@ _ENV_NAMES = _strings(msgs.EXPECTED_ENV_NAMES)
 
 # What a JSON setting's value must be beside JSON.
 _JSON: dict[str, Callable[[Any], Any]] = {
-    "TOOL_ALIASES": _alias_profiles, "MODEL_POLICY": _model_policy, "TOOL_PROFILES": _tool_profiles,
+    "TOOL_ALIASES": _alias_profiles, "MODEL_POLICY": _model_policy, "MODEL_ROLES": _model_roles,
+    "TOOL_PROFILES": _tool_profiles,
     "SHELL_ENV_KEEP": _ENV_NAMES, "TOOLS_QUIET": _ENV_NAMES, "SHELL_QUIET": _ENV_NAMES,
     "SKILLS_DISABLED": _strings(msgs.EXPECTED_SKILL_NAMES),
     "DRY_SEQUENCE_BREAKERS": _strings(msgs.EXPECTED_STRING_LIST, lambda item: True),

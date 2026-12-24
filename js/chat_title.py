@@ -24,7 +24,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import model_roles, paths, session_catalog, settings as _settings
+from . import (
+    history_record,
+    messages as msgs,
+    model_roles,
+    paths,
+    session_catalog,
+    settings as _settings,
+)
 
 ROLE = "smol"
 MAX_TITLE = 120
@@ -36,8 +43,9 @@ OMITTED = "[Earlier content truncated]\n\n"
 
 # A chat whose first title asked for refinement: retried once.
 _REFINE: set[Path] = set()
-# Chats titled by this process, or being titled now.
+# Chats being titled now, and those whose failed title was told of.
 _BUSY: set[Path] = set()
+_TOLD: set[Path] = set()
 _TASKS: set[asyncio.Task] = set()
 
 
@@ -146,16 +154,21 @@ def _content_text(content: Any) -> tuple[str, list[str]]:
     return "\n".join(texts), attached
 
 
+# What js adds to a user's message for the model alone.
+_NOTES = re.compile(r"<(js-reminder|post-compaction-files)>.*?(?:</\1>|\Z)", re.DOTALL)
+
+
 def thread_sections(messages: list[dict]) -> list[tuple[str, str]]:
     """The chat as (ROLE, text) for the title model: user and assistant text
-    only; tool calls, tool results, system prompts and reasoning left out."""
+    only; tool calls, tool results, system prompts, reasoning and what js
+    itself wrote left out, a compaction's summary kept."""
     out: list[tuple[str, str]] = []
     for message in messages:
         role = message.get("role")
-        if role not in ("user", "assistant"):
+        if role not in ("user", "assistant") or history_record.author(message):
             continue
         text, attached = _content_text(message.get("content"))
-        text = text.strip()
+        text = _NOTES.sub("", text).strip()
         if attached:
             text = "\n".join(filter(None, [text, f"[Attachments: {', '.join(attached)}]"]))
         if text:
@@ -308,8 +321,8 @@ async def _title(cfg: Any, messages: list[dict], regenerate: bool) -> str | None
 
 def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
     """Start naming the chat in the background when it is `due`; the turn
-    loop does not wait for it. A failure (no route for smol, a provider
-    error) leaves the chat untitled and is not shown."""
+    loop does not wait for it. A failure leaves the chat untitled until the
+    next turn tries again, and is said once per chat."""
     if not due(cfg):
         return None
     session_file = _saved(cfg)
@@ -320,8 +333,10 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
             await _title(cfg, list(messages), regenerate)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - a title is a nicety; never break the REPL
-            pass
+        except Exception as exc:  # noqa: BLE001 - a title is a nicety; never break the REPL
+            if session_file not in _TOLD:
+                _TOLD.add(session_file)
+                msgs.say(msgs.SESSION_AUTO_TITLE_FAILED, error=msgs.of_error(exc))
 
     task = asyncio.get_running_loop().create_task(run())
     _TASKS.add(task)

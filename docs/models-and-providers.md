@@ -205,22 +205,43 @@ this session:
 
 ## Model Roles
 
-`MODEL_ROLES` maps a role name to a model, so a job can ask for "the small
-model" or "the vision model" instead of naming one. `js/model_roles.py` lists the
-roles js knows: `default` is `MODEL` with `EFFORT` as its effort; `smol` handles chat titles, summaries and
-commit messages; then `vision`, `fast`, `slow`, `task-fast`, `task-medium`,
-`task-high` and `visual-design`. Any other name in the map is a role too. A
-value is `provider/model`, or `{"model": "provider/model", "effort": "high"}`.
-A role with no entry falls back along its chain: `smol` to `fast` to `default`,
-`task-high` to `slow`, `visual-design` to `vision`, everything else to
-`default`. A role that falls back to `default` runs its model at the model's
-own effort: `EFFORT` is the main chat's. `js --login`'s Roles tab edits the
-map, and `MODEL` and `EFFORT` for `default`, in `~/.js/settings.json`.
+`MODEL_ROLES` maps a role name to the models that may do it, so a job can ask
+for "the small model" or "the vision model" instead of naming one.
+`js/model_roles.py` lists the roles js knows: `default` is `MODEL` with `EFFORT`
+as its effort; `smol` is for small cheap jobs; then `vision`, `fast`, `slow`,
+`task-fast`, `task-medium`, `task-high` and `visual-design`. Any other name in
+the map is a role too. A role is one choice or a list of them, the one you want
+most first:
+
+```json
+"MODEL_ROLES": {
+  "smol": ["claude-sonnet >= 5.6", "gpt-terra >= 6.1", "gpt-luna >= 6", "claude-haiku >= 5.5"],
+  "slow": {"model": "cpa/claude-opus-5-6", "effort": "high"}
+}
+```
+
+A choice is `provider/model`, or a family with its lowest version. A family is
+the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
+`claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It picks among the models
+`js --list-models` prints, read from the cached lists: nothing is fetched for it.
+The newest version goes first; the same version on several logins goes by the
+fewest `/` in its name, `free` routes last, then by name.
+
+js runs the first choice that is here and goes on to the next model when one
+fails or answers nothing. When none is left it says so, and never turns to the
+main model unasked: add a choice for that. Only a role with no entry falls back,
+along its chain: `smol` to `fast` to `default`, `task-high` to `slow`,
+`visual-design` to `vision`, everything else to `default`. A role that falls
+back to `default` runs its model at the model's own effort: `EFFORT` is the main
+chat's.
+`js --login`'s Roles tab edits the map, and `MODEL` and `EFFORT` for `default`,
+in `~/.js/settings.json`; `js --verify` names a role nothing here can run.
 
 In code: `model_roles.resolve(role, settings)` gives the model, effort and the
-role that supplied it. `await model_roles.ask(role, prompt, cfg)` makes one plain
-text request on the role's model and charges it to the chat. Only `smol` is used
-so far: `js/chat_title.py` names untitled chats with it (`AUTO_TITLE`).
+role that supplied it, `candidates` every model in order.
+`await model_roles.ask(role, prompt, cfg)` makes one plain text request, on each
+candidate until one answers, and charges it to the chat. Only `smol` is used so
+far: `js/chat_title.py` names untitled chats with it (`AUTO_TITLE`).
 
 ## Model Override
 

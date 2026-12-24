@@ -93,7 +93,10 @@ way). Stock: `%{*COLOR_STATUS_ACCENT}js%C — %T%|%D`. `TOPBAR_FORMAT none` hide
 the row. The title usually comes from `js/chat_title.py`: after a saved turn the
 REPL calls `chat_title.after_turn`, which asks the `smol` model role
 (`js/model_roles.py`, setting `MODEL_ROLES`) for a title with T3 Code's prompts
-when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it.
+when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it. The role
+is a list of choices (`gpt-luna >= 6`, `provider/model`): `candidates` picks them
+out of the cached model lists, and `ask` tries one after another. When none
+answers, the REPL says so once per chat and tries again after the next turn.
 
 ## Status bar (`js/status_bar.py`, data from `Repl.status`)
 

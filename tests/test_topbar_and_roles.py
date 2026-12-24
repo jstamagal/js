@@ -10,7 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import chat_title, fset, model_roles, session_catalog, setcmd, settings_file, status_bar
+from js import (
+    chat_title,
+    fset,
+    model_roles,
+    session_catalog,
+    setcmd,
+    settings,
+    settings_file,
+    status_bar,
+)
 
 BAR = dict(clock="23:59", provider="cpa", model="claude-opus-5-5", context_tokens=0, phase="",
            output_tokens=None, throbber="", agent_id="defaultagent", session_short="repl-x", cache_pct=None)
@@ -85,7 +94,7 @@ def test_set_role_writes_model_roles_and_default_writes_model(tmp_path):
     model_roles.set_role(path, "default", "cpa/claude-opus-5-5", "xhigh")
     layer = settings_file.read(path).settings
     # A file with no MODEL_ROLES starts from the stock roles, so smol stays.
-    assert model_roles.table(layer) == {"smol": "anthropic/claude-haiku-5-5",
+    assert model_roles.table(layer) == {"smol": settings.spec_for("MODEL_ROLES").default["smol"],
                                         "vision": "anthropic/claude-sonnet-5-5",
                                         "slow": {"model": "cpa/opus", "effort": "high"}}
     assert model_roles.own("default", layer) == ("cpa/claude-opus-5-5", "xhigh")

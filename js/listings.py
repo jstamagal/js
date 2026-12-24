@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import json
 import operator
@@ -185,13 +186,18 @@ def logins_json() -> list[dict]:
 
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
-    """Models for one provider, cache first (offline-friendly, fast), live on miss."""
+    """Models for one provider, cache first (offline-friendly, fast), live on
+    miss; a saved login's live list is cached."""
     cached = logins.load_model_cache().get(provider_id)
     if cached is not None:
         return cached
-    if cfg is not None and provider_id == cfg.provider_id:
-        return logins.models_for_provider(provider_id, cfg.provider_base_url, cfg.provider_api_key)
-    return logins.models_for_provider(provider_id, None, None)
+    here = cfg is not None and provider_id == cfg.provider_id
+    found = logins.models_for_provider(provider_id, *((cfg.provider_base_url, cfg.provider_api_key) if here else (None, None)))
+    if provider_id in logins.load_logins():
+        # Kept for what reads the lists offline: the model roles, `--verify`, the pickers.
+        with contextlib.suppress(OSError, RuntimeError):
+            logins.cache_models(provider_id, found)
+    return found
 
 
 def _list_models_provider_ids(term: str | None, cfg: Config | None) -> list[str]:

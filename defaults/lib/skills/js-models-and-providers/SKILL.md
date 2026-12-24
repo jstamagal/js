@@ -99,7 +99,7 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
 ## Listing
 
 ```sh
-js --list-models                 # text: one provider/model per line (cache first, live fetch if no cache)
+js --list-models                 # text: one provider/model per line (cache first, live fetch if no cache, then cached)
 js --list-models mybox --json    # {"models": ["mybox/...", ...]}
 js --list-models ^cpa sub        # only lines containing every word, case-insensitive; ^ anchors, * ? glob
 js --list-models flash '<1.00'   # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
