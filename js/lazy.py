@@ -10,7 +10,10 @@ from importlib.machinery import PathFinder
 # The packages whose imports wait, and those whose dataclasses do: js and what
 # it loads itself. Anybody else's class is left as Python makes it.
 IMPORTS = frozenset({"js", "ai", "openai", "anthropic"})
-DATACLASSES = IMPORTS | {"annotated_types", "anyio", "asyncio", "h11", "httpx2", "modelsdotdev", "pydantic"}
+DATACLASSES = IMPORTS | {
+    "_colorize", "acp", "annotated_types", "anyio", "asyncio", "h11", "httpx2", "markdown_it", "modelsdotdev", "pydantic",
+    "rich",
+}
 
 
 class _AllBut:
