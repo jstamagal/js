@@ -55,7 +55,7 @@ def _live(tmp_path, **changed) -> dict:
     (tmp_path / "clip.png").write_bytes(PNG)
     changed = {"PASTE_IMAGE_COMMAND": f"cat {shlex.quote(str(tmp_path / 'clip.png'))}", **changed}
     for key, value in changed.items():
-        settings.set_dotted(live, settings.spec_for(key).path, value)
+        live[settings.spec_for(key).key] = value
     return live
 
 
