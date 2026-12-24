@@ -758,7 +758,8 @@ Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
 the screen closes once the turn has ended.
 
 With no turn running, Ctrl-C clears the input line and shows `Press Ctrl-C
-again to exit` under it; a second Ctrl-C within two seconds quits. Ctrl-D quits on an empty line and deletes the character under
+again to exit` under it; a second Ctrl-C within two seconds quits, and Esc
+shows `No turn is running.` there. With the completion menu open Esc closes it. Ctrl-D quits on an empty line and deletes the character under
 the cursor inside a line; at the end of a line with text it shows the same
 hint, and a second Ctrl-D within two seconds quits.
 
@@ -846,7 +847,7 @@ written out whole.
 
 ```
 bind c-f history_search     # add a key to an action
-bind escape r redraw        # a sequence: Esc, then r
+bind escape r redraw        # Alt-R, which a terminal sends as Esc and r
 unbind c-z                  # take a key off every action
 ```
 
@@ -855,7 +856,7 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `pageup`, `f5`, `space`, one character). The actions and their default keys:
 `submit` Enter, `history_search` Ctrl-R, `ex_open` `:` (vi normal mode),
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
-`cancel_turn` Esc (in the input line, while a turn runs), `eof`
+`cancel_turn` Esc (in the input line), `eof`
 Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
 `fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to

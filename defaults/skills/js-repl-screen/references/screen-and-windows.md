@@ -26,7 +26,7 @@ The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
    - It wraps, and grows up to half the screen (at least 10 rows) before it scrolls.
    - The prompt mark is on the first row; wrapped rows are indented to the mark's width.
    - In vi mode the buffer is multi-line.
-4. The exit-armed hint row (`EXIT_ARMED`), shown only while an exit is armed.
+4. The hint row, shown for `EXIT_ARM_TIMEOUT` seconds: `EXIT_ARMED` while an exit is armed, `NO_TURN_TO_CANCEL` after an Esc with no turn running.
 5. The `:` ex line, shown only while it has focus.
 6. The search toolbar (Ctrl-R).
 7. A float: `MultiColumnCompletionsMenu` at the cursor.

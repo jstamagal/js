@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Esc acts at once.** It took 1.5 s to stop a turn, waiting for the rest of a key sequence. Alt keys and `bind escape KEY` lines work as before, typed as Alt and the key; Esc, a pause and then the key is Esc and the key. With the completion menu open Esc closes it, where it did nothing, and with no turn running it says so.
+
 - **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.
 
 - **`js -p` starts faster on Python 3.15.** It loads the modules a run uses, a third fewer than before: nothing that draws a screen or renders Markdown when the answer goes to a pipe.

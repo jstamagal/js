@@ -766,7 +766,7 @@ class Handler:
 
     fn: Callable
     filter: FilterOrBool = True
-    eager: bool = False
+    eager: FilterOrBool = False
 
 
 def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handler]) -> None:
@@ -819,7 +819,8 @@ def build_app(
     the last one quits, else arms. The eof key quits at an empty line,
     deletes the character under the cursor inside a line, and at the end of
     a line with text arms the exit, quitting on a second press within the
-    same window. While an exit is armed a row under the input says so. A
+    same window. While an exit is armed a row under the input says so, as it
+    does when the cancel_turn key finds no turn to stop. A
     sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
     scrollback echoes the line as it was drawn when ``echo`` of the expanded line is true.
     A sent line is echoed and handed to ``on_line`` as its Enter is read,
@@ -885,8 +886,8 @@ def build_app(
     def _ex_cancel(event) -> None:
         _ex_close(event.app)
 
-    # The action whose next press quits, and the loop time its window closes;
-    # empty when no exit is armed. While it is set, the hint row shows.
+    # The action the hint row under the input speaks of, and the loop time it
+    # goes: a key whose next press quits, or an Esc that had nothing to stop.
     armed: dict = {}
 
     def _expire(until: float) -> None:
@@ -923,7 +924,11 @@ def build_app(
         return _arm_or_quit("interrupt")
 
     def _cancel_turn(event):
-        if turn_active() and on_interrupt():
+        if input_buffer.complete_state is not None:
+            input_buffer.cancel_completion()
+        elif not turn_active():
+            _arm("cancel_turn")
+        elif on_interrupt():
             armed.clear()
 
     def _ctrl_d(event):
@@ -937,7 +942,9 @@ def build_app(
         input_buffer.delete()
         return None
 
-    def _exit_hint():
+    def _hint():
+        if armed.get("action") == "cancel_turn":
+            return ANSI(msgs.NO_TURN_TO_CANCEL.body())
         sequences = keymap.get(armed.get("action", ""), ())
         key = msgs.describe_keys(sequences[0]) if sequences else ""
         return ANSI(msgs.EXIT_ARMED.body(key=key))
@@ -988,8 +995,9 @@ def build_app(
         "interrupt": Handler(_ctrl_c),
         "cancel_turn": Handler(
             _cancel_turn,
-            has_focus(input_buffer) & ~is_searching & ~vi_insert_mode
-            & Condition(lambda: turn_active() and input_buffer.complete_state is None),
+            has_focus(input_buffer) & ~is_searching & ~vi_insert_mode & (Condition(turn_active) | ~vi_mode),
+            # An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
+            eager=Condition(lambda: not get_app().key_processor.input_queue),
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
@@ -1101,7 +1109,7 @@ def build_app(
                        height=_input_height, dont_extend_height=True, wrap_lines=True,
                        get_line_prefix=_before_input),
                 ConditionalContainer(
-                    Window(FormattedTextControl(_exit_hint), height=1),
+                    Window(FormattedTextControl(_hint), height=1),
                     filter=Condition(lambda: bool(armed)),
                 ),
                 ConditionalContainer(
@@ -1152,6 +1160,8 @@ def build_app(
         mouse_support=False,
         min_redraw_interval=frame["interval"],
     )
+    # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
+    app.ttimeoutlen = 0.05
     windows.invalidate, windows.refresh = app.invalidate, _refresh
 
     def _to_terminal(text: str) -> None:
