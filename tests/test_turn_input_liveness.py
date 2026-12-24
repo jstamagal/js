@@ -107,9 +107,9 @@ def test_cancelling_a_turn_kills_the_running_shell_command(monkeypatch, tmp_path
         # registered it as killable: under load that gap is real.
         registered = StopScope.stoppable
 
-        def late(self, stop, what=None):
+        def late(self, *wait):
             time.sleep(0.5)
-            return registered(self, stop, what)
+            return registered(self, *wait)
 
         monkeypatch.setattr(StopScope, "stoppable", late)
 

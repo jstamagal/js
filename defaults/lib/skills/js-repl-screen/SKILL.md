@@ -111,8 +111,9 @@ read. Nothing in it waits. It takes the first of these branches that applies:
    message right after the turn. Else it waits, and `QUEUED` says how much is
    ahead of it.
 
-A prompt waits for the commands sent before it. `/cancel queued` and ^C drop
-what waits (`Turns.drop`).
+A prompt waits for the commands sent before it. `/cancel queued` drops what
+waits (`Turns.drop`); ^C does too, and gives the typed lines back to the input
+line (`Turns.give_back`, `screen.give_back`).
 
 `STEER_MODE` takes the values `now | batch | one` (`setting_values.STEER_MODES`):
 - `batch`: a turn that starts takes every prompt that waits, up to the next
@@ -126,7 +127,7 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
   keepalive;
 - a wake, only with nothing waiting: a background `task` of the main agent
   finished unread, or something came for it on the board, and `SUBAGENT_WAKE`
-  is on.
+  is on. After a stop, not before the next line or the next task that ends.
 
 `Turns._start` builds the user message. It does these in order:
 1. splits off `@path` and pasted-image attachments
@@ -140,16 +141,19 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
    (`conversation.append_turn`) and runs `Conversation.turn`.
 
 **Cancel.** `Turns.run_turn` owns cancellation:
-- Ctrl-C or Esc cancels the Task.
+- Ctrl-C cancels the Task. Esc (`Repl._on_escape`) stops the running tool
+  calls and leaves the turn; again within `EXIT_ARM_TIMEOUT`, or with no tool
+  running, it is Ctrl-C.
 - If the turn made progress, it is kept with `TURN_INTERRUPTED_KEPT`, the
   orphaned tool calls are balanced and a `turn_interrupted` mark is added.
-- Otherwise the user message is discarded (`TURN_ABORTED`), its notes are
+- Otherwise the user message is discarded (`TURN_ABORTED`), its line goes back
+  to the input line, its notes are
   requeued and a `turn_aborted` mark is added.
 
 Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
-- it cancels the turn and drops the queue;
+- it cancels the turn and gives the queued lines back;
 - if nothing ran (idle, or the turn is already cancelling and waits on a tool
-  call: the first such press says which), it clears a non-empty input line
+  call: each such press says which), it clears a non-empty input line, into the history and only when idle,
   and arms exit;
 - on an empty line, a second press within `EXIT_ARM_TIMEOUT` (2.0 s) quits.
 

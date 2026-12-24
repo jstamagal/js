@@ -28,7 +28,8 @@ expression to wait for instead (`^` and `$` match at each screen line; the
 typed command line is on screen too, so match what only the output shows).
 `until` is `gone` (until `wait_for` stops matching), `exit`, `quiet:MS`
 (no output for MS ms) or `fg:NAME` (that program in the foreground).
-`wait_ms` caps the wait (default 10000, up to 120000). A program waiting on
+`wait_ms` caps the wait (default 10000, up to 120000), and a message for you
+ends it early while the program goes on. A program waiting on
 the network also looks settled: for slow work wait for text that shows it
 finished.
 

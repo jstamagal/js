@@ -22,6 +22,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A prompt over 100k tokens is charged at its long-prompt price** where the model has one. The price list has them under a new key, which js did not read.
 
+- **A line you type reaches the model while a command runs.** It waited for the command to end, up to `SHELL_WAIT`. Now the `shell` call returns with the command still running, the model reads the line, and it can wait for the command again. The same holds for the kernel's waits and a terminal session's, in a subagent's window and for `/agents send`. ^C still stops a command cut short this way.
+
+- **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.
+
+- **Esc stops the running tool, not the turn.** The command is killed, the model is told and carries on. Esc again within two seconds, or with no tool running, stops the turn as ^C does. Every press says what it stops at once, in a subagent's window too, and a cancelled MCP call no longer stays on screen as running.
+
+- **Esc acts at once.** It took 1.5 s to stop a turn, waiting for the rest of a key sequence. Alt keys and `bind escape KEY` lines work as before, typed as Alt and the key; Esc, a pause and then the key is Esc and the key. With the completion menu open Esc closes it, where it did nothing, and with no turn running it says so.
+
 - **The stock agents that write media prompts are under `media/`, and the swarm's watcher is one of `util/`.** The media ones are named like the other groups (`subagents/`, `util/`): `js generate -a media/gpt-image`, and your own copy goes in `~/.js/etc/agents/media/`. The folder was `media-agents/`; that name no longer works. The watcher of `jswarm -W` is the agent `util/swarm-watcher`: your own is a copy in `~/.js/etc/agents/util/swarm-watcher/`, no longer `~/.js/etc/swarm/watcher.md`, and its `agent.yaml` can set `reasoning:` and `max_tokens:`. It is loaded when jswarm starts; a `--watcher-prompt FILE` is still read at every look.
 
 - **At the bottom the screen follows everything again**, answers in turns js starts itself included, and a fold no longer ends that. Scrolled up it stays put until you reach the end or send a line, which now goes to the bottom. What js does by itself no longer prints in the chat: a finished background task (the board panel says it), a changed settings file, the idle compaction, cache refreshes, and retries for a chat title or the observer.

@@ -59,7 +59,16 @@ from .. import (
 )
 from ..text_bytes import byte_prefix, byte_size, byte_suffix
 from . import python_kernel_bridge
-from .core import StopScope, Tool, ToolContext, ToolOutput, current_observer, current_registry
+from .core import (
+    MESSAGE_CAME,
+    MESSAGE_WAIT_S,
+    StopScope,
+    Tool,
+    ToolContext,
+    ToolOutput,
+    current_observer,
+    current_registry,
+)
 from .descriptions import load_description
 from .presentation import Presentation
 from .results import spill_oversized_result, truncate
@@ -537,19 +546,32 @@ def _read_answer(session: KernelSession, handle: CellHandle) -> Any:
     return json.loads(answer["data"]["text/plain"]) if answer.get("status") == "ok" else None
 
 
-def collect_until(session: KernelSession, handle: CellHandle, deadline: float) -> None:
+def collect_until(session: KernelSession, handle: CellHandle, deadline: float, *, listens: bool = False) -> bool:
     """Read iopub into `handle` until the cell finishes, the kernel dies, or the deadline.
 
     One quiet slice is not the end of a cell: a CPU-bound C extension only
     checks signals periodically, so a poll that comes back empty keeps polling
     to the deadline instead of treating silence as an answer. A turn cancelled
     meanwhile SIGINTs the cell, so the kernel is idle for what comes next.
+
+    With ``listens``, a message for the turn ends the wait early and the cell
+    runs on; True when one did.
     """
-    with session.stops.stoppable(lambda: signal_cell(session, handle)):
+    stops, woken = session.stops, threading.Event()
+
+    def stop() -> None:
+        if not handle.finished:
+            signal_cell(session, handle)
+
+    with stops.stoppable(stop, wake=woken.set if listens else None):
+        short = time.monotonic() + MESSAGE_WAIT_S if listens and stops.message_waits() else deadline
         while not handle.finished:
-            remaining = deadline - time.monotonic()
+            if woken.is_set() or short <= time.monotonic() < deadline:
+                stops.cut.append(stop)
+                return True
+            remaining = min(short, deadline) - time.monotonic()
             if remaining <= 0:
-                return
+                return False
             resignal_if_still_running(session, handle)
             try:
                 msg = session.client.get_iopub_msg(timeout=min(POLL_SLICE, max(0.01, remaining)))
@@ -614,6 +636,7 @@ class CellOutput:
     answer: Any = None    # to the cell's `ask`
     images: list[Path] = field(default_factory=list)
     timed_out: bool = False
+    told: bool = False   # a message cut the wait short
     died: bool = False
     elapsed: float = 0.0
 
@@ -708,8 +731,9 @@ def submit_cell(session: KernelSession, code: str, wait: float, *,
     """
     handle = session.submit(code, label=label, ask=_NAMES)
     session.prune()
-    collect_until(session, handle, time.monotonic() + wait)
+    told = collect_until(session, handle, time.monotonic() + wait, listens=True)
     output = _render_messages(session, handle.messages)
+    output.told = told
     handle.delivered = len(handle.messages)
     if handle.finished:
         output.answer = _read_answer(session, handle)
@@ -875,8 +899,9 @@ def _follow(context: ToolContext, session: KernelSession, level: str, notes: lis
     """`poll`, `interrupt` or `wait` on a cell a call left running."""
     already_finished = live.finished
     if mode == "wait":
-        collect_until(session, live, time.monotonic() + limit)
-        if not live.finished and not live.died:
+        if collect_until(session, live, time.monotonic() + limit, listens=True):
+            notes.append(MESSAGE_CAME)
+        elif not live.finished and not live.died:
             interrupt_and_collect(session, live)
             notes.append(f'INTERRUPTED after {limit:g}s. The cell was stopped with a KeyboardInterrupt; the namespace and everything defined in it are intact.')
     elif mode == "interrupt" and not already_finished:
@@ -989,7 +1014,8 @@ def kernel(
 
     head = [
         *notes,
-        f'cell {session.executions} is still running after {window:.1f}s (handle {live.id}). Poll it with action="poll", handle="{live.id}"; interrupt it with action="interrupt".',
+        f'cell {session.executions} is still running after {live.age() if output.told else window:.1f}s (handle {live.id}). Poll it with action="poll", handle="{live.id}"; interrupt it with action="interrupt".',
+        *([MESSAGE_CAME] if output.told else []),
     ]
     return compose(context, head, output, [f"HANDLE {live.id} RUNNING"])
 

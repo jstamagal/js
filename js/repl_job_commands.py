@@ -34,9 +34,9 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
         return None
     if arg == "queued":
         # The running turn goes on.
-        dropped = state.turns.drop() if state.turns is not None else 0
+        dropped = state.turns.drop() if state.turns is not None else []
         if dropped:
-            msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(dropped, "queued prompt"))
+            msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped), "queued prompt"))
         else:
             msgs.say(msgs.NO_QUEUED_PROMPTS)
         return None

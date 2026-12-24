@@ -10,6 +10,7 @@ starts the engine, and speaks JSON lines to it (rust/term/README.md).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import select
@@ -18,14 +19,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .. import board, jail, paranoid, paths
 from . import fs
-from .core import Tool, ToolContext
+from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext
 from .descriptions import load_description
 from .presentation import Presentation
+from .reads import FOR_MODEL
 from .results import truncate
 from .sanitize import int_or_default, text_or_default
 
@@ -46,9 +49,15 @@ class EngineError(RuntimeError):
     """The engine died or stopped answering; the session is gone."""
 
 
+class WaitLeft(Exception):
+    """A call left a wait the engine is still at."""
+
+
 class _Session:
     """One `js-term` process and the session it runs. Requests go one at a
-    time: each is a line, and each reply is a line."""
+    time: each is a line, and each reply is a line. A stopped turn, or a
+    message for it, ends a call's wait and not the engine's (`WaitLeft`): the
+    next request waits for that and skips its reply."""
 
     def __init__(self, process: subprocess.Popen, command: str, cwd: Path, cols: int, rows: int,
                  shape: tuple, record: Path) -> None:
@@ -64,52 +73,71 @@ class _Session:
         self.snapshot_n = 0
         self.lock = threading.Lock()
         self._pending = b""
+        self._owed = 0            # requests the engine has not answered
+        self._busy_until = 0.0    # when their waits are over, `time.monotonic()`
 
-    def ask(self, request: dict[str, Any], wait_s: float) -> dict[str, Any]:
-        with self.lock:
-            return self._ask(request, wait_s)
+    def ask(self, request: dict[str, Any], wait_s: float, context: ToolContext) -> dict[str, Any]:
+        left, listens = threading.Event(), FOR_MODEL.get()
+        leave_at = math.inf
+        with self.lock, context.stoppable(left.set, wake=left.set if listens else None):
+            if listens and context.stops.message_waits():
+                leave_at = time.monotonic() + MESSAGE_WAIT_S
+            return self._ask(request, wait_s, lambda: left.is_set() or time.monotonic() >= leave_at)
 
-    def _ask(self, request: dict[str, Any], wait_s: float) -> dict[str, Any]:
+    def _ask(self, request: dict[str, Any], wait_s: float,
+             leaves: Callable[[], bool] = lambda: False) -> dict[str, Any]:
         stdin, stdout = self.process.stdin, self.process.stdout
         try:
             stdin.write(json.dumps(request).encode() + b"\n")
             stdin.flush()
         except (BrokenPipeError, ValueError, OSError) as exc:
             raise EngineError(f"the terminal engine has stopped ({exc})") from exc
-        deadline = time.monotonic() + wait_s + _REPLY_SLACK_S
-        fd = stdout.fileno()
-        while b"\n" not in self._pending:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                self.kill()
-                raise EngineError("the terminal engine stopped answering and was killed")
-            ready, _, _ = select.select([fd], [], [], left)
-            if not ready:
-                continue
-            chunk = os.read(fd, 1 << 16)
-            if not chunk:
-                self.process.wait()
-                raise EngineError(f"the terminal engine has stopped (exit {self.process.returncode})")
-            self._pending += chunk
-        line, self._pending = self._pending.split(b"\n", 1)
-        return json.loads(line)
+        self._owed += 1
+        self._busy_until = max(self._busy_until, time.monotonic()) + wait_s
+        fd, reply = stdout.fileno(), {}
+        while self._owed:
+            while b"\n" not in self._pending:
+                if leaves():
+                    raise WaitLeft
+                left = self._busy_until + _REPLY_SLACK_S - time.monotonic()
+                if left <= 0:
+                    self.kill()
+                    raise EngineError("the terminal engine stopped answering and was killed")
+                ready, _, _ = select.select([fd], [], [], min(left, 0.1))
+                if not ready:
+                    continue
+                chunk = os.read(fd, 1 << 16)
+                if not chunk:
+                    self.process.wait()
+                    raise EngineError(f"the terminal engine has stopped (exit {self.process.returncode})")
+                self._pending += chunk
+            line, self._pending = self._pending.split(b"\n", 1)
+            reply = json.loads(line)
+            self.pid = int(reply.get("pid") or self.pid)
+            self._owed -= 1
+        self._busy_until = 0.0
+        return reply
 
     def state(self) -> str:
         """How the program stands, without waiting behind a call in flight."""
         if not self.lock.acquire(timeout=1):
             return "busy: a call is waiting on it"
+        answered = time.monotonic() + 1
         try:
-            reply = self._ask({"status": {}}, 5)
+            reply = self._ask({"status": {}}, 5, lambda: time.monotonic() >= answered)
         except EngineError as exc:
             return str(exc)
+        except WaitLeft:
+            return "busy: a wait a call left is not over"
         finally:
             self.lock.release()
         return reply["text"]
 
     def close(self) -> None:
         """Stop the program and the engine. A call waiting on the session
-        holds its lock; then the engine is killed and the program's group with it."""
-        if self.process.poll() is None and self.lock.acquire(timeout=0.5):
+        holds its lock, and the engine is still at one a call left; then the
+        engine is killed and the program's group with it."""
+        if self.process.poll() is None and not self._owed and self.lock.acquire(timeout=0.5):
             try:
                 self._ask({"stop": {}}, 5)
             except EngineError:
@@ -208,6 +236,12 @@ def _answer(reply: dict[str, Any], context: ToolContext) -> str:
     return truncate(text if reply.get("ok") else f"ERROR: {text}", context)
 
 
+def _left(session: str, context: ToolContext) -> str:
+    """What a call that left its wait says."""
+    came = f"{MESSAGE_CAME}\n" if context.stops.message_waits() else ""
+    return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
+
+
 def _start(context: ToolContext, sessions: dict[str, _Session], session: str, command: str,
            cwd: str, width: int, height: int, until: dict | None, wait: int) -> str:
     engine = engine_path()
@@ -244,19 +278,20 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
     request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
                "cols": width, "rows": height, "dir": str(record), "until": until, "timeout_ms": wait}
     try:
-        reply = state.ask({"start": request}, wait / 1000)
+        reply = state.ask({"start": request}, wait / 1000, context)
     except EngineError as exc:
         state.kill()
         return f"ERROR: could not start terminal command: {exc}"
-    if not reply.get("ok"):
+    except WaitLeft:
+        reply = None
+    if reply is not None and not reply.get("ok"):
         state.kill()
         return _answer(reply, context)
-    state.pid = int(reply.get("pid") or 0)
     old = sessions.get(session)
     if old is not None:
         old.close()
     sessions[session] = state
-    return _answer(reply, context)
+    return _left(session, context) if reply is None else _answer(reply, context)
 
 
 def terminal_session(
@@ -338,7 +373,7 @@ def terminal_session(
                 request = {"wait": {"until": until_spec, "timeout_ms": wait, "view": view or "full"}}
             else:
                 request = {"view": {"mode": view or "full"}}
-            return _answer(state.ask(request, wait / 1000), context)
+            return _answer(state.ask(request, wait / 1000, context), context)
 
         if action == "resize":
             if not (cols_supplied or rows_supplied):
@@ -347,7 +382,7 @@ def terminal_session(
             new_rows = height if rows_supplied else state.rows
             steps = [{"resize": {"cols": new_cols, "rows": new_rows}}]
             reply = state.ask({"do": {"actions": steps, "until": until_spec, "timeout_ms": wait,
-                                      "view": view or "full"}}, wait / 1000)
+                                      "view": view or "full"}}, wait / 1000, context)
             if reply.get("ok"):
                 state.cols, state.rows = new_cols, new_rows
             return _answer(reply, context)
@@ -359,12 +394,14 @@ def terminal_session(
             if not steps:
                 return "ERROR: action=send needs text, keys or actions"
             reply = state.ask({"do": {"actions": steps, "until": until_spec, "timeout_ms": wait,
-                                      "view": view or "diff"}}, wait / 1000 + _paused_s(steps))
+                                      "view": view or "diff"}}, wait / 1000 + _paused_s(steps), context)
             return _answer(reply, context)
     except EngineError as exc:
         sessions.pop(session, None)
         state.kill()
         return f"ERROR: terminal session {session!r} is gone: {exc}"
+    except WaitLeft:
+        return _left(session, context)
 
     return f"ERROR: action must be one of start, send, look, resize, stop, list; got {action!r}"
 
@@ -405,12 +442,14 @@ def terminal_snapshot(
         context.changed(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if wait:
-            state.ask({"wait": {"timeout_ms": wait, "view": "none"}}, wait / 1000)
-        reply = state.ask({"screenshot": {"path": str(target)}}, 0)
+            state.ask({"wait": {"timeout_ms": wait, "view": "none"}}, wait / 1000, context)
+        reply = state.ask({"screenshot": {"path": str(target)}}, 0, context)
     except EngineError as exc:
         context.terminal_sessions.pop(session, None)
         state.kill()
         return f"ERROR: terminal session {session!r} is gone: {exc}"
+    except WaitLeft:
+        return _left(session, context)
     if not reply.get("ok"):
         return f"ERROR: could not render terminal snapshot: {reply.get('text', '')}"
     state.snapshot_n = snapshot_n

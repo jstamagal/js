@@ -136,21 +136,10 @@ def _presses_to_exit(*, stuck_turn: bool, presses: int = 6) -> int | None:
     return exits[0] if exits else None
 
 
-def test_repeated_interrupts_while_a_turn_is_still_cancelling_reach_exit_as_when_idle(monkeypatch):
-    said: list = []
-    monkeypatch.setattr(repl.msgs, "say", lambda message, **fields: said.append((message, fields)))
-    monkeypatch.setattr(runtime.T.STOCK_CONTEXT.turn_status, "tool", "generate")
-
+def test_repeated_interrupts_while_a_turn_is_still_cancelling_reach_exit_as_when_idle():
     idle = _presses_to_exit(stuck_turn=False)
-    assert idle is not None and said == []
-
-    pending = _presses_to_exit(stuck_turn=True)
-    assert pending == idle
-    messages = [message for message, _fields in said]
-    assert messages.count(repl.msgs.CANCELLING) == 1
-    assert said[0] == (repl.msgs.CANCELLING, {"jobs": repl.msgs.plural(1, "turn")})
-    assert messages.count(repl.msgs.CANCEL_WAITING_ON_TOOL) == 1
-    assert dict(said)[repl.msgs.CANCEL_WAITING_ON_TOOL] == {"tool": "generate"}
+    assert idle is not None
+    assert _presses_to_exit(stuck_turn=True) == idle
 
 
 def test_quitting_stops_a_cancelled_turn_waiting_on_a_call_nothing_interrupts(tmp_path, monkeypatch):

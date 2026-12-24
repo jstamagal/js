@@ -5,7 +5,7 @@ grammar, one command per line; blank lines and `#` comments, whole-line or
 after the last word, are skipped:
 
     bind c-f history_search      # c-f runs history_search too
-    bind escape r redraw         # a sequence: Esc, then r
+    bind escape r redraw         # Alt-R, which a terminal sends as Esc and r
     unbind c-z                   # c-z does nothing js-specific
 
 `bind KEY... ACTION` adds the key sequence to ACTION and takes it off every

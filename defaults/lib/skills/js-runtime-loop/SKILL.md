@@ -95,7 +95,9 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 
 - **Steer** = a user message appended at a tool boundary,
   after a batch's results, when another round follows. The model reads it
-  before its next call. It never interrupts a running call or stream. It is
+  before its next call. It never stops a running call or stream; it ends the
+  waits of `shell`, the kernel and a subagent on its own subagents early, what
+  they wait on going on (`StopScope.wake`, `message_waits`). It is
   marked `"steered": True`, so `last_user_message_index` does not treat it as
   the start of a new turn.
 - REPL `STEER_MODE` (default `now`): `now` marks lines typed mid-turn as
@@ -108,6 +110,10 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   instead of cancelling (`acp_agent.Agent.cancel`).
 - **^C mid-stream**: `StreamSink.commit_partial` appends what streamed as an
   assistant record with `incomplete_reason: "cancelled"`.
+- **Esc mid-batch** (`ToolContext.stop_tools`): the batch is its own task, and
+  Esc cancels that alone. It winds down as on ^C; the results cut short and the
+  calls that gave none carry the `tool-stopped` snippet, and the turn goes on
+  to its tool boundary.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
   killed as threads, so the cancel ends what each is blocked on
   (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),

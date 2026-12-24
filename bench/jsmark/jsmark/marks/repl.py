@@ -700,7 +700,7 @@ def turn_cases(sf: dict) -> list[ReplCase]:
                  covers={"action": ["cancel_turn"]}),
         ReplCase("interrupt", "ctrl-c-streaming", lambda s: _interrupt(s, slow, "\x03", stopped), covers={"action": ["interrupt"]}),
         ReplCase("interrupt", "ctrl-c-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x03", stopped)),
-        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped)),
+        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b\x1b", stopped)),  # the second stops the turn
         ReplCase("interrupt", "ctrl-c-reasoning", lambda s: _interrupt(s, "jsmark:reason n=300 rate=40", "\x03", stopped)),
     ]
 
