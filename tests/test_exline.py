@@ -95,10 +95,10 @@ def test_ex_file_operations_include_collapsed_paste_content(tmp_path, monkeypatc
     assert content.removesuffix("\n") == f"review {pasted}"
 
 
-def test_external_edit_preserves_literal_markers_inside_collapsed_pastes(monkeypatch):
-    monkeypatch.setattr(pastes, "_pastes", {})
-    literal = pastes.keep("other pasted content", 10)
-    pasted = f"quoted marker: {literal}\n" + "row\n" * 12 + "last row"
+def test_an_external_edit_leaves_labels_a_paste_quotes_as_text(monkeypatch):
+    monkeypatch.setattr(pastes, "_kept", [])
+    other = pastes.shown(pastes.keep("other pasted content", 10))
+    pasted = f"quoted label: {other}\n" + "row\n" * 12 + "last row"
     editor = FakeEditor(pastes.keep(pasted, 10))
 
     async def unchanged(argv):
