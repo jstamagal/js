@@ -233,6 +233,13 @@ def _parse_compaction_marker(marker: str) -> dict | None:
     return data
 
 
+def behind(memory_file: Path, messages: list[dict]) -> bool:
+    """Whether ``memory_file`` was written to since ``messages`` was read from
+    it or saved there, by another process or by another history of this one."""
+    return (isinstance(messages, _Snapshot) and messages.revision is not None and memory_file.exists()
+            and messages.revision != _revision(memory_file))
+
+
 def load_replay_messages(memory_file: Path) -> list[dict]:
     """Return the OpenAI-shape message list from disk, honoring control marks.
 

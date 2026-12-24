@@ -57,7 +57,7 @@ import sys
 import tempfile
 import time
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -645,9 +645,6 @@ class Jail:
     guarded: list[Bind] = field(default_factory=list)
     _guarded_for: set[Path] = field(default_factory=set, repr=False)
     entered: float = field(default_factory=time.time)   # when the jail was made
-    # This process made `private` and removes it; an adopted jail (`adopt`)
-    # shares its parent's and leaves it to the parent.
-    owns_private: bool = True
 
     @property
     def tmp(self) -> Path:
@@ -1046,8 +1043,7 @@ class Jail:
         return detail or f"exit {proc.returncode}"
 
     def cleanup(self) -> None:
-        if self.owns_private:
-            shutil.rmtree(self.private, ignore_errors=True)
+        shutil.rmtree(self.private, ignore_errors=True)
 
 
 ACTIVE: Jail | None = None
@@ -1301,38 +1297,10 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     return jail
 
 
-def child_workspace(jail: Jail, *, share_tmp: bool = False) -> dict:
+def child_workspace(jail: Jail) -> dict:
     """``jail`` as JSON for a child js process: its DIR and `/jail add` binds,
-    which the child enters a jail of its own with (`enter`); with
-    ``share_tmp`` also its private directory and when it was made, which the
-    child adopts (`adopt`) to share this process's /tmp."""
-    out: dict = {"root": str(jail.root), "added": [bind.spec() for bind in jail.added]}
-    if share_tmp:
-        out.update(private=str(jail.private), entered=jail.entered)
-    return out
-
-
-def adopt(workspace: Mapping) -> Jail:
-    """Put this process's tools in the jail of the js process that started
-    it, from its `child_workspace(share_tmp=True)`: the same DIR, `/jail add`
-    binds and private directory, so both see one /tmp and one ~/.js/tmp. The parent
-    made the jail and ran its self-test, and it removes the private directory:
-    adopting makes no directory, runs no self-test and cleans nothing up,
-    at exit or on `leave`. Raises JailError with one line when it cannot: no
-    bwrap, or the private directory is gone."""
-    bwrap = shutil.which("bwrap")
-    if bwrap is None:
-        raise JailError(msgs.JAIL_SETTING_C_RUNS_TOOLS_UNDER_BUBBLEWRAP_AND_BWRAP.format())
-    private = Path(workspace["private"])
-    if not private.is_dir():
-        raise JailError(msgs.JAIL_SETTING_C_PRIVATE_DIRECTORY_IS_GONE.format(private=private))
-    # The parent's time: the setup layers its agent made since stay writable here too (`guard`).
-    jail = Jail(root=real_path(Path(workspace["root"])), bwrap=bwrap, private=private,
-                added=parse_binds(workspace["added"]), entered=float(workspace["entered"]),
-                owns_private=False)
-    jail.guard()
-    _activate(jail)
-    return jail
+    which the child enters a jail of its own with (`enter`)."""
+    return {"root": str(jail.root), "added": [bind.spec() for bind in jail.added]}
 
 
 def _activate(jail: Jail) -> None:

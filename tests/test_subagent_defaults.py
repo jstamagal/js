@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from task_loop import result_of
 
 from js import agent_messages, cli, login_defaults, logins, memory, output, paths, persona, runtime
 from js.config import from_env
@@ -293,9 +294,8 @@ def _open(context: ToolContext, n: int, tmp_path) -> task_jobs.TaskJob | str:
     """A job of ``n`` subagents opened from ``context`` in its tree, as a
     task call opens one; the refusal's text when the budget refuses it."""
     try:
-        return task_jobs.open_job([(i, "work") for i in range(1, n + 1)], agent_id="worker",
-                                  depth=context.task_depth, owner=context.task_owner, parent=context.task_worker,
-                                  background=False, results_dir=tmp_path, **subagents._budget(context, n))
+        return task_jobs.open_job(context, [(i, "work") for i in range(1, n + 1)], agent_id="worker",
+                                  background=False)
     except task_jobs.Refused as refused:
         return str(refused)
 
@@ -306,7 +306,7 @@ def test_the_main_agents_call_is_never_refused_and_its_workers_count(tmp_path):
     assert isinstance(root, task_jobs.TaskJob)
     first = root.workers[0]
     assert subagent_budget.held(first, 3) == (5, 3)
-    assert subagent_budget.left(first, 3) == 0
+    assert subagent_budget.left(_context(1, worker=first)) == 0
 
 
 def test_a_subagent_is_held_to_its_tree_only(tmp_path):
@@ -331,7 +331,7 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
     roots: list[task_jobs.TaskJob] = []
 
     async def worker(idx, total, item, context, *args, **kwargs):
-        child = _context(context.task_depth + 1, worker=task_jobs.claim_worker())
+        child = _context(context.task_depth + 1, worker=task_jobs.CURRENT_WORKER.get())
         child.subagent_worker = context.subagent_worker
         child.config = context.config
         if child.task_depth == 1:
@@ -381,9 +381,9 @@ def test_the_parent_hears_what_its_workers_started(tmp_path):
     assert "4 of 12" in line
 
 
-def test_a_background_jobs_report_carries_what_its_workers_started():
+def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup):
     async def worker(idx, total, item, context, *args, **kwargs):
-        child = _context(context.task_depth + 1, worker=task_jobs.claim_worker())
+        child = _context(context.task_depth + 1, worker=task_jobs.CURRENT_WORKER.get())
         child.subagent_worker = context.subagent_worker
         child.config = context.config
         if child.task_depth == 1:
@@ -395,7 +395,7 @@ def test_a_background_jobs_report_carries_what_its_workers_started():
     main.subagent_worker = worker
     started = subagents.task(tasks=["job"], agent_id="coder", background=True, context=main)
     job = task_jobs.find(started.rsplit("HANDLE ", 1)[1].split()[0], main.task_owner)
-    task_jobs.wait(job, 10)
+    result_of(job)
 
     assert len(job.workers[0].descendants()) == 2
     assert task_tree.summary_line(job) in task_jobs.report(job, "wait")

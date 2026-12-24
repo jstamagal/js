@@ -466,66 +466,6 @@ def test_tmp_is_private_and_shared_with_the_file_tools(jailed):
     assert "from-tool" in result
 
 
-# A child js that adopts its parent's jail, as a subagent's worker does: a
-# self-test, a new private dir or a cleanup there fails it.
-_ADOPTING_CHILD = """
-import atexit, json, sys
-from pathlib import Path
-from js import child_run, config, jail, turn_settings
-from js.toolkit import ToolContext, outcome, shell
-
-def ran(name):
-    def refuse(*args, **kwargs):
-        raise AssertionError(f"adopting the jail ran {name}")
-    return refuse
-
-jail.Jail.self_test = ran("a self-test")
-jail.tempfile.mkdtemp = ran("mkdtemp")
-jail.clear_stale_private_dirs = ran("clear_stale_private_dirs")
-jail.shutil.rmtree = ran("rmtree")
-atexit.register = ran("atexit.register")
-child = child_run.rebuild(json.load(sys.stdin), mode="worker")
-cfg = config.Config(model="offline", settings=child.live, **turn_settings.project(child.live))
-adopted = child.enter_jail(Path.cwd(), cfg)
-context = ToolContext(cwd=Path.cwd())
-context.jail_bind = ()
-code, text = outcome.shell_exit(shell.shell(sys.argv[1], context=context))
-jail.leave()
-print(json.dumps({"code": code, "text": text, "private": str(adopted.private)}))
-"""
-
-
-@needs_bwrap
-def test_adopt_shares_private_tmp(jailed):
-    from js import child_run, cli_options, config
-
-    stamp = f"{os.getpid()}-{time.monotonic_ns()}"
-    code, _ = run_shell(f"echo from-parent-{stamp} > /tmp/parent.txt", jailed)
-    assert code == 0
-    env = dict(os.environ)
-    boot = child_run.payload(config.InvocationSources(), cli_options.RunOptions(), {}, env, share_tmp=True)
-
-    child = subprocess.run(
-        [sys.executable, "-I", "-c", _ADOPTING_CHILD, f"cat /tmp/parent.txt && echo from-child-{stamp} > /tmp/child.txt"],
-        input=json.dumps(boot), capture_output=True, text=True, cwd=jailed.cwd, env=env, timeout=60)
-
-    assert child.returncode == 0, child.stderr
-    seen = json.loads(child.stdout.splitlines()[-1])
-    assert seen["code"] == 0 and f"from-parent-{stamp}" in seen["text"]
-    assert seen["private"] == str(jail.ACTIVE.private)
-    assert jail.ACTIVE.tmp.joinpath("parent.txt").is_file()
-    code, text = run_shell("cat /tmp/child.txt", jailed)
-    assert code == 0 and f"from-child-{stamp}" in text
-
-
-def test_adopt_refuses_a_private_dir_that_is_gone(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail.shutil, "which", lambda name: "/usr/bin/bwrap")
-    gone = tmp_path / "private"
-
-    with pytest.raises(jail.JailError, match="private directory is gone"):
-        jail.adopt({"root": str(tmp_path), "added": [], "private": str(gone), "entered": time.time()})
-
-
 @pytest.mark.parametrize("source", ("root", "tmp", "js_tmp"))
 @pytest.mark.parametrize("suffix", ("", "/value"))
 def test_symlinks_into_private_tmp_use_the_jail_namespace(jailed, source, suffix):
@@ -697,7 +637,7 @@ def test_jail_bind_setting_refuses_a_relative_path():
 
 @needs_bwrap
 def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
-    from js.toolkit.subagents import _run_one_task_async
+    from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -711,7 +651,8 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    asyncio.run(_run_one_task_async(1, 1, "work", jailed, cfg, build_default_registry(), "subagents/worker", None))
+    jailed.config = cfg
+    subagents.task(["work"], agent_id="worker", context=jailed)
 
     assert seen["bind"] == ("/opt/some-bind",)
     assert ".zshrc" not in seen["ls"]
@@ -719,7 +660,7 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
 
 
 @needs_bwrap
-def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path):
+def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path, loop_sup):
     from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")

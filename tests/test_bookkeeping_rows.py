@@ -43,10 +43,9 @@ class Workers:
 
 
 @pytest.fixture
-def workers(monkeypatch):
+def workers(monkeypatch, loop_sup):
     fake = Workers()
     monkeypatch.setattr(subagents, "_run_one_task_async", fake.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     yield fake
     for gate in list(fake.release.values()):
         gate.set()
