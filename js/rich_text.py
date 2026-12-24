@@ -6,6 +6,8 @@ Markdown parser.
 
 from __future__ import annotations
 
+from typing import Any
+
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
@@ -16,13 +18,40 @@ from .pieces import Row, look, painted, theme, with_codes, wrapped
 from .text_layout import cells, char_width
 
 # commonmark with HTML off, so a tag is text; text_join off, so an escape or
-# an entity stays a text_special token that still holds its source.
+# an entity stays a text_special token that still holds its source; inline off,
+# as `Reading` parses the text inside each block.
 _PARSER = (MarkdownIt("commonmark", {"html": False})
-                  .enable("strikethrough").enable("table").disable("text_join"))
+                  .enable("strikethrough").enable("table").disable(["text_join", "inline"]))
+
+
+class Reading:
+    """The parser of a text that grows. The text inside a block takes most of
+    the time, so the text of a paragraph, a list item or a cell that is as it
+    was at the last `parse` keeps the tokens it had."""
+
+    def __init__(self) -> None:
+        self._inline: dict[str, list[Token]] = {}
+        self._references: Any = None
+
+    def parse(self, source: str) -> list[Token]:
+        environment: dict = {}
+        tokens = _PARSER.parse(source, environment)
+        # What `[a name]` links to, which may come after it.
+        references = environment.get("references")
+        known = self._inline if references == self._references else {}
+        self._inline, self._references = {}, references
+        for token in tokens:
+            if token.type == "inline":
+                children = known.get(token.content) or self._inline.get(token.content)
+                if children is None:
+                    children = []
+                    _PARSER.inline.parse(token.content, _PARSER, environment, children)
+                self._inline[token.content] = token.children = children
+        return tokens
 
 
 def parse(source: str) -> list[Token]:
-    return _PARSER.parse(source)
+    return Reading().parse(source)
 
 
 _HEADINGS = {"h1": "1;4", "h5": "3", "h6": "2"}

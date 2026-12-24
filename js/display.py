@@ -22,7 +22,7 @@ from markdown_it.token import Token
 from . import fset, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
 from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
-from .rich_text import parse, render_markdown
+from .rich_text import Reading, render_markdown
 from .text_layout import TAB, block_width, cells, char_width, cut_points, terminal_width, wrap_words
 
 
@@ -296,6 +296,8 @@ class Display:
         self._colour = colour  # the stream takes colour escapes
         self._flush = flush or (lambda: None)
         self.live = live
+        if live is not None:
+            self._reading = Reading()
         self.refresh_s = refresh_s
         self._source = ""
         self._last_char = "\n"
@@ -396,27 +398,26 @@ class Display:
             self._trailing.cancel()
             self._trailing = None
 
-    def _commit(self, source: str) -> None:
+    def _rendered(self, source: str, tokens: list[Token] | None, *, keep: bool) -> str:
+        rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source)), keep=keep)
+        return "\n" + rendered if self._committed_any else rendered
+
+    def _commit(self, source: str, tokens: list[Token] | None = None) -> None:
         assert self.live is not None
-        rendered = self._hung(render_markdown(source, self._width()), keep=True)
-        if self._committed_any:
-            rendered = "\n" + rendered
-        self.live.commit(rendered)
+        self.live.commit(self._rendered(source, tokens, keep=True))
         self._committed_any = True
 
     def _refresh(self) -> None:
-        assert self.live is not None
         value = self._source
-        tokens: list[Token] | None = parse(value)
-        starts = [token.map[0] for token in tokens if token.level == 0 and token.map]
+        tokens = self._reading.parse(value)
+        starts = [index for index, token in enumerate(tokens) if token.level == 0 and token.map]
         if len(starts) > 1:
+            open_block = tokens[starts[-1]:]
+            self._commit(value, tokens[:starts[-1]])
             # markdown-it numbers lines by "\n" only; splitlines() would also
             # split on U+2028/U+2029, which clean() keeps, and cut mid-block.
-            lines = value.split("\n")
-            cut = starts[-1]
-            self._commit("\n".join(lines[:cut]) + "\n")
-            value = "\n".join(lines[cut:])
-            self._source, tokens = value, None
+            self._source = "\n".join(value.split("\n")[open_block[0].map[0]:])  # type: ignore[index]
+            tokens = open_block
         self._draw_live(value, tokens)
 
     def _draw_live(self, value: str, tokens: list[Token] | None = None) -> None:
@@ -428,8 +429,7 @@ class Display:
             self._hold(self.refresh_s)
             return
         self._told = hidden
-        separator = "\n" if self._committed_any else ""
-        self.live.update(separator + self._hung(render_markdown(value, self._width(), tokens), keep=False))
+        self.live.update(self._rendered(value, tokens, keep=False))
 
     def finish(self) -> None:
         """Commit whatever is open and end the stream on a fresh line."""
