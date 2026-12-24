@@ -11,7 +11,7 @@ from typing import Any
 import ai
 import ai.types.messages
 
-from . import history_record, media
+from . import history_record, jail, media
 from .history_record import MEDIA_LABEL_ID_MAX, media_label
 from .toolkit.core import ToolResult
 
@@ -48,7 +48,7 @@ def _image_result_payload(result: str) -> tuple[str, str, bytes] | str | None:
         return 'ERROR: malformed image result marker'
     _, raw_path, mime, stub = parts
     try:
-        data = Path(raw_path).read_bytes()
+        data = jail.named(Path(raw_path)).read_bytes()
     except OSError as exc:
         return _visual_read_error(raw_path, exc)
     return stub, mime, data

@@ -84,18 +84,18 @@ def _with_system(spec: PromptSpec, system: str, parts: tuple[PromptPart, ...] = 
 def system_file_text(path: Path) -> str:
     """A system-prompt file (`*-prompt.md`, `*-env.md`, JS.md, AGENTS.md) as
     the prompt takes it."""
-    return path.read_text(encoding="utf-8-sig").rstrip()
+    return jail.named(path).read_text(encoding="utf-8-sig").rstrip()
 
 
 def message_file_text(path: Path) -> str:
     """A NN-user.md or NN-agent.md file as its turn takes it."""
-    with path.open(encoding="utf-8-sig", newline="") as stream:
+    with jail.named(path).open(encoding="utf-8-sig", newline="") as stream:
         return stream.read()
 
 
 def benchmark_file_text(path: Path) -> tuple[dict[str, Any] | None, str]:
     """A NN-benchmark.md file's frontmatter and the turn its body is."""
-    frontmatter, body = split_frontmatter(path, path.read_text(encoding="utf-8-sig"))
+    frontmatter, body = split_frontmatter(path, jail.named(path).read_text(encoding="utf-8-sig"))
     return frontmatter, body.strip()
 
 
@@ -167,7 +167,7 @@ def _yaml_mapping(text: str, path: Path, invalid: str, not_a_mapping: str) -> di
 
 
 def _load_yaml_manifest(path: Path) -> dict[str, Any]:
-    return _yaml_mapping(path.read_text(encoding="utf-8-sig"), path, msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN,
+    return _yaml_mapping(jail.named(path).read_text(encoding="utf-8-sig"), path, msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN,
                          msgs.AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING)
 
 

@@ -12,6 +12,7 @@ from . import (
     config,
     generate_route,
     imagefit,
+    jail,
     messages as msgs,
     model_client,
     paths,
@@ -87,7 +88,7 @@ def attachments(a, vision):
         mime = mimetypes.guess_type(path.name)[0] or ""
         attached = vision and mime.startswith("image/") and path.is_file()
         if attached:
-            data = path.read_bytes()
+            data = jail.named(path).read_bytes()
             fitted = imagefit.fit(data, mime)
             if fitted is not None:
                 data, mime = fitted.data, fitted.mime

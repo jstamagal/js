@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .. import imagefit
+from .. import imagefit, jail
 from ..media import IMAGE_RESULT_PREFIX
 from . import file_bytes, patch
 from .core import Output, Tool, ToolContext, ToolResult
@@ -115,7 +115,7 @@ def _select_lines(target: Path, start: float, limit: float | None) -> tuple[_Rea
 
     # The lines before and after the wanted ones are only counted, and just
     # what could fit in the output is taken apart.
-    fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK)
+    fd = jail.opener(target, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"not a regular file: {target}")
