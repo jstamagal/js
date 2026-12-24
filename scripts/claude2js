@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""claude2js [CHAT] [NAME] [-m PROVIDER/MODEL]
+
+Copy a Claude Code chat into js and print the command that opens it.
+
+CHAT  its id, the start of the id, or its .jsonl file; default: the newest chat of this directory
+NAME  the js chat's name; default: claude-<start of the id>
+-m    the model js goes on with; default: cpa/<the chat's model>
+"""
+import argparse
+import base64
+import datetime
+import hashlib
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from pathlib import Path
+
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser() / "projects"
+JS = Path(os.environ.get("JS_HOME", "~/.js")).expanduser() / "var/sessions"
+
+
+def folder(directory):
+    return re.sub(r"[^A-Za-z0-9]", "-", str(directory))
+
+
+def find(chat):
+    if chat and chat.endswith(".jsonl"):
+        return Path(chat)
+    found = list(CLAUDE.glob(f"*/{chat}*.jsonl") if chat else (CLAUDE / folder(Path.cwd())).glob("*.jsonl"))
+    if not found:
+        sys.exit(f"chat {chat or 'of ' + str(Path.cwd())}: not found")
+    return max(found, key=lambda path: path.stat().st_mtime)
+
+
+def chain(records):
+    """The ids of the records the chat's newest one follows from: a rewound branch is not among them."""
+    by_id = {r["uuid"]: r for r in records if r.get("uuid") and not r.get("isSidechain")}
+    seen, at = set(), next(reversed(by_id), None)
+    while at in by_id and at not in seen:
+        seen.add(at)
+        at = by_id[at].get("parentUuid") or by_id[at].get("logicalParentUuid")
+    return seen
+
+
+def content(blocks, images):
+    """The text of ``blocks`` and the js media parts of their images, whose bytes go into ``images``."""
+    if isinstance(blocks, str):
+        return blocks, []
+    texts, media = [], []
+    for block in blocks or ():
+        if block["type"] == "text":
+            texts.append(block["text"])
+        elif block["type"] == "tool_reference":
+            texts.append(f"loaded: {block['tool_name']}")
+        elif block["type"] == "image" and block["source"]["type"] == "base64":
+            data = base64.b64decode(block["source"]["data"])
+            digest = hashlib.sha256(data).hexdigest()
+            images[digest] = data
+            media.append({"type": "media", "sha256": digest, "mime": block["source"]["media_type"], "size": len(data)})
+    return "\n".join(texts), media
+
+
+def call(block):
+    name, arguments = block["name"], block["input"]
+    if name == "Bash":
+        name, arguments = "shell", {k: arguments[k] for k in ("command", "description") if k in arguments}
+    return {"id": block["id"], "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
+
+
+def user(record, images):
+    """The js message of a record on the user's side of the chat, or None."""
+    queued = record["type"] == "attachment"
+    if queued and record["attachment"].get("type") != "queued_command":
+        return None
+    source = record["attachment"] if queued else record
+    text, media = content(source["prompt"] if queued else record["message"]["content"], images)
+    if command := re.match(r"\s*<command-name>(.*?)</command-name>.*?<command-args>(.*?)</command-args>", text, re.S):
+        text = " ".join(command.groups()).strip()
+    if not (text.strip() or media) or text.startswith(("<local-command", "[Request interrupted")):
+        return None
+    kind = (source.get("origin") or {}).get("kind", "human")
+    return {"role": "user", "content": text, **({"media": media} if media else {}),
+            **({"author": "js"} if kind != "human" or source.get("isMeta") else {}), **({"steered": True} if queued else {})}
+
+
+def convert(records, provider, model):
+    """The js records of a chat, the images they name, and the stamp of its last reply."""
+    images, replies, results = {}, {}, {}
+    for line, r in enumerate(records):
+        if r.get("isSidechain") or r["type"] not in ("user", "assistant"):
+            continue
+        for block in r["message"]["content"] if isinstance(r["message"]["content"], list) else ():
+            if r["type"] == "assistant":
+                replies.setdefault(r["message"]["id"], []).append((line, block))
+            elif block["type"] == "tool_result":
+                results[block["tool_use_id"]] = line, r, block
+    out, live, on, stamp = [], [], chain(records), None
+
+    def say(line, r, message):
+        live.append((line, message["role"]))
+        when = datetime.datetime.fromisoformat(r["timestamp"]).timestamp()
+        out.append({"kind": "message", "ts": when, "version": 1, "message": message,
+                    **({"stamp": stamp} if message["role"] == "assistant" else {})})
+
+    boundary = None
+    for line, r in enumerate(records):
+        if r.get("isSidechain"):
+            continue
+        if r.get("subtype") == "compact_boundary":
+            boundary = r if {r["uuid"], r.get("logicalParentUuid")} & on else None
+        elif r.get("isCompactSummary"):
+            if boundary is None:
+                continue
+            head = ((boundary.get("compactMetadata") or {}).get("preservedSegment") or {}).get("headUuid")
+            start = next((i for i, other in enumerate(records) if other.get("uuid") == head), len(records))
+            keep = next((i for i, (at, _) in enumerate(live) if at >= start), len(live))
+            while keep < len(live) and live[keep][1] == "tool":
+                keep -= 1
+            summary = re.sub(r"<system-reminder>.*?</system-reminder>\s*", "", content(r["message"]["content"], {})[0], flags=re.S)
+            live[:] = [(-1, "user"), *live[keep:]]
+            out.append({"kind": "mark", "ts": datetime.datetime.fromisoformat(boundary["timestamp"]).timestamp(), "version": 1,
+                        "marker": "compaction:" + json.dumps({"summary": summary, "keep_from": keep, "forced": False})})
+        elif r["type"] == "assistant" and r["uuid"] in on and not r.get("isApiErrorMessage"):
+            blocks = replies.pop(r["message"]["id"], ())
+            text = "".join(b["text"] for _, b in blocks if b["type"] == "text")
+            calls = [b for _, b in blocks if b["type"] == "tool_use"]
+            if not text and not calls:
+                continue
+            stamp = {"model": model or r["message"]["model"], "provider": provider, "reasoning": r.get("effort")}
+            say(blocks[-1][0], r, {"role": "assistant", "content": text, **({"tool_calls": [call(b) for b in calls]} if calls else {})})
+            for b in calls:
+                at, answer, block = results.get(b["id"], (line, r, {"content": "ERROR: tool result was not recorded (session interrupted)"}))
+                text, media = content(block.get("content"), images)
+                if block.get("is_error") and not text.startswith("ERROR"):
+                    text = "ERROR: " + text
+                say(at, answer, {"role": "tool", "tool_call_id": b["id"], "name": call(b)["function"]["name"], "content": text,
+                                 **({"media": media} if media else {})})
+        elif r["type"] in ("user", "attachment") and r["uuid"] in on and (message := user(r, images)):
+            say(line, r, message)
+    return out, images, stamp
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__, add_help=True)
+    parser.add_argument("chat", nargs="?")
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("-m", "--model", default="cpa/")
+    options = parser.parse_args()
+    source = find(options.chat)
+    records = [json.loads(line) for line in source.read_text(errors="replace").splitlines() if line.strip()]
+    provider, _, model = options.model.partition("/")
+    out, images, stamp = convert(records, provider, model)
+    if not stamp:
+        sys.exit(f"chat {source.stem}: empty")
+    cwd = next(r["cwd"] for r in records if r.get("cwd"))
+    chat = JS / folder(cwd) / (options.name or f"claude-{source.stem[:8]}")
+    out.append({"kind": "message", "ts": time.time(), "version": 1, "message": {"role": "user", "author": "js", "content": (
+        f"<js-reminder>\nThis chat moved to js from Claude Code. The calls above ran with Claude Code's tools; its "
+        f"background jobs and subagents ended there. Its whole log: {source}\n</js-reminder>")}})
+    start = {"kind": "session_metadata", "version": 3, "ts": out[0]["ts"], "cwd": cwd, "home": str(JS.parent.parent), "caller_key": None,
+             "job_id": None, "agent": "defaultagent", "model": stamp["model"], "provider": provider, "mode": "repl", "command": ["js"]}
+    try:
+        (chat / "images").mkdir(parents=True)
+    except FileExistsError:
+        sys.exit(f"chat {chat.name}: already in js (claude2js {source.stem[:8]} NEWNAME)")
+    for digest, data in images.items():
+        (chat / "images" / digest).write_bytes(data)
+    parent = None
+    with open(os.open(chat / "session.jsonl", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        for record in (start, *out):
+            record = {"id": secrets.token_hex(4), "parent": parent, **record}
+            file.write(json.dumps(record, separators=(",", ":")) + "\n")
+            parent = record["id"] if record["kind"] != "session_metadata" else parent
+    print(f"cd {cwd} && js -s {chat.name}")
+
+
+main()
