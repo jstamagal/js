@@ -233,9 +233,8 @@ Still growing with the chat, and left alone:
   no cap. The first unfold of an exchange also draws its open form once
   (a pass over its whole output). With the stock cap the blocks are those
   in the last 5000 rows, so it does not grow at all.
-- **Drawing the chat in the first place**
-  is Markdown and tool rendering, once per block as it
-  arrives; it is in step with what arrives, not with what is held.
+- **Drawing the chat in the first place** is Markdown and tool rendering, once
+  per block as it arrives; it is in step with what arrives, not with what is held.
 - **Memory.** With SCROLLBACK_LINES_MAX 0 every block and each form it has
   been drawn in is kept; at 10x that is a few MB a window.
 - **The rest of a turn**, outside the screen: each model call estimates its
