@@ -237,7 +237,7 @@ def record_session_start(
     if subagent is not None:
         record["subagent"] = dict(subagent)
     session_store.append_all(session_file, [record, *handover], sync=False)
-    session_text.refresh(session_file, index=False)
+    session_text.refresh(session_file, index=None)
 
 
 def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:

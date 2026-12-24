@@ -573,7 +573,7 @@ def _mark_record(marker: str) -> dict:
 def append_message(memory_file: Path, message: dict, stamp: dict | None = None) -> None:
     """Append one message. The index hears of it when the turn is saved."""
     _append(memory_file, [_message_record(message, stamp)])
-    session_text.refresh(memory_file, index=False)
+    session_text.refresh_soon(memory_file, index=None)
 
 
 def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None = None, *,

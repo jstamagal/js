@@ -694,11 +694,12 @@ def kept(session_file: Path) -> _Transcript | None:
     return current(session_file) if known else None
 
 
-def refresh(session_file: Path, *, index: bool = True) -> None:
+def refresh(session_file: Path, *, index: float | None = 0) -> None:
     """Bring the `.txt` beside `session_file` up to date with it, and its
-    entry in the session index. ``index=False`` leaves the entry behind: a
-    turn's records go on arriving until its save, and a listing catches up
-    with a file that is ahead of its entry (`session_index.catch_up`).
+    entry in the session index once the file has grown by more than the share
+    ``index`` of what the entry covers; None leaves the entry as it is. A
+    listing catches up with a file that is ahead of its entry
+    (`session_index.catch_up`).
 
     Only a `.jsonl` gets one. A failure to read or write leaves the `.txt` as
     it was: it is derived, and the record is what matters."""
@@ -715,7 +716,7 @@ def refresh(session_file: Path, *, index: bool = True) -> None:
         except OSError:
             pass
         size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
-        if not index or parsed.indexed == size:
+        if index is None or parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
             return
         found = session_index.entry(parsed.transcript)
     # Not under the chat's lock: the top bar reads the title through it, and
@@ -728,12 +729,17 @@ def refresh(session_file: Path, *, index: bool = True) -> None:
         pass
 
 
-def refresh_soon(session_file: Path) -> None:
+# An entry is made whole each time: made at every save, a long chat's would
+# cost the chat's length a turn.
+_GROWN = 1 / 8
+
+
+def refresh_soon(session_file: Path, *, index: float | None = _GROWN) -> None:
     """`refresh` after a write. On a running loop a thread does it, so a long
     chat holds up neither typing nor drawing; the end of the loop waits for it."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        refresh(session_file)
+        refresh(session_file, index=index and 0)
     else:
-        loop.run_in_executor(None, refresh, session_file)
+        loop.run_in_executor(None, functools.partial(refresh, session_file, index=index))
