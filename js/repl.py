@@ -1065,7 +1065,7 @@ class Repl:
         self.app = app
         windows.windows.set_main(scrollback)
         windows.attach(app)
-        agents.invalidate = panel.invalidate = app.invalidate
+        agents.invalidate = panel.invalidate = windows.windows.invalidate
         if typed := terminal_background.typed():
             # Keys typed while the terminal answered: the screen reads them first.
             app.pre_run_callables.append(lambda: screen.type_keys(app, typed))

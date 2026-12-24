@@ -244,7 +244,6 @@ class Windows:
     def attach(self, loop, app: Application) -> None:
         """The windows are on ``app``'s screen, which runs on ``loop``."""
         self._screen = loop, app
-        self.invalidate = app.invalidate
         for view in self._views.values():
             view.pane = Pane(loop, view.scrollback, app)
 
@@ -1035,7 +1034,8 @@ def build_app(
         "agents": Handler(lambda event: None),
     }
     # What each text that changes by itself (a clock, a spinner, a setting)
-    # read when the last frame drew it.
+    # read when the last frame drew it. A frame that only a key in the input
+    # line asked for reads none of them again (`_before_render`).
     drawn: dict[Callable[[], object], object] = {}
 
     def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
@@ -1046,8 +1046,9 @@ def build_app(
                 return broken
 
         def draw() -> object:
-            drawn[read] = value = read()
-            return value
+            if read not in drawn:
+                drawn[read] = read()
+            return drawn[read]
         return draw
 
     def _refresh() -> None:
@@ -1108,13 +1109,13 @@ def build_app(
                 windows.container(_watched),
                 *([agents_pane] if agents_pane is not None else []),
                 frames.Text(_status_text, "class:status"),
-                Window(BufferControl(buffer=input_buffer,
-                                     input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
-                                     search_buffer_control=search_toolbar.control,
-                                     lexer=None),
-                       # A long line wraps; the box grows to half the screen before it scrolls.
-                       height=_input_height, dont_extend_height=True, wrap_lines=True,
-                       get_line_prefix=_before_input),
+                frames.Input(BufferControl(buffer=input_buffer,
+                                           input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
+                                           search_buffer_control=search_toolbar.control,
+                                           lexer=None),
+                             # A long line wraps; the box grows to half the screen before it scrolls.
+                             height=_input_height, dont_extend_height=True, wrap_lines=True,
+                             get_line_prefix=_before_input),
                 ConditionalContainer(frames.Text(lambda: fset.tint("COLOR_WARN", hint.get("text", ""))),
                                      Condition(lambda: bool(hint))),
                 ConditionalContainer(
@@ -1132,7 +1133,17 @@ def build_app(
     # Whether the frame being drawn starts from a clean screen.
     erased = [False]
 
+    def _ask() -> None:
+        frame["asked"] = True
+        app.invalidate()
+
     def _before_render(app: Application) -> None:
+        erased[0] = app.renderer._last_screen is None
+        line = layout.current_window, input_buffer.document
+        focused, typed = frame.get("line", (None, None))
+        frame["line"] = line
+        if not (frame.pop("asked", False) or erased[0] or focused is not line[0] or typed == line[1]):
+            return
         drawn.clear()
         frame.update(_frame_settings())
         app.editing_mode, app.min_redraw_interval = frame["editing"], frame["interval"]
@@ -1142,7 +1153,6 @@ def build_app(
             moved, frame["board_rows"] = rows - frame.get("board_rows", 0), rows
             if moved:
                 windows.keep_bottom(moved)
-        erased[0] = app.renderer._last_screen is None
 
     def _after_render(app: Application) -> None:
         # The mark follows what the frame showed; moving it redraws two
@@ -1168,7 +1178,10 @@ def build_app(
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
     app.key_processor = KeyProcessor(frames.Bindings(app))
-    windows.invalidate, windows.refresh, windows.hint = app.invalidate, _refresh, _hint
+    # The controls that ask for a frame are the same ones at every frame.
+    subscribe = app._update_invalidate_events
+    app._update_invalidate_events = lambda: None if app._invalidate_events else subscribe()
+    windows.invalidate, windows.refresh, windows.hint = _ask, _refresh, _hint
     windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
     def _to_terminal(text: str) -> None:
