@@ -22,7 +22,6 @@ from typing import Any
 
 import ai
 import ai.errors
-import ai.events
 import anyio
 import httpx2
 from ai.providers import history_utils

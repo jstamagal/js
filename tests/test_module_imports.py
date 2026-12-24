@@ -3,7 +3,8 @@
 An import cycle only shows when the modules in it load in a particular order;
 js.cli's own order can hide one that `import js.headless` alone trips. A
 module whose import fails only for a missing optional package (an extra that
-is not installed) is skipped with that package named.
+is not installed) is skipped with that package named; a module missing from
+a package that is there is an error, and stops js on Python before 3.15.
 
 Modules load eagerly here: a loop that js's lazy imports (`js.__init__`) would
 hide still breaks Python before 3.15.
@@ -40,7 +41,7 @@ print("\\n".join(sorted(name for name in sys.modules
 # forked from that js-free interpreter, so every module is still the first js
 # module its interpreter loads. Prints one JSON line per module.
 SERVER = """
-import importlib, json, os, sys, traceback
+import importlib.util, json, os, sys, traceback
 preload, out_dir, modules = sys.argv[1], sys.argv[2], sys.argv[3:]
 for name in open(preload).read().split():
     try:
@@ -61,7 +62,7 @@ def child(module, path):
     try:
         importlib.import_module(module)
     except ModuleNotFoundError as exc:
-        if exc.name and not exc.name.startswith("js"):
+        if exc.name and importlib.util.find_spec(exc.name.partition(".")[0]) is None:
             print(exc.name)
             code = 3
         else:
