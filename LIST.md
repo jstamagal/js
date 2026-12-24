@@ -5,7 +5,7 @@ The notes named in brackets are in /home/ronald_rump/.js/home/defaultagent/deslo
 1. /rewind, /say, /echo, /xecho, hooks with patterns and { } (rewind.md)
 2. The bugs from the review below: all but the cut-off reply (goes with 3) and read/patch (wait for the file tools). In the same job its "Can be deleted" and "Wrong text".
 3. Error handling: retry, switch or stop, Hermes' phrase list with credit; IMAGE_MODEL fallback; the cut-off reply lost at turn_call.py:275 (retry.md)
-4. grok_search: try it on grok-4.7-build-fast, refuse a reply made without searching (after-restart.md)
+4. grok_search works on grok-4.7-build-fast. Left: offer it only when a login's model list has the Grok model, looked up as each chat starts and never remembered; when it is not offered, one line says why. An answer made without searching is an error that says so. An error names the broken part: the proxy, the Grok login on it, or the model. Any login with a Grok model that can search will do, not only one named cpa. Find out first: does the proxy drop Grok from its list when the Grok login expires?
 5. Top and bottom bar: no solid navy, quiet like the rest of the screen; the teal agent line goes away by itself; terminal title is the chat's title. The owner has a second complaint about the bar still to say. Mock first.
 6. js and the REPL taken apart
 7. Decided by the owner: Pi's read, write and edit replace js's read, write and patch, in Rust. Being built and measured by another agent outside the repo; land it when its numbers are in. The read and patch bugs below go away with it. js is to end up all Rust, after it is pared down.
