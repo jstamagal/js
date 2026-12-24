@@ -380,11 +380,17 @@ class Tools:
         self._token = token
 
     def call(self, name: str, /, *args, **kwargs):
-        return self._request({"op": "call", "tool": name, "args": list(args), "kwargs": kwargs})
+        reply = self._request({"op": "call", "tool": name, "args": list(args), "kwargs": kwargs})
+        if reply.get("error") is not None:
+            raise ToolError(reply["error"])
+        return reply.get("value")
 
     def names(self) -> list[str]:
         """The tools a cell can call now."""
-        return list(self._request({"op": "names"}) or [])
+        reply = self._request({"op": "names"})
+        if reply.get("error") is not None:
+            raise ToolError(reply["error"])
+        return list(reply.get("value") or [])
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -406,7 +412,9 @@ class Tools:
     def __repr__(self) -> str:
         return "<js tools: tools.<name>(...) calls a js tool; tools.names() lists them>"
 
-    def _request(self, payload: dict):
+    def _request(self, payload: dict) -> dict:
+        """js's reply. The callers raise the error it may hold: a frame of
+        this one would be one more the model reads."""
         payload["token"] = self._token
         data = json.dumps(payload, default=str).encode("utf-8")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
@@ -419,6 +427,4 @@ class Tools:
         reply = json.loads(answer.decode("utf-8"))
         if not isinstance(reply, dict):
             raise ToolError("ERROR: the js tool bridge sent a malformed reply")
-        if reply.get("error") is not None:
-            raise ToolError(reply["error"])
-        return reply.get("value")
+        return reply
