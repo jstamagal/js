@@ -242,15 +242,11 @@ def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
         return _EMPTY.get(spec.empty, msgs.LOGIN_VALUE_NONE).text(), True
     if entry.secret and hidden and value not in ("", {}, []):
         return msgs.LOGIN_VALUE_HIDDEN.text(), False
-    if isinstance(value, bool):
-        return ("on" if value else "off"), False
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value)), False
     if isinstance(value, (dict, list)):
         return (json.dumps(value, ensure_ascii=False), False) if value else (json.dumps(value), True)
     if value == "":
         return msgs.LOGIN_VALUE_EMPTY_TEXT.text(), True
-    return str(value), False
+    return as_text(entry, value), False
 
 
 def as_text(entry: Entry, value: Any) -> str:

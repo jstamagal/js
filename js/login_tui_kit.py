@@ -186,8 +186,6 @@ def humanize_tokens(count: int | None) -> str:
 def money(value: float | None) -> str:
     if value is None:
         return "?"
-    if value == 0:
-        return "0"
     if value >= 10 or value == int(value):
         return f"{value:g}"
     return f"{value:.2f}".rstrip("0").rstrip(".")

@@ -138,11 +138,6 @@ def turn_centre(status, *, now: float) -> tuple[str, int | None]:
     return "", status.output_tokens or None
 
 
-def _width(text: str) -> int:
-    """Columns ``text`` takes on the bar (`js.text_layout.cells`)."""
-    return text_layout.cells(text)
-
-
 def _runs(numbers: list[int]) -> list[tuple[int, int]]:
     """Sorted numbers as (lowest, highest) runs of consecutive ones."""
     runs: list[list[int]] = []
@@ -255,6 +250,18 @@ def _painted(colour: str, text: str) -> str:
     return code + text.replace(fset.RESET, fset.RESET + code) + fset.RESET
 
 
+def _trim(out: list[list[str]]) -> bool:
+    """Drop the spaces ``out`` ends with; whether there were any."""
+    stripped = False
+    while out and out[-1][0] == "text" and out[-1][1].endswith(" "):
+        out[-1][1] = out[-1][1].rstrip(" ")
+        stripped = True
+        if out[-1][1]:
+            break
+        out.pop()
+    return stripped
+
+
 def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
     """One group of a format with each code's text from ``values``. A code
     with nothing to show takes the spaces before it with it (after it, when
@@ -263,35 +270,16 @@ def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
     out: list[list[str]] = []
     eat = False
     for kind, value, colour in pieces:
-        if kind == "text":
-            if eat:
-                value, eat = value.lstrip(" "), False
-            if value:
-                out.append(["text", value, colour])
-            continue
-        shown = values.get(value, "")
-        if shown:
-            out.append(["code", shown, colour])
+        if kind == "code":
+            value = values.get(value, "")
+        elif eat or not out:
+            value, eat = value.lstrip(" "), False
+        if value:
+            out.append([kind, value, colour])
             eat = False
-            continue
-        stripped = False
-        while out and out[-1][0] == "text" and out[-1][1].endswith(" "):
-            out[-1][1] = out[-1][1].rstrip(" ")
-            stripped = True
-            if out[-1][1]:
-                break
-            out.pop()
-        eat = not stripped
-    while out and out[0][0] == "text":
-        out[0][1] = out[0][1].lstrip(" ")
-        if out[0][1]:
-            break
-        out.pop(0)
-    while out and out[-1][0] == "text":
-        out[-1][1] = out[-1][1].rstrip(" ")
-        if out[-1][1]:
-            break
-        out.pop()
+        elif kind == "code":
+            eat = not _trim(out)
+    _trim(out)
     return "".join(fset.to_ansi([(colour, value)]) if kind == "text" else _painted(colour, value)
                    for kind, value, colour in out).replace("\t", " ")
 
@@ -304,9 +292,7 @@ def status_format() -> str:
 def topbar_format() -> str | None:
     """The format the top bar is drawn in: TOPBAR_FORMAT, else
     `TOPBAR_DEFAULT_FORMAT`; None when TOPBAR_FORMAT is `none`."""
-    fmt = fset.lookup("TOPBAR_FORMAT")
-    if fmt is None or fmt == "":
-        return TOPBAR_DEFAULT_FORMAT
+    fmt = fset.lookup("TOPBAR_FORMAT") or TOPBAR_DEFAULT_FORMAT
     return None if fmt.strip().lower() == TOPBAR_OFF else fmt
 
 
@@ -428,13 +414,13 @@ def status_line(
         lambda: show.update(agent=False),
     )
     texts = groups()
-    cells = [_width(text) for text in texts]
+    cells = [text_layout.cells(text) for text in texts]
     for step in steps:
         if sum(cells) + (4 if texts[1] else 2 if texts[2] else 0) <= width:
             break
         step()
         texts = groups()
-        cells = [_width(text) for text in texts]
+        cells = [text_layout.cells(text) for text in texts]
 
     left, centre, right = texts
     gap = width - cells[0] - cells[2]
@@ -445,16 +431,16 @@ def status_line(
         line = left + " " * gap + right
     else:
         # Still too wide: keep the clock, throbber and session, cut the left group.
-        lead = _width(clock_text)
+        lead = text_layout.cells(clock_text)
         if window is not None:
-            lead += 1 + _width(msgs.STATUS_WINDOW.line(number=window))
+            lead += 1 + text_layout.cells(msgs.STATUS_WINDOW.line(number=window))
         session_text = text_layout.elide(session_text, width - lead - 1 - (cells[1] + 1 if centre else 0))
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
-        line = " ".join(filter(None, (_cut(left, max(lead, width - _width(tail) - 1)), tail)))
-        if _width(line) > width:
+        line = " ".join(filter(None, (_cut(left, max(lead, width - text_layout.cells(tail) - 1)), tail)))
+        if text_layout.cells(line) > width:
             line = _cut(line, width)
-        line += " " * (width - _width(line))
+        line += " " * (width - text_layout.cells(line))
     if clock_text and (accent := fset.fg("COLOR_STATUS_ACCENT")):
         line = line.replace(clock_text, f"{accent}{clock_text}{fset.RESET}", 1)
     return line

@@ -777,9 +777,6 @@ class FetchView(View):
         super().__init__(app)
         self.login = login
         self.draft = draft
-        self.error = ""
-        self.started = 0.0
-        self.running = False
         self.start()
 
     def start(self) -> None:
@@ -1142,10 +1139,6 @@ class TestView(View):
         self.login = login
         self.model = model
         self.choices = choices
-        self.answer = ""
-        self.error = ""
-        self.running = False
-        self.started = 0.0
         self.took = 0.0
         self.run()
 

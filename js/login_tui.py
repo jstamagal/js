@@ -656,8 +656,8 @@ class LoginScreen:
         self.drawn = (0, 0, 0)
         self.reload_settings()
         self.refresh()
-        self.stacks: list[list[View]] = [[ProvidersView(self)], [KeysView(self)], [RolesView(self)],
-                                         [SettingsView(self)]]
+        self.providers, self.key_list, self.role_list = ProvidersView(self), KeysView(self), RolesView(self)
+        self.stacks: list[list[View]] = [[self.providers], [self.key_list], [self.role_list], [SettingsView(self)]]
         self.tab = TABS.index(tab) if tab in TABS else 0
 
     # -- data ---------------------------------------------------------------------
@@ -704,28 +704,22 @@ class LoginScreen:
         """The Keys tab, on key ``name``; asking for its value when the
         .env does not have it."""
         self.go_tab("keys")
-        view = self.stacks[self.tab][0]
-        assert isinstance(view, KeysView)
         self.back_to_root()
-        view.show(name)
-        if not any(row.name == name for row in view.rows):
-            view.ask_value(name)
+        self.key_list.show(name)
+        if not any(row.name == name for row in self.key_list.rows):
+            self.key_list.ask_value(name)
 
     def offer_default(self) -> None:
         """With a login saved and no main model yet, the picker for one."""
         if model_roles.main_model(self.collected.settings) is None:
             self.go_tab("roles")
             self.back_to_root()
-            roles = self.stacks[self.tab][0]
-            assert isinstance(roles, RolesView)
-            roles.open(model_roles.DEFAULT)
+            self.role_list.open(model_roles.DEFAULT)
             self.say(msgs.LOGIN_OFFER_DEFAULT.text())
 
     def land_on(self, pid: str) -> None:
         """The Providers list, on login ``pid``, with its details open."""
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
-        providers_view.show(pid)
+        self.providers.show(pid)
         if self.tab == 0 and len(self.stacks[0]) == 1 and pid in self.saved:
             self.push(ProviderDetail(self, pid))
 
@@ -733,9 +727,7 @@ class LoginScreen:
         for view in self.stacks[0]:
             if isinstance(view, ProviderDetail) and view.pid == old:
                 view.pid = new
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
-        providers_view.show(new)
+        self.providers.show(new)
 
     def removed(self, pid: str) -> None:
         self.stacks[0] = [view for view in self.stacks[0]
@@ -746,10 +738,8 @@ class LoginScreen:
         login's details or its models; else the form that adds it."""
         pid = providers.normalize_provider_id(name) or name
         self.tab = 0
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
         if pid in self.saved:
-            providers_view.show(pid)
+            self.providers.show(pid)
             self.push(ProviderDetail(self, pid))
             if models:
                 open_models(self, pid)
