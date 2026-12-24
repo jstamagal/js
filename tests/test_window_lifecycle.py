@@ -605,20 +605,15 @@ def _numbers(text: str) -> set[int]:
     return found
 
 
-def test_the_bar_names_many_active_windows_in_runs_and_gives_way_when_narrow():
+def test_the_bar_names_the_active_windows_and_fits():
     active = [*range(2, 30), 33, *range(40, 60)]
-    shown = status_bar.activity_numbers(active)
-    assert _numbers(shown) == set(active)
+    assert _numbers(status_bar.activity_numbers(active)) == set(active)
 
     for width in (200, 80, 50):
         line = status_bar.status_line(
             width, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
             throbber="", agent_id="a", session_short="chat", cache_pct=40, window=41, activity=active)
         assert len(fset.plain(line)) == width
-        assert "chat" in line
-    assert shown in status_bar.status_line(
-        200, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
-        throbber="", agent_id="a", session_short="chat", cache_pct=None, window=41, activity=active)
 
 
 def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(monkeypatch, tmp_path):

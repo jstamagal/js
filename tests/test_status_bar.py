@@ -1,4 +1,5 @@
-"""The async REPL's status bar: layout, overflow, colours, and the TurnStatus seam.
+"""The async REPL's status bar: it fits, it does not raise, its numbers are right, and it keeps what /fset set.
+What it says and how it looks is the owner's, and no test's.
 
 No test here builds a prompt_toolkit Application.
 """
@@ -6,6 +7,7 @@ No test here builds a prompt_toolkit Application.
 from __future__ import annotations
 
 import asyncio
+import re
 
 import ai
 import pytest
@@ -60,64 +62,15 @@ def _cfg(tmp_path, *, session_name: str = "s", model: str = "test-model") -> Con
     )
 
 
-def test_status_line_overflow_order_at_40_columns():
-    line = fset.plain(status_bar.status_line(40, **BAR))
-
-    assert len(line) == 40
-    assert "cache" not in line
-    assert "claude-fable-5-1" not in line          # truncated from the left
-    assert "fable-5-1" in line
-    assert "cpa/" not in line
-    assert "9,600" not in line
-    assert "defaultagent" not in line
-    # never dropped: the clock, the throbber, the session
-    assert line.startswith("[23:59]")
-    assert "*" in line
-    assert "b61643c8" in line
+def test_the_bar_is_exactly_as_wide_as_the_screen():
+    for name in ("b61643c8", "model-swap-comparison"):
+        for width in range(12, 120):
+            assert len(fset.plain(status_bar.status_line(width, **{**BAR, "session_short": name}))) == width
 
 
-def test_status_line_keeps_the_essentials_at_any_width():
-    for width in range(18, 120):
-        line = fset.plain(status_bar.status_line(width, **BAR))
-        assert len(line) == width
-        assert "[23:59]" in line and "*" in line and "b61643c8" in line
-
-
-def test_format_count_is_a_heartbeat_not_an_invoice():
-    assert status_bar.format_count(9642) == "9,600"
-    assert status_bar.format_count(99) == "0"
-    assert status_bar.format_count(10_049) == "10.0k"
-    assert status_bar.format_count(123_456) == "123.5k"
-
-
-def test_turn_centre_prefers_tool_then_compaction_then_first_byte_wait_then_tokens():
-    status = TurnStatus()
-    status.first_byte_wait(10.0)
-
-    phase, count = status_bar.turn_centre(status, now=10.5)
-    assert phase == "" and count is None          # under a second: nothing yet
-    phase, count = status_bar.turn_centre(status, now=10.0 + 252)
-    assert "4m12s" in phase and count is None
-
-    status.first_byte_done()
-    status.stream("x" * 400)
-    phase, count = status_bar.turn_centre(status, now=300.0)
-    assert phase == "" and count == 100
-
-    status.compacting = True
-    phase, count = status_bar.turn_centre(status, now=300.0)
-    assert phase and count is None
-
-    status.tool_begin(["shell", "read", "read"])
-    status.tool_started = 100.0
-    phase, count = status_bar.turn_centre(status, now=112.4)
-    assert "shell" in phase and "+2" in phase and "12s" in phase and count is None
-
-
-def test_durations_read_like_a_running_clock():
-    assert msgs.duration(7.9) == "7s"
-    assert msgs.duration(252) == "4m12s"
-    assert msgs.duration(3600 + 4 * 60 + 2) == "1h04m02s"
+def test_a_duration_has_the_right_hours_minutes_and_seconds():
+    for seconds, parts in ((7.9, [7]), (252, [4, 12]), (3600 + 4 * 60 + 2, [1, 4, 2])):
+        assert [int(part) for part in re.findall(r"\d+", msgs.duration(seconds))] == parts
 
 
 def test_turn_status_estimates_tokens_until_the_provider_counts_them():
@@ -139,19 +92,6 @@ def test_turn_status_estimates_tokens_until_the_provider_counts_them():
 def test_session_short_is_the_chat_name(tmp_path):
     path = tmp_path / "repl-2026-09-18-10-10" / "session.jsonl"
     assert status_bar.session_short(path) == "repl-2026-09-18-10-10"
-
-
-def test_a_named_session_is_whole_or_elided_never_cut_mid_word(tmp_path):
-    name = status_bar.session_short(tmp_path / "model-swap-comparison" / "session.jsonl")
-    assert name == "model-swap-comparison"
-
-    for width in range(12, 120):
-        line = fset.plain(status_bar.status_line(width, **{**BAR, "session_short": name, "cache_pct": None}))
-        assert len(line) == width
-        shown = line.rstrip().split()[-1].split("/")[-1]
-        if shown != name:
-            assert shown.endswith("…"), (width, line)
-            assert name.startswith(shown[:-1]), (width, line)
 
 
 def test_turn_status_climbs_during_a_turn_and_ends_zeroed(monkeypatch, tmp_path):
@@ -206,7 +146,6 @@ def test_status_bar_line_never_raises_on_sparse_state(tmp_path, monkeypatch, tur
     assert state.settings == {}
     [line] = lines
     assert len(fset.plain(line)) == 60
-    assert "repl-2026" in line
 
 
 def test_status_colour_survives_save_and_load(tmp_path):

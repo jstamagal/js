@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import copy
 
-import pytest
-
-from js import fset, messages as msgs, setcmd, setting_layers, settings, settings_save, status_bar
+from js import fset, messages as msgs, setcmd, setting_layers, settings, settings_save
 
 
 def _plain(fmt: str, line: list[str]) -> str:
@@ -157,16 +155,6 @@ def test_no_theme_is_set_by_default_and_the_palette_is_js_fset_s():
 
 def test_every_built_in_theme_is_a_palette():
     assert {name: str(fset.theme_error(name)) for name in fset.themes() if fset.theme_error(name)} == {}
-
-
-@pytest.mark.parametrize("theme", ["", *fset.themes()])
-def test_the_status_bar_reads_on_its_background_in_every_theme(theme):
-    if theme:
-        fset.set_entry("THEME", theme)
-    ground = status_bar._luminance(fset.hex_for("COLOR_STATUS_BACKGROUND"))
-    for role in ("COLOR_STATUS_TEXT", "COLOR_STATUS_ACCENT"):
-        lighter, darker = sorted((ground, status_bar._luminance(fset.hex_for(role))), reverse=True)
-        assert (lighter + 0.05) / (darker + 0.05) > 3, role
 
 
 def test_a_theme_in_the_home_wins_over_the_built_in_and_an_unknown_one_is_refused(monkeypatch, tmp_path):

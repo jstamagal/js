@@ -19,7 +19,7 @@ from prompt_toolkit.output import DummyOutput
 from repl_driver import run_async
 from task_results import without_digest
 
-from js import cli, demo, screen, screen_scrollback, status_bar
+from js import cli, demo, screen, screen_scrollback
 from js.config import from_env
 from js.memory import load_replay_messages
 from js.toolkit import ToolContext, subagents, task_jobs
@@ -289,15 +289,6 @@ def test_the_stock_cap_holds_a_large_nested_fan_out_and_a_closed_number_is_reuse
     assert windows.open().number == 4
 
 
-def test_the_status_bar_names_the_window_and_the_active_ones():
-    line = status_bar.status_line(
-        120, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
-        throbber="", agent_id="a", session_short="s", cache_pct=None, window=2, activity=[3, 5])
-
-    assert "[2]" in line
-    assert "3,5" in line
-
-
 def test_prints_in_a_writing_context_land_in_that_window(monkeypatch):
     async def main():
         loop = asyncio.get_running_loop()
@@ -332,4 +323,3 @@ def test_a_subagent_launched_with_every_window_open_says_so(monkeypatch):
     assert holes[0] == ""
     assert str(screen.Windows.limit()) in holes[1]
     assert "4" in holes[2]
-

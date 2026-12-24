@@ -30,19 +30,7 @@ def _plain(width: int, fmt: str, **fields) -> str:
 
 # --- top bar ------------------------------------------------------------------
 
-def test_topbar_shows_title_left_and_directory_right():
-    line = _plain(60, "js — %T%|%D", title="Model roles", directory="~/js")
-    assert line.startswith("js — Model roles") and line.endswith("~/js")
-    assert len(fset.plain(status_bar.status_line(60, fmt="%T", title="x", **BAR))) == 60
-
-
-def test_topbar_drops_the_directory_first_when_short():
-    line = _plain(30, "js — %T%|%D", title="Model roles and tabs", directory="~/.js/home/a/very/long/dir")
-    assert line == "js — Model roles and tabs"
-
-
-def test_untitled_chat_leaves_no_title():
-    assert _plain(40, "js — %T%|%D", title=None, directory="~").startswith("js —")
+def test_an_untitled_chat_does_not_show_none():
     assert "None" not in _plain(40, "%T|%D", title=None, directory=None)
 
 

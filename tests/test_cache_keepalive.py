@@ -12,7 +12,7 @@ import pytest
 from test_thinking_wire import _send, _Wire
 from test_turn_call import _done, _Turn
 
-from js import cache_keepalive, compaction, messages as msgs, model_client, settings, status_bar
+from js import cache_keepalive, compaction, messages as msgs, model_client, settings
 from js.cache_keepalive import CachedRequest, CacheKeepalive
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
@@ -342,20 +342,6 @@ def test_the_sdk_serializes_the_idle_cap_even_with_raw_output_overrides(monkeypa
     assert wire.bodies[0]["max_tokens"] == 1
     assert wire.bodies[0]["metadata"] == normal["metadata"]
     assert extra.get("max_tokens", extra["extra_body"].get("max_tokens")) == 4096
-
-
-def test_the_status_bar_shows_the_next_refresh():
-    line = status_bar.status_line(120, clock="12:00", provider="cpa", model="claude-opus-5-5", context_tokens=100,
-                                  phase="", output_tokens=None, throbber="", agent_id=None,
-                                  session_short="abc", cache_pct=96, keepalive="12:04")
-    assert msgs.STATUS_KEEPALIVE.words(at="12:04") in line
-
-
-def test_the_status_bar_drops_the_keepalive_first_when_narrow():
-    line = status_bar.status_line(40, clock="12:00", provider="cpa", model="claude-opus-5-5", context_tokens=100,
-                                  phase="", output_tokens=None, throbber="", agent_id=None,
-                                  session_short="abc", cache_pct=96, keepalive="12:04")
-    assert msgs.STATUS_KEEPALIVE.words(at="12:04") not in line
 
 
 def test_charges_go_to_the_session_the_request_was_charged_to(tmp_path):

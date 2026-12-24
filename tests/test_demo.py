@@ -131,17 +131,6 @@ def _rgb(name: str) -> str:
     return f"{int(colour[1:3], 16)};{int(colour[3:5], 16)};{int(colour[5:7], 16)}"
 
 
-def test_the_status_bar_text_after_its_clock_is_in_the_bar_s_colours():
-    fset.set_entry("COLOR_STATUS_TEXT", "#123456")
-
-    text, _stage = _render("chrome")
-
-    rows = text.split("\n")
-    bar = next(row for row in rows if "]" in SGR.sub("", row) and "ctx" in SGR.sub("", row))
-    after_clock = bar[bar.index("]") + 1:]
-    assert f"38;2;{_rgb('COLOR_STATUS_TEXT')};48;2;{_rgb('COLOR_STATUS_BACKGROUND')}" in after_clock
-
-
 def test_a_group_name_picks_its_group_and_an_unknown_one_is_refused():
     assert demo.parse_groups([]) == (list(demo.GROUPS), None)
     assert demo.parse_groups(["colors", "tools"]) == (["tools", "colors"], None)

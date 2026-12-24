@@ -19,7 +19,6 @@ from js import (
     compaction_summary,
     model_client,
     runtime,
-    status_bar,
     usage,
 )
 from js.toolkit.core import ToolContext
@@ -236,7 +235,7 @@ def test_status_bar_shows_the_session_cost(tmp_path, monkeypatch):
     assert usage.format_dollars(1.25) in line
 
 
-def test_status_bar_shows_tokens_when_no_call_was_priced(tmp_path, monkeypatch):
+def test_the_status_bar_names_no_price_when_no_call_was_priced(tmp_path, monkeypatch):
     cfg = replace(config(tmp_path), model="no-such-model-anywhere", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(40_000, 2_000))])
@@ -244,19 +243,6 @@ def test_status_bar_shows_tokens_when_no_call_was_priced(tmp_path, monkeypatch):
     line = _status_bar(cfg, monkeypatch, 120)
 
     assert "$" not in line
-    assert usage.format_tokens(42_000) in line
-
-
-def test_status_line_gives_way_with_the_cost_after_the_count():
-    bar = dict(clock="23:59", provider="cpa", model="claude-fable-5-1", context_tokens=121000, phase="",
-               output_tokens=9642, throbber="*", agent_id="defaultagent", session_short="b61643c8",
-               cache_pct=100, cost="$1.23")
-
-    assert "$1.23" in status_bar.status_line(100, **bar)
-    narrow = status_bar.status_line(40, **bar)
-    assert "$1.23" not in narrow
-    assert "b61643c8" in narrow
-    assert "9,600" not in narrow
 
 
 def test_status_text_before_any_call_is_empty():

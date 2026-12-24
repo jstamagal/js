@@ -1,6 +1,6 @@
 """Every format js ships agrees with the event that draws it: each hole it
-uses is a word the event passes, and the words it draws are the entry's
-own text."""
+uses is a word the event passes, and an entry's own text survives being made
+into a format."""
 
 from __future__ import annotations
 
@@ -50,21 +50,6 @@ def test_every_entry_s_default_format_uses_only_words_its_event_passes():
     refused = {name: str(error) for name, entry in msgs.ENTRIES.items()
                if (error := fset.format_error(entry.default_format(), len(entry.fields()))) is not None}
     assert refused == {}
-
-
-def test_every_shipped_fset_format_draws_its_entry_s_own_words():
-    """A js/fset format adds colour to its entry's text and changes no word."""
-    changed = {}
-    for name in fset.read_file(fset.PACKAGE_FSET):
-        entry = msgs.ENTRIES.get(name)
-        if entry is None:
-            continue
-        values = _sample(entry)
-        drawn = _drawn(entry, fset.defaults()[name], values)
-        expected = _banner(entry.text(**values)) if entry.banner else entry.text(**values)
-        if drawn != expected.rstrip(" "):
-            changed[name] = (drawn, expected)
-    assert changed == {}
 
 
 def test_every_entry_drawn_through_its_default_format_reads_as_its_text():

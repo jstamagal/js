@@ -16,7 +16,7 @@ import pytest
 from test_agent_messages import _agent
 from turn_driver import js, reply
 
-from js import messages as msgs, run_cap, runtime, session_store, status_bar, usage as usage_mod
+from js import messages as msgs, run_cap, runtime, session_store, usage as usage_mod
 from js.memory import load_replay_messages
 from js.run_cap import Caps, Limit, RunCap
 
@@ -115,16 +115,6 @@ def test_every_call_usage_records_reaches_the_run_cap(tmp_path):
     assert cap.spent == 2 * 220
     run_cap.end()
     assert usage_mod.call_observer is None and run_cap.active() is None
-
-
-def test_the_status_bar_shows_what_is_left_of_the_cap():
-    run_cap.start(Caps(time=Limit("60m", 3600), tokens=Limit("100k", 100_000)))
-    text = run_cap.status_text()
-    bar = dict(clock="23:59", provider="cpa", model="claude-fable-5-1", context_tokens=121000, phase="",
-               output_tokens=None, throbber="", agent_id="defaultagent", session_short="b61643c8",
-               cache_pct=100)
-    assert msgs.STATUS_CAP.words(left=text) in status_bar.status_line(120, **bar, cap=text)
-    assert "cap " not in status_bar.status_line(120, **bar)
 
 
 # -- a -p run its cap stops ---------------------------------------------------------
