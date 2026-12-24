@@ -490,6 +490,10 @@ class Scrollback:
         """Whether it shows its tail as text arrives."""
         return self._anchor is None
 
+    def streaming(self) -> bool:
+        """Whether an answer is still coming in."""
+        return bool(self._replies)
+
     def _follow(self) -> None:
         """Follow the tail again: nothing is below the view."""
         self._anchor = None

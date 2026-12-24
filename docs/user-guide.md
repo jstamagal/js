@@ -726,7 +726,8 @@ that one.
   `▼ new output below` meanwhile.
 - **Alt-PageUp** and **Alt-PageDown** scroll half a page, **Ctrl-Up** and
   **Ctrl-Down** one line, and **Alt-Home** (`scroll_reply`) puts the top of the
-  last reply at the top of the window.
+  last reply at the top of the window. While the reply is still coming in the
+  view stays there too; one shorter than the window stays where it is.
 - **Alt-O** (`fold_all`) unfolds every block in the window, or folds them all
   back when none is folded; `/fold open` unfolds them all, `/fold close` folds
   them all, and bare `/fold` is Alt-O. If you scrolled to a page with no
