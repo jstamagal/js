@@ -250,10 +250,15 @@ The `/model` picker lists your saved logins, not every possible SDK provider.
 `js --logout <provider>` removes that provider and its cached models from the
 picker.
 
-Every command is a row in one table, `COMMANDS` in `js/repl_commands.py`,
-assembled from the rows each `js/repl_*_commands.py` module declares; `/help`
-and Tab completion read it, so a new row there is a new command everywhere. The
-leading `/` is required at the input line and optional in files of commands.
+`/NAME ...` in the REPL and `js NAME ...` in a shell are the same command:
+the same words, the same `--help`, the same work. `/auth login`, `/expand FILE`
+and `/schedule` run in the REPL as they do in a shell, beside the chat: `/jobs`
+lists one that still runs and `/cancel ID` stops it. A command that needs an
+open chat says so in a shell, and `/completions` says why it is for a shell.
+Every command is a row in one table, `COMMANDS` in `js/commands.py`; `js
+--help`, `/help` and both Tab completions read it, so a new row there is a new
+command everywhere. The leading `/` is required at the input line and optional
+in files of commands.
 
 `/load <file>` runs each line of the file through that table, in order, so a
 file may hold any command (`model`, `alias`, `on`, `set`, ...).

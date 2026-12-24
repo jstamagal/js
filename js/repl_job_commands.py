@@ -7,7 +7,7 @@ from __future__ import annotations
 from . import agents_view, board, messages as msgs, runtime, supervisor
 from .agents_view import AgentsView
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .toolkit import ToolContext, subagents, task_jobs, task_tree
 
 
@@ -133,10 +133,3 @@ async def _task_tool(call: dict, context: ToolContext, view: AgentsView | None) 
     msgs.say(msgs.AGENTS_TREE, tree=said)
     if view is not None:
         view.say(said.splitlines()[0] if said else "")
-
-
-COMMANDS: dict[str, Command] = {
-    "jobs": Command(_cmd_jobs, "jobs", msgs.CMD_JOBS),
-    "agents": Command(_cmd_agents, "agents [op [handle [text]]]", msgs.CMD_AGENTS),
-    "cancel": Command(_cmd_cancel, "cancel [id | queued]", msgs.CMD_CANCEL),
-}

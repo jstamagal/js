@@ -16,7 +16,7 @@ from . import (
     settings,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 
 
 def _cmd_on(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -98,9 +98,3 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
         # An `on` handler's errors otherwise reach only the debug log; a `^` one's are said for it.
         msgs.say_said(failure)
     return failure
-
-
-COMMANDS: dict[str, Command] = {
-    "on": Command(_cmd_on, "on [[^]EVENT command]", msgs.CMD_ON, complete="events"),
-    "exec": Command(_cmd_exec, "exec <command>", msgs.CMD_EXEC, complete="path", stands_alone=True),
-}

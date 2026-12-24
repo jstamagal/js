@@ -29,7 +29,7 @@ from . import (
     text_layout,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import ReplState
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -391,12 +391,3 @@ def _save_server(cfg: Config, state: ReplState) -> str | None:
     msgs.say(msgs.SAVED_SERVER, settings=login_defaults.render(values) or msgs.NONE_VALUE.said(),
              model=turn.model, provider=login.provider_id)
     return None
-
-
-COMMANDS: dict[str, Command] = {
-    "set": Command(cmd_set, "set [NAME [value] | -NAME]", msgs.CMD_SET,
-                   complete="set"),
-    "fset": Command(_cmd_fset, "fset [NAME [value] | -NAME]", msgs.CMD_FSET, complete="fset"),
-    "debug": Command(_cmd_debug, "debug [on|off]", msgs.CMD_DEBUG),
-    "save": Command(_cmd_save, "save [server]", msgs.CMD_SAVE),
-}

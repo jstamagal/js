@@ -38,7 +38,7 @@ persists each completed turn.
 | Module | Responsibility |
 | --- | --- |
 | `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` and `--commit` dispatch |
-| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, `completions`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
+| `js/commands.py` | the one table of commands (`COMMANDS`), for `js NAME` and the REPL's `/NAME`: usage, help, the module whose `main(argv)` the shell runs, the function the REPL runs where that is another, and why a command runs on one side only; the list `js --help` shows |
 | `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
@@ -62,7 +62,8 @@ persists each completed turn.
 | `js/board_watch.py`, `js/board_shim.c`, `js/board_hook.py` | what js posts for a worker: files changed outside its folder, commits and pushes |
 | `js/observer.py` | the observer: a finished worker's own request continued with an audit prompt, its flag posted to the worker's board |
 | `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the `/session` switch |
-| `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the config files |
+| `js/repl_commands.py` | the REPL's slash commands: dispatch over `js.commands.COMMANDS`, `/help`, `/load`, aliases and the startup run of the config files |
+| `js/repl_shell_commands.py`, `js/child_process.py` | a shell command typed in the REPL: `js NAME ...` in a process of its own, a job of the supervisor, its output in the window |
 | `js/repl_agent_commands.py` | `/tools`, `/skill`: the tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
 | `js/repl_job_commands.py` | `/jobs`, `/cancel`: the supervisor's jobs and the queued prompts; `/agents`: the subagent tree |

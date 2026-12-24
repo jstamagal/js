@@ -37,7 +37,7 @@ from . import (
     usage_display,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
@@ -332,16 +332,3 @@ def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
         _append_closing_note(cfg, state, reminder)
     state.running = False
     return None
-
-
-COMMANDS: dict[str, Command] = {
-    "new": Command(_cmd_new, "new", msgs.CMD_NEW, turn_state=True),
-    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS, stands_alone=True, in_window=True),
-    "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY, in_window=True),
-    "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW, in_window=True),
-    "session": Command(_cmd_session, "session [query]", msgs.CMD_SESSION, turn_state=True),
-    "name": Command(_cmd_name, "name [title]", msgs.CMD_NAME, stands_alone=True),
-    "compact": Command(_cmd_compact, "compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT,
-                       turn_state=True, in_window=True),
-    "quit": Command(_cmd_quit, "quit [note]", msgs.CMD_QUIT),
-}

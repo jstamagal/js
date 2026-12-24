@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -148,26 +148,6 @@ QUIT_WORDS = ("exit", "quit", ":q")  # quit without the leading '/'
 # What a command returns: what went wrong or None, or, when it has something
 # slow to wait for, a coroutine that gives that once it is over.
 Outcome = str | None | Coroutine[Any, Any, str | None]
-
-
-@dataclass(frozen=True)
-class Command:
-    """One command. ``run(arg, state, cfg)`` runs on the REPL's loop, where
-    the live state is read and changed. What would hold up the screen (a
-    program, a request, a picker) it leaves to the coroutine it returns, which
-    waits for it off the loop."""
-
-    run: Callable[[str, ReplState | None, Config], Outcome]
-    usage: str
-    doc: msgs.Message
-    complete: str | None = None  # argument completion source (see replcomplete)
-    turn_state: bool = False     # clears/rotates/compacts the live message list
-    # Reads and changes no REPL state: runs with a ``state`` of None, as an
-    # `on` handler of a run outside the REPL.
-    stands_alone: bool = False
-    # Acts on the chat of the window it is typed in: there it is called as
-    # ``run(arg, state, cfg, window)``.
-    in_window: bool = False
 
 
 def disabled_skills(state: ReplState) -> tuple[str, ...]:

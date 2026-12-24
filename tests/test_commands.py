@@ -10,6 +10,8 @@ import pytest
 
 from js import command_line, commands, entry, paths
 
+_SHELL = sorted(name for name, command in commands.COMMANDS.items() if command.in_shell)
+
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
@@ -25,7 +27,7 @@ def _tree(root: Path) -> set[str]:
     return {str(path.relative_to(root)) for path in root.rglob("*")} if root.exists() else set()
 
 
-@pytest.mark.parametrize("name", sorted(commands.COMMANDS))
+@pytest.mark.parametrize("name", _SHELL)
 def test_each_command_has_its_own_help(name, capsys):
     with pytest.raises(SystemExit) as done:
         entry.main([name, "--help"])
@@ -100,7 +102,7 @@ def test_the_help_lists_every_command_and_no_removed_flag(flag, capsys):
         entry.main([flag])
     assert done.value.code == 0
     out = capsys.readouterr().out
-    for name in commands.COMMANDS:
+    for name in _SHELL:
         assert f"js {name}" in out
     for gone in ("--init", "--rotate", "--unrotate", "--dry-run"):
         assert gone not in out

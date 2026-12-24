@@ -319,6 +319,9 @@ def command_cases() -> list[CliCase]:
                                                         "--kind", "subagent", "--description", "a new agent"],
                 cwd="scratch", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "init-help", P("init", "--help")),
+        CliCase(T, "help", P("help")),
+        CliCase(T, "help-setting", P("help", "set", "MODEL"), contains="MODEL"),
+        CliCase(T, "help-help", P("help", "--help")),
         CliCase(T, "init-agent-help", P("init", "agent", "--help")),
         CliCase(T, "init-agent-help-short", P("init", "agent", "-h")),
     ]
@@ -842,8 +845,9 @@ def listing(bench) -> dict:
 
     options: dict[str, list[str]] = {"js": [s for a in command_line.parser()._actions for s in a.option_strings]}
     options["js"] += ["TARGET"]
-    for name, (module, _summary) in commands.COMMANDS.items():
-        mod = importlib.import_module(f"js.{module}")
+    names = [name for name, command in commands.COMMANDS.items() if command.in_shell]
+    for name in names:
+        mod = importlib.import_module(f"js.{commands.COMMANDS[name].shell}")
         made = mod.parser()
         parser = made[0] if isinstance(made, tuple) else made
         options[name] = [s for a in parser._actions for s in a.option_strings] + [
@@ -860,7 +864,7 @@ def listing(bench) -> dict:
             words = case.argv(fake_setup, fake_slot, Path("/S/home"))
             cases.append({"id": case.id, "test": f"cli.{case.test}", "covers": {"argv": words}})
     # every case's command line starts `--home DIR` (`_sample`)
-    return {"options": options, "commands": list(commands.COMMANDS), "cases": cases, "always": ["--home"]}
+    return {"options": options, "commands": names, "cases": cases, "always": ["--home"]}
 
 
 def gaps(found: dict) -> list[str]:

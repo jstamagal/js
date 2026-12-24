@@ -31,6 +31,7 @@ from js import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+_SHELL = {name for name, command in commands.COMMANDS.items() if command.in_shell}
 
 
 # --- nothing is listed by hand -------------------------------------------------
@@ -39,7 +40,7 @@ def _every_parser() -> dict[str, argparse.ArgumentParser]:
     """Every parser js's command modules build, found by the name of the
     function that makes it, not through js.shell_completion."""
     found = {"js.command_line.parser": command_line.parser()}
-    for module_name, _about in commands.COMMANDS.values():
+    for module_name in (command.shell for command in commands.COMMANDS.values() if command.in_shell):
         module = importlib.import_module(f"js.{module_name}")
         for name, make in vars(module).items():
             if callable(make) and (name == "parser" or name.endswith("_parser")) and not name.startswith("_"):
@@ -64,12 +65,12 @@ def test_every_option_is_under_its_own_command():
     tables = [set(command.options) for command in found.values()]
     for where, parser in _every_parser().items():
         assert {option for action in parser._actions for option in action.option_strings} in tables, where
-    assert set(found["js"].commands) == set(commands.COMMANDS)
+    assert set(found["js"].commands) == _SHELL
 
 
 @pytest.mark.parametrize("shell", shell_completion.SHELLS)
 def test_the_command_prints_the_script(shell, capsys):
-    assert commands.entry("completions")([shell]) == 0
+    assert commands.run("completions", [shell]) == 0
     assert capsys.readouterr().out == shell_completion.script(shell)
 
 
@@ -170,7 +171,7 @@ def test_commands_and_options_at_the_start_of_the_line(tab):
     found, _lists = shell_completion.commands()
     bare, auth, prefix, homed, after_option = tab(
         "js ", "js auth ", "js sche", "js --home /nowhere sche", "js -q sche")
-    assert bare == set(commands.COMMANDS) | set(found["js"].options)
+    assert bare == _SHELL | set(found["js"].options)
     assert auth == set(found["js auth"].commands) | set(found["js auth"].options)
     assert {"login", "logout"} <= auth
     assert prefix == homed == {"schedule"}

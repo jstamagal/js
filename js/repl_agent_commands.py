@@ -27,7 +27,7 @@ from . import (
     turn_settings,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .toolkit import discovery, policy as tool_policy
 from .toolkit.registry import (
     ToolRegistry,
@@ -442,11 +442,3 @@ async def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
     if chosen is None or tuple(chosen) == current:
         return None
     return repl_settings_commands.cmd_set(f"SKILLS_DISABLED {json.dumps(list(chosen))}", state, cfg)
-
-
-COMMANDS: dict[str, Command] = {
-    "tools": Command(_cmd_tools, "tools [verb [NAME...]]",
-                     msgs.CMD_TOOLS),
-    "skill": Command(_cmd_skill, "skill [name [request]]",
-                     msgs.CMD_SKILL),
-}

@@ -12,17 +12,14 @@ workspace. It goes over stdin, never env or argv, where the child's tools and
 """
 from __future__ import annotations
 
-import asyncio
-import codecs
-import contextlib
 import json
 import os
-import signal
 import sys
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import (
+    child_process,
     cli_options,
     config,
     config_wire,
@@ -34,7 +31,6 @@ from . import (
     settings,
     turn_settings,
 )
-from .capped_process import descendants
 from .screen_scrollback import Scrollback
 
 # The settings whose variables say which endpoint and key a run uses.
@@ -86,59 +82,9 @@ async def run(agent: str, cfg: config.Config, directories: tuple[Path, ...],
     env = dict(os.environ)
     env.pop("JS_SESSION", None)
     payload = _payload(agent, cfg, directories, sources, options, overrides, live, env, save_session)
-    launch = asyncio.create_task(asyncio.create_subprocess_exec(
-        sys.executable, "-I", "-u", "-m", "js.repl_benchmark", cwd=cwd, env=env, start_new_session=True,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-    ))
-    try:
-        process = await asyncio.shield(launch)
-    except asyncio.CancelledError:
-        process = await launch
-        await _stop(process, asyncio.create_task(_output(process, scrollback)))
-        raise
-
-    output = asyncio.create_task(_output(process, scrollback))
-    try:
-        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            process.stdin.write(payload)
-            await process.stdin.drain()
-        process.stdin.close()
-        await asyncio.shield(output)
-        return await process.wait()
-    except asyncio.CancelledError:
-        await _stop(process, output)
-        raise
-
-
-async def _output(process: asyncio.subprocess.Process, scrollback: Scrollback) -> None:
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    while chunk := await process.stdout.read(16384):
-        scrollback.append(decoder.decode(chunk))
-    scrollback.append(decoder.decode(b"", final=True))
+    code = await child_process.run("js.repl_benchmark", cwd=cwd, env=env, write=scrollback.append, stdin=payload)
     scrollback.flush()
-
-
-async def _stop(process: asyncio.subprocess.Process, output: asyncio.Task) -> None:
-    process.stdin.close()
-    children = {pid for pid, _ in descendants(process.pid)}
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGINT)
-    try:
-        await asyncio.wait_for(asyncio.shield(output), timeout=1)
-        await asyncio.wait_for(process.wait(), timeout=1)
-    except TimeoutError:
-        pass
-    finally:
-        children.update(pid for pid, _ in descendants(process.pid))
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        for pid in children:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
-        await output
-        if await process.wait() == -signal.SIGKILL:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(jail.clear_stale_private_dirs, owner_pid=process.pid)
+    return code
 
 
 def _work(payload: dict) -> int:

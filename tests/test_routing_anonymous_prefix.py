@@ -196,7 +196,7 @@ def test_repl_model_switch_uses_only_a_generic_override(monkeypatch, tmp_path, g
     cfg = from_env(save_session=False, cwd=tmp_path)
     state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
 
-    repl_model_commands.COMMANDS["model"].run("openai/gpt-5", state, cfg)
+    repl_model_commands._cmd_model("openai/gpt-5", state, cfg)
 
     selected = state.config_for_turn(cfg)
     assert (selected.provider_id, selected.model, selected.provider_api_key) == (
@@ -215,7 +215,7 @@ def test_repl_prefixed_model_change_keeps_configured_proxy_credentials(monkeypat
     cfg = from_env(save_session=False, cwd=tmp_path)
     state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
 
-    repl_model_commands.COMMANDS["model"].run("cliproxyapi/model-two", state, cfg)
+    repl_model_commands._cmd_model("cliproxyapi/model-two", state, cfg)
 
     selected = state.config_for_turn(cfg)
     assert (selected.provider_id, selected.model, selected.provider_base_url, selected.provider_api_key) == (
@@ -233,10 +233,10 @@ def test_set_key_after_route_selection(monkeypatch, tmp_path, live_endpoint):
     cfg = from_env(save_session=False, cwd=tmp_path)
     state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
     if live_endpoint:
-        repl_settings_commands.COMMANDS["set"].run("BASE_URL https://proxy.test", state, cfg)
-    repl_settings_commands.COMMANDS["set"].run("API_KEY synthetic-client-key", state, cfg)
+        repl_settings_commands.cmd_set("BASE_URL https://proxy.test", state, cfg)
+    repl_settings_commands.cmd_set("API_KEY synthetic-client-key", state, cfg)
     assert state.config_for_turn(cfg).provider_api_key == "synthetic-client-key"
-    repl_model_commands.COMMANDS["model"].run("openai/gpt-5", state, cfg)
+    repl_model_commands._cmd_model("openai/gpt-5", state, cfg)
     assert state.config_for_turn(cfg).provider_api_key == ("saved-key" if live_endpoint else "synthetic-client-key")
 
 
@@ -254,6 +254,6 @@ def test_model_picker_preserves_credential_scope(monkeypatch, tmp_path, switch_p
                 "provider_api_key": LOGIN.provider_api_key if switch_provider else cfg.provider_api_key,
                 "model": "pick"}
     monkeypatch.setattr(repl_model_commands.picker, "pick_model", lambda **kwargs: selected)
-    asyncio.run(repl_model_commands.COMMANDS["model"].run("", state, cfg))
-    repl_model_commands.COMMANDS["model"].run("next", state, cfg)
+    asyncio.run(repl_model_commands._cmd_model("", state, cfg))
+    repl_model_commands._cmd_model("next", state, cfg)
     assert state.config_for_turn(cfg).provider_api_key == selected["provider_api_key"]

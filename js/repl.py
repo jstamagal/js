@@ -40,6 +40,7 @@ from . import (
     cli_options,
     clipimage,
     command_line,
+    commands,
     console,
     context_window,
     conversation,
@@ -68,7 +69,6 @@ from . import (
     repl_agent_commands,
     repl_benchmark,
     repl_commands,
-    repl_session_commands,
     repl_settings_commands,
     repl_state,
     replcomplete,
@@ -178,7 +178,7 @@ def exec_session(target: session_picker.SessionTarget) -> None:
 def _command_completions(state: ReplState) -> dict[str, str | None]:
     """Verb -> argument completion source, for every command and alias."""
     table: dict[str, str | None] = {name: None for name in prompt_commands.discover(Path.cwd())}
-    table.update({verb: command.complete for verb, command in repl_commands.COMMANDS.items()})
+    table.update({verb: command.complete for verb, command in commands.COMMANDS.items() if command.in_repl})
     table.update({name: None for name in state.aliases})
     return table
 
@@ -828,7 +828,7 @@ def _echoes(line: str, state: ReplState) -> bool:
     if not line.startswith("/") or repl_commands.is_skill_invocation(line):
         return True
     verb = line[1:].split(maxsplit=1)[0].lower() if line[1:].strip() else ""
-    if verb in repl_commands.COMMANDS or verb in state.aliases:
+    if verb in commands.COMMANDS or verb in state.aliases:
         return False
     return not repl_commands.is_unknown_command(line)
 
@@ -839,10 +839,9 @@ def _quits(line: str, state: ReplState) -> bool:
     if line in repl_state.QUIT_WORDS:
         return True
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
-    table = repl_commands.COMMANDS
-    if parsed is not None and parsed[0] not in table and parsed[0] in state.aliases:
+    if parsed is not None and parsed[0] not in commands.COMMANDS and parsed[0] in state.aliases:
         parsed = jsrc_line.split_command(state.aliases[parsed[0]])
-    return parsed is not None and table.get(parsed[0]) is repl_session_commands.COMMANDS["quit"]
+    return parsed is not None and parsed[0] == "quit"
 
 
 def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentWindows) -> bool:
@@ -1170,7 +1169,7 @@ class Repl:
         await exline.run_ex(
             line,
             editor,
-            is_command=lambda verb: verb in repl_commands.COMMANDS or verb in self.state.aliases,
+            is_command=lambda verb: verb in commands.COMMANDS or verb in self.state.aliases,
             dispatch=self._on_line,
         )
 

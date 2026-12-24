@@ -97,10 +97,11 @@ def _parsers() -> list[tuple[str, str, argparse.ArgumentParser]]:
     from . import auth_cli, command_line, init_cli
 
     found = [("js", "", command_line.parser())]
-    for name, (module, about) in js_commands.COMMANDS.items():
-        made = (auth_cli.auth_parser() if name == "auth"
-                else importlib.import_module(f"{__package__}.{module}").parser())
-        found.append((f"js {name}", about.words(), made[0] if isinstance(made, tuple) else made))
+    for name, command in js_commands.COMMANDS.items():
+        if command.in_shell:
+            made = (auth_cli.auth_parser() if name == "auth"
+                    else importlib.import_module(f"{__package__}.{command.shell}").parser())
+            found.append((f"js {name}", command.doc.words(), made[0] if isinstance(made, tuple) else made))
     auth = {"login": auth_cli.login_parser, "logout": auth_cli.logout_parser, "list": auth_cli.list_parser,
             "models": lambda: auth_cli.login_parser("js auth models", models=True)}
     named = next(action.choices for action in auth_cli.auth_parser()._actions if action.dest == "command")

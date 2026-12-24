@@ -79,11 +79,13 @@ def key_bytes(name: str) -> str:
 def surface() -> dict:
     """What the REPL can do, read from the js the runner imported (the js
     under test: run.py puts its checkout first on sys.path)."""
-    from js import fset, keys, repl_commands, repl_window_commands, setting_choices, settings
+    from js import commands, fset, keys, repl_window_commands, setting_choices, settings
 
     out = {"actions": [{"name": a.name, "context": a.context, "keys": [list(k) for k in a.keys]} for a in keys.ACTIONS],
-           "commands": {verb: c.usage for verb, c in repl_commands.COMMANDS.items()},
-           "completions": {verb: c.complete for verb, c in repl_commands.COMMANDS.items() if c.complete},
+           "commands": {verb: c.usage for verb, c in commands.COMMANDS.items() if c.in_repl},
+           # What /NAME --help and most of /NAME hand to `js NAME`.
+           "shell_commands": [verb for verb, c in commands.COMMANDS.items() if c.in_repl and c.in_shell],
+           "completions": {verb: c.complete for verb, c in commands.COMMANDS.items() if c.complete},
            "window_ops": {op: (o.arg or "") for op, o in repl_window_commands.OPS.items()},
            "themes": fset.themes(), "fset": {}, "settings": {}}
     for spec in settings.REGISTRY:
@@ -757,10 +759,10 @@ def _interrupted(s: Session) -> None:
 def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
-    # /help VERB prints the command list (help has no page per command): the verb's line is in it.
     # /help set and /help fset are topics that take a NAME: bare, they say so.
     for verb, usage in sf["commands"].items():
-        needle = f"/help {verb} NAME" if verb in ("set", "fset") else "/" + usage.split()[0]
+        needle = (f"/help {verb} NAME" if verb in ("set", "fset")
+                  else f"js {verb}" if verb in sf["shell_commands"] else "/" + usage.split()[0])
         out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", shows(needle),
                      samples=HELP_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
@@ -823,6 +825,8 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("agent-commands", "tools", "/tools", c, covers={"command": ["tools"]}),
         L("agent-commands", "skill", "/skill", c, covers={"command": ["skill"]},
           reset=_escape),
+        *(L("job-commands", f"shell-{verb}", f"/{verb} --help", shows(f"js {verb}"), covers={"command": [verb]})
+          for verb in sf["shell_commands"]),
         L("job-commands", "jobs", "/jobs", c, covers={"command": ["jobs"]}),
         L("job-commands", "cancel", "/cancel", c, covers={"command": ["cancel"]}),
         L("job-commands", "agents", "/agents", lambda sc, b: agents_open(sc), covers={"command": ["agents"]},

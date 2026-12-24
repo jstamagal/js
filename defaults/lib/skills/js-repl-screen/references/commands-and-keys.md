@@ -2,14 +2,15 @@
 
 ## How a slash command is dispatched
 
-- **The row type** is `repl_state.Command(run, usage, doc, complete=None, turn_state=False, stands_alone=False, in_window=False)`.
-  - `run(arg, state, cfg)` runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over.
-  - `doc` is a `msgs.Message` (`CMD_*` in `js/messages.py`).
+- **The table** is `commands.COMMANDS` (`js/commands.py`), one row per command for the shell (`js NAME`) and the REPL (`/NAME`). `js --help`, `/help` and both completions read it. A row is `Command(usage, doc, group, shell=None, repl=None, why=None, complete=None, turn_state=False, stands_alone=False, in_window=False)`.
+  - `doc` is a `msgs.Message` (`CMD_*` or `COMMAND_*` in `js/messages.py`); `group` is its heading in /help.
+  - `shell` is the module under js whose `main(argv)` the shell runs. With no `repl`, the REPL runs the same `main`, in a child process (`repl_shell_commands.run`): a `command` job that `/jobs` lists and `/cancel ID` stops; a line of a `/load` file waits for it and stops the file when it fails.
+  - `repl` is `"module._function"`, resolved when the command runs. The function is `(arg, state, cfg)`, runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over. A row with both runs `shell` when a word of the line is an option (`/demo --theme x`, `/auth login --help`).
+  - `why` is the one line the other side prints for a command only one side can run.
   - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo` or `None`.
   - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through).
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
-  - `in_window=True` means the command acts on the chat of the window it is typed in: there it is called as `run(arg, state, cfg, window)`.
-- **The table.** Each `js/repl_<area>_commands.py` exports `COMMANDS`. `repl_commands._ROWS` merges them with `help`, `load` and `alias`. `repl_commands.HELP_GROUPS` sorts the verbs under /help's plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically; `repl_commands.COMMANDS` is `_ROWS` in that order, and a row no group names is listed under "Other commands". A group verb with no row raises `KeyError` at import. Each verb has its own /help row.
+  - `in_window=True` means the command acts on the chat of the window it is typed in: there it is called as `(arg, state, cfg, window)`.
 - **`repl_commands.handle_command(line, state, cfg)`**:
   1. A quit word (`exit`, `quit`, `:q`, written without a slash) sets `state.running = False`.
   2. A line that does not start with `/`, or is `/skill <name> …`, returns False, so the line becomes a turn.
@@ -19,11 +20,11 @@
 - **The order of precedence** is: `/skill <name>`, then table commands, then aliases, then markdown commands. A markdown command that has the name of a table command can never run, and /help hides it. An alias cannot take a command's name.
 - **Echo.** A line the table takes is not echoed into the scrollback (`repl._echoes`). Prose, `/skill` and markdown commands are echoed.
 
-## Every command
+## The REPL's own commands
 
 | Command | Usage | What it does | Implementation |
 |---|---|---|---|
-| `/help` | `help [set NAME]`, also `help fset NAME`, `help on` | lists commands, aliases, markdown commands, `@path`, `exit`; `set NAME`/`fset NAME` print that entry's help, `on` what `on ^EVENT` keeps back | `repl_commands._cmd_help` |
+| `/help` | `help [COMMAND \| set\|fset NAME \| on \| window]` | lists commands, aliases, markdown commands, `@path`, `exit`; a command's name prints its help, `set NAME`/`fset NAME` that entry's, `on` what `on ^EVENT` keeps back | `repl_commands._cmd_help` |
 | `/set` | `set [key [value]]`, `set -KEY` | bare: every effective value; one word: a setting, group or wildcard (`*_FILE`); two: set; `-KEY`: back to the session-start value | `repl_settings_commands.cmd_set` → `setcmd.set_command` |
 | `/debug` | `debug [on\|off]` | shows everything (every call whole, the reasoning, every request), or the calm look again: `/set DEBUG` | `repl_settings_commands._cmd_debug` |
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
@@ -67,10 +68,8 @@ Lines handled outside the table:
 
 1. Write `def _cmd_x(arg: str, state: ReplState, cfg: Config) -> str | None` in the right `js/repl_<area>_commands.py`.
 2. Add `CMD_X = Message("…")` beside the other `CMD_*` entries in `js/messages.py`.
-3. Add `"x": Command(_cmd_x, "x [arg]", msgs.CMD_X, complete=…, turn_state=…, stands_alone=…)` to that module's `COMMANDS`.
-4. For a new module, import it in `repl_commands.py` and add `**module.COMMANDS` to `_ROWS`.
-5. To give it a place in /help, add the verb to its group in `repl_commands.HELP_GROUPS`.
-6. Completion picks it up on its own: `repl._command_completions` reads the table on every Tab.
+3. Add `"x": Command("x [arg]", msgs.CMD_X, msgs.HELP_GROUP_…, repl="repl_<area>_commands._cmd_x", why=msgs.WHY_REPL)` to `commands.COMMANDS`. A command that also makes sense in a shell gets a module with `parser()` and `main(argv)`, named by `shell`, and mostly needs no `repl`.
+4. Completion and both helps pick it up on their own.
 
 A command that changes `state.messages` must be `turn_state=True`.
 

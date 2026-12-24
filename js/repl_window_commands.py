@@ -37,7 +37,7 @@ from . import (
     text_layout,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .screen import View, Windows
 from .subagent_windows import SubagentWindow
 
@@ -659,11 +659,3 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> Outcome:
         sys.stdout.flush()
         return None
     return demo.open_window(state, groups)
-
-
-COMMANDS: dict[str, Command] = {
-    "agent": Command(_cmd_agent, "agent [NAME | prompt]", msgs.CMD_AGENT),
-    "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
-    "fold": Command(_cmd_fold, "fold [open|close]", msgs.CMD_FOLD),
-    "demo": Command(_cmd_demo, "demo [group]...", msgs.CMD_DEMO, complete="demo"),
-}

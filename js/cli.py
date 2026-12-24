@@ -386,7 +386,7 @@ def _main(argv: list[str] | None = None) -> int:
         # there) the jsrc and the .env are not read.
         if not _home.previous_layout():
             dotenv.load()
-        return commands.entry(command)(dispatch_argv[1:])
+        return commands.run(command, dispatch_argv[1:])
     # --login, --logout and --models-edit are `js auth login/logout/models`
     # (`auth_cli`); the words after one are that command's own. First on the
     # line they run before argparse, so they need no valid agent or config;

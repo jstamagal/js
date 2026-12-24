@@ -56,9 +56,11 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Part | Module | Key names |
 |---|---|---|
 | Startup, input loop, queue, steering, status-bar data, resume replay | `js/repl.py` | `start_repl`, `Repl.run`, `Repl._on_line`, `Turns.send`, `Turns.advance`, `Turns.run_turn`, `Repl.status`, `Repl._show_resume` |
-| Live session state, `Command` row | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
-| Command table, dispatch, `/help` `/load` `/alias`, jsrc replay | `js/repl_commands.py` | `COMMANDS`, `_ROWS`, `handle_command`, `run_command` |
-| The other commands, by area | `js/repl_{agent,hook,job,model,session,settings,window,workspace}_commands.py` | each exports `COMMANDS` |
+| Live session state | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
+| The command table, the shell's too | `js/commands.py` | `COMMANDS`, `Command` |
+| Dispatch, `/help` `/load` `/alias`, jsrc replay | `js/repl_commands.py` | `handle_command`, `run_command` |
+| The other commands, by area | `js/repl_{agent,hook,job,model,session,settings,window,workspace}_commands.py` | `_cmd_NAME` |
+| A shell command typed in the REPL | `js/repl_shell_commands.py` | `run`: `js NAME ...` in a child, a `command` job |
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
 | Markdown commands (`etc/commands/*.md`) | `js/prompt_commands.py` | `discover`, `expand` |
 | Layout, key handlers, `Windows`, each window's `Pane`, stdout capture | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `Pane`, `_ScreenStdout` |
@@ -224,8 +226,10 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 - **Calling `control_sequences.py` the key parser.** It sanitises model and tool
   *output*. Keys are decoded by prompt_toolkit; js only names them.
 - **Adding a command without its `Message`.** `Command.doc` must be a
-  `msgs.Message` (a `CMD_*` entry in `js/messages.py`). A verb named in the
-  `/help` order tuple in `repl_commands.py` with no row raises at import.
+  `msgs.Message` (a `CMD_*` or `COMMAND_*` entry in `js/messages.py`).
+- **Naming a handler that is not there.** A row names its code as text
+  (`repl="repl_x_commands._cmd_x"`), so a typo shows only when the command
+  runs; `tests/test_command_table.py` resolves every row.
 - **Printing from a worker thread with `sys.__stdout__`.** That paints over the
   full-screen app. Use `print`/`msgs.say` (they go through `_ScreenStdout`), or
   `screen.writing(pane)` to aim at a window.
@@ -278,9 +282,11 @@ def test_hi(monkeypatch, tmp_path, capsys):
 
 ```
 js/repl.py                 start_repl, Repl, Turns (queue/steer), status data, resume
-js/repl_state.py           ReplState, Command, QUIT_WORDS
-js/repl_commands.py        COMMANDS table, handle_command, run_command, /help /load /alias, rc replay
-js/repl_*_commands.py      agent hook job model session settings window workspace command rows
+js/repl_state.py           ReplState, QUIT_WORDS
+js/commands.py             COMMANDS, the one table of js NAME and /NAME
+js/repl_commands.py        handle_command, run_command, /help /load /alias, rc replay
+js/repl_*_commands.py      agent hook job model session settings window workspace commands
+js/repl_shell_commands.py  js NAME run from the REPL, in a child process
 js/setcmd.py               /set /fset /on implementations
 js/prompt_commands.py      etc/commands/*.md markdown commands
 js/replcomplete.py         Tab completion

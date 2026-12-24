@@ -664,7 +664,7 @@ HELP_GROUP_CHAT = Message("This chat:")
 HELP_GROUP_AGENT = Message("Agent, tools and skills:")
 HELP_GROUP_JOBS = Message("Subagents, jobs and windows:")
 HELP_GROUP_FILES = Message("Directories and shell:")
-HELP_GROUP_OTHER = Message("Other commands:")
+HELP_GROUP_UPKEEP = Message("Media, projects and upkeep:")
 HELP_GROUP_ALIASES = Message("Your aliases:")
 HELP_GROUP_COMMAND_FILES = Message("Command files:")
 HELP_GROUP_PROMPT = Message("At the prompt:")
@@ -803,11 +803,13 @@ TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to
 UNKNOWN_COMMAND = Message("{verb} is not a command or an alias.")
 UNKNOWN_SLASH_COMMAND = Message("Unknown command {verb}. /help lists the commands.")
 
+COMMAND_EXITED = Message("{command} exited {status}.")
+
 # --- /help: what each command does -------------------------------------------
 
-CMD_HELP = Message("Show this list. /help set NAME explains a setting and /help fset NAME an /fset entry, "
-                   "with the values each takes; /help window lists the window keys and ops, /help on what "
-                   "/on ^EVENT keeps back.")
+CMD_HELP = Message("List the commands, or explain one of them, a setting (set NAME), an /fset entry (fset NAME), "
+                   "/on's events or the window keys.")
+HELP_OPT_TOPIC = Message("a command's name, or set, fset, on or window with what follows it")
 CMD_SET = Message("Bare, every setting. A group (/set compaction) or a wildcard (/set *_FILE) lists those; "
                   "NAME shows one and the values it takes; NAME value changes it. NAME.key sets one entry "
                   "of a map such as EXTRA_PARAMS. /set -NAME puts back the value the session started with.")
@@ -885,8 +887,6 @@ CMD_AGENT = Message("Show this window's agent. /agent NAME starts a new conversa
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
                      "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
                      "/window help lists every op, /window keys every key.")
-CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force. Name groups to "
-                   "draw only those: conversation, tools, notices, chrome, colors.")
 CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
                    "open unfolds them all, close folds them all.")
 CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the recent ones; it must be idle, "
@@ -976,7 +976,13 @@ GENERATE_OPERATIONS = {
     "extend-video": Message("Continue a video."),
 }
 
-# The commands of `js.commands`, as `js --help` lists them.
+# Why a command of `js.commands` runs on one side only, said on the other.
+WHY_REPL = Message("{name} works on a running REPL. Start js, then type /{name}.")
+WHY_COMPACT = Message("compact works on a running REPL. js --compact SESSION compacts a saved one.")
+WHY_JAIL = Message("jail works on a running REPL. js -C DIR starts one in a jail.")
+WHY_COMPLETIONS = Message("completions prints a script for the shell. Tab already completes here.")
+
+# What a command that runs in the shell too is, as `js --help` and /help list it.
 COMMANDS_HEADING = Message("COMMANDS", banner=False)
 COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
@@ -988,7 +994,7 @@ COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day, or js bump-de
                            banner=False)
 COMMAND_BUMP_DEPS = Message("Bump js's dependencies in a worktree; land them when lint and tests pass.", banner=False)
 COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
-COMMAND_DEMO = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
+COMMAND_DEMO = Message("Show one of everything js draws, in the theme and settings in force.", banner=False)
 COMMAND_BOARD = Message("Follow the agent board: what subagents and swarm agents post while they work.", banner=False)
 COMMAND_SAY = Message("Send a message to a running main agent, or to one of its subagents.", banner=False)
 COMMAND_AUTH = Message("Log in to a provider from flags with no screen, log out, list the logins.", banner=False)
@@ -1007,7 +1013,7 @@ BOARD_OPT_WHICH = Message("a room (the start of its name, as `--debug` prints it
                           "only that board", banner=False)
 BOARD_OPT_LINES = Message("how many of the latest entries to print first (default 40)", banner=False)
 BOARD_OPT_NO_FOLLOW = Message("print them and stop", banner=False)
-BOARD_FOLLOWING = Message("Following {log}; ^C stops.")
+BOARD_FOLLOWING = Message("Following {log}. ^C stops it, and in the REPL /cancel with its /jobs number.")
 SAY_DESCRIPTION = Message("Send TEXT to the main agent of the newest running js (a REPL or js -p), or to the "
                           "subagent TARGET names (t1.2). It reads it at its next tool call, or wakes to it.",
                           banner=False)

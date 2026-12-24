@@ -20,7 +20,7 @@ from . import (
     routing,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState, ask_route
+from .repl_state import Outcome, ReplState, ask_route
 from .session_catalog import record_model_switch
 
 
@@ -150,8 +150,3 @@ def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = 
 
 def say_window_model(number: int, model: str) -> None:
     msgs.say(msgs.WINDOW_MODEL, number=number, selection=msgs.MODEL_SET.words(model=model))
-
-
-COMMANDS: dict[str, Command] = {
-    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, in_window=True),
-}
