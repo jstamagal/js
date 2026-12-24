@@ -18,6 +18,7 @@ one `path:line: error` line and skipped; the rest of the file still applies.
 from __future__ import annotations
 
 import functools
+import itertools
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,10 +171,7 @@ def apply_line(keymap: Keymap, line: str) -> tuple[Keymap, str | None]:
     # least one other word starts the trailing comment; a key that is a lone
     # quote stays a key, and a first word `#` is the # key.
     words = arg.split()
-    for index, word in enumerate(words[1:], start=1):
-        if word.startswith("#"):
-            words = words[:index]
-            break
+    words = words[:1] + list(itertools.takewhile(lambda word: not word.startswith("#"), words[1:]))
     if verb == "bind":
         if len(words) < 2:
             return keymap, msgs.KEYS_BIND_USAGE.said()

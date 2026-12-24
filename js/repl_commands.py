@@ -9,6 +9,7 @@ import contextvars
 import copy
 import inspect
 import io
+import itertools
 import re
 import textwrap
 from collections.abc import Coroutine, Iterator
@@ -223,9 +224,7 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> Outcome:
         for usage, doc in rows:
             usages = text_layout.wrap_words(usage, width).splitlines()
             docs = text_layout.wrap_words(msgs.words_of(doc), columns - width - 4).splitlines()
-            for index in range(max(len(usages), len(docs))):
-                label = usages[index] if index < len(usages) else ""
-                text = docs[index] if index < len(docs) else ""
+            for label, text in itertools.zip_longest(usages, docs, fillvalue=""):
                 msgs.say(msgs.HELP_ROW, usage=label + " " * (width + 1 - text_layout.cells(label)), doc=text)
     return None
 

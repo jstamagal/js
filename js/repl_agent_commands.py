@@ -189,15 +189,13 @@ def _print_tools_now(surface: TurnToolSurface) -> None:
 def _known(surface: TurnToolSurface, full: ToolRegistry) -> list[str]:
     """Every tool name a /tools pattern can match: the model's, js's, and
     the MCP host's."""
-    names = dict.fromkeys(tool.name for tool in surface.tools)
-    names.update(dict.fromkeys(tool.name for tool in full.tools))
-    names.update(dict.fromkeys(item.id.partition(":")[2] for item in surface.catalog()
-                               if item.kind in {"native", "mcp"} and item.loadable))
-    names[discovery.DISCOVERY_TOOL_NAME] = None
+    names = [tool.name for tool in (*surface.tools, *full.tools)]
+    names += [item.id.partition(":")[2] for item in surface.catalog()
+              if item.kind in {"native", "mcp"} and item.loadable]
+    names.append(discovery.DISCOVERY_TOOL_NAME)
     if surface.host is not None:
-        names.update(dict.fromkeys(surface.host.remote_tools))
-        names.update(dict.fromkeys(name for name, _ in surface.host.control_tools()))
-    return list(names)
+        names += [*surface.host.remote_tools, *(name for name, _ in surface.host.control_tools())]
+    return list(dict.fromkeys(names))
 
 
 def _matches(pattern: str, known: list[str], surface: TurnToolSurface) -> list[str]:

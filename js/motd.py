@@ -13,6 +13,7 @@ everything from the 0x1A end-of-file byte on, is dropped.
 
 from __future__ import annotations
 
+import contextlib
 import random
 import re
 from pathlib import Path
@@ -34,42 +35,21 @@ def decode(data: bytes) -> str:
 def entries(text: str) -> list[str]:
     """The fortune(6) entries of ``text``: the runs of lines between lines
     holding only `%`. Empty entries are dropped."""
-    found: list[str] = []
-    current: list[str] = []
-    # Split on newlines only: art holds form feeds and other bytes
-    # str.splitlines would also break on.
-    parts = text.split("\n")
-    for line in [part + "\n" for part in parts[:-1]] + [parts[-1]]:
-        if line.rstrip("\r\n") == "%":
-            found.append("".join(current))
-            current = []
-        else:
-            current.append(line)
-    found.append("".join(current))
-    return [entry for entry in found if entry.strip()]
+    # `^` starts a line after a newline only: art holds form feeds and other
+    # bytes str.splitlines would also break on.
+    return [entry for entry in re.split(r"^%\r*(?:\n|\Z)", text, flags=re.M) if entry.strip()]
 
 
 def pick(motd_file: str | None, motd_dir: str | None, rng: random.Random | None = None) -> str | None:
     """One MOTD, or None when neither setting names something readable."""
     choose = (rng or random).choice
-    if motd_file:
-        try:
-            text = decode(Path(motd_file).expanduser().read_bytes())
-        except OSError:
-            return None
-        found = entries(text)
-        return choose(found) if found else None
-    if motd_dir:
-        try:
+    # IndexError: a file of no entries, or a directory of no files.
+    with contextlib.suppress(OSError, IndexError):
+        if motd_file:
+            return choose(entries(decode(Path(motd_file).expanduser().read_bytes())))
+        if motd_dir:
             files = sorted(path for path in Path(motd_dir).expanduser().iterdir() if path.is_file())
-        except OSError:
-            return None
-        if not files:
-            return None
-        try:
             return decode(choose(files).read_bytes())
-        except OSError:
-            return None
     return None
 
 
