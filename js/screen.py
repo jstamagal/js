@@ -1035,7 +1035,7 @@ def build_app(
     }
     # What each text that changes by itself (a clock, a spinner, a setting)
     # read when the last frame drew it. A frame that only a key in the input
-    # line asked for reads none of them again (`_before_render`).
+    # line or `_refresh` asked for reads none of them again (`_before_render`).
     drawn: dict[Callable[[], object], object] = {}
 
     def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
@@ -1052,9 +1052,13 @@ def build_app(
         return draw
 
     def _refresh() -> None:
-        """Ask for a frame when one of those texts reads otherwise now."""
-        if any(text() != value for text, value in list(drawn.items())):
+        """Ask for a frame when one of those texts reads otherwise now. It
+        draws what was read here."""
+        now = {text: text() for text in list(drawn)}
+        if now != drawn:
+            drawn.update(now)
             windows.invalidate()
+            frame["asked"], frame["read"] = False, True
 
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
@@ -1142,9 +1146,11 @@ def build_app(
         line = layout.current_window, input_buffer.document
         focused, typed = frame.get("line", (None, None))
         frame["line"] = line
-        if not (frame.pop("asked", False) or erased[0] or focused is not line[0] or typed == line[1]):
+        read = frame.pop("read", False)
+        if frame.pop("asked", False) or erased[0] or focused is not line[0] or typed == line[1] and not read:
+            drawn.clear()
+        elif not read:
             return
-        drawn.clear()
         frame.update(_frame_settings())
         app.editing_mode, app.min_redraw_interval = frame["editing"], frame["interval"]
         if board is not None:
