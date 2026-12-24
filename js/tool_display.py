@@ -35,7 +35,7 @@ from .pieces import (
     with_codes,
     wrapped,
 )
-from .text_bytes import elide
+from .text_bytes import byte_size, elide
 from .text_layout import TAB, block_width, cells, cut_points, slice_runs, word_rows
 from .toolkit import STOCK_CONTEXT, outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
@@ -61,20 +61,12 @@ _PAD = 1
 _HANG = 2
 
 
-def _byte_len(text: str) -> int:
-    return len(text.encode("utf-8", errors="replace"))
-
-
 def _size(count: int) -> str:
     if count < 1024:
         return msgs.TOOL_SIZE_BYTES.words(count=count)
     if count < 1024 * 1024:
         return msgs.TOOL_SIZE_KILOBYTES.words(value=count / 1024)
     return msgs.TOOL_SIZE_MEGABYTES.words(value=count / (1024 * 1024))
-
-
-def _count(number: int, noun: str) -> str:
-    return msgs.COUNT_ONE.words(number=number, noun=noun) if number == 1 else msgs.COUNT_MANY.words(number=number, noun=noun)
 
 
 def metrics(output: ScreenResult, *, lines: int | None = None, of: int | None = None) -> str:
@@ -91,10 +83,10 @@ def metrics(output: ScreenResult, *, lines: int | None = None, of: int | None = 
         parts.append(msgs.TOOL_EXIT_CODE.words(exit_code=output.exit_code))
     total = len(output.lines) if lines is None else lines
     if of is not None and of > total:
-        parts.append(msgs.TOOL_LINES_OF_TOTAL.words(total=total, value=_count(of, msgs.TOOL_LINE_NOUN.words())))
+        parts.append(msgs.TOOL_LINES_OF_TOTAL.words(total=total, value=msgs.plural(of, msgs.TOOL_LINE_NOUN.words())))
     else:
-        parts.append(_count(total, msgs.TOOL_LINE_NOUN.words()))
-    parts.append(_size(_byte_len(output.text)))
+        parts.append(msgs.plural(total, msgs.TOOL_LINE_NOUN.words()))
+    parts.append(_size(byte_size(output.text)))
     return " · ".join(parts)
 
 
@@ -167,9 +159,9 @@ def _other_arguments(name: str, args: dict) -> str:
         elif "start_byte" in span or "end_byte" in span:
             notes.append(msgs.TOOL_BYTE_RANGE.words(value=span.get('start_byte', 0), value2=span.get('end_byte', '')))
     if shown.note == "lines" and body is not None and isinstance(args.get(body), str):
-        notes.append(_count(len(args[body].rstrip("\n").split("\n")), msgs.TOOL_LINE_NOUN.words()))
+        notes.append(msgs.plural(len(args[body].rstrip("\n").split("\n")), msgs.TOOL_LINE_NOUN.words()))
     if shown.note == "edits" and isinstance(args.get("edits"), list):
-        notes.append(_count(len(args["edits"]), msgs.TOOL_EDIT_NOUN.words()))
+        notes.append(msgs.plural(len(args["edits"]), msgs.TOOL_EDIT_NOUN.words()))
     # Left out is what it shows elsewhere: the key argument, the body, a message's text.
     left_out = {_key_name(name, args), body, shown.said}
     rest = [f"{clean(str(key))}={_single_line(value)}" for key, value in args.items()
@@ -498,24 +490,17 @@ def _undirected(args: dict | None) -> dict | None:
 _CD = re.compile(r"\A\s*cd\s+[^&|;\n]+&&\s*")
 
 
-def _read_view(output: ScreenResult, args: dict | None) -> tuple[list[tuple[str, Row]], int | None] | None:
-    """The read result as numbered rows."""
-    if output.read is None:
-        return None
-    rows, total = output.read
-    kept = [(number, text) for number, text in rows if number]
-    notes: list[tuple[str, Row]] = [(number, [("", text)]) for number, text in rows if not number]
-    lines = [text for _, text in kept]
-    code = _highlight(lines, _path_lexer(args or {}, "\n".join(lines)))
-    return [(number, text) for (number, _), text in zip(kept, code, strict=True)] + notes, total
+def _read_view(rows: list[tuple[str, str]], args: dict) -> list[tuple[str, Row]]:
+    """A read result's rows, the file's own lines highlighted; what has no number is a note after them."""
+    lines = [text for number, text in rows if number]
+    code = _highlight(lines, _path_lexer(args, "\n".join(lines)))
+    notes = [[("", text)] for _, text in rows[len(lines):]]
+    return [(number, row) for (number, _), row in zip(rows, code + notes, strict=True)]
 
 
-def _diff_view(output: ScreenResult, colours: Theme) -> tuple[list[tuple[str, Row]], str] | None:
-    if output.diff is None:
-        return None
-    rows, summary = output.diff
+def _diff_view(rows: list[tuple[str, str, str]], colours: Theme) -> list[tuple[str, Row]]:
     return [(number, [(colours.dim, fset.setting_value("DIFF_HUNK_GAP")) if role == "gap" else (getattr(colours, role), text)])
-            for number, text, role in rows], summary
+            for number, text, role in rows]
 
 
 def _program(block: _Block, name: str, args: dict) -> None:
@@ -563,15 +548,13 @@ def _finished(block: _Block, name: str, args: dict, output: ScreenResult, malfor
         block.note(metrics(output) if output.failed or output.answer else msgs.TOOL_NO_OUTPUT.body_runs(),
                    note_style)
         return
-    read = _read_view(output, args)
-    diff = _diff_view(output, colours)
-    if read is not None:
-        rows, of = read
-        block.numbered(rows)
+    if output.read is not None:
+        rows, of = output.read
+        block.numbered(_read_view(rows, args))
         block.note(metrics(output, lines=len(rows), of=of), note_style)
-    elif diff is not None:
-        rows, lead = diff
-        block.numbered(rows, sign=2)
+    elif output.diff is not None:
+        changes, lead = output.diff
+        block.numbered(_diff_view(changes, colours), sign=2)
         block.note(lead, note_style)
     else:
         block.panel(_result_rows(output, colours))

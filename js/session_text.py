@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from . import archive, atomic, history_record, memory, session_index, session_store, settings
-from .text_bytes import elide, well_formed
+from .text_bytes import byte_size, elide, well_formed
 from .toolkit import outcome as _outcomes
 
 USER = "you"
@@ -166,7 +166,7 @@ def _outcome(name: str, content: Any, script: str = "") -> str:
     from .toolkit.tool_screen import declared
 
     text = _content_text(content)
-    size = f"{len(text.encode('utf-8', 'replace'))}B"
+    size = f"{byte_size(text)}B"
     if declared(name).result == "command":
         answered = _outcomes.of_text(text, False, command=True, script=script)
         if answered.state == _outcomes.NO:
@@ -375,7 +375,7 @@ class _Transcript:
 
     def _switched(self, stamp: Any) -> None:
         """The chat goes on on the model of ``stamp``."""
-        if isinstance(stamp, dict) and isinstance(stamp.get("model"), str) and stamp["model"]:
+        if stamp_model(stamp) is not None:
             self.last_stamp = dict(stamp)
 
     def _agent(self, mark: dict) -> None:
