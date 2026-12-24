@@ -10,7 +10,7 @@ Still to do: per-family prompts from each vendor's guidance (`02-prompts-per-mod
 
 ## B. Subagents outlive the REPL
 
-**State:** specified in `subagents-outlive-the-repl.md`; the plan, and how far it is built, is `subagent-processes.md`.
+**State:** not built, and there is no plan for it.
 
 A subagent runs inside the js process that started it, so a restart kills it. On 2026-11-29 finished fixes could not be installed for hours because coders were still running. Goal: each subagent is its own process, survives its parent quitting or crashing, and a restarted chat finds its subagents, shows their true state, delivers results once, and can still poll, steer and stop them.
 

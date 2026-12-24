@@ -53,7 +53,7 @@ Can be deleted
 - [ ] `last_incomplete_reason`, `compacted_during_turn`, `tokens_until_compaction` on ToolContext: written, read only by tests.
 - [ ] The `sampling` argument the REPL passes to a turn (repl.py:753, :1367): the turn works out the same values. The sampling settings and flags stay.
 - [ ] The line-by-line read tracking behind FILE_REQUIRE_READ, off by default. Keep `changed_since_read`: it is what stops one agent overwriting another's change.
-- Not dead, though only tests set it: `ToolContext.subagent_worker`. docs/specs/subagent-processes.md needs it.
+- `ToolContext.subagent_worker`: only tests set it, in place of a real run. The plan that needed it is deleted.
 
 Wrong text
 - [ ] SEARCH_DEDUPLICATE's help says a repeat returns a short note. It returns everything.
