@@ -73,6 +73,9 @@ from . import (
 # How long after a key SCREEN_REDRAWS_MAX holds no frame back, in seconds:
 # what a key does (a turn stopped, a tool ended) shows a few ms after it.
 KEY_CAUSES_S = 0.03
+# How long what the bars read stands while a turn prints, in seconds: longer
+# than from one tick to the next, which reads them then.
+BARS_OLD_S = 2 * status_bar.TICK_BUSY_S
 
 
 class _Drawn:
@@ -209,6 +212,8 @@ class Windows:
         # The window that was current before this one, for `back`.
         self.previous: int | None = None
         self.invalidate: Callable[[], None] = lambda: None
+        # Redraw for output in a window on screen.
+        self.grown: Callable[[], None] = lambda: self.invalidate()
         # Redraw if a line with a clock of its own would now read otherwise.
         self.refresh: Callable[[], None] = lambda: None
         # Says something in the row under the input line for EXIT_ARM_TIMEOUT.
@@ -308,7 +313,7 @@ class Windows:
         if self._views.get(view.number) is not view:
             return
         if view.number in self.visible:
-            self.invalidate()
+            self.grown()
         elif not view.active:
             view.active = True
             self.invalidate()
@@ -1042,7 +1047,8 @@ def build_app(
     }
     # What each text that changes by itself (a clock, a spinner, a setting)
     # read when the last frame drew it. A frame that only a key in the input
-    # line or `_refresh` asked for reads none of them again (`_before_render`).
+    # line, `_refresh` or a running turn's output asked for reads none of them
+    # again (`_before_render`).
     drawn: dict[Callable[[], object], object] = {}
 
     def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
@@ -1062,6 +1068,7 @@ def build_app(
         """Ask for a frame when one of those texts reads otherwise now. It
         draws what was read here."""
         now = {text: text() for text in list(drawn)}
+        frame["read_at"] = time.monotonic()
         if now != drawn:
             drawn.update(now)
             frame["read"] = True
@@ -1088,7 +1095,7 @@ def build_app(
 
     # What the settings say of a frame: its style sheet, whether it has a top
     # bar, the editing mode and the redraw cap.
-    frame: dict = {}
+    frame: dict = {"read_at": 0.0}
 
     def _settings() -> dict:
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
@@ -1152,14 +1159,36 @@ def build_app(
         frame["asked"] = True
         app.invalidate()
 
+    def _grown() -> None:
+        """Ask for a frame of a window's new output. What it says of the turn
+        the bars say too, but a turn may print a hundred times a second: while
+        one runs they are read every TICK_BUSY_S (`status_bar.tick`), or here
+        when that sleeps still."""
+        running = turn_active()
+        if not running or not frame.get("running") or time.monotonic() - frame["read_at"] >= BARS_OLD_S:
+            frame["running"] = running
+            _ask()
+            return
+        frame["grown"] = True
+        app.invalidate()
+        if frame.get("later") is None:
+            frame["later"] = asyncio.get_running_loop().call_later(BARS_OLD_S, _later)
+
+    def _later() -> None:
+        frame["later"] = None
+        if app.is_running and time.monotonic() - frame["read_at"] >= BARS_OLD_S:
+            _refresh()
+
     def _before_render(app: Application) -> None:
         erased[0] = app.renderer._last_screen is None
         line = layout.current_window, input_buffer.document
         focused, typed = frame.get("line", (None, None))
         frame["line"] = line
-        read = frame.pop("read", False)
-        if frame.pop("asked", False) or erased[0] or focused is not line[0] or typed == line[1] and not read:
+        read, grown = frame.pop("read", False), frame.pop("grown", False)
+        if (frame.pop("asked", False) or erased[0] or focused is not line[0]
+                or typed == line[1] and not read and not grown):
             drawn.clear()
+            frame["read_at"] = time.monotonic()
         elif not read:
             return
         frame.update(_frame_settings())
@@ -1212,7 +1241,7 @@ def build_app(
     # The controls that ask for a frame are the same ones at every frame.
     subscribe = app._update_invalidate_events
     app._update_invalidate_events = lambda: None if app._invalidate_events else subscribe()
-    windows.invalidate, windows.refresh, windows.hint = _ask, _refresh, _hint
+    windows.invalidate, windows.grown, windows.refresh, windows.hint = _ask, _grown, _refresh, _hint
     windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
     def _to_terminal(text: str) -> None:
