@@ -58,18 +58,6 @@ def masks_secrets(settings: dict | None) -> bool:
     return paranoid.masks(paranoid.read((settings or {}).get("PARANOID_MODE")))
 
 
-def masked_store(settings: dict, *, masked: bool) -> dict:
-    """A copy of ``settings`` for printing or a snapshot: each secret
-    setting's value rendered as `render_value` shows it when ``masked``."""
-    out = copy.deepcopy(settings)
-    if not masked:
-        return out
-    for spec in _s.REGISTRY:
-        if spec.secret and spec.key in out:
-            out[spec.key] = render_value(spec, out[spec.key], masked=True)
-    return out
-
-
 def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
     """Render a setting's current value with honest empty states. A secret
     shows as <set> when ``masked``."""

@@ -48,7 +48,6 @@ from . import atomic, fset, jsrc_line, messages as msgs, settings as _s
 from .text_bytes import elide
 
 FILE_NAME = "settings.json"
-LOCAL_FILE_NAME = "settings.local.json"
 # A key holding a comment, and the comment key of a setting or entry NAME: `_NAME`.
 COMMENT = "_"
 SECTION_COMMENT = "_comment"
