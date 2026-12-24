@@ -7,6 +7,11 @@ import dataclasses
 import sys
 from importlib.machinery import PathFinder
 
+# The packages whose imports wait, and those whose dataclasses do: js and what
+# it loads itself. Anybody else's class is left as Python makes it.
+IMPORTS = frozenset({"js", "ai", "openai", "anthropic"})
+DATACLASSES = IMPORTS | {"annotated_types", "anyio", "asyncio", "h11", "httpx2", "modelsdotdev", "pydantic"}
+
 
 class _AllBut:
     def __init__(self, name: str) -> None:
@@ -33,7 +38,7 @@ class LazyImports:
 
     @staticmethod
     def covers(name: str) -> bool:
-        return name.partition(".")[0] in ("ai", "openai", "anthropic", "js") and name not in LazyImports.AT_ONCE
+        return name.partition(".")[0] in IMPORTS and name not in LazyImports.AT_ONCE
 
     @staticmethod
     def find_spec(name, path, target=None):
@@ -49,16 +54,18 @@ class LazyImports:
 
 def dataclass_methods(builder) -> None:
     """Has ``builder``, the `dataclasses` class that compiles a dataclass's
-    methods from source text, compile each at its first call. All six of a
-    frozen class take three million instructions, and most are never called:
-    a run compares, hashes and prints objects of few of its classes. Two
-    threads at a method's first call both compile it, to the same end. Until
-    that call `inspect.signature` of the class reads (*args, **kwargs)."""
+    methods from source text, compile each at its first call, for the classes
+    of `DATACLASSES`. All six of a frozen class take three million
+    instructions, and most are never called: a run compares, hashes and prints
+    objects of few of its classes. Two threads at a method's first call both
+    compile it, to the same end. Until that call `inspect.signature` of the
+    class reads (*args, **kwargs)."""
     compile_methods = builder.add_fns_to_class
 
     def add_fns_to_class(self, cls):
-        if any(name in vars(cls) for name in self.overwrite_errors):
-            compile_methods(self, cls)  # raises
+        if (cls.__module__.partition(".")[0] not in DATACLASSES
+                or any(name in vars(cls) for name in self.overwrite_errors)):  # which raises
+            compile_methods(self, cls)
             return
         for name, source in zip(self.names, self.src):
             if name not in vars(cls) or name in self.unconditional_adds:
