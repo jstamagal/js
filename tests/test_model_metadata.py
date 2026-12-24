@@ -133,7 +133,7 @@ def _stale_bundle(monkeypatch, tmp_path: Path, new_time: datetime):
 def test_a_stale_catalog_is_used_as_it_is_while_one_refresher_is_started(monkeypatch, tmp_path: Path):
     bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, datetime.now(tz=UTC))
     started: list[float] = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
 
     statuses = [model_metadata.ensure_fresh_catalog() for _ in range(3)]
     model_metadata._checked.clear()
@@ -169,7 +169,7 @@ def test_a_cached_lookup_sees_the_new_catalog_on_its_next_call(monkeypatch, tmp_
     _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
     model_metadata.reset_caches()
     started = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
 
     def using_custom_db():
         return os.environ["MODELDOTDEV_DATABASE_PATH"] == str(custom)
@@ -208,7 +208,7 @@ def test_the_worker_repairs_a_recent_catalog_without_release_dates(monkeypatch, 
         connection.execute("DROP TABLE model_release_dates")
     model_catalog.record_refreshed(custom, refreshed_at=now)
     started = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
 
     assert model_metadata.ensure_fresh_catalog().db_path == custom
     assert len(started) == 1
@@ -267,7 +267,7 @@ def test_concurrent_launchers_share_one_refresh_claim(monkeypatch, tmp_path):
     claim = tmp_path / "refresh.claim"
     monkeypatch.setattr(model_catalog, "_claim_path", lambda: claim)
     started = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
     first_touch, proceed = Event(), Event()
     touch = Path.touch
 
@@ -322,7 +322,7 @@ def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch
     monkeypatch.delenv("MODELDOTDEV_DATABASE_PATH", raising=False)
     monkeypatch.setattr(paths, "model_catalog_db_path", lambda: custom)
     monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
-    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _age_max: pytest.fail("should not refresh"))
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda *_: pytest.fail("should not refresh"))
 
     status = model_metadata.ensure_fresh_catalog()
 

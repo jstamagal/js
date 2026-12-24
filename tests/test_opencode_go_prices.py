@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from modelsdotdev import Cost
 
-from js import listings, logins, model_metadata, opencode_go_prices as go, usage
+from js import listings, logins, model_catalog, model_metadata, opencode_go_prices as go, usage
 
 PEAK_RULE = {
     "when": {
@@ -48,7 +48,7 @@ def cached(monkeypatch):
     go.write_cache(MODELS)
     monkeypatch.setattr(model_metadata, "model_prices", lambda model, provider=None: BASE)
     started = []
-    monkeypatch.setattr(go, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
     return started
 
 
