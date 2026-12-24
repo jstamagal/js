@@ -598,8 +598,9 @@ class _Follower:
 
 
 def _worker() -> int:
-    from . import cli, output, prompt_run
+    from . import cli, loading, output, prompt_run
 
+    loading.start()
     lines = _input_lines(os.dup(0))
     with open(os.devnull, "rb") as null:
         os.dup2(null.fileno(), 0)
