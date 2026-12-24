@@ -10,6 +10,8 @@ compiled when the state is first entered. The tokens are the same.
 from __future__ import annotations
 
 import functools
+import itertools
+import operator
 import re
 import threading
 from collections.abc import Callable, Iterator
@@ -29,18 +31,17 @@ class _Regex:
     """The regex of a lexer's rule, called as its `match` is, compiled at the first call."""
 
     def __init__(self, source: Any, flags: int) -> None:
-        self._source, self.flags = source, flags
-        self._match: Callable | None = None
+        self._source, self._flags = source, flags
 
-    @property
+    @functools.cached_property
     def source(self) -> str:
-        if isinstance(self._source, Future):
-            self._source = self._source.get()
-        return self._source
+        return self._source.get() if isinstance(self._source, Future) else self._source
+
+    @functools.cached_property
+    def _match(self) -> Callable:
+        return re.compile(self.source, self._flags).match
 
     def __call__(self, *where: Any) -> re.Match | None:
-        if self._match is None:
-            self._match = re.compile(self.source, self.flags).match
         return self._match(*where)
 
 
@@ -62,33 +63,27 @@ def _steps(lexer: RegexLexer, state: str, ascii_text: bool) -> list[tuple[Callab
     are kept with the lexer's own rules."""
     if (kept := lexer._tokens.get((state, ascii_text))) is not None:
         return kept
-    steps: list[tuple[Callable, dict[str, tuple] | None, tuple]] = []
-    beside: list[str] = []
-    rules: dict[str, tuple] = {}
-
-    def close(flags: int) -> None:
-        nonlocal beside, rules
-        if beside:
-            steps.append((re.compile("|".join(beside), flags).match, rules, ()))
-        beside, rules = [], {}
-
-    for number, rule in enumerate(lexer._tokens[state]):
-        regex = rule[0]
+    rules: list[tuple[bool, str, tuple]] = []
+    for rule in lexer._tokens[state]:
         # Pygments compiles the empty regex of a rule that has none, and the lexers made before this module was loaded.
-        source = regex.source if isinstance(regex, _Regex) else regex.__self__.pattern
+        source = rule[0].source if isinstance(rule[0], _Regex) else rule[0].__self__.pattern
         if whole := _FLAGS.match(source):
             source = f"(?{whole[1]}:{source[whole.end():]})"
-        if lexer.flags & re.VERBOSE or _ALONE.search(source):
-            close(lexer.flags)
-            steps.append((regex, None, rule))
+        rules.append((bool(lexer.flags & re.VERBOSE or _ALONE.search(source)), source, rule))
+    steps: list[tuple[Callable, dict[str, tuple] | None, tuple]] = []
+    for alone, run in itertools.groupby(rules, key=operator.itemgetter(0)):
+        if alone:
+            steps += [(rule[0], None, rule) for _, _, rule in run]
             continue
-        if ascii_text:
-            source = _SCRIPTS.sub(r"\1", source)
-        # A group costs time in every regex it stands beside; an action reads those of its own regex.
-        source = _GROUP.sub(lambda found: found[1] or "(?:", source)
-        beside.append(f"(?:{source})(?P<r{number}>)")
-        rules[f"r{number}"] = rule
-    close(lexer.flags)
+        named, beside = {}, []
+        for _, source, rule in run:
+            if ascii_text:
+                source = _SCRIPTS.sub(r"\1", source)
+            # A group costs time in every regex it stands beside; an action reads those of its own regex.
+            source = _GROUP.sub(lambda found: found[1] or "(?:", source)
+            beside.append(f"(?:{source})(?P<r{len(named)}>)")
+            named[f"r{len(named)}"] = rule
+        steps.append((re.compile("|".join(beside), lexer.flags).match, named, ()))
     lexer._tokens[state, ascii_text] = steps
     return steps
 
