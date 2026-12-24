@@ -40,7 +40,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import board, owning_loop, session_catalog, settings as _settings, snippets
+from . import board, output, owning_loop, session_catalog, settings as _settings, snippets
 
 # The one tool the observer's turn may call; every other is refused.
 TOOL = "jev"
@@ -200,7 +200,7 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
             kwargs["reasoning_effort_override"] = effort
         stats: list[dict] = []
         side = Conversation(cfg, chat.system, registry=chat.registry, context=context,
-                            telemetry=runtime.Telemetry(None), run_turn=chat.run_turn, messages=messages)
+                            telemetry=runtime.Telemetry(None, sink=output.Unattended()), run_turn=chat.run_turn, messages=messages)
         start = len(messages)
         owning_loop.run_owning_loop(side.turn(
             {"role": "user", "content": prompt},

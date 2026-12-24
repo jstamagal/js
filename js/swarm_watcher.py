@@ -7,11 +7,12 @@ prompt)` replaces the goal and posts the prompt. The reply ends the look:
 the call is read off it and nothing is sent back to the model. A reply with
 no verdict gets one reminder; a second one without is taken as done.
 
-Its system prompt is `swarm/watcher.md`, js's `defaults/etc/swarm/watcher.md`
-unless the home has `etc/swarm/watcher.md`, read again at every look. What
-it is shown is the digest: the task, the goal, the run's `slices.md` (one
-entry per earlier look, which stands in for earlier digests), the board, each
-worker's last message and git's view of the directory.
+The watcher is the agent `util/swarm-watcher`, loaded once, before the swarm
+starts. It and its settings come from stock and the home, never from the
+swarm's directory, which the swarm can write. What it is shown is the digest:
+the task, the goal, the run's `slices.md` (one entry per earlier look, which
+stands in for earlier digests), the board, each worker's last message and
+git's view of the directory.
 """
 
 from __future__ import annotations
@@ -24,9 +25,21 @@ from pathlib import Path
 
 import ai
 
-from . import generate_route, model_client, paths, retry, routing
+from . import (
+    config,
+    generate_route,
+    model_client,
+    paths,
+    persona,
+    retry,
+    routing,
+    setting_layers,
+    turn_settings,
+)
+from .cli_options import RunOptions, invocation
 
-PROMPT_FILE = "swarm/watcher.md"
+# The agent `jswarm -W` runs.
+AGENT = "util/swarm-watcher"
 SLICES_FILE = "slices.md"
 # The digest a look is shown, and each part of it, at most this many characters.
 DIGEST_MAX = 12000
@@ -71,15 +84,10 @@ class Verdict:
     note: str = ""   # what the log says besides: a verdict that was not given
 
 
-def prompt_file(given: str | None = None) -> Path:
-    """The watcher's prompt: ``given``, else the home's `etc/swarm/watcher.md`,
-    else js's own."""
-    if given:
-        return Path(given).expanduser().resolve()
-    found = paths.find(PROMPT_FILE)
-    if found is None:
-        raise FileNotFoundError(f"no watcher prompt in {paths.searched(PROMPT_FILE)}")
-    return found
+def settings() -> dict:
+    """The watcher's settings: stock, the home and the environment."""
+    # Not config.run_settings(): the swarm can write its directory's .js/ and .isolate.
+    return setting_layers.collect_settings()
 
 
 def route(model: str, values: dict) -> routing.ModelRoute:
@@ -89,6 +97,21 @@ def route(model: str, values: dict) -> routing.ModelRoute:
                                       missing="the watcher's URL names no model")
     return generate_route.resolve(url=None, explicit_model=model, default_model=None, values=values,
                                   missing="the watcher needs a model")
+
+
+def agent_roots() -> tuple[Path, ...]:
+    """Where the watcher's agent is looked up: stock, then the home."""
+    # Not paths.agent_roots(): the swarm can write its directory's .js/ and .isolate.
+    return (paths.stock_agents_dir(), paths.global_agents_dir())
+
+
+def agent(model: routing.ModelRoute, values: dict, work: Path) -> persona.PromptSpec:
+    """The watcher's agent for a swarm in ``work``, loaded for ``model``."""
+    # Loaded before the swarm starts: a directive in its prompt runs outside the swarm's jail.
+    with invocation(RunOptions(agent=AGENT, no_tools=True)):
+        return persona.load_configured_prompt_spec(config.Config(
+            model=model.model, agent_id=AGENT, provider_id=model.provider_id, provider_base_url=model.base_url,
+            settings=values, prompt_roots=agent_roots(), project_dir=work, **turn_settings.project(values)))
 
 
 def cut(text: str, limit: int, *, tail: bool = False) -> str:
@@ -175,17 +198,18 @@ def verdict_of(result: model_client.ModelStreamResult) -> Verdict | None:
     return None
 
 
-def look(model: routing.ModelRoute, values: dict, system: str, shown: str) -> Verdict:
-    """One look: the watcher's verdict on the digest ``shown``."""
-    messages = [ai.system_message(system), ai.user_message(shown)]
+def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, shown: str) -> Verdict:
+    """One look: the verdict of the agent ``watcher`` on the digest ``shown``."""
+    messages = [ai.system_message(watcher.system), ai.user_message(shown)]
     tools = model_client.tool_specs_to_ai_tools(TOOLS)
 
     def ask() -> model_client.ModelStreamResult:
         return model_client.stream_model(
             model_id=model.model, provider_id=model.provider_id, provider_base_url=model.base_url,
             provider_api_key=model.api_key, provider_headers=model_client.turn_headers(model.headers, None),
-            messages=messages, tools=tools, max_output_tokens=values.get("OUTPUT_TOKENS_MAX"),
-            reasoning_effort=values.get("EFFORT"), on_text=lambda _: None,
+            messages=messages, tools=tools,
+            max_output_tokens=watcher.max_output_tokens or values.get("OUTPUT_TOKENS_MAX"),
+            reasoning_effort=watcher.reasoning_effort or values.get("EFFORT"), on_text=lambda _: None,
             retry_budget=retry.Budget.from_settings(values), stream_limits=retry.StreamLimits.from_settings(values),
             settings=values)
 

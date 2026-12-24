@@ -75,10 +75,11 @@ An agent's place decides who runs it:
   `subagents/`, globs allowed) and its `task` tool lists and starts only
   those; any other name is refused with an ERROR. Without the key, every
   agent under `subagents/` is open; without `task` on its tool list, none is.
-- `media-agents/` holds the prompt writers of media generation. Only
+- `media/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js
-  cleanup`) and `util/commit` (`js --commit`).
+  cleanup`), `util/commit` (`js --commit`) and `util/swarm-watcher`
+  (`jswarm -W MODEL`).
 - Every other agent (`defaultagent`, `slim`, the home's personas and
   benchmarks) is for the operator: `js -a`, `/agent`, `js --bench`. No agent
   is a tool.
@@ -203,7 +204,9 @@ subagent has ended (user guide, "Windows"); the window overview and the
 split-screen window line name it by the same path and label. When every
 window holds a running agent, the first of a task call's subagents to find
 none free says `no window: WINDOW_MAX (N) windows are open`, the rest say
-nothing of a window. The end line says `ok`, `error` or `cancelled`. The
+nothing of a window. The end line says `ok`, `error` or `cancelled`; the
+main chat gets it only when it is not `ok`, as the board panel and the agents
+pane say who finished. The
 lines are the output events `subagent_start` and `subagent_end`
 (`js/output.py`), formatted through the `SUBAGENT_STARTED` and
 `SUBAGENT_FINISHED` entries. A subagent with no window to show it draws
@@ -261,9 +264,9 @@ What exists today:
 - prompt-directory agents under stock `defaults/etc/agents/`, global
   `~/.js/etc/agents/` and project `.js/etc/agents/`.
 - bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
-  top; `subagents/` (the agents `task` runs); `media-agents/` (the media prompt writers of `js
+  top; `subagents/` (the agents `task` runs); `media/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
-  --commit`, `util/cleanup` for `js cleanup`).
+  --commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
 - `js cleanup` runs its rules as code, then the `util/cleanup` agent only to
   describe archived work and settle the checkouts the rules left.
 

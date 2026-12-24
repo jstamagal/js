@@ -14,6 +14,8 @@
       },
       "_AUTO_TITLE": "on: after the first exchange of an untitled chat, the smol role names it the way /name does, and names it again once when the first name could only guess. The top bar shows the name. off: chats keep only the names /name gives them.",
       "AUTO_TITLE": true,
+      "_AUTO_TITLE_CHECK": "After how many messages of yours the smol role looks whether the chat's title still fits, and writes a new one when another subject has taken over; a side trip does not rename the chat. A check sends the title and your last 20 messages with the agent's answers, no tools. 0: a chat is titled once. A title you set with /name TEXT is never replaced; /name auto hands it back.",
+      "AUTO_TITLE_CHECK": 0,
       "_OUTPUT_TOKENS_MAX": "Per-call max_tokens; unset = not sent, except on the Anthropic wire, which sends the model's known output limit, else ANTHROPIC_OUTPUT_TOKENS_MAX.",
       "OUTPUT_TOKENS_MAX": null,
       "_CONTEXT_SIZE": "Override the active model's context window. Unset = local runtime allocation, then models.dev metadata. Beats every other source; for a multi-model setup use CONTEXT_SIZE_PER_MODEL instead.",

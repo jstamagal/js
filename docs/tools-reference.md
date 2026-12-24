@@ -546,7 +546,7 @@ It returns each file written (one absolute path per line), `job ID` for
 `submit_only`, the text of a transcript or voice list without `output`, or
 the request as JSON with `dry_run`; then `cost $X` when the provider reports
 a cost, as the command prints it. `writer` names a prompt writer under
-`media-agents/` (`h3-image` or `media-agents/h3-image`); any other agent is
+`media/` (`h3-image` or `media/h3-image`); any other agent is
 refused. Without `writer`, `enhance` picks the stock writer for the target
 (`generate_writer.stock_writer`). When ^C cancels the turn, the call's HTTP
 connections are shut down (`generate_http.Network`) and it returns

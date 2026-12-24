@@ -3,11 +3,17 @@ exchange, the way `/name` would.
 
 The prompts are T3 Code's thread-title prompts (pingdotgg/t3code,
 packages/provider-core/src/server/textGenerationPrompts.ts and
-threadTitleContext.ts), with "T3 Code thread" read as "chat" and the rules
-about linked PRs and tools left out, since the title model here has no tools.
+threadTitleContext.ts), with "T3 Code thread" read as "chat", the rules
+about linked PRs and tools left out, since the title model here has no tools,
+and titles as long as the top bar has room for, where theirs fit a sidebar.
 The model answers JSON, `{"title": ..., "needsRefinement": ...}`; a title
 that could only guess (an unexplained "fix this") asks for one more try,
 which is made from the whole chat after the next turn.
+
+With AUTO_TITLE_CHECK, every so many messages of the user's the model is shown
+the title and the last exchanges (`check_prompt`), and says whether a new
+subject has taken over: "new" renames the chat, and "unsure" is put to the
+next check, which can settle it. A title the user gave is never looked at.
 
 The REPL calls `after_turn` once a turn is saved (AUTO_TITLE on); `/name
 auto` calls `title_now`. Either writes the title with
@@ -28,8 +34,10 @@ from . import (
     history_record,
     messages as msgs,
     model_roles,
+    output,
     paths,
     session_catalog,
+    session_text,
     settings as _settings,
 )
 
@@ -40,6 +48,9 @@ MAX_MESSAGE = 2_000
 MIN_LATER_USER = 160
 TRUNCATED = "\n[Content truncated]\n"
 OMITTED = "[Earlier content truncated]\n\n"
+# What a check reads: the last exchanges, whole but for a huge paste.
+CHECK_EXCHANGES = 20
+MAX_PASTE = 8_000
 
 # A chat whose first title asked for refinement: retried once.
 _REFINE: set[Path] = set()
@@ -47,19 +58,24 @@ _REFINE: set[Path] = set()
 _BUSY: set[Path] = set()
 _TOLD: set[Path] = set()
 _TASKS: set[asyncio.Task] = set()
+# How many messages the user had written when a check kept the title, and the
+# title for the new subject the last check was unsure of.
+_KEPT: dict[Path, int] = {}
+_UNSURE: dict[Path, str] = {}
 
 
 def _style_rules() -> str:
-    return """- Write a natural, specific sidebar label in the user's language, in sentence case. Aim for 24 characters and 2-4 words.
-- Before shortening, identify what would make a similar title wrong. Keep that distinction: the affected platform rather than the working one, an exact code name, or both sides of a comparison. Use "vs" for a true comparison.
-- Omit the project even if spaced differently. Cut generic verbs, process words, and redundant modifiers first. Go longer to keep meaning. Never clip a word or use ellipses."""
+    return """- Write a natural, specific title in the user's language, in sentence case, that really says what the chat is about. There is room for about 70 characters: use what the subject needs of it, and do not pad a small subject.
+- Put the most telling words first, since lists and narrow windows cut the end. When the work has several parts, name the whole and then its parts, as in "Rebuilding the export dialog: formats, live preview, error texts".
+- Identify what would make a similar title wrong and keep that distinction: the affected platform rather than the working one, an exact code name, or both sides of a comparison. Use "vs" for a true comparison.
+- Cut generic verbs, process words, and redundant modifiers. Never clip a word or use ellipses."""
 
 
 def _avoid_rule(project: str | None, others: str) -> str:
     name = (project or "").strip()
     if name:
-        return f"- Never include the project name ({json.dumps(name)}); the UI already shows it next to the title. Avoid {others}."
-    return f"- Avoid project names already visible in the UI, {others}."
+        return f"- The UI shows the project's directory, {json.dumps(name)}, beside the title: name the project only where the title needs it to make sense. Avoid {others}."
+    return f"- Avoid {others}."
 
 
 def initial_prompt(project: str | None) -> str:
@@ -119,9 +135,39 @@ Editorial rules:
 - Keep the previous title unchanged if it still covers the thread and follows the title rules. Otherwise preserve the accurate details while correcting the scope or style.
 
 Examples of the distinction:
-- A subagent-monitoring review that finds a Codex roster bug remains "Subagent monitoring risks," not "Codex roster bug."
-- A vague failing-test request later identified as a lazy thread-feed mismatch becomes "Lazy thread feed test," not "Mobile feed regressions."
+- A subagent-monitoring review that finds a Codex roster bug remains "Subagent monitoring risks: lost exits and stale rosters," not "Codex roster bug."
+- A vague failing-test request later identified as a lazy thread-feed mismatch becomes "Failing thread feed test: lazy loading and its fixture disagree," not "Mobile feed regressions."
 - A QR-sharing overhaul that ends with CI and merge work remains about QR sharing, not the PR lifecycle."""
+
+
+def check_prompt(title: str, unsure: str | None, said: list[tuple[str, str]], project: str | None) -> str:
+    """The request that asks whether ``title`` still fits the chat, of which
+    ``said`` is what the user and the agent wrote; ``unsure`` is the title the
+    last check would have given."""
+    users = [index for index, (role, _text) in enumerate(said) if role == "user"]
+    latest = said[users[-CHECK_EXCHANGES:][0] if users else 0:]
+    before = (f"\nThe last look was unsure: it could have changed to {json.dumps(unsure)}. If the chat has gone on with "
+              'that and no longer looks to come back, answer "new"; if it came back or went elsewhere, "keep".'
+              if unsure else "")
+    return f"""Decide whether the title of a chat between a user and an agent still says what the chat is about. The user recognizes the chat by it weeks later, so it changes only when the chat's subject has.
+The title is {json.dumps(title)}. The latest exchanges are below, oldest first.{before}
+Return JSON with keys verdict and title.
+
+verdict is one of:
+- "keep": the title still fits. The latest exchanges are about its subject, a part of it, or the next step of it. Or they are a side trip: a question, a broken tool, a quick fix or a small extra the user stopped for, however many messages it takes, with the work the title names not finished or dropped.
+- "unsure": the user seems to have moved to another subject, but it can still be a side trip.
+- "new": another subject has clearly taken over. The user set it as the new goal, or the exchanges have long been about it alone, and the subject of the title is finished or left behind.
+
+A finished step, a new finding, another file or tool, and more detail than the title has are not another subject. If in doubt between "keep" and "unsure", answer "keep".
+title is the title as it is for "keep", else a title for the subject that took over.
+
+Rules for a new title:
+{_style_rules()}
+- Name the subject and the outcome the user wants, not the current step of the work.
+{_avoid_rule(project, "quotes, labels, filler, and trailing punctuation")}
+
+Latest exchanges:
+{"\n\n".join(f"{role.upper()}:\n{limit(text, MAX_PASTE)}" for role, text in latest)}"""
 
 
 def limit(text: str, budget: int) -> str:
@@ -229,22 +275,31 @@ def build_prompt(messages: list[dict], previous: str | None, project: str | None
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
+def _json_answer(text: str) -> dict:
+    """The JSON object in the model's answer; {} without one that has a title."""
+    found = re.search(r"\{.*\}", text, re.DOTALL)
+    try:
+        data = json.loads(found.group(0)) if found else None
+    except json.JSONDecodeError:
+        data = None
+    return data if isinstance(data, dict) and isinstance(data.get("title"), str) else {}
+
+
+def parse_check(raw: str) -> tuple[str, str | None]:
+    """A check's verdict and title; "keep" for an answer that is neither
+    "new" nor "unsure" with a title."""
+    data = _json_answer(raw)
+    title = parse_answer(raw)[0] if data.get("verdict") in ("new", "unsure") else None
+    return (data["verdict"], title) if title else ("keep", None)
+
+
 def parse_answer(raw: str) -> tuple[str | None, bool]:
     """The title and needsRefinement from the model's answer (T3 Code's
     sanitizeThreadTitle). A title of "title" (the schema's key echoed back)
     or nothing at all is None."""
     text = _FENCE.sub("", (raw or "").strip())
-    refine = False
-    title = text
-    found = re.search(r"\{.*\}", text, re.DOTALL)
-    if found:
-        try:
-            data = json.loads(found.group(0))
-        except json.JSONDecodeError:
-            data = None
-        if isinstance(data, dict) and isinstance(data.get("title"), str):
-            title = data["title"]
-            refine = bool(data.get("needsRefinement"))
+    data = _json_answer(text)
+    title, refine = data.get("title", text), bool(data.get("needsRefinement"))
     lines = title.strip().splitlines()
     line = lines[0].strip() if lines else ""
     line = re.sub(r"""^(['"`])(.*)\1$""", r"\2", line).strip()
@@ -285,30 +340,44 @@ def _saved(cfg: Any) -> Path | None:
     return Path(session_file)
 
 
+def _setting(cfg: Any, name: str) -> Any:
+    return _settings.knob(getattr(cfg, "settings", None) or {}, name)
+
+
 def due(cfg: Any) -> bool:
     """Whether the chat wants a title now: AUTO_TITLE on, a saved chat, and
     no title yet or a first title that asked for refinement."""
     session_file = _saved(cfg)
-    if session_file is None or session_file in _BUSY:
+    if session_file is None or session_file in _BUSY or not _setting(cfg, "AUTO_TITLE"):
         return False
-    if not _settings.knob(getattr(cfg, "settings", None) or {}, "AUTO_TITLE"):
-        return False
-    if session_file in _REFINE:
-        return True
-    return session_catalog.session_title(session_file) is None
+    chat = session_text.current(session_file)
+    return chat.title is None or chat.title_auto and session_file in _REFINE
 
 
-async def _title(cfg: Any, messages: list[dict], regenerate: bool) -> str | None:
+def check_due(cfg: Any) -> bool:
+    """Whether the title js gave the chat is to be looked at now: the user has
+    written AUTO_TITLE_CHECK messages since it was written or last kept."""
+    session_file, every = _saved(cfg), _setting(cfg, "AUTO_TITLE_CHECK")
+    if session_file is None or session_file in _BUSY or not every or not _setting(cfg, "AUTO_TITLE"):
+        return False
+    chat = session_text.current(session_file)
+    return chat.title_auto and chat.written() - max(chat.titled_at, _KEPT.get(session_file, 0)) >= every
+
+
+async def _title(cfg: Any, messages: list[dict], regenerate: bool, *, asked: bool = False) -> str | None:
+    """Title the chat; a title the user gave it while the model wrote stays,
+    unless they ``asked`` for this one."""
     session_file = _saved(cfg)
     if session_file is None:
         return None
     _BUSY.add(session_file)
     try:
         title, refine = await make_title(cfg, messages, regenerate=regenerate)
-        if title is None:
+        chat = session_text.current(session_file)
+        if title is None or chat.title is not None and not chat.title_auto and not asked:
             return None
-        if title != session_catalog.session_title(session_file):
-            session_catalog.append_title(session_file, title)
+        if title != chat.title or not chat.title_auto:
+            session_catalog.append_title(session_file, title, auto=True)
         # One retry for a title that could only guess, never a second.
         if refine and not regenerate and session_file not in _REFINE:
             _REFINE.add(session_file)
@@ -319,18 +388,43 @@ async def _title(cfg: Any, messages: list[dict], regenerate: bool) -> str | None
         _BUSY.discard(session_file)
 
 
-def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
-    """Start naming the chat in the background when it is `due`; the turn
-    loop does not wait for it. A failure leaves the chat untitled until the
-    next turn tries again, and is said once per chat."""
-    if not due(cfg):
-        return None
+async def _check(cfg: Any) -> None:
+    """Ask whether the title still fits, and rename the chat when another
+    subject has taken over; what one check is unsure of the next one is told."""
     session_file = _saved(cfg)
-    regenerate = session_file in _REFINE
+    _BUSY.add(session_file)
+    try:
+        chat = session_text.current(session_file)
+        title, written, unsure = chat.title, chat.written(), _UNSURE.get(session_file)
+        answer = await model_roles.ask(ROLE, check_prompt(title, unsure, chat.prose(), project_name()), cfg)
+        verdict, new = parse_check(answer or "")
+        chat = session_text.current(session_file)
+        if chat.title != title or not chat.title_auto:
+            return
+        _UNSURE.pop(session_file, None)
+        _KEPT[session_file] = written
+        if verdict == "new":
+            session_catalog.append_title(session_file, new, auto=True)
+        elif verdict == "unsure":
+            _UNSURE[session_file] = new
+    finally:
+        _BUSY.discard(session_file)
+
+
+def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
+    """Start naming the chat in the background when it is `due`, or looking at
+    its title when that is (`check_due`); the turn loop does not wait for it.
+    A failure leaves it for the next turn to try again, and is said once per
+    chat."""
+    session_file = _saved(cfg)
+    untitled = due(cfg)
+    if not untitled and not check_due(cfg):
+        return None
 
     async def run() -> None:
         try:
-            await _title(cfg, list(messages), regenerate)
+            with output.using_sink(output.Unattended()):
+                await (_title(cfg, list(messages), session_file in _REFINE) if untitled else _check(cfg))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a title is a nicety; never break the REPL
@@ -345,7 +439,7 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
 
 
 async def title_now(cfg: Any, messages: list[dict]) -> str | None:
-    """Name the chat now from its whole contents (`/name auto`). Returns the
-    title, or None when the smol role is unset or the chat has no user text
-    yet. Provider errors raise."""
-    return await _title(cfg, list(messages), True)
+    """Name the chat now from its whole contents (`/name auto`), which hands a
+    title of the user's own back to js. Returns the title, or None when the
+    smol role is unset or the chat has no user text yet. Provider errors raise."""
+    return await _title(cfg, list(messages), True, asked=True)

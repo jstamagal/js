@@ -58,7 +58,7 @@ This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml ta
 
 One consequence: in `[tag:read_only:lazy, "*search:ban"]`, `fs_search` ends up lazy, because the intrinsic tag decides it in pass 1 before the glob is looked at.
 
-**No `tools:` key, or `tools: []`:** zero tools. `tools=` is sent as None, and there is no `skill` and no `tool_discovery`. The stock media agents work this way.
+**No `tools:` key, or `tools: []`:** zero tools. `tools=` is sent as None, and there is no `skill` and no `tool_discovery`. The stock agents under `media/` work this way.
 
 ### Errors and notices
 

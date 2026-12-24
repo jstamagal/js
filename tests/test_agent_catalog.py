@@ -65,7 +65,7 @@ def test_an_unknown_kind_or_a_description_that_is_not_text_does_not_load(tmp_pat
 def test_every_stock_agent_declares_what_it_is_for_and_its_kind():
     found = dict(paths.walk_agent_dirs(paths.stock_agents_dir()))
     assert {"defaultagent", "slim", "subagents/do", "util/cleanup", "util/commit",
-            "media-agents/media-writer"} <= set(found)
+            "util/swarm-watcher", "media/media-writer"} <= set(found)
     for name, directory in found.items():
         spec = persona.load_agent_manifest(directory / "agent.yaml")
         assert spec.description and spec.kind, name

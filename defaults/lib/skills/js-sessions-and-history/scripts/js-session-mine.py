@@ -140,7 +140,7 @@ def replay(path: Path):
                 events.append((len(read), record.get("ts"), f"/model {record.get('previous', {}).get('model')} -> {record.get('stamp', {}).get('model')}"))
                 continue
             if kind == "title" and isinstance(record.get("title"), str):
-                events.append((len(read), record.get("ts"), f"/name {record['title']}"))
+                events.append((len(read), record.get("ts"), f"{'js titled it' if record.get('auto') else '/name'} {record['title']}"))
                 continue
             if kind not in ("message", "mark") or record.get("version") != 1:
                 continue                                          # usage, tags, other versions

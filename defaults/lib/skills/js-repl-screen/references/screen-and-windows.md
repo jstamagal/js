@@ -78,8 +78,9 @@ the life of the app, for what is printed without a pane in hand:
 - **The fold mark.** One block that folds is `marked`. `mark_on_screen` puts the mark on the block that folds whose first row is lowest among those on screen, unless the fold keys placed it and a row of that block is still there; `step_mark` (Alt-Up / Alt-Down) moves it.
 - **`toggle(block)`** (Ctrl-O, `fold_toggle`, on the block `fold_target` returns: the marked one) unfolds that one block, or folds it when it is open. **`toggle_all()`** (Alt-O, `fold_all`) unfolds every block that folds, or folds them all again when none is folded; whole forms not drawn yet unfold from the newest back, `UNFOLD_S` of the loop at a time. The keys act on the current window only.
 - **Trimming.** `_trim` keeps the last `SCROLLBACK_LINES_MAX` lines (`lines_max` for one scrollback: 0 or less keeps every line, as the `/demo` window's does) plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out. A span still replaceable is dropped whole or kept whole; other blocks are cut at a line.
-- **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. After PageUp, new output does not yank you back down, nor does a line you send. Following resumes once PageDown brings the cursor back to the very end.
-- **Output nobody asked for holds the view.** `Scrollback.unasked` (window 1: `repl._Asked.unasked`) is true while what lands is not the owner's doing: a board wake's turn, a background task's result turn, idle compaction, a subagent's line while he is idle. Output then arriving under a view at the tail holds it on the last full line (`_arriving`, as a fold's `hold` does), so nothing on screen moves. A sent line, or the start of a turn for a line he typed (`release`), follows the tail again; PageDown to the end does too. `below` says output landed under the view; `Windows.below` puts `STATUS_BELOW` (`▼ new output below · PgDn`) on the status bar while the last line is off screen.
+- **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. At the tail the view follows everything that arrives, whoever started the turn. After PageUp nothing moves it until PageDown brings the cursor back to the very end or a line is sent (`line_sent`); `below` says output landed under it meanwhile, and `Windows.below` puts `STATUS_BELOW` (`▼ new output below · PgDn`) on the status bar while the last line is off screen.
+- **A fold at the tail** keeps the block on its row (`hold`) until the next output (`_arriving`); a span redrawn on the rows it has, such as a running command's clock, is no output.
+- **What js does by itself prints nothing.** A chat title, a cache refresh, an idle compaction, the observer and a subagent without a window run under `output.Unattended`; a wake, a finished worker and a changed settings file have no line. What failed and the owner must know of does.
 - **`Reply`** is an answer as it streams: `commit` finishes text, `update` redraws the part after it, `end` lets later text follow it. Above an open one only whole lines are shown; one not yet ended waits.
 
 ## Top bar (`status_bar.topbar_format`, `Repl.topbar`)
@@ -97,6 +98,8 @@ when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it. The role
 is a list of choices (`gpt-luna >= 6`, `provider/model`): `candidates` picks them
 out of the cached model lists, and `ask` tries one after another. When none
 answers, the REPL says so once per chat and tries again after the next turn.
+`AUTO_TITLE_CHECK` N has it look every N messages of the user's whether a title
+js wrote (`"auto": true` in the record) still fits (`check_due`, `check_prompt`).
 
 ## Status bar (`js/status_bar.py`, data from `Repl.status`)
 
@@ -148,7 +151,7 @@ the codes.
   3. compacting;
   4. a first-byte wait longer than 1 s;
   5. otherwise, the output-token count.
-- **Right:** `STATUS_BELOW` while output landed under the view (it never gives way), `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`, then `STATUS_CAP` (what is left of `--cap`, only with it; it does not give way).
+- **Right:** `STATUS_BELOW` while output landed under a scrolled-up view (it never gives way), `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`, then `STATUS_CAP` (what is left of `--cap`, only with it; it does not give way).
 - **When it does not fit,** these steps run in order until it fits:
   1. drop the keepalive;
   2. drop the cache field;
