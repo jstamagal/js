@@ -266,6 +266,21 @@ impl Picker {
         picker
     }
 
+    /// List `sessions`, read from the index again, in place of the ones listed.
+    pub fn read_again(&mut self, sessions: Vec<Session>, connection: &Connection, keep: Option<String>) {
+        self.by_path = Arc::new(sessions.iter().enumerate().map(|(i, s)| (s.path.clone(), i)).collect());
+        self.sessions = sessions;
+        self.found.clear();
+        self.prefetched.clear();
+        self.refresh(connection, keep);
+        if self.screen == Screen::Messages
+            && let Some(i) = self.current()
+        {
+            self.rows = index::rows(connection, &self.sessions[i].path);
+            self.message_cursor = self.message_cursor.min(self.rows.len().saturating_sub(1));
+        }
+    }
+
     /// The order the list is in now.
     pub fn order(&self) -> Sort {
         if self.query.ranked() && self.by_match { Sort::Match } else { self.sort }
@@ -412,7 +427,8 @@ impl Picker {
         self.items.iter().filter_map(|i| if let Item::Session(s) = i { Some(*s) } else { None }).collect()
     }
 
-    fn keep(&self) -> Option<String> {
+    /// The path of the highlighted session.
+    pub fn keep(&self) -> Option<String> {
         self.current().map(|i| self.sessions[i].path.clone())
     }
 
