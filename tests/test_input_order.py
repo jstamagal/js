@@ -126,12 +126,12 @@ def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_ctrl_c_gives_it_
     assert prompts == []
 
 
-@pytest.mark.parametrize("end", ["quit", "terminal closed", "window killed"])
+@pytest.mark.parametrize("end", ["quit", "terminal closed", "terminated", "window killed"])
 def test_an_exec_ends_with_what_it_was_typed_in(monkeypatch, cfg, tmp_path, end):
     pid = tmp_path / "pid"
     signal.signal(signal.SIGHUP, signal.SIG_DFL)  # `nohup` has it ignored
     limits: list[bool] = []
-    monkeypatch.setattr(console, "end_after_hangup", lambda: limits.append(True))
+    monkeypatch.setattr(console, "end_within_limit", lambda _last: limits.append(True))
 
     async def script(live):
         if end == "window killed":
@@ -139,9 +139,10 @@ def test_an_exec_ends_with_what_it_was_typed_in(monkeypatch, cfg, tmp_path, end)
         # `timeout` moves to a process group of its own.
         live._pipe.send_text(f"/exec cd {tmp_path}; timeout 60 sh -c 'echo $$ > new; mv new pid; sleep 60'\r")
         await until(pid.exists, "the command to start")
-        if end == "terminal closed":
-            assert signal.getsignal(signal.SIGHUP) is not signal.SIG_DFL
-            signal.raise_signal(signal.SIGHUP)
+        if end in ("terminal closed", "terminated"):
+            sent = signal.SIGHUP if end == "terminal closed" else signal.SIGTERM
+            assert signal.getsignal(sent) is not signal.SIG_DFL
+            signal.raise_signal(sent)
             assert limits  # set before the loop runs again, which a stuck one never does
         else:
             live._pipe.send_text("/quit\r" if end == "quit" else "/window kill\r")

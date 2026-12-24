@@ -300,19 +300,29 @@ class KeysView(ListView):
 @dataclass(frozen=True)
 class RoleRow:
     """A role: its own entry, None when it has none, and the route a run on it
-    takes here, by its own entry or one it borrows (`routing.resolve`)."""
+    takes here, by its own entry or one it borrows (`routing.resolve`), or what
+    is ``wrong`` with that entry."""
 
     name: str
     use: str
     own: model_roles.Entry | None
     here: routing.ModelRoute
+    wrong: str
+
+
+def _route(*asks: routing.Ask) -> tuple[routing.ModelRoute, str]:
+    """Where ``asks`` lead, or nowhere and what is wrong with the model they name."""
+    try:
+        return routing.resolve(asks), ""
+    except ValueError as exc:
+        return routing.ModelRoute("", None, None, None), str(exc)
 
 
 def role_rows(settings: dict | None) -> list[RoleRow]:
     """Every role `model_roles.names` gives, in its order."""
     main = config.configured_ask(settings or {}, os.environ, config.InvocationSources())
     return [RoleRow(name, role.use if (role := model_roles.BY_NAME.get(name)) else "", model_roles.own(name, settings),
-                    routing.resolve((main, routing.Ask("role", model=name)))) for name in model_roles.names(settings)]
+                    *_route(main, routing.Ask("role", model=name))) for name in model_roles.names(settings)]
 
 
 def role_cell(row: RoleRow) -> Line:
@@ -380,7 +390,7 @@ class RolesView(ListView):
         if row.own is not None:
             now = providers.qualified_model_id(row.here.provider_id, row.here.model)
             if not row.here.model:
-                extra.append([("bad", elide(msgs.LOGIN_CHOICE_NOTHING.text(), room))])
+                extra.append([("bad", elide(row.wrong or msgs.LOGIN_CHOICE_NOTHING.text(), room))])
             elif now != row.own.model:
                 extra.append([("label", elide(msgs.LOGIN_ROLE_HERE.text(model=now), room))])
         chain = model_roles.chain(row.name)[1:]
@@ -526,7 +536,10 @@ class FallbacksView(ListView):
             return msgs.LOGIN_CHOICE_NOTHING.text(), "bad"
         if model != entry:
             return model, "plain"
-        if routing.resolve([routing.Ask("role", model=model, strict=True)]).unlogged:
+        here, wrong = _route(routing.Ask("role", model=model, strict=True))
+        if wrong:
+            return wrong, "bad"
+        if here.unlogged:
             return msgs.LOGIN_CHOICE_NO_LOGIN.text(), "bad"
         return (msgs.LOGIN_CHOICE_HERE if model in self.app.listed else msgs.LOGIN_CHOICE_UNLISTED).text(), "plain"
 
@@ -649,6 +662,8 @@ class LoginScreen:
         self.drawn = (0, 0, 0)
         self.reload_settings()
         self.refresh()
+        if wrong := next((f"{row.name}: {row.wrong}" for row in self.roles if row.wrong), ""):
+            self.say(wrong, "bad")
         self.providers, self.key_list, self.role_list = ProvidersView(self), KeysView(self), RolesView(self)
         self.stacks: list[list[View]] = [[self.providers], [self.key_list], [self.role_list], [SettingsView(self)]]
         self.tab = TABS.index(tab) if tab in TABS else 0

@@ -3,6 +3,7 @@ headless through `cli.main`, writing the real files under the test's home."""
 
 from __future__ import annotations
 
+import json
 import sys
 
 import pytest
@@ -506,6 +507,18 @@ def test_the_roles_reset_while_the_fallbacks_of_one_are_open_close_its_list():
         screen.key(key, key)
     assert not _roles()
     screen.top().body(80, 24)
+
+
+def test_the_screen_opens_on_a_role_whose_provider_name_cannot_be_and_names_it():
+    path = paths.global_settings_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"MODEL_ROLES": {"tiny": {"model": "bad!/x", "fallback": ["worse!/y"]}}}))
+    screen = login_tui.LoginScreen()
+    assert "bad!" in screen.status[1]
+    at = list(model_roles.names(None)).index("tiny")
+    for key in ("3", *["down"] * at, "f", "escape", "e", "escape", "enter"):
+        screen.key(key, key)
+        screen.top().body(80, 24)
 
 
 def test_a_typed_model_whose_provider_name_cannot_be_is_not_saved(monkeypatch):
