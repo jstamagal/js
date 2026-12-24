@@ -999,9 +999,13 @@ class _Span(_Block):
         form = self._forms.get(self.collapsed)
         if form is None or form[0] != source:
             lines = self._drawn(self.collapsed, hint, width)
-            extra = len(lines) - len(self._drawn(True, [], width)) if self.foldable and not self.collapsed else 0
+            extra = len(lines) - self._folded_size(width) if self.foldable and not self.collapsed else 0
             form = self._forms[self.collapsed] = (source, lines, extra)
         _, self.lines, self.extra = form
+
+    def _folded_size(self, width: int) -> int:
+        """The lines of its folded form, asked for when its whole form has been drawn."""
+        return len(self._drawn(True, [], width))
 
     def forget(self) -> None:
         """Keep no form but the one it shows."""
@@ -1143,11 +1147,15 @@ class ReasoningBlock(_Span):
         heading = [*count, *([("", " ")] if count else []), *msgs.REASONING_HEADING.body_runs()]
         lines = [_drawable(row) for row in
                  _hinted("\n".join(text_layout.drawn_rows(heading, width, "COLOR_REASONING")), hint, width).split("\n")]
+        self._heading_size = len(lines) + 1
         if not collapsed:
             lines += self._body(width)
             if self._ended:
                 self._unwrap()
         return [*lines, ""]
+
+    def _folded_size(self, width: int) -> int:
+        return self._heading_size
 
     def append(self, text: str) -> None:
         # Model text is cleaned here, before anything measures or wraps it.

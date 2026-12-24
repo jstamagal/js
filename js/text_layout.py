@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+import re
 import shutil
 from bisect import bisect_right
 
@@ -107,6 +108,10 @@ def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
 TAB = 8
 
 
+# What may take another number of columns than one.
+_OTHER = re.compile("[^ -~]")
+
+
 @functools.cache
 def char_width(char: str) -> int:
     """Columns ``char`` takes, a control character none: prompt_toolkit's
@@ -120,7 +125,8 @@ def cells(text: str) -> int:
     Every measure in js goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
-    return sum(char_width(char) for char in fset.plain(text).expandtabs(TAB))
+    text = fset.plain(text).expandtabs(TAB)
+    return len(text) + sum([char_width(char) - 1 for char in _OTHER.findall(text)])
 
 
 def elide(text: str, columns: int) -> str:
