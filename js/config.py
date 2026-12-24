@@ -266,6 +266,8 @@ class Config(_turn_settings.ConfigSettings):
 
     def changed(self, **changes: Any) -> Config:
         """`dataclasses.replace`, with the hundred fields that stay taken over in one step."""
+        if unknown := changes.keys() - vars(self).keys():
+            raise TypeError(f"Config has no field {', '.join(sorted(unknown))}")
         new = object.__new__(type(self))
         vars(new).update(vars(self), **changes)
         new.__post_init__()
