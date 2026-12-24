@@ -163,15 +163,21 @@ def _connection() -> sqlite3.Connection:
     return connection
 
 
-def store(session_file: Path, transcript: session_text._Transcript, *, size: int, mtime_ns: int) -> None:
-    """Keep the summary, the message rows and the search lines of one
-    session's ``transcript``, as of `size` bytes."""
-    key = session_store.file_key(str(session_file))
+def entry(transcript: session_text._Transcript) -> tuple[str, str, str, str]:
+    """What the index keeps of a session: its summary, message rows, search
+    text and what each line of that is."""
     lines = transcript.search_lines()
     text = "\n".join(" ".join(line[3].split()) for line in lines)
     meta = json.dumps([line[:3] for line in lines], separators=(",", ":"))
     info = json.dumps(transcript.summary(), separators=(",", ":"), default=str)
     rows_text = json.dumps(transcript.message_rows(), separators=(",", ":"), default=str)
+    return info, rows_text, text, meta
+
+
+def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mtime_ns: int) -> None:
+    """Keep the `entry` ``found`` of one session, as of `size` bytes."""
+    key = session_store.file_key(str(session_file))
+    info, rows_text, text, meta = found
     with _lock:
         connection = _connection()
         with _writing(connection):
@@ -206,7 +212,7 @@ def _index_file(session_file: Path, info: os.stat_result) -> None:
         transcript = session_text.kept(session_file) or session_text.parse(session_file)
     except (OSError, EOFError):
         return
-    store(session_file, transcript, size=info.st_size, mtime_ns=info.st_mtime_ns)
+    store(session_file, entry(transcript), size=info.st_size, mtime_ns=info.st_mtime_ns)
 
 
 def catch_up() -> None:

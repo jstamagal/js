@@ -24,6 +24,7 @@ from js import (
     repl_commands,
     runtime,
     session_catalog,
+    session_index,
     settings_watch,
     subagent_windows,
     turn_dispatch,
@@ -445,6 +446,30 @@ def test_a_command_goes_on_while_the_model_names_the_chat(monkeypatch, cfg, prom
 
     assert session_catalog.session_title(cfg.session_file) == "Red kites"
     assert prompts[0] == "about kites"
+
+
+def test_the_screen_goes_on_while_a_new_title_is_indexed(monkeypatch, cfg):
+    started, release, stored = threading.Event(), threading.Event(), []
+    store = session_index.store
+
+    def slow_store(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        stored.append(store(*args, **kwargs))
+
+    async def script(live):
+        await live.enter("hello")
+        monkeypatch.setattr(session_index, "store", slow_store)
+        live._pipe.send_text("/name Red kites\r")
+        await thread_event(started, "the index to be written")
+        await until(lambda: "Red kites" in live.scrollback.text, "the title to be said")
+        assert "Red kites" in live.session.topbar(80)
+        assert not stored
+        release.set()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert stored
 
 
 def test_what_is_typed_while_a_reply_streams_never_splits_it(monkeypatch, cfg):

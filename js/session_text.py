@@ -30,6 +30,7 @@ title, stamps and marks.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import os
@@ -682,10 +683,27 @@ def refresh(session_file: Path, *, index: bool = True) -> None:
                 parsed.written = parsed.transcript.offset
         except OSError:
             pass
-        if index and parsed.indexed != parsed.transcript.offset:
-            try:
-                session_index.store(session_file, parsed.transcript, size=parsed.transcript.offset, mtime_ns=parsed.mtime_ns)
-                parsed.indexed = parsed.transcript.offset
-            except (OSError, sqlite3.Error):
-                # The index is derived; the next listing catches up.
-                pass
+        size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
+        if not index or parsed.indexed == size:
+            return
+        found = session_index.entry(parsed.transcript)
+    # Not under the chat's lock: the top bar reads the title through it, and
+    # storing a long chat takes tens of milliseconds.
+    try:
+        session_index.store(session_file, found, size=size, mtime_ns=mtime_ns)
+        parsed.indexed = size
+    except (OSError, sqlite3.Error):
+        # The index is derived; the next listing catches up.
+        pass
+
+
+def refresh_soon(session_file: Path) -> None:
+    """`refresh` after a record of its own, a name or a mark. On a running
+    loop a thread does it, so a long chat holds up neither typing nor
+    drawing; the end of the loop waits for it."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        refresh(session_file)
+    else:
+        loop.run_in_executor(None, refresh, session_file)

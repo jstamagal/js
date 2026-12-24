@@ -625,7 +625,7 @@ def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:
     the message that follows brings the fsync and the transcript."""
     _append(memory_file, [_mark_record(marker)], sync=sync)
     if sync:
-        session_text.refresh(memory_file)
+        session_text.refresh_soon(memory_file)
 
 
 EVENT_MARK = "event:"
