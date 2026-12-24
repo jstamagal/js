@@ -6,12 +6,13 @@ Every test runs in the tmp HOME the conftest installs."""
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import index_entries
 import pytest
 
-from js import memory as M, session_index, session_store, session_text, settings
+from js import memory as M, session_binary, session_index, session_store, session_text, settings
 from js.session_catalog import append_title, record_model_switch, record_session_start
 
 STAMP = M.stamp_for("deepseek-v4-flash", "deepseek", "high")
@@ -127,6 +128,32 @@ def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp
     assert set(_by_path()) == {_key(path)}
     assert set(_search("needle")) == {_key(path)}
     assert path.read_bytes() == source
+
+
+def test_a_chat_saves_while_the_same_js_lists_the_chats(tmp_path, monkeypatch):
+    path = _session(tmp_path / "proj")
+    _say(path, "first", "one")
+    _by_path()
+    # Opened anew, and ahead of its entry.
+    session_text._parsed.clear()
+    messages = M.load_replay_messages(path)
+    messages.append({"role": "user", "content": "second"})
+    save = threading.Thread(target=M.persist_messages, args=(path, messages), daemon=True)
+    asked = session_binary.run_json
+
+    def asked_while_saving(args):
+        found = asked(args)
+        save.start()
+        save.join(1)
+        return found
+
+    session_store.append(path, {"kind": "title", "ts": 1.0, "title": "named"})
+    monkeypatch.setattr(session_binary, "run_json", asked_while_saving)
+    listing = threading.Thread(target=session_index.catch_up, daemon=True)
+    listing.start()
+    listing.join(10)
+    save.join(10)
+    assert not listing.is_alive() and not save.is_alive(), "the listing and the save wait for each other"
 
 
 def test_a_deleted_session_leaves_the_catalog(tmp_path):

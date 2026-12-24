@@ -668,7 +668,8 @@ class _Parsed:
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
-# save does not wait for another's.
+# save does not wait for another's. Lock order: never the index's lock
+# (`session_index._lock`) under a chat's, which the screen waits for.
 _lock = threading.Lock()
 _parsed: OrderedDict[str, _Parsed] = OrderedDict()
 
@@ -698,12 +699,19 @@ def current(session_file: Path) -> _Transcript:
         return parsed.transcript
 
 
-def kept(session_file: Path) -> _Transcript | None:
-    """The parse of a session file this process already keeps, brought up to
-    date (`current`); None when it keeps none."""
+def kept_entry(session_file: Path) -> tuple[str, str, str, str] | None:
+    """The `session_index.entry` of a session file whose parse this process
+    keeps, brought up to date; None when it keeps none."""
     with _lock:
-        known = session_store.file_key(str(session_file)) in _parsed
-    return current(session_file) if known else None
+        parsed = _parsed.get(session_store.file_key(str(session_file)))
+    if parsed is None:
+        return None
+    with parsed.lock:
+        try:
+            parsed.catch_up(session_file)
+        except OSError:
+            return None
+        return session_index.entry(parsed.transcript)
 
 
 def refresh(session_file: Path, *, index: float | None = 0) -> None:
@@ -719,6 +727,7 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
     if not settings.live_value("SESSION_TEXT_AUTO_REFRESH") or not session_store.is_session_file(session_file):
         return
     parsed = _entry(session_file)
+    stored = session_index.stored_size(session_file) if index and parsed.indexed is None else None
     with parsed.lock:
         try:
             parsed.catch_up(session_file)
@@ -728,14 +737,12 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
         except OSError:
             pass
         size, mtime_ns = parsed.transcript.offset, parsed.mtime_ns
-        if index and parsed.indexed is None:
-            parsed.indexed = session_index.stored_size(session_file)
+        if parsed.indexed is None:
+            parsed.indexed = stored
         if index is None or parsed.indexed is not None and parsed.indexed <= size <= parsed.indexed * (1 + index):
             return
         found = session_index.entry(parsed.transcript)
         indexed, parsed.indexed = parsed.indexed, size
-    # Not under the chat's lock: the top bar reads the title through it, and
-    # storing a long chat takes tens of milliseconds.
     try:
         session_index.store(session_file, found, size=size, mtime_ns=mtime_ns)
     except (OSError, sqlite3.Error):
