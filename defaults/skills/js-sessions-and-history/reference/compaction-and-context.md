@@ -117,7 +117,8 @@ to the same room, measured on the compacted history.
   cached request): resend the conversation's last request plus the new messages and
   one instruction message (`compaction-replay.md` / `compaction-replay-update.md`),
   same model, tools, effort and cache key, so the prefix is read from cache. A
-  reply that is cut short, empty or a tool call falls through to the plain-text path.
+  reply that is cut short, a tool call, or has nothing under any heading asked for (the
+  agent going on with its work) falls through to the plain-text path.
 - **Plain-text fallback**: the prefix serialized as `[User]`, `[Assistant]`,
   `[Assistant tool calls]`, `[Tool result name]` … paragraphs, long parts clipped
   to `COMPACTION_SUMMARY_RESULT_CHARS_MAX` (2000; 0 = whole), sent with no tools

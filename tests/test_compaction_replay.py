@@ -8,7 +8,7 @@ import pytest
 from test_compaction_breaker_and_cache import _config, _turn
 from turn_driver import reply
 
-from js import compaction, context_window, model_client, runtime
+from js import compaction, compaction_summary, context_window, model_client, runtime
 from js.toolkit import ToolContext
 
 BODY = "HEAD" + "y" * 10_000 + "TAIL"
@@ -152,13 +152,21 @@ def test_a_replay_the_endpoint_refuses_for_its_shape_falls_back_to_the_transcrip
     assert len(transcript["messages"]) == 1
 
 
-def test_any_text_the_replay_answers_with_is_the_summary(monkeypatch, tmp_path):
-    provider = _Provider(replay_reply="The user wants a.py fixed; it has been read.")
+BLANK = compaction_summary._HEADING_LINES
+
+
+@pytest.mark.parametrize("answer", [
+    '{"status": "working", "next": "run the tests"}', "Now I'll run the tests.", BLANK,
+    f"Here is the template:\n```markdown\n{BLANK}\n```",
+], ids=["agent-json", "agent-text", "blank-headings", "blank-template"])
+def test_a_replay_that_fills_no_heading_is_not_the_summary(monkeypatch, tmp_path, answer):
+    provider = _Provider(replay_reply=answer)
     cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
     assert compaction.compacted(_compact(cfg, messages, context))
-    (replay,) = provider.summaries
-    assert len(replay["messages"]) > 1
-    assert "The user wants a.py fixed; it has been read." in messages[0]["content"]
+    replay, transcript = provider.summaries
+    assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
+    assert messages[0]["content"].startswith("<compaction-summary>\nSUMMARY")
+    assert not any(answer in str(m.get("content", "")) for m in messages)
 
 
 def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):

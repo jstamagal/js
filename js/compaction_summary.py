@@ -231,11 +231,22 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
     return min(cap, known) if known else cap
 
 
+def _fills_headings(text: str) -> bool:
+    """Whether ``text`` has something under one of the headings asked for. The
+    chat's own system prompt is in force when its request is replayed, so a
+    reply can be the agent going on with its work, or the headings left blank:
+    neither may take the place of the history."""
+    asked = _HEADING_LINES.splitlines()
+    lines = [line.strip() for line in text.splitlines()]
+    first = next((n for n, line in enumerate(lines) if line in asked), len(lines))
+    return any(line not in asked and any(map(str.isalnum, line)) for line in lines[first:])
+
+
 async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list, history: Sequence[dict],
                               extra: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
     went out but for its output cap; None when the provider refuses the
-    request or its reply is cut short, empty or a tool call."""
+    request or its reply is no summary."""
     request = cached.request
     prompt = _replay_prompt(history, extra)
     compaction_attempt.note(replayed_messages=len(replayed))
@@ -254,7 +265,8 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
         compaction_attempt.note(replay_refused=str(exc))
         return None
     _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
-    return None if result.incomplete_reason else _summary_text(result)
+    text = None if result.incomplete_reason else _summary_text(result)
+    return text if text and _fills_headings(text) else None
 
 
 def _replayable(cfg: Config, request: ModelRequest, route: Any) -> bool:
