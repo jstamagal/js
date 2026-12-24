@@ -5,6 +5,7 @@ import io
 import os
 import re
 import socket
+import ssl
 from pathlib import Path
 
 import pytest
@@ -510,3 +511,15 @@ def test_a_timeout_names_the_limit_that_ran_out(tmp_path, save, seconds):
         result = fetch.fetch(f"http://127.0.0.1:{server.getsockname()[1]}/", save=save, context=ToolContext(
             cwd=tmp_path, fetch_timeout_s=0.2, download_timeout_s=0.3))
     assert result == f"ERROR: fetch timed out after {seconds} seconds"
+
+
+def test_the_certificates_are_read_once_not_on_every_call(tmp_path, monkeypatch):
+    made = []
+    create = ssl._create_default_https_context
+    monkeypatch.setattr(ssl, "_create_default_https_context", lambda: made.append(1) or create())
+    (tmp_path / "page.txt").write_text("text", encoding="utf-8")
+
+    for _ in range(3):
+        assert fetch.fetch((tmp_path / "page.txt").as_uri(), context=ToolContext(cwd=tmp_path)) == "text"
+
+    assert len(made) <= 1
