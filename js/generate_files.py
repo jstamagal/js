@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import atomic
+from . import atomic, jail
 
 
 @dataclass(frozen=True)
@@ -152,5 +152,6 @@ def save(outputs, results, a):
     if outputs == [Path("-")]:
         return results[0]
     for path, data in zip(outputs, results, strict=True):
-        atomic.write(path, data, mode=0o600)
+        with jail.pinned(path) as at:
+            atomic.write(at, data, mode=0o600)
     return None

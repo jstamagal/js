@@ -178,6 +178,56 @@ def test_file_tools_refuse_writes_outside_the_jail(jailed, operator_home):
     assert (jailed.cwd / "made.txt").read_text() == "ok\n"
 
 
+SWAPPED = {
+    "read": {"file_path": "d/f.txt"},
+    "pi_read": {"path": "d/f.txt"},
+    "fs_search": {"pattern": SECRET, "path": "d/f.txt", "output_mode": "content"},
+    "write": {"file_path": "d/f.txt", "content": "new", "overwrite": True},
+    "write append": {"file_path": "d/f.txt", "content": "new", "append": True},
+    "write new": {"file_path": "d/sub/new.txt", "content": "new"},
+    "patch": {"file_path": "d/f.txt", "old_string": SECRET, "new_string": "new"},
+    "pi_write": {"path": "d/f.txt", "content": "new"},
+    "pi_edit": {"path": "d/f.txt", "edits": [{"oldText": SECRET, "newText": "new"}]},
+    "fetch": {"url": "file://inside.txt", "save": "d/f.txt"},
+    "remove": {"path": "d/f.txt"},
+}
+
+
+@needs_bwrap
+@pytest.mark.parametrize(("call", "swapped"), [(call, "d") for call in SWAPPED] + [
+    (call, "d/f.txt") for call in SWAPPED if call not in ("write new", "fetch", "remove")])
+def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_path, monkeypatch, call, swapped):
+    """A jailed program changes the file, or its folder, for a link to one
+    outside between the jail's answer and the tool's use of it."""
+    outside = tmp_path / "outside" / "d"
+    outside.mkdir(parents=True)
+    (outside / "f.txt").write_text(SECRET)
+    (jailed.cwd / "d").mkdir()
+    # What `patch` looks for is there as well, so that it goes on to write.
+    (jailed.cwd / "d" / "f.txt").write_text(f"inside {SECRET}" if "edit" in call or call == "patch" else "inside")
+    confine = jail.Jail.confine
+
+    def swap(self, path, **how):
+        answer = confine(self, path, **how)
+        at = jailed.cwd / swapped
+        if not at.is_symlink() and "/d/" in str(path):
+            at.rename(jailed.cwd / "was")
+            at.symlink_to(tmp_path / "outside" / swapped)
+        return answer
+
+    monkeypatch.setattr(jail.Jail, "confine", swap)
+    jailed.file_require_read = False
+
+    args = {name: value.replace("file://", f"file://{jailed.cwd}/") if name == "url" else value
+            for name, value in SWAPPED[call].items()}
+
+    result = tool(call.split()[0], jailed, **args)
+
+    assert (jailed.cwd / swapped).is_symlink()
+    assert SECRET not in result
+    assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
+
+
 @needs_bwrap
 def test_fs_search_refuses_the_home(jailed):
     result = tool("fs_search", jailed, pattern=SECRET, path="~")

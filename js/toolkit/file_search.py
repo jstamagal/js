@@ -12,7 +12,7 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 
-from .. import jail
+from .. import jail, paranoid
 from ..tool_binaries import resolve_binary
 from .core import ToolContext
 from .path_hints import missing_path_hint
@@ -79,11 +79,14 @@ def _rg_stream(
     Killing only the direct child leaves any grandchild holding the write end of
     the pipe, and the read loop then blocks past the deadline anyway — the exact
     hang the watchdog exists to prevent."""
+    env = None if jail.active() is None else paranoid.tool_environment(context, context.shell_env_allow)
     try:
-        proc = subprocess.Popen(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        proc = jail.start(
+            subprocess.Popen, jail.wrap(argv, context, cwd=cwd, env=env, extra_ro=(Path(argv[0]),)),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=True,
             cwd=cwd,
+            env=env,
         )
     except OSError as exc:
         return [], 2, str(exc), False

@@ -268,7 +268,8 @@ sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel` and
 `terminal_session` run in the same jail. The file tools
-refuse paths outside DIR and the bound paths with one `ERROR` line.
+refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
+ripgrep runs in the jail, and `fetch` saves without aria2c.
 
 ### `fetch`
 
