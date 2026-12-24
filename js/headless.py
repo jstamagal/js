@@ -17,7 +17,6 @@ from . import (
     messages as msgs,
     network_display,
     provider_errors,
-    snippets,
     usage as usage_mod,
 )
 from .text_bytes import elide
@@ -212,7 +211,7 @@ def json_run(run: Callable[[], int], *, stream: bool = True) -> int:
                     code = 1
             except Exception as exc:  # noqa: BLE001 - the stream must still end with a result
                 msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
-                code = 2 if isinstance(exc, snippets.SnippetError) else 1
+                code = 2 if isinstance(exc, (ValueError, OSError)) else 1  # as without --json
     finally:
         active = None
     if events.session is None:

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A usage error exits 2 under `--json` too.** With `-u`, a wrong `--extra` gave 1 there, and 2 without `--json`.
+
 - **`js auth login` opens although a role names a provider that cannot be.** An entry such as `bad!/x` in `MODEL_ROLES` or `MODEL` ended it in a traceback; the screen now says which role is wrong and why.
 
 - **A `kill` (SIGTERM) stops what js started.** The REPL died at once and left the commands of `/exec` and of tools running; it now ends as `/quit` does, with status 143. `js --loop` left its run behind, also when its terminal closed; it ends it now, with 130 as `js -p`. A js that is stuck is killed after 10 seconds.
