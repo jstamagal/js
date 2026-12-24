@@ -292,7 +292,7 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "help", P("-h")), CliCase(T, "help-long", P("--help")), CliCase(T, "help-full", P("--help-full")),
         # stock agents name models this home has no login for: verify reports them and exits 1
         CliCase(T, "verify", P("--verify"), exits=(0, 1)), CliCase(T, "verify-agent", P("--verify", WORKER)),
-        CliCase(T, "bench", P("--bench", "jsmark-bench"), contains="jsmark-answer", copy_home=True),
+        CliCase(T, "bench", P("bench", "jsmark-bench"), contains="jsmark-answer", copy_home=True),
         CliCase(T, "login-list", P("auth", "login"), exits=(0, 1, 2), copy_home=True),
         CliCase(T, "logout", P("auth", "logout", "openai"), exits=(0, 1, 2), copy_home=True),
         CliCase(T, "models-edit", P("auth", "models", "openai"), exits=(0, 1, 2), copy_home=True),
@@ -328,11 +328,17 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "providers-help", P("providers", "--help")),
         CliCase(T, "refresh-model-catalog", P("--refresh-model-catalog"), exits=(0, 1), copy_home=True),
         CliCase(T, "compact", P("--compact", "jsmark-standard"), copy_home=True, exits=(0,)),
-        CliCase(T, "acp", P("--acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        CliCase(T, "acp", P("acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                                          "params": {"protocolVersion": 1}}) + "\n", exits=(0, 1)),
-        CliCase(T, "commit", P("--commit"), cwd="repo", exits=(0, 1, 2),
+        CliCase(T, "commit", P("commit"), cwd="repo", exits=(0, 1, 2),
                 prepare=lambda s, slot, home, cwd: _dirty_repo(cwd)),
-        CliCase(T, "commit-target", lambda s, slot, home: ["--commit", str(slot.fresh("commit-target"))], exits=(0, 1, 2)),
+        CliCase(T, "bench-session-none", P("bench", "jsmark-bench", "-s", "zz-no-such-run"), exits=(2,)),
+        CliCase(T, "bench-session-none-long", P("bench", "jsmark-bench", "--session", "zz-no-such-run"), exits=(2,)),
+        *(CliCase(T, f"commit-context{name}", P("commit", prompt, "docs", session, "jsmark-commit"), cwd="repo",
+                  exits=(0, 1, 2), prepare=lambda s, slot, home, cwd: _dirty_repo(cwd))
+          for name, prompt, session in (("", "-p", "-s"), ("-long", "--prompt", "--session"))),
+        *(CliCase(T, f"{word}-help", P(word, "--help")) for word in ("bench", "commit", "acp")),
+        CliCase(T, "commit-target", lambda s, slot, home: ["commit", str(slot.fresh("commit-target"))], exits=(0, 1, 2)),
     ]
     # js init
     out += [
@@ -870,13 +876,15 @@ def listing(bench) -> dict:
     from js import command_line, commands, generate_cli
 
     options: dict[str, list[str]] = {"js": [s for a in command_line.parser()._actions for s in a.option_strings]}
-    options["js"] += ["TARGET"]
+    borrowed = {(*a.option_strings, a.help) for a in command_line.parser()._actions}
     names = [name for name, command in commands.COMMANDS.items() if command.in_shell]
     for name in names:
         mod = importlib.import_module(f"js.{commands.COMMANDS[name].shell}")
         made = mod.parser()
         parser = made[0] if isinstance(made, tuple) else made
-        options[name] = [s for a in parser._actions for s in a.option_strings] + [
+        # An option js has too (`command_line.borrow`) is covered by js's cases.
+        options[name] = [s for a in parser._actions if (*a.option_strings, a.help) not in borrowed
+                         for s in a.option_strings] + [
             f"<{a.dest}>" for a in parser._actions if not a.option_strings]
         for word, sub in getattr(mod, "subcommands", dict)().items():
             options[f"{name} {word}"] = [s for a in sub._actions for s in a.option_strings]
@@ -909,10 +917,6 @@ def gaps(found: dict) -> list[str]:
                 continue
         for option in found["options"].get(command, []):
             if option in found.get("always", []):
-                continue
-            if option == "TARGET":
-                if not any(w[:1] == ["--commit"] and len(w) > 1 for w in mine):
-                    out.append("js TARGET: no case")
                 continue
             if option.startswith("<"):
                 if not any(any(not x.startswith("-") for x in w) for w in mine):

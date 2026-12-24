@@ -9,7 +9,16 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import child_process, messages as msgs, runtime, screen, supervisor, text_layout
+from . import (
+    child_process,
+    commands,
+    jail,
+    messages as msgs,
+    runtime,
+    screen,
+    supervisor,
+    text_layout,
+)
 from .config import Config
 from .repl_state import Outcome, ReplState
 
@@ -30,16 +39,20 @@ def run(name: str, arg: str, state: ReplState | None) -> Outcome:
 
 
 async def _run(name: str, words: list[str]) -> str | None:
+    active = jail.active()
+    if commands.COMMANDS[name].starts_run and active is not None:
+        words = ["-C", str(active.root), *words]
     status = await child_process.run("js", name, *words, cwd=Path(runtime.T.STOCK_CONTEXT.cwd), env=_env(),
                                      write=functools.partial(print, end="", flush=True))
     return msgs.COMMAND_EXITED.said(command=f"/{name}", status=status) if status else None
 
 
 def _env() -> dict[str, str]:
-    """This process's environment, without the chat it is in, and with the
-    width of the window."""
+    """This process's environment, without the chat it is in or its mode,
+    and with the width of the window."""
     env = {**os.environ, "COLUMNS": str(text_layout.terminal_width())}
     env.pop("JS_SESSION", None)
+    env.pop("JS_MODE", None)
     return env
 
 

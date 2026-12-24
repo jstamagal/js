@@ -7,7 +7,7 @@ and Continue commands go to stderr, keeping stdout machine readable.
 ```bash
 js -p "summarize README.md" --json
 js -p "summarize README.md" --json-stream | jq -c 'select(.type == "tool_call")'
-js --bench slim --json
+js bench codebench --json
 js agents --json
 js --verify --json
 ```
@@ -18,13 +18,13 @@ reports `ok: false` and an `exit_code`. `--no-save` leaves `session` null.
 When a turn reaches its output limit, or the provider refuses the request,
 `stop_reason` is `max_tokens` or `refusal`.
 
-A benchmark keeps its original `agent` (the selector, comma-joined across
-repeated `--bench` flags), `model`, `provider` and `benchmarks` object, plus
+A benchmark keeps its original `agent` (the selector, comma-joined when
+there are several), `model`, `provider` and `benchmarks` object, plus
 `session`, the run's directory name for `--session` (null with `--no-save`).
 Each row adds `tools`: names in call order with repeats retained;
 an unknown call is prefixed `?`; `agent`, the agent it ran; and `resumed`,
 true for a benchmark continued from an earlier run's chat. The final JSON object printed by a plain bench,
-`--bench --json`, and a stream's `end` payload is the same shape.
+`js bench ... --json`, and a stream's `end` payload is the same shape.
 
 ## Stream events
 

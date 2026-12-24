@@ -343,7 +343,7 @@ def test_positional_target_reaches_commit_mode(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(commit_cli, "run_commit", lambda target, **kw: seen.setdefault("target", target) and 0)
 
-    assert cli.main(["--commit", "some/path"]) == 0
+    assert cli.main(["commit", "some/path"]) == 0
     assert seen["target"] == "some/path"
 
 
@@ -831,7 +831,7 @@ def test_warn_missing_binaries_once_per_binary(monkeypatch, capsys):
     cli.reset_warnings()
 
     def missing_named():
-        assert js(monkeypatch, "--commit", "--compact", "some-session") == 2
+        assert js(monkeypatch, "--compact", "some-session", "-f", "x") == 2
         lines = capsys.readouterr().err.splitlines()
         return sorted(name for name in ("rg", "fd", "bat", "fzf") for line in lines if name in line.split())
 
@@ -912,7 +912,7 @@ def test_commit_mode_defaults_to_cwd_and_uses_prompt_as_operator_context(monkeyp
 
     monkeypatch.setattr(prompt_run, "run", run_prompt_stub)
 
-    actual = cli.main(["--commit", "-p", "almost all housekeeping tasks", "-n"])
+    actual = cli.main(["commit", "-p", "almost all housekeeping tasks", "-n"])
 
     assert actual == 0
     prompt = calls[0]["prompt"]
@@ -922,7 +922,7 @@ def test_commit_mode_defaults_to_cwd_and_uses_prompt_as_operator_context(monkeyp
     assert "almost all housekeeping tasks" in prompt
     assert calls[0]["agent"] == "util/commit"
     assert calls[0]["save"] is False
-    assert calls[0]["resume_prefix"] == f"js --commit {tmp_path}"
+    assert calls[0]["resume_prefix"] == f"js commit {tmp_path}"
 
 
 def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
@@ -937,7 +937,7 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
     monkeypatch.setattr(prompt_run, "run", run_prompt_stub)
     monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"mostly docs cleanup\n")))
 
-    actual = cli.main(["--commit", str(target), "-p", "-"])
+    actual = cli.main(["commit", str(target), "-p", "-"])
 
     assert actual == 0
     prompt = calls[0]["prompt"]
@@ -946,13 +946,12 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
     assert calls[0]["agent"] == "util/commit"
 
 
-def test_commit_mode_rejects_agent_override_and_missing_target(monkeypatch, tmp_path):
+def test_commit_mode_rejects_a_missing_target(monkeypatch, tmp_path):
     missing = tmp_path / "missing"
     monkeypatch.setattr(prompt_run, "run", lambda *a, **k: pytest.fail("ran the commit agent"))
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
 
-    assert cli.main(["--commit", "--agent", "autocoder"]) == 2
-    assert cli.main(["--commit", str(missing)]) == 2
+    assert cli.main(["commit", str(missing)]) == 2
 
 
 def test_resumed_prompt_model_override_is_used_and_preserved_in_continue_hint(monkeypatch, tmp_path, capsys):

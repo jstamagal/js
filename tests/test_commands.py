@@ -61,8 +61,10 @@ def test_a_word_that_names_no_command_is_refused_as_before(project):
 
 @pytest.mark.parametrize("word", sorted(commands.COMMANDS))
 def test_a_command_word_after_an_option_is_the_js_command_line(word):
-    args = command_line.parser().parse_args(["--commit", word])
-    assert args.commit and args.target == word
+    assert command_line.parser().parse_args(["-p", word]).prompt == word
+    with pytest.raises(SystemExit) as refused:
+        entry.main(["--quiet", word])
+    assert refused.value.code == 2
 
 
 @pytest.mark.parametrize("before", [True, False])

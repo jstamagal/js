@@ -37,13 +37,13 @@ persists each completed turn.
 
 | Module | Responsibility |
 | --- | --- |
-| `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` and `--commit` dispatch |
+| `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` dispatch; `js bench` and `js commit` come back to it with their own parsers (`run_command`) |
 | `js/commands.py` | the one table of commands (`COMMANDS`), for `js NAME` and the REPL's `/NAME`: usage, help, the module whose `main(argv)` the shell runs, the function the REPL runs where that is another, and why a command runs on one side only; the list `js --help` shows |
 | `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
-| `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
-| `js/commit_cli.py` | `--commit`: snapshot the worktree to `refs/js/snapshots/`, then run the commit agent over it |
+| `js/bench.py` | `js bench SELECTOR...`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
+| `js/commit_cli.py` | `js commit`: snapshot the worktree to `refs/js/snapshots/`, then run the commit agent over it |
 | `js/agents_cli.py` | `js agents`: the agent catalog as a table or JSON; `show NAME`: one agent; `new [flags \| -j JSON] NAME`: an agent in the home, from `defaults/etc/scaffold/` |
 | `js/init_cli.py` | `js init [--full]`: a project `.js/` skeleton, a README/LICENSE/.gitignore, from `defaults/etc/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories, a settings.json holding its comment and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
@@ -51,8 +51,8 @@ persists each completed turn.
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
 | `js/shell_completion.py` | `js completions SHELL`: the bash, zsh and fish completion scripts, made by walking every command's argparse parser |
 | `js/complete_values.py` | the values those scripts ask for at Tab (agents, models, logins, sessions, presets): stdlib only, nothing else of js imported, under 20 ms |
-| `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from; the command that reopens its chat (`resume_command`), the Continue line of `-p` and the Resume line of the REPL |
-| `js/run_opening.py` | `open_run`: how `-p`, the REPL, `--compact` and `--bench` each open a run on a session, with what to tell the owner and the model as data |
+| `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `js bench` and swarm agents start from; the command that reopens its chat (`resume_command`), the Continue line of `-p` and the Resume line of the REPL |
+| `js/run_opening.py` | `open_run`: how `-p`, the REPL, `--compact` and `js bench` each open a run on a session, with what to tell the owner and the model as data |
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |
 | `js/conversation.py` | a session's history across turns (`Conversation.turn`), as `-p` and swarm agents run them |
 | `js/history_record.py` | the history record of a message, and the SDK message it becomes |
@@ -231,7 +231,7 @@ agent every tool, and every call of a tool, that writes anything
 `description` is one line on what the agent is for; line breaks in it become
 spaces. `kind` is what its prompt is written for: `subagent` (another agent
 delegates to it and reads its reply), `chat` (it talks with the operator),
-`benchmark` (its `*benchmark.md` turns run with `--bench`) or `stage` (one step
+`benchmark` (its `*benchmark.md` turns run with `js bench`) or `stage` (one step
 of a pipeline js or a script runs, such as the `js generate` writers). Another
 value fails the load. Neither key changes how the agent runs: `js agents`
 shows them, and the task tool lists each agent under `subagents/` with its
@@ -310,7 +310,7 @@ independent of `--session`, `--session-key`, `--last`, and `JS_SESSION`.
 With `-lp`, the repeat keeps the prompt and starts a new session.
 A loop started by `%%LOOP%%` keeps the originating run's `--lock` for its duration
 and goes on for as long as each run ends on `%%LOOP%%`;
-`--loop N` and `--loop NM` cap it. In the REPL, `--bench` setup and subagents,
+`--loop N` and `--loop NM` cap it. In the REPL, `js bench` setup and subagents,
 `%%LOOP%%` and `%%HALT%%` end the remaining exchanges and nothing else. In an
 ACP turn either word ends the turn, which succeeds; nothing repeats. A run
 the loop started exits 75 on `%%LOOP%%` and 76 on `%%HALT%%`. A run that ends
@@ -348,22 +348,22 @@ symlinks included; any other filename, such as `01-notes.md`, is skipped.
 A `benchmark.md`, `N-benchmark.md`, or other filename ending in `-benchmark.md`
 or `_benchmark.md` selects benchmark mode automatically for the resolved agent.
 `js --agent codebench` runs its benchmarks rather than entering the REPL; the
-explicit `js --bench codebench` form also works. Even an empty benchmark file
+explicit `js bench codebench` form also works. Even an empty benchmark file
 selects this mode (and reports no runnable benchmarks rather than entering the
 REPL). Selecting a session resumes it through the normal chat or prompt path.
-Explicit maintenance modes such as `--commit` retain their own behavior.
+`js commit` and `--compact` retain their own behavior.
 A benchmark's system prompt is the agent's own `*-prompt.md`/`*-env.md` files
 only: JS.md and AGENTS.md instruction files are never loaded in this mode.
 
-`--bench` takes a selector: comma-separated items, each `AGENT[:PICK]`. AGENT
+`js bench` takes selectors: comma-separated items, each `AGENT[:PICK]`. AGENT
 is an agent id or a glob over ids matched part by part between the `/`s
 (`benchmarks/*`, `benchmarks/web*`): every agent it matches that has benchmark
 files, in name order; matched agents without any are skipped, and a glob that
 leaves none is an error, as is a named agent without benchmarks. PICK is `NN`
 or `NN..MM` (inclusive) by the number a benchmark's file name starts with;
 `..` is the only range form, `03-06` is refused. A pick that matches no file,
-or an agent whose files share a number, is an error. `--bench` may be given
-more than once; every item runs one after another in the order given, with
+or an agent whose files share a number, is an error. It takes
+several selectors; every item runs one after another in the order given, with
 the same model and flags, and an item after one of the same agent joins its
 setup. The whole selector is resolved before anything runs (`bench.select`).
 
@@ -373,7 +373,7 @@ one chat per setup exchange and per benchmark, `<agent slug>-<file stem>`
 (`-2` for a benchmark named again). Each chat ends with a `bench_result:` mark
 holding its stats row (`memory.record_bench_result`). A run that ends with a
 benchmark interrupted, failed or not reached prints
-`Resume: js --bench SELECTOR ... --session bench-...`: the same command line,
+`Resume: js bench SELECTOR ... --session bench-...`: the same command line,
 the run named. Under `--session RUN` a benchmark whose last result is ok is
 skipped and its row reused, one that has a chat without an ok result is
 continued from that chat (its saved history and system prompt, in the
@@ -687,7 +687,7 @@ Image result shape (`history_record.history_to_ai_messages`):
 
 ## Built-In Modes
 
-`--commit` (`js/commit_cli.py`) is a convenience wrapper around the
+`js commit` (`js/commit_cli.py`) is a convenience wrapper around the
 prompt-directory `util/commit` agent: it snapshots the worktree, then runs the agent.
 
 ## Commit Helper

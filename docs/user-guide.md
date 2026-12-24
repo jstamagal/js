@@ -144,17 +144,17 @@ js --agent slim -p "inspect the runtime and report risks"
 
 ## Agent Client Protocol
 
-`js --acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
+`js acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
 machine hosting the selected environment. In **Settings → Providers → Add
 provider → Show more → Local ACP command**, enter the path from
-`command -v js` as the executable, `--acp` as an argument, and `js` as the
+`command -v js` as the executable, `acp` as an argument, and `js` as the
 display name. Open a thread in the project and select the js provider. Leave
 the picker on the js default to use the session or configured model, or select
 a `provider/model` from the profile's saved model list. The selection survives
 a reconnect.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
-enter `--acp`, `--agent` and `slim` in three rows. Add `--model` and your
+enter `acp`, `--agent` and `slim` in three rows. Add `--model` and your
 `provider/model` as two more rows to pin the model for that provider instance.
 The launcher needs `uv` on the T3 server's PATH. Use an absolute path for a
 custom `--home`. Provider logins, API keys and project settings come from the
@@ -350,7 +350,7 @@ handler queues during a turn reaches the model with the next user message.
 `exec` commands are the operator's, not the model's: under `-C` they run on
 the host, outside the jail, with js's own environment.
 
-`-p`, a pipe and `--commit` run the `on` lines of the jsrc files (and the
+`-p`, a pipe and `js commit` run the `on` lines of the jsrc files (and the
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
@@ -956,8 +956,8 @@ it: the turn and every running subagent are cancelled, the chat is saved so
 it resumes, one line names the cap (`*** --cap 20s ran out after 20s: the run
 stopped.`), and js exits 124, the code of `timeout(1)`; the REPL closes. The
 model is told nothing about the cap. `--cap` is refused with `--loop`,
-`--bench`, `--commit`, `--compact`, `--verify` and `--acp`. A `/sessions search`
-switch carries what is left of the cap into the js it starts.
+`--compact` and `--verify`, and `js bench`, `js commit` and `js acp` do not
+take it. A `/sessions search` switch carries what is left of the cap into the js it starts.
 
 `--json` writes one final JSON object with the answer, session, provider, model,
 effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with
@@ -1032,15 +1032,15 @@ The Continue command carries the effective route, effort, samplers, home and
 prompt/tool options; endpoint keys are omitted. Resuming a chat session keeps
 chat mode without needing to repeat `--chat`.
 
-`--bench` takes a selector: comma-separated `AGENT[:PICK]` items, and the flag
-may be repeated. Everything runs one after another, in the order given:
+`js bench` takes selectors: comma-separated `AGENT[:PICK]` items, one or more
+words of them. Everything runs one after another, in the order given:
 
 ```bash
-js --bench codebench3                          # every benchmark of one agent
-js --bench codebench:03..06                    # its benchmarks 03 to 06
-js --bench "benchmarks/web*"                   # every agent of the bucket whose name starts web
-js --bench "benchmarks/*:01"                   # the first benchmark of every agent in the bucket
-js --bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" --bench codebench3
+js bench codebench3                            # every benchmark of one agent
+js bench codebench:03..06                      # its benchmarks 03 to 06
+js bench "benchmarks/web*"                     # every agent of the bucket whose name starts web
+js bench "benchmarks/*:01"                     # the first benchmark of every agent in the bucket
+js bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" codebench3
 ```
 
 A glob skips the agents it matches that have no benchmark files. A pick is
@@ -1055,7 +1055,7 @@ written `__`), with its `session.jsonl` and `session.txt`; an
 agent's setup exchange is one more such chat, the `setup` row of the JSON.
 `js sessions mode:bench` lists them, and `--session bench-.../NAME` selects one for a
 follow-up. A run that stops early (Ctrl-C, a crash, a provider error) prints
-`Resume: js --bench ... --session bench-...`; running it skips the benchmarks
+`Resume: js bench ... --session bench-...`; running it skips the benchmarks
 that finished, continues the interrupted one from its chat and runs the rest.
 A continued benchmark's row says `resumed: true`, and its line says
 `(resumed)`. `--no-save` runs setup and cases in memory and still writes
@@ -1063,7 +1063,7 @@ requested stats. Its JSON keeps its existing metrics and adds `tools`, in call
 order, with repeats (unknown tool names have a `?` prefix), `agent`,
 `resumed`, and `session`, the chat name or null with `--no-save`; the object's
 own `session` names the run. Relative stats paths resolve from the run
-directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
+directory. `js bench SELECTOR --json` prints that object alone; `--json-stream`
 streams events and ends with it.
 
 `--debug` shows everything, as `/debug` does in the REPL: every tool call whole,
@@ -1115,7 +1115,7 @@ what each directive produced ([prompt expansion](inline-directives.md)).
 ## Working Directory And Config Scoping
 
 These flags bind where `js` runs and which config files it reads. They apply to
-every mode (`-p`, REPL, `--commit`, ...):
+every mode (`-p`, REPL, `js commit`, ...):
 
 ```bash
 js -C /path/to/repo -p "summarize this repo"
@@ -1544,19 +1544,19 @@ The built-in commit workflow is a shortcut for the prompt-directory commit
 agent:
 
 ```bash
-js --commit
-js --commit /path/to/repo
-js --commit -p "almost all housekeeping tasks"
-git diff --stat | js --commit . -p -
+js commit
+js commit /path/to/repo
+js commit -p "almost all housekeeping tasks"
+git diff --stat | js commit . -p -
 ```
 
 Semantics:
 
-- `js --commit` targets the current directory.
-- `js --commit <dir>` targets that directory.
+- `js commit` targets the current directory.
+- `js commit <dir>` targets that directory.
 - `-p "text"` adds operator context.
 - `-p -` reads operator context from stdin.
-- `--commit` always uses the built-in `util/commit` agent and rejects `--agent`.
+- It always uses the built-in `util/commit` agent; there is no `--agent`.
 - `-m`, `--session`, `--no-save`, `--debug-file`, `--reasoning`, and
   `--max-out` still work.
 
@@ -1680,7 +1680,7 @@ agents under a `subagents/` directory (stock `defaults/etc/agents/subagents/`, o
 description lists them. `media/` holds the prompt writers only `js
 generate` and the `generate` tool run, and `util/` the agents js commands run
 by name (`util/commit`, `util/cleanup`, `util/swarm-watcher`). Every other
-agent is yours to run with `-a`, `/agent` or `--bench`; no agent is a tool.
+agent is yours to run with `-a`, `/agent` or `js bench`; no agent is a tool.
 
 `js agents` is the agent catalog: every agent across those layers, grouped
 by namespace, with its kind, its layer, what it is for and whether it works.

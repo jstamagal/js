@@ -1,14 +1,13 @@
 """The `js` command line: a command (`js.commands`) when the first argument
 names one; else parse it, settle the run's setup, and run the mode it names:
-a listing, --bench, --compact, --commit, a -p run (`js.prompt_run`), or the
-REPL (`js.repl`)."""
+a listing, --compact, a -p run (`js.prompt_run`), or the REPL (`js.repl`).
+`js bench` and `js commit` are runs too, and come back here (`run_command`)."""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
 import os
-import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -101,12 +100,14 @@ def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
 
 
 def _invocation_agent(args: argparse.Namespace, sources: InvocationSources) -> str:
-    """The agent this invocation runs: --agent, --commit, then the `DEFAULT_AGENT`
+    """The agent this invocation runs: --agent, `js commit`'s, then the `DEFAULT_AGENT`
     setting, resolved as `from_env` resolves it."""
-    from . import commit_cli
+    agent = args.agent
+    if args.commit:
+        from . import commit_cli
 
-    return resolve_agent_id(
-        args.agent or (commit_cli.AGENT if args.commit else None), sources=sources)
+        agent = commit_cli.AGENT
+    return resolve_agent_id(agent, sources=sources)
 
 
 def run_options(args: argparse.Namespace) -> RunOptions:
@@ -277,18 +278,14 @@ def _compact(args: argparse.Namespace, setup: Setup) -> int:
 
 
 def _commit(args: argparse.Namespace, setup: Setup) -> int:
-    """`js --commit [TARGET]`. It runs the commit agent, so --agent beside it
-    exits 2. -p TEXT and piped stdin are extra context for the agent."""
-    if args.agent:
-        msgs.warn(msgs.COMMIT_WITH_AGENT)
-        return 2
+    """`js commit [DIR]`: -p TEXT and piped stdin are extra context for its agent."""
     extra_context = args.prompt
     if args.prompt is not None:
         extra_context = _read_stdin_if_piped() if args.prompt == "-" else _with_piped(args.prompt)
     session_catalog.session_leases.start["mode"] = "commit"
     from . import commit_cli
 
-    return commit_cli.run_commit(args.target, model=args.model, debug=args.debug, debug_file=args.debug_file,
+    return commit_cli.run_commit(args.directory, model=args.model, debug=args.debug, debug_file=args.debug_file,
                        session=args.session, save=not args.no_save,
                        reasoning=args.reasoning, extra_context=extra_context, sources=setup.sources)
 
@@ -376,15 +373,17 @@ def _main(argv: list[str] | None = None) -> int:
     global _stdin_read
     _stdin_read = None
     command = commands.named(dispatch_argv)
-    options_end = dispatch_argv.index("--") if "--" in dispatch_argv else len(dispatch_argv)
-    if command is None and "--acp" in dispatch_argv[:options_end]:
-        return _run_acp(dispatch_argv)
-    if (error := _startup(command)) is not None:
+    display_mod.blocking_stdio()
+    # What js says as it starts is no part of what the run prints: a JSON
+    # object, or an editor's protocol.
+    with contextlib.redirect_stdout(sys.stderr):
+        error = _startup(command)
+    if error is not None:
         return error
     if command is not None:
         # In a home of the layout before etc/ and var/ (only `js init` runs
         # there) the jsrc and the .env are not read.
-        if not _home.previous_layout():
+        if not commands.COMMANDS[command].starts_run and not _home.previous_layout():
             dotenv.load()
         return commands.run(command, dispatch_argv[1:])
     parser = command_line.parser()
@@ -392,22 +391,32 @@ def _main(argv: list[str] | None = None) -> int:
         parse_argv, pieces = command_line.take_pieces(dispatch_argv)
     except ValueError as exc:
         parser.error(str(exc))
-    _refuse_glued_short_options(parser, parse_argv)
     _validate_output_argv(parser, parse_argv)
-    args = parser.parse_args(parse_argv)
+    args = command_line.parse_run(parser, parse_argv)
     args.pieces = pieces
     if pieces and (args.prompt is not None or args.files or args.last_prompt is not None):
         parser.error(msgs.PIECES_MIXED.text())
     if sum(piece.value == "-" for piece in pieces) > 1:
         parser.error(msgs.STDIN_TWICE.text())
     _validate_output_flags(parser, args)
+    return _launch(parser, args, dispatch_argv)
+
+
+def run_command(name: str, parser: argparse.ArgumentParser, argv: list[str]) -> int:
+    """`js NAME ...` for a command that is a mode of a run: ``argv`` read by
+    its own ``parser``, the rest as for a js command line."""
+    args = command_line.parse_run(parser, argv)
+    args.pieces = []
+    return _launch(parser, args, [name, *argv])
+
+
+def _launch(parser: argparse.ArgumentParser, args: argparse.Namespace, dispatch_argv: list[str]) -> int:
+    """Run the parsed command line ``dispatch_argv``, repeated under --loop."""
     _paths.configure_isolate(True if args.isolate else False if args.no_isolate else None)
     if args.last_prompt is not None:
         if args.prompt is not None:
             parser.error(msgs.LAST_PROMPT_WITH_PROMPT.text())
         args.last, args.prompt = True, args.last_prompt
-    if args.target is not None and not args.commit:
-        parser.error(msgs.UNEXPECTED_ARGUMENT.text(word=args.target))
     if args.bare and args.agent is not None:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.cap:
@@ -423,7 +432,7 @@ def _main(argv: list[str] | None = None) -> int:
                 loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
                                              sources=invocation_sources(args))
                 return loop_controller.run(
-                    dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt, settings=loop_settings,
+                    dispatch_argv, args.loop, prompt=args.prompt, settings=loop_settings,
                     relay=None if headless.active is None else headless.active.relay,
                 )
             except (ValueError, OSError) as exc:
@@ -440,7 +449,7 @@ def _main(argv: list[str] | None = None) -> int:
         # is printed, so the result is that of the whole run.
         code = _run_args(args, dispatch_argv)
         return loop_controller.after_run(
-            code, dispatch_argv, bench=args.bench, prompt=args.prompt, settings=run_settings,
+            code, dispatch_argv, prompt=args.prompt, settings=run_settings,
             stdin=_stdin_read, relay=None if headless.active is None else headless.active.relay)
 
     try:
@@ -466,7 +475,7 @@ def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Non
         caps = run_cap.parse(args.cap)
     except ValueError as exc:
         parser.error(str(exc))
-    if mode := _first_given(args, ("loop", "bench", "commit", "compact", "verify")):
+    if mode := _first_given(args, ("loop", "compact", "verify")):
         parser.error(msgs.CAP_MODE.text(option=command_line.flag(mode)))
     run_cap.start(caps)
 
@@ -475,7 +484,6 @@ def _startup(command: str | None = None) -> int | None:
     """Lay out the home and sweep its scratch before a run. A home in the
     layout before etc/ and var/ is neither laid out nor swept, and only
     `js init` runs in it."""
-    display_mod.blocking_stdio()
     previous = _home.previous_layout()
     if previous:
         _home.note_old_layout()
@@ -500,65 +508,8 @@ def _startup(command: str | None = None) -> int | None:
     return None
 
 
-def _run_acp(dispatch_argv: list[str]) -> int:
-    try:
-        with contextlib.redirect_stdout(sys.stderr):
-            parser = command_line.parser()
-            _refuse_glued_short_options(parser, dispatch_argv)
-            try:
-                args = parser.parse_args(dispatch_argv)
-            except SystemExit as exc:
-                if exc.code == 0:
-                    parser.error(msgs.ACP_HELP_UNSUPPORTED.text())
-                raise
-            if name := _first_given(args, (
-                "cd", "prompt", "last_prompt", "files", "session", "session_key", "last", "no_save",
-                "json", "json_stream", "quiet", "debug", "debug_file", "stats_json", "stats_csv",
-                "verify", "bench", "loop", "lock", "commit", "compact",
-                "refresh_model_catalog", "list_models", "target", "cap",
-            )):
-                option = command_line.flag(name) if name != "target" else args.target
-                parser.error(msgs.ACP_UNSUPPORTED.text(option=option))
-            if args.bare and args.agent is not None:
-                parser.error(msgs.BARE_WITH_AGENT.text())
-            if (error := _startup()) is not None:
-                return error
-            from . import acp_agent
-
-        options = command_line.words([arg for arg in command_line.read(dispatch_argv)
-                                      if arg.dest != "acp" and arg.words != ("--",)])
-        return acp_agent.run(options)
-    except (ValueError, OSError) as exc:
-        msgs.warn(msgs.FAILED, error=exc)
-        return 2
-
-
-_NEGATIVE_NUMBER = re.compile(r"-\d+|-\d*\.\d+")
-
-
-def _refuse_glued_short_options(parser: argparse.ArgumentParser, argv: list[str]) -> None:
-    """Exit 2 on a single-dash word that is not a defined option. argparse reads
-    one as the short option its first letters name, with the rest glued on as
-    the value: `-sysf FILE` is `-s ysf`, a session. Boolean short flags may
-    cluster (`-qn`); a word with a value-taking letter in it is refused."""
-    known = parser._option_string_actions
-    for token in argv:
-        if token == "--":
-            break
-        name = token.partition("=")[0]
-        if (not token.startswith("-") or token.startswith("--") or len(token) < 2
-                or " " in token or name in known or _NEGATIVE_NUMBER.fullmatch(token)):
-            continue
-        letters = [known.get("-" + letter) for letter in name[1:]]
-        if letters and all(action is not None and action.nargs == 0 for action in letters):
-            continue
-        parser.error(msgs.UNKNOWN_OPTION.text(option=token))
-
-
 def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> None:
     flags = {word.partition("=")[0] for word in argv[:argv.index("--") if "--" in argv else len(argv)]}
-    if {"--json", "--json-stream"} <= flags:
-        parser.error(msgs.JSON_FLAGS_EXCLUSIVE.words())
     if flags & {"--json", "--json-stream"}:
         for command in ("--help", "-h", "--help-full"):
             if command in flags:
@@ -569,7 +520,7 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
 # The modes that print one JSON object or a listing under --json, and refuse
 # --json-stream; and the modes that refuse both.
 _LISTINGS = ("list_models", "verify")
-_PLAIN_MODES = ("commit", "compact", "refresh_model_catalog")
+_PLAIN_MODES = ("compact", "refresh_model_catalog")
 # The modes that resume no chat --last, --session-key or JS_SESSION names.
 _NO_CHAT = (*_LISTINGS, "compact", "refresh_model_catalog", "bench")
 
@@ -788,10 +739,7 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
             msgs.warn(msgs.FAILED, error=e)
             return 2
 
-    if args.commit and args.compact:
-        msgs.warn(msgs.MODES_EXCLUSIVE)
-        return 2
-    if (args.files or args.pieces) and (args.commit or args.compact):
+    if (args.files or args.pieces) and args.compact:
         msgs.warn(msgs.FILE_NEEDS_PROMPT_MODE)
         return 2
     return replace(setup, agent=cli_agent)
@@ -820,7 +768,7 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.bench:
         from . import bench
 
-        return bench.run_bench_mode(args, setup.sources)
+        return bench.run_agent_bench(args.bench, args, setup.sources)
     if args.compact:
         return _compact(args, setup)
     if args.commit:
@@ -832,7 +780,7 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.prompt is not None or args.files or args.pieces or not sys.stdin.isatty() or exchanges_only:
         return _run_headless(args, setup, exchanges_only=exchanges_only)
     if args.json or args.json_stream:
-        msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or --bench")
+        msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or js bench")
         return 2
     return load("js.repl").start_repl(args, setup.sources, setup.agent)
 

@@ -345,7 +345,7 @@ The agent a run uses is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`, default
 `defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"` in a
 `settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
 beats the config files, and `--agent` or
-`--commit` beats both. `--last` and `--session-key` resolve the agent the same
+`js commit` beats both. `--last` and `--session-key` resolve the agent the same
 way. The agent is read once at startup: `/set DEFAULT_AGENT` in the REPL does not switch
 the running session, and `/save` carries it to later runs. `JS_SESSION` is still
 read from the environment. CLI code threads the selected agent and session
@@ -774,7 +774,7 @@ built says so and names the command.
 
 Hidden until `a`: **empty** sessions (nothing came back), **quick** ones (one
 operator message, at most two tool calls, a final reply under 1,000
-characters), **subagent** runs and **script**-started runs (`--commit`). A
+characters), **subagent** runs and **script**-started runs (`js commit`). A
 query naming the kind (`mode:quick`, `mode:subagent`, `mode:commit`) shows
 them without `a`. In the message list a tool row is labelled with the text the
 model wrote alongside the call, or else the call's first line.
@@ -1017,7 +1017,7 @@ output; the total, how many rows have no price, and what the cache reads
 saved in dollars against the input price. A run is the records from when
 it started, so a resumed chat is summed from there; a subagent's calls are
 the records of the chats under `agents/`. A plain `js -p --debug` ends with the same
-figures on stderr (not `--commit` or `--bench`), one `-:-` line of totals and one per model; without --debug,
+figures on stderr (not `js commit` or `js bench`), one `-:-` line of totals and one per model; without --debug,
 under `--json`, headless and ACP nothing is printed. Every glyph, word and
 layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
 `COLOR_SUMMARY_*` role. A session that is not saved has no records to sum.

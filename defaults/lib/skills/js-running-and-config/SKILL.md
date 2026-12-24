@@ -60,14 +60,14 @@ in `references/`; the map of source files is at the end.
 | Throwaway | `js -n -p "…"` | No chat saved (logs still written). |
 | Confined to a directory | `js -C DIR -p "…"` | Tools under bubblewrap; see below. |
 | Interactive | `js` | REPL; `/help`. |
-| Editor/IDE client | `js --acp` | ACP over stdio, each prompt a fresh worker. |
-| Commit work | `js --commit [DIR] [-p context]` | Built-in commit agent; never pushes. |
-| Benchmark agents | `js --bench AGENT[:NN..MM],... --stats-json out.json` | Runs their `NN-benchmark.md`; globs like `benchmarks/*`; `--session RUN` finishes a stopped run. |
+| Editor/IDE client | `js acp` | ACP over stdio, each prompt a fresh worker. |
+| Commit work | `js commit [DIR] [-p context]` | Built-in commit agent; never pushes. |
+| Benchmark agents | `js bench AGENT[:NN..MM]... --stats-json out.json` | Runs their `NN-benchmark.md`; globs like `benchmarks/*`; `--session RUN` finishes a stopped run. |
 | Media | `js generate --t2i -p "…" -o x.png` | Own parser: `js generate --help`. |
 | Check config | `js --verify [AGENT] [--json]` | Read-only. |
 
-How js decides (first match wins): `--acp` → a `js <command>` word →
-`--loop` → `--verify`/listings → `--bench`/`--compact`/`--commit` → the
+How js decides (first match wins): a `js <command>` word →
+`--loop` → `--verify`/listings → `--compact` → the
 agent has `NN-benchmark.md` (auto-bench, **even with `-p`**) → headless
 when `-p`, `-f`, **a non-TTY stdin**, or the agent's startup exchanges →
 REPL. So cron, CI, `subprocess` and agent shell tools are always headless.
@@ -202,14 +202,14 @@ references/jail-and-home.md.
 1. **Flags are exact**: case-sensitive (`-c`, `-P`, `--Help` exit 2), no
    abbreviations, and no glued short values (`-sNAME`, `-C/dir`, `-p"x"` exit
    2). Clusters of bare switches are fine (`-qn`).
-2. Unquoted prompts: `js -p fix the bug` → `unexpected argument`.
+2. Unquoted prompts: `js -p fix the bug` → `unrecognized arguments: the bug`.
 3. A prompt starting with `-`: use `--prompt=-x`, or stdin with `-p -`.
 4. A parent that leaves stdin open: `-p TEXT` reads a stdin pipe to EOF and
    hangs. Use `</dev/null`.
 5. Expecting a REPL from a non-TTY: you get headless and `Prompt is empty.`
 6. `--json` and looking for the error text: it is on stderr only.
 7. No listing takes `--json-stream`.
-8. `js acp`, `js --init`, `js --rotate`: these do not exist. Use `js --acp`, `js init`, `js rotate`.
+8. A command written as a flag (`js --init`, `js --rotate`) does not exist: `js init`, `js rotate`.
 9. A command after an option: `js -q rotate`. The command must be the first
    word (only `--home` may precede it).
 10. `js -a AGENT -p …` on an agent with `NN-benchmark.md` files benches it
@@ -267,8 +267,8 @@ references/jail-and-home.md.
 | `js/loop_controller.py`, `js/agent_lock.py` | `--loop`, `--lock`. |
 | `js/acp_agent.py`, `js/acp_turn.py` | ACP server; per-prompt worker. |
 | `js/repl.py`, `js/repl_*_commands.py`, `js/repl_commands.py` | REPL loop; the slash command table. |
-| `js/run_opening.py` | A session opened for `-p`, the REPL, `--compact` and `--bench`: settled run, history, notices. |
-| `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `--bench`, swarm). |
+| `js/run_opening.py` | A session opened for `-p`, the REPL, `--compact` and `js bench`: settled run, history, notices. |
+| `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `js bench`, swarm). |
 | `js/settings.py` | `REGISTRY`, env names, `defaults/settings.json` loading and layout (tab, section, doc), `knob`/`live_value`. |
 | `js/turn_settings.py` | `TurnSetting` rows → `Config` / `ToolContext` fields, subagent inheritance. |
 | `js/setting_layers.py` | Layer collection: settings files, jsrc files, env, `--extra`; `set -KEY` baselines. |

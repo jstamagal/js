@@ -530,7 +530,7 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
 
 
 def agent_from_settings(settings: dict, agent_id: str | None = None) -> str:
-    """The agent a run uses: ``agent_id`` (from --agent or --commit) when
+    """The agent a run uses: ``agent_id`` (from --agent or `js commit`) when
     given, else the ``DEFAULT_AGENT`` setting from ``settings``."""
     return validate_agent_id(agent_id or _settings.knob(settings, "DEFAULT_AGENT"))
 

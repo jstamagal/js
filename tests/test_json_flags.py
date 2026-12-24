@@ -328,7 +328,8 @@ def test_list_models_words_stop_at_the_next_option(searchable, capsys):
 @pytest.mark.parametrize("argv,missing", [
     (["--json", "--json-stream", "-p", "hello"], "--json-stream"),
     *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--verify")],
-    *[([flag, "--json"], flag) for flag in ("--commit", "--compact", "--refresh-model-catalog") if flag != "--compact"],
+    (["commit", "--json"], "--json"),
+    (["--refresh-model-catalog", "--json"], "--refresh-model-catalog"),
     (["--compact", "session", "--json"], "--compact"),
     *[([flag, mode], flag) for flag in ("--help", "--help-full", "-h") for mode in ("--json", "--json-stream")],
 ])

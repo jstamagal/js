@@ -204,7 +204,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 - **Writing `%LOOP%` / `%HALT%`.** The control words are `%%PASS%%`,
   `%%LOOP%%`, `%%HALT%%`, as the **last line of a user file's expanded text**
   (`N-user.md`), so `!{sh ...}` can print them. Only `-p` turns them into exit
-  codes (75 / 76). The REPL, subagents, swarm and `--bench` stop the exchanges
+  codes (75 / 76). The REPL, subagents, swarm and `js bench` stop the exchanges
   there and carry on.
 - **Looking for a sync `run_turn`.** There is none: use
   `owning_loop.run_owning_loop(runtime.run_turn_async(...))` from sync code.

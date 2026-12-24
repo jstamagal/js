@@ -2,7 +2,7 @@
 
 ## `-C DIR`
 
-`-C DIR` works in every mode (`-p`, REPL, `--commit`, `--bench`, …). js
+`-C DIR` works in every mode (`-p`, REPL, `js commit`, `js bench`, …). js
 has no plain "chdir" flag: for an unjailed start directory, `cd DIR && js`.
 
 Order in `cli._setup`: settings are read for DIR (so `-u`, `JAIL_BIND`,

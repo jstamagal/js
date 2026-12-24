@@ -9,6 +9,7 @@ import copy
 import functools
 import re
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass, fields
 from typing import Any
 
@@ -142,7 +143,6 @@ def parser() -> argparse.ArgumentParser:
     groups['WHAT THE MODEL GETS'].add_argument('--no-mcp', action='store_true', help=msgs.OPT_NO_MCP.words())
     groups['WHAT THE MODEL GETS'].add_argument('--bare', action='store_true', help=msgs.OPT_BARE.words())
     groups['MODES'].add_argument('--verify', nargs='?', const='', metavar='AGENT', help=msgs.OPT_VERIFY.words())
-    groups['MODES'].add_argument("--bench", action="append", metavar="SELECTOR", help=msgs.OPT_BENCH.words())
     groups['MODES'].add_argument("--loop", nargs="?", const="", metavar="N|NM|NH", help=msgs.OPT_LOOP.words())
     groups['MODES'].add_argument("--lock", action="store_true", help=msgs.OPT_LOCK.words())
     groups['OUTPUT & DEBUG'].add_argument("--stats-json", dest="stats_json", metavar="PATH", help=msgs.OPT_STATS_JSON.words())
@@ -162,19 +162,18 @@ def parser() -> argparse.ArgumentParser:
     groups['OUTPUT & DEBUG'].add_argument("--json-stream", action="store_true", help=msgs.OPT_JSON_STREAM.words())
     groups['MODELS & LOGINS'].add_argument("--list-models", nargs="*", const="", action=_JoinedWordsAction, metavar="TERM", help=msgs.OPT_LIST_MODELS.words())
     groups['MODELS & LOGINS'].add_argument("--refresh-model-catalog", action="store_true", help=msgs.OPT_REFRESH_MODEL_CATALOG.words())
-    groups['MODES'].add_argument("--acp", action="store_true", help=msgs.OPT_ACP.words())
-    groups['MODES'].add_argument("--commit", action="store_true", help=msgs.OPT_COMMIT.words())
     groups['MODES'].add_argument("--compact", metavar="SESSION", help=msgs.OPT_COMPACT.words())
     groups['WHAT THE MODEL GETS'].add_argument("--im-a-pussy", dest="im_a_pussy", action="store_true",
                         help=msgs.OPT_IM_A_PUSSY.words())
     groups['WHAT THE MODEL GETS'].add_argument("-i", "--no-shell-history", dest="no_shell_history", action="store_true",
                         help=msgs.OPT_NO_SHELL_HISTORY.words())
-    groups['MODES'].add_argument("target", nargs="?", help=msgs.OPT_TARGET.words())
+    # What `js bench` and `js commit` give a run; their own parsers set them.
+    js.set_defaults(bench=None, commit=False)
     return js
 
 
-def borrow(other: argparse.ArgumentParser, *dests: str) -> None:
-    """Give another command's parser the js options that set ``dests``, in
+def borrow(other: argparse._ActionsContainer, *dests: str) -> None:
+    """Give another command's parser, or a group of it, the js options that set ``dests``, in
     that order: the same strings, help and exclusions."""
     exclusive = {action: group for group in parser()._mutually_exclusive_groups for action in group._group_actions}
     made: dict[object, argparse._MutuallyExclusiveGroup] = {}
@@ -184,6 +183,55 @@ def borrow(other: argparse.ArgumentParser, *dests: str) -> None:
         if group is not None and group not in made:
             made[group] = other.add_mutually_exclusive_group()
         made.get(group, other)._add_action(copy.copy(action))
+
+
+def run_parser(name: str, description: str, dests: Collection[str]) -> argparse.ArgumentParser:
+    """The parser of `js NAME`, a command that starts a run: the js options
+    that set ``dests``, each under its js heading."""
+    made = msgs.ArgumentParser(prog=f"js {name}", allow_abbrev=False, description=description,
+                               usage=f"js {commands.COMMANDS[name].usage}")
+    for group in parser()._action_groups:
+        wanted = [action.dest for action in group._group_actions if action.dest in dests]
+        if wanted:
+            borrow(made.add_argument_group(group.title), *wanted)
+    return made
+
+
+def parse_run(own: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    """``argv`` as ``own``, js's parser or a `run_parser`, reads it, with
+    js's default for each js option it does not have."""
+    refuse_glued_short_options(own, argv)
+    flags = {word.partition("=")[0] for word in argv[:argv.index("--") if "--" in argv else len(argv)]}
+    if {"--json", "--json-stream"} <= flags:
+        own.error(msgs.JSON_FLAGS_EXCLUSIVE.words())
+    args = own.parse_args(argv)
+    if own is not parser():
+        for dest, value in vars(parser().parse_args([])).items():
+            if not hasattr(args, dest):
+                setattr(args, dest, value)
+    return args
+
+
+_NEGATIVE_NUMBER = re.compile(r"-\d+|-\d*\.\d+")
+
+
+def refuse_glued_short_options(own: argparse.ArgumentParser, argv: list[str]) -> None:
+    """Exit 2 on a single-dash word that is not a defined option. argparse reads
+    one as the short option its first letters name, with the rest glued on as
+    the value: `-sysf FILE` is `-s ysf`, a session. Boolean short flags may
+    cluster (`-qn`); a word with a value-taking letter in it is refused."""
+    known = own._option_string_actions
+    for token in argv:
+        if token == "--":
+            break
+        name = token.partition("=")[0]
+        if (not token.startswith("-") or token.startswith("--") or len(token) < 2
+                or " " in token or name in known or _NEGATIVE_NUMBER.fullmatch(token)):
+            continue
+        letters = [known.get("-" + letter) for letter in name[1:]]
+        if letters and all(action is not None and action.nargs == 0 for action in letters):
+            continue
+        own.error(msgs.UNKNOWN_OPTION.text(option=token))
 
 
 @dataclass(frozen=True)

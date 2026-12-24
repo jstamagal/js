@@ -235,7 +235,7 @@
       "label": "Job-Specific Models",
       "help": "tiny titles chats; look, do, check and custom are the subagents.",
       "example": "{\"tiny\": {\"model\": \"cpa/gpt-6-luna\", \"fallback\": [\"claude-haiku >= 5.5\"], \"effort\": \"low\"}}",
-      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js --commit; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset subagent role runs on the model of the agent that started it. js auth login's Roles tab edits this.",
+      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js commit; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset subagent role runs on the model of the agent that started it. js auth login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
@@ -919,7 +919,7 @@
     "BENCH_FRESH_DIR": {
       "label": "Benchmark Work Folder",
       "help": "off uses the run's folder, run makes a new one per run, benchmark one for each.",
-      "details": "Where js --bench lets the agent work. off: the run's own folder (DIR under -C). run: a new folder inside it for the whole run, named by time, agent and model, shared by all its benchmarks. benchmark: inside that, a new folder for each benchmark, so none sees another's files. Under -C, DIR itself stays shared.",
+      "details": "Where js bench lets the agent work. off: the run's own folder (DIR under -C). run: a new folder inside it for the whole run, named by time, agent and model, shared by all its benchmarks. benchmark: inside that, a new folder for each benchmark, so none sees another's files. Under -C, DIR itself stays shared.",
       "when": "next_command"
     },
     "DEBUG": {
@@ -1123,7 +1123,7 @@
       "label": "Hidden Chat Types",
       "help": "empty, quick, subagent, script. Press a in the list to show them.",
       "example": "[\"subagent\"]",
-      "details": "Kinds of chat the picker hides until you press a (show all) or search for that kind with mode:. A JSON list of: empty (no reply ever came back), quick (short one-off questions), subagent (runs another agent started), script (runs from modes like js --commit).",
+      "details": "Kinds of chat the picker hides until you press a (show all) or search for that kind with mode:. A JSON list of: empty (no reply ever came back), quick (short one-off questions), subagent (runs another agent started), script (runs from modes like js commit).",
       "when": "now"
     },
     "SESSION_STATUS_MARK": {
@@ -1158,7 +1158,7 @@
       "label": "Script Run Modes",
       "help": "Count as scripts in the chat list.",
       "example": "[\"commit\", \"-p\"]",
-      "details": "Run modes whose chats count as script runs, which the picker hides by default (see Hidden Chat Types). A JSON list of the modes a chat can be started in, such as commit for js --commit, -p for one-shot prompt runs, or bench.",
+      "details": "Run modes whose chats count as script runs, which the picker hides by default (see Hidden Chat Types). A JSON list of the modes a chat can be started in, such as commit for js commit, -p for one-shot prompt runs, or bench.",
       "when": "now"
     },
     "SESSION_TEXT_AUTO_REFRESH": {

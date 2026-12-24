@@ -62,7 +62,7 @@ ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model", (), wired=True),
     Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
     Role("smol", "small cheap jobs: summaries", ()),
-    Role("commit", "js --commit", ("smol", DEFAULT), wired=True),
+    Role("commit", "js commit", ("smol", DEFAULT), wired=True),
     Role("vision", "sees images when the main model cannot"),
     Role("fast", "quick answers where speed beats depth"),
     Role("slow", "the hardest thinking, when time is no object"),

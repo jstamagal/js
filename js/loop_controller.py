@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import command_line, jail, messages as msgs, settings as _settings, snippets
+from . import command_line, commands, jail, messages as msgs, settings as _settings, snippets
 from .capped_process import descendants
 
 _DURATION = re.compile(r"([1-9][0-9]*)([mMhH])\Z")
@@ -47,8 +47,10 @@ def _fresh_argv(argv: list[str], jail_root: str, *, lock_held: bool = False) -> 
     """``argv`` for a repeat in a chat of its own, in the jail at ``jail_root``
     that the run before it was in ("" for none). A resumed chat has its jail
     from its own record, and a relative -C DIR was read somewhere else."""
-    fresh = ["-C", jail_root] if jail_root else []
-    for arg in command_line.read(argv):
+    # A command's name stays the first word.
+    first = 0 if commands.named(argv) is None else 1
+    fresh = [*argv[:first], *(["-C", jail_root] if jail_root else [])]
+    for arg in command_line.read(argv[first:]):
         if (arg.dest in ("session", "session_key", "last") or (jail_root and arg.dest == "cd")
                 or (lock_held and arg.dest == "lock")):
             continue
@@ -59,7 +61,7 @@ def _fresh_argv(argv: list[str], jail_root: str, *, lock_held: bool = False) -> 
     return fresh
 
 
-def after_run(code: int, argv: list[str], *, bench: list[str] | None, prompt: str | None,
+def after_run(code: int, argv: list[str], *, prompt: str | None,
               settings: Callable[[], dict], stdin: bytes | None = None,
               relay: Callable[[Iterable[str]], None] | None = None) -> int:
     """The exit code of a run that ended with ``code``. A run a controller
@@ -80,7 +82,7 @@ def after_run(code: int, argv: list[str], *, bench: list[str] | None, prompt: st
         return 0
     # This process keeps its agent lock while it controls the repeats.
     fresh = _fresh_argv(argv, jail_root, lock_held=True)
-    return run(fresh, "", bench=bench, prompt=prompt, settings=settings(), while_looping=True,
+    return run(fresh, "", prompt=prompt, settings=settings(), while_looping=True,
                stdin_data=stdin, relay=relay)
 
 
@@ -131,7 +133,7 @@ def _stop_child(child: subprocess.Popen) -> None:
     child.wait()
 
 
-def run(argv: list[str], limit: str, *, bench: list[str] | None, prompt: str | None,
+def run(argv: list[str], limit: str, *, prompt: str | None,
         child_command: list[str] | None = None, settings: dict | None = None,
         while_looping: bool = False, stdin_data: bytes | None = None,
         relay: Callable[[Iterable[str]], None] | None = None) -> int:
@@ -147,8 +149,7 @@ def run(argv: list[str], limit: str, *, bench: list[str] | None, prompt: str | N
     args = child_argv(argv)
     if not while_looping:
         stdin_data = sys.stdin.buffer.read() if not sys.stdin.isatty() else None
-    if (prompt is None and bench is None and not stdin_data and not while_looping
-            and "--commit" not in args):
+    if prompt is None and not stdin_data and not while_looping and commands.named(args) is None:
         args += ["-p", snippets.render("fresh-session")]
     told = tempfile.NamedTemporaryFile(prefix="js-loop-", encoding="utf-8", errors="surrogateescape", mode="r")
     env = {**os.environ, _CHILD_ENV: told.name}

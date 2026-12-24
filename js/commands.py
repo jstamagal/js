@@ -39,6 +39,10 @@ class Command:
     # Acts on the chat of the window it is typed in: there it is called as
     # ``(arg, state, cfg, window)``.
     in_window: bool = False
+    # Starts a run as js itself does: its ``main`` reads the .env files and
+    # enters the -C jail (`cli.enter_run_directory`), and a REPL in a jail
+    # gives it that jail's -C.
+    starts_run: bool = False
 
     @property
     def in_shell(self) -> bool:
@@ -104,7 +108,10 @@ COMMANDS: dict[str, Command] = {
                      repl="repl_window_commands._cmd_agent", why=msgs.WHY_REPL),
     "agents": Command("agents [FILTER | show NAME | new NAME] [options]", msgs.COMMAND_AGENTS, msgs.HELP_GROUP_AGENT,
                       shell="agents_cli"),
-    "expand": Command("expand [FILE]... [options]", msgs.COMMAND_EXPAND, msgs.HELP_GROUP_AGENT, shell="expand_cli"),
+    "bench": Command("bench AGENT[:PICK]... [options]", msgs.COMMAND_BENCH, msgs.HELP_GROUP_AGENT,
+                     shell="bench", starts_run=True),
+    "expand": Command("expand [FILE]... [options]", msgs.COMMAND_EXPAND, msgs.HELP_GROUP_AGENT,
+                      shell="expand_cli", starts_run=True),
     "skill": Command("skill [name [request]]", msgs.CMD_SKILL, msgs.HELP_GROUP_AGENT,
                      repl="repl_agent_commands._cmd_skill", why=msgs.WHY_REPL),
     "tools": Command("tools [verb [NAME...]]", msgs.CMD_TOOLS, msgs.HELP_GROUP_AGENT,
@@ -123,10 +130,14 @@ COMMANDS: dict[str, Command] = {
                       repl="repl_window_commands._cmd_window", why=msgs.WHY_REPL),
     "cd": Command("cd [dir]", msgs.CMD_CD, msgs.HELP_GROUP_FILES,
                   repl="repl_workspace_commands._cmd_cd", why=msgs.WHY_REPL, complete="path", turn_state=True),
+    "commit": Command("commit [DIR] [options]", msgs.COMMAND_COMMIT, msgs.HELP_GROUP_FILES,
+                      shell="commit_cli", starts_run=True),
     "exec": Command("exec <command>", msgs.CMD_EXEC, msgs.HELP_GROUP_FILES,
                     repl="repl_hook_commands._cmd_exec", why=msgs.WHY_REPL, complete="path", stands_alone=True),
     "jail": Command("jail add <path>[:ro|:rw] | drop <path>", msgs.CMD_JAIL, msgs.HELP_GROUP_FILES,
                     repl="repl_workspace_commands._cmd_jail", why=msgs.WHY_JAIL, complete="path"),
+    "acp": Command("acp [options]", msgs.COMMAND_ACP, msgs.HELP_GROUP_UPKEEP,
+                   shell="acp_cli", why=msgs.WHY_ACP, starts_run=True),
     "bump-deps": Command("bump-deps [options]", msgs.COMMAND_BUMP_DEPS, msgs.HELP_GROUP_UPKEEP, shell="bump_deps"),
     "cleanup": Command("cleanup [DIR]... [options]", msgs.COMMAND_CLEANUP, msgs.HELP_GROUP_UPKEEP, shell="cleanup_cli"),
     "completions": Command("completions bash|zsh|fish", msgs.COMMAND_COMPLETIONS, msgs.HELP_GROUP_UPKEEP,

@@ -1,6 +1,6 @@
 # One table for `js` commands and `/commands`
 
-**State:** agreed in principle. Built: `js auth`, `js expand`, `js demo`, `js board`, `js say`, and the cut of the slash commands to 28. The one table is not.
+**State:** built on branch `one-command-table`: the one table (`COMMANDS` in `js/commands.py`) and every command below but `js models`, which is another branch's; `--list-models` is still the flag. `/agents` is now `js agents`, so the subagent tree is `/jobs`, and `/session` is `/sessions search`.
 
 ## The rule
 

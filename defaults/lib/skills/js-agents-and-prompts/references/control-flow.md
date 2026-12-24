@@ -31,7 +31,7 @@ fresh (`persona._load_exchanges`, `agent_messages.initialize`):
 - They run in: `-p` runs, a run with no `-p` (an agent with exchanges and no
   `-p`, no stdin, no session: the exchanges *are* the prompt; js prints the
   last answer and exits), the REPL's first turn, every `task` worker before
-  its task text, and `--bench` setup (once, before the cases).
+  its task text, and `js bench` setup (once, before the cases).
 - The `-p` text is sent as one more turn after the last exchange, unless a
   user file that was sent carried it (`agent_messages.takes_prompt`):
   `%%PROMPT%%` stands in the file's prose, or in its inline code and what the
@@ -67,8 +67,8 @@ What LOOP and HALT do beyond that depends on where the exchanges run:
 | a run under `--loop` | exit 75: counted as a completed run, the loop goes on | exit 76: the loop stops, exit 0 |
 | REPL startup | ends the exchanges; the REPL stays open | same |
 | `task` worker | ends the exchanges; the task text is still sent | same |
-| `--bench` setup | ends the setup; the cases run with what setup recorded | same |
-| `--bench` case body | not read | the case is not sent (no model call), its row is `ok: false`; the other cases run |
+| `js bench` setup | ends the setup; the cases run with what setup recorded | same |
+| `js bench` case body | not read | the case is not sent (no model call), its row is `ok: false`; the other cases run |
 | ACP turn | the turn ends and succeeds; nothing repeats | same |
 
 A LOOP repeat drops `--session`, `--session-key` and `JS_SESSION` (it would
@@ -92,8 +92,8 @@ Because the word must be the last line, any prose in that file (including
   consecutive failures. Time is checked between runs; a running child is not
   cut off.
 - A child ending 76 (HALT) ends the loop with exit 0; 130 (Ctrl-C) ends it.
-- With no `-p`, no `--bench`, nothing piped and no `--commit`, each child
-  gets `-p "Carry out your assigned task for this fresh session."` (the
+- With no `-p` and nothing piped, each child (but one of `js bench` or
+  `js commit`) gets `-p "Carry out your assigned task for this fresh session."` (the
   `fresh-session` snippet), so an agent never sits in an idle REPL. Swallow
   it with `%%PROMPT%%` if it should not be a turn of its own.
 - Piped stdin is read once and given to every child. Each child is a fresh
@@ -105,7 +105,7 @@ Because the word must be the last line, any prose in that file (including
 - The controller prints `=== js loop attempt N, completed C/LIMIT ===` on
   stdout, even when children use `--json`.
 
-`--loop` with `--bench` repeats the whole suite: one suite is one count.
+`js bench --loop` repeats the whole suite: one suite is one count.
 
 ## 4. Inline code as a branch
 
@@ -216,7 +216,7 @@ parent waiting on children, see the swarm section of subagents.md
 | the plan picks which agents run | code prints the dispatch lines, the model makes the `task` calls |
 | watching and steering long workers | `background=true`, `wait`/`poll`, `send`, `kill` |
 | a different model or effort per role | separate agents with their own `agent.yaml`, called by id |
-| a repeated batch with a stats table | `--bench` (bench.md) |
+| a repeated batch with a stats table | `js bench` (bench.md) |
 | peers on a message bus | swarm |
 
 ## Patterns

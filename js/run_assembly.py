@@ -8,7 +8,7 @@ spec is reloaded for the model it settled on (`for_model`), the registry is
 narrowed to the spec's tools, the agent and login layers resolve, and the
 system prompt is expanded last (`expand`). The run's tools and persona follow
 the model it settled on. `settle` composes these steps for -p, the REPL,
---bench and swarm agents; a subagent composes the same steps with its own
+`js bench` and swarm agents; a subagent composes the same steps with its own
 model choice, its own layers and the registry its parent hands it.
 
 `resume` and `settle` read the agent files, the session's last stamp and its

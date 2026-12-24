@@ -101,7 +101,7 @@ def _work(payload: dict) -> int:
     sources = config.InvocationSources(**config_wire.decode_value(payload["sources"]))
     config.set_invocation(sources)
     cwd = Path.cwd()
-    command = ["js", "--bench", payload["agent"]]
+    command = ["js", "bench", payload["agent"]]
     with cli_options.invocation(cli_options.RunOptions(**config_wire.decode_value(payload["options"]))):
         try:
             cfg = config.from_env(save_session=False, agent_id=payload["agent"], sources=sources,

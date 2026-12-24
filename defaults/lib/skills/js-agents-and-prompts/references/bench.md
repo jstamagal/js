@@ -1,6 +1,6 @@
-# `--bench`: benchmark agents end to end
+# `js bench`: benchmark agents end to end
 
-Code: `js/bench.py` (the whole mode: selectors, runs, resume), `js/command_line.py` (the flag),
+Code: `js/bench.py` (the whole mode: options, selectors, runs, resume),
 `js/cli.py` (dispatch, implicit bench), `js/persona.py`
 (`load_benchmarks`, `has_benchmarks`), `js/agent_messages.py` (the setup
 exchange), `js/run_assembly.py` (settling model, tools and prompt),
@@ -24,31 +24,29 @@ benchmark agent. No runnable case: `Agent 'X' has no NN-benchmark.md files.`
 ## Running
 
 ```sh
-js --bench AGENT                      # explicit
+js bench AGENT                        # explicit
 js -a AGENT                           # implicit: an agent with benchmark files runs them
-js --bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
-js --bench codebench:03..06           # benchmarks 03 to 06 of one agent
-js --bench "benchmarks/*:01"           # the first benchmark of every agent in a bucket
-js --bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" --bench codebench3
+js bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
+js bench codebench:03..06             # benchmarks 03 to 06 of one agent
+js bench "benchmarks/*:01"             # the first benchmark of every agent in a bucket
+js bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" codebench3
 ```
 
-- `--bench` takes a SELECTOR and cannot be combined with `-a`, `--commit` or
-  `--compact`:
-  `--bench is its own mode. Name the agents as --bench SELECTOR, without --agent or a built-in mode.`
-- `--session RUN` with `--bench` names an earlier run to finish (below);
+- The SELECTORs name the agents, so there is no `-a`.
+- `--session RUN` names an earlier run to finish (below);
   without it every run is new.
 - Implicit bench wins even over `-p`; `--chat`, `--system-prompt`,
   `--system-prompt-file` or `--you-are` turn it off. `-p`, `-f` and stdin are
   not benchmark input. Selecting a session uses the normal prompt or REPL path.
-  An explicit `--bench AGENT` starts a suite even when `JS_SESSION` is set.
-- Used with it: `-m`, `-r`, `--max-out`, sampling flags, `-C DIR`, `--loop`
+  An explicit `js bench AGENT` starts a suite even when `JS_SESSION` is set.
+- It takes `-m`, `-r`, `--max-out`, sampling flags, `-C DIR`, `--loop`
   (one suite is one count), `--json`/`--json-stream`, `-q`, `--stats-json`,
   `--stats-csv`, `--no-save`.
 
 ## Selectors
 
-A selector is comma-separated items, each `AGENT[:PICK]`; `--bench` may be
-repeated. Everything runs one after another in the order given, never in
+A selector is comma-separated items, each `AGENT[:PICK]`; `js bench` takes
+one or more. Everything runs one after another in the order given, never in
 parallel, with the same model and flags.
 
 - AGENT: an agent id (`codebench3`, `benchmarks/web-art`; `:` is never part
@@ -77,7 +75,7 @@ A run that ends with a benchmark interrupted (Ctrl-C), failed (a provider
 error, a crash) or never reached prints, on stderr:
 
 ```text
-*** Resume: js --bench 'benchmarks/mix1:01' -m cpa/claude-haiku-5-5 --session bench-2026-12-02-22-40
+*** Resume: js bench 'benchmarks/mix1:01' -m cpa/claude-haiku-5-5 --session bench-2026-12-02-22-40
 ```
 
 It is the same command line with the run named. Running it:
@@ -147,7 +145,7 @@ separates files between cases; it is not a sandbox.
   With `--no-save` the setup and cases stay in memory and `session` is null
   in the stats.
 - `--stats-json PATH`: `{agent, model, provider, session, benchmarks: [...], setup: {...}}`;
-  `agent` is the selector (repeated `--bench` comma-joined), `session` the
+  `agent` is the selector (several comma-joined), `session` the
   run's directory name. Each case row: `name`, `agent`, `prompt` (expanded),
   `max_tokens`, `ok`, `error`, `tools` (names in call order), `resumed`,
   `session` (`bench-.../<chat>`), `calls`, `ttft_s`, `wall_s`,

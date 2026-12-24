@@ -1,12 +1,12 @@
-"""`js --bench SELECTOR`: run benchmark agents over their cases, one after
+"""`js bench SELECTOR...`: run benchmark agents over their cases, one after
 another, and print one row per case.
 
 A selector is comma-separated items, each AGENT[:PICK]. AGENT is an agent id
 (`codebench3`, `benchmarks/web-art`) or a glob over agent ids, each `/` part
 matched on its own (`benchmarks/*`, `benchmarks/web*`): every agent it matches
 that has benchmark files, in name order. PICK is NN or NN..MM, inclusive, by
-the number a benchmark's file name starts with. `--bench` may be given more
-than once; every item runs in the order given, with the same model and flags.
+the number a benchmark's file name starts with. Every item of every selector
+runs in the order given, with the same model and flags.
 
 A saved run is a directory of its own in the start directory's project,
 `bench-YYYY-MM-DD-HH-MM[-N]`, holding one chat per benchmark and per setup
@@ -217,13 +217,22 @@ def selected_agents(selectors: Iterable[str]) -> list[str]:
 
 # --- Running -------------------------------------------------------------------
 
-def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
-    """`js --bench SELECTOR`. It runs the agents it names, so --agent,
-    --commit or --compact beside it exits 2."""
-    if args.commit or args.compact or args.agent:
-        msgs.warn(msgs.BENCH_EXCLUSIVE)
-        return 2
-    return run_agent_bench(args.bench, args, sources)
+# A benchmark shows all it does, so --debug and its file add nothing.
+_OPTIONS = command_line.RUN_OPTION_DESTS - {"debug", "debug_file"} | {
+    "cd", "home", "isolate", "no_isolate", "no_save", "loop", "lock", "json", "json_stream", "stats_json", "stats_csv"}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = command_line.run_parser("bench", msgs.BENCH_DESCRIPTION.words(), _OPTIONS)
+    p.add_argument("bench", nargs="+", metavar="SELECTOR", help=msgs.BENCH_OPT_SELECTOR.words())
+    p.add_argument("-s", "--session", metavar="RUN", help=msgs.BENCH_OPT_SESSION.words())
+    return p
+
+
+def main(argv: list[str]) -> int:
+    from . import cli
+
+    return cli.run_command("bench", parser(), argv)
 
 
 def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, sources: InvocationSources) -> int:
@@ -347,7 +356,7 @@ def _member_names(plan: list[Block]) -> list[tuple[str, list[str]]]:
 
 
 class _Run:
-    """One `js --bench` invocation: its blocks one after another, the rows
+    """One `js bench` invocation: its blocks one after another, the rows
     they make, and the run directory its chats are filed in."""
 
     def __init__(self, selectors: list[str], plan: list[Block], *, model: str | None, reasoning: str | None,
@@ -418,17 +427,12 @@ class _Run:
             return code
         return 1 if not stats_ok or any(not row["ok"] for row in self.rows) else 0
 
-    # The options a resume command leaves out of this run's command line:
-    # what names the benchmarks and the run, and what is no benchmark input.
-    _NOT_RESUMED = frozenset({"bench", "agent", "session", "session_key", "last", "prompt", "last_prompt",
-                              "files", "loop", None})
-
     def _resume_words(self) -> list[str]:
-        words = ["js"]
-        for selector in self.selectors:
-            words += ["--bench", selector]
+        """This run's command line with its --session. The run may have been
+        started as `js --agent AGENT`, whose other options `js bench` has not."""
+        words = ["js", "bench", *self.selectors]
         for arg in command_line.read(command_line.INVOKED):
-            if arg.dest not in self._NOT_RESUMED:
+            if arg.dest in _OPTIONS and arg.dest != "loop":
                 words += arg.words
         if paths.custom_home():
             words += ["--home", str(paths.home())]

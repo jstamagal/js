@@ -592,7 +592,6 @@ def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
         args.prompt is None
         and not args.commit
         and args.compact is None
-        and args.target is None
         and args.bench is None
     ):
         return 0

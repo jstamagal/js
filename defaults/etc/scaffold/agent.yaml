@@ -3,7 +3,7 @@
 description: ${description}
 # What it is written for: subagent (another agent delegates to it and reads
 # its reply), chat (it talks with you), benchmark (its *benchmark.md turns run
-# with --bench) or stage (one step of a pipeline js or a script runs).
+# with js bench) or stage (one step of a pipeline js or a script runs).
 kind: ${kind}
 tools:
   - shell:eager

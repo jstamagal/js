@@ -1,6 +1,6 @@
 """How every mode opens a run: `open_run` reads the config, settles the run
 on what its session last ran on, holds the session's chat, and reads its
-history. `-p`, the REPL, `--compact` and `--bench` call it, and show the
+history. `-p`, the REPL, `--compact` and `js bench` call it, and show the
 notices it returns their own way."""
 
 from __future__ import annotations

@@ -96,7 +96,7 @@ built, so the project is DIR's. The chat still lives in the home's
 
 ## Chat names
 
-- Kinds: `prompt` (`js -p`, also `--commit`), `repl`, `pipe` (piped stdin),
+- Kinds: `prompt` (`js -p`, also `js commit`), `repl`, `pipe` (piped stdin),
   `task` (a subagent with no parent chat), `swarm`, `bench`
   (`paths.CHAT_KINDS`).
 - Generated name: `<kind>-YYYY-MM-DD-HH-MM` in local time, then `-2`, `-3` …

@@ -976,6 +976,7 @@ GENERATE_OPERATIONS = {
 WHY_REPL = Message("{name} works on a running REPL. Start js, then type /{name}.")
 WHY_COMPACT = Message("compact works on a running REPL. js --compact SESSION compacts a saved one.")
 WHY_JAIL = Message("jail works on a running REPL. js -C DIR starts one in a jail.")
+WHY_ACP = Message("acp talks to an editor on stdin and stdout, which here are your terminal. The editor starts js acp.")
 WHY_COMPLETIONS = Message("completions prints a script for the shell. Tab already completes here.")
 
 # What a command that runs in the shell too is, as `js --help` and /help list it.
@@ -985,6 +986,9 @@ COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
 COMMAND_SESSIONS = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
+COMMAND_BENCH = Message("Run benchmark agents over their cases and print one row per case.", banner=False)
+COMMAND_COMMIT = Message("Turn a directory's uncommitted work into commits.", banner=False)
+COMMAND_ACP = Message("Serve the Agent Client Protocol on stdin and stdout, for an editor.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1040,8 +1044,6 @@ SHORT_HELP = Message(
     '  js --chat -p "question"              Chat with no tools or environment.\n'
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
-    '  js sessions [WORD...]                List saved chats; js sessions search picks one.\n'
-    '  js agents                            List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
     '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
     '                                       3 x input + output, over 4, $ per million tokens.\n'
@@ -1051,9 +1053,6 @@ SHORT_HELP = Message(
     '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
     '                                       and what it produced.\n'
     '  js expand FILE                       Print one prompt file expanded.\n'
-    '  js --bench AGENT[:NN..MM],...        Run benchmarks: agents, globs, picks.\n'
-    '  js --acp                             Serve Agent Client Protocol over stdio.\n'
-    '  js --commit                          Run the commit agent.\n'
     '  js --compact SESSION                 Compact a session offline, append-only.\n'
     '  js -p "task" --json                  Print one final JSON object.\n'
     '  js -p "task" --json-stream           Stream JSON Lines during the run.\n'
@@ -1089,7 +1088,6 @@ UNKNOWN_OPTION = Message("unknown option {option}")
 BARE_WITH_AGENT = Message("--bare and --agent cannot be used together")
 TOOLS_ENTRY_MATCHES_NOTHING = Message("--tools: {entry!r} matches no tool")
 TOOLS_LIST_ENTRY_MATCHES_NOTHING = Message("tools: {entry!r} matches no tool")
-UNEXPECTED_ARGUMENT = Message("unexpected argument '{word}'")
 OPT_HELP_THIS = Message("Show this help and exit.")
 OPT_HELP = Message("Show the short usage guide and exit.")
 OPT_HELP_FULL = Message("Show the complete option reference and exit.")
@@ -1111,7 +1109,7 @@ OPT_URL = Message(
     "Desugars to --extra MODEL/PROVIDER/BASE_URL/API_KEY, "
     "so an explicit --extra still wins.")
 OPT_CD = Message(
-    "Keep the agent in DIR, for every mode: -p, the REPL, --commit and the rest. DIR is the "
+    "Keep the agent in DIR, for every mode: -p, the REPL, js commit and the rest. DIR is the "
     "working directory. Every tool that starts a process runs under bubblewrap: DIR "
     "read-write, the system read-only, /home hidden except PATH directories and JAIL_BIND "
     "entries, a private /tmp, the network on. File tools refuse paths outside DIR and the "
@@ -1169,13 +1167,7 @@ OPT_NO_SKILLS = Message("Disable skill discovery and the skill tool.")
 OPT_NO_MCP = Message("Disable MCP servers.")
 OPT_BARE = Message("Run the slim agent with no envctx, skills or MCP.")
 OPT_VERIFY = Message("Validate configuration, agents, and reachable skills without executing prompts.")
-OPT_BENCH = Message(
-    "Benchmark mode: run NN-benchmark.md turns each on a clean slate and saved as a chat "
-    "of its own, measuring TTFT, tok/s and turn time. SELECTOR is comma-separated AGENT[:PICK]: "
-    "AGENT an agent or a glob such as benchmarks/*, PICK NN or NN..MM by file number. "
-    "Repeat --bench to queue more; all run one after another. --session RUN finishes an "
-    "interrupted run. Pair with --stats-json or --stats-csv.")
-OPT_LOCK = Message("Refuse to start while another --lock run of the same agent is running. Works with --bench, --agent, or a bare run.")
+OPT_LOCK = Message("Refuse to start while another --lock run of the same agent is running.")
 OPT_LOOP = Message(
     "Repeat fresh invocations: a count, minutes as 45M, hours as 3H, or bare until Ctrl-C. "
     "The deadline is checked between invocations; all other options carry through.")
@@ -1200,9 +1192,6 @@ OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used s
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
 PIECE_NEEDS_FILE = Message("{option} needs a file after it")
 PIECES_MIXED = Message("number every -p and -f (-p1 TEXT, -f0 FILE), or none of them")
-OPT_ACP = Message("Serve Agent Client Protocol over stdio.")
-ACP_UNSUPPORTED = Message("--acp cannot be combined with {option}.")
-ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")
 OPT_JSON = Message("Print the completed run or listing as one JSON object.")
 OPT_JSON_STREAM = Message("Stream JSON Lines while the run executes.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
@@ -1223,9 +1212,24 @@ OPT_LIST_MODELS = Message(
     "line's start; * and ? glob. A provider name lists that provider's models. "
     "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens.")
 OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
-OPT_COMMIT = Message(
-    "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
+# `js bench`, `js commit` and `js acp`.
+BENCH_DESCRIPTION = Message(
+    "Run the NN-benchmark.md cases of benchmark agents, one after another: each starts from a clean context, "
+    "is saved as a chat of its own, and is measured (time to first token, tokens per second, time).", banner=False)
+BENCH_OPT_SELECTOR = Message(
+    "comma-separated AGENT[:PICK]: AGENT an agent or a glob such as 'benchmarks/*', PICK one case NN or a range NN..MM "
+    "by file number", banner=False)
+BENCH_OPT_SESSION = Message("finish the earlier run RUN: cases that finished ok are skipped", banner=False)
+COMMIT_DESCRIPTION = Message(
+    "Run the commit agent over a directory: it splits the uncommitted work into commits and never pushes. The work is "
+    "saved to a git ref first.", banner=False)
+COMMIT_OPT_DIR = Message("the directory, the current one by default; made a git repository when it is none", banner=False)
+COMMIT_OPT_PROMPT = Message("what the agent should know about the work; read from stdin with no TEXT or -", banner=False)
+COMMIT_OPT_SESSION = Message("continue the chat NAME of an earlier js commit", banner=False)
+ACP_DESCRIPTION = Message(
+    "Serve the Agent Client Protocol on stdin and stdout. An editor starts this and talks to it; the options here "
+    "hold for every chat it opens.", banner=False)
 # `js sessions`.
 SESSIONS_USAGE = Message("js sessions [WORD...] [--json]", banner=False)
 SESSIONS_DESCRIPTION = Message(
@@ -1324,7 +1328,7 @@ AGENTS_NEW_JSON_NAME_DIFFERS = Message("NAME {name} and the -j agent {agent} dif
 AGENTS_NEW_JSON_PROMPT_NOT_TEXT = Message("the -j prompt must be a string")
 AGENTS_NEW_OPT_KIND = Message(
     "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
-    "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
+    "chat, talking with you; benchmark, run with js bench; or stage, one step of a pipeline.")
 AGENTS_NEW_OPT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
 AGENTS_NEW_EXISTS = Message("Agent {agent} already exists, nothing made: {path}")
 AGENTS_NEW_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
@@ -1371,7 +1375,6 @@ OPT_IM_A_PUSSY = Message(
 OPT_NO_SHELL_HISTORY = Message(
     "Keep your recent shell commands out of the prompt for this run: envctx skips its recent_shell block. "
     "Set ENVCTX_HIST=0 in your environment to make that permanent.")
-OPT_TARGET = Message("Target path for built-in commit mode.")
 
 # `python -m js.toolstats`, `python -m js.tooldiag`.
 TOOLSTATS_DESCRIPTION = Message(
@@ -1414,15 +1417,15 @@ CONTINUE_HINT = Message("Continue: {command}")
 # --- Benchmarks --------------------------------------------------------------
 
 NO_BENCHMARKS = Message("Agent {agent!r} has no NN-benchmark.md files.")
-BENCH_SELECTOR_EMPTY = Message("--bench {selector!r}: an item is empty; items are comma-separated AGENT[:PICK]")
-BENCH_PICK_INVALID = Message("--bench {item!r}: PICK is NN or NN..MM, not {pick!r}")
-BENCH_PICK_DASH = Message("--bench {item!r}: a range is written NN..MM, so {pick!r} is {range}")
-BENCH_PICK_BACKWARDS = Message("--bench {item!r}: the range {pick} ends before it starts")
-BENCH_PICK_NONE = Message("--bench {item!r}: {agent} has no benchmark in that pick; its numbers are {numbers}")
+BENCH_SELECTOR_EMPTY = Message("bench {selector!r}: an item is empty; items are comma-separated AGENT[:PICK]")
+BENCH_PICK_INVALID = Message("bench {item!r}: PICK is NN or NN..MM, not {pick!r}")
+BENCH_PICK_DASH = Message("bench {item!r}: a range is written NN..MM, so {pick!r} is {range}")
+BENCH_PICK_BACKWARDS = Message("bench {item!r}: the range {pick} ends before it starts")
+BENCH_PICK_NONE = Message("bench {item!r}: {agent} has no benchmark in that pick; its numbers are {numbers}")
 BENCH_PICK_DUPLICATE = Message(
-    "--bench {item!r}: {agent} has more than one benchmark numbered {number} ({files}), so a pick is ambiguous")
-BENCH_GLOB_NONE = Message("--bench {item!r}: no agent matching {pattern} has benchmark files")
-BENCH_RUN_NOT_FOUND = Message("--bench --session {session}: no bench run has that name")
+    "bench {item!r}: {agent} has more than one benchmark numbered {number} ({files}), so a pick is ambiguous")
+BENCH_GLOB_NONE = Message("bench {item!r}: no agent matching {pattern} has benchmark files")
+BENCH_RUN_NOT_FOUND = Message("--session {session}: no bench run has that name")
 BENCH_SKIPPED = Message("bench {name}: finished in {session}, skipped")
 BENCH_CONTINUE = Message("bench {name}: continuing {session}")
 BENCH_RESUMED = Message("{name} (resumed)", banner=False)
@@ -1472,10 +1475,7 @@ JAIL_REFUSED = Message("{error}")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
-MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
-BENCH_EXCLUSIVE = Message("--bench is its own mode. Name the agents as --bench SELECTOR, without --agent or a built-in mode.")
-COMMIT_WITH_AGENT = Message("--commit always uses the built-in commit agent. Omit --agent.")
 STDIN_TWICE = Message("stdin cannot be both the prompt and an attachment.")
 STDIN_ATTACHMENT_NOT_PIPED = Message("-f - requires piped stdin bytes.")
 # Raised as exception text and shown through FAILED.
@@ -1988,7 +1988,7 @@ LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
 LOGIN_ROLE_DEFAULT_HELP = Message("What the main chat runs on when you don't pass -m.", banner=False)
 LOGIN_ROLE_ABOUT_TINY = Message("Names your chats. Pick the smallest models.", banner=False)
 LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs. tiny uses it when it's empty.", banner=False)
-LOGIN_ROLE_ABOUT_COMMIT = Message("js --commit.", banner=False)
+LOGIN_ROLE_ABOUT_COMMIT = Message("js commit.", banner=False)
 LOGIN_ROLE_ABOUT_VISION = Message("Looks at pictures when the main model can't.", banner=False)
 LOGIN_ROLE_ABOUT_FAST = Message("Quick answers.", banner=False)
 LOGIN_ROLE_ABOUT_SLOW = Message("The hardest thinking, when time and cost are no object.", banner=False)

@@ -50,14 +50,10 @@ def ran(monkeypatch, tmp_path):
     (["--list-models", "openai", "--refresh-model-catalog"], "list-models", 0),
     (["--refresh-model-catalog", "--debug", "--debug-file", "trace"], "refresh", 0),
     (["--list-models", "--debug", "--debug-file", "trace"], "list-models", 0),
-    (["--debug", "--debug-file", "trace", "--commit", "--compact", "s"], msgs.DEBUG_FLAGS_EXCLUSIVE, 2),
-    (["--commit", "--compact", "s"], msgs.MODES_EXCLUSIVE, 2),
+    (["--debug", "--debug-file", "trace", "--compact", "s", "-f", "x"], msgs.DEBUG_FLAGS_EXCLUSIVE, 2),
     (["--compact", "s", "-f", "x"], msgs.FILE_NEEDS_PROMPT_MODE, 2),
-    (["--bench", "b", "--compact", "s"], msgs.BENCH_EXCLUSIVE, 2),
-    (["--bench", "b", "--agent", "other"], msgs.BENCH_EXCLUSIVE, 2),
-    (["--bench", "b", "-p", "hi"], "bench", 0),
-    (["--commit", "--agent", "other"], msgs.COMMIT_WITH_AGENT, 2),
-    (["--commit", "-p", "hi"], "commit", 0),
+    (["bench", "b"], "bench", 0),
+    (["commit", "-p", "hi"], "commit", 0),
     (["-f", "x"], "prompt", 0),
     (["-p", "hi"], "prompt", 0),
 ])
@@ -67,13 +63,13 @@ def test_the_first_mode_on_the_command_line_wins(ran, argv, first, code):
 
 
 def test_refresh_model_catalog_runs_the_mode_after_it(ran):
-    assert cli.main(["--refresh-model-catalog", "--commit"]) == 0
-    assert ran == ["refresh", "commit"]
+    assert cli.main(["--refresh-model-catalog", "-p", "hi"]) == 0
+    assert ran == ["refresh", "prompt"]
 
 
 def test_a_failed_catalog_refresh_exits_one_before_the_next_mode(ran, monkeypatch):
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: ran.append("refresh") or False)
-    assert cli.main(["--refresh-model-catalog", "--commit"]) == 1
+    assert cli.main(["--refresh-model-catalog", "-p", "hi"]) == 1
     assert ran == ["refresh"]
 
 

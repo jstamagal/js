@@ -238,7 +238,7 @@ def test_loop_gives_a_fresh_run_the_jail_of_the_run_that_asked_for_it(monkeypatc
     monkeypatch.setattr(loop_controller.subprocess, "Popen", start)
     monkeypatch.setattr(loop_controller.sys, "stdin", SimpleNamespace(isatty=lambda: True))
     argv = ["--session", "jc", "-q", "--loop", "3"]
-    assert loop_controller.run(argv, "3", bench=None, prompt="go", settings={}) == 0
+    assert loop_controller.run(argv, "3", prompt="go", settings={}) == 0
     assert commands == [["--session", "jc", "-q"], [*(["-C", root] if root else []), "-q"]]
 
 
@@ -261,7 +261,7 @@ def test_the_env_file_in_the_jail_does_not_configure_the_run_that_resumes_it(jai
     monkeypatch.delenv("ABOVE")
 
 
-@pytest.mark.parametrize("options", [["--bench", "voice"], ["--list-models"]])
+@pytest.mark.parametrize("options", [["bench", "voice"], ["--list-models"]])
 def test_a_mode_that_opens_no_chat_does_not_enter_the_jail_of_js_session(jails, monkeypatch, options):
     _resume(jails, monkeypatch, "JS_SESSION")
     js(monkeypatch, *options)

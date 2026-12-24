@@ -80,10 +80,10 @@ An agent's place decides who runs it:
 - `media/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js
-  cleanup`), `util/commit` (`js --commit`) and `util/swarm-watcher`
+  cleanup`), `util/commit` (`js commit`) and `util/swarm-watcher`
   (`jswarm -W MODEL`).
 - Every other agent (`defaultagent`, `slim`, the home's personas and
-  benchmarks) is for the operator: `js -a`, `/agent`, `js --bench`. No agent
+  benchmarks) is for the operator: `js -a`, `/agent`, `js bench`. No agent
   is a tool.
 
 The operator's own launches are not limited: `/agent NAME` and `/window new
@@ -269,7 +269,7 @@ What exists today:
 - bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
   top; `subagents/` (the agents `task` runs); `media/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
-  --commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
+  commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
 - `js cleanup` runs its rules as code, then the `util/cleanup` agent only to
   describe archived work and settle the checkouts the rules left.
 
@@ -490,7 +490,7 @@ Top-level `js --agent <id>` also applies that agent's manifest through the same
 route resolver. A one-shot `-p` run applies `model:` and `reasoning:` over the
 jsrc files; `-m` / `--model`, `--reasoning`, a `JS_*` env var or `--extra` win
 over the manifest, and a resumed session stays on its last stamp. The REPL
-and `--bench` apply `model:` and `reasoning:`; `--commit` applies `model:`
+and `js bench` apply `model:` and `reasoning:`; `js commit` applies `model:`
 only. In those three a configured non-default `MODEL` also leaves the
 manifest model unused.
 

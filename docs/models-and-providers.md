@@ -220,7 +220,7 @@ the main model. The roles js asks for:
 | --- | --- | --- |
 | `default` | the main chat, through the stock `MODEL` | a prompt is refused |
 | `tiny` | chat titles (`AUTO_TITLE`) | `smol`; with that unset too, no title |
-| `commit` | `js --commit` | `smol`, then `default` |
+| `commit` | `js commit` | `smol`, then `default` |
 | `look`, `do`, `check`, `custom` | the subagents of those names, and any `subagents/NAME` of yours by its own name | the model and effort of the agent that starts it |
 
 `smol`, `vision`, `fast`, `slow`, `visual-design` and any name of your own are
@@ -296,7 +296,7 @@ run's settings for a main agent, the parent's for a subagent.
 A one-shot `js --agent <id> -p` applies both over the config files; only what the
 run itself names wins over them: `-m` / `--model`, `--reasoning`, a `JS_*` env
 var, or `--extra`. A resumed session stays on the model and effort of its last
-stamp. The REPL, `--bench` and `--commit` apply the manifest `model:` unless
+stamp. The REPL, `js bench` and `js commit` apply the manifest `model:` unless
 the operator has pinned one with `-m` / `--model`, `JS_MODEL`, or a `MODEL` in
 the settings files other than `default`, and do not apply `reasoning:`. Subagent-specific
 precedence and lock behavior live in [subagents.md](subagents.md).

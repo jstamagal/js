@@ -9,13 +9,12 @@ guide; `js --help-full` prints this list with the parser's own wording.
 1. `--home DIR` / `--home=DIR` is removed first, wherever it stands before
    `--` (`home_cli.configure_home`). A missing value, or one starting with
    `-`, exits 2 with `--home requires a directory`.
-2. `--acp` anywhere before `--` (and the first word is not a command) serves
-   ACP and refuses most other options (see headless-and-acp.md).
-3. A first word in the commands table (`js/commands.py`; `js help` lists it)
+2. A first word in the commands table (`js/commands.py`; `js help` lists it)
    runs that command with the rest of the line. Only `--home` may come before
    it: `js -q rotate` is not `rotate`. A command of the REPL alone (`js set`)
-   says so and exits 2.
-4. Everything else goes through argparse with `allow_abbrev=False`.
+   says so and exits 2. `bench`, `commit` and `acp` take js's own options
+   where they apply, after their name.
+3. Everything else goes through argparse with `allow_abbrev=False`.
 
 ### Rules that bite
 
@@ -25,23 +24,21 @@ guide; `js --help-full` prints this list with the parser's own wording.
   case (there is a `-C` and no `-c`); keep it that way when adding flags.
   Setting *keys* are case-insensitive (`--extra model=x` = `--extra MODEL=x`).
 - **Short options never take a glued value.** `-sNAME`, `-C/dir`,
-  `-p"text"`, `-mgpt` exit 2 (`_refuse_glued_short_options`, which exists so
+  `-p"text"`, `-mgpt` exit 2 (`refuse_glued_short_options`, which exists so
   `-spf FILE` cannot silently mean `--session pf`). Write `-s NAME`,
   `--session=NAME`, `-C DIR`. Clusters of value-less switches are fine:
   `-qn`, `-qnd`, `-di`. `-lp` is one real option (`--last -p`).
 - **A value that starts with `-` needs `=`**: `--prompt=-x` or `-p=-x`.
   `-p -x` is read as an unknown option `-x`. Safest from a script: pass the
   prompt on stdin with `-p -`.
-- **One positional only**, `target`, and only for `--commit`. An unquoted
-  `js -p fix the bug` exits 2 with `unexpected argument 'the'`. Quote prompts.
+- **No positionals.** An unquoted `js -p fix the bug` exits 2 with
+  `unrecognized arguments: the bug`. Quote prompts.
 - `--` ends options; every later word is positional.
 - Mutually exclusive pairs (exit 2): `-s`/`--session-key`, `--json`/
   `--json-stream`, `--tools`/`--no-tools`, `--pi`/`--pi-strict`,
   `--isolate`/`--no-isolate`, `--system-prompt-file`/`--system-prompt`/
   `--you-are`. Also refused together: `--debug` + `--debug-file`, `--last` +
-  `-s`, `-lp` + `-p`, `--bare` + `--agent`, `--agent` + `--commit`,
-  `--agent` + `--bench`, `--commit` + `--compact`, `-f` + `--commit` or
-  `--compact`.
+  `-s`, `-lp` + `-p`, `--bare` + `--agent`, `-f` + `--compact`.
 
 ### Which flag beats which
 
@@ -65,7 +62,7 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. No key: `JS_API_KEY`, else a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
 | `--max-out N` | Output token cap per call. |
-| `--cap TIME\|TOKENS` | Hard budget for the run, REPL or `-p`: time `90s`/`60m`/`2h`, tokens `100k`/`1.5M`/bare number; repeat to give both, the first to run out wins. Tokens: the run's model calls, subagents included, uncached input + cache writes + output (cache reads not counted). Meter: REPL status bar; `-p` one stderr line per model call. At zero: stops as ^C does (turn and subagents cancelled, chat saved), one line names the cap, exit 124. Refused with `--loop`, `--bench`, `--commit`, `--compact`, `--verify`, `--acp`. `js/run_cap.py`. |
+| `--cap TIME\|TOKENS` | Hard budget for the run, REPL or `-p`: time `90s`/`60m`/`2h`, tokens `100k`/`1.5M`/bare number; repeat to give both, the first to run out wins. Tokens: the run's model calls, subagents included, uncached input + cache writes + output (cache reads not counted). Meter: REPL status bar; `-p` one stderr line per model call. At zero: stops as ^C does (turn and subagents cancelled, chat saved), one line names the cap, exit 124. Refused with `--loop`, `--compact`, `--verify`; `js bench`, `js commit` and `js acp` do not take it. `js/run_cap.py`. |
 
 ### PROMPT
 | Option | Meaning |
@@ -140,11 +137,8 @@ name for this run).
 | Option | Meaning |
 |---|---|
 | `--verify [AGENT]` | Read-only check of tools.yaml, every jsrc and preset, agents, skills. Exit 1 on errors; `--json` → `{ok, errors}`. |
-| `--bench SELECTOR` | Run the `NN-benchmark.md` turns SELECTOR names (comma-separated `AGENT[:NN]` or `AGENT[:NN..MM]`, AGENT an id or a glob like `benchmarks/*`; repeatable, run in order), each on a clean slate and saved as its own chat in the run's `bench-…` directory. With `--session RUN`, finish that run: finished benchmarks are skipped, an interrupted one is continued. |
 | `--loop [N\|NM\|NH]` | Repeat fresh invocations: count, minutes `45M`, hours `3H`, bare = until ^C. |
 | `--lock` | Refuse to start while another `--lock` run of the same agent runs. |
-| `--acp` | Agent Client Protocol over stdio. |
-| `--commit [TARGET]` | Commit agent on TARGET (cwd by default); `git init` when missing. |
 | `--compact SESSION` | Offline, append-only compaction; `-p` is the focus, `-m` the model. |
 
 **Auto-bench trap:** a plain run (even with `-p`) of an agent that has
@@ -163,6 +157,9 @@ REPL runs the same table as `/NAME ...`.
 | `js providers` | Every provider js knows and where its key comes from: `login`, `env`, `registry`, `custom`. | `js providers [--json]`. |
 | `js agents` | The agent catalog: each agent's kind, layer, description and problems, grouped by namespace; FILTER takes kinds and health words, `NS/` and globs. `show NAME` prints one: files, model, tools, problems, notes. `new NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--secondary-model`, `--kind`, `--description` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | `js agents subagent,healthy`; `js agents --json` gives `{"agents": [...]}`; `js agents show defaultagent [--json]`. |
 | `js sessions` | The saved chats. `[WORD...]` lists them (the picker's query language: words, `today`, `'>10'`, `agent:NAME`, `dir:PATH`, `mode:MODE`), `show NAME`, `rename NAME TITLE`, `search [WORD...]` the picker (needs a TTY). | `js sessions week compaction`; `js sessions --json` is every chat. |
+| `js bench` | Run the `NN-benchmark.md` turns of benchmark agents (`js/bench.py`), each on a clean slate and saved as its own chat in the run's `bench-…` directory. SELECTORs are comma-separated `AGENT[:NN]` or `AGENT[:NN..MM]`, AGENT an id or a glob like `benchmarks/*`, run in order. `--session RUN` finishes that run: finished benchmarks are skipped, an interrupted one is continued. | `js bench codebench:03..06 -m P/M --stats-json out.json`; takes `--json`, `--loop`, `--lock`, `-C`, `-n` and the run options; not `-a`, `-p`, `-f`, `--cap`. |
+| `js commit` | The commit agent on DIR (cwd by default); `git init` when missing. | `js commit [DIR] [-p context] [-m M] [--session NAME]`; not `-a`, `-f`, `--json`, `--cap`. |
+| `js acp` | Agent Client Protocol over stdio, for an editor (headless-and-acp.md). | `js acp [--agent A] [-m P/M]`. |
 | `js init` | In a project: `git init` if needed, then `.js/` skeleton (`jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. | Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
 | `js rotate` | Move sessions and logs older than AGE (`ROTATE_AGE`, stock `30d`) to `<home>/var/archive`, compressed; they stay listable and resume restores them. | `js rotate [--dry-run] [--restore [SESSION]] [AGE]`. Refuses an old-layout home. |
 | `js cleanup` | Archive old work in the agent workspaces (`<home>/home/<agent>`, or `CLEANUP_DIRS`, or DIR args) on a clock; a jailed `util/cleanup` agent describes what moved. | `js cleanup [--dry-run] [--no-model] [-m M] [-r R] [DIR…]`. |
@@ -172,5 +169,4 @@ REPL runs the same table as `/NAME ...`.
 | `js demo` | Print one of everything js draws, through the code a chat draws with, in the theme and settings in force (`js/demo.py`); `/demo` is the same in a REPL window. | `js demo [GROUP…] [-o FILE] [--width N] [--theme NAME] [--extra K=V]`; groups `conversation tools notices chrome colors`. |
 | `js completions` | Print the script that completes `js` at Tab, made from js's own parsers (`js/shell_completion.py`); `just install` writes all three. | `js completions bash\|zsh\|fish`. |
 
-Not commands (common mistakes): `js acp` (it is `js --acp`), `js --init`
-(it is `js init`), `js --rotate`.
+A command is a word, never a flag: `js init`, not `js --init`.
