@@ -1,6 +1,6 @@
 description: "Box work on the owner's machines: install, service, driver, printer, mount, system config. Changes the system and proves each change works."
 kind: subagent
-model: cpa/claude-opus-5-5
+model: cpa/claude-opus-5-6
 reasoning: high
 tools:
   - shell:eager

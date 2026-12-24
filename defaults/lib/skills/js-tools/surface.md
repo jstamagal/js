@@ -14,7 +14,7 @@ agent.yaml sits beside the agent's prompt files: `defaults/etc/agents/<name>/`, 
 The allowed keys are `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `skills`, `models` and `aliases`. Any other key is a hard error.
 
 ```yaml
-model: cpa/claude-opus-5-5
+model: cpa/claude-opus-5-6
 reasoning: medium
 tools:
   - read:eager

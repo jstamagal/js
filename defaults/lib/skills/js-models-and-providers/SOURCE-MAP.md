@@ -41,7 +41,7 @@
 | `js/install.py` | `just install` key prompts (`KEYS`), saved to `etc/auth/.env` (`dotenv.set_value`), default-model check |
 | `js/rotate.py`, `js/rotate_cli.py` | `js rotate`: archives chats and logs (not credentials) |
 | `js/generate_*.py` | `js generate` (cli, route, request, http, files, space, writer) |
-| `defaults/settings.json` | every default, with its help (`/help set NAME`) and its tab and section (`MODEL cpa/claude-opus-5-5`, `EFFORT medium`, retry/timeout/cache values) |
+| `defaults/settings.json` | every default, with its help (`/help set NAME`) and its tab and section (`MODEL cpa/claude-opus-5-6`, `EFFORT medium`, retry/timeout/cache values) |
 
 Tests worth knowing:
 - `test_provider_routes.py` with `fixtures/provider_routes.json` (`UPDATE_SNAPSHOTS=1` to regenerate)

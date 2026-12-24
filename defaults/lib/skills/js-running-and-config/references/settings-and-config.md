@@ -128,9 +128,9 @@ settings.json. The syntax:
 #   set BANNER hi # c        -> BANNER is "hi # c"
 #   set SHELL_WAIT 200 # c   -> error: expected an integer
 set SHELL_WAIT 200
-set MODEL cpa/claude-opus-5-5
+set MODEL cpa/claude-opus-5-6
 # short-name verbs: model, provider, baseurl, apikey
-model cpa/claude-opus-5-5
+model cpa/claude-opus-5-6
 # unset here = fall back to what the layers below set
 set -CONTEXT_SIZE
 set JAIL_BIND ["~/.gitconfig", "/srv/data:rw"]

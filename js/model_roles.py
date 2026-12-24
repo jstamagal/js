@@ -6,7 +6,7 @@ model. The MODEL_ROLES setting maps role names to models, each written as
 
     "MODEL_ROLES": {
       "smol": "anthropic/claude-haiku-5-5",
-      "slow": {"model": "cpa/claude-opus-5-5", "effort": "high"}
+      "slow": {"model": "cpa/claude-opus-5-6", "effort": "high"}
     }
 
 `js --login`'s Roles tab edits it. A role with no model of its own falls back

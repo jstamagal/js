@@ -72,7 +72,7 @@ The worker's result ends with a digest of its board (`board.digest`): the
 model and effort it ran on, its git lines, the files it changed outside its
 own places, and the tools it picked up.
 
-    t1.1's board: ran on cpa/claude-opus-5-5, effort high.
+    t1.1's board: ran on cpa/claude-opus-5-6, effort high.
     git:
       committed 1a2b3c4d "Fix the parser" on fix in ~/.js/home/fix-wt
       pushed 1a2b3c4d to origin/main in ~/js
@@ -96,7 +96,7 @@ The turn runs on a read-only copy of the chat in the scratch directory
 (`session_catalog.open_read_only`), so every file of the worker's chat stays
 as it was. Every tool call but jev is refused with an error, as the prompt
 tells the model. Its answer is saved beside the chat as
-`observer-<model>.txt` (`observer-claude-opus-5-5.txt`), the report of the
+`observer-<model>.txt` (`observer-claude-opus-5-6.txt`), the report of the
 latest audit, with a last line saying how many of the first call's prompt
 tokens were read from the cache.
 

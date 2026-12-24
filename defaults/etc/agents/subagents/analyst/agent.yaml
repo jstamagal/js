@@ -1,6 +1,6 @@
 description: "Numbers from data already on disk (bench results, logs, CSV/JSON, sessions): computes, compares, tabulates, builds chart decks. Producing the data goes to bench."
 kind: subagent
-model: cpa/claude-opus-5-5
+model: cpa/claude-opus-5-6
 reasoning: medium
 tools:
   - kernel:eager

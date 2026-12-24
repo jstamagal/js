@@ -294,7 +294,7 @@ layers: above jsrc, below agent.yaml, env and flags.
 ## 6. Agents and subagents choosing models
 
 - **agent.yaml keys** (`persona._MANIFEST_KEYS`): `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `skills`, `models`, `aliases`.
-  - `model: cpa/claude-opus-5-5` routes with `prefix_overrides_provider` (unless a provider was pinned explicitly).
+  - `model: cpa/claude-opus-5-6` routes with `prefix_overrides_provider` (unless a provider was pinned explicitly).
   - It applies only when no model was given for this run and the operator pinned none: `-m`, a `JS_*` env var and `--extra` always pin; a jsrc `MODEL` pins for the main agent.
   - `model: inherit` or `reasoning: inherit` is the same as leaving the key out.
   - An unquoted `reasoning: off` (YAML false) is read as `off`.

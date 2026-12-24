@@ -131,7 +131,7 @@ Each child says when it starts and when it ends, one line each, on stderr in
 `-p` and in the REPL's scrollback, whatever `TOOLS_DISPLAY` is:
 
 ```
-*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-5 effort medium  window 4
+*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-6 effort medium  window 4
 *** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
 ```
 

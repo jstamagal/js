@@ -141,7 +141,7 @@ The REPL picks up an edit of a settings file as you save it. A `jsrc` beside
 each settings file holds the commands js runs as it starts (`on`, `alias`,
 `exec`, ...); a `set` line there still works. js never writes a config file on its
 own: one exists once you write it, run `/save`, or run `js init`.
-`defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-5` and `EFFORT` to `medium`;
+`defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-6` and `EFFORT` to `medium`;
 `JS_MODEL` overrides it. Explicit
 `PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
 and `JS_API_KEY` are env overrides. A model runs through a saved login, `PROVIDER`

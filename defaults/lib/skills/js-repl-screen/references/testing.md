@@ -107,7 +107,7 @@ just test-cli                 # -p mode + REPL harness
 
 `examples/drive_repl_pty.py`:
 - starts a local HTTP server that replays `tests/fixtures/cpa_sonnet_stream.sse`;
-- runs `python -m js --home <tmp>/.js -m claude-sonnet-5-5` with `JS_PROVIDER=anthropic`, `JS_BASE_URL=<server>`, `JS_API_KEY=fixture`, `JS_MODEL_CATALOG_AUTO_REFRESH=off` on a pty of a given size;
+- runs `python -m js --home <tmp>/.js -m claude-sonnet-5-6` with `JS_PROVIDER=anthropic`, `JS_BASE_URL=<server>`, `JS_API_KEY=fixture`, `JS_MODEL_CATALOG_AUTO_REFRESH=off` on a pty of a given size;
 - waits for `Model:`, types each argument line, waits for the recorded answer, types `exit`;
 - prints the exit code and the chat's `session.txt`, and saves the raw terminal bytes as `screen.raw` in the temporary home.
 

@@ -28,7 +28,7 @@ Reference files beside this one:
 ## The model string, in one screen
 
 ```
-cpa/claude-opus-5-5          prefix "cpa" + model "claude-opus-5-5"
+cpa/claude-opus-5-6          prefix "cpa" + model "claude-opus-5-6"
 openrouter/google/gemma-4    prefix "openrouter" + model "google/gemma-4"  (split on the FIRST slash)
 meta-llama/Llama-4-70B       unknown first segment: the whole string is the model id
 claude-sonnet-5              bare id: goes to the pinned PROVIDER (or BASE_URL); else an error
@@ -48,10 +48,10 @@ An unauthorized known prefix gives a login error when no provider is pinned. Oth
 A provider's own API key in the environment alone does **not** make `anthropic/...` or
 `deepseek/...` route. Log in, or pin the provider.
 
-The stock default is `"MODEL": "cpa/claude-opus-5-5"` (`defaults/settings.json`).
+The stock default is `"MODEL": "cpa/claude-opus-5-6"` (`defaults/settings.json`).
 `cpa` is not a builtin. It is a saved login for a CLIProxyAPI endpoint, present only in a home where one was added. On a fresh
 home with no `cpa` login, a run fails with
-`Model 'cpa/claude-opus-5-5' has no provider and no login.`
+`Model 'cpa/claude-opus-5-6' has no provider and no login.`
 
 ## Point js at an endpoint: pick one
 

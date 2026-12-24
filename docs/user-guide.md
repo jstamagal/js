@@ -72,7 +72,7 @@ option completes after the next install:
 `js completions bash|zsh|fish` prints one. Open a new shell to use it.
 
 ## Basic Configuration
-Built-in default model is `cpa/claude-opus-5-5` at effort `medium`; override it
+Built-in default model is `cpa/claude-opus-5-6` at effort `medium`; override it
 with `JS_MODEL`, `MODEL` in `~/.js/settings.json`, or `--model` for one run.
 
 Settings live in `~/.js/settings.json`, one JSON object in tabs and sections,
@@ -87,7 +87,7 @@ what it does, in the same layout: copy what you want to change.
   "_comment": "my settings",
   "model": {
     "model": {
-      "MODEL": "cpa/claude-opus-5-5",
+      "MODEL": "cpa/claude-opus-5-6",
       "EFFORT": "high"
     }
   },
@@ -109,7 +109,7 @@ js runs as it starts: `on` handlers, `alias`, `exec`.
 Picking a model for every run in a shell:
 
 ```bash
-export JS_MODEL="cpa/claude-opus-5-5"
+export JS_MODEL="cpa/claude-opus-5-6"
 js -p "summarize this repo"
 ```
 
@@ -413,7 +413,7 @@ above; `/fset -STATUS_FORMAT` goes back to it. A code with nothing to show
 takes the spaces before it with it, `%Cnn`, `%C`, `%{NAME}` and `%{*NAME}`
 colour what follows as in any format, and a code js does not know shows as
 written. For example `/fset STATUS_FORMAT "%c %m %e%|%w %$"` gives
-`[14:05] claude-opus-5-5 effort high      defaultagent/b61643c8 $1.20`.
+`[14:05] claude-opus-5-6 effort high      defaultagent/b61643c8 $1.20`.
 
 | Code | Shows | Format it is drawn through |
 |---|---|---|
@@ -780,15 +780,15 @@ every subagent the main agent's tasks started, at every depth, live:
 
 ```
 ── agents ──────────────────────────────────────────────────────────────────────────────────────────────
-Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-5/medium · ~/js
+Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-6/medium · ~/js
 Running · 2
-◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-5  3.0k in 300 out  2m10s
-  ● dig at a  shell just test, 3s                               t2.1  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
-  ‖ dig at b  held at its tool boundary; resume lets it carry on t2.2  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
-● survey the docs  shell just test, 0s                           t1.3  cpa/claude-opus-5-5  1.0k in 100 out  2m10s
+◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-6  3.0k in 300 out  2m10s
+  ● dig at a  shell just test, 3s                               t2.1  cpa/claude-opus-5-6  1.0k in 100 out  1m02s
+  ‖ dig at b  held at its tool boundary; resume lets it carry on t2.2  cpa/claude-opus-5-6  1.0k in 100 out  1m02s
+● survey the docs  shell just test, 0s                           t1.3  cpa/claude-opus-5-6  1.0k in 100 out  2m10s
 Finished · 1
-✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-5  2.0k in 200 out  2m10s
-  ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-5  1.0k in 100 out  1m58s
+✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-6  2.0k in 200 out  2m10s
+  ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-6  1.0k in 100 out  1m58s
 ```
 
 The top line counts them by state and sums their tokens. The main agent's

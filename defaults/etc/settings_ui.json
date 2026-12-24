@@ -222,7 +222,7 @@
       "label": "Chat Model",
       "help": "Used when you don't pass -m, as login/model.",
       "example": "deepseek/deepseek-flash",
-      "details": "The model that answers you when you don't pick one with -m, written login/model, like cpa/claude-opus-5-5. The part before the slash is a login you made with js --login or a provider js knows. A name with no slash goes to Default Provider, or with none set, to Server Address as an OpenAI-compatible server.",
+      "details": "The model that answers you when you don't pick one with -m, written login/model, like cpa/claude-opus-5-6. The part before the slash is a login you made with js --login or a provider js knows. A name with no slash goes to Default Provider, or with none set, to Server Address as an OpenAI-compatible server.",
       "when": "new_agents"
     },
     "EFFORT": {

@@ -89,7 +89,7 @@ def main() -> int:
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", args.rows, args.cols, 0, 0))
     child = subprocess.Popen(
-        [sys.executable, "-m", "js", "--home", str(home / ".js"), "-m", "claude-sonnet-5-5"],
+        [sys.executable, "-m", "js", "--home", str(home / ".js"), "-m", "claude-sonnet-5-6"],
         stdin=slave, stdout=slave, stderr=slave, env=env, cwd=home, start_new_session=True)
     os.close(slave)
     drawn = bytearray()
