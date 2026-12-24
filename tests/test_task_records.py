@@ -126,7 +126,7 @@ def test_holders_names_another_process_that_holds_the_chat(tmp_path):
     other = subprocess.Popen([sys.executable, "-c", hold, str(chat)], stdout=subprocess.PIPE, text=True)
     try:
         assert other.stdout.readline().strip() == "held"
-        with oslock.hold_chat(chat):
+        with oslock.ChatHold(chat):
             assert oslock.holders(chat) == [other.pid]
     finally:
         other.kill()

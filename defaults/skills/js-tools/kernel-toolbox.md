@@ -1,6 +1,6 @@
 # kernel and toolbox
 
-Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `python_kernel_bridge.py` (the `tools` socket server), `python_kernel_client.py` (the in-kernel client; standard library only, so it works in the jail), `js/toolkit/toolbox.py`, `js/kernel_display.py` (terminal render only). Contracts: `defaults/tool_descriptions/kernel.md`, `toolbox.md`. Tests: `tests/test_kernel_toolbox.py`, `tests/test_kernel_tools_bridge.py`.
+Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `python_kernel_bridge.py` (the `tools` socket server), `python_kernel_client.py` (what js runs inside the kernel: the `tools` client, and the namespace listing, `export` and `load` js asks for; standard library only, so it works in the jail), `js/toolkit/toolbox.py`, `js/kernel_display.py` (terminal render only). Contracts: `defaults/tool_descriptions/kernel.md`, `toolbox.md`. Tests: `tests/test_kernel_toolbox.py`, `tests/test_kernel_tools_bridge.py`.
 
 **Neither tool is on the stock `defaultagent`.** Add `kernel:eager` and `toolbox:eager` (or `:lazy`) to `agent.yaml`. The `js init` scaffold already lists them. `kernel` is removed from the surface when `jupyter_client`/`ipykernel` are missing. `toolbox` stays, and can still `save` with an explicit `source`.
 
@@ -38,7 +38,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
 A finished cell ends with:
 - `DEFINED <names>`: every new visible name, including imports and plain values. Callables carry their signature.
 - `GONE <names>`: names that were deleted.
-- `NAMESPACE <names>`: functions and classes defined in `__main__`, read from the live kernel on every call. This is the record of what the session has built.
+- `NAMESPACE <names>`: functions and classes defined in `__main__`, read from the live kernel on every call: the listing travels in the cell's own reply (a `user_expressions` entry), and is asked for separately only after a cell that raised. This is the record of what the session has built.
 
 A running cell ends `HANDLE <id> RUNNING`. Empty `code` returns just `NAMESPACE`.
 
@@ -147,8 +147,9 @@ print("\n".join(big))
 - `list` prints `name rN [label] model -> model`. A broken file is marked `BROKEN: …`.
 - `history name=X` prints each revision's date, model and note, plus `restorable: r1, r2`.
 - `restore name=X revision=N` writes revision N back as a new revision.
+- Both take the copy this project loads; `scope=global` (or `local`) takes the copy in that scope when the name exists in both.
 
-**Seeding.** With `TOOLBOX_SEED_EXAMPLES` on (the default), the first `list` or `load` copies `js/toolkit/toolbox_examples/word_frequencies.py` to `<home>/bin/` once.
+**Seeding.** With `TOOLBOX_SEED_EXAMPLES` on (the default), the first `list` or `load` copies `js/toolkit/toolbox_examples/word_frequencies.py` to `<home>/bin/` once. `<home>/bin/.seeded` records that it had its turn, so a deleted example stays deleted.
 
 ### A full cycle (real output, abridged)
 

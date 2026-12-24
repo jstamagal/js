@@ -66,6 +66,7 @@ def _pick_model_into_state(state: ReplState) -> bool:
         provider_id=state.provider_id,
         provider_base_url=state.provider_base_url,
         provider_api_key=state.provider_api_key,
+        provider_headers=state.provider_headers,
         model=state.model,
     )
     if not selected:

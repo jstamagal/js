@@ -18,7 +18,7 @@ from turn_driver import config, one_turn, reply
 
 from js import cli, repl_state, runtime, turn_budget
 from js.config import from_env
-from js.memory import load_messages
+from js.memory import load_replay_messages
 from js.toolkit import ToolContext
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
@@ -145,7 +145,7 @@ class _Harness:
     def session(self) -> list[dict]:
         found = list((self.tmp_path / ".js" / "var" / "sessions").rglob("*.jsonl"))
         assert len(found) == 1, found
-        return load_messages(found[0])
+        return load_replay_messages(found[0])
 
 
 def test_steer_now_reaches_the_model_before_its_next_call(monkeypatch, tmp_path):

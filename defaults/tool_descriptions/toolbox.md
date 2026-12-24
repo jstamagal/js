@@ -35,7 +35,9 @@ Parameters:
   working in, and only this project sees it; fixing a tool updates it where it
   lives. Pass `scope=global` only when the user asks for the tool everywhere,
   in every project, and `scope=local` only when the user asks for a
-  project-only copy of a tool that is already global.
+  project-only copy of a tool that is already global. When a name has both a
+  global and a project copy, `history` and `restore` take the project's;
+  `scope=global` takes the global one.
 {{#if jail}}
   This run is jailed: a save goes to the jail's own toolbox, which later
   runs jailed at {{JAIL_DIR}} load too. `scope=global` is refused, and so is

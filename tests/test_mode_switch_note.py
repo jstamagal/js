@@ -12,7 +12,7 @@ from repl_driver import run_async, stub_screen, turn_stub
 from test_repl_harness import make_cfg
 
 from js import cli, conversation, memory, snippets
-from js.memory import load_messages
+from js.memory import load_replay_messages
 
 SESSION = "modeswitch"
 
@@ -65,7 +65,7 @@ def _notice(tmp_path, *turns):
 
 
 def _reminders(tmp_path, notice):
-    return [m for m in load_messages(_session_file(tmp_path)) if notice in str(m.get("content", ""))]
+    return [m for m in load_replay_messages(_session_file(tmp_path)) if notice in str(m.get("content", ""))]
 
 
 def test_one_shot_then_repl_carries_the_interactive_reminder_once(monkeypatch, tmp_path, home):

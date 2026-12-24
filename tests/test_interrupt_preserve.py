@@ -10,7 +10,7 @@ from repl_driver import run_async, turn_stub
 
 from js import cli
 from js.config import from_env
-from js.memory import append_message, load_messages
+from js.memory import append_message, load_replay_messages
 
 
 def _session_file(tmp_path):
@@ -39,7 +39,7 @@ def test_interrupt_keeps_partial_work_across_reload(monkeypatch, tmp_path):
 
     _drive_repl(monkeypatch, tmp_path, run_turn_stub)
 
-    reloaded = load_messages(_session_file(tmp_path))
+    reloaded = load_replay_messages(_session_file(tmp_path))
     # User prompt + the partial assistant turn survive; the orphaned tool_call is
     # healed with a synthetic result on load (so the next turn is valid).
     assert [m["role"] for m in reloaded] == ["user", "assistant", "tool"]
@@ -66,7 +66,7 @@ def test_turn_persistence_journals_mutated_history_without_overwriting(monkeypat
     run_async(monkeypatch, replace(from_env(), session_file=session_file), ["new work"], wait=True)
 
     assert [m["content"] for m in seen["messages"]][-3:] == ["after normalization", "new work", "partial work"]
-    assert load_messages(session_file) == seen["messages"]
+    assert load_replay_messages(session_file) == seen["messages"]
     assert session_file.read_bytes().startswith(seen["archived"])
 
 
@@ -77,4 +77,4 @@ def test_interrupt_with_no_work_drops_the_bare_prompt(monkeypatch, tmp_path):
     _drive_repl(monkeypatch, tmp_path, run_turn_stub)
 
     # Nothing worth keeping → the user prompt is rolled back on reload too.
-    assert load_messages(_session_file(tmp_path)) == []
+    assert load_replay_messages(_session_file(tmp_path)) == []

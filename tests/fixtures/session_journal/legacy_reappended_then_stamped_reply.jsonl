@@ -1,0 +1,24 @@
+{"id":"00023668","parent":null,"kind":"mark","ts":1700000000.0,"version":1,"marker":"compaction:{\"summary\": \"S0\", \"keep_from\": 1}"}
+{"id":"00023669","parent":null,"kind":"mark","ts":1700000001.0,"version":1,"marker":"rollback_to:x"}
+{"id":"0002366a","parent":null,"kind":"message","ts":1700000002.0,"version":1,"message":{"role":"user","content":"go"}}
+{"id":"0002366b","parent":null,"kind":"message","ts":1700000003.0,"version":1,"message":{"role":"assistant","content":"a4","reasoning_content":"t","reasoning_parts":[{"type":"thinking","signature":"s"}]}}
+{"id":"0002366c","parent":null,"kind":"message","ts":1700000004.0,"version":1,"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"shell","arguments":"{}"}}]}}
+{"id":"0002366d","parent":null,"kind":"message","ts":1700000005.0,"version":1,"message":{"role":"assistant","content":"a4","reasoning_content":"t","reasoning_parts":[{"type":"thinking","signature":"s"}]}}
+{"id":"0002366e","parent":null,"kind":"message","ts":1700000006.0,"version":1,"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"shell","arguments":"{}"}}]}}
+{"id":"0002366f","parent":null,"kind":"message","ts":1700000007.0,"version":1,"message":{"role":"assistant","content":"a4","reasoning_content":"t","reasoning_parts":[{"type":"thinking","signature":"s"}]}}
+{"id":"00023670","parent":null,"kind":"message","ts":1700000008.0,"version":1,"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"shell","arguments":"{}"}}]}}
+{"id":"00023671","parent":null,"kind":"message","ts":1700000009.0,"version":1,"message":{"role":"assistant","content":"a2","reasoning_content":"t"}}
+{"id":"00023672","parent":null,"kind":"message","ts":1700000010.0,"version":1,"message":{"role":"user","content":""}}
+{"id":"00023673","parent":null,"kind":"message","ts":1700000011.0,"version":1,"message":{"role":"user","content":""}}
+{"id":"00023674","parent":null,"kind":"message","ts":1700000012.0,"version":1,"message":{"role":"assistant","content":"","tool_calls":[{"id":"c2","type":"function","function":{"name":"shell","arguments":"{}"}},{"id":"c3","type":"function","function":{"name":"shell","arguments":"{}"}}]},"stamp":{"model":"c","provider":"p","reasoning":null}}
+{"id":"00023675","parent":null,"kind":"message","ts":1700000013.0,"version":1,"message":{"role":"tool","tool_call_id":"c2","name":"shell","content":"ok"}}
+{"id":"00023676","parent":null,"kind":"message","ts":1700000014.0,"version":1,"message":{"role":"tool","tool_call_id":"c3","name":"shell","content":"ok"}}
+{"id":"00023677","parent":null,"kind":"message","ts":1700000015.0,"version":1,"message":{"role":"user","content":"continue"}}
+{"id":"00023678","parent":null,"kind":"message","ts":1700000016.0,"version":1,"message":{"role":"assistant","content":"","tool_calls":[{"id":"c4","type":"function","function":{"name":"shell","arguments":"{}"}},{"id":"c5","type":"function","function":{"name":"shell","arguments":"{}"}}]}}
+{"id":"00023679","parent":null,"kind":"message","ts":1700000017.0,"version":1,"message":{"role":"tool","tool_call_id":"c4","name":"shell","content":"v6"}}
+{"id":"0002367a","parent":null,"kind":"message","ts":1700000018.0,"version":1,"message":{"role":"tool","tool_call_id":"c5","name":"shell","content":"v5"}}
+{"id":"0002367b","parent":null,"kind":"mark","ts":1700000019.0,"version":1,"marker":"rollback_to:13"}
+{"id":"0002367c","parent":null,"kind":"message","ts":1700000020.0,"version":1,"message":{"role":"assistant","content":"x","tool_calls":[{"id":"c6","type":"function","function":{"name":"shell","arguments":"{}"}},{"id":"c7","type":"function","function":{"name":"shell","arguments":"{}"}},{"id":"c1","type":"function","function":{"name":"shell","arguments":"{}"}}]}}
+{"id":"0002367d","parent":null,"kind":"message","ts":1700000021.0,"version":1,"message":{"role":"tool","tool_call_id":"c6","name":"shell","content":"ok"}}
+{"id":"0002367e","parent":null,"kind":"message","ts":1700000022.0,"version":1,"message":{"role":"tool","tool_call_id":"c1","name":"shell","content":"v1"}}
+{"id":"0002367f","parent":null,"kind":"message","ts":1700000023.0,"version":1,"message":{"role":"tool","tool_call_id":"c7","name":"shell","content":"ok"}}
