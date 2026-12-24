@@ -850,9 +850,6 @@ class DefaultsView(RowsView):
         return [[("quiet", elide(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
                 *lines]
 
-    def title(self) -> Line:
-        return [("title", self._title)]
-
     def body(self, room: int, height: int) -> Body:
         return self.settings_body(room, height, [])
 
