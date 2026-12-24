@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from prompt_toolkit import renderer
 from prompt_toolkit.application import Application, get_app, run_in_terminal
-from prompt_toolkit.application.current import set_app
+from prompt_toolkit.application.current import create_app_session, set_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
@@ -1356,7 +1356,8 @@ def snapshot(app: Application) -> str:
     painted = Screen()
 
     async def paint() -> None:
-        with set_app(app):
+        # A session of its own: the one it would share is where the REPL's thread looks up which app a key is for.
+        with create_app_session(), set_app(app):
             app.layout.container.write_to_screen(
                 painted, MouseHandlers(), WritePosition(0, 0, size.columns, size.rows), "", False, None)
             painted.draw_all_floats()
