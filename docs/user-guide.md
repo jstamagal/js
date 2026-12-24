@@ -165,7 +165,8 @@ T3 supplies the working directory and any session MCP servers. Each ACP
 session has its own saved js conversation, so T3 can resume it after a
 reconnect. A client can also list and open the project's saved chats, the ones
 of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
-Deleting one there takes it off the client's list and keeps it in js.
+Deleting one there takes it off the client's list and keeps it in js. A prompt
+to a chat that is open in a terminal is refused until that js is closed.
 
 The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
 menu your skills. `$NAME` anywhere in what you type loads that skill. Any other

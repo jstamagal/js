@@ -900,7 +900,8 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     """One turn with no REPL: -p PROMPT, piped stdin as the prompt or beside it,
     `-f -` attaching stdin, -f files alone as the prompt, or the agent's own
     exchanges when they are the prompt: no -p and nothing piped."""
-    os.environ["JS_MODE"] = "headless"
+    # A protocol client's user is there to answer, as in the REPL.
+    os.environ["JS_MODE"] = "headless" if prompt_run.prompt_client.get() is None else "repl"
     stdin_attachment = None
     files: list = args.files
     if pieces := args.pieces:

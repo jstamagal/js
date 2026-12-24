@@ -269,7 +269,7 @@ def last_stamp(session_file: Path) -> dict[str, Any] | None:
 
 
 # A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
-_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\]+)")
+_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)")
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: list[dict]) -> None:

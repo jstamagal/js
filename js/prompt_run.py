@@ -154,6 +154,11 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
     except run_assembly.RunNotSettled as exc:
         msgs.warn(msgs.FAILED, error=exc.shown)
         return 2
+    if inputs.client is not None and (held := session_catalog.read_only(opened.config.session_file)) is not None:
+        # Its user would not know that a copy took the turn.
+        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=held.pid, path=session_store.chat_of(held.held))
+        session_catalog.close_read_only(opened.config.session_file)
+        return 2
     if inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None:
         session_catalog.announce_generated_session(opened.config)
     for notice in opened.notices:
@@ -416,18 +421,23 @@ class _Run:
         sent = self.control is None and not taken and inputs.prompt is not None
         message = self._user_message() if sent else None
         if inputs.save:
-            M.record_turn_mode(cfg.session_file, "-p")
+            M.record_turn_mode(cfg.session_file, self._turn_mode)
         if message is not None:
             repl_state.emit_repl_event(self.state, self.telemetry, "input", text=inputs.prompt,
                                        attachments=[each for each in inputs.files if isinstance(each, str)])
             await self._turn(message, inputs.prompt)
+
+    @property
+    def _turn_mode(self) -> str:
+        """The mode the model is told of: a protocol client's user is there, as in the REPL."""
+        return "-p" if self.inputs.client is None else "repl"
 
     def _user_message(self) -> dict:
         """The message the prompt sends: its attachments, and the notes on a
         switch of mode or model and on what opening the run found."""
         inputs, cfg, chat, settled = self.inputs, self.cfg, self.chat, self.opened.settled
         # The settled config still names the session that a -n run reads.
-        notes = [note for note in (conversation.mode_switch_note(cfg, "-p"),
+        notes = [note for note in (conversation.mode_switch_note(cfg, self._turn_mode),
                                    conversation.model_switch_note(settled.config),
                                    *self.opened.reminders) if note]
         # The notes follow the attachments, and take their room first.

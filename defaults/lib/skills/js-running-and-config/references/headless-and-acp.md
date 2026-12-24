@@ -210,9 +210,13 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   that they are the REPL's; `/text` that is no command goes to the model.
 - **Sessions**: `session/new` makes a uuid4 hex id and the chat
   `var/sessions/<project of cwd>/<id>/`. No shared or constant session name:
-  each ACP session is its own chat. `cwd` must be an existing absolute dir.
+  each ACP session is its own chat. Any other chat's id is
+  `<project of cwd>/<name>`, as a REPL name can be in two projects
+  (`acp_sessions.id_of`). `cwd` must be an existing absolute dir.
+- **A chat another js has open**: the prompt fails with `CHAT_OPEN_ELSEWHERE`
+  and nothing runs; only `-p` and the REPL go on in a copy.
 - **Each prompt is a fresh worker process**:
-  `python -I -m js.acp_turn <options> --session=<id> --json-stream -p -` in
+  `python -I -m js.acp_turn <options> --session=<name> --json-stream -p -` in
   the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell
   and kernel handles do not. One prompt at a time per session (flock on
   `<chat>/model`); a second gets "already running".
@@ -260,7 +264,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 
 | Signal | Value |
 |---|---|
-| `JS_MODE` env | `headless` for `-p`, pipes, `-f`, exchanges and every ACP turn; `repl` in the REPL. Unset for `--commit`, `--bench`, the ACP server process, listings. Inherited by tools. |
+| `JS_MODE` env | `headless` for `-p`, pipes, `-f` and exchanges; `repl` in the REPL and an ACP turn, whose user is there to answer. Unset for `--commit`, `--bench`, the ACP server process, listings. Inherited by tools. |
 | envctx line | ` mode=<JS_MODE>` in the `user=… shell=… pkg=…` line when set; ` confined=DIR` under `-C`. |
 | `JS_JAIL` | DIR under `-C`, in js's own env (the shell tool's env filter drops it). |
 | `JS_NOENV=1` | env context skipped (`--no-env`, `--chat`, `--you-are`, `--system-prompt-file`). |

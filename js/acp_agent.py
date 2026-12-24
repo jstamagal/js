@@ -365,16 +365,16 @@ class Agent:
         """Take a session off `session/list`. js keeps the chat, unless it is empty."""
         session = self.sessions.get(session_id)
         await self.close_session(session_id)
-        chats = [acp_sessions.marker(session.cwd, session_id)] if session is not None else [
-            folder / session_id for folder in session_store.folders() if session_store.name_problem(session_id) is None]
-        for chat in chats:
+        chat = acp_sessions.find(session_id) if session is None else acp_sessions.marker(session.cwd, session_id)
+        if chat is not None:
             acp_sessions.hide(chat)
         return acp.DeleteSessionResponse()
 
     def _reopen(self, session_id: str, path: Path, mcp_servers: list | None) -> list[acp.SessionConfigOptionSelect]:
         """Take up a saved chat: its options."""
         chat = acp_sessions.marker(path, session_id)
-        if not chat.is_dir():
+        # A turn runs in the project of its folder.
+        if not chat.is_dir() or chat.parent != session_store.project_folder(path):
             raise RequestError.resource_not_found(session_id)
         _restored(chat)
         session = self.sessions.get(session_id)
@@ -461,7 +461,7 @@ class Agent:
         try:
             while True:
                 await run_turn(
-                    cwd=session.cwd, session_id=session_id, text=text, options=options,
+                    cwd=session.cwd, session_id=marker.name, text=text, options=options,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
                     steers=steers, files=files, typed=typed,
                 )

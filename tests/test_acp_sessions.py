@@ -1,12 +1,15 @@
 """The saved chats an ACP client lists, opens, closes and deletes."""
 
 import asyncio
+import shutil
 
-from acp import schema as acp
+import pytest
+from acp import RequestError, schema as acp
 from test_acp_stdio import model_server
 from test_acp_turn import _call, _Client, _said, _script, _workspace
+from test_read_only_chat import _hold, _release
 
-from js import acp_agent, session_store
+from js import acp_agent, messages as msgs, paths, session_store
 
 
 def _agent():
@@ -109,3 +112,79 @@ def test_a_replayed_call_through_tool_discovery_is_the_tool_it_ran(tmp_path, mon
 
         live, replayed = asyncio.run(run())
     assert replayed == live
+
+
+def test_a_fork_has_the_files_its_history_names(tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="seq 1 300000"), ({"content": "Long."}, "stop"))
+    with model_server(replies) as (base_url, _requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+
+        async def run():
+            agent, _ = _agent()
+            source = (await agent.new_session(str(workspace))).session_id
+            image = acp.ImageContentBlock(type="image", mime_type="image/png", data="iVBORw0KGgo=")
+            await agent.prompt(source, [*_said("count"), image])
+            return source, (await agent.fork_session(source, str(workspace))).session_id
+
+        source, fork = [session_store.project_folder(workspace) / each for each in asyncio.run(run())]
+    for folder in ("attachments", paths.TOOL_RESULTS_DIR):
+        named = [each.name for each in (source / folder).iterdir()]
+        assert named
+        assert [each.name for each in (fork / folder).iterdir()] == named
+    assert f"{source}/" not in (fork / "session.jsonl").read_text()
+
+
+def test_chats_of_the_same_name_in_two_projects_are_two_sessions(tmp_path, monkeypatch):
+    with model_server(lambda _body, number: ({"content": f"Reply {number}."}, "stop")) as (base_url, requests):
+        first = _workspace(tmp_path, monkeypatch, base_url)
+        second = tmp_path / "second"
+        second.mkdir()
+
+        async def run():
+            agent, _ = _agent()
+            for project in (first, second):
+                made = (await agent.new_session(str(project))).session_id
+                await agent.prompt(made, _said(f"in {project.name}"))
+                folder = session_store.project_folder(project)
+                shutil.move(folder / made, folder / "repl-2026-01-01-10-00")
+            agent, _ = _agent()
+            ids = {each.cwd: each.session_id for each in (await agent.list_sessions()).sessions}
+            for project in (first, second):
+                await agent.load_session(ids[str(project)], str(project))
+            await agent.prompt(ids[str(first)], _said("more"))
+            # One that is open here, and one that is not.
+            await agent.delete_session(ids[str(first)])
+            left = [[each.cwd for each in (await agent.list_sessions()).sessions]]
+            with pytest.raises(RequestError):
+                await agent.load_session(ids[str(second)], str(first))
+            agent, _ = _agent()
+            await agent.delete_session(ids[str(second)])
+            return [*left, (await agent.list_sessions()).sessions]
+
+        assert asyncio.run(run()) == [[str(second)], []]
+    history = str(requests[-1][1]["messages"])
+    assert "in workspace" in history
+    assert "in second" not in history
+
+
+def test_a_prompt_to_a_chat_another_js_has_open_is_refused(tmp_path, monkeypatch):
+    with model_server(lambda _body, number: ({"content": f"Reply {number}."}, "stop")) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+
+        async def run():
+            agent, _ = _agent()
+            session = (await agent.new_session(str(workspace))).session_id
+            await agent.prompt(session, _said("first"))
+            chat = session_store.project_folder(workspace) / session
+            before = (chat / "session.jsonl").read_bytes()
+            other = _hold(chat)
+            try:
+                with pytest.raises(RequestError) as refused:
+                    await agent.prompt(session, _said("second"))
+            finally:
+                _release(other)
+            assert str(refused.value) == msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat)
+            assert (chat / "session.jsonl").read_bytes() == before
+
+        asyncio.run(run())
+    assert len(requests) == 1

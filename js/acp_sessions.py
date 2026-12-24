@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from datetime import UTC, datetime
@@ -38,13 +39,31 @@ _USER = re.compile(r"<(user[\w-]*)>(.*?)</\1>", re.DOTALL)
 _SKILL = re.compile(r'\s*<skill_content name="[^"]+">.*?</skill_content>\s*', re.DOTALL)
 
 
-def marker(cwd: Path, session_id: str) -> Path:
-    """The directory of chat ``session_id`` of ``cwd``'s project, where the
-    worker's `--session` finds it. Its `model` and `attachments/` sit beside
-    its record."""
-    if session_store.name_problem(session_id) is not None:
+def id_of(folder: str, name: str) -> str:
+    """The session id of chat ``name`` in the project directory ``folder``.
+    A name js gives by the clock is the same in two projects."""
+    return name if ACP_NAME.fullmatch(name) else f"{folder}/{name}"
+
+
+def marker(cwd: Path | None, session_id: str) -> Path:
+    """The directory of the chat ``session_id`` (`id_of`); one that names no
+    project is in ``cwd``'s. Its `model` and `attachments/` sit beside its
+    record."""
+    folder, named, name = session_id.rpartition("/")
+    good = session_store.is_folder_name(folder) and session_store.name_problem(folder) is None if named else (
+        ACP_NAME.fullmatch(name))
+    if not good or session_store.name_problem(name) is not None:
         raise RequestError.invalid_params({"message": "Invalid session ID"})
-    return session_store.project_folder(cwd) / session_id
+    return (paths.sessions_root() / folder if named else session_store.project_folder(cwd)) / name
+
+
+def find(session_id: str) -> Path | None:
+    """The chat of a session this process has not opened. A `session/new` name
+    is in one project only, whichever it is."""
+    if "/" in session_id:
+        return marker(None, session_id)
+    return next((chat for folder in session_store.folders()
+                 if ACP_NAME.fullmatch(session_id) and (chat := folder / session_id).is_dir()), None)
 
 
 def _shown(row: dict) -> bool:
@@ -64,13 +83,14 @@ def listed(cwd: str | None, cursor: str | None) -> acp.ListSessionsResponse:
         before = float(cursor) if cursor else float("inf")
     except ValueError as exc:
         raise RequestError.invalid_params({"message": "Invalid cursor"}) from exc
+    cwd = cwd and str(Path(cwd).resolve())
     session_index.catch_up()
     rows = [row for row in session_binary.run_json(["list", "--home", str(paths.home())])
             if row["mtime"] < before and (cwd is None or row.get("cwd") == cwd) and _shown(row)]
     page = sorted(rows, key=lambda row: -row["mtime"])[:PAGE]
     return acp.ListSessionsResponse(
         sessions=[acp.SessionInfo(
-            session_id=row["name"], cwd=row["cwd"], title=row.get("title") or _first_words(Path(row["path"])),
+            session_id=id_of(row["folder"], row["name"]), cwd=row["cwd"], title=row.get("title") or _first_words(Path(row["path"])),
             updated_at=datetime.fromtimestamp(row["mtime"], UTC).isoformat()) for row in page],
         next_cursor=repr(page[-1]["mtime"]) if len(rows) > PAGE else None)
 
@@ -121,9 +141,22 @@ def fork(chat: Path, copy: Path, cwd: Path) -> None:
     else:
         start = session_catalog.first_metadata(record_file) or {}
         branch = session_catalog.branch_session(record_file, last, cwd=cwd, agent=start.get("agent"), mode="-p")
+        _own_attachments(chat, copy, branch)
         shutil.move(session_store.chat_of(branch), copy)
     if (chat / "model").exists():
         shutil.copyfile(chat / "model", copy / "model")
+
+
+def _own_attachments(chat: Path, copy: Path, branch: Path) -> None:
+    """Give ``branch``, which becomes ``copy``, the files attached in ``chat``.
+    A message names one by its whole path, so the branch's names its own."""
+    if not (chat / "attachments").is_dir():
+        return
+    theirs, ours = (json.dumps(f"{each.resolve()}/attachments/")[1:-1] for each in (chat, copy))
+    record = branch.read_text(encoding="utf-8")
+    if theirs in record:
+        shutil.copytree(chat / "attachments", session_store.chat_of(branch) / "attachments", dirs_exist_ok=True)
+        branch.write_text(record.replace(theirs, ours), encoding="utf-8")
 
 
 async def replay(chat: Path, updates: TurnUpdates) -> None:
