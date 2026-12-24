@@ -355,9 +355,6 @@ FAILED = Message("{error}")
 ERROR_OF_KIND = Message("{kind}: {error}", banner=False)
 # A provider's failure: the HTTP status it stands for and the provider's message.
 ERROR_OF_STATUS = Message("{status} {error}", banner=False)
-# After a provider's refusal of a model id js does not know as a short name.
-ERROR_NO_MODEL = Message(
-    "{error}. {model!r} is no short name of js either: {names}. `js models` prints every model.", banner=False)
 FAILED_WARN = Message("{error}")
 # A command's refusal that is not an entry of its own: a settings verb's
 # complaint, or a script line's.
@@ -3137,6 +3134,9 @@ ROLE_EMPTY_ANSWER = "it answered nothing"
 ROLE_ENTRY_FAILED = "failed ({error})"
 
 ROLE_ENTRY_NO_LOGIN = "has no login"
+
+# After a provider's refusal of a model named by one word.
+MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js models` prints every model."
 
 ROLE_ENTRY_UNLISTED = "is on no login's list"
 

@@ -246,8 +246,9 @@ def request_failure(exc: BaseException, *, provider: str | None, limits: StreamL
     ConnectTimeoutError. The provider SDKs wrap transport errors raised while
     sending the request; one raised mid-stream (a peer closing inside a
     chunk) arrives as the raw httpx2 error and becomes the SDK's connection
-    error. A refused model that was named by one word, which could be meant as
-    a short name but is none, is its `refused_word`."""
+    error. When the provider has no such model and it was named by one word,
+    which could be meant as a short name, ``added`` lists those, and so does
+    the error's text: an agent that wrote the word reads only that."""
     if limits.connect is not None and _connect_timeout(exc):
         return ConnectTimeoutError(limits.connect, provider=provider)
     if isinstance(exc, httpx2.TransportError):
@@ -261,7 +262,8 @@ def request_failure(exc: BaseException, *, provider: str | None, limits: StreamL
     if isinstance(exc, ai.ProviderAPIError):
         exc.is_retryable = retryable(exc)
         if model_id and "/" not in model_id and model_roles.short_name(model_id) is None and _refuses_model(exc, model_id):
-            exc.refused_word = model_id
+            exc.added = msgs.MODEL_NO_SHORT_NAME.format(model=model_id, names=model_roles.short_names_line())
+            exc.args = (f"{str(exc).rstrip('.')}. {exc.added}",)
     return exc
 
 
