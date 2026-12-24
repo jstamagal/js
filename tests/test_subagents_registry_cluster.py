@@ -238,28 +238,14 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
 # Item 4 — a subagent's registry offers no model override
 # --------------------------------------------------------------------------
 
-def _capture_flags(monkeypatch) -> list[tuple[str, ...]]:
-    seen: list[tuple[str, ...]] = []
-    real = registry_mod.build_default_registry
+def test_a_subagents_task_tool_offers_no_model_override():
+    # Only the main agent picks a subagent's model.
+    main = registry_mod.registry_for_roots(None)
+    assert "model" in main.resolve("task").params
 
-    def spy(prompts_root=None, flags=("model_override",), **kwargs):
-        seen.append(tuple(flags))
-        return real(prompts_root, flags=flags, **kwargs)
+    task = subagents._own_task_tool(main, None, None).resolve("task")
 
-    monkeypatch.setattr(registry_mod, "build_default_registry", spy)
-    return seen
-
-
-@pytest.mark.parametrize("locked", [True, False])
-def test_the_registry_a_subagent_selects_from_offers_no_model_override(monkeypatch, locked):
-    # Only the main agent picks a subagent's model; the task and agent tools
-    # its subagents get are built without the `model_override` flag.
-    seen = _capture_flags(monkeypatch)
-    ctx = _ctx()
-    ctx.config = types.SimpleNamespace(lock_subagent_model=locked, prompt_roots=None)
-
-    assert _task(ctx, ["do it"]) == "ran do it"
-    assert seen == [()]
+    assert not {"model", "reasoning"} & task.params.keys()
 
 
 # --------------------------------------------------------------------------

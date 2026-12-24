@@ -968,7 +968,6 @@ def build_default_registry(
 ) -> ToolRegistry:
     """Assemble the supplied suites, using the stock surface by default; the
     agent roots give the task tool its list (`described_agents`)."""
-    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
@@ -978,7 +977,7 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
+            ("meta", (*skill.tools(), task_tool(prompts_root, flags))),
             ("media", generate.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
@@ -989,6 +988,12 @@ def build_default_registry(
             ("board", bus_tools.board_tools()),
         )
     return _registry_from_tools(tuple(replace(tool, source=source) for source, tools in suites for tool in tools))
+
+
+def task_tool(prompts_root: Path | Sequence[Path] | None, flags: tuple[str, ...]) -> Tool:
+    """The task tool, listing the agents the agent roots hold now."""
+    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
+    return subagents.tools(flags, agents=described_agents(by_id))[0]
 
 
 def stock_registry() -> ToolRegistry:

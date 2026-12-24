@@ -210,6 +210,17 @@ def _starts_subagents(registry: Any) -> bool:
     return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
 
 
+def _own_task_tool(registry: Any, roots: Any, patterns: tuple[str, ...] | None) -> Any:
+    """``registry`` with a subagent's task tool in place of the main agent's:
+    it offers no model or reasoning (`offers_model`), and lists the agents
+    ``roots`` hold now."""
+    from .registry import task_tool
+
+    mine = narrowed(task_tool(roots or None, ()), patterns)
+    return replace(registry, tools=tuple(
+        replace(mine, source=tool.source) if is_fan_out_handler(tool.handler) else tool for tool in registry.tools))
+
+
 def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegates: bool) -> str:
     """The note a subagent's system prompt opens with: who started it and
     how many with it, at what depth, when it can start subagents how many it
@@ -430,6 +441,8 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                                     tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
         registry = _without_fan_out(registry)
+    elif _starts_subagents(registry):
+        registry = _own_task_tool(registry, getattr(parent_cfg, "prompt_roots", None), prompt_spec.subagents)
     return _Settled(cfg, prompt_spec, bus_tools.with_board_tools(registry), model_from,
                     "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
@@ -440,9 +453,8 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     ``model_route`` when the owner picked a model for it. Called with the
     chat held; raises ValueError, and changes nothing, when it does not settle."""
     from .. import compaction, run_assembly
-    from .registry import build_default_registry
 
-    full_registry = build_default_registry(getattr(parent.config, "prompt_roots", None), flags=())
+    full_registry = run_assembly.registry_for(parent.config)
     try:
         # Off the loop: a short name can wait for a login's model list.
         settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
@@ -857,8 +869,7 @@ def _prepare_fan_out(
     if context.task_depth >= max_depth:
         raise task_jobs.Refused(f"ERROR: task recursion depth limit reached ({max_depth})")
 
-    from .. import persona as P
-    from .registry import build_default_registry
+    from .. import persona as P, run_assembly
 
     if any_agent:
         try:
@@ -877,9 +888,8 @@ def _prepare_fan_out(
         agent_id, refused = callable_agent(agent_id, roots)
         if refused:
             raise task_jobs.Refused(refused)
-    # The registry the new subagents select from. Their task tool offers no
-    # model or reasoning: only the main agent's do (`offers_model`).
-    full_registry = build_default_registry(getattr(parent_cfg, "prompt_roots", None), flags=())
+    # The registry the new subagents select from: the main agent's, built when js started.
+    full_registry = run_assembly.registry_for(parent_cfg)
     limit = _subagent_worker_cap(context)
     call = _Call(kind, resumed)
     more = {**({"reasoning": reasoning} if reasoning else {}),
