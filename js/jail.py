@@ -1148,6 +1148,16 @@ def share_results(directory: Path) -> None:
     _RESULT_DIRS[Path(directory)] = None
 
 
+def shown_dir(directory: Path, chat: Path | None) -> Path:
+    """``directory``, where a tool leaves its pictures for ``chat``, shown to
+    the jail so they can be read back; with no chat, one of its name in the
+    scratch directory, which the jail shows."""
+    if chat is None and active() is not None:
+        return scratch_dir() / directory.name
+    share_results(directory)
+    return directory
+
+
 def _results_binds() -> list[Bind]:
     """The read-only binds of spilled tool results: every shared chat's, each
     made when missing. A run that saves no chat spills into the jail's own
