@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -35,7 +36,16 @@ ARIA2_EXECUTABLE = "aria2c"
 
 
 class DownloadError(RuntimeError):
-    """A byte transfer failed without publishing an incomplete destination."""
+    """A byte transfer failed without publishing an incomplete destination.
+    ``status`` is the HTTP status that refused it, when one did."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class DownloadTimeout(DownloadError):
+    """The transfer ran out of time; what it has is kept to go on from."""
 
 
 def resolve_binary(executable: str) -> str | None:
@@ -137,6 +147,21 @@ def _captured_tail(stream) -> str:
     return stream.read().decode("utf-8", errors="replace").strip()
 
 
+# The end of an aria2c error line says what happened, before any advice.
+_ARIA2_CAUSE = re.compile(r"errorCode=\d+ (?!URI=)(.+?)(?= aria2 will resume | \d\d/\d\d |$)")
+# The statuses aria2c tells by its exit code alone.
+_ARIA2_STATUS = {3: 404, 24: 401}
+
+
+def _aria2_failure(code: int, said: str, url: str) -> DownloadError:
+    """Why aria2c exited with ``code``, from what it ``said``."""
+    named = re.search(r"\bstatus=(\d{3})\b", said)
+    cause = _ARIA2_CAUSE.search(said)
+    return DownloadError(
+        f"aria2c could not download {url}: {cause[1] if cause else said or 'it gave no reason'} (exit {code})",
+        status=int(named[1]) if named else _ARIA2_STATUS.get(code))
+
+
 def _stop_process(process: subprocess.Popen[bytes]) -> None:
     process.terminate()
     try:
@@ -161,7 +186,7 @@ def _wait_for_aria2(process: subprocess.Popen[bytes], partial: Path, *, url: str
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             _stop_process(process)
-            raise DownloadError(f"aria2c timed out after {timeout_s:g}s downloading {url}")
+            raise DownloadTimeout(f"aria2c timed out after {timeout_s:g}s downloading {url}")
         # Only a size limit needs a look at the file while it grows.
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=remaining if max_bytes is None else min(0.05, remaining))
@@ -264,7 +289,7 @@ def _fetch_partial(binary: str, url: str, partial: Path, *, deadline: float, tim
                 _stop_process(process)
             raise
         if process.returncode != 0:
-            detail = " ".join((_captured_tail(stderr) or _captured_tail(stdout)).split()) or "no diagnostic output"
-            raise DownloadError(f"aria2c exited {process.returncode} downloading {url}: {detail}")
+            said = " ".join((_captured_tail(stderr) or _captured_tail(stdout)).split())
+            raise _aria2_failure(process.returncode, said, url)
     if not partial.is_file():
         raise DownloadError(f"aria2c exited 0 but wrote no file downloading {url}")

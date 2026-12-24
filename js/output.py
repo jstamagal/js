@@ -10,8 +10,8 @@ See docs/nonblocking-windows.md.
 
 The loop's events, and their fields:
 
-    tool_call      call, name, args, malformed, context, traced, deferred
-    tool_result    call, name, args, result, malformed, context, view, screen, traced
+    tool_call      call, name, args, malformed, context, traced, deferred, call_id
+    tool_result    call, name, args, result, malformed, context, view, screen, traced, call_id
     tools_settle   (none): the run of quiet tool calls ends
     run_line       fields: the run line's "key=value" strings
     call_stats     label, elapsed_s, finish, tool_calls, tokens,
@@ -33,6 +33,7 @@ The loop's events, and their fields:
     retry_gave_up  n, error, label: retries made before the caller stopped,
                    and the failure that ended them
     user_echo      text
+    turn_rule      (none): a REPL turn is over
     subagent_start agent, kind (task/agent/background), label (what it is
                    for), handle (its node in the task tree, `t1.2`; ""
                    outside one), path (its run's path from the chat, as

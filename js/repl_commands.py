@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (
+    events,
     fset as _fset,
     jsrc_line,
     messages as msgs,
@@ -169,12 +170,24 @@ def _help_fset(name: str) -> str | None:
     return None
 
 
+def _help_on() -> None:
+    """`/help on`: the command's help text, and what `on ^EVENT` keeps back."""
+    command, printed = COMMANDS["on"], msgs.ON_KEEPS_BACK
+    _say_help(f"/{command.usage}", command.doc.words(), None, [
+        *textwrap.wrap(msgs.HELP_ON.words(), 72),
+        *(msgs.HELP_ON_EVENT.words(event=event, output=words) for event, words in printed.items()),
+        *textwrap.wrap(msgs.HELP_ON_NOTHING.words(
+            events=", ".join(event for event in events.CANONICAL_EVENT_NAMES if event not in printed)), 72)])
+
+
 def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
     topic, _, rest = arg.strip().partition(" ")
     if topic.lower() == "set":
         return _help_set(rest.strip())
     if topic.lower() == "fset":
         return _help_fset(rest.strip())
+    if topic.lower() == "on":
+        return _help_on()
     if topic.lower() == "window":
         repl_window_commands.say_lines(repl_window_commands.key_lines(repl_window_commands.keymap_of(state)))
         return None
@@ -217,7 +230,7 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 _ROWS: dict[str, Command] = {
-    "help": Command(_cmd_help, "help [set|fset NAME | window]", msgs.CMD_HELP),
+    "help": Command(_cmd_help, "help [set|fset NAME | on | window]", msgs.CMD_HELP),
     "load": Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path"),
     "alias": Command(_cmd_alias, "alias [name [command]]", msgs.CMD_ALIAS),
     **repl_settings_commands.COMMANDS,

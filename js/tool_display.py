@@ -683,6 +683,8 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
     colours = block.theme
     block.header(name, args, malformed=malformed)
     _program(block, name, args, level, preview)
+    if output.kept_back:
+        return
     # TOOL_DISPLAY 1 shows this in place of the result.
     said = _said_rows(name, args, colours)
     _capped(block, said, preview if level == 2 else len(said), block.panel)

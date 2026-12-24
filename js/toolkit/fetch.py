@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import errno
 import html
+import http.client
 import json
 import mimetypes
 import os
 import re
 import secrets
+import socket
+import ssl
+import string
 import tempfile
 import time
 import urllib.error
@@ -20,16 +25,18 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .. import output, paths
+from .. import messages as msgs, output, paths
+from ..text_bytes import elide
 from ..tool_binaries import (
     ARIA2_EXECUTABLE,
     DownloadError,
+    DownloadTimeout,
     download_with_aria2,
     preserve_download_mode,
     resolve_binary,
     warn_urllib_fallback,
 )
-from .core import Tool, ToolContext
+from .core import Tool, ToolContext, current_registry
 from .descriptions import load_description
 from .file_bytes import read_regular_bytes
 from .fs import detect_visual_mime, image_marker
@@ -391,27 +398,167 @@ def _fetch_file_url(
     )
 
 
-# How much of an error response's body the model sees: an API's JSON error
-# (which field, which limit) is short; an HTML error page gets cut here.
+# How much of an error response the model sees: an API's own words, whole; of
+# a web page, which is mostly menus, the first line's worth.
 _ERROR_BODY_MAX = 16 * 1024
+_ERROR_PAGE_READ_MAX = 256 * 1024
+_ERROR_PAGE_WORDS = 300
+# A script or style, closed or cut off, and the tags of a link.
+_ERROR_PAGE_UNSHOWN_RE = re.compile(r"(?is)<(script|style)\b.*?(?:</\1\s*>|\Z)|</?a\b[^>]*>")
+
+# What a status means to the one who asked; one not here is told by its class.
+_STATUS_MEANS = {
+    304: "it has not changed since the copy you named",
+    400: "the server cannot make sense of the request",
+    403: "the server refuses this request",
+    404: "there is nothing at this URL",
+    405: "the server does not take {method} here",
+    407: "the proxy wants a login",
+    408: "the server gave up on a slow request",
+    410: "it was here and is gone for good",
+    429: "it was asked too often",
+    451: "it may not be shown where you are",
+}
+_DOWN = frozenset({502, 503, 504, *range(520, 528), 530})  # 52x: Cloudflare cannot reach the site
+
+# A User-Agent in a browser's form, which still names js: web firewalls refuse
+# any other. It is not the stock one, because Anubis (kernel.org,
+# freedesktop.org, archlinux.org) gives a Mozilla a puzzle to run, not the page.
+_BROWSER_FORM = "Mozilla/5.0 (X11; Linux x86_64) {agent}"
 
 
-def _http_error_text(exc: urllib.error.HTTPError) -> str:
-    """An HTTP error status as the model reads it: the status, the
-    Retry-After when the server sent one, and the body the server sent with
-    it, which is what says why the request failed."""
-    head = f"ERROR: HTTP {exc.code} {exc.reason or ''}".rstrip()
-    retry_after = exc.headers.get("Retry-After") if exc.headers is not None else None
-    if retry_after:
-        head += f" (Retry-After: {retry_after})"
+def _is_page(headers: Any) -> bool:
+    return "html" in _media_type(headers.get("Content-Type", ""))
+
+
+def _refuses_the_agent(exc: urllib.error.HTTPError) -> bool:
+    """Whether a web firewall may have refused the request for its User-Agent.
+    Cloudflare's check (`cf-mitigated`) refuses every program."""
+    if exc.code == 405:
+        return "x-amzn-waf-action" in exc.headers
+    return (exc.code == 403 and _is_page(exc.headers)
+            and "cf-mitigated" not in exc.headers and "Retry-After" not in exc.headers)
+
+
+def _answer(url: str, data: bytes | None, headers: dict[str, str], method: str, timeout_s: float,
+            context: ToolContext, opened: Connections) -> Any:
+    """The server's answer. A firewall that refuses js's own User-Agent is
+    asked once more under `_BROWSER_FORM`; ``headers`` keeps the one that got
+    the answer."""
+    deadline = time.monotonic() + timeout_s
     try:
-        raw = exc.read(_ERROR_BODY_MAX + 1) or b""
+        return urlopen(urllib.request.Request(url, data=data, headers=headers, method=method), timeout_s, opened)
+    except urllib.error.HTTPError as exc:
+        own = headers.get("User-Agent") == context.user_agent and not context.user_agent.startswith("Mozilla")
+        if not own or data is not None or method not in {"GET", "HEAD"} or not _refuses_the_agent(exc):
+            raise
+        exc.close()
+    headers["User-Agent"] = _BROWSER_FORM.format(agent=context.user_agent)
+    return urlopen(urllib.request.Request(url, headers=headers, method=method),
+                   max(0.001, deadline - time.monotonic()), opened)
+
+
+def _can_browse(context: ToolContext) -> bool:
+    """Whether the model can call `browse`, now or once it has loaded it."""
+    registry = current_registry() or context.tool_registry
+    return registry is not None and (
+        "browse" in registry.by_name or '"native:browse"' in getattr(registry, "unavailable_errors", {}).get("browse", ""))
+
+
+def _status_line(code: int, headers: Any, *, reason: str = "", method: str = "GET", keyed: bool = False,
+                 context: ToolContext) -> str:
+    """An HTTP status in one line: what it means here, and what to do next
+    where that is known. ``keyed`` is whether the request carried a login."""
+    if code in {301, 302, 303, 307, 308}:
+        why = "it redirects in a circle" if "infinite loop" in reason else "it redirects where fetch cannot follow"
+        reason = ""
+    elif code == 401:
+        why = "the login or key it was sent is not accepted" if keyed else "it wants a login or a key; send one with headers="
+    elif "cf-mitigated" in headers:
+        why = "Cloudflare lets only a person's browser in" + ("; it refuses browse too" if _can_browse(context) else "")
+    else:
+        why = _STATUS_MEANS.get(code) or (
+            "the server is down or overloaded" if code in _DOWN else
+            "the server failed, not the request" if code >= 500 else "the server does not accept the request")
+        if "x-amzn-waf-action" in headers:
+            why = _STATUS_MEANS[403]
+        if (code == 403 or "x-amzn-waf-action" in headers) and method == "GET" and _is_page(headers) and _can_browse(context):
+            why += "; browse, which is a browser, may get it"
+    wait = (headers.get("Retry-After") or "").strip()
+    if wait and wait != "0":
+        why += f"; it asks to wait {msgs.duration(int(wait))}" if wait.isdecimal() else f"; it asks to wait until {wait}"
+    if not reason:
+        with contextlib.suppress(ValueError):
+            reason = http.HTTPStatus(code).phrase
+    return f"ERROR: HTTP {code} {' '.join(reason.split())}".rstrip() + ": " + why.format(method=method)
+
+
+def _http_error_text(exc: urllib.error.HTTPError, *, method: str, raw: bool, headers: dict[str, str],
+                     context: ToolContext) -> str:
+    """An HTTP error as the model reads it: the status in one line, with the
+    first words of the page the server sent; or an API's body whole under it,
+    which is what says why the request failed. ``raw`` asks for a page whole."""
+    line = _status_line(exc.code, exc.headers, reason=str(exc.reason or ""), method=method,
+                        keyed=bool(credentials(headers)), context=context)
+    try:
+        sent = exc.read(_ERROR_PAGE_READ_MAX) or b""
     except Exception:  # noqa: BLE001 - the status alone is still worth returning
-        raw = b""
-    body = raw[:_ERROR_BODY_MAX].decode("utf-8", errors="replace").strip()
-    if len(raw) > _ERROR_BODY_MAX:
+        sent = b""
+    if not raw and (_is_page(exc.headers) or sent.lstrip()[:14].lower().startswith((b"<html", b"<!doctype html"))):
+        shown = _ERROR_PAGE_UNSHOWN_RE.sub(" ", sent.decode("utf-8", errors="replace"))
+        words = " ".join(_html_to_text(shown, "").split())
+        return f"{line}. The page says: {elide(words, _ERROR_PAGE_WORDS)}" if words else line
+    body = sent[:_ERROR_BODY_MAX].decode("utf-8", errors="replace").strip()
+    if len(sent) > _ERROR_BODY_MAX:
         body += f"\n[error body cut at {_ERROR_BODY_MAX} bytes]"
-    return f"{head}\n{body}" if body else f"{head}; the server sent no body"
+    return f"{line}\n{body}" if body else line
+
+
+def _timeout_text(host: str, *, save: bool, answered: bool, resumes: bool, context: ToolContext) -> str:
+    """The time limit that ran out, and what waits longer or goes on."""
+    seconds, name = ((context.download_timeout_s, "DOWNLOAD_TIMEOUT") if save
+                     else (context.fetch_timeout_s, "FETCH_TIMEOUT"))
+    what = f"{host} was not done sending after" if answered else f"{host} sent no answer in"
+    line = f"ERROR: timed out: {what} {seconds:g} s ({name})"
+    if resumes:
+        return f"{line}; the same call again goes on from what it has"
+    if not save and context.download_timeout_s > context.fetch_timeout_s:
+        return f"{line}; with save= it gets {context.download_timeout_s:g} s"
+    return line
+
+
+def _connection_text(exc: Exception, host: str, answered: bool) -> str | None:
+    """Why no whole answer came from ``host``; None when ``exc`` says something else."""
+    why = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(why, str):
+        return f"ERROR: {why}"
+    if isinstance(why, socket.gaierror):
+        if why.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", None)):
+            return f"ERROR: no such host: {host}"
+        return f"ERROR: could not look up {host}: {why.strerror}"
+    if isinstance(why, ssl.SSLCertVerificationError):
+        return f"ERROR: the certificate of {host} is not trusted: {why.verify_message}"
+    if isinstance(why, ssl.SSLError):
+        return f"ERROR: no TLS connection to {host}: {why.reason or why}"
+    if isinstance(why, ConnectionRefusedError):
+        return f"ERROR: {host} refused the connection: nothing answers on that port"
+    if isinstance(why, (ConnectionError, http.client.IncompleteRead, http.client.BadStatusLine)):
+        return f"ERROR: {host} closed the connection {'before it was done sending' if answered else 'without an answer'}"
+    if isinstance(why, OSError) and why.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+        return f"ERROR: no route to {host}: {why.strerror}"
+    return None
+
+
+def _ascii_url(url: str) -> str:
+    """``url`` as a request can carry it: a space or a letter outside ASCII
+    escaped, what is escaped already left alone."""
+    if url.isascii() and not re.search(r"[\x00-\x20\x7f]", url):
+        return url
+    parts = urllib.parse.urlsplit(url)
+    with contextlib.suppress(UnicodeError):
+        parts = parts._replace(netloc=parts.netloc.encode("idna").decode("ascii"))
+    return urllib.parse.urlunsplit(parts._replace(**{
+        name: urllib.parse.quote(getattr(parts, name), safe=string.punctuation) for name in ("path", "query", "fragment")}))
 
 
 def fetch(
@@ -439,6 +586,7 @@ def _fetch(
     save: str | None, context: ToolContext, opened: Connections, resolver: Callable[[str], str | None],
 ) -> str:
     timeout_s = context.download_timeout_s if save else context.fetch_timeout_s
+    answered = False
     try:
         method_name = (text_or_default(method, "GET") or "GET").upper()
         normalized_headers = _normalize_headers(headers, context.user_agent)
@@ -457,9 +605,10 @@ def _fetch(
                 return "ERROR: file:// fetch only supports GET"
             return _fetch_file_url(url, raw=raw, save_target=save_target, context=context)
 
-        req = urllib.request.Request(url, data=data, headers=normalized_headers, method=method_name)
+        url = _ascii_url(url)
         deadline = time.monotonic() + timeout_s
-        with urlopen(req, timeout_s, opened) as resp:
+        with _answer(url, data, normalized_headers, method_name, timeout_s, context, opened) as resp:
+            answered = True
             content_type = resp.headers.get("Content-Type", "")
             length = _content_length(resp.headers) if method_name != "HEAD" else None
             response_url = str(getattr(resp, "geturl", lambda: url)() or url)
@@ -480,6 +629,8 @@ def _fetch(
                 payload += chunk
                 if len(payload) > _DOWNLOAD_MAX_BYTES:
                     return too_large
+            if aria2c is None and length is not None and len(payload) != length:
+                raise DownloadError(f"incomplete response: expected {length} bytes, received {len(payload)}")
         if aria2c is not None:
             # aria2c downloads in pieces, faster where a server limits each
             # connection, and resumes what an earlier save left unfinished. It
@@ -507,13 +658,19 @@ def _fetch(
         return _format_payload(data=bytes(payload), content_type=content_type, raw=raw, context=context,
                                truncated=len(payload) > context.max_tool_result_bytes, base_url=response_url)
     except DownloadError as exc:
-        return f"ERROR: {exc}"
+        if isinstance(exc, DownloadTimeout):
+            return _timeout_text(opened.host, save=bool(save), answered=True, resumes=bool(save), context=context)
+        if exc.status is None:
+            return f"ERROR: {exc}"
+        return (_status_line(exc.status, {}, keyed=bool(credentials(normalized_headers)), context=context)
+                + ". It answered the first request and refused aria2c, which asks for the file in pieces")
     except urllib.error.HTTPError as exc:
-        return _http_error_text(exc)
+        return _http_error_text(exc, method=method_name, raw=bool(raw), headers=normalized_headers, context=context)
     except Exception as exc:  # noqa: BLE001
+        host = opened.host or urllib.parse.urlsplit(url).netloc.rpartition("@")[2]
         if isinstance(getattr(exc, "reason", exc), TimeoutError):
-            return f"ERROR: fetch timed out after {timeout_s} seconds"
-        return f"ERROR: {type(exc).__name__}: {exc}"
+            return _timeout_text(host, save=bool(save), answered=answered, resumes=False, context=context)
+        return _connection_text(exc, host, answered) or f"ERROR: {type(exc).__name__}: {exc}"
 
 
 def _fetch_is_read_only(args: dict[str, Any]) -> bool:

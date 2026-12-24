@@ -62,8 +62,17 @@ first and only then raises.
 
 - `on <event> <handler>` (jsrc or REPL): `setcmd.on_command` →
   `EventHooks.add`. The event name is normalized (lower case, `-`→`_`). A `^`
-  prefix is parsed into `EventHook.suppress`, which is only shown in listings.
-  The same hook twice is stored once.
+  prefix sets `EventHook.suppress`. The same hook twice is stored once.
+- `on ^EVENT` keeps back what js prints for the event: `EventHooks.keeps_back(name)`
+  asks it of a name in `events.DEFAULT_OUTPUT` (event → output events and messages).
+  `console.ConsoleSink.emit` asks once for every output event, through
+  `Telemetry.hooks`, which each turn sets to its table. What prints outside the
+  sink asks itself: the REPL's echo, its opening lines and its exit summary. A new
+  line js prints for an event goes through the sink, under a name in that table.
+  What js prints before its event (`events.PRINTED_FIRST`) waits in `EventHooks.hold`
+  until the handlers have run. A `^` handler that failed has its error printed by
+  `EventHooks.emit`, and gives the output back.
+  Failed and refused calls always show. Other sinks (`--json-stream`) get every event.
 - Dispatcher: in the REPL (`repl.py` `_event_dispatcher`), a handler is a REPL
   command line, expanded with `setcmd.expand_line`. Outside the REPL
   (`standalone_hooks.table`), only `stands_alone` commands are admitted, `/exec` among them.

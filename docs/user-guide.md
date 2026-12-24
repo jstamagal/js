@@ -221,7 +221,7 @@ REPL commands:
 /demo [group]...              a window drawing one of everything js shows, in the theme in force
 /save [server]                write your changes into ~/.js/settings.json (server: the saved login)
 /load <file>                  run each line of a file as a command
-/on [event command]           list or register event hooks
+/on [[^]event command]        list or register event hooks; /help on says what ^ keeps back
 /alias [name [command]]       list, show or define a command alias
 /exec <command>               run a shell command; its stdout goes with the next message
 /set EFFORT high
@@ -278,8 +278,38 @@ error stops the file and names the file and line.
 
 Handler text runs through the same table when the event fires. Handler errors
 are captured as event results and debug telemetry instead of aborting the
-turn. Nested event dispatch is skipped while a handler is already running. A
-`^` prefix on the event is kept with the hook and shown when hooks are listed.
+turn. Nested event dispatch is skipped while a handler is already running.
+
+`on ^EVENT command` runs the command and keeps back what js prints for that
+event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
+`/help on` prints this table:
+
+| Handler | js no longer prints |
+|---|---|
+| `^input` | the echo of your line, and `Steered` when it joins a running turn |
+| `^prompt` | the run line, the connection lines of `NET_DISPLAY` 3, the wait's count |
+| `^stream`, `^response` | the reply |
+| `^tool_call` | the row of the call, or the kernel's panel, its result with it |
+| `^tool_result` | the result; the row of the call stays |
+| `^turn_end` | the rule under the turn |
+| `^cancel` | the line that says the turn was interrupted |
+| `^session_start` | the opening lines of the REPL; notices and errors stay |
+| `^session_end` | the summary box, the Resume line and the Continue line |
+| `^pre_compact` | the lines that say a compaction starts |
+| `^post_compact` | the lines that say what it did |
+
+When a `^` handler fails (an unknown command, an `exec` that exits non-zero), its
+error is printed, `*** on ^response echo hi failed: …`, and what js prints for
+that event shows as if the handler were not there. A reply kept back for
+`^response` then comes whole, once it is complete.
+
+`^` changes nothing for `turn_start`, the `mcp_*` events and `error`. An error
+always shows, as do a refused or failed tool call and the reason a compaction
+was skipped. `^` is about what is printed, not what is done: the line is still
+sent, the tool still runs (exit 2 below refuses it), the history is still
+compacted, and the answer of a `-p` run is still its output. The `--json` and
+`--json-stream` records are the same with and without it. In a subagent's
+window only `^tool_call` counts, as only `tool_call` handlers run there.
 
 `exec CMD` runs `CMD` under `$SHELL -c` in the session's working directory and
 queues its stdout, if any, as one `<js-reminder>` on the next user message.
@@ -324,8 +354,8 @@ needs the REPL (`set`, `model`, `fset`, `alias`, `cd`, an alias name, ...) is
 reported once on stderr when it registers and never runs. A handler's output
 and its errors go to stderr, so stdout keeps only the answer, or the
 `--json`/`--json-stream` records. What `exec` would queue for the next user
-message is dropped: the run has no next message. Swarm agents run no `on`
-handlers.
+message is dropped: the run has no next message. A swarm agent's turns run
+these handlers too, as a `-p` run's do.
 
 `/alias name command` defines `/name`. `$*` in the command is replaced by the
 alias's arguments; a command without `$*` gets them appended. `/alias -name`

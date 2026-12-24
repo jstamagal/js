@@ -126,6 +126,8 @@ class ScreenResult:
 
     read: tuple[list[tuple[str, str]], int | None] | None = None
     diff: tuple[list[tuple[str, str, str]], str] | None = None
+    # An `on ^tool_result` handler has the result: only the call is drawn.
+    kept_back: bool = False
 
     def __post_init__(self) -> None:
         if self.outcome is None:

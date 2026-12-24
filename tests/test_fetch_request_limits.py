@@ -89,9 +89,10 @@ def test_drip_feed_is_bounded_by_the_whole_request_budget(tmp_path) -> None:
         started = time.monotonic()
         actual = fetch.fetch(
             f"{base_url}/drip",
-            context=ToolContext(cwd=tmp_path, fetch_timeout_s=1),
+            context=ToolContext(cwd=tmp_path, fetch_timeout_s=1, download_timeout_s=1),
         )
         elapsed = time.monotonic() - started
 
-    assert actual == "ERROR: fetch timed out after 1 seconds"
+    host = base_url.removeprefix("http://")
+    assert actual == f"ERROR: timed out: {host} was not done sending after 1 s (FETCH_TIMEOUT)"
     assert elapsed < 1.5

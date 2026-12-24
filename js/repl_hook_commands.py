@@ -94,13 +94,13 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
                     print(outcome.stdout.rstrip("\n"))
                     msgs.say(msgs.EXEC_QUEUED, lines=msgs.plural(len(outcome.stdout.strip().splitlines()), "line"))
             return None
-    if call is not None:
-        # An `on` handler's errors otherwise reach only the debug log.
+    if call is not None and not call.hook.suppress:
+        # An `on` handler's errors otherwise reach only the debug log; a `^` one's are said for it.
         msgs.say_said(failure)
     return failure
 
 
 COMMANDS: dict[str, Command] = {
-    "on": Command(_cmd_on, "on [EVENT command]", msgs.CMD_ON, complete="events"),
+    "on": Command(_cmd_on, "on [[^]EVENT command]", msgs.CMD_ON, complete="events"),
     "exec": Command(_cmd_exec, "exec <command>", msgs.CMD_EXEC, complete="path", stands_alone=True),
 }

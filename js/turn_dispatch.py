@@ -155,7 +155,7 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
 
     tool = registry.resolve(name)
     opened = console.trace_call(telemetry, context, tool.name if tool is not None else name, args,
-                         traced=trace, deferred=trace_together)
+                         traced=trace, deferred=trace_together, call_id=call_id)
     if tool is None:
         telemetry.event("tool_unknown", tool=logged_name, call_id=call_id, args=args)
         result = registry.unavailable_error(name)
@@ -215,7 +215,7 @@ def _finish_call(tool: Any, args: dict, result: Any, *, view: dict | None, opene
     if way.reconcile_reads:
         reconcile_read_delivery(tool.name, args, result, capped, context, call_id)
     console.trace_result(telemetry, context, tool.name, _operator_sees(produced, result), args=args,
-                  exchange=opened, view=view, traced=trace)
+                  exchange=opened, view=view, traced=trace, call_id=call_id)
     return args, capped
 
 

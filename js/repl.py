@@ -139,6 +139,8 @@ def print_exit_summary(cfg: Config, state: ReplState) -> None:
     """What the REPL leaves in the scrollback when it ends: the session
     summary box, resume command included, when this run made a model or tool
     call; else, and when it ends to switch chats, just the resume command."""
+    if state.events.keeps_back("exit_summary"):
+        return
     if state.switch_session is None and session_summary.print_box(
             cfg.session_file, state.started, only_if_used=True,
             resume=resume_command(cfg, state)):
@@ -230,16 +232,20 @@ def _isolation_lines() -> list[str]:
 def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
     """What the REPL prints into its scrollback when it is up: the MOTD
     (`js.motd`) raw with its colours reset after, then the startup line,
-    notices and errors."""
+    notices and errors. An `on ^session_start` handler leaves the last two,
+    and one that fails gives back the rest."""
+    said = [*notices, *(msgs.failure_line(error) for error in errors)]
     text = motd.pick(settings.knob(state.settings, "MOTD_FILE"), settings.knob(state.settings, "MOTD_DIR"))
-    return "\n".join([
+    opening = "\n".join([
         *([motd.lines_for_scrollback(text.rstrip("\r\n")) + motd.RESET] if text else []),
         msgs.STARTUP_TITLE.line(model=state.route(cfg).model, agent=cfg.agent_id),
         *_isolation_lines(),
         "",
-        *notices,
-        *(msgs.failure_line(error) for error in errors),
     ])
+    if state.events.keeps_back("banner"):
+        state.events.hold("session_start", "banner", lambda: print(opening))
+        return "\n".join(said)
+    return "\n".join([opening, *said])
 
 
 def _prompt_origin(cfg: Config) -> prompt_history.Origin:
@@ -352,12 +358,6 @@ def _steer_mode(state: ReplState) -> str:
     return setting_values.steer_mode(
         settings.knob(state.settings, "STEER_MODE")
     )
-
-
-def _draw_turn_rule() -> None:
-    """The TURN_RULE line under a finished turn, where the turn wrote."""
-    if rule := display_mod.turn_rule():
-        sys.stdout.write(rule)
 
 
 def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
@@ -636,13 +636,13 @@ class Turns:
         try:
             await self._start(message)
         except asyncio.CancelledError:
-            _draw_turn_rule()
+            console.emit_event(self.telemetry, "turn_rule")
             raise
         except snippets.SnippetError:
             raise
         except Exception as e:  # noqa: BLE001
             msgs.say(msgs.FAILED, error=network_display.error_text(e))
-        _draw_turn_rule()
+        console.emit_event(self.telemetry, "turn_rule")
 
     async def _start(self, message: str | dict) -> None:
         """Build the user message of ``message``, put it in the history and
@@ -670,7 +670,7 @@ class Turns:
                 user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
-            msgs.say(msgs.TURN_ABORTED)
+            console.emit_event(self.telemetry, "notice", message=msgs.TURN_ABORTED, fields={}, stderr=False, flush=False)
             if typed:
                 self.give_back(message)
             raise
@@ -762,7 +762,8 @@ class Turns:
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
-            msgs.say(msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
+            console.emit_event(telemetry, "notice", fields={}, stderr=False, flush=False,
+                               message=msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
             if unsent := typed if discarded else self._untake(chat):
                 self.give_back(unsent)
             M.append_mark(cfg.session_file, "turn_aborted" if discarded else "turn_interrupted")
@@ -912,8 +913,9 @@ class Repl:
     _failure: snippets.SnippetError | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        self.telemetry = runtime.Telemetry(session_file=self.cfg.session_file,
-                                           trace_sink=debug_trace.open_trace(self.state.debug_file))
+        self.telemetry = self.state.telemetry = runtime.Telemetry(
+            session_file=self.cfg.session_file, trace_sink=debug_trace.open_trace(self.state.debug_file),
+            hooks=self.state.events)
         self.completer = replcomplete.JsCompleter(
             commands=lambda: _command_completions(self.state),
             setting_keys=[spec.key for spec in settings.REGISTRY],
@@ -1032,7 +1034,7 @@ class Repl:
             status=self.status,
             topbar=self.topbar,
             editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
-            echo=lambda line: self._takes(line) and _echoes(line, state),
+            echo=lambda line: self._takes(line) and _echoes(line, state) and not self._holds_echo(line),
             on_ex=self._on_ex,
             key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
                                              pastes.key_bindings(lambda: state.settings)]),
@@ -1130,6 +1132,15 @@ class Repl:
                 self.turns.advance()
 
     # What the input line and the keys do.
+
+    def _holds_echo(self, line: str) -> bool:
+        """Whether an `on ^input` handler keeps back the echo of ``line``,
+        which goes to the main agent: until the handler fails."""
+        events = self.state.events
+        if self.windows.on_screen() is not None or not events.keeps_back("user_echo"):
+            return False
+        events.hold("input", "user_echo", lambda: print(display_mod.user_line(pastes.shown(line)), end=""))
+        return True
 
     def _takes(self, line: str) -> bool:
         """Whether a sent line is read: once the session ends only another
@@ -1373,7 +1384,7 @@ class Repl:
             raise
         except Exception as exc:  # noqa: BLE001
             msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
-        _draw_turn_rule()
+        console.emit_event(self.telemetry, "turn_rule")
 
     # What its windows and the cache keepalive ask it for.
 

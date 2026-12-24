@@ -233,6 +233,15 @@ def append_turn(cfg: Config, message: dict) -> None:
     memory.append_message(cfg.session_file, message)
 
 
+def _say_compacted(result: msgs.Said) -> None:
+    """What a compaction came to. The reason for a skip is not what
+    post_compact prints: no `^` handler keeps it back."""
+    if compaction.compacted(result):
+        output.notice(msgs.COMPACTION_DONE, stderr=False, flush=False, result=result)
+    else:
+        msgs.say(msgs.COMPACTION_DONE, result=result)
+
+
 async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emit: Callable[..., Any],
                           **options: Any) -> None:
     """A `/compact` of any window's chat: compact ``messages`` in place and
@@ -242,7 +251,7 @@ async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emi
     with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
         result = await compaction.compact_now(cfg, system, messages, emit=emit, **options)
     if result not in skipped:
-        msgs.say(msgs.COMPACTION_DONE, result=result)
+        _say_compacted(result)
 
 
 async def idle_compact_async(cfg: Config, state: ReplState) -> None:
@@ -283,7 +292,7 @@ async def maybe_auto_compact_async(cfg: Config, state: ReplState) -> None:
     turn_status = runtime.T.STOCK_CONTEXT.turn_status
     turn_status.compacting = True
     try:
-        with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
+        with output.using_sink(output.sink_of(state.telemetry)), stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
             outcome = await compaction.maybe_auto_compact_async(
                 active_cfg,
                 state.auto_compact,
@@ -295,9 +304,9 @@ async def maybe_auto_compact_async(cfg: Config, state: ReplState) -> None:
                 ),
                 **compaction.compact_hooks(state, active_cfg),
             )
+            for notice in outcome.notices:
+                msgs.say_said(notice)
+            if outcome.result is not None:
+                _say_compacted(outcome.result)
     finally:
         turn_status.compacting = False
-    for notice in outcome.notices:
-        msgs.say_said(notice)
-    if outcome.result is not None:
-        msgs.say(msgs.COMPACTION_DONE, result=outcome.result)

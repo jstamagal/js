@@ -1486,7 +1486,7 @@
       "label": "Web User Agent",
       "help": "",
       "example": "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0",
-      "details": "The browser name js sends to websites when fetching pages and when calling the search services, unless a call sets its own. Some sites block names they don't recognize, and a real browser's string can get through. The browse tool ignores this and uses its own browser identity.",
+      "details": "The browser name js sends to websites when fetching pages and when calling the search services, unless a call sets its own. Some sites block names that don't look like a browser's, so a page refused that way is asked for once more under this name in a browser's form. Other sites, such as kernel.org, give a browser a puzzle to run instead of the page, so naming one here loses those. The browse tool ignores this and uses its own browser identity.",
       "when": "new_agents"
     },
     "BROWSE_TIMEOUT": {

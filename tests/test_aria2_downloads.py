@@ -305,7 +305,7 @@ def test_redirect_is_followed_by_real_transfer(
 
 @pytest.mark.parametrize(
     ("path", "message"),
-    [("truncated", "exited")],
+    [("truncated", r"could not download .+/truncated: .+ \(exit \d+\)")],
 )
 def test_failed_http_transfer_keeps_existing_complete_destination(
     transfer_server,
@@ -342,7 +342,7 @@ def test_http_404_returns_plain_error_and_preserves_complete_destination(
         context=ToolContext(cwd=tmp_path, download_timeout_s=5),
     )
 
-    assert result == "ERROR: HTTP 404 Not Found\nmissing"
+    assert result == "ERROR: HTTP 404 Not Found: there is nothing at this URL\nmissing"
     assert target.read_bytes() == b"known-complete-file"
 
 
@@ -362,7 +362,8 @@ def test_slow_fetch_obeys_download_timeout_and_preserves_complete_destination(
     )
 
     assert target.read_bytes() == b"known-complete-file"
-    assert result.startswith("ERROR: aria2c timed out after 0.25s downloading ")
+    assert result == (f"ERROR: timed out: {base_url.removeprefix('http://')} was not done sending after 0.25 s "
+                      "(DOWNLOAD_TIMEOUT); the same call again goes on from what it has")
     assert time.monotonic() - started < 1.5
 
 

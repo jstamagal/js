@@ -107,6 +107,9 @@ class Telemetry:
     # js's own sink for this telemetry, made on its first event (`output.sink_of`).
     own_sink: Any = field(default=None, init=False, repr=False)
     event_observer: Callable[[str, dict], None] | None = None
+    # The `on` table whose `^` handlers keep back what js prints for their
+    # events (`events.DEFAULT_OUTPUT`): each turn sets its own.
+    hooks: event_mod.EventHooks | event_mod.RefusableOnly | None = field(default=None, repr=False)
     # What serializes its output when it draws in a window of its own; None
     # shares the terminal's (`output.lock_of`).
     lock: Any = field(default=None, repr=False)
@@ -628,6 +631,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         turn_status = active_context.turn_status
 
         events = TurnEvents(event_hooks, event_sink, telemetry, model=model, provider_id=provider_id)
+        telemetry.hooks = event_hooks
         if mcp_host is not None:
             mcp_host.telemetry = telemetry
             mcp_host.event_sink = events.emit

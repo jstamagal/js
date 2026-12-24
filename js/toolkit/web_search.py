@@ -60,12 +60,16 @@ class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urlli
     def __init__(self) -> None:
         super().__init__()
         self.stopped = False
+        # The host last connected to: a redirect's, when it led to another.
+        self.host = ""
         # A second handle on each socket: the connection's own changes hands
         # when TLS wraps it.
         self._sockets: list[socket.socket] = []
 
     def _connect(self, address: tuple[str, int], timeout: Any = None, _source: Any = None) -> socket.socket:
         """`socket.create_connection`, each socket kept before it connects."""
+        host, port = address
+        self.host = host if port in (80, 443) else f"{host}:{port}"
         error = OSError("getaddrinfo returns an empty list")
         for family, kind, proto, _name, target in socket.getaddrinfo(*address, type=socket.SOCK_STREAM):
             sock = socket.socket(family, kind, proto)

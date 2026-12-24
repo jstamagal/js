@@ -504,9 +504,11 @@ def test_text_past_the_inline_ceiling_is_refused_whatever_the_result_cap(tmp_pat
                       "use save= to stream the full response to disk")
 
 
-@pytest.mark.parametrize(("save", "seconds"), [(None, 0.2), ("out.bin", 0.3)])
-def test_a_timeout_names_the_limit_that_ran_out(tmp_path, save, seconds):
+@pytest.mark.parametrize(("save", "limit"), [
+    (None, "0.2 s (FETCH_TIMEOUT); with save= it gets 0.3 s"), ("out.bin", "0.3 s (DOWNLOAD_TIMEOUT)")])
+def test_a_timeout_names_the_limit_that_ran_out(tmp_path, save, limit):
     with socket.create_server(("127.0.0.1", 0)) as server:
-        result = fetch.fetch(f"http://127.0.0.1:{server.getsockname()[1]}/", save=save, context=ToolContext(
+        host = f"127.0.0.1:{server.getsockname()[1]}"
+        result = fetch.fetch(f"http://{host}/", save=save, context=ToolContext(
             cwd=tmp_path, fetch_timeout_s=0.2, download_timeout_s=0.3))
-    assert result == f"ERROR: fetch timed out after {seconds} seconds"
+    assert result == f"ERROR: timed out: {host} sent no answer in {limit}"

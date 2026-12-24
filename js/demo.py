@@ -254,6 +254,7 @@ def draw_conversation(stage: Stage) -> None:
     stage.section(msgs.DEMO_STEERED)
     stage.emit("user_echo", text="Check the kernel panel too.")
     stage.notice(msgs.STEERED)
+    stage.emit("turn_rule")
 
 
 def _answer(stage: Stage, text: str, *, markdown: bool = True) -> None:
@@ -433,7 +434,7 @@ def _states(stage: Stage, context: Any, level: int) -> None:
 
     tracker = ToolErrorTracker()
     _exchange(stage, context, "fetch", {"url": "https://example.com/gone"},
-              tracker.record("fetch", "ERROR: HTTP 404 Not Found"))
+              tracker.record("fetch", "ERROR: HTTP 404 Not Found: there is nothing at this URL"))
     stage.item(msgs.DEMO_STATE_CANCELLED)
     _exchange(stage, context, "shell", {"command": "sleep 600"}, shell_result("", exit_code=137, seconds=41.2))
     stage.notice(msgs.TURN_INTERRUPTED_KEPT)

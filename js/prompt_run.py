@@ -16,12 +16,14 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from . import (
     agent_messages,
     attach,
     board,
     command_line,
+    console,
     context_window,
     conversation,
     debug_trace,
@@ -182,7 +184,9 @@ class _Run:
             messages=opened.messages,
             settings=cfg.settings,
             events=standalone_hooks.table(cfg, config_files(cfg.project_dir or Path.cwd(), inputs.sources)),
+            telemetry=self.telemetry,
         )
+        self.telemetry.hooks = self.state.events
         # --debug shows the conversation as the REPL draws it: each user line, typed or
         # fired from the agent's files, ahead of the answer it got.
         self.echo_user = display_mod.echo_user if inputs.debug else None
@@ -217,9 +221,17 @@ class _Run:
         flags = ["-r", self.effort or "off"]
         for setting, value in login_defaults.sampling(self.cfg).as_dict_nonnull().items():
             flags += [command_line.flag(setting), json.dumps(list(value)) if isinstance(value, tuple) else str(value)]
-        msgs.warn(msgs.CONTINUE_HINT, command=run_assembly.resume_command(
+        self._notice(msgs.CONTINUE_HINT, command=run_assembly.resume_command(
             self.cfg, prefix=self.inputs.resume_prefix, flags=flags,
             explicit_endpoint=self.inputs.sources.explicit_endpoint))
+
+    def say_summary(self) -> None:
+        if not self.state.events.keeps_back("exit_summary"):
+            session_summary.print_run_lines(self.cfg.session_file, self.started_at)
+
+    def _notice(self, message: msgs.Message, **fields: Any) -> None:
+        """A line on stderr an `on ^EVENT` handler may keep back."""
+        console.emit_event(self.telemetry, "notice", message=message, fields=fields, stderr=True, flush=True)
 
     def emit_start(self) -> None:
         """The `start` record of a --json run."""
@@ -245,7 +257,7 @@ class _Run:
         if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
             # A plain -p --debug run's end on stderr: never without --debug, in a side mode,
             # under --json or for a protocol client.
-            at_exit.callback(session_summary.print_run_lines, cfg.session_file, self.started_at)
+            at_exit.callback(self.say_summary)
         trace_sink = telemetry.trace_sink = debug_trace.open_trace(inputs.debug_file)
 
         # The main agent's seat on the board: its workers' posts and `js say`
@@ -297,7 +309,7 @@ class _Run:
                         message, fields = cap.ran_out_line()
                         msgs.warn(message, **fields)
                     else:
-                        msgs.warn(msgs.TURN_INTERRUPTED)
+                        self._notice(msgs.TURN_INTERRUPTED)
                     with contextlib.suppress(KeyboardInterrupt):
                         loop.run(_stop_subagents(context.task_owner, running))
                     return run_cap.EXIT if capped else 130
@@ -398,8 +410,8 @@ class _Run:
             if self.inputs.save:
                 conversation.append_turn(self.cfg, message)
                 self.opened.told()
-            if self.echo_user is not None:
-                self.echo_user(echoed)
+            if self.inputs.debug:
+                console.emit_event(self.telemetry, "user_echo", text=echoed)
 
         await self.chat.turn(message, started=started, **self.turn_kwargs)
 
@@ -462,8 +474,9 @@ class _Run:
             return 1
         # In debug, run_turn already streamed the answer live to stdout — a
         # second print here is the double-print bug. Only print when the
-        # stream was suppressed (non-debug one-shot/pipe).
-        if answer and not inputs.debug and inputs.events is None:
+        # stream was suppressed (non-debug one-shot/pipe) or an `on ^stream`
+        # handler kept it back: the answer is what the run is for.
+        if answer and inputs.events is None and (not inputs.debug or self.state.events.keeps_back("answer")):
             display_mod.blocking_stdio()
             display_mod.print_answer(answer, sys.stdout, markdown=display_mod.markdown_enabled(cfg.settings))
         if inputs.save:
