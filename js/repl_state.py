@@ -131,7 +131,7 @@ class ReplState:
         """Everything the route of a turn started now is resolved from, the
         roles as the live settings have them."""
         first, *rest = (*self.loaded(cfg), *self.typed)
-        return (replace(first, roles=model_roles.table(self.settings)), *rest)
+        return (routing.changed(first, roles=model_roles.table(self.settings)), *rest)
 
     def loaded(self, cfg: Config) -> tuple[routing.Ask, ...]:
         """The asks the run started with, first what its settings ask."""

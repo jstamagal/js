@@ -75,6 +75,7 @@ from . import (
     repl_state,
     replcomplete,
     resume_view,
+    routing,
     run_assembly,
     run_cap,
     run_opening,
@@ -885,6 +886,9 @@ def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentW
     return shown.busy() if shown is not None else sup.turn_active()
 
 
+_status_line = fset.kept(status_bar.status_line)
+
+
 def _top_title(session_file: Path) -> str | None:
     """What the top bar shows as the chat's title: without one, why js could write none."""
     title = session_text.title_shown(session_file)
@@ -1033,7 +1037,7 @@ class Repl:
         ending.callback(network_display.install_sink, None)
         self._print_startup()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
-                      agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
+                      agents_view.tick(agents), self._board_looks(panel),
                       self._settings_changes(), self._keepalive.run()]
         if state.mcp_host is not None:
             state.mcp_eager_ready = threading.Event()
@@ -1063,7 +1067,7 @@ class Repl:
             # background: ask it for that once, before the screen reads the keys.
             terminal_background.query()
         app, scrollback = build_screen(
-            prompt=display_mod.prompt,
+            prompt=fset.kept(display_mod.prompt),
             history=self.history,
             completer=self.completer,
             on_line=self._on_line,
@@ -1159,15 +1163,18 @@ class Repl:
     async def _settings_changes(self) -> None:
         # An edit of a settings file reaches the session as a /set of what it changed.
         while True:
-            await asyncio.sleep(settings_watch.POLL_S)
+            await swarm.next_look(settings_watch.POLL_S)
             if self.state.settings_watch is not None and (reload := self.state.settings_watch.check()) is not None:
                 repl_settings_commands.apply_reload(reload, self.state, self.turns.cfg)
                 if self.state.route(self.turns.cfg).unread:
                     await self.state.read_lists(self.turns.cfg)
 
-    async def _board_wakes(self) -> None:
+    async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
+        # The panel shows a message that came, and the main agent wakes to one.
         while True:
             await swarm.next_look()
+            if panel.poll():
+                panel.invalidate()
             if board.wake_due(self._seat):
                 self.turns.advance()
 
@@ -1330,7 +1337,7 @@ class Repl:
         cfg, state, now = self.turns.cfg, self.state, time.monotonic()
         asks = state.asks(cfg)
         if not turning or asks != self._route_asks or now - self._route_at >= status_bar.TICK_IDLE_S:
-            route = state.route(cfg)
+            route = routing.resolve(asks)
             self._route_asks, self._route_at, self._route = asks, now, (route.provider_id, route.model)
         return self._route
 
@@ -1378,7 +1385,7 @@ class Repl:
         if windows.below():
             default = keys_mod.default_keymap()
             below = msgs.STATUS_BELOW.with_keymap(state.keymap or default, default).line()
-        return status_bar.status_line(
+        return _status_line(
             width,
             clock=time.strftime("%H:%M"),
             provider=provider,
@@ -1393,7 +1400,7 @@ class Repl:
             cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
             cap=run_cap.status_text(),
             window=windows.current if len(windows.numbers()) > 1 else None,
-            activity=windows.activity(),
+            activity=tuple(windows.activity()),
             keepalive=keepalive,
             below=below,
             effort=effort,
