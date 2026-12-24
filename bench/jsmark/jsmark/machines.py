@@ -8,7 +8,7 @@ name and the command that runs a command line there:
 
 A run there, or of a commit here, happens in ``~/.cache/jsmark-box`` of that
 machine: the benchmark and the js under test are sent, that js gets the
-environment its uv.lock names and its js-term, the run's results come back,
+environment its uv.lock names, compiled, and its js-term, the run's results come back,
 and what was sent is deleted. What later runs need again stays: Python,
 packages, Chromium, js's command-line tools, the Rust builds.
 """
@@ -52,12 +52,17 @@ cd "$run/js"
 mkdir -p tools "$box/rust"
 ln -sfn "$box/bin" tools/bin
 ln -sfn "$box/rust" rust/target
-{{ uv sync -q --frozen --python {python} --extra kernel --extra vision --extra browser &&
+# compiled as an installed js is: the js under test writes no .pyc, and would compile itself at every start
+{{ uv sync -q --frozen --compile-bytecode --python {python} --extra kernel --extra vision --extra browser &&
+  .venv/bin/python -m compileall -qq -j 0 js &&
+  {{ .venv/bin/python -m compileall -qq -j 0 -x /test/ "$(.venv/bin/python -c 'import os; print(os.path.dirname(os.__file__))')" || true; }} &&
   .venv/bin/python -m playwright install chromium &&
   CARGO_HOME="$box/cargo" XDG_DATA_HOME="$box/share" just rust-build
 }} > "$run/setup.log" 2>&1 </dev/null || {{ tail -n 20 "$run/setup.log" >&2; exit 1; }}
-nice -n 5 .venv/bin/python "$run/bench/jsmark/run.py" --tied --js-root "$run/js" {args} >/dev/null
+ended=0
+nice -n 5 .venv/bin/python "$run/bench/jsmark/run.py" --tied --js-root "$run/js" {args} >/dev/null || ended=$?
 tar -C "$run/bench/jsmark/results" --exclude='./*/work' -czf - .
+exit $ended
 """
 
 
@@ -206,7 +211,8 @@ def run(machine: Machine, root: Path, commit: str | None, args: list[str]) -> Pa
                 names.append(member.name)
     except tarfile.ReadError:
         names = []
-    if going.wait() != 0 or not names:
-        raise SystemExit(f"jsmark: the run failed ({'here' if machine.name == HERE else 'on ' + machine.name})")
-    card = next(n for n in names if n.endswith("/scorecard.json"))
-    return (results.RESULTS / card).parent
+    came_back = next((results.RESULTS / name for name in names if name.endswith("/rig.jsonl")), None)
+    if going.wait() != 0 or came_back is None:
+        raise SystemExit(f"jsmark: the run failed ({'here' if machine.name == HERE else 'on ' + machine.name})"
+                         + (f"; its log: {came_back}" if came_back else ""))
+    return came_back.parent

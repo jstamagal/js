@@ -22,6 +22,7 @@ js home: each js process gets a home the benchmark builds.
 from __future__ import annotations
 
 import argparse
+import compileall
 import contextlib
 import datetime as _dt
 import json
@@ -91,8 +92,10 @@ class Bench:
 
 # ------------------------------------------------------------------ js under test
 
-def build_term(root: Path) -> None:
-    """js-term, which the terminal tools run: a new worktree does not have it."""
+def make_ready(root: Path) -> None:
+    """What a new worktree lacks and an installed js has: js-term, which the
+    terminal tools run, and js compiled (the js under test writes no .pyc)."""
+    compileall.compile_dir(root / "js", quiet=2, workers=0)
     if (root / "rust/term/Cargo.toml").is_file() and not (root / "rust/target/release/js-term").is_file():
         subprocess.run(["just", "rust-build"], cwd=root, stdout=sys.stderr, check=True)
 
@@ -359,7 +362,7 @@ def taken(args: argparse.Namespace, machine: machines.Machine, commit: str | Non
     """The scorecard of ``commit``, or of the checkout as it is, on ``machine``."""
     root = Path(args.js_root or REPO).resolve()
     if machine.name == machines.HERE and commit is None:
-        build_term(root)
+        make_ready(root)
         with js_under_test(root):
             return measure(args, root)
     run_dir = machines.run(machine, root, commit, passed_on(args))

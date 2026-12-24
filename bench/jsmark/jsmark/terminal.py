@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pyte
+from wcwidth import wcwidth
 
 FOOT = Path.home() / "Repos" / "foot"
 EVAL_TERMINAL_DOC = FOOT / "EVAL-TERMINAL.md"
@@ -67,6 +68,7 @@ class Screen:
     def __init__(self, cols: int, rows: int) -> None:
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
+        self.drawn: list[str] = []
 
     def feed(self, data: bytes) -> None:
         self.stream.feed(data)
@@ -76,7 +78,30 @@ class Screen:
 
     @property
     def lines(self) -> list[str]:
-        return self.screen.display
+        """The rows as text, a wide character one character. Only the rows
+        written since the last look are read, a look being most of what the
+        bench does."""
+        if len(self.drawn) != self.screen.lines:
+            self.drawn = [""] * self.screen.lines
+            self.screen.dirty.update(range(self.screen.lines))
+        for y in self.screen.dirty:
+            if y < self.screen.lines:
+                self.drawn[y] = self._row(self.screen.buffer[y])
+        self.screen.dirty.clear()
+        return list(self.drawn)
+
+    def _row(self, cells) -> str:
+        data = [cells[x].data for x in range(self.screen.columns)]
+        text = "".join(data)
+        if len(text) == len(data) and "" not in data:
+            return text
+        out, wide = [], False
+        for char in data:
+            # the right half of a wide character is empty, and stays so when its left half is drawn over
+            if char or not wide:
+                out.append(char or " ")
+            wide = bool(char) and wcwidth(char[0]) == 2
+        return "".join(out)
 
     @property
     def cursor(self) -> tuple[int, int]:

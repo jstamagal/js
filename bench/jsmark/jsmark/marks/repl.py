@@ -298,7 +298,7 @@ class Session:
         self.clear()
         self.type(prompt)
         sent = self.term.send("\r", "submit")
-        seen_at: dict[str, int] = {}
+        seen: dict[str, list[int]] = {}
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             chunk = self.term._next(time.monotonic() + 1.0)
@@ -308,7 +308,7 @@ class Session:
                 continue
             self.term._take(chunk)
             for found in mine.findall(self.screen.text()):
-                seen_at.setdefault(found, chunk[0])
+                seen.setdefault(found, []).append(chunk[0])
             if end in self.screen.text() and at_prompt(self.screen):
                 break
         sends = {}
@@ -317,8 +317,9 @@ class Session:
                 sends.setdefault(row["tag"], row["t"])
         if end not in self.screen.text():
             raise WrongResult(f"the answer's end {end} never drew")
-        # a chunk the screen shows before the model sent it is a clock fault, not a fast frame
-        return [max((seen_at[found] - t) / 1e6, 0.0) for found, t in sends.items() if found in seen_at]
+        # a tag on screen before it was sent is a row half drawn over: 0019 on its way to 0020 reads 0029
+        first = ((next((at for at in seen.get(found, ()) if at > t), None), t) for found, t in sends.items())
+        return [(at - t) / 1e6 for at, t in first if at is not None]
 
     def turn(self, prompt: str, holds: Callable[[Screen], bool], timeout: float = 60) -> float | None:
         """A turn from Enter to ``holds``, less the model's time."""
@@ -1274,8 +1275,9 @@ def _scrollback(s: Session) -> None:
             s.line("/set", None)
         s.scrolled = True
     s.term.send("\x1b[6~" * 40, "bottom")
+    # seen only once js has handled the keys before it: hammered, that can take longer than a settle
+    s.marker()
     s.settle_view()
-    s.clear()
 
 
 def _suspend(s: Session) -> float | None:
@@ -1508,12 +1510,15 @@ def demo_cases(sf: dict) -> list[ReplCase]:
         # deep chat each takes longer than a key's usual wait
         ms = s.key("\r", drawn, label="open demo", timeout=60)
         if not chat_prompt(s.screen):
-            # The first demo frame is timed, but the examples are still being drawn,
-            # and js can lose a key typed meanwhile: q goes when the view has settled.
-            s.settle_view(timeout=60)
-            s.clear()
-            s.type("q")
-            if s.key("\r", chat_prompt, label="close demo", timeout=60) is None:
+            # The first demo frame is timed, but the examples are still being drawn, and up to
+            # 9d9fe389 js can lose a key typed meanwhile: q goes once the view has settled, and again.
+            for _ in range(3):
+                s.settle_view(timeout=60)
+                s.clear()
+                s.type("q")
+                if s.key("\r", chat_prompt, label="close demo", timeout=20) is not None:
+                    break
+            else:
                 raise WrongResult("closing the demo did not return to the original window")
         return ms
 

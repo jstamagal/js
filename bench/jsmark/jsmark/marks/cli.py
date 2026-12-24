@@ -60,6 +60,11 @@ class Slot:
     proc: subprocess.Popen | None = None
     n: int = 0
 
+    @property
+    def tag(self) -> str:
+        """For a name no other case and no other run used: the runs share the template homes."""
+        return f"{self.root.parent.name}-{self.index}-{self.n}"
+
     def fresh(self, name: str) -> Path:
         self.n += 1
         path = self.root / f"{name}-{self.n}"
@@ -318,7 +323,7 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "init-home-archive", lambda s, slot, home: ["init", "-a", str(_made(slot.fresh("archive")))], cwd="home",
                 copy_home=True),
         CliCase(T, "init-home-archive-long", lambda s, slot, home: ["init", "--archive"], cwd="home", copy_home=True),
-        CliCase(T, "init-agent", lambda s, slot, home: ["init", "agent", f"jsmark-new-{slot.index}-{slot.n}",
+        CliCase(T, "init-agent", lambda s, slot, home: ["init", "agent", f"jsmark-new-{slot.tag}",
                                                         "--kind", "subagent", "--description", "a new agent"],
                 cwd="scratch", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "init-help", P("init", "--help")),
@@ -453,7 +458,7 @@ def init_agent_cases() -> list[CliCase]:
 
     def make(name: str, *options: str) -> CliCase:
         return CliCase("commands", f"init-agent-{name}",
-                       lambda s, slot, home: ["init", "agent", *options, f"jsmark-{name}-{slot.index}-{slot.n}"],
+                       lambda s, slot, home: ["init", "agent", *options, f"jsmark-{name}-{slot.tag}"],
                        cwd="scratch", check_files=checker(expected if "json" in name else typed))
 
     order = json.dumps({**expected, "prompt": prompt})
@@ -544,7 +549,7 @@ def start_cases() -> list[CliCase]:
     return [
         CliCase("start", "repl-empty-home", P(), home="empty", pty=True),
         CliCase("start", "repl-full-home", P(), pty=True),
-        CliCase("start", "repl-new-session", lambda s, slot, home: ["-s", f"jsmark-fresh-{slot.index}-{slot.n}"],
+        CliCase("start", "repl-new-session", lambda s, slot, home: ["-s", f"jsmark-fresh-{slot.tag}"],
                 pty=True, prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
     ]
 
@@ -579,7 +584,7 @@ def resume_cases() -> list[CliCase]:
 def session_cases() -> list[CliCase]:
     T = "sessions"
     return [
-        CliCase(T, "save-new", lambda s, slot, home: ["-s", f"jsmark-saved-{slot.index}-{slot.n}", "-p", "x"],
+        CliCase(T, "save-new", lambda s, slot, home: ["-s", f"jsmark-saved-{slot.tag}", "-p", "x"],
                 contains="jsmark-answer", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "save-generated-name", run_prompt(), contains="jsmark-answer"),
         CliCase(T, "list", P("--list-sessions", "--json"), contains="jsmark-deep"),

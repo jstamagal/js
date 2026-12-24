@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bench" / "jsmark"))
 
-from jsmark import score  # noqa: E402
+from jsmark import score, terminal  # noqa: E402
 from jsmark.marks import repl  # noqa: E402
 
 
@@ -57,3 +57,29 @@ def test_a_job_that_dies_ends_the_others(tmp_path):
     with pytest.raises(EOFError):
         repl.side_by_side([dies, long])
     assert time.monotonic() - started < 10 and (tmp_path / "closed").exists()
+
+
+def test_the_screen_reads_as_pyte_does_and_through_half_a_wide_character():
+    import random
+
+    import pyte
+
+    draw = random.Random(3)
+    ours, theirs = terminal.Screen(30, 8), pyte.Screen(30, 8)
+    stream = pyte.ByteStream(theirs)
+    pieces = ["plain text ", "\x1b[2J", "\x1b[3;5H", "\r\n", "\x1b[K", "\x1b[31mred\x1b[0m", "\x1b[2L", "\x1b[1;1H", "é·❯ ",
+              "\x1b[5P", "x" * 40, "\x1b[2M", "\x1b[8;1H\n"]
+    for step in range(400):
+        data = draw.choice(pieces).encode()
+        ours.feed(data)
+        stream.feed(data)
+        if step % 7 == 0:
+            ours.resize(size := draw.choice((20, 30, 45)), 8)
+            theirs.resize(8, size)
+        if step % 3 == 0:
+            assert ours.lines == theirs.display
+    ours = terminal.Screen(10, 2)
+    ours.feed("ab漢字cd".encode())
+    assert ours.lines[0] == "ab漢字cd  "
+    ours.feed(b"\x1b[1;3Hx")
+    assert ours.lines[0] == "abx 字cd  "
