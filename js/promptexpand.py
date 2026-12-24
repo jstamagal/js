@@ -538,7 +538,7 @@ def _sub_file(expansion: _Expansion, directive: Directive, body: str) -> str:
     try:
         if expansion.confined is not None:
             path = expansion.confined.readable(path)
-        return path.read_text(encoding="utf-8")
+        return jail.named(path).read_text(encoding="utf-8")
     except jail.JailError as exc:
         directive.status, directive.reason = MISSING, str(exc)
         return ""

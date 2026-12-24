@@ -26,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from . import paths
+from . import jail, paths
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _PLACEHOLDER = re.compile(
@@ -68,7 +68,7 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
 
 def _load(path: Path) -> PromptCommand | None:
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = jail.named(path).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return None
     meta, body = _split_frontmatter(text)

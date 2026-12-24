@@ -31,7 +31,7 @@ class Asset:
             r = client.get(self.source, follow_redirects=True)
             r.raise_for_status()
             return name, r.content, r.headers.get("content-type", mime)
-        return name, Path(self.source).read_bytes(), mime
+        return name, jail.named(Path(self.source)).read_bytes(), mime
 
     def wire(self, client):
         """This file as a JSON field: its URL, or its bytes in a data: URL."""

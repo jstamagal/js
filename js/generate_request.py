@@ -8,6 +8,7 @@ import math
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
+from . import jail
 from .generate_files import Asset, InlineImage, fill
 from .generate_http import Charged, checked, cost_ticks, download, error_detail, refusal
 
@@ -143,7 +144,7 @@ def eleven(req, a, model):
     if a.composition_plan:
         if a.prompt or a.lyrics or a.instrumental or a.duration or a.enhance:
             raise ValueError("--composition-plan supplies the complete song, including lyrics, style and timing")
-        body["composition_plan"] = json.loads(a.composition_plan.read_text())
+        body["composition_plan"] = json.loads(jail.named(a.composition_plan).read_text())
     elif a.lyrics:
         if a.instrumental:
             raise ValueError("--instrumental and --lyrics are mutually exclusive")

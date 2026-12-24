@@ -34,6 +34,8 @@ Under `-C`:
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
+- what js reads by name for the model (a skill, an agent, AGENTS.md, an
+  attachment) it does not read through a link in DIR that leads out (`named`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
 The operator's `exec` commands (js/hookexec.py) are not tools and run on the
@@ -1172,6 +1174,25 @@ def apply_environment_map(env: dict[str, str], source: object) -> None:
             env[name] = value
         else:
             env.pop(name, None)
+
+
+def named(path: Path) -> Path:
+    """``path``, whose text js itself gives the model. Under a jail an OSError
+    when a link in DIR or a bind, which a jailed program may have made, leads
+    to what the jail does not show; else where it leads."""
+    jail = active()
+    if jail is None:
+        return path
+    setting, hide = _settings.live_value("JAIL_BIND") or (), _settings.live_value("JAIL_HIDE")
+    layout = _Layout(jail, setting, hide)
+    *links, real = layout.reach(str(path))
+    theirs = _trees([str(jail.private), *layout.explicit.values()])
+    if any(_in(link, theirs) and not layout.hidden(link) for link in links):
+        try:
+            return jail.confine(Path(real), setting=setting, hide=hide)
+        except JailError as exc:
+            raise PermissionError(f"{path}: {exc}") from exc
+    return JailPath(real)
 
 
 def root_view(source: object) -> str:

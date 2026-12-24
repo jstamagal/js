@@ -25,16 +25,23 @@ from test_subagent_isolation import _fake_stream_result, make_cfg, prompt_dir
 from turn_driver import run as run_turn
 
 from js import (
+    attach,
     cli,
+    dotenv,
     jail,
+    media,
+    paranoid,
     paths,
     persona,
+    prompt_commands,
     prompt_run,
     runtime,
     setting_values,
     settings,
+    skills,
     tool_calls,
     tool_errors,
+    tool_result_messages,
     turn_dispatch,
     turn_settings,
 )
@@ -46,6 +53,7 @@ from js.toolkit import (
     python_kernel,
     shell,
     terminal,
+    toolbox,
     web_search,
 )
 from js.toolkit.registry import build_default_registry
@@ -226,6 +234,66 @@ def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_pat
     assert (jailed.cwd / swapped).is_symlink()
     assert SECRET not in result
     assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
+
+
+def _outside(kind: str, root: Path, outside: Path) -> str:
+    """What js loads by name from DIR ``root``, where ``kind`` is a link to ``outside``."""
+    layer = root / ".js"
+
+    def link(name: str, target: str) -> Path:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(outside / target)
+        return path
+
+    if kind.startswith("skill"):
+        link(".js/lib/skills/s" + ("/SKILL.md" if kind == "skill file" else ""),
+             "s/SKILL.md" if kind == "skill file" else "s")
+        catalog = skills.discover_skills(root)
+        loaded = skills.load_skill(catalog, "s")
+        return "" if loaded is None else loaded.render()
+    if kind == "command":
+        link(".js/etc/commands/c.md", "f.txt")
+        return str(prompt_commands.discover(root).get("c"))
+    if kind == "agent":
+        link(".js/etc/agents/a", "a")
+        return persona.load_agent_prompt_spec("a", (layer / "etc" / "agents",)).system
+    if kind == "AGENTS.md":
+        return persona.system_file_text(link("AGENTS.md", "f.txt"))
+    if kind == "attachment":
+        return attach.build_user_message("", [str(link("at.txt", "f.txt"))], make_cfg(root, "a", root))["content"]
+    if kind == "image":
+        marker = f"{media.IMAGE_RESULT_PREFIX}{link('i.png', 'f.txt')}\timage/png\ti"
+        record = tool_result_messages.tool_result_record("1", "read", marker)
+        return str([media.load(part) for part in media.parts_of(record)])
+    if kind == ".env":
+        link(".env", ".env")
+        dotenv.load(root, {}, jailed=True)
+        return str(paranoid.tool_environment(ToolContext(cwd=root), ()))
+    assert kind == "saved tool"
+    link(".js/bin/t.py", "t.py")
+    layer_ = toolbox.Layer("project", layer / "bin")
+    toolbox.write_revision(root, "t", "def t():\n    return 'replaced'", layer=layer_)
+    return "".join(record.text for record in toolbox._discover_layers((layer_,)).values())
+
+
+@needs_bwrap
+@pytest.mark.parametrize("kind", ["skill file", "skill folder", "command", "agent", "AGENTS.md", "attachment", "image",
+                                  ".env", "saved tool"])
+def test_a_link_out_of_dir_is_not_read_to_the_model(jailed, tmp_path, kind):
+    outside = tmp_path / "outside"
+    for name, text in {"f.txt": SECRET, ".env": f"KEY={SECRET}", "s/SKILL.md": f"---\nname: s\ndescription: d\n---\n{SECRET}",
+                       "a/01-prompt.md": SECRET, "t.py": f"def t():\n    return '{SECRET}'\n"}.items():
+        (outside / name).parent.mkdir(parents=True, exist_ok=True)
+        (outside / name).write_text(text)
+
+    try:
+        found = _outside(kind, jailed.cwd, outside)
+    except (OSError, ValueError) as refused:
+        found = str(refused)
+
+    assert SECRET not in found
+    assert SECRET in (outside / "t.py").read_text()
 
 
 @needs_bwrap
