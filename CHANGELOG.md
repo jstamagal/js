@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Tab after `/agent ` and `/model ` offers names.** The agents of this directory, and provider/model from the model lists your logins have; `js -a` and `js -m` completed them in the shell already.
+
 - **The input line stays when many windows share the screen.** With the board panel or the agents pane showing, enough `/window new` left no room for the input line and the status bar, and both disappeared.
 
 - **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.
