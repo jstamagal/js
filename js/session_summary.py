@@ -137,16 +137,9 @@ class Summary:
 def _records(path: Path) -> Iterator[dict]:
     try:
         with open(path, "rb") as stream:
-            lines = stream.read().splitlines()
+            yield from (record for _, _, record in session_store.records(stream) if record is not None)
     except OSError:
         return
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if isinstance(record, dict):
-            yield record
 
 
 def _ts(record: dict) -> float | None:
@@ -270,19 +263,18 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     rows: dict[tuple[str, bool], ModelRow] = {}
     subagent_calls: Counter = Counter()
     agents_dir = chat / paths.AGENTS_DIR
-    for child in sorted(agents_dir.glob(f"*/{session_store.SESSION_FILE}")):
-        child_records = list(_records(child))
-        for record in _usage_records(child_records, since):
-            if _add(rows, record, subagent=True) is not None:
-                subagent_calls[_call_key(record)] += 1
-    # Every subagent below this chat, however deep, for its tool calls.
+    # Every subagent below this chat, however deep, for its tool calls. A usage
+    # record is in every chat above the call too, so only the direct ones count.
     for path in sorted(agents_dir.rglob(session_store.SESSION_FILE)):
         records = list(_records(path))
         if not any((_ts(r) or 0) >= since for r in records):
             continue
         summary.subagent_runs[_agent_of(records, path.parent.name)] += 1
-        count, _ = _tools(records, since)
-        summary.subagent_tools.add(count)
+        summary.subagent_tools.add(_tools(records, since)[0])
+        if path.parent.parent == agents_dir:
+            for record in _usage_records(records, since):
+                if _add(rows, record, subagent=True) is not None:
+                    subagent_calls[_call_key(record)] += 1
     for record in _usage_records(own, since):
         key = _call_key(record)
         if subagent_calls[key]:

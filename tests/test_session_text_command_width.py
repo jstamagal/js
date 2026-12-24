@@ -19,7 +19,7 @@ def test_shell_command_summary_uses_same_width_cap(tmp_path, length, encoded):
     }]})
     memory.append_message(path, {"role": "tool", "tool_call_id": "c1", "content": "done"})
 
-    [row] = [row for row in session_text.rows(path) if row.role == "tool"]
+    [row] = [row for row in session_text.parse(path).rows() if row.role == "tool"]
     result = row.call
 
     expected = "$ " + "x" * length

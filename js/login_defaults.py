@@ -199,26 +199,20 @@ def resolve(layers: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     return values, sources
 
 
-def _jsrc_layer(cfg: Any) -> dict[str, Any]:
-    return dict(getattr(cfg, "layer_jsrc", None) or {})
+def _layer(cfg: Any, name: str) -> dict[str, Any]:
+    """The layer ``name`` that ``cfg`` keeps itself."""
+    return getattr(cfg, "layer_" + name.replace(" ", "_"), None) or {}
 
 
 def layers_of(cfg: Any) -> dict[str, Any]:
     """Every layer for ``cfg``'s route and model: its own, and the server and
     model layers of the login it routes to."""
     login = login_for(getattr(cfg, "provider_id", None), getattr(cfg, "provider_base_url", None))
-    model = getattr(cfg, "model", None) or ""
-    return {
-        "agent default": getattr(cfg, "layer_agent_default", None) or {},
-        "jsrc": _jsrc_layer(cfg),
-        "server": dict((getattr(login, "defaults", None) or {}) if login else {}),
-        "model": dict(((getattr(login, "model_defaults", None) or {}).get(model, {})) if login else {}),
-        "agent": getattr(cfg, "layer_agent", None) or {},
-        "env": getattr(cfg, "layer_env", None) or {},
-        "flag": getattr(cfg, "layer_flag", None) or {},
-        "resume": getattr(cfg, "layer_resume", None) or {},
-        "set": getattr(cfg, "layer_set", None) or {},
+    of_login = {
+        "server": (login.defaults if login else None) or {},
+        "model": ((login.model_defaults if login else None) or {}).get(getattr(cfg, "model", None) or "", {}),
     }
+    return {name: of_login[name] if name in of_login else _layer(cfg, name) for name in LAYERS}
 
 
 def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: bool = False) -> Any:
@@ -233,8 +227,8 @@ def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: b
     if not reasoning:
         agent.pop("EFFORT", None)
     if inherit:
-        default = {**(getattr(cfg, "layer_agent_default", None) or {}), **default}
-        agent = {**(getattr(cfg, "layer_agent", None) or {}), **agent}
+        default = {**_layer(cfg, "agent default"), **default}
+        agent = {**_layer(cfg, "agent"), **agent}
     return replace(cfg, layer_agent_default=default, layer_agent=agent)
 
 
@@ -242,10 +236,10 @@ def for_child(cfg: Any) -> Any:
     """``cfg`` (a parent's) as a subagent's start: the parent's resume layer
     moved into the agent layer, below what the child's agent.yaml sets. The
     parent's env, flag and /set layers stay where they are."""
-    resumed = dict(getattr(cfg, "layer_resume", None) or {})
+    resumed = _layer(cfg, "resume")
     if not resumed:
         return cfg
-    return replace(cfg, layer_resume={}, layer_agent={**(getattr(cfg, "layer_agent", None) or {}), **resumed})
+    return replace(cfg, layer_resume={}, layer_agent={**_layer(cfg, "agent"), **resumed})
 
 
 def for_turn(cfg: Any) -> Any:

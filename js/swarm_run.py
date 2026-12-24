@@ -53,10 +53,14 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import select
+import selectors
 import signal
+import subprocess
 import sys
 import threading
+import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -98,6 +102,8 @@ class AgentSpec:
     # The agent's whole tool surface, as agent.yaml `tools:` entries; None is
     # its agent's chain.
     tools: tuple[str, ...] | None = None
+    # The lock of its seat on the bus, taken before it runs (`Room.take_seat`).
+    seat: int | None = None
 
     @classmethod
     def from_dict(cls, d: dict) -> AgentSpec:
@@ -113,6 +119,7 @@ class AgentSpec:
             opts={str(k): v for k, v in (d.get("opts") or {}).items()},
             tools=None if d.get("tools") is None else (
                 tuple(d["tools"]) if isinstance(d["tools"], list) else d["tools"]),
+            seat=d.get("seat"),
         )
 
 
@@ -172,12 +179,14 @@ class AgentStderr:
 DELTA_FLUSH_S = 0.05
 
 
-def _output_poller(out: TextIO) -> select.poll | None:
+def _hangup(out: TextIO) -> select.epoll | None:
+    """What turns readable when the reader of ``out`` goes away; None when
+    ``out`` is no pipe, socket or terminal."""
     with contextlib.suppress(AttributeError, OSError, ValueError):
-        poller = select.poll()
+        gone = select.epoll()
         # Error and hangup are reported even with an empty event mask.
-        poller.register(out.fileno(), 0)
-        return poller
+        gone.register(out.fileno(), 0)
+        return gone
     return None
 
 
@@ -297,6 +306,7 @@ class Runner:
         # a finish, its launcher gone, a signal.
         self.wake = asyncio.Event()
         self.root = root
+        self.room = swarm.Room(root)
         self.specs = specs
         self.spec_slots = slots
         self.out = out
@@ -311,6 +321,7 @@ class Runner:
         # `restart` runs: the same, on the session it used.
         self.originals: dict[str, AgentSpec] = {}
         self.ended: dict[str, AgentSpec] = {}
+        self.inboxes: dict[str, swarm.Inbox] = {}
         # The jsrc lines whose `on` handler could not register, reported once
         # for the run however many agents read them.
         self.reported_hooks: set = set()
@@ -352,7 +363,16 @@ class Runner:
         if self.control is not None:
             os.set_inheritable(self.control, False)
             loop.add_reader(self.control, self.heard)
+        hangup = _hangup(self.out) if self.control is None else None
+        if hangup is not None:
+            def gone() -> None:
+                loop.remove_reader(hangup)
+                self.disconnect_output()
+
+            loop.add_reader(hangup, gone)
         for spec in self.specs:
+            if spec.seat is not None:
+                os.set_inheritable(spec.seat, False)
             self.add(spec)
         watcher = loop.create_task(self.watch(), name="swarm:runner")
         stderr, sys.stderr = sys.stderr, AgentStderr(sys.stderr, self.root)
@@ -377,6 +397,9 @@ class Runner:
                 loop.remove_reader(self.control)
                 with contextlib.suppress(OSError):
                     os.close(self.control)
+            if hangup is not None:
+                loop.remove_reader(hangup)
+                hangup.close()
             sys.stderr = stderr
             await model_client.close_shared_http_clients()
         runner_events.emit("run_end", agents=[s.name for s in self.specs], exit_code=self.code)
@@ -385,26 +408,21 @@ class Runner:
     def add(self, spec: AgentSpec) -> asyncio.Task:
         self.originals.setdefault(spec.name, spec)
         self.ended.pop(spec.name, None)
+        self.inboxes.setdefault(spec.name, swarm.Inbox(self.room, spec.name))
         task = asyncio.get_running_loop().create_task(self.run_agent(spec), name=f"swarm:{spec.name}")
         self.tasks[spec.name] = task
         self.wake.set()
         return task
 
     async def watch(self) -> None:
-        """Check the standalone output pipe and act on runner messages."""
-        poller = _output_poller(self.out) if self.control is None else None
         while True:
-            if poller is not None and poller.poll(0):
-                self.disconnect_output()
-                return
             self.sweep()
-            await asyncio.sleep(swarm.POLL_S)
+            await swarm.next_look()
 
     def sweep(self) -> None:
         """Act on the runner's message kinds waiting for its agents."""
-        room = swarm.Room(self.root)
-        for name in list(self.originals):
-            for msg in swarm.Inbox(room, name).take(swarm.RUNNER_KINDS):
+        for name, inbox in list(self.inboxes.items()):
+            for msg in inbox.take(swarm.RUNNER_KINDS):
                 try:
                     self.act(name, msg)
                 except Exception as exc:  # noqa: BLE001 - one bad message does not stop the watch
@@ -477,21 +495,23 @@ class Runner:
 
         def recruit(name: str, opener: str) -> None:
             swarm.check_name(name)
-            home = self.root / name
-            # The name and the cap are checked and the marker written under
+            room = self.room
+            # The cap is checked, the seat taken and the marker written under
             # the bus's recruit lock, which every runner on the bus takes.
             with _recruiting(self.root):
-                if name in agent.room.members() or name in self.tasks or (home / "spawned").is_file():
+                # A marker with no agent behind it is a runner killed as it recruited.
+                recruited = [p.name for p in self.root.iterdir()
+                             if (p / "spawned").is_file() and (room.had_agent(p.name) or room.present(p.name))]
+                if name in recruited:
                     raise ValueError(f"{name} is already on the bus")
-                spawned = sum(1 for p in self.root.iterdir() if (p / "spawned").is_file())
                 maximum = int(_settings.live_value("SWARM_SPAWN_MAX"))
-                if spawned >= maximum:
-                    raise ValueError(f"this bus already has {spawned} recruited agents; the cap is {maximum}")
-                child = replace(parent, name=name, opener=opener,
+                if len(recruited) >= maximum:
+                    raise ValueError(f"this bus already has {len(recruited)} recruited agents; the cap is {maximum}")
+                # The seat file says who its parent is.
+                child = replace(parent, name=name, opener=opener, seat_file="", seat=room.take_seat(name),
                                 session=f"{parent.session}-{name}" if parent.session else None)
-                home.mkdir(parents=True, exist_ok=True)
-                (home / "spawned").write_text(json.dumps({"by": agent.name, "pid": os.getpid(), "inproc": True}),
-                                              encoding="utf-8")
+                (self.root / name / "spawned").write_text(
+                    json.dumps({"by": agent.name, "pid": os.getpid(), "inproc": True}), encoding="utf-8")
             self.specs.append(child)
             loop.call_soon_threadsafe(self.add, child)
         return recruit
@@ -500,14 +520,14 @@ class Runner:
         _AGENT.set(spec.name)
         events = AgentEvents(self, spec.name)
         reason = "stopped"
-        chat = None
+        chat = agent = None
         context = ToolContext(cwd=Path(spec.cwd).expanduser() if spec.cwd else Path.cwd())
         context.net_label = spec.name
         # The agent's session is its own while it runs a turn or sleeps on it,
         # as a subagent's is: a second runner on it fails instead of writing.
         held = contextlib.ExitStack()
         try:
-            agent = swarm.Agent(self.root / spec.name)
+            agent = swarm.Agent(self.root / spec.name, spec.seat)
             # The subagents it starts sit on this bus too, as <name>.t1.2, and
             # the bus is echoed to the board log with every other board.
             agent.prefix = f"{spec.name}."
@@ -579,9 +599,11 @@ class Runner:
                 self.code = 1
             events.emit("error", message=f"{type(exc).__name__}: {exc}", retryable=False)
         finally:
-            with contextlib.suppress(OSError, ValueError):
-                swarm.Room(self.root).release_all(spec.name)
-            original = self.originals.get(spec.name, spec)
+            if agent is not None:
+                with contextlib.suppress(OSError):
+                    self.room.release_all(spec.name)
+                agent.vacate()
+            original = replace(self.originals[spec.name], seat=None)
             session = chat.cfg.session_file if chat is not None else None
             self.ended[spec.name] = replace(original, session=str(session)) if (
                 session is not None and Path(session) != Path(os.devnull)) else original
@@ -676,24 +698,150 @@ def _shard_specs(raw: dict, count: int) -> list[dict]:
     return specs
 
 
-# The events a runner started by `run_sharded` reports about itself: the
-# launcher reads them and does not pass them on.
-_RUNNER_STATES = ("runner_idle", "runner_busy", "runner_ready")
+# The events of a runner started by `run_sharded` that its launcher reads.
+# The rest pass through unread.
+_READ = re.compile(rb'"(?:run_end|agent_start|runner_idle|runner_busy|runner_ready)"')
 
 
-def _end_runners(children: list) -> None:
-    """Terminate each runner; one still running RUNNER_END_WAIT later is killed."""
-    import subprocess
+@dataclass(eq=False)
+class _Share:
+    """One runner of a sharded run, as its launcher sees it."""
 
-    for child in children:
-        with contextlib.suppress(OSError):
-            child.terminate()
-    for child in children:
+    process: subprocess.Popen
+    control: int                  # the write end of its control pipe
+    spec: Path
+    unread: bytes = b""           # a line it is still writing
+    started: list[str] = field(default_factory=list)
+    # busy; idle: it has no agent left; asked: to sweep its inboxes; ready: still none.
+    state: str = "busy"
+
+
+class _Launcher:
+    """The runners of one sharded run, read on one loop until each has closed its stdout."""
+
+    def __init__(self, room: swarm.Room, out: TextIO) -> None:
+        self.room, self.out = room, out
+        self.shares: list[_Share] = []
+        self.live: list[_Share] = []
+        self.round = 0
+        # Set once the runners are being ended: when those still up are killed.
+        self.kill_at: float | None = None
+
+    def start(self, spec: dict, path: Path) -> None:
+        read, write = os.pipe()
         try:
-            child.wait(timeout=RUNNER_END_WAIT)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
+            path.write_text(json.dumps({**spec, "control": read}), encoding="utf-8")
+            process = subprocess.Popen([sys.executable, "-m", "js.swarm", "run", str(path)], stdout=subprocess.PIPE,
+                                       pass_fds=(read, *(agent["seat"] for agent in spec["agents"])))
+        except BaseException:
+            os.close(write)
+            path.unlink(missing_ok=True)
+            raise
+        finally:
+            os.close(read)
+        share = _Share(process, write, path)
+        self.shares.append(share)
+        self.live.append(share)
+
+    def signal(self, signum: int, _frame: Any = None) -> None:
+        for share in self.live:
+            with contextlib.suppress(OSError):
+                share.process.send_signal(signum)
+
+    def end(self) -> None:
+        """Terminate the runners; one still running RUNNER_END_WAIT later is killed."""
+        if self.kill_at is None:
+            self.kill_at = time.monotonic() + RUNNER_END_WAIT
+            self.signal(signal.SIGTERM)
+
+    def relay(self) -> list[int]:
+        """Pass the runners' events on until all have ended. Returns their exit codes."""
+        with selectors.DefaultSelector() as watched:
+            for share in self.live:
+                watched.register(share.process.stdout, selectors.EVENT_READ, share)
+            hangup = _hangup(self.out)
+            if hangup is not None:
+                watched.register(hangup, selectors.EVENT_READ)
+            while self.live:
+                for key, _ in watched.select(None if self.kill_at is None else self.kill_at - time.monotonic()):
+                    share = key.data
+                    if share is None:
+                        watched.unregister(hangup)
+                        self.end()
+                        continue
+                    data = os.read(key.fd, 1 << 16)
+                    whole, newline, rest = (share.unread + data).rpartition(b"\n")
+                    share.unread = rest
+                    self.passed_on(share, whole + newline)
+                    if not data:
+                        watched.unregister(key.fileobj)
+                        self.passed_on(share, rest)
+                        self.over(share)
+                if self.kill_at is not None and time.monotonic() >= self.kill_at:
+                    self.signal(signal.SIGKILL)
+                    for share in list(self.live):
+                        self.over(share)
+            if hangup is not None:
+                hangup.close()
+        return [share.process.wait() for share in self.shares]
+
+    def passed_on(self, share: _Share, lines: bytes) -> None:
+        if _READ.search(lines):
+            lines = b"".join(line for line in lines.splitlines(keepends=True) if not self.read(share, line))
+        if lines and self.kill_at is None:
+            try:
+                self.out.write(lines.decode("utf-8", "replace"))
+                self.out.flush()
+            except (OSError, ValueError):
+                self.end()
+
+    def read(self, share: _Share, line: bytes) -> bool:
+        """Take in what a runner says about itself; whether the line is for its launcher alone."""
+        event = None
+        with contextlib.suppress(ValueError):
+            event = json.loads(line)
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "agent_start":
+            share.started.append(str(event.get("agent")))
+        elif kind == "runner_busy":
+            # The round is off: once this runner is idle again there is a new one.
+            for other in self.live:
+                other.state = "busy" if other is share or other.state == "busy" else "idle"
+        elif kind == "runner_idle":
+            share.state = "idle"
+            self.settle()
+        elif kind == "runner_ready" and share.state == "asked" and str(event.get("round")) == str(self.round):
+            share.state = "ready"
+            self.settle()
+        return kind == "run_end" or str(kind).startswith("runner_")
+
+    def settle(self) -> None:
+        """Once every runner still up has no agent, ask each to sweep; once
+        each has answered ready, tell them all to finish."""
+        states = {share.state for share in self.live}
+        if states == {"idle"}:
+            self.round += 1
+            line = f"query {self.round}\n"
+        elif states == {"ready"}:
+            line = "finish\n"
+        else:
+            return
+        for share in self.live:
+            if states == {"idle"}:
+                share.state = "asked"
+            with contextlib.suppress(OSError):
+                os.write(share.control, line.encode())
+
+    def over(self, share: _Share) -> None:
+        self.live.remove(share)
+        share.process.stdout.close()
+        os.close(share.control)
+        share.spec.unlink(missing_ok=True)
+        # A runner that was killed left its agents' claims held.
+        for name in dict.fromkeys(share.started):
+            with contextlib.suppress(OSError, ValueError):
+                self.room.release_all(name)
+        self.settle()
 
 
 def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = None, *,
@@ -706,181 +854,46 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
     highest a runner returned. ``raw`` is the spec to split; None reads it
     from ``path``.
 
-    Every spec agent is on the bus before any runner starts. Each runner
+    Every spec agent has its seat on the bus before any runner starts: the
+    launcher takes each one's lock and the runner inherits it. Each runner
     reads a control pipe (`Runner.heard`): a runner with no agent left
     stays up, so another runner's agent can restart one of its agents, and
     once every runner has none, a round asks each to sweep its inboxes and
     the runners are told to finish when every one answers ready. When
     stdout can no longer be written, the runners are ended and the run ends
     with no ``run_end``."""
-    import subprocess
-
     out = out or sys.stdout
     if raw is None:
         raw = _read_spec(path)
     root, agents = _bus_and_agents(raw)
-    room = swarm.Room(root)
-    for agent in agents:
-        room.join(agent.name)
     shards = root / ".runners"
     shards.mkdir(parents=True, exist_ok=True)
-    lock = threading.Lock()
-    # The spec's agents and every one a runner started besides (a recruit).
-    names: list[str] = [agent.name for agent in agents]
-    children: list[subprocess.Popen] = []
-    # The write end of each runner's control pipe.
-    controls: list[int] = []
-    written: list[Path] = []
+    launcher = _Launcher(swarm.Room(root), out)
+    seats: list[int] = []
     try:
-        for i, spec in enumerate(_shard_specs(raw, count)):
-            shard = shards / f"{os.getpid()}-{i}.json"
-            written.append(shard)
-            read, write = os.pipe()
-            controls.append(write)
-            try:
-                shard.write_text(json.dumps({**spec, "control": read}), encoding="utf-8")
-                children.append(subprocess.Popen([sys.executable, "-m", "js.swarm", "run", str(shard)],
-                                                 stdout=subprocess.PIPE, text=True, encoding="utf-8",
-                                                 pass_fds=(read,)))
-            finally:
-                os.close(read)
+        for agent in agents:
+            seats.append(launcher.room.take_seat(agent.name))
+        seated = [{**agent, "seat": seat} for agent, seat in zip(raw["agents"], seats, strict=True)]
+        for i, spec in enumerate(_shard_specs({**raw, "agents": seated}, count)):
+            launcher.start(spec, shards / f"{os.getpid()}-{i}.json")
     except BaseException:
-        # A runner that could not start ends the ones already started. Their
-        # stdout is closed first, so one blocked writing to it is not waited on.
-        for child in children:
-            child.stdout.close()
-        _end_runners(children)
-        for fd in controls:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        for shard in written:
-            shard.unlink(missing_ok=True)
+        # A runner that could not start ends the ones already started.
+        launcher.end()
+        launcher.relay()
         raise
-
-    # A disconnected reader ends the run even when the agents are asleep.
-    broken = threading.Event()
-    # What each runner last reported, and the round of the finish under way:
-    # the runners asked in it and those that answered ready.
-    state = threading.Lock()
-    idle = [False] * len(children)
-    ended = [False] * len(children)
-    asked: set[int] = set()
-    ready: set[int] = set()
-    rounds = [0]
-
-    def settle() -> None:
-        """Under ``state``: once every runner still up has no agent, ask each
-        to sweep; once each has answered ready, tell them all to finish."""
-        live = [i for i, done in enumerate(ended) if not done]
-        if not live or not all(idle[i] for i in live):
-            return
-        if not asked:
-            rounds[0] += 1
-            asked.update(live)
-            ready.clear()
-            line = f"query {rounds[0]}\n"
-        elif asked <= ready | {i for i, done in enumerate(ended) if done}:
-            line = "finish\n"
-        else:
-            return
-        for i in live:
-            with contextlib.suppress(OSError):
-                os.write(controls[i], line.encode())
-
-    def reported(i: int, event: dict) -> None:
-        with state:
-            if event["type"] == "runner_busy":
-                idle[i] = False
-                asked.clear()
-                ready.clear()
-                return
-            if event["type"] == "runner_idle":
-                idle[i] = True
-            elif i in asked and str(event.get("round")) == str(rounds[0]):
-                ready.add(i)
-            settle()
-
-    def disconnect() -> None:
-        """Under the output lock, stop the runners while their pipes drain."""
-        if not broken.is_set():
-            broken.set()
-            threading.Thread(target=_end_runners, args=(children,), daemon=True).start()
-
-    def watch_output(poller: select.poll) -> None:
-        while not finished.is_set() and not broken.is_set():
-            if poller.poll(50):
-                with lock:
-                    disconnect()
-                return
-
-    finished = threading.Event()
-    poller = _output_poller(out)
-    output_watcher = (threading.Thread(target=watch_output, args=(poller,), daemon=True)
-                      if poller is not None else None)
-
-    def relay(i: int, child: subprocess.Popen) -> None:
-        started: list[str] = []
-        for line in child.stdout:
-            # Only the runner's own events are read; the rest pass through.
-            event = None
-            if any(f'"{kind}"' in line for kind in ("run_end", "agent_start", *_RUNNER_STATES)):
-                with contextlib.suppress(ValueError):
-                    event = json.loads(line)
-            kind = event.get("type") if isinstance(event, dict) else None
-            if kind in _RUNNER_STATES:
-                reported(i, event)
-                continue
-            if kind == "run_end":
-                continue
-            if kind == "agent_start":
-                names.append(str(event.get("agent")))
-                started.append(str(event.get("agent")))
-            with lock:
-                if broken.is_set():
-                    continue
-                try:
-                    out.write(line)
-                    out.flush()
-                except (OSError, ValueError):
-                    disconnect()
-        # A runner that was killed left its agents' claims held.
-        for name in dict.fromkeys(started):
-            with contextlib.suppress(OSError, ValueError):
-                room.release_all(name)
-        with state:
-            ended[i] = True
-            settle()
-
-    readers = [threading.Thread(target=relay, args=(i, child), daemon=True) for i, child in enumerate(children)]
-    for reader in readers:
-        reader.start()
-
-    def forward(signum: int, _frame: Any) -> None:
-        for child in children:
-            with contextlib.suppress(OSError):
-                child.send_signal(signum)
-
-    previous = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
-    if output_watcher is not None:
-        output_watcher.start()
-    try:
-        codes = [child.wait() for child in children]
-        for reader in readers:
-            reader.join()
     finally:
-        finished.set()
-        if output_watcher is not None:
-            output_watcher.join()
+        for seat in seats:
+            os.close(seat)
+    previous = {sig: signal.signal(sig, launcher.signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        codes = launcher.relay()
+    finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-        for fd in controls:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        for child in children:
-            with contextlib.suppress(OSError):
-                Path(child.args[-1]).unlink()
     code = 130 if 130 in codes or any(c < 0 for c in codes) else max(codes)
-    if not broken.is_set():
+    if launcher.kill_at is None:
+        # The spec's agents and every one a runner started besides (a recruit).
+        names = [agent.name for agent in agents] + [name for share in launcher.shares for name in share.started]
         with contextlib.suppress(OSError, ValueError):
             headless.JsonEvents(out).emit("run_end", agent="", agents=list(dict.fromkeys(names)), exit_code=code)
     return code

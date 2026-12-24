@@ -134,7 +134,7 @@ reason to send again is counted: the retry budget, the overflow rounds, one
 larger cap, one resend without signed reasoning, one without images.
 Each attempt:
 
-1. `sink.clear()`, then `mcp_host.before_model_call()`.
+1. `sink.clear()`, then `mcp_host.refresh()`.
 2. `specs = alias(registry.openai_specs())`, re-read on every attempt, so a
    tool loaded last round is offered now.
 3. The first attempt only runs `await budget.fit(phase=, specs=)` (see below); when it changed the history, tool definitions it dropped are appended again. Steps 1 to 3 are `_prepare`.

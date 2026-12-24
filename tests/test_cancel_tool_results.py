@@ -72,7 +72,7 @@ def test_cancel_keeps_completed_results_and_stops_forward_work(tmp_path, monkeyp
     path = tmp_path / "saved.jsonl"
     for message in messages:
         memory.append_message(path, message)
-    loaded = memory.load_messages(path)
+    loaded = memory.load_replay_messages(path)
     for call_id, result in answered.items():
         assert next(m["content"] for m in loaded if m.get("tool_call_id") == call_id) == result
 

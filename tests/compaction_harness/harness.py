@@ -289,7 +289,7 @@ async def rehydration():
         patch.object(R.T, "STOCK_CONTEXT", context),
     ):
         await C.compact_now(cfg, "", messages, forced=True)
-    loaded = M.load_messages(cfg.session_file)
+    loaded = M.load_replay_messages(cfg.session_file)
     observed(
         "rehydration",
         {"restart_matches_live": loaded == messages},
@@ -413,7 +413,7 @@ async def run_loop(mode):
             persist_turn(cfg, messages)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-    loaded = M.load_messages(cfg.session_file)
+    loaded = M.load_replay_messages(cfg.session_file)
     checks = {
         "turn_finishes": messages[-1].get("content") == "finished" and error is None,
         "disk_replay_matches": loaded == messages,
@@ -602,7 +602,7 @@ async def clearing_restart():
         "clearing_restart",
         {
             "cleared_old_results": cleared == 4,
-            "replay_matches": M.load_messages(cfg.session_file) == messages,
+            "replay_matches": M.load_replay_messages(cfg.session_file) == messages,
         },
         action=action,
         cleared=cleared,
@@ -777,9 +777,9 @@ async def journal_sequence():
             ):
                 await C.compact_now(cfg, "", messages, forced=True)
         elif op == "resume":
-            messages = M.load_messages(cfg.session_file)
+            messages = M.load_replay_messages(cfg.session_file)
         M.persist_messages(cfg.session_file, messages)
-        if M.load_messages(cfg.session_file) != messages:
+        if M.load_replay_messages(cfg.session_file) != messages:
             mismatches.append(step)
         operations.append(op)
     observed(
@@ -851,7 +851,7 @@ async def compacted_turn_cancel(error=False):
 
     with patch.object(R, "run_turn_async", turn), patch.object(R.T, "STOCK_CONTEXT", context):
         await type_line(cfg, messages, "current request")
-    loaded = M.load_messages(cfg.session_file)
+    loaded = M.load_replay_messages(cfg.session_file)
     observed(
         "compacted_turn_error" if error else "compacted_turn_cancel",
         {
@@ -913,7 +913,7 @@ async def between_turn_cancel():
         "between_turn_cancel",
         {
             "cancel_stops_summary_commit": messages == after_cancel,
-            "disk_matches_live": M.load_messages(cfg.session_file) == messages,
+            "disk_matches_live": M.load_replay_messages(cfg.session_file) == messages,
         },
         before_count=len(after_cancel or ()),
         after_count=len(messages),

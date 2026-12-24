@@ -144,7 +144,7 @@ def test_usage_records_stay_off_the_conversation(tmp_path, monkeypatch):
     messages = _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(100, 10))])
     memory.persist_messages(cfg.session_file, messages)
 
-    assert memory.load_messages(cfg.session_file) == messages
+    assert memory.load_replay_messages(cfg.session_file) == messages
     records = [json.loads(line) for line in cfg.session_file.read_text().splitlines()]
     assert [r["kind"] for r in records].count("usage") == 1
     first_message = next(r for r in records if r["kind"] == "message")

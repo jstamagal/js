@@ -541,19 +541,6 @@ def test_replay_puts_each_signed_part_back_between_its_tool_calls():
     assert shape == [("a", "S1"), "call_1", ("b", "S2"), "call_2"]
 
 
-def test_the_reduced_history_view_drops_signed_reasoning_with_the_text(tmp_path):
-    record = {
-        "role": "assistant", "content": "ok", "reasoning_content": _THOUGHT,
-        "reasoning_parts": [{"text": _THOUGHT, "provider_metadata": {"anthropic": {"signature": _SIGNATURE}}}],
-        "reasoning_from": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
-    }
-
-    session = tmp_path / "s.jsonl"
-    memory.append_message(session, record)
-    assert memory.load_messages(session) == [{"role": "assistant", "content": "ok"}]
-    assert memory.load_messages(session, preserve_reasoning=True) == [record]
-
-
 # --- edits to earlier history -------------------------------------------------
 #
 # A thinking signature is bound to the history before it. After js edits an
@@ -737,7 +724,7 @@ def test_a_tool_continuation_keeps_original_thinking_or_restarts_with_completed_
         messages[1]["reasoning_parts"] = [p for p in messages[1]["reasoning_parts"]
                                            if "redacted_thinking" not in p.get("provider_metadata", {}).get("anthropic", {})]
     memory.persist_messages(cfg.session_file, messages, memory.stamp_for(cfg.model, cfg.provider_id, cfg.reasoning_effort))
-    messages = memory.load_messages(cfg.session_file)
+    messages = memory.load_replay_messages(cfg.session_file)
     completed_result = messages[-1]["content"]
     _turn(cfg, messages, context)
 

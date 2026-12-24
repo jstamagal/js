@@ -10,7 +10,6 @@ from turn_driver import config, registry, run
 
 from js import media, result_caps, runtime, settings, tool_result_messages
 from js.mcp.host import mcp_tool_result
-from js.mcp.types import CallToolResult
 from js.text_bytes import byte_size, cap_text
 from js.toolkit.core import Tool, ToolContext, ToolResult
 
@@ -67,8 +66,8 @@ def test_an_mcp_result_past_the_result_cap_is_spilled_whole(tmp_path, monkeypatc
     shot = base64.b64encode(_png(64, 1)).decode()
 
     def browse():
-        return mcp_tool_result(CallToolResult.from_wire({"content": [
-            {"type": "text", "text": page}, {"type": "image", "data": shot, "mimeType": "image/png"}]}))
+        return mcp_tool_result({"content": [
+            {"type": "text", "text": page}, {"type": "image", "data": shot, "mimeType": "image/png"}]})
 
     cfg = config(tmp_path, settings={"VISION": True}, max_tool_result_bytes=settings.default_value("TOOL_RESULT_MAX"))
     turn = run(tmp_path, monkeypatch, registry(Tool("browse", "test", browse, {})), [[("b", "browse", "{}")]], cfg=cfg)
@@ -119,10 +118,10 @@ def test_screenshots_reach_the_provider_under_the_stock_caps(side, count, tmp_pa
     image_module = pytest.importorskip("PIL.Image")
 
     def screenshot(index):
-        return mcp_tool_result(CallToolResult.from_wire({"content": [
+        return mcp_tool_result({"content": [
             {"type": "text", "text": f"Screen {index}"},
             {"type": "image", "data": base64.b64encode(_png(side, index)).decode(), "mimeType": "image/png"},
-        ]}))
+        ]})
 
     tool = Tool("screenshot", "test", screenshot, {"index": {"type": "integer"}})
     calls = [(f"shot-{i}", "screenshot", json.dumps({"index": i})) for i in range(count)]

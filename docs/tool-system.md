@@ -411,8 +411,9 @@ reaches it over the shared network, like any other listener.
 
 Remote names are normalized and namespaced as
 `<normalized_server>__<normalized_tool>`. The agent's tool list applies to
-that public name. `notifications/tools/list_changed` marks the catalog dirty; it is
-refetched before the next model call, so an already loaded tool's new
+that public name. After `notifications/tools/list_changed` the server's tools are
+listed again before the next model call (once: a listing that fails waits for the
+server's next notification or a discovery), so an already loaded tool's new
 definition reaches the model, in a message, before it can call it with it. Tool calls are
 non-replayable: transport death can reconnect a later safe list/read/get request,
 but never silently duplicates the failed call.

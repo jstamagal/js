@@ -31,7 +31,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import home as home_mod, messages as msgs, oslock, paths, settings_file
+from . import home as home_mod, messages as msgs, paths, settings_file
 
 
 @dataclass
@@ -42,6 +42,16 @@ class Laid:
     made_dirs: list[str] = field(default_factory=list)
     made_links: list[str] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)
+
+
+def make_file(path: Path, text: str) -> bool:
+    """Create ``path`` holding ``text``; False when something is already there."""
+    try:
+        with open(path, "x", encoding="utf-8") as handle:
+            handle.write(text)
+    except FileExistsError:
+        return False
+    return True
 
 
 def lay(home: Path) -> Laid:
@@ -61,13 +71,7 @@ def lay(home: Path) -> Laid:
     laid.made_links = paths.make_layer_links(home)
     laid.kept += [name for name, _target in paths.LAYER_LINKS if name not in laid.made_links]
     for name, text in ((settings_file.FILE_NAME, settings_file.new_file_text()), ("jsrc", "")):
-        try:
-            with open(home / name, "x", encoding="utf-8") as handle:
-                handle.write(text)
-        except FileExistsError:
-            laid.kept.append(name)
-        else:
-            laid.made_files.append(name)
+        (laid.made_files if make_file(home / name, text) else laid.kept).append(name)
     return laid
 
 
@@ -131,6 +135,7 @@ def _delete_agreed(moved: Path) -> bool:
         return False
     return answer.strip().lower() in ("y", "yes")
 
+
 def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int:
     """`js init`, `js init -b`, or with ``archive`` naming the directory the
     tarball goes in, `js init -a [DIR]`, in the home ``home``."""
@@ -146,8 +151,6 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
     had_schedule_logs = False
     try:
         if backup:
-            # This process's own hold on the home would follow it into the rename.
-            oslock.release_home(home)
             moved = backup_name(home, archive)
             # A scheduled job appends to a log here; without the directory its line fails.
             had_schedule_logs = paths.schedule_logs_dir(home).is_dir()
