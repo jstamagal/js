@@ -28,11 +28,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import chat, data, homes, model as model_mod, profiles, score
+from .. import chat, data, homes, model as model_mod, profiles, results, score
 from ..cases import matches, slug
 
 CLI_SLOTS = 8
 CASE_SAMPLES = 3
+DEEP_TIMEOUT_S = 900.0     # 0d9fbf24 takes minutes to resume the deep chat
 TRACEBACK = "Traceback (most recent call last)"
 
 MODELS_DEV = {"jsmark": {"id": "jsmark", "name": "JS Mark", "env": [], "npm": "@ai-sdk/openai-compatible",
@@ -566,12 +567,12 @@ def resume_cases() -> list[CliCase]:
 
     return [
         CliCase(T, "standard-by-name", P("-s", "jsmark-standard", "-p", "jsmark again"), check=standard, copy_home=True),
-        CliCase(T, "deep-by-name", P("-s", "jsmark-deep", "-p", "jsmark again"), check=deep, samples=1, copy_home=True),
+        CliCase(T, "deep-by-name", P("-s", "jsmark-deep", "-p", "jsmark again"), check=deep, timeout=DEEP_TIMEOUT_S, samples=1, copy_home=True),
         CliCase(T, "standard-by-name-long", P("--session", "jsmark-standard", "-p", "x"), check=standard, copy_home=True),
         CliCase(T, "standard-by-key", P("--session-key", "jsmark-key-standard", "-p", "x"), check=standard, copy_home=True),
-        CliCase(T, "deep-by-key", P("--session-key", "jsmark-key-deep", "-p", "x"), check=deep, samples=1, copy_home=True),
+        CliCase(T, "deep-by-key", P("--session-key", "jsmark-key-deep", "-p", "x"), check=deep, timeout=DEEP_TIMEOUT_S, samples=1, copy_home=True),
         CliCase(T, "standard-last", P("--last", "-p", "x"), check=standard, copy_home=True, prepare=latest("standard")),
-        CliCase(T, "deep-last", P("--last", "-p", "x"), check=deep, copy_home=True, samples=1, prepare=latest("deep")),
+        CliCase(T, "deep-last", P("--last", "-p", "x"), check=deep, timeout=DEEP_TIMEOUT_S, copy_home=True, samples=1, prepare=latest("deep")),
         CliCase(T, "standard-last-prompt", P("-lp", "x"), check=standard, copy_home=True, prepare=latest("standard")),
         CliCase(T, "picker-without-terminal", P("-s"), exits=(0, 1, 2)),
     ]
@@ -818,6 +819,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
                 if wrong:
                     break
                 samples.append(ms)
+            wrong = results.anonymous(wrong)
             bench.log.event("result", cell="cli", action=case.id, run=run_index, n=len(samples),
                             time_ms=score.case_time(samples) if samples else None, wrong=wrong)
             return score.CaseRun(case.id, f"cli.{case.test}", samples, wrong)
@@ -832,6 +834,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
         for slot in slots:
             if slot.proc is not None:
                 slot.proc.terminate()
+                slot.proc.wait()           # its CPU time is then this process's (`load.Meter`)
 
 
 def listing(bench) -> dict:

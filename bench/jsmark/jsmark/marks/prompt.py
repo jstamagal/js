@@ -22,6 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import jsapi
 from ..cases import Case, slug
 
 # A body that prints a marker, per subsystem language; `fail` exits 3 with
@@ -182,6 +183,7 @@ def layout(px: Prompt) -> dict:
     if not big.exists():
         _write(big, "jsmark included line of text for the large include case\n" * 18000)
     _write(px.work / "include-small.md", "jsmark-included-small\n")
+    _write(Path.home() / "jsmark-tilde.md", "jsmark-tilde\n")
     _write(px.work / "not-utf8.md", "")
     (px.work / "not-utf8.md").write_bytes(b"\xff\xfe\x00bad")
     return {"stock": sorted(p.name for p in stock.iterdir() if (p / "agent.yaml").exists()),
@@ -248,7 +250,7 @@ def directive_cases(px: Prompt) -> list[PromptCase]:
                    {"subsystem": "file", "form": "large"}),
         PromptCase("includes", "not-text", lambda: px.expand(f"[!{{file {px.work / 'not-utf8.md'}}}]"), equals("[]"),
                    {"subsystem": "file", "form": "not-text"}),
-        PromptCase("includes", "tilde-path", lambda: px.expand("[!{file ~/.gitconfig}]"), contains("JS Mark"),
+        PromptCase("includes", "tilde-path", lambda: px.expand("[!{file ~/jsmark-tilde.md}]"), equals("[jsmark-tilde\n]"),
                    {"subsystem": "file", "form": "tilde"}),
     ]
     # Shell and Code: every code subsystem, inline and fenced, ok, failing, partial
@@ -337,7 +339,7 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
         for exchange in settled.prompt_spec.exchanges:
             if exchange.user is not None:
                 text = px.M.expand_user(exchange, settled.config, prompt)
-                word = px.M.control_word(text)
+                word = jsapi.control_word(exchange.user, text, prompt)
                 texts.append(f"user[{word or ''}]: {text}")
                 if word == px.M.PASS:
                     continue
@@ -359,7 +361,7 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
 
         settled = px.settle(agent)
         done = asyncio.run(px.M.initialize(settled.config, settled.prompt_spec, [],
-                                           SimpleNamespace(), save=False, prompt=prompt,
+                                           SimpleNamespace(transcript_log=None), save=False, prompt=prompt,
                                            run_turn=no_turn))
         return done.took_prompt
 

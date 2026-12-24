@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import chat, homes, model as model_mod, profiles, score
+from .. import chat, homes, model as model_mod, profiles, results, score
 from ..cases import matches, slug
 from ..terminal import BACKENDS, Screen
 from .agent import WORKER_AGENT, install_workers
@@ -88,7 +88,7 @@ def surface() -> dict:
            "themes": fset.themes(), "fset": {}, "settings": {}}
     for spec in settings.REGISTRY:
         doc = getattr(spec, "doc", "") or ""
-        out["settings"][spec.key.upper()] = {"group": f"{spec.tab}.{spec.section}", "doc": textwrap.wrap(doc, 72)[0] if doc else ""}
+        out["settings"][spec.key.upper()] = {"place": [spec.tab, spec.section], "doc": textwrap.wrap(doc, 72)[0] if doc else ""}
     for key, doc in settings.read_help(settings.FSET_HELP_FILE).items():
         out["fset"][key] = textwrap.wrap(doc, 72)[0] if doc else ""
     code = setting_choices.for_setting("CODE_STYLE")
@@ -186,7 +186,9 @@ class Session:
         self.term.send(text, "type")
         # the input line's text is read stripped, so a trailing space is not looked for
         tail = text.splitlines()[-1][-20:].strip() if text.strip() else ""
-        self.term.wait(lambda s: tail in input_text(s), since=0, timeout=WAIT_S)
+        # a text taller than the input box has scrolled its prompt row away: its last rows are read, less their indent
+        self.term.wait(lambda s: tail in input_text(s) or tail in "".join(row[2:] for row in s.lines[-3:]),
+                       since=0, timeout=WAIT_S)
 
     def key(self, data: str, holds: Callable[[Screen], bool] | None = None, label: str = "",
             timeout: float = WAIT_S) -> float | None:
@@ -320,8 +322,11 @@ class Session:
         turn streams times the stream (or, with its model time taken out,
         nothing), and a typed line steers it. The status bar's spinner turns
         only for the window on screen (`repl._bar_turning`), so the hammer's
-        hidden workers do not hold this up."""
+        hidden workers do not hold this up; one whose window the last sample
+        left on screen never stops, and is not waited for."""
         self.term.drain()
+        if self.condition == "hammered" and current_window(self.screen) not in (None, 1):
+            return
         if busy(self.screen):
             self.term.wait(lambda sc: at_prompt(sc) and not busy(sc), since=0, timeout=timeout)
             self.settle(60, 2)
@@ -423,6 +428,18 @@ def shows(needle: str) -> Callable:
     screen: a command's output that says what it is."""
     def holds(screen: Screen, before: Snapshot) -> bool:
         return transcript(screen.lines) != transcript(before.lines) and screen.contains(needle)
+    return holds
+
+
+def shows_to(end: str, needle: str) -> Callable:
+    """The output below the line's marker (`Session.marker`) is drawn to
+    ``end`` and holds ``needle``. An output taller than the screen has
+    scrolled the marker and its own first lines away: then its end is enough."""
+    def holds(screen: Screen, before: Snapshot) -> bool:
+        rows = transcript(screen.lines)
+        marker = max((n for n, row in enumerate(rows) if "zz-jsmark-" in row), default=-1)
+        below = rows[marker + 1:]
+        return any(end in row for row in below) and (marker < 0 or any(needle in row for row in below))
     return holds
 
 
@@ -558,11 +575,13 @@ def vi_cases(sf: dict) -> list[ReplCase]:
     out: list[ReplCase] = []
     # vi mode: a multi-line input and the ex line
     vi = lambda s: s.line("/set EDITING_MODE vi", None)  # noqa: E731
-    emacs = lambda s: (s.term.send("\x1b"), s.settle(60, 2), s.term.send(":"), s.settle(60, 2),  # noqa: E731
-                       s.term.send("set EDITING_MODE emacs\r"), s.settle(120, 3), s.clear())
+    # ggdG: every line a sample left in the input, where `clear` empties one
+    emacs = lambda s: (s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
+                       s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"), s.settle(120, 3),
+                       s.clear())
     out += [
-        ReplCase("multi-line-input", "newline", lambda s: (vi(s), s.clear(), s.type("i" + "first line"),
-                                                          s.key("\r", changed()))[3], reset=emacs),
+        ReplCase("multi-line-input", "newline", lambda s: (vi(s), s.clear(), s.term.send("i"), s.type("first line"),
+                                                          s.key("\r", changed()))[4], reset=emacs),
         ReplCase("multi-line-input", "grow-to-ten-lines", lambda s: (vi(s), s.clear(), s.type("i" + "\r".join(
             f"line {n}" for n in range(9))), s.key("\rline 9", changed()))[3], reset=emacs),
         ReplCase("multi-line-input", "between-lines", lambda s: (vi(s), s.clear(), s.type("ione\rtwo\rthree"),
@@ -573,8 +592,8 @@ def vi_cases(sf: dict) -> list[ReplCase]:
                  reset=emacs, covers={"action": ["ex_cancel"]}),
         ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.type("set TOOLS_DISPLAY 2"),
                                              s.key("\r", changed()))[5], reset=emacs, covers={"action": ["ex_run"]}),
-        ReplCase("ex-line", "normal-mode-keys", lambda s: (vi(s), s.clear(), s.type("iword one two"), s.key("\x1b"),
-                                                          s.key("b", cursor_moved()))[4], reset=emacs),
+        ReplCase("ex-line", "normal-mode-keys", lambda s: (vi(s), s.clear(), s.term.send("i"), s.type("word one two"),
+                                                          s.key("\x1b"), s.key("b", cursor_moved()))[5], reset=emacs),
         ReplCase("ex-line", "insert-mode", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key("i"),
                                                      s.key("x", input_changed()))[4], reset=emacs),
     ]
@@ -758,14 +777,16 @@ def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
     # /help VERB prints the command list (help has no page per command): the verb's line is in it.
-    # /help set and /help fset are topics that take a NAME: bare, they say so.
+    # /help set and /help fset are topics that take a NAME: bare, they say so. /help window lists the window keys.
     for verb, usage in sf["commands"].items():
-        needle = f"/help {verb} NAME" if verb in ("set", "fset") else "/" + usage.split()[0]
-        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", shows(needle),
+        listed = shows_to("@path/to/file", "/" + usage.split()[0])
+        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window")}.get(verb, listed)
+        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", drawn,
                      samples=HELP_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
-        needle = info["doc"][:40] if info["doc"] else key
-        out.append(L("help", f"set-{slug(key)}", f"/help set {key}", shows(needle), samples=HELP_SAMPLES,
+        tab, section = info["place"]
+        drawn = shows_to(f"In settings.json: tab {tab}, section {section}." if tab else key, info["doc"][:40] or key)
+        out.append(L("help", f"set-{slug(key)}", f"/help set {key}", drawn, samples=HELP_SAMPLES,
                      covers={"help_setting": [key]}))
     for key, doc in sf["fset"].items():
         out.append(L("help", f"fset-{slug(key)}", f"/help fset {key}", shows(doc[:40] or key), samples=HELP_SAMPLES,
@@ -921,7 +942,10 @@ def window_cases(sf: dict) -> list[ReplCase]:
         ReplCase("window-list", "move", lambda s: (_two_filled(s), s.line("/window move 1", c))[1], covers={"op": ["move"]}),
         ReplCase("window-list", "help", lambda s: s.line("/window help", c), covers={"op": ["help"]}),
         L("window-list", "model", "/window model fake", c, covers={"op": ["model"]}),
-        ReplCase("window-list", "overview-32", lambda s: (_windows(s, 32), s.line("/window list", c))[1], samples=2),
+        # the board panel hidden: 9d9fe389 has no room for its prompt with 28 windows under one
+        ReplCase("window-list", "overview-32", lambda s: (s.line("/fset BOARD_LINES_MAX 0", None), _windows(s, 32),
+                                                          s.line("/window list", c))[2],
+                 reset=lambda s: s.line("/fset -BOARD_LINES_MAX", None), samples=2),
         ReplCase("many-windows", "list-100", lambda s: (_windows(s, 100), s.line("/window list", c))[1], samples=2),
         ReplCase("many-windows", "switch-100", lambda s: (_windows(s, 100), s.line("/window refnum 99", on_window(99)))[1],
                  samples=2),
@@ -1006,11 +1030,11 @@ def _active_two(s: Session) -> None:
 
 
 def _worker_done(s: Session) -> None:
-    """The worker _active_two started finished, and the turn its result
-    starts in the main conversation ended."""
+    """The worker _active_two started ended (idle, its window closing
+    cancelled it), and the turn its result starts in the main conversation too."""
     _one_window(s)
     name = getattr(s, "active_worker", "")
-    s.term.wait(lambda sc: any(name in line and " ok:" in line for line in sc.lines), since=0, timeout=30)
+    s.term.wait(lambda sc: any(name in line and (" ok:" in line or " cancelled:" in line) for line in sc.lines), since=0, timeout=30)
     s.idle_prompt(30)
 
 
@@ -1223,37 +1247,14 @@ def _scrollback(s: Session) -> None:
 
 
 def _suspend(s: Session) -> float | None:
-    """Ctrl-Z stops js; from SIGCONT (as `fg` sends it) to the screen redrawn."""
-    import os
-    import signal
-
+    """Ctrl-Z to the screen redrawn: js gives the terminal back and takes it
+    again. No shell is above js on the bench's terminals, so the kernel
+    drops the stop between the two."""
     s.clear()
-    s.term.send("\x1a", "suspend")
-    pid = s.term.program_pid()
-    if pid is None:
-        return None
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        except OSError:
-            return None
-        if state == "T":
-            break
-        time.sleep(0.005)
-    s.term.drain()
-    t = time.monotonic_ns()
-    os.killpg(pid, signal.SIGCONT)
-    # js redraws the screen it had: timed to the end of that output (the next frame on the eval terminal)
-    if s.term.renders:
-        frame = s.term.frame
-        seen = s.term.wait(lambda sc: s.term.frame > frame, since=t, timeout=WAIT_S)
-        ms = None if seen.effect is None else s.js_ms(t, seen.effect)
-    else:
-        ms = s.burst(t)
+    ms = s.key("\x1a", label="suspend")
     s.settle(60, 3)
     if ms is not None and not at_prompt(s.screen):
-        raise WrongResult("after SIGCONT the prompt is not on screen")
+        raise WrongResult("after Ctrl-Z the prompt is not on screen")
     return ms
 
 
@@ -1474,11 +1475,11 @@ def demo_cases(sf: dict) -> list[ReplCase]:
         # deep chat each takes longer than a key's usual wait
         ms = s.key("\r", drawn, label="open demo", timeout=60)
         if not chat_prompt(s.screen):
-            s.clear()
-            # The first demo frame is timed, but the examples are still being drawn.
-            # Let the view settle before submitting q to close the window.
-            s.type("q")
+            # The first demo frame is timed, but the examples are still being drawn,
+            # and js can lose a key typed meanwhile: q goes when the view has settled.
             s.settle_view(timeout=60)
+            s.clear()
+            s.type("q")
             if s.key("\r", chat_prompt, label="close demo", timeout=60) is None:
                 raise WrongResult("closing the demo did not return to the original window")
         return ms
@@ -1686,6 +1687,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
                         elif not hammer_running(session, started):
                             wrong = wrong or "the hammer stopped: no worker request reached the model during the case"
                             _hammer(session)
+                wrong = results.anonymous(wrong)
                 out.append(score.CaseRun(case.id, f"repl.{case.test}", samples, wrong, condition))
                 bench.log.event("result", cell=f"repl-{condition}", action=case.id, run=run_index, n=len(samples),
                                 time_ms=score.case_time(samples) if samples else None, wrong=wrong)

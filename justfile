@@ -422,9 +422,9 @@ swarmbench *args:
 
 # ── JS Mark (bench/jsmark, docs/jsmark.md) ──────────────────────────────────
 
-# the js benchmark: every mark, or one (--mark tool), one test (--test tool.read
-# --target 400), another commit (--commit REV --against REV), a profile
-# (--profile lowend). `just jsmark --help` for the rest.
+# the js benchmark, on the freer of the owner's machines (--on NAME picks one):
+# every mark, or one (--mark tool), one test (--test tool.read --target 400),
+# another commit (--commit REV --against REV). `just jsmark --help` for the rest.
 [positional-arguments]
 jsmark *args:
     uv run {{ extras }} python bench/jsmark/run.py "$@"

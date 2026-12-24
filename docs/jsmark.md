@@ -1,10 +1,61 @@
 # JS Mark: the js benchmark
 
-The spec below is the owner's definition, copied in whole: its names,
+The scores so far are in [bench/jsmark/scores.md](../bench/jsmark/scores.md).
+When to run it comes first here, then the owner's definition: its names,
 structure and formulas are fixed, and a problem with one is reported rather
 than changed. The implementation is `bench/jsmark` (`just jsmark`); how it is
 built, what it writes and what it could not build as written come after the
 spec.
+
+## When to run it
+
+After every change made for speed, once it is committed:
+
+    just jsmark
+
+That is every mark, 5 runs, on whichever of the owner's machines is freer. It
+takes hours, most of them REPL Mark. At the end it adds the commit's line to
+`bench/jsmark/scores.md`; commit that line with the change's branch:
+
+@LINE@
+
+100 is the js of 0d9fbf24 on that same CPU, so compare lines of one CPU. A
+line that says `noisy` was measured while other programs took over 10% of the
+machine: run it again when the machine is free, and the new line replaces it.
+While working on one thing, run its test alone (`just jsmark --test tool.read`,
+seconds); only a run of every mark adds a line.
+
+### The machines
+
+`just jsmark` asks each machine it knows how busy it is and runs on the one
+with no JS Mark running and the lowest load for each of its threads. It says which
+and why:
+
+@PICK@
+
+`--on NAME` picks one; `--on here` is the machine it is started on. A machine
+that does not answer in 5 seconds is skipped. The other machines are the
+owner's setting, outside git, in `~/.config/jsmark/machines.toml`: a line for
+each, its name and the command that runs a command line there. With no file it
+runs here.
+
+    tower = "ssh tower"
+    attic = "ssh tower ssh attic"
+
+A run on another machine sends the js under test (a commit, or the checkout
+with its uncommitted changes) and this checkout's benchmark there, and brings
+the whole results directory back; the comparison, the baseline and the scores
+table are written here. It needs `tar`, a C compiler and Rust there, and works
+only in `~/.cache/jsmark-box`. `--profile lowend` and `--backend evalterm` run
+here unless `--on` says otherwise.
+
+### A CPU with no baseline
+
+    just jsmark --on NAME --record-baseline
+
+measures 0d9fbf24 there, every mark, 5 runs, and writes
+`bench/jsmark/baselines/<cpu>.json`. With `--mark` it records one mark again,
+which is what a changed or new case needs.
 
 ## The spec
 
@@ -210,14 +261,15 @@ covering every way that tool can be used as described above. Plus:
 
 ### Scoring
 
-Each case has a reference time: what that case took at the reference commit
-on the reference machine, recorded once in a file in the repo.
+Each case has a reference time: what that case took at the baseline commit
+(0d9fbf24) on the CPU the run is on, recorded once in that CPU's file in the
+repo.
 
     case score = 100 * reference time / measured time
 
 A test is the geometric mean of its cases' scores and a mark is the geometric
 mean of its tests' scores, so no single fast case can hide a slow one. 100
-means "as fast as the reference". 400 means four times as fast.
+means "as fast as the baseline". 400 means four times as fast.
 
 A case that produces the wrong result (the tool's output, the screen's
 content, the command's exit and output are checked against what is expected)
@@ -241,14 +293,14 @@ The condition dials (cores, CPU quota, disk throughput, GPU or software
 rendering, terminal size) are not marks. A named profile sets them for a
 whole run and every mark is taken under it; the scorecard states the
 profile. Two profiles ship: `full` (the machine as it is) and `lowend` (one
-core at 50% quota, disk at 5 MB/s, software rendering). Reference times are
+core at 50% quota, disk at 5 MB/s, software rendering). Baselines are
 recorded under `full`.
 
 ### Running and reporting
 
 - One mark alone (`--mark tool`) or one test alone (`--test tool.read`,
   `--test repl.folding`), with a target (`--test tool.read --target 400`
-  exits 0 only when met), a profile (`--profile lowend`), a saved baseline
+  exits 0 only when met), a profile (`--profile lowend`), a saved scorecard
   and a comparison against it that shows each mark's change.
 - Tool Mark and Prompt Mark finish in seconds; any single mark in about two
   minutes.
@@ -258,22 +310,23 @@ recorded under `full`.
   their idle, hammered and deep scores), and under each test its lowest-
   scoring cases with their time and reference time, since those are what to
   work on.
-- The scorecard states the commit, the machine, the profile and the
-  reference it was scored against.
+- The scorecard states the commit, the CPU, the profile, the baseline it was
+  scored against and how much of the machine other programs took.
 
 ## The implementation
 
 ### Running it
 
-    just jsmark                                   # every mark, 5 runs, profile full
+    just jsmark                                   # every mark, 5 runs, on the freer machine
+    just jsmark --on here                         # on this machine
     just jsmark --mark tool                       # one mark
     just jsmark --test tool.read --target 400     # one test; exit 0 only when it scores 400 or more
     just jsmark --test repl.folding               # both folding tests (a spec name for a group)
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
     just jsmark --commit B --against A            # measure A, then B, and compare them
-    just jsmark --save-baseline before            # keep this run's scorecard as a baseline
-    just jsmark --baseline before                 # compare this run against it
-    just jsmark --record-reference                # write each case's time as its reference
+    just jsmark --save before                     # keep this run's scorecard under a name
+    just jsmark --compare before                  # compare this run against it
+    just jsmark --record-baseline                 # time 0d9fbf24, which is 100, on this CPU
     just jsmark --list                            # each mark's tests and case counts
     just jsmark --gaps                            # what js can do that no case fires
     just jsmark --probe                           # which profile dials work on this box
@@ -287,7 +340,9 @@ recorded under `full`.
 | module | what |
 |---|---|
 | `score.py` | the arithmetic: case time, case score, geometric means, void, spread, noise |
-| `results.py` | the results directory, the reference file, baselines, the scorecard as data |
+| `results.py` | the results directory, the baselines, the scores table, the scorecard as data |
+| `machines.py` | the machines, which is freer, and a run on another one or of another commit |
+| `load.py` | how much of the machine other programs used during a run |
 | `report.py` | the scorecard and the comparison as text |
 | `cases.py` | a case and how the child samples it |
 | `child.py` | one run of Tool, Prompt or Agent Mark inside the js under test |
@@ -302,15 +357,19 @@ recorded under `full`.
 
 ### The js under test
 
-`--commit REV` exports that commit with `git archive` into
-`bench/jsmark/results/trees/<sha>`, so no worktree is registered. If the tree
-has `rust/term` but no release `js-term`, the runner runs `just rust-build`
-there before measuring. `--js-root DIR` names a checkout; with neither it is
-this checkout. The runner puts that root first on `sys.path` before importing
-js, so the enumeration of keys, commands, parsers and settings reads the js
-under test. `--against` measures
-the other commit in a process of its own (`run.py --commit A --json`) for the
-same reason.
+With nothing named it is this checkout as it is; `--js-root DIR` names another
+one. `--commit REV` (and `--against REV`, on the same machine) is sent with
+`git archive`, no worktree registered, to `~/.cache/jsmark-box/runs/<run>` of the
+machine it runs on, this one included. There it gets the environment of its
+own `uv.lock` on the Python the CPU's baseline was recorded with, Chromium, js's
+command-line tools as this machine has them, and its `js-term`; after the run
+its tree is deleted, and the downloads and Rust builds stay for the next.
+A run whose connection ends stops itself.
+
+The runner puts the js under test first on `sys.path` before importing js, so
+the enumeration of keys, commands, parsers and settings reads that js. One
+benchmark measures every commit: where js's own functions changed since
+0d9fbf24, `jsapi.py` calls each as that js has it.
 
 Every js process gets a home the benchmark builds, a private `HOME` and a git
 identity, and none of the caller's `JS_*` variables. js runs in a work directory
@@ -375,30 +434,38 @@ checked in `/window list`. Every window case ends with the main conversation
 alone on screen, and `/window agent` runs in a window of its own, since it sets
 the current window's agent.
 
-### Scoring and the reference
+### Scoring and the baselines
 
-`bench/jsmark/reference.json` holds each case's reference time (a REPL case's
-key is `id@condition`), and the commit, machine, profile and run count it was
-recorded from. A reference is one commit. `--record-reference` refuses to run
-off profile `full`, with fewer than 5 runs, without all three REPL conditions,
-or when the js under test or the bench checkout has uncommitted changes. A run
-of every mark replaces the file, and a partial run can only add cases to a file
-of the same commit. The reference names its backend: REPL Mark is scored only
-on the backend its times were taken on (the eval terminal waits for a frame,
-the pty for bytes). JS Mark defaults to the reference's backend, or to a pty
-before the reference is recorded. Changing the reference's REPL backend
-requires a full run. `JSMARK_REFERENCE` names another file, for a trial
-reference that is not the recorded one.
+`bench/jsmark/baselines/<cpu>.json` holds each case's reference time on that
+CPU (a REPL case's key is `id@condition`), and the commit, hardware, Python,
+profile, run count and load it was recorded with. The file is named for the CPU
+as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
+it is on. Without one its cases are timed, not scored, and the scorecard says how to
+record one. The commit is always 0d9fbf24 (`results.BASELINE_COMMIT`).
+`--record-baseline` refuses to run off profile `full`, with fewer than 5 runs,
+without all three REPL conditions, or when `bench/jsmark` has uncommitted
+changes; a void mark is not recorded. REPL Mark is scored only on the backend
+its times were taken on (the eval terminal waits for a frame, the pty for
+bytes).
 
-The checked-in reference is from `884e7da0` on a Ryzen 9 9950X, profile `full`, backend
-`pty`. It combines three saved runs, not five runs of `--record-reference`.
-Each case uses the mean of its one or two clean runs; the `how` field in
-`reference.json` gives the breakdown.
+A case the baseline does not have is something 0d9fbf24 could not do, such as
+the help of a setting added since. It is timed and checked, a wrong result
+voids its mark, and it is in no score: 100 is that js, so only what both can do
+compares. The scorecard counts these cases. A case js has since lost is in no
+score either.
 
-A case with no reference is timed and counted as "without a reference". A test
-with such a case is not scored, and neither is its mark or JS Mark: a score
-over part of a test's cases is not that test's score. `--target` fails when the
-score it names is missing.
+`results.rescored` scores a scorecard again from each case's time in each run,
+so a run keeps its worth when a baseline is recorded after it.
+
+### The load
+
+A run's load is the share of the machine's CPU time that went to other
+programs while it ran: all of it (`/proc/stat`) less what the benchmark and
+everything it started used (`load.Meter`). The load average cannot say it,
+since the benchmark is most of it. The scorecard, `scorecard.json`, a baseline and a
+scores line carry the highest share of any run, and over 10% (`load.NOISY`)
+they say noisy. Which machine to run on is decided by the load average before
+the run, when the benchmark is not in it.
 
 ### Conditions (REPL Mark)
 
@@ -446,13 +513,14 @@ Every run writes `bench/jsmark/results/<run-id>/` (gitignored):
     work -> ~/.cache/jsmark/work/<run-id>   (target deleted after the run unless --keep-work)
 
 Each `rig.jsonl` record has `t_ns` (CLOCK_MONOTONIC, the eval terminal's clock)
-and `ev`: `run` (commit, machine, profile, reference, marks), `cell_start` and
-`cell_end` (a mark, or a REPL condition), `result` (`cell`, `action` = case id,
+and `ev`: `run` (commit, machine, profile, baseline, marks), `cell_start` and
+`cell_end` (a mark, or a REPL condition), `load` (a mark's run and the share others took), `result` (`cell`, `action` = case id,
 `run`, `n` samples, `time_ms`, `wrong`), `score` (`overall`, and per mark
 `group`, `label`, `mark`, `void`, `actions`) and `run_end`. A REPL timeline
 record is `{"t_ns", "ev": "start"|"key"|"pty_write"|"pty_read"|"resize"|"dump"|"mark"|"zero_sample", ...}`.
-`scorecard.json` is the scorecard as data (`results.scorecard`) plus `cases`,
-each test's cases pooled over the runs.
+`scorecard.json` is the scorecard as data (`results.scorecard`), with `cases`:
+each test's cases pooled over the runs, and their time in each run. Neither
+file names the machine, its user or a path in their home.
 
 ### What could not be built as written
 

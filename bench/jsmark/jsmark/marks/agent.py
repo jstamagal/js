@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import model as model_mod
+from .. import jsapi, model as model_mod
 from ..cases import Case
 
 # Room for the 32 workers one call starts, with the 34 kept running for the
@@ -109,7 +109,7 @@ class Agents:
         ctx = self.ToolContext(cwd=self.work, config=self.settled.config)
         turn_settings.install(ctx, self.settled.config)
         ctx.delivers_task_results = True
-        telemetry = self.runtime.Telemetry()
+        telemetry = jsapi.telemetry()
         chat = self.Conversation(self.settled.config, self.settled.system,
                                  registry=registry or self.settled.registry, context=ctx, telemetry=telemetry,
                                  messages=[])

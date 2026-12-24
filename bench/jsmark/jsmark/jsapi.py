@@ -6,6 +6,7 @@ so a renamed function in js breaks this module and nothing else.
 
 from __future__ import annotations
 
+import inspect
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -34,6 +35,8 @@ def load() -> SimpleNamespace:
                          turn_dispatch=turn_dispatch, turn_settings=turn_settings, InvocationSources=InvocationSources, from_env=from_env,
                          PendingToolCall=PendingToolCall, STOCK_CONTEXT=STOCK_CONTEXT, ToolContext=ToolContext,
                          call_tool=call_tool, registry_module=registry, tool_screen=tool_screen)
+    ns.telemetry = telemetry
+    ns.attach_chat = attach_chat
     ns.schema_enum = schema_enum
     ns.skill_names = skill_names
     ns.lazy_surface = lazy_surface
@@ -51,6 +54,28 @@ def settle(js: SimpleNamespace, cwd: Path) -> tuple[Any, Any]:
     cfg = js.run_assembly.settle(cfg, model="fake").config
     registry = js.registry_module.build_default_registry(js.paths.agent_roots())
     return cfg, registry
+
+
+def telemetry() -> Any:
+    """A turn's telemetry. Up to 0d9fbf24, the js 100 stands for, it had to be given a debug log."""
+    from js.runtime import Telemetry
+
+    return Telemetry(**({"debug_log": None} if "debug_log" in Telemetry.__dataclass_fields__ else {}))
+
+
+def attach_chat(context, session_file: Path) -> None:
+    """``context`` working for the chat of ``session_file`` (`configure_snapshot_store` up to 0d9fbf24)."""
+    attach = getattr(context, "attach_chat", None) or context.configure_snapshot_store
+    attach(session_file)
+
+
+def control_word(user: str, text: str, prompt: str) -> str | None:
+    """The control word user file ``user``, expanded to ``text``, ends in (up to 0d9fbf24 read from ``text`` alone)."""
+    from js import agent_messages
+
+    if "user" in inspect.signature(agent_messages.control_word).parameters:
+        return agent_messages.control_word(user, text, prompt)
+    return agent_messages.control_word(text)
 
 
 def schema_enum(registry, tool: str, param: str) -> list[str]:

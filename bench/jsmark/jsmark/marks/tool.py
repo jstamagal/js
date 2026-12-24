@@ -65,7 +65,7 @@ class Env:
         self.chats += 1
         chat = self.work / "chats" / str(self.chats)
         chat.mkdir(parents=True, exist_ok=True)
-        ctx.attach_chat(chat / "session.jsonl")
+        self.js.attach_chat(ctx, chat / "session.jsonl")
         for name, value in fields.items():
             setattr(ctx, name, value)
         return ctx
@@ -149,7 +149,7 @@ def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
 
 
 def to_case(env: Env, case: ToolCase) -> Case:
-    state: dict = {"telemetry": env.js.runtime.Telemetry()}
+    state: dict = {"telemetry": env.js.telemetry()}
     state["registry"] = case.registry(env) if case.registry else env.surface
 
     def new_context():
