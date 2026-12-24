@@ -480,7 +480,7 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     role then."""
     from . import settings_file
 
-    current = settings_file.read(Path(settings_path)).settings if Path(settings_path).exists() else {}
+    current = settings_file.read(settings_path).settings
     roles = {key: given for key, given in (current.get(SETTING) or {}).items() if (short_name(key) or key) != role}
     if entry is not None:
         rest = {"fallback": list(entry.fallback)} if entry.fallback else {}
