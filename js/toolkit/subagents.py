@@ -48,7 +48,7 @@ from ..setting_values import parse_bool
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
-from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
+from . import bus_tools, discovery, policy, subagent_budget, task_jobs, task_tree
 from .core import MESSAGE_CAME, CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -210,6 +210,13 @@ def _without_fan_out(registry: Any) -> Any:
 
 def _starts_subagents(registry: Any) -> bool:
     return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
+
+
+def _full_registry(cfg: Any) -> Any:
+    """The registry the subagents of a caller on ``cfg`` select from."""
+    from .registry import registry_for_workers
+
+    return registry_for_workers(getattr(cfg, "prompt_roots", None), policy.schema_flags(cfg))
 
 
 def _own_task_tool(registry: Any, roots: Any, patterns: tuple[str, ...] | None) -> Any:
@@ -456,7 +463,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     chat held; raises ValueError, and changes nothing, when it does not settle."""
     from .. import compaction, run_assembly
 
-    full_registry = run_assembly.registry_for(parent.config)
+    full_registry = _full_registry(parent.config)
     try:
         # Off the loop: a short name can wait for a login's model list.
         settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
@@ -877,7 +884,7 @@ def _prepare_fan_out(
     if context.task_depth >= max_depth:
         raise task_jobs.Refused(f"ERROR: task recursion depth limit reached ({max_depth})")
 
-    from .. import persona as P, run_assembly
+    from .. import persona as P
 
     if any_agent:
         try:
@@ -896,8 +903,7 @@ def _prepare_fan_out(
         agent_id, refused = callable_agent(agent_id, roots)
         if refused:
             raise task_jobs.Refused(refused)
-    # The registry the new subagents select from: the main agent's, built when js started.
-    full_registry = run_assembly.registry_for(parent_cfg)
+    full_registry = _full_registry(parent_cfg)
     limit = _subagent_worker_cap(context)
     call = _Call(kind, resumed)
     more = {**({"reasoning": reasoning} if reasoning else {}),

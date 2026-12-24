@@ -104,6 +104,14 @@ def reset_cache() -> None:
     _GENERATION += 1
 
 
+def stamps() -> dict[Path, tuple[int, int] | None]:
+    """Each description file found from here, as it is on the disk now
+    (`paths.file_stamp`)."""
+    here = (str(paths.defaults_dir()), str(paths.home()), os.getcwd())
+    return {path: paths.file_stamp(path) for (_name, *found_from), path in list(_PATHS.items())
+            if tuple(found_from) == here}
+
+
 def generation() -> int:
     """Changes each time the descriptions read are dropped (`reset_cache`)."""
     return _GENERATION

@@ -296,3 +296,26 @@ def test_registry_accepts_assembly_suites_without_stock_agents():
     registry = build_default_registry(prompts_root=(), suites=(("assembly", (tool,)),))
     assert tuple(registry.by_name) == ("custom",)
     assert registry.resolve("custom").source == "assembly"
+
+
+def test_a_parameter_edited_by_hand_reaches_the_next_subagents(tmp_path, monkeypatch):
+    # The workers' registry is the main agent's, built once: only while its files are as they were.
+    from js import paths
+    from js.toolkit import descriptions
+
+    monkeypatch.setenv("JS_HOME", str(tmp_path / "home"))
+    text = descriptions._description_path("read").read_text(encoding="utf-8")
+    mine = paths.etc_dir() / "tool_descriptions" / "read.md"
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text(text, encoding="utf-8")
+    registry_mod.reload_descriptions()
+    try:
+        main = registry_mod.registry_for_roots(None)
+        assert registry_mod.registry_for_workers(None, ("model_override",)) is main
+
+        mine.write_text(text.replace("### file_path\n", "### file_path\nEdited by hand. ", 1), encoding="utf-8")
+
+        workers = registry_mod.registry_for_workers(None, ("model_override",))
+        assert "Edited by hand" in workers.resolve("read").params["file_path"]["description"]
+    finally:
+        registry_mod.reload_descriptions()
