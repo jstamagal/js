@@ -239,6 +239,11 @@ def request_failure(exc: BaseException, *, provider: str | None, limits: StreamL
     if isinstance(exc, httpx2.TransportError):
         kind = ai.ProviderTimeoutError if isinstance(exc, httpx2.TimeoutException) else ai.ProviderConnectionError
         exc = kind(f"{type(exc).__name__}: {exc}", provider=provider or "default")
+    if isinstance(exc, ai.ProviderModelNotFoundError) and _ITEM_NOT_HELD in str(exc).lower():
+        # The SDK reads every 404 as a missing model.
+        exc = ai.ProviderNotFoundError(
+            str(exc), provider=exc.provider, request_id=exc.request_id, http_context=exc.http_context,
+            body=exc.body, code=exc.code, param=exc.param, error_type=exc.type)
     if isinstance(exc, ai.ProviderAPIError):
         exc.is_retryable = retryable(exc)
     return exc
@@ -274,9 +279,8 @@ _ENCRYPTED_REASONING_CODE = "invalid_encrypted_content"
 _ENCRYPTED_REASONING_REJECTIONS = ("could not be verified", "could not be decrypted")
 
 
-# The Responses API's answer to a reply item named by an id it does not hold (it
-# keeps items for 30 days, and none for an endpoint or project that stores
-# nothing): "Item with id 'rs_...' not found. Items are not persisted when ...".
+# The Responses API's 404 for an item it looked up by id and does not hold:
+# "Item with id 'rs_...' not found. Items are not persisted when ...".
 _ITEM_NOT_HELD = "items are not persisted when"
 
 

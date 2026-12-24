@@ -373,7 +373,7 @@ keep-tail compaction keeps (in memory and on resume), and after a user message
 whose attached files are left out of the history. Parts before the edit keep
 replaying. If the provider still refuses a replayed signature ("Invalid
 `signature` in `thinking` block", OpenAI's `invalid_encrypted_content` for an
-item another account produced, or an item id OpenAI no longer holds), the request is retried once with no signed
+item another account produced, or its 404 for an item it does not hold), the request is retried once with no signed
 reasoning in the history, and the history keeps none from then on, on disk too.
 An Anthropic tool continuation requires its original thinking blocks. If the
 provider refuses those blocks, or says the latest assistant message's blocks
@@ -389,9 +389,16 @@ Every request is built from the history records, in the turn that received a
 reply as in a resumed session. A reply's text, thinking blocks and tool calls
 replay in the order the response held them: the record's `reasoning_layout`
 keeps text block lengths and part kinds, so adjacent and empty text blocks
-retain their positions too, and `part_metadata` the item id of each text and
-call of an OpenAI Responses reply. A record whose layout is missing or no longer
-matches it replays as plain text and calls.
+retain their positions too, and `part_metadata` the `phase` (commentary or final
+answer) of each text of an OpenAI Responses reply. A record whose layout is
+missing or no longer matches it replays as plain text and calls.
+
+A request on the Responses API asks for `store: false` and
+`reasoning.encrypted_content` (not of GPT-3, GPT-4 and `chat-latest` models,
+which do not reason), and sends every earlier item whole, never by its id: an
+endpoint that stores nothing, as a ChatGPT login behind a proxy, answers an id
+with a 404, and a proxy that masks keys can take a long id for one. A reasoning
+item that came without encrypted content or text is left out.
 
 The `ai` SDK (0.9.0) omits Anthropic `redacted_thinking` in its parser and
 serializer. js's Anthropic protocol adapter emits an empty reasoning part

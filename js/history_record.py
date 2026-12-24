@@ -70,10 +70,12 @@ SIGNED_REASONING_KEYS = ("reasoning_parts", "reasoning_from", "reasoning_blocks"
 
 
 def _kept_metadata(part: Any) -> dict | None:
-    """The provider metadata of a text or tool call part, without the raw
-    item: its id is what a request names it by, its content is the part's."""
-    kept = {name: {k: v for k, v in values.items() if k != "raw_item"} if isinstance(values, dict) else values
-            for name, values in (part.provider_metadata or {}).items()}
+    """The provider metadata of a text or tool call part. Of an OpenAI
+    Responses item that is a text's ``phase``: the part holds the rest."""
+    kept = dict(part.provider_metadata or {})
+    phase = ((kept.pop("openai", None) or {}).get("raw_item") or {}).get("phase")
+    if phase is not None:
+        kept["openai"] = {"raw_item": {"phase": phase}}
     return json.loads(json.dumps(kept, default=str)) or None
 
 

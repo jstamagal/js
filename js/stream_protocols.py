@@ -329,6 +329,10 @@ class _CheckedResponsesStream:
         async with self._stream:
             async for event in self._stream:
                 kind = _field(event, "type")
+                # The SDK ends the reasoning part here, and then never reads
+                # the finished item, which alone holds the encrypted content.
+                if kind == "response.reasoning_summary_part.done":
+                    continue
                 if kind in {"response.failed", "error"}:
                     error = (_field(_field(event, "response"), "error")
                              if kind == "response.failed" else event)
@@ -342,15 +346,46 @@ class _CheckedResponsesStream:
                 yield event
 
 
+def _with_phase(message: ai.messages.Message) -> ai.messages.Message:
+    """``message`` with each text whose item had a ``phase`` as that item again."""
+    def item(part: Any) -> Any:
+        own = (getattr(part, "provider_metadata", None) or {}).get("openai") or {}
+        phase = (own.get("raw_item") or {}).get("phase")
+        return part if phase is None else part.model_copy(update={"provider_metadata": {"openai": {"raw_item": {
+            "type": "message", "role": "assistant", "phase": phase,
+            "content": [{"type": "output_text", "text": part.text}]}}}})
+
+    return message.model_copy(update={"parts": [item(part) for part in message.parts]})
+
+
+def _whole_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` without the reasoning the server would look up by id, and
+    with the rest once: the SDK repeats an item for each of its summaries."""
+    kept: list[dict[str, Any]] = []
+    for item in items:
+        if item.get("type") == "reasoning":
+            if item.get("encrypted_content"):
+                # A proxy's secret scrubber takes the long id for a key.
+                item = {key: value for key, value in item.items() if key != "id"}
+            elif not item.get("content"):
+                continue
+            if item in kept[-1:]:
+                continue
+        kept.append(item)
+    return kept
+
+
 class ResponsesProtocol(OpenAIResponsesProtocol):
-    """Keep Responses stream failures intact before SDK event normalization."""
+    """Send the items of earlier replies whole, and keep stream failures
+    intact before SDK event normalization."""
 
     protocol_class_id: Literal["js_openai_responses"] = "js_openai_responses"
 
     def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
         async def create(**api_kwargs: Any):
+            api_kwargs["input"] = _whole_items(api_kwargs["input"])
             stream = await client.responses.create(**api_kwargs)
             return _CheckedResponsesStream(stream, kwargs["provider"])
 
         view = SimpleNamespace(responses=SimpleNamespace(create=create))
-        return super().stream(view, model, messages, **kwargs)
+        return super().stream(view, model, [_with_phase(message) for message in messages], **kwargs)

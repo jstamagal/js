@@ -138,7 +138,7 @@ records; replay builds them from the compaction mark.
 - `tool_calls`: `[{"id","type":"function","function":{"name","arguments":"<raw JSON string>"}}]`.
 - `reasoning_content` (plain reasoning), `reasoning_parts`, `reasoning_layout`,
   `part_metadata`, `reasoning_blocks`, `reasoning_from` (signed reasoning and
-  Responses item ids, replayed only to the same provider+model), `provider_metadata`.
+  the `phase` of Responses texts, replayed only to the same provider+model), `provider_metadata`.
 - `incomplete_reason`: `cancelled`, `max_output_tokens`, `content_filter`.
 - The model is in the record's `stamp`, not in the message; tokens are in `usage`
   records.
