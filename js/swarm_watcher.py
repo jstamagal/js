@@ -7,7 +7,7 @@ prompt)` replaces the goal and posts the prompt. The reply ends the look:
 the call is read off it and nothing is sent back to the model. A reply with
 no verdict gets one reminder; a second one without is taken as done.
 
-Its system prompt is `swarm/watcher.md`, js's `defaults/swarm/watcher.md`
+Its system prompt is `swarm/watcher.md`, js's `defaults/etc/swarm/watcher.md`
 unless the home has `etc/swarm/watcher.md`, read again at every look. What
 it is shown is the digest: the task, the goal, the run's `slices.md` (one
 entry per earlier look, which stands in for earlier digests), the board, each

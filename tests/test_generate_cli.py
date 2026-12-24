@@ -351,7 +351,7 @@ def test_every_stock_writer_resolves_under_media_agents():
     from js import paths, persona
     for agent in {row[2] for row in generate_writer.WRITERS} | {"media-writer"}:
         name = f"media-agents/{agent}"
-        assert paths.agent_dirs(name) == (paths.defaults_dir() / "agents" / "media-agents" / agent,)
+        assert paths.agent_dirs(name) == (paths.stock_agents_dir() / "media-agents" / agent,)
         assert persona.load_agent_prompt_spec(name, paths.agent_roots(), env=False).system.strip()
 
 

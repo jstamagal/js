@@ -7,7 +7,7 @@ tool, and a finished result comes back to it on its own. It does not wait on
 them (except in a `-p` run with `SUBAGENT_WAKE` off), so the operator can
 talk to it while they run.
 
-Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
+Agents are created using prompt directories under `defaults/etc/agents/` (for bundled agents)
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
 declaring `tools:` (`NAME:modifier` entries, see
 [tool-system.md](tool-system.md)) and optional `description:`, `model:`,
@@ -17,7 +17,7 @@ declaring `tools:` (`NAME:modifier` entries, see
 
 An agent's place decides who runs it:
 
-- `subagents/` (stock `defaults/agents/subagents/`, and a `subagents/`
+- `subagents/` (stock `defaults/etc/agents/subagents/`, and a `subagents/`
   directory in the home's or a project's agents) holds the only agents
   another agent may start. A `task` call runs one of these and no other
   (`subagents.callable_agent`); naming any other agent is refused with an
@@ -211,9 +211,9 @@ There are no typed worker classes like `research`, `commit`, or
 What exists today:
 
 - `task`: generic subagent runner.
-- prompt-directory agents under stock `defaults/agents/`, global
+- prompt-directory agents under stock `defaults/etc/agents/`, global
   `~/.js/etc/agents/` and project `.js/etc/agents/`.
-- bundled prompt dirs in `defaults/agents/`: `defaultagent` and `slim` at the
+- bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
   top; `subagents/` (the agents `task` runs); `media-agents/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
   --commit`, `util/cleanup` for `js cleanup`).

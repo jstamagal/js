@@ -44,7 +44,7 @@ run started (`start_head` in `spec.json`). Every look appends its number,
 time, verdict and text to `RUN/slices.md`, which the next look gets in place
 of earlier digests, and writes a `watcher` line to `events.jsonl`.
 
-The prompt is `defaults/swarm/watcher.md`, short and plain; a copy at
+The prompt is `defaults/etc/swarm/watcher.md`, short and plain; a copy at
 `~/.js/etc/swarm/watcher.md` replaces it, and `--watcher-prompt FILE` picks
 another. It is read again at every look.
 

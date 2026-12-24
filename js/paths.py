@@ -22,7 +22,7 @@ The home is laid out like a Unix filesystem:
         themes/  keybindings
         custom/              the stock agents' add-in files
         ...                  a file here replaces the stock file of the same
-                             relative path under `defaults/` (help/, fset, ...)
+                             relative path in `defaults/etc/` (help/, fset, ...)
       lib/
         skills/              skills
       var/                 everything js writes:
@@ -78,9 +78,8 @@ _HOME: Path | None = None
 _HOME_NAMED = False
 _PROJECT_SCOPES = frozenset({"settings.json", "settings.local.json", "jsrc", "jsrc.local", "tools.yaml"})
 
-# Where each part of a setup layer is, relative to the layer: the home, or a
-# project's `.js/`. The stock layer keeps agents and skills at `defaults/agents`
-# and `defaults/skills`.
+# Where each part of a setup layer is, relative to the layer: `defaults/`, the
+# home, or a project's `.js/`.
 AGENTS_REL = Path("etc", "agents")
 COMMANDS_REL = Path("etc", "commands")
 SKILLS_REL = Path("lib", "skills")
@@ -391,8 +390,17 @@ def project_skill_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
 
 
 def defaults_dir() -> Path:
-    """js's stock setup, laid out like ``~/.js``, beside the js package."""
+    """js's stock setup, beside the js package: a whole ``~/.js``, so
+    ``cp -a defaults/* ~/.js/`` makes a home of it."""
     return _ROOT / "defaults"
+
+
+def stock_agents_dir() -> Path:
+    return defaults_dir() / AGENTS_REL
+
+
+def stock_etc_dir() -> Path:
+    return defaults_dir() / "etc"
 
 
 def layers(cwd: Path | None = None) -> tuple[Path, ...]:
@@ -406,7 +414,7 @@ def agent_roots(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each layer's agents directory, lowest first: stock, home, then each
     project `.js/etc/agents` from the root down to ``cwd``."""
     homes = (global_agents_dir(),) if uses_home(cwd) else ()
-    return (defaults_dir() / "agents", *homes,
+    return (stock_agents_dir(), *homes,
             *(directory / AGENTS_REL for directory in project_dirs(cwd)))
 
 
@@ -633,7 +641,7 @@ def _file_layers(rel: str | Path) -> tuple[Path, ...]:
     if path.parts and path.parts[0] in _PROJECT_SCOPES:
         return layers()
     # Stock setup outside the project scopes is replaced from the home's etc/.
-    return (defaults_dir(), etc_dir()) if uses_home() else (defaults_dir(),)
+    return (stock_etc_dir(), etc_dir()) if uses_home() else (stock_etc_dir(),)
 
 
 def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:

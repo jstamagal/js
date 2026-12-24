@@ -48,15 +48,15 @@ def layers(tmp_path, monkeypatch):
     home layer, and a project directory js runs in."""
     real = paths.defaults_dir()
     stock = tmp_path / "stock"
-    (stock / "agents").mkdir(parents=True)
-    for entry in real.iterdir():
-        if entry.name != "agents":
-            (stock / entry.name).symlink_to(entry)
-    for entry in (real / "agents").iterdir():
-        (stock / "agents" / entry.name).symlink_to(entry)
+    stock_agents = stock / paths.AGENTS_REL
+    stock_agents.mkdir(parents=True)
+    for source, target in ((real, stock), (real / "etc", stock / "etc"), (paths.stock_agents_dir(), stock_agents)):
+        for entry in source.iterdir():
+            if not (target / entry.name).exists() and not entry.is_symlink():
+                (target / entry.name).symlink_to(entry)
     project = tmp_path / "project"
     (project / ".git").mkdir(parents=True)
-    roots = {STOCK: stock / "agents", HOME: paths.global_agents_dir(), PROJECT: project / ".js" / "etc" / "agents"}
+    roots = {STOCK: stock_agents, HOME: paths.global_agents_dir(), PROJECT: project / ".js" / "etc" / "agents"}
     for agent, by_layer in AGENTS.items():
         for layer, files in by_layer.items():
             directory = roots[layer] / agent
@@ -143,7 +143,7 @@ def test_invalid_qualified_agent_ids_are_rejected(layers, agent):
 
 def test_nested_agent_without_explicit_roots_uses_stock_root():
     cfg = config.Config(model="m", agent_id="meta/worker")
-    root = paths.defaults_dir() / "agents"
+    root = paths.stock_agents_dir()
     assert cfg.prompts_dir == root / "meta" / "worker"
     assert persona.config_roots(cfg) == (root,)
 

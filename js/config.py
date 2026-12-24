@@ -205,7 +205,7 @@ class Config(_turn_settings.ConfigSettings):
             object.__setattr__(self, "agent_dir", _paths.agent_cache_dir(self.agent_id))
         if self.prompts_dir is None:
             object.__setattr__(self, "prompts_dir", _paths.agent_dirs(self.agent_id, self.prompt_roots)
-                               if self.prompt_roots else _paths.defaults_dir() / "agents" / _paths.agent_path(self.agent_id))
+                               if self.prompt_roots else _paths.stock_agents_dir() / _paths.agent_path(self.agent_id))
         # A key that is not a setting (an old name such as retry_attempts)
         # would be read by nothing; refuse it as `set` does.
         unknown = _unknown_setting_keys(self.settings)

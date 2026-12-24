@@ -275,7 +275,7 @@ A subagent resolves its own from the model it runs on. Switching models with
 Model-facing descriptions live in:
 
 ```text
-defaults/tool_descriptions/<tool>.md
+defaults/etc/tool_descriptions/<tool>.md
 ```
 
 Descriptions are cut to what the model can act on; `just tool-bytes` shows

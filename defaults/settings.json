@@ -191,7 +191,7 @@
   "look": {
     "_comment": "How js draws on your terminal. A change here reaches every running agent at once.",
     "theme": {
-      "_comment": "The theme and the /fset entries that are not a colour, a palette slot or a format. Their stock values are in defaults/fset; `/help fset NAME` says what each does."
+      "_comment": "The theme and the /fset entries that are not a colour, a palette slot or a format. Their stock values are in defaults/etc/fset; `/help fset NAME` says what each does."
     },
     "show": {
       "_comment": "How much of each turn the screen shows.",

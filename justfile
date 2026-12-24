@@ -57,7 +57,7 @@ sync:
 shell:
     uv run {{ extras }} bash
 
-# Set js up on this box, from nothing: install.sh does the tools (defaults/tools),
+# Set js up on this box, from nothing: install.sh does the tools (defaults/etc/tools),
 # then `release`, then each tool's install hook. Flags: --full (the agent
 # nice-to-haves too), --update (everything to its latest), --no-sudo, --yes.
 #   just install   then   js -p "hi"   from anywhere

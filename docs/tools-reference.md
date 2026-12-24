@@ -1,7 +1,7 @@
 # Tools Reference
 
 This file describes the public tool surface. The exact model-facing contract
-text lives in `defaults/tool_descriptions/*.md`, cut to what the model can
+text lives in `defaults/etc/tool_descriptions/*.md`, cut to what the model can
 act on.
 
 ## Core Filesystem Tools
@@ -470,7 +470,7 @@ the directory (the first 50), and which declared tools were loaded or are
 unavailable. Microcompaction does not clear a `<skill_content>` result.
 A skill whose frontmatter sets `disable-model-invocation: true` is user-only:
 it is not listed, the tool refuses it and the user loads it with `/skill <name>`
-in the REPL. The built-in skills in `defaults/skills/` are the lowest layer. A
+in the REPL. The built-in skills in `defaults/lib/skills/` are the lowest layer. A
 skill named in `SKILLS_DISABLED` is not listed and the tool refuses it like an
 unknown name. A skill's `name` should be lowercase letters, digits and single
 hyphens, at most 64 characters, and match its directory; one that breaks either

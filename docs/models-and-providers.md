@@ -73,7 +73,7 @@ Provider env overrides (always win over the config files):
   chat-completions and anything else is Anthropic. The prefix is stripped from
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
-  last colon is the key when `secret-patterns` (`defaults/secret-patterns`, or
+  last colon is the key when `secret-patterns` (`defaults/etc/secret-patterns`, or
   `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
   stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in

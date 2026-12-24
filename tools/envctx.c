@@ -22,7 +22,7 @@
 
   The scrubber reads its key prefixes and entropy rules from the file named
   by JS_SECRET_PATTERNS, which js exports.  Unset, it is
-  ~/.js/etc/secret-patterns when that exists, else defaults/secret-patterns
+  ~/.js/etc/secret-patterns when that exists, else defaults/etc/secret-patterns
   beside tools/.
 //
 set -e
@@ -34,7 +34,7 @@ if [ -z "$JS_SECRET_PATTERNS" ]; then
   if [ -f "$JS_HOME/etc/secret-patterns" ]; then
     JS_SECRET_PATTERNS=$JS_HOME/etc/secret-patterns
   else
-    JS_SECRET_PATTERNS=$_dir/../defaults/secret-patterns
+    JS_SECRET_PATTERNS=$_dir/../defaults/etc/secret-patterns
   fi
   export JS_SECRET_PATTERNS
 fi

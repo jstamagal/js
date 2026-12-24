@@ -699,7 +699,7 @@ COST_UNPRICED = Message("no price")
 COST_PARTLY_PRICED = Message("{cost} + {calls} with no price")
 # The session summary (`js.session_summary`): the box /stats and the REPL's
 # exit print, and the lines a -p -d run ends with. Every glyph, word and
-# layout is here; defaults/fset colours them with the COLOR_SUMMARY_* roles.
+# layout is here; defaults/etc/fset colours them with the COLOR_SUMMARY_* roles.
 SUMMARY_TOP = Message("┌──────[ js session ]──────────────────────---─--──-- -- -   -", banner=False)
 SUMMARY_DIVIDER = Message("├──────[ models ]──────────---─--──-- -- -", banner=False)
 SUMMARY_BOTTOM = Message("└──────────────────────────────────────────---─--──-- -- -   -", banner=False)

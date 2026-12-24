@@ -2,8 +2,8 @@
 
 js's command-line tools live in the checkout's `tools/bin`. `install.sh`
 (`just install`) installs the latest release of each through eget, from the
-list in `defaults/tools/base` (and `full`, with `--full`), one file per tool;
-`defaults/tools/README.md` is how to add one. eget's config,
+list in `defaults/etc/tools/base` (and `full`, with `--full`), one file per tool;
+`defaults/etc/tools/README.md` is how to add one. eget's config,
 `~/js/tools/eget/eget.toml`, is written from that list on every run.
 `just install --update` (or `just tools-update`) moves them all to their latest
 releases; `just tools-outdated` lists what trails. A release `tools/bin` is a

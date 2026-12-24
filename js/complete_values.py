@@ -255,7 +255,7 @@ class _Agents:
 
 
 def agents(place: Place) -> list[str]:
-    stock = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "defaults", "agents")
+    stock = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "defaults", "etc", "agents")
     walker, found = _Agents(), []
     for root in (stock, *(os.path.join(layer, "etc", "agents") for layer in place.layers())):
         real = walker.resolve(root)

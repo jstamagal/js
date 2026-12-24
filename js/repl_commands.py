@@ -158,7 +158,7 @@ def _help_set(name: str) -> str | None:
 
 
 def _help_fset(name: str) -> str | None:
-    """`/help fset NAME`: the /fset entry's help text, from `defaults/help/fset.txt`."""
+    """`/help fset NAME`: the /fset entry's help text, from `defaults/etc/help/fset.txt`."""
     if not name:
         return msgs.USAGE.said(usage="/help fset NAME")
     key = _fset.name_for(name) or name.upper()

@@ -19,7 +19,7 @@ them as `sh -s -- --full`.
 
 It gets git and a C compiler when they are missing, puts js's CLI tools in
 `~/js/tools/bin` (the latest releases through eget, listed in
-`defaults/tools/`), puts `js` and `jswarm` on PATH in `~/.local/bin`,
+`defaults/etc/tools/`), puts `js` and `jswarm` on PATH in `~/.local/bin`,
 downloads the Chromium build
 `browser_probe` drives, and then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
@@ -1033,16 +1033,17 @@ re-read context.
 
 ## Profiles And Stock Files
 
-`defaults/` ships settings.json, fset, agents, themes, tool descriptions, skills, help,
+`defaults/` is a whole `~/.js/`, laid out the same, and `cp -a defaults/* ~/.js/` in the checkout copies all of it
+into yours to tune; a copy wins over the stock file, also after an update of js. It ships settings.json, fset, agents, themes, tool descriptions, skills, help,
 snippets, secret-patterns and the `scaffold/` templates `js init` writes from. A file in the
-home's `etc/` overrides the stock file at the same relative path (`~/.js/etc/help/fset.txt` for
-`defaults/help/fset.txt`); everything else keeps coming from stock. Empty files shadow too.
+home overrides the stock file at the same path (`~/.js/etc/help/fset.txt` for
+`defaults/etc/help/fset.txt`); everything else keeps coming from stock. Empty files shadow too.
 Names in listings union across layers. Agents and skills replace whole directories by name.
 Only settings.json, jsrc, agents (`etc/agents`), skills (`lib/skills`), commands (`etc/commands`) and tools
 (`bin`) use a project `.js/` layer.
 `defaults/settings.json`, then the home's `settings.json` and `jsrc`, then each
 project's `settings.json`, `jsrc`, `settings.local.json` and `jsrc.local`, env and
-`--extra` layer settings; `defaults/fset` loads before the /fset entries they set.
+`--extra` layer settings; `defaults/etc/fset` loads before the /fset entries they set.
 
 ```bash
 js --home ~/profiles/review -p "review this patch"
@@ -1322,7 +1323,7 @@ Set them in `settings.json` (the `model` tab's `generate` section), with `/set`,
 then the agent's model, then the normal js text model. The stock writer
 follows the operation and the target model's family; `WRITERS` in
 `js/generate_writer.py` is the table, each writer an agent under
-`defaults/agents/media-agents/` (`media-agents/h3-image`):
+`defaults/etc/agents/media-agents/` (`media-agents/h3-image`):
 
 | Operation | Target | Writer |
 | --- | --- | --- |
@@ -1482,7 +1483,7 @@ there, including a symlink, is left alone, and the output names what was made
 and what was left alone. Project init skips the scaffold when `.js` is a
 symlink. Running one twice is harmless.
 
-The texts come from `defaults/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
+The texts come from `defaults/etc/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
 every new agent starts with. In agent.yaml `${kind}` and `${description}` are
 filled in, and `$$` is a `$`.
@@ -1620,11 +1621,11 @@ group lists the agents beneath it, and a nested symlink is an agent only
 when its target holds agent files. Discovery skips known network mounts at
 every depth. Top-level links into those mounts still appear by name.
 
-js looks up each full agent name in stock `defaults/agents/`, home `etc/agents/`,
+js looks up each full agent name in stock `defaults/etc/agents/`, home `etc/agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
 
 Where an agent sits decides who may run it. The `task` tool runs only the
-agents under a `subagents/` directory (stock `defaults/agents/subagents/`, or
+agents under a `subagents/` directory (stock `defaults/etc/agents/subagents/`, or
 `etc/agents/subagents/` in the home or a project) and refuses any other; its
 description lists them. `media-agents/` holds the prompt writers only `js
 generate` and the `generate` tool run, and `util/` the agents js commands run

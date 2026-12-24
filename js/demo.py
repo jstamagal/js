@@ -462,7 +462,7 @@ def _quiet(stage: Stage, context: Any) -> None:
     for path in ("js/display.py", "js/fset.py", "js/tool_display.py"):
         _exchange(stage, context, "read", {"file_path": path}, read_result(_SOURCE[:2]))
     for pattern in ("COLOR_OK", "COLOR_ERROR"):
-        _exchange(stage, context, "fs_search", {"pattern": pattern, "path": "defaults"}, "defaults/fset:20:fset ...")
+        _exchange(stage, context, "fs_search", {"pattern": pattern, "path": "defaults"}, "defaults/etc/fset:20:fset ...")
     _exchange(stage, context, "shell", {"command": "git status --short"}, shell_result(" M js/demo.py"))
     _exchange(stage, context, "shell", {"command": "rg -l COLOUR_ defaults"},
               shell_result("", exit_code=1))

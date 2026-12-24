@@ -87,7 +87,7 @@ with an answer, at any depth, js audits its chat in the background
 (`js/observer.py`): one more turn that continues the worker's own last
 request, with the same system prompt, the same tool list and its whole chat,
 and the snippet `observer` appended as one user message
-(`defaults/snippets/observer.md`; `etc/snippets/observer.md` in the home
+(`defaults/etc/snippets/observer.md`; `etc/snippets/observer.md` in the home
 replaces it). On the worker's own model and effort, the default, the request
 is the worker's last one plus that message, so its chat is read from the
 prompt cache; `OBSERVER_MODEL` and `OBSERVER_EFFORT` run it on another.

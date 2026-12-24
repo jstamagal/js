@@ -66,7 +66,7 @@ markers = [
 [tool.setuptools.package-data]
 "js" = ["board_shim.c"]
 "js.toolkit" = ["toolbox_examples/*.py"]
-"defaults" = ["settings.json", "settings_ui.json", "fset", "secret-patterns", "themes/*", "help/*", "agents/**/*", "tool_descriptions/*", "skills/**/*", "snippets/*.md", "scaffold/*", "schedule/*", "swarm/*"]
+"defaults" = ["settings.json", "jsrc", "etc/settings_ui.json", "etc/fset", "etc/secret-patterns", "etc/themes/*", "etc/help/*", "etc/agents/**/*", "etc/tool_descriptions/*", "etc/snippets/*.md", "etc/scaffold/*", "etc/schedule/*", "etc/swarm/*", "lib/skills/**/*"]
 
 # dev tooling for agents hacking this code (and for the justfile quality
 # recipes). synced into the project env by `uv sync`, so ruff lands on the
@@ -84,8 +84,8 @@ dev = [
 line-length = 100
 # .scratch holds working notes and benchmark artifacts, not code that ships;
 # ruff walking it fails the gate on whatever a sweep happened to leave there.
-# defaults/tools holds eget package files, one of them named ruff.toml.
-exclude = [".scratch", "defaults/tools"]
+# defaults/etc/tools holds eget package files, one of them named ruff.toml.
+exclude = [".scratch", "defaults/etc/tools"]
 
 [tool.ruff.lint]
 # The rule set is named here, not left to ruff's defaults, so a ruff upgrade
