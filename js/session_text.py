@@ -394,9 +394,12 @@ class _Transcript:
         if self.parent is None and isinstance(record.get("parent_session"), str):
             self.parent = str(session_store.linked_file(record["parent_session"]))
         if isinstance(record.get("model"), str) and record["model"]:
-            self.last_stamp = {"model": record["model"]}
+            started = {"model": record["model"]}
             if isinstance(record.get("provider"), str) and record["provider"]:
-                self.last_stamp["provider"] = record["provider"]
+                started["provider"] = record["provider"]
+            # Opened on the model it was on, a chat keeps the effort and the role of its stamp.
+            if self.last_stamp is None or any(self.last_stamp.get(key) != started.get(key) for key in ("model", "provider")):
+                self.last_stamp = started
             if self.first_model is None:
                 self.first_model = record["model"]
         if self.branch is None and session_store.branch_parent(record) is not None:

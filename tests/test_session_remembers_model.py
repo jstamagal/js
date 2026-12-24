@@ -8,7 +8,7 @@ import json
 import pytest
 from repl_driver import stub_screen, turn_stub
 
-from js import cli, logins, picker
+from js import cli, logins, picker, session_store
 from js.session_catalog import last_stamp, record_session_start
 
 
@@ -42,6 +42,18 @@ def test_last_stamp_model_is_the_most_recent_one(tmp_path):
     record_session_start(session_file, cwd=tmp_path, model="second/model")
 
     assert last_stamp(session_file)["model"] == "second/model"
+
+
+def test_a_chat_opened_and_left_keeps_its_effort_until_its_model_changes(tmp_path):
+    session_file = tmp_path / "session.jsonl"
+    ran_on = {"model": "m", "provider": "alpha", "reasoning": "high"}
+    session_store.append(session_file, {"kind": "message", "message": {"role": "assistant", "content": "hi"}, "stamp": ran_on})
+
+    record_session_start(session_file, cwd=tmp_path, model="m", provider="alpha")
+    assert last_stamp(session_file) == ran_on
+
+    record_session_start(session_file, cwd=tmp_path, model="m", provider="beta")
+    assert last_stamp(session_file) == {"model": "m", "provider": "beta"}
 
 
 @pytest.mark.parametrize("model", [None, ""])
