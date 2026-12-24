@@ -68,6 +68,7 @@ def test_pi_read_uses_complete_lines_at_each_cap(tmp_path):
     path.write_text(fits + "é\nnext\n")
     too_long = pi_read("sample", context=context)
     assert "é" not in too_long and "sample" in too_long
+    assert "offset=1 " in pi_read("sample", limit=0, context=context)
     assert pi_read("sample", 2, context=context) == "next\n"
 
 

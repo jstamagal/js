@@ -131,7 +131,7 @@ def _select_lines(target: Path, start: float, limit: float | None) -> tuple[_Rea
         data = stream.read(_MAX_BYTES + 1)
         head = _head(_utf8(data).split(b"\n")[:None if limit is None else int(limit)])
         index += file_bytes.tally(data, b"\n")
-        first = b"\n" not in data
+        first = limit != 0 and b"\n" not in data
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         size = len(decoder.decode(data).encode()) if first else 0
         while block := stream.read(65536):
