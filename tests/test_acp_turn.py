@@ -8,9 +8,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from acp import schema as acp
 from test_acp_stdio import acp_provider as acp_provider
 
-from js import acp_turn, headless
+from js import acp_agent, acp_turn, headless, history_record, memory
 
 
 def test_steers_during_worker_attach_arrive_once_in_order():
@@ -140,6 +141,9 @@ def test_a_steer_joins_the_conversation_at_the_tool_boundary(tmp_path, monkeypat
     assert [message["role"] for message in messages[-2:]] == ["tool", "user"]
     assert messages[-1]["content"] == "and say it twice"
     assert not any(event["type"] == "steered" for event in output)
+    saved = Path(next(event["file"] for event in output if event["type"] == "start"))
+    steer = next(message for message in memory.load_replay_messages(saved) if message["content"] == "and say it twice")
+    assert not history_record.opens_turn(steer)
 
 
 @pytest.mark.parametrize("word", ["HALT", "LOOP"])
@@ -306,3 +310,65 @@ def test_headless_stop_reason(capsys, incomplete, expected):
     assert headless.json_run(run) == 0
     end = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert end.get("stop_reason") == expected
+
+
+def _workspace(tmp_path, monkeypatch, base_url, tools="read:eager"):
+    """A project with a note in it and a js home whose agent has ``tools``."""
+    workspace, home = tmp_path / "workspace", tmp_path / "profile"
+    workspace.mkdir()
+    agent = home / "etc" / "agents" / "defaultagent"
+    agent.mkdir(parents=True)
+    (agent / "agent.yaml").write_text(f"tools:\n  - {tools}\n")
+    (agent / "prompt.md").write_text("Read the requested file.")
+    (workspace / "workspace-note.txt").write_text("note")
+    for key in tuple(os.environ):
+        if key.startswith("JS_"):
+            monkeypatch.delenv(key)
+    for key, value in {
+        "JS_HOME": str(home), "JS_PROVIDER": "llama.cpp", "JS_BASE_URL": base_url,
+        "JS_API_KEY": "fixture", "JS_MODEL": "acp-fixture", "NO_PROXY": "127.0.0.1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    return workspace
+
+
+class _Client:
+    """The client's half of a connection: it allows every tool call, after
+    ``on_permission``, and keeps what it is told."""
+
+    def __init__(self, on_permission=None):
+        self.updates, self.on_permission = [], on_permission
+
+    async def session_update(self, session_id, update):
+        self.updates.append(update)
+
+    async def request_permission(self, **kwargs):
+        if self.on_permission is not None:
+            await self.on_permission()
+        return acp.RequestPermissionResponse(outcome=acp.AllowedOutcome(outcome="selected", option_id="allow"))
+
+
+def _said(text):
+    return [acp.TextContentBlock(type="text", text=text)]
+
+
+def test_a_cancelled_turn_starts_nothing_more_and_a_prompt_goes_on_from_it(tmp_path, monkeypatch, acp_provider):
+    base_url, requests = acp_provider
+    workspace = _workspace(tmp_path, monkeypatch, base_url)
+
+    async def run():
+        agent = acp_agent.Agent([])
+        session = (await agent.new_session(str(workspace))).session_id
+        agent.on_connect(client := _Client(lambda: agent.cancel(session)))
+        async with asyncio.timeout(30):
+            stopped = await agent.prompt(session, _said("read the note"))
+            await asyncio.sleep(1)
+            asked = len(requests)
+            client.on_permission = None
+            after = await agent.prompt(session, _said("say it twice"))
+        return stopped.stop_reason, asked, after.stop_reason
+
+    assert asyncio.run(run()) == ("cancelled", 1, "end_turn")
+    # Neither prompt is lost: the one the cancel was for, and the one after it.
+    said = [str(message["content"]) for message in requests[1][1]["messages"] if message["role"] == "user"]
+    assert [any(text in each for each in said) for text in ("read the note", "say it twice")] == [True, True]

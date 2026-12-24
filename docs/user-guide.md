@@ -165,9 +165,11 @@ session has its own saved js conversation, so T3 can resume it after a
 reconnect. Text responses, reasoning and tool activity stream into the thread.
 When js requests permission for a tool, T3 applies the thread's permission
 mode. A message sent while a turn runs steers it: T3 sends a cancel and then
-the prompt, and js keeps the turn running and adds the prompt at its next tool
-boundary, so the tool call in progress finishes. A cancel with no prompt
-within `ACP_STEER_TIMEOUT` seconds (2) stops the turn; 0 stops it at the cancel.
+the prompt. After a cancel js starts no model call and no tool. A tool or
+subagent that is running goes on, and the prompt joins the turn when the tool
+is done; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) it is stopped.
+When nothing is running the cancel ends the turn, what the model had said so
+far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
 worker in the session directory. Conversation history and workspace files
 carry across prompts. In-memory shell, terminal and kernel handles last for

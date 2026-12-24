@@ -12,7 +12,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -73,9 +73,13 @@ class PromptClient:
 
     mcp_servers: dict
     approve: events.Approve | None
-    # Called at each tool boundary with the turn's config and what gives the
-    # room its message has (`context_window.attachment_room`).
-    steer: Callable[[Config, Callable[[], context_window.AttachmentRoom]], dict | None] | None = None
+    # Awaited at each tool boundary, and while the run waits for its subagents,
+    # with the turn's config and what gives the room its message has
+    # (`context_window.attachment_room`).
+    steer: Callable[[Config, Callable[[], context_window.AttachmentRoom]], Awaitable[dict | None]] | None = None
+    # Awaits a turn on the context given, and may cut it short
+    # (`acp_turn._Client.run_turn`).
+    run_turn: Callable[[Coroutine, ToolContext], Awaitable[None]] | None = None
 
 
 prompt_client: ContextVar[PromptClient | None] = ContextVar("prompt_client", default=None)
@@ -219,10 +223,12 @@ class _Run:
         if inputs.events is not None:
             self.turn_kwargs["event_sink"] = inputs.events.runtime_event
             self.telemetry.sink = output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events))
+        self.steered: Callable[[], Awaitable[dict | None]] | None = None
         if inputs.client is not None:
             self.turn_kwargs["approve"] = inputs.client.approve
             if inputs.client.steer is not None:
-                self.turn_kwargs["steer"] = lambda: inputs.client.steer(cfg, self._room)
+                self.steered = lambda: inputs.client.steer(cfg, self._room)
+                self.turn_kwargs["steer"] = self._steered_or_finished
 
     @property
     def cfg(self) -> Config:
@@ -435,7 +441,11 @@ class _Run:
             if self.inputs.debug:
                 console.emit_event(self.telemetry, "user_echo", text=echoed)
 
-        await self.chat.turn(message, started=started, **self.turn_kwargs)
+        turn = self.chat.turn(message, started=started, **self.turn_kwargs)
+        if self.inputs.client is None or self.inputs.client.run_turn is None:
+            await turn
+        else:
+            await self.inputs.client.run_turn(turn, self.chat.context)
 
     def _room(self) -> context_window.AttachmentRoom:
         return context_window.attachment_room(self.cfg, self.chat.system, self.chat.messages,
@@ -445,6 +455,16 @@ class _Run:
         """A background task that finished since the last tool boundary hands
         the model its result there, as does what came on the board."""
         return board.handover(self._task_notes())
+
+    async def _steered_or_finished(self) -> dict | None:
+        """What the client's user said joins the turn, with the results that
+        came in meanwhile."""
+        said = await self.steered()
+        if said is None:
+            return self._finished_tasks()
+        for note in self._task_notes():
+            said = attach.with_note(said, note)
+        return {**said, "steered": True}
 
     def _task_notes(self) -> list[str]:
         context = self.chat.context
@@ -467,6 +487,9 @@ class _Run:
             if not task_jobs.unread(owner) and not board.wake_due(seat):
                 # In short steps: an observer and the board call nobody.
                 await task_jobs.wait_any(left, 0.5)
+            if self.steered is not None and (said := await self.steered()) is not None:
+                await self._turn(said, str(said["content"]))
+                continue
             finished = task_jobs.unread(owner)
             if not finished and not board.wake_due(seat):
                 # An observer's quiet `flag: none` starts no turn.

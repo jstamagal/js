@@ -213,11 +213,14 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Permission**: every tool call goes through
   `session/request_permission` with `allow` (allow_once) and `deny`
   (reject_once); anything but `allow` refuses the call.
-- **Cancel vs steer**: `session/cancel` answers the open prompt with
-  `stopReason: "cancelled"` at once and starts an `ACP_STEER_TIMEOUT` window
-  (stock 2 s). A `session/prompt` inside the window **steers**: the turn keeps
-  running and the text joins at the next tool boundary. No prompt in time
-  (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the worker's group, SIGKILL after 1 s.
+- **Cancel vs steer**: after a `session/cancel` the turn starts no model call
+  and no tool (`acp_turn._Client`). With no tool or subagent running it ends
+  and the open prompt is then answered `stopReason: "cancelled"`; what the
+  model had said stays in the chat. With one running, the prompt is answered
+  at once and what runs goes on for `ACP_STEER_TIMEOUT` (stock 2 s). A
+  `session/prompt` in that time **steers**: the text joins at the next tool
+  boundary. No prompt in time (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the
+  worker's group, SIGKILL after 1 s.
 - **Models**: one config option `model` (select): `configured` plus every
   cached `provider/model`; with `--model X` on the command line X is the
   only choice. No modes.

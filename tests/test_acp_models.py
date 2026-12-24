@@ -132,6 +132,14 @@ def test_resumed_prompt_lock_is_held_until_cancellation_cleanup(cached_models, m
     asyncio.run(scenario())
 
 
+async def _hold(steers, emit):
+    """What a worker does at a cancel with a tool running: it stands still, and says so."""
+    while not steers.holding:
+        await asyncio.sleep(0.01)
+    await emit({"type": "held"})
+    steers.held.set()
+
+
 def _steering(cached_models, monkeypatch, run_turn):
     """Two prompts to one session with a cancel between them, as a client
     steers: the response to each, and whether the first came while the turn ran."""
@@ -161,6 +169,8 @@ def test_a_prompt_after_a_cancel_steers_the_running_turn(cached_models, monkeypa
 
     async def run_turn(*, text, steers, emit, **kwargs):
         turns.append(text)
+        await emit({"type": "text", "delta": "working "})
+        await _hold(steers, emit)
         while not steers.waiting:
             await asyncio.sleep(0.01)
             await emit({"type": "text", "delta": "working "})
@@ -179,9 +189,10 @@ def test_a_prompt_after_a_cancel_steers_the_running_turn(cached_models, monkeypa
 def test_a_steer_the_turn_did_not_take_is_the_next_turn(cached_models, monkeypatch):
     turns = []
 
-    async def run_turn(*, text, steers, **kwargs):
+    async def run_turn(*, text, steers, emit, **kwargs):
         turns.append(text)
         if text == "first":
+            await _hold(steers, emit)
             while not steers.waiting:
                 await asyncio.sleep(0.01)
 
@@ -193,8 +204,9 @@ def test_a_cancel_no_prompt_follows_ends_the_turn(cached_models, monkeypatch):
     monkeypatch.setenv("JS_ACP_STEER_TIMEOUT", "1")
     ended = []
 
-    async def run_turn(**kwargs):
+    async def run_turn(*, steers, emit, **kwargs):
         try:
+            await _hold(steers, emit)
             await asyncio.Future()
         finally:
             ended.append(True)
@@ -220,8 +232,9 @@ def test_a_cancel_whose_turn_ended_does_not_end_the_next_turn(cached_models, mon
     finish_first = asyncio.Event()
     finished = []
 
-    async def run_turn(*, text, **kwargs):
+    async def run_turn(*, text, steers, emit, **kwargs):
         if text == "first":
+            await _hold(steers, emit)
             await finish_first.wait()
         else:
             # Past the first turn's cancel timer.
@@ -251,7 +264,8 @@ def test_a_session_whose_cancelled_turn_has_ended_can_be_resumed(cached_models, 
     monkeypatch.setenv("JS_ACP_STEER_TIMEOUT", "30")
     finish = asyncio.Event()
 
-    async def run_turn(**kwargs):
+    async def run_turn(*, steers, emit, **kwargs):
+        await _hold(steers, emit)
         await finish.wait()
 
     async def scenario():

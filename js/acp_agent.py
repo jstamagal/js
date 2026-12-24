@@ -28,6 +28,10 @@ from .mcp_config import MCPConfigError, parse_servers
 
 TOOL_PREVIEW_CHARS = 8_192
 MESSAGE_LIMIT = 4 * 1024 * 1024
+# Longest wait for a cancelled turn to stand still. One still starting up
+# answers once it has the prompt in the chat.
+HOLD_SECONDS = 5
+NOT_RUN = "Not run: the user stopped the turn"
 MODEL_CONFIG_ID = "model"
 MODEL_VALUE = "configured"
 TOOL_KINDS = {
@@ -46,10 +50,7 @@ class Session:
     cancelled: bool = False
     updates: TurnUpdates | None = None
     steers: TurnInput | None = None
-    # Between a cancel and what follows it: the prompt request the cancel
-    # answered is let go through ``released``, and ``stop`` ends the turn
-    # unless a prompt steers it first.
-    released: asyncio.Event | None = None
+    # After a cancel: ends the turn unless a prompt steers it first.
     stop: asyncio.TimerHandle | None = None
 
 
@@ -167,9 +168,14 @@ class TurnUpdates:
         self.session_id = session_id
         self.cwd = cwd
         self.pending: dict[Any, str] = {}
+        # The calls among them that are allowed and not done, with what the
+        # client was told of each.
+        self.running: dict[str, dict] = {}
+        # Set while the turn is on hold: it asks the client nothing.
+        self.quiet = asyncio.Event()
         self.stop_reason = "end_turn"
         self.streamed_text = False
-        # Updates kept back while no prompt request is open, None when one is.
+        # Updates kept back from a hold until `resume`, None outside one.
         self.held: list | None = None
 
     async def send(self, update) -> None:
@@ -179,7 +185,16 @@ class TurnUpdates:
         await self.connection.session_update(session_id=self.session_id, update=update)
 
     async def resume(self) -> None:
-        """Send what was kept back, in order, and send from here on."""
+        """Send what was kept back, in order, and send from here on. The calls
+        still running are named again: a client files them under the prompt
+        that is open, and it knows them from the last one."""
+        self.quiet.clear()
+        for call_id, fields in self.running.items():
+            await self.connection.session_update(session_id=self.session_id, update=acp.ToolCallProgress(
+                tool_call_id=call_id, status="in_progress", **fields))
+        await self.send_held()
+
+    async def send_held(self) -> None:
         held, self.held = self.held or [], None
         for update in held:
             await self.send(update)
@@ -195,6 +210,7 @@ class TurnUpdates:
             with suppress(ConnectionError, OSError):
                 await self.finish_tool(call_id, "failed", message)
         self.pending.clear()
+        self.running.clear()
 
     def tool_fields(self, call: dict) -> dict:
         name = call.get("name") or "Tool"
@@ -226,22 +242,33 @@ class TurnUpdates:
     async def approve(self, call: dict) -> str | None:
         call_id = self.pending.get(call.get("id")) or await self.start_tool(call)
         fields = self.tool_fields(call)
+        if self.quiet.is_set():
+            return NOT_RUN
+        asked = asyncio.ensure_future(self.connection.request_permission(
+            session_id=self.session_id,
+            tool_call=acp.ToolCallUpdate(
+                tool_call_id=call_id, status="pending", **fields,
+            ),
+            options=[
+                acp.PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
+                acp.PermissionOption(option_id="deny", name="Reject once", kind="reject_once"),
+            ],
+        ))
+        quiet = asyncio.ensure_future(self.quiet.wait())
         try:
-            response = await self.connection.request_permission(
-                session_id=self.session_id,
-                tool_call=acp.ToolCallUpdate(
-                    tool_call_id=call_id, status="pending", **fields,
-                ),
-                options=[
-                    acp.PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
-                    acp.PermissionOption(option_id="deny", name="Reject once", kind="reject_once"),
-                ],
-            )
+            await asyncio.wait({asked, quiet}, return_when=asyncio.FIRST_COMPLETED)
+            if self.quiet.is_set():
+                return NOT_RUN
+            response = asked.result()
         except Exception:
             return "Tool permission could not be obtained from the ACP client"
+        finally:
+            asked.cancel()
+            quiet.cancel()
         outcome = getattr(response, "outcome", None)
         if not isinstance(outcome, acp.AllowedOutcome) or outcome.option_id != "allow":
             return "Tool permission was denied by the ACP client"
+        self.running[call_id] = fields
         await self.send(acp.ToolCallProgress(tool_call_id=call_id, status="in_progress", **fields))
         return None
 
@@ -258,8 +285,11 @@ class TurnUpdates:
             if not isinstance(result, str):
                 result = event.get("summary") or _preview(result)
             status = "completed" if event.get("ok", True) else "failed"
+            self.running.pop(call_id, None)
             await self.finish_tool(call_id, status, _preview(result))
             del self.pending[event.get("id")]
+        elif kind == "held":
+            self.held = []
         elif kind == "end":
             if event.get("ok") and not self.streamed_text and (answer := event.get("answer")):
                 await self.send(acp.AgentMessageChunk(content=acp.TextContentBlock(text=answer)))
@@ -368,23 +398,22 @@ class Agent:
             raise RequestError.invalid_params({"message": "Unknown session"})
         marker = _restored(_session_marker(session.cwd, session_id))
         text, files = _prompt_parts(prompt, marker)
+        if session.stop is not None:
+            # A cancel and then a prompt is the client steering the turn: it
+            # goes on with the prompt, unless it was idle and has ended.
+            await self._at_rest(session)
         if session.turn is not None and not session.turn.done():
             if session.stop is None:
                 raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
-            # A cancel and then a prompt is the client steering the turn: the
-            # turn goes on and takes the prompt at its next tool boundary.
             session.stop.cancel()
             session.stop = None
-            await session.steers.steer(text, files)
             await session.updates.resume()
+            await session.steers.steer(text, files)
         else:
             if session.stop is not None:
                 # The turn that cancel was for has ended: its timer is not this turn's.
                 session.stop.cancel()
                 session.stop = None
-            if session.updates is not None:
-                # What the last turn said after its prompt request was answered.
-                await session.updates.resume()
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False
@@ -421,23 +450,22 @@ class Agent:
                     return
                 text, files = steers.take_waiting()
         except asyncio.CancelledError:
-            updates.held = None
             with suppress(Exception):
+                await updates.send_held()
                 await updates.finish_pending("Cancelled")
             raise
 
     async def _follow(self, session: Session) -> acp.PromptResponse:
         """The response of a prompt request to the session's running turn."""
-        turn, updates = session.turn, session.updates
-        session.released = released = asyncio.Event()
-        let_go = asyncio.create_task(released.wait())
+        turn, updates, steers = session.turn, session.updates, session.steers
+        held = asyncio.create_task(steers.held.wait())
         try:
-            await asyncio.wait({turn, let_go}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({turn, held}, return_when=asyncio.FIRST_COMPLETED)
             if not turn.done():
                 return acp.PromptResponse(stop_reason="cancelled")
             await turn
             await updates.finish_pending("Turn ended before the tool returned")
-            return acp.PromptResponse(stop_reason=updates.stop_reason)
+            return acp.PromptResponse(stop_reason="cancelled" if steers.holding else updates.stop_reason)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
                 if not turn.cancelling():
@@ -450,9 +478,11 @@ class Agent:
             return acp.PromptResponse(stop_reason="cancelled")
         except Exception as exc:
             await updates.finish_pending("Turn failed")
+            if steers.holding:
+                return acp.PromptResponse(stop_reason="cancelled")
             raise RequestError(-32603, _preview(str(exc)) or "js turn failed") from exc
         finally:
-            let_go.cancel()
+            held.cancel()
             if session.turn is turn and turn.done():
                 session.turn = None
 
@@ -465,10 +495,23 @@ class Agent:
             session.cancelled = True
             turn.cancel()
 
+    @staticmethod
+    async def _at_rest(session: Session) -> None:
+        """Wait until the turn a cancel was for has ended or stands still."""
+        if session.turn is None:
+            return
+        held = asyncio.create_task(session.steers.held.wait())
+        try:
+            await asyncio.wait({held, session.turn}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            held.cancel()
+
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
-        """End the session's turn, unless a prompt comes within ACP_STEER_TIMEOUT
-        seconds: the protocol has no steer, so a client that steers sends a
-        cancel and then the prompt. The open prompt request is answered now."""
+        """Stop the session's turn: no model call and no tool starts after
+        this. The protocol has no steer, so a client that steers sends a cancel
+        and then the prompt: what is running, a tool or a subagent, goes on for
+        ACP_STEER_TIMEOUT seconds, and the open prompt request is answered at
+        once. With nothing running the turn ends, and then it is answered."""
         session = self.sessions.get(session_id)
         if (session is None or session.turn is None or session.turn.done()
                 or session.cancelled or session.stop is not None):
@@ -477,10 +520,15 @@ class Agent:
         if wait <= 0:
             self._stop(session)
             return
-        session.updates.held = []
-        session.stop = asyncio.get_running_loop().call_later(wait, self._stop, session, session.turn)
-        if session.released is not None:
-            session.released.set()
+        loop, turn, updates, steers = asyncio.get_running_loop(), session.turn, session.updates, session.steers
+        session.stop = loop.call_later(HOLD_SECONDS, self._stop, session, turn)
+        updates.quiet.set()
+        await steers.hold(len(updates.running))
+        stopping = session.stop
+        await self._at_rest(session)
+        if session.stop is stopping and not turn.done():
+            stopping.cancel()
+            session.stop = loop.call_later(wait, self._stop, session, turn)
 
 
 async def _serve(options: list[str]) -> int:

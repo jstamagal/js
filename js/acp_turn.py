@@ -14,6 +14,9 @@ from pathlib import Path
 
 from .capped_process import descendants
 
+# The exit code of a run that was interrupted, as a hold does to an idle one.
+INTERRUPTED = 130
+
 Emit = Callable[[dict], Awaitable[None]]
 Approve = Callable[[dict], Awaitable[str | None]]
 
@@ -25,29 +28,48 @@ class TurnError(RuntimeError):
 class TurnInput:
     """What the client says to a turn while it runs. The worker adds a steer
     to the conversation at its next tool boundary and reports how many it
-    took; ``waiting`` holds the ones no worker has taken."""
+    took; ``waiting`` holds the ones no worker has taken. After `hold` the
+    worker starts nothing more until a steer: ``held`` is set once it stands
+    still with a tool or a subagent running, and a turn with neither ends."""
 
     def __init__(self) -> None:
         self.waiting: list[dict] = []
+        self.holding = False
+        self.held = asyncio.Event()
         self._stdin = None
+        self._hold_line = b""
 
     async def steer(self, text: str, files: list[str] | None = None) -> None:
-        """Say ``text`` to the turn, with ``files`` attached."""
+        """Say ``text`` to the turn, with ``files`` attached, and let it go on."""
         steer = {"steer": text, "files": list(files or [])}
         self.waiting.append(steer)
+        self._let_go()
         if self._stdin is not None:
             await _write_input(self._stdin, _json_line(steer))
+
+    async def hold(self, tools: int) -> None:
+        """Start nothing more: ``tools`` tool calls are running now."""
+        self.holding, self._hold_line = True, _json_line({"hold": True, "tools": tools})
+        if self._stdin is not None:
+            await _write_input(self._stdin, self._hold_line)
 
     def take_waiting(self) -> tuple[str, list[str]]:
         """The steers no worker took, as the text and files of one prompt."""
         waiting, self.waiting = self.waiting, []
+        self._let_go()
         return ("\n\n".join(steer["steer"] for steer in waiting if steer["steer"]),
                 [path for steer in waiting for path in steer["files"]])
+
+    def _let_go(self) -> None:
+        self.holding, self._hold_line = False, b""
+        self.held.clear()
 
     async def _attach(self, stdin) -> None:
         # Steers received during drain join the same backlog.
         for steer in self.waiting:
             await _write_input(stdin, _json_line(steer))
+        if self._hold_line:
+            await _write_input(stdin, self._hold_line)
         self._stdin = stdin
 
     def _taken(self, count: int) -> None:
@@ -164,6 +186,11 @@ async def run_turn(
                 if steers is not None:
                     steers._taken(int(event.get("count", 0)))
                 continue
+            if event["type"] == "held":
+                if steers is not None and steers.holding:
+                    await emit(event)
+                    steers.held.set()
+                continue
             if event["type"] == "error":
                 error = event.get("message") or error
             if event["type"] == "end":
@@ -171,6 +198,8 @@ async def run_turn(
             await emit(event)
         code = await process.wait()
         diagnostic = await asyncio.shield(stderr)
+        if code == INTERRUPTED and steers is not None and steers.holding:
+            return
         if code or end is None or end.get("ok") is not True:
             detail = error or diagnostic or ("missing end event" if end is None else "turn failed")
             raise TurnError(f"js worker exited with status {code}: {detail}")
@@ -200,61 +229,129 @@ def _input_lines(fd: int):
         yield from lines
 
 
-def _worker() -> int:
-    from . import attach, cli, headless, prompt_run
+class _Client:
+    """The server's side of a worker's run: its lines after the request, which
+    are a steer or a hold at any time and an approval decision after each
+    approval asked for."""
 
-    decisions = _input_lines(os.dup(0))
+    def __init__(self) -> None:
+        self.refusals: queue.Queue[dict | None] = queue.Queue()
+        self.steers: list[dict] = []
+        self.held = False
+        self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._go_on = asyncio.Event()
+        self._turn: asyncio.Future | None = None
+        self._cut = False
+
+    def read(self, lines) -> None:
+        for line in lines:
+            message = json.loads(line)
+            if "steer" in message:
+                self.steers.append(message)
+                self.held = False
+                self._call(self._go_on.set)
+            elif "hold" in message:
+                self.held = True
+                self._call(self._hold, message["tools"])
+            else:
+                self.refusals.put(message)
+        self.refusals.put(None)
+
+    def _call(self, step, *args) -> None:
+        # With no loop, before the first turn and after the last, `held` says it all.
+        if self._loop is None:
+            return
+        try:
+            self._loop.call_soon_threadsafe(step, *args)
+        except RuntimeError:  # the last turn is over; the run only tidies up
+            if self.held:
+                self._emit("held")
+
+    def _emit(self, kind: str, **fields) -> None:
+        from . import headless
+
+        with self._lock:
+            if (stream := headless.active) is not None:
+                stream.emit(kind, **fields)
+
+    def _hold(self, tools: int) -> None:
+        """Stand still. A running tool goes on, and the turn waits at the
+        boundary after it (`steer`); with none, the model's reply is cut."""
+        if not self.held:
+            return
+        if tools or self._turn is None or self._turn.done():
+            self._emit("held")
+        else:
+            self._cut = True
+            self._turn.cancel()
+
+    async def run_turn(self, turn, context) -> None:
+        """Run ``turn`` on ``context``. One a hold cut returns when a subagent is
+        still running, so the run waits for the steer with it, and else ends the run."""
+        from .toolkit import task_jobs
+
+        self._loop = asyncio.get_running_loop()
+        self._cut = False
+        self._turn = asyncio.ensure_future(turn)
+        # Its message is in the chat from its first step on: a hold keeps that.
+        await asyncio.sleep(0)
+        if self.held:
+            self._hold(0)
+        try:
+            await self._turn
+        except asyncio.CancelledError:
+            if not self._cut or asyncio.current_task().cancelling() or not task_jobs.outstanding(context.task_owner):
+                raise
+            self._emit("held")
+
+    async def approve(self, call: dict) -> str | None:
+        return await asyncio.to_thread(self._ask, call)
+
+    def _ask(self, call: dict) -> str | None:
+        from . import headless
+
+        with self._lock:
+            stream = headless.active
+            if stream is None:
+                return "Tool approval stream unavailable"
+            stream.emit("approval", call=call)
+        response = self.refusals.get()
+        if response is None:
+            return "Tool approval connection closed"
+        return response["refusal"]
+
+    async def steer(self, cfg, room) -> dict | None:
+        """What the user said since the last call; while held, once they do."""
+        from . import attach
+
+        while self.held:
+            self._go_on.clear()
+            await self._go_on.wait()
+        taken = [self.steers.pop(0) for _ in range(len(self.steers))]
+        if not taken:
+            return None
+        self._emit("steered", count=len(taken))
+        text = "\n\n".join(steer["steer"] for steer in taken if steer["steer"])
+        files = [path for steer in taken for path in steer.get("files", ())]
+        if not files:
+            return {"role": "user", "content": text}
+        return attach.build_user_message(text, files, cfg, missing_ok=True, room=room(),
+                                         reference_over=cfg.attachment_inline_max)
+
+
+def _worker() -> int:
+    from . import cli, prompt_run
+
+    lines = _input_lines(os.dup(0))
     with open(os.devnull, "rb") as null:
         os.dup2(null.fileno(), 0)
-        request = json.loads(next(decisions))
+        request = json.loads(next(lines))
         sys.stdin = io.TextIOWrapper(io.BytesIO(request["prompt"].encode("utf-8", "replace")), encoding="utf-8")
-        lock = threading.Lock()
-        # The server's lines after the request: a steer at any time, an
-        # approval decision after each approval asked for.
-        refusals: queue.Queue[dict | None] = queue.Queue()
-        steers: list[dict] = []
-
-        def read_input() -> None:
-            for line in decisions:
-                message = json.loads(line)
-                if "steer" in message:
-                    steers.append(message)
-                else:
-                    refusals.put(message)
-            refusals.put(None)
-
-        threading.Thread(target=read_input, daemon=True).start()
-
-        def request_approval(call: dict) -> str | None:
-            with lock:
-                stream = headless.active
-                if stream is None:
-                    return "Tool approval stream unavailable"
-                stream.emit("approval", call=call)
-                response = refusals.get()
-                if response is None:
-                    return "Tool approval connection closed"
-                return response["refusal"]
-
-        async def approve(call: dict) -> str | None:
-            return await asyncio.to_thread(request_approval, call)
-
-        def take_steer(cfg, room) -> dict | None:
-            taken = [steers.pop(0) for _ in range(len(steers))]
-            if not taken:
-                return None
-            with lock:
-                if (stream := headless.active) is not None:
-                    stream.emit("steered", count=len(taken))
-            text = "\n\n".join(steer["steer"] for steer in taken if steer["steer"])
-            files = [path for steer in taken for path in steer.get("files", ())]
-            if not files:
-                return {"role": "user", "content": text}
-            return attach.build_user_message(text, files, cfg, missing_ok=True, room=room(),
-                                             reference_over=cfg.attachment_inline_max)
-
-        client = prompt_run.PromptClient(request["mcp_servers"], approve if request["approval"] else None,
-                                         take_steer)
+        server = _Client()
+        threading.Thread(target=server.read, args=(lines,), daemon=True).start()
+        client = prompt_run.PromptClient(request["mcp_servers"], server.approve if request["approval"] else None,
+                                         server.steer, server.run_turn)
         token = prompt_run.prompt_client.set(client)
         try:
             return cli.main()
