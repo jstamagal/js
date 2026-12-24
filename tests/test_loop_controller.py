@@ -12,6 +12,14 @@ from pathlib import Path
 from js.loop_controller import _stop_child, child_argv, parse_limit
 
 
+def _ended(pid: int) -> bool:
+    """Whether the process is gone or a zombie, in one read: it may go at any moment."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
 def test_limit_and_argv_contract():
     assert parse_limit("10") == (10, None)
     assert parse_limit("45M") == (None, 2700)
@@ -136,11 +144,10 @@ def test_stop_child_reaps_residual_process_group_member(tmp_path: Path):
         assert pid_path.exists()
         residual_pid = int(pid_path.read_text())
         _stop_child(child)
-        proc_state = Path(f"/proc/{residual_pid}/stat")
         deadline = time.monotonic() + 2
-        while proc_state.exists() and proc_state.read_text().split(") ", 1)[1][0] != "Z" and time.monotonic() < deadline:
+        while not _ended(residual_pid) and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert not proc_state.exists() or proc_state.read_text().split(") ", 1)[1][0] == "Z"
+        assert _ended(residual_pid)
     finally:
         try:
             os.killpg(child.pid, signal.SIGKILL)
@@ -174,11 +181,10 @@ def test_interrupt_kills_detached_group_when_js_ignores_signals(tmp_path: Path):
         detached_pid = int(pid_path.read_text())
         os.kill(parent.pid, signal.SIGINT)
         assert parent.wait(timeout=12) == 130
-        proc_state = Path(f"/proc/{detached_pid}/stat")
         deadline = time.monotonic() + 2
-        while proc_state.exists() and proc_state.read_text().split(") ", 1)[1][0] != "Z" and time.monotonic() < deadline:
+        while not _ended(detached_pid) and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert not proc_state.exists() or proc_state.read_text().split(") ", 1)[1][0] == "Z"
+        assert _ended(detached_pid)
     finally:
         if parent.poll() is None:
             parent.kill()

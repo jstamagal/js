@@ -32,10 +32,10 @@ are task workers, and are.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import os
 import threading
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -46,7 +46,7 @@ from . import board, owning_loop, session_catalog, settings as _settings, snippe
 TOOL = "jev"
 REFUSED = "ERROR: refused: this reply runs jev alone; every other tool is switched off"
 
-_lock = threading.Condition()
+_lock = threading.Lock()
 # Observers still running, by the task owner of the agent they report to.
 _pending: dict[str, int] = {}
 
@@ -93,12 +93,10 @@ def pending(owner: str) -> bool:
         return _pending.get(owner, 0) > 0
 
 
-def wait(owner: str, until: Callable[[], bool] | None = None, poll_s: float = 0.5) -> None:
-    """Block until no observer is left for ``owner`` or ``until`` says so, in
-    short steps so ^C reaches the caller."""
-    with _lock:
-        while _pending.get(owner, 0) > 0 and not (until is not None and until()):
-            _lock.wait(poll_s)
+async def wait(owner: str, poll_s: float = 0.1) -> None:
+    """Return once no observer is left for ``owner``."""
+    while pending(owner):
+        await asyncio.sleep(poll_s)
 
 
 def observe(seat: Any, owner: str, chat: Any, turn_kwargs: dict | None = None) -> bool:
@@ -164,7 +162,6 @@ def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[di
             _pending[owner] -= 1
             if _pending[owner] <= 0:
                 del _pending[owner]
-            _lock.notify_all()
 
 
 def _footer(model: str, stats: list[dict], problem: str) -> str:

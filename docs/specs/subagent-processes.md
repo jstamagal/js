@@ -4,7 +4,7 @@
 
 What would bring this plan back: `bench/swarm/repl_lag.py` showing lag again under a real load, with the time going to the agents' own work and not to something that can be skipped; or wanting a REPL that reloads while its workers run (S9).
 
-S0 to S2 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, and the child bootstrap and codecs. S3, the wire, hub and worker entry, was built and never used, and is deleted: `git show 44e39c70:js/worker_hub.py` (and `worker_main.py`, `worker_wire.py`, with their tests) has it. Every subagent runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
+Only S0, the lag benchmark, is still there. S1 to S3 were built, never used, and are deleted: the split of a worker's run into `plan_child` and `run_child`, the Config codec and `jail.adopt` (`git show 4cb6b071:js/toolkit/subagents.py`, `js/config_wire.py`, `js/jail.py`), and the wire, hub and worker entry (`git show 44e39c70:js/worker_hub.py`, `worker_main.py`, `worker_wire.py`, with their tests). Every subagent runs in the REPL's process, as one task of its loop. Section 1 describes the code as it was at 4cb6b071. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
 
 Measured before S0, on 2026-12-19:
 - Importing `js.runtime`, `conversation`, `subagents`, `registry` and `run_assembly` takes 0.59 s and 73 MB max RSS.

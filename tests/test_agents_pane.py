@@ -365,7 +365,7 @@ def test_a_key_between_two_x_presses_calls_the_stop_off():
 
 def test_x_on_an_agent_that_has_ended_says_so_and_asks_nothing():
     job = _job()
-    job.workers[0].state = "done"
+    job.workers[0].fate = "done"
     view = agents_view.AgentsView(lambda: [job])
     view.selected = job.workers[0].handle
 

@@ -294,7 +294,7 @@ job and drops the queued lines **and the steer inbox**.
 |---|---|---|
 | REPL | `_supervised_turn.take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
 | `-p` | `prompt_run` `finished_tasks` (`turn_kwargs.setdefault("steer", ...)`) | finished background-task notes |
-| Subagent (no `steered` flag) | its window's steer and its job worker's steer, joined by `subagents._joined_steer` | lines typed in the subagent's window, messages sent to the worker |
+| Subagent (no `steered` flag) | its window's lines, its inbox and its tasks' results, read together by the `steer` of `subagents._run_one_task_async` | lines typed in the subagent's window, messages sent to the worker |
 | Swarm | `swarm` member `steer` | its bus inbox, rendered as one steered message |
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
@@ -305,7 +305,8 @@ leftover lines run as the next message.
 
 ## Threads and loops
 
-- One event loop per front end. `-p` and `--bench` use `owning_loop.run_owning_loop(coro)`, which
+- One event loop per front end. `-p` holds one `owning_loop.owned_loop()` for all its turns and the
+  subagents they start; `--bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
   is `asyncio.Runner`, then `model_client.close_shared_http_clients()` on that
   loop, then a filter for the SDK's asyncgen-shutdown noise.
 - The REPL sets a 32-thread default executor (`js-dispatch`) for commands and

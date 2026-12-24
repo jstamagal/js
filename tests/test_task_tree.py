@@ -8,18 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import gc
-import inspect
 import re
-import threading
 import time
 import types
 import weakref
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
+from task_loop import finish, result_of, until as _until
 from task_results import without_digest
 
-from js import runtime, supervisor, usage
+from js import memory, runtime, supervisor, usage
 from js.tool_errors import ToolErrorTracker
 from js.toolkit import ToolContext, bus_tools, subagent_gate, subagents, task_jobs, task_tree
 
@@ -29,28 +29,6 @@ def _plain(content: str) -> str:
     inner = content.removeprefix("<js-reminder>On the board for you:\n").removesuffix("</js-reminder>")
     return "\n".join(line for line in inner.splitlines() if line and not re.match(r"\[#\d+ ", line))
 
-
-
-@pytest.fixture
-def loop_sup():
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    sup = supervisor.Supervisor(loop)
-    supervisor.set_current(sup)
-    try:
-        yield loop
-    finally:
-        supervisor.set_current(None)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=2)
-
-
-def _until(check, what: str, timeout: float = 10) -> None:
-    deadline = time.monotonic() + timeout
-    while not check():
-        assert time.monotonic() < deadline, what
-        time.sleep(0.01)
 
 
 def _handle(text: str) -> str:
@@ -92,7 +70,7 @@ class Model:
             # it, then waits for the asker's result.
             told = await subagents.task_async(tasks=["asker"], agent_id="coder", context=tool_context)
             self.heard.append(f"boss: {told}")
-            asked = steer()
+            asked = await steer()
             self.heard.append(f"boss: {asked['content']}")
             handle = re.search(r"\[#\d+ ask (\S+) -> you", asked["content"])[1]
             await subagents.task_async(action="send", handle=handle, message="postgres", context=tool_context)
@@ -103,10 +81,7 @@ class Model:
                          "tool_calls": [{"function": {"name": "shell", "arguments": '{"command": "just test"}'}}]})
         tool_context.turn_status.tool_begin(["shell"])
         while True:
-            # A steer returns its message, or an awaitable of it.
-            sent = steer() if steer is not None else None
-            if inspect.isawaitable(sent):
-                sent = await sent
+            sent = await steer() if steer is not None else None
             if sent is not None:
                 self.heard.append(f"{prompt}: {_plain(sent['content'])}")
                 if "finish" in sent["content"]:
@@ -135,7 +110,6 @@ def main(monkeypatch, tmp_path):
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     monkeypatch.setattr(subagent_gate, "GATE", subagent_gate.SubagentGate())
     model = Model()
     monkeypatch.setattr(runtime, "run_turn_async", model.turn)
@@ -167,15 +141,13 @@ def _by_title(job: task_jobs.TaskJob) -> dict[str, task_jobs.Worker]:
 
 
 def _open(owner, *, parent=None, depth=0, background=False):
-    return task_jobs.open_job(
-        [(1, "synthetic worker")], agent_id="coder", depth=depth,
-        owner=owner, parent=parent, background=background, results_dir=owner.cwd,
-    )
+    owner.task_depth, owner.task_worker = depth, parent
+    return task_jobs.open_job(owner, [(1, "synthetic worker")], agent_id="coder", background=background)
 
 
 def _complete(owner, **kwargs):
     job = _open(owner, **kwargs)
-    task_jobs.finish(job, "synthetic result")
+    finish(job, "synthetic result")
     return job
 
 
@@ -186,19 +158,19 @@ def test_retention_ranks_whole_trees_by_last_completion(main, late_descendant):
     tree = _open(main)
     descendant = _open(child, parent=tree.workers[0], depth=1)
     if late_descendant:
-        task_jobs.finish(tree, "parent finished early")
+        finish(tree, "parent finished early")
     old = _open(main)
     old_descendant = _complete(child, parent=old.workers[0], depth=1)
-    task_jobs.finish(old, "old tree")
+    finish(old, "old tree")
     other = _complete(child)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS - 1):
         _complete(main)
 
     assert task_jobs.find(tree.id, owner) is tree
     assert task_jobs.find(descendant.id, owner) is descendant
-    task_jobs.finish(descendant, "descendant finished")
+    finish(descendant, "descendant finished")
     if not late_descendant:
-        task_jobs.finish(tree, "parent finished last")
+        finish(tree, "parent finished last")
 
     assert task_jobs.find(tree.id, owner) is tree
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
@@ -220,7 +192,7 @@ def test_retention_protects_pending_delivery_even_when_the_last_job_is_old(main)
     tree = _open(main, background=True)
     child = ToolContext(cwd=main.cwd)
     descendant = _complete(child, parent=tree.workers[0], depth=1)
-    task_jobs.finish(tree, "unread root result")
+    finish(tree, "unread root result")
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
     assert task_jobs.find(descendant.id, main.task_owner) is descendant
@@ -231,25 +203,57 @@ def test_retention_protects_pending_delivery_even_when_the_last_job_is_old(main)
 
 
 def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
+    async def scenario():
+        hold = asyncio.Event()
+
+        async def quick(idx, item):
+            return "parent result"
+
+        async def slow(idx, item):
+            await hold.wait()
+            return "last result"
+
+        owner = ToolContext(cwd=main.cwd)
+        owner_id = owner.task_owner
+        tree = task_jobs.start(owner, [(1, "tree")], quick, lambda results: results[0], agent_id="coder")
+        await task_jobs.wait_async(tree, 5)
+        child = ToolContext(cwd=main.cwd, task_depth=1, task_worker=tree.workers[0])
+        descendant = task_jobs.start(child, [(1, "below")], slow, lambda results: results[0], agent_id="coder")
+        owner_ref, tree_id, descendant_id = weakref.ref(owner), tree.id, descendant.id
+        refs = [weakref.ref(tree), weakref.ref(descendant)]
+        del owner, tree, child, descendant
+        await asyncio.sleep(0)
+        gc.collect()
+        assert owner_ref() is None
+        _complete(main)
+        assert task_jobs.find(tree_id, owner_id) is refs[0]()
+        assert task_jobs.find(descendant_id, owner_id) is refs[1]()
+        assert refs[0]() is not None and refs[1]().running()
+        hold.set()
+        await task_jobs.wait_async(refs[1](), 5)
+        await asyncio.sleep(0)
+        gc.collect()
+        assert [ref() for ref in refs] == [None, None]
+        assert task_jobs.jobs(owner_id) == []
+
+    asyncio.run(scenario())
+
+
+def test_a_dead_owners_jobs_go_with_it(main):
     owner = ToolContext(cwd=main.cwd)
     owner_id = owner.task_owner
-    owner_ref = weakref.ref(owner)
-    unread = _complete(owner, background=True)
-    tree = _open(owner, background=True)
-    descendant = _open(owner, parent=tree.workers[0], depth=1)
-    task_jobs.finish(tree, "parent result")
+    unread = weakref.ref(_complete(owner, background=True))
+    assert task_jobs.unread(owner_id) and unread() is not None
+    owner.seat = None
     del owner
     gc.collect()
-    assert owner_ref() is None
-    _complete(main)
-    assert task_jobs.find(unread.id, owner_id) is None
-    assert task_jobs.find(tree.id, owner_id) is tree
-    assert task_jobs.find(descendant.id, owner_id) is descendant
-    task_jobs.finish(descendant, "last result")
+    assert unread() is None
     assert task_jobs.jobs(owner_id) == []
 
 
 def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(main):
+    # A finished subagent answers in its window long after its tree was let go:
+    # what it starts then lists the tree again.
     root = _complete(main)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
@@ -261,16 +265,17 @@ def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(
     grandchild = _complete(child, parent=descendant.workers[0], depth=2)
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
-    assert task_jobs.find(descendant.id, owner) is descendant
-    task_jobs.finish(descendant, "late result")
-    assert task_jobs.find(root.id, owner) is None
+    assert task_jobs.find(root.id, owner) is root and root in task_jobs.jobs(owner)
     assert task_jobs.find(descendant.id, owner) is descendant
     assert task_jobs.find(descendant.id, child.task_owner) is descendant
     assert task_jobs.find(grandchild.id, owner) is grandchild
     assert task_jobs.find(descendant.id, "unrelated") is None
+    finish(descendant, "late result")
+    assert task_jobs.find(descendant.id, owner) is descendant
 
     for _ in range(task_jobs.KEEP_FINISHED_JOBS):
         _complete(main)
+    assert task_jobs.find(root.id, owner) is None
     assert task_jobs.find(descendant.id, owner) is None
     assert task_jobs.find(descendant.id, child.task_owner) is None
     assert task_jobs.find(grandchild.id, owner) is None
@@ -287,8 +292,8 @@ def test_invalid_or_unavailable_handles_cannot_mutate_the_default_task(main, act
     assert job.running() and worker.running()
     assert not worker.paused and not worker.waiting()
 
-def test_the_main_agent_sees_and_steers_the_whole_tree(main, loop_sup):
-    loop = loop_sup
+def test_the_main_agent_sees_and_steers_the_whole_tree(main, repl_loop):
+    loop = repl_loop
     job = _start(loop, main, ["lead", "spawner"], labels=["lead the dig", "spawn an orphan"])
     _until(lambda: {"dig at a", "dig at b", "orphan"} <= {w.label for w in job.nodes()}
            and all(w.state == "running" for w in job.nodes() if w.label != "spawn an orphan")
@@ -332,7 +337,7 @@ def test_the_main_agent_sees_and_steers_the_whole_tree(main, loop_sup):
     # The orphan outlives its parent's turn and is still reachable.
     assert orphan.running()
     _call(loop, main, action="send", handle=orphan.handle, message="finish")
-    job.future.result(timeout=10)
+    result_of(job)
     _until(lambda: not orphan.running(), "orphan finished")
 
     # The completion note says what the tree did, naming the stopped one.
@@ -340,8 +345,8 @@ def test_the_main_agent_sees_and_steers_the_whole_tree(main, loop_sup):
     assert dig_b.handle in note and "lead saw" in note
 
 
-def test_a_kill_stops_everything_beneath_it_and_reports_it(main, loop_sup):
-    loop = loop_sup
+def test_a_kill_stops_everything_beneath_it_and_reports_it(main, repl_loop):
+    loop = repl_loop
     job = _start(loop, main, ["lead", "spawner"])
     _until(lambda: len(job.nodes()) == 5 and sum(w.running() for w in job.nodes()) == 4, "the tree grew")
     nodes = job.nodes()
@@ -360,8 +365,22 @@ def test_a_kill_stops_everything_beneath_it_and_reports_it(main, loop_sup):
     assert task_jobs.completion_notes(main.task_owner) == []
 
 
-def test_a_subagent_kill_leaves_its_siblings_and_takes_its_own_tree(main, loop_sup):
-    loop = loop_sup
+def test_a_killed_tree_leaves_what_each_subagent_had_done_in_its_chat(main, repl_loop):
+    loop = repl_loop
+    job = _start(loop, main, ["lead", "spawner"])
+    _until(lambda: sum(worker.latest_text().startswith("working on") for worker in job.nodes()) == 3, "each has begun")
+    nodes = {worker.prompt: worker for worker in job.nodes()}
+
+    _call(loop, main, action="kill", handle=job.id)
+
+    said = {prompt: [message["content"] for message in memory.load_replay_messages(worker.session_file)
+                     if message["role"] == "assistant"] for prompt, worker in nodes.items()}
+    assert said == {"lead": [], "dig a": ["working on dig a"], "dig b": ["working on dig b"],
+                    "spawner": ["spawned"], "orphan": ["working on orphan"]}
+
+
+def test_a_subagent_kill_leaves_its_siblings_and_takes_its_own_tree(main, repl_loop):
+    loop = repl_loop
     job = _start(loop, main, ["lead", "other"])
     _until(lambda: sum(w.running() for w in job.nodes()) == 4, "the tree grew")
     lead, other = job.workers
@@ -371,11 +390,11 @@ def test_a_subagent_kill_leaves_its_siblings_and_takes_its_own_tree(main, loop_s
     assert lead.state == "stopped" and all(w.state == "stopped" for w in below)
     assert other.running() and job.running()
     _call(loop, main, action="send", handle=other.handle, message="finish")
-    assert "STOPPED" in job.future.result(timeout=10)
+    assert "STOPPED" in result_of(job)
 
 
-def test_queued_and_paused_are_live_states_and_a_pause_gives_up_its_slot(main, loop_sup):
-    loop = loop_sup
+def test_queued_and_paused_are_live_states_and_a_pause_gives_up_its_slot(main, repl_loop):
+    loop = repl_loop
     main.subagent_max_workers = 1
     job = _start(loop, main, ["one", "two"])
     first, second = job.workers
@@ -395,13 +414,13 @@ def test_queued_and_paused_are_live_states_and_a_pause_gives_up_its_slot(main, l
     assert first.running()
     _call(loop, main, action="resume", handle=first.handle)
     _call(loop, main, action="send", handle=second.handle, message="finish")
-    job.future.result(timeout=10)
+    result_of(job)
     assert [w.state for w in job.workers] == ["done", "done"]
     assert main.model_stand_in.heard == ["two: finish", "one: finish"]
 
 
-def test_a_subagent_reaches_only_its_own_tree(main, loop_sup):
-    loop = loop_sup
+def test_a_subagent_reaches_only_its_own_tree(main, repl_loop):
+    loop = repl_loop
     job = _start(loop, main, ["lead"])
     _until(lambda: len(job.nodes()) == 3, "the tree grew")
     lead = job.workers[0]
@@ -423,15 +442,15 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
             executed.append(prompt)
             return prompt
 
-        job = task_jobs.start([(1, "stop"), (2, "keep")], run, str, agent_id="coder",
-                              depth=0, owner="early-worker-kill", results_dir=tmp_path)
+        context = ToolContext(cwd=tmp_path)
+        job = task_jobs.start(context, [(1, "stop"), (2, "keep")], run, str, agent_id="coder")
         stopped, sibling = job.workers
         kill = task_jobs.kill_tree(stopped)
         await task_jobs.wait_async(job, 2)
 
         assert executed == ["keep"]
-        assert kill.ended()
-        assert stopped.state == "stopped" and stopped.ended_event.is_set()
+        assert kill.remaining() == []
+        assert stopped.state == "stopped" and stopped.task.done()
         assert stopped.started is None
         assert sibling.state == "done"
         assert job.workers_done == 2
@@ -439,7 +458,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor", "delayed_hook"])
+@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor"])
 def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monkeypatch, cancel_at):
     async def scenario():
         sup = supervisor.Supervisor(asyncio.get_running_loop())
@@ -450,18 +469,13 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
             executed.append(prompt)
             return prompt
 
-        job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="coder",
-                              depth=0, owner="early-job-kill", results_dir=tmp_path)
+        context = ToolContext(cwd=tmp_path)
+        job = task_jobs.start(context, [(1, "one"), (2, "two")], run, str, agent_id="coder")
         if cancel_at == "supervisor":
             assert sup.cancel_kind("subagent") == 1
         elif cancel_at == "before_workers":
             asyncio.get_running_loop().call_soon(task_jobs.kill_tree, job)
         else:
-            if cancel_at == "delayed_hook":
-                # Simulate the killing thread being delayed after it records
-                # the request, before it stops workers and queues cancellation.
-                monkeypatch.setattr(job, "stop_unstarted_workers", lambda: None)
-                job.set_cancel(lambda: None)
             task_jobs.kill_tree(job)
         await task_jobs.wait_async(job, 2)
 
@@ -470,26 +484,26 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
         assert job.workers_done == 2
         for worker in job.workers:
             assert worker.state == "stopped"
-            assert worker.ended_event.is_set()
+            assert worker.task.done()
             assert worker.started is None
 
     asyncio.run(scenario())
 
 
-def test_send_to_finished_worker_continues_its_session(main, loop_sup):
-    job = _start(loop_sup, main, ["original"])
+def test_send_to_finished_worker_continues_its_session(main, repl_loop):
+    job = _start(repl_loop, main, ["original"])
     [worker] = job.workers
-    _call(loop_sup, main, action="send", handle=worker.handle, message="finish")
-    job.future.result(timeout=10)
+    _call(repl_loop, main, action="send", handle=worker.handle, message="finish")
+    result_of(job)
     assert worker.state == "done"
     assert worker.session_file is not None
 
-    started = _call(loop_sup, main, action="send", handle=worker.handle, message="followup")
+    started = _call(repl_loop, main, action="send", handle=worker.handle, message="followup")
     resumed = task_jobs.find(_handle(started), main.task_owner)
     assert resumed is not None
     [continued] = resumed.workers
-    _call(loop_sup, main, action="send", handle=continued.handle, message="finish")
-    assert "followup done" in resumed.future.result(timeout=10)
+    _call(repl_loop, main, action="send", handle=continued.handle, message="finish")
+    assert "followup done" in result_of(resumed)
     assert continued.session_file == worker.session_file
 
 
@@ -525,7 +539,7 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
         assert job.workers_done == 2
         for worker in job.workers:
             assert worker.state == "stopped"
-            assert worker.ended_event.is_set()
+            assert worker.task.done()
             assert worker.started is None
 
     asyncio.run(scenario())
@@ -536,10 +550,10 @@ def _dispatch_task(context, **args):
     return subagents.dispatch_fan_out_async(tool, args, context)
 
 
-def test_a_question_from_below_cuts_a_wait_short_and_its_answer_goes_back_down(main, loop_sup):
-    loop = loop_sup
+def test_a_question_from_below_cuts_a_wait_short_and_its_answer_goes_back_down(main, repl_loop):
+    loop = repl_loop
     job = _start(loop, main, ["boss"])
-    assert without_digest(job.future.result(timeout=15)) == "boss saw asker got postgres"
+    assert without_digest(result_of(job)) == "boss saw asker got postgres"
     heard = main.model_stand_in.heard
     # The boss's foreground task returned while its subagent still ran ...
     assert "still running, now in the background" in heard[0]
@@ -551,9 +565,9 @@ def test_a_question_from_below_cuts_a_wait_short_and_its_answer_goes_back_down(m
 
 
 @pytest.mark.parametrize("async_dispatch", [False, True])
-def test_wait_for_worker_leaves_sibling_and_job_result_pending(main, loop_sup, async_dispatch):
+def test_wait_for_worker_leaves_sibling_and_job_result_pending(main, repl_loop, async_dispatch):
     main.delivers_task_results = False
-    job = _start(loop_sup, main, ["one", "two"], background=True)
+    job = _start(repl_loop, main, ["one", "two"], background=True)
     first, second = job.workers
 
     async def exercise():
@@ -572,11 +586,11 @@ def test_wait_for_worker_leaves_sibling_and_job_result_pending(main, loop_sup, a
             await task_jobs.wait_async(job, 2)
             await waiting
 
-    asyncio.run_coroutine_threadsafe(exercise(), loop_sup).result(timeout=6)
+    asyncio.run_coroutine_threadsafe(exercise(), repl_loop).result(timeout=6)
 
 
 @pytest.mark.parametrize("outcome", ["finish", "timeout", "cancel"])
-def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, loop_sup, monkeypatch, outcome):
+def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, repl_loop, monkeypatch, outcome):
     main.delivers_task_results = False
     main.subagent_max_workers = 1
     gate = subagent_gate.GATE
@@ -613,7 +627,7 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, loop_sup, monkeyp
                     wait.cancel()
                     with pytest.raises(asyncio.CancelledError):
                         await wait
-                    assert child.running() and not child.future.cancelled() and slot.lent == 0
+                    assert child.running() and not child.task.cancelled() and slot.lent == 0
                 elif outcome == "timeout":
                     await asyncio.wait_for(target_wait_ended.wait(), 2)
                     assert child.running() and not wait.done() and not slot.held
@@ -632,39 +646,30 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, loop_sup, monkeyp
             subagent_gate.SLOT.reset(token)
         assert gate.running == 0
 
-    asyncio.run_coroutine_threadsafe(exercise(), loop_sup).result(timeout=8)
+    asyncio.run_coroutine_threadsafe(exercise(), repl_loop).result(timeout=8)
 
 
 def test_usage_poll_during_finalization(main, monkeypatch, tmp_path):
+    # /agents list reads it on a command's thread while the loop ends the run.
     job = task_jobs.TaskJob("t1", "worker", 1, 0, tmp_path / "result")
     worker = task_jobs.Worker(job, 1, "one")
     worker._usage_live = task_jobs.Usage(calls=1, input_tokens=10)
-    poll = threading.current_thread()
-    observed = threading.Event()
-    finished = threading.Event()
+    worker.task = Future()
+    worker.task.set_result("done")
     original = task_jobs.Worker.__getattribute__
+    ended = []
 
     def access(self, name):
         value = original(self, name)
-        if self is worker and name == "_usage_live" and threading.current_thread() is poll and not observed.is_set():
-            observed.set()
-            assert finished.wait(2)
+        if self is worker and name == "_usage_live" and not ended:
+            ended.append(True)
+            worker._finish(worker.task)
         return value
 
-    def finish():
-        if observed.wait(2):
-            worker.stop()
-        finished.set()
-
     monkeypatch.setattr(task_jobs.Worker, "__getattribute__", access)
-    thread = threading.Thread(target=finish)
-    thread.start()
-    try:
-        assert worker.own_usage().input_tokens == 10
-        assert worker.future.done()
-        assert worker.usage().input_tokens == 10
-    finally:
-        thread.join(timeout=3)
+    assert worker.own_usage().input_tokens == 10
+    assert ended and worker._usage_live is None
+    assert worker.usage().input_tokens == 10
 
 
 def test_usage_breakdown_reads_each_live_worker_once(monkeypatch, tmp_path):

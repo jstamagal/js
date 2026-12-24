@@ -89,7 +89,7 @@ persists each completed turn.
 | `js/request_params.py` | a request's parameters: sampling per wire, output and reasoning budgets, the prompt-cache key |
 | `js/stream_transport.py` | the request's HTTP layer: response ownership, the network channel (`NetCall`), the first-byte wait |
 | `js/network_display.py` | the network channel's notices and failures, and its installed sink (`NetSink`, `install_sink`) |
-| `js/owning_loop.py` | a coroutine run to its end on a loop of its own (`run_owning_loop`), for sync callers |
+| `js/owning_loop.py` | an event loop of a sync caller's own: for several coroutines (`owned_loop`, a `-p` run) or for one (`run_owning_loop`) |
 | `js/debug_trace.py` | `--debug-file`: the open file (`DebugTraceSink`), the request trace written to it (`emit_request_trace`), and its copy of the concise trace on stderr (`StderrTee`) |
 | `js/runtime.py` | the turn loop (`run_turn_async`), recording replies and tool results |
 | `js/turn_dispatch.py` | a turn's tool batch run: reads beside reads, writes alone, fan-out on the loop, cancellation (`dispatch_batch`) |
