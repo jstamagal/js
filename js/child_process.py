@@ -1,6 +1,5 @@
-"""A js the REPL starts beside itself, what it prints read as it comes: a
-shell command (`repl_shell_commands`) or a run (`repl_child`), either of which
-changes the process it runs in."""
+"""The js that a command typed in the REPL, or a window's suite, runs in
+(`repl_child`): how it is started, read and stopped."""
 from __future__ import annotations
 
 import asyncio
@@ -26,10 +25,10 @@ def environment() -> dict[str, str]:
 
 
 async def run(module: str, *argv: str, cwd: Path, env: dict[str, str], write: Callable[[str], object],
-              stdin: bytes = b"") -> int:
+              stdin: bytes) -> int:
     """Run ``python -m module argv`` on ``stdin``, each piece of its output
-    handed to ``write``; its exit status. Cancelled, it and all it started
-    are stopped first."""
+    handed to ``write``; its exit status. Its stdin stays open as long as this
+    process runs. Cancelled, it and all it started are stopped first."""
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         sys.executable, "-I", "-u", "-m", module, *argv, cwd=cwd, env=env, start_new_session=True,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -46,8 +45,8 @@ async def run(module: str, *argv: str, cwd: Path, env: dict[str, str], write: Ca
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             process.stdin.write(stdin)
             await process.stdin.drain()
-        process.stdin.close()
         await asyncio.shield(output)
+        process.stdin.close()
         return await process.wait()
     except asyncio.CancelledError:
         await _stop(process, output)
@@ -62,7 +61,6 @@ async def _output(process: asyncio.subprocess.Process, write: Callable[[str], ob
 
 
 async def _stop(process: asyncio.subprocess.Process, output: asyncio.Task) -> None:
-    process.stdin.close()
     children = {pid for pid, _ in descendants(process.pid)}
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGINT)
@@ -79,6 +77,7 @@ async def _stop(process: asyncio.subprocess.Process, output: asyncio.Task) -> No
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
         await output
+        process.stdin.close()
         if await process.wait() == -signal.SIGKILL:
             with contextlib.suppress(OSError):
                 await asyncio.to_thread(jail.clear_stale_private_dirs, owner_pid=process.pid)

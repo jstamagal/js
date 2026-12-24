@@ -133,7 +133,7 @@ def _entries(names: list[str] | None = None) -> list[agent_catalog.Entry]:
     cli.enter_run_directory(None)
     provider = settings = None
     with contextlib.suppress(Exception):  # a listing with no settled provider still lists
-        cfg = config.from_env(save_session=False)
+        cfg = config.from_env(save_session=False, sources=config.invocation())
         provider, settings = cfg.provider_id, cfg.settings
     return agent_catalog.entries(names=names, provider=provider, settings=settings)
 

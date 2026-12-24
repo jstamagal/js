@@ -40,6 +40,11 @@ _FRESH_CHILD = "fresh"
 _child_mode: str | None = None
 
 
+def is_child() -> bool:
+    """Whether a loop controller started this process, before `claim_child`."""
+    return _CHILD_ENV in os.environ
+
+
 def claim_child() -> None:
     """Note whether a loop controller started this process."""
     global _child_mode

@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 from . import (
-    child_process,
     commands,
     messages as msgs,
     repl_child,
@@ -24,14 +23,13 @@ from .subagent_windows import SubagentWindow
 
 def run(name: str, arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
     """Run `js NAME ARG`. Typed, it is a job (/jobs, /cancel) and the chat
-    goes on beside it; a line of a file waits for it, and fails as it does. A
-    command that starts a run starts it from the chat of the ``window`` it is
-    typed in."""
+    goes on beside it; a line of a file waits for it, and fails as it does.
+    One that answers for a chat does for that of the ``window`` it is typed in."""
     try:
         words = shlex.split(arg)
     except ValueError:
         return msgs.COMMAND_NEEDS_QUOTES.said(command=f"/{name}")
-    slow = _run(name, words, _turn(state, cfg, window) if commands.COMMANDS[name].starts_run else None)
+    slow = _run(name, words, _turn(state, cfg, window) if commands.COMMANDS[name].of_chat else None)
     jobs = supervisor.get_current()
     if jobs is None or state.load_stack:
         return slow
@@ -50,10 +48,7 @@ def _turn(state: ReplState, cfg: Config, window) -> Config:
 
 async def _run(name: str, words: list[str], turn: Config | None) -> str | None:
     cwd, write = Path(runtime.T.STOCK_CONTEXT.cwd), functools.partial(print, end="", flush=True)
-    if turn is None:
-        status = await child_process.run("js", name, *words, cwd=cwd, env=child_process.environment(), write=write)
-    else:
-        status = await repl_child.run([name, *words], turn, cwd=cwd, write=write)
+    status = await repl_child.run([name, *words], turn, cwd=cwd, write=write)
     return msgs.COMMAND_EXITED.said(command=f"/{name}", status=status) if status else None
 
 

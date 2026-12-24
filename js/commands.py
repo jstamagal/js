@@ -40,9 +40,10 @@ class Command:
     # ``(arg, state, cfg, window)``.
     in_window: bool = False
     # Starts a run as js itself does: its ``main`` reads the .env files and
-    # enters the jail (`cli.enter_run_directory`), and from the REPL it runs with
-    # what the open chat has (`js.repl_child`).
+    # enters the jail (`cli.enter_run_directory`).
     starts_run: bool = False
+    # Answers for the chat it is typed in, and gets what that has (`js.repl_child`).
+    of_chat: bool = False
 
     @property
     def in_shell(self) -> bool:
@@ -84,7 +85,7 @@ COMMANDS: dict[str, Command] = {
                     shell="auth_cli", repl="repl_shell_commands.auth"),
     "providers": Command("providers [--json]", msgs.PROVIDERS_DESCRIPTION, msgs.HELP_GROUP_MODEL, shell="providers_cli"),
     "models": Command("models [names | WORD...] [--json]", msgs.COMMAND_MODELS, msgs.HELP_GROUP_MODEL,
-                      shell="models_cli"),
+                      shell="models_cli", of_chat=True),
     "model": Command("model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, msgs.HELP_GROUP_MODEL,
                      repl="repl_model_commands._cmd_model", why=msgs.WHY_REPL, in_window=True),
     "compact": Command("compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT, msgs.HELP_GROUP_CHAT,
@@ -109,11 +110,11 @@ COMMANDS: dict[str, Command] = {
     "agent": Command("agent [NAME | prompt]", msgs.CMD_AGENT, msgs.HELP_GROUP_AGENT,
                      repl="repl_window_commands._cmd_agent", why=msgs.WHY_REPL),
     "agents": Command("agents [FILTER | show NAME | new NAME] [options]", msgs.COMMAND_AGENTS, msgs.HELP_GROUP_AGENT,
-                      shell="agents_cli"),
+                      shell="agents_cli", of_chat=True),
     "bench": Command("bench AGENT[:PICK]... [options]", msgs.COMMAND_BENCH, msgs.HELP_GROUP_AGENT,
-                     shell="bench", starts_run=True),
+                     shell="bench", starts_run=True, of_chat=True),
     "expand": Command("expand [FILE]... [options]", msgs.COMMAND_EXPAND, msgs.HELP_GROUP_AGENT,
-                      shell="expand_cli", starts_run=True),
+                      shell="expand_cli", starts_run=True, of_chat=True),
     "skill": Command("skill [name [request]]", msgs.CMD_SKILL, msgs.HELP_GROUP_AGENT,
                      repl="repl_agent_commands._cmd_skill", why=msgs.WHY_REPL),
     "tools": Command("tools [verb [NAME...]]", msgs.CMD_TOOLS, msgs.HELP_GROUP_AGENT,
@@ -133,7 +134,7 @@ COMMANDS: dict[str, Command] = {
     "cd": Command("cd [dir]", msgs.CMD_CD, msgs.HELP_GROUP_FILES,
                   repl="repl_workspace_commands._cmd_cd", why=msgs.WHY_REPL, complete="path", turn_state=True),
     "commit": Command("commit [DIR] [options]", msgs.COMMAND_COMMIT, msgs.HELP_GROUP_FILES,
-                      shell="commit_cli", starts_run=True),
+                      shell="commit_cli", starts_run=True, of_chat=True),
     "exec": Command("exec <command>", msgs.CMD_EXEC, msgs.HELP_GROUP_FILES,
                     repl="repl_hook_commands._cmd_exec", why=msgs.WHY_REPL, complete="path", stands_alone=True),
     "jail": Command("jail add <path>[:ro|:rw] | drop <path>", msgs.CMD_JAIL, msgs.HELP_GROUP_FILES,

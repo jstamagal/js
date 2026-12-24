@@ -66,36 +66,45 @@ async def _picked_model(route: routing.ModelRoute) -> routing.Ask | None:
         headers=dict(selected.get("provider_headers") or {}))
 
 
-def with_asked_model(arg: str, route: routing.ModelRoute, chat: ReplState | SubagentWindow,
+def with_asked_model(arg: str, asks: Callable[[], tuple[routing.Ask, ...]], chat: ReplState | SubagentWindow,
                      use: Callable[[routing.Ask], str | None]) -> Outcome:
     """What ``use`` returns for what `/model ARG` asks of ``chat``, which is on
-    ``route``. With no argument that is the row chosen in the picker, and
-    nothing follows a picker left without one, or a name whose model list
-    comes only when the chat has been asked for another model."""
+    ``asks``. With no argument that is the row chosen in the picker, and
+    nothing follows a picker left without one. A name whose model list must
+    be read first means what it does on the ``asks`` there are then, and is
+    dropped for a model chosen meanwhile."""
     if arg:
         # A role named again starts at its main model.
         model_roles.forget(model_roles.short_name(arg) or arg)
-        ask = routing.Ask("/model command", model=arg, here=True)
-        asks = (*route.asks, ask)
+
+        def asked() -> routing.Ask:
+            return routing.Ask("/model command", model=arg, here=True)
 
         def named(route: routing.ModelRoute) -> str | None:
+            chat.asking = None
             if route.pick is not None and not route.pick.entry:
                 return route.pick.refusal()
-            return use(ask)
+            return use(route.asks[-1])
 
         async def read() -> str | None:
-            route = await asyncio.to_thread(routing.resolve, asks, fetch=True)
-            return named(route) if chat.asking is ask else None
+            on = None
+            while chat.asking is waiting and on != (now := asks()):
+                on = now
+                route = await asyncio.to_thread(routing.resolve, (*on, asked()), fetch=True)
+            return named(route) if chat.asking is waiting else msgs.MODEL_DROPPED.said(name=arg)
 
-        asked = routing.resolve(asks)
-        if not asked.unread:
-            return named(asked)
-        chat.asking = ask
+        route = routing.resolve((*asks(), waiting := asked()))
+        if not route.unread:
+            return named(route)
+        chat.asking = waiting
         return read()
 
     async def pick() -> str | None:
-        ask = await _picked_model(route)
-        return use(ask) if ask is not None else None
+        ask = await _picked_model(routing.resolve(asks()))
+        if ask is None:
+            return None
+        chat.asking = None
+        return use(ask)
 
     return pick()
 
@@ -146,7 +155,7 @@ def _cmd_model(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
 
 def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
                pick: bool = True) -> Outcome:
-    def say_model(stamp: dict) -> None:
+    def say_model(stamp: dict, cfg: Config) -> None:
         model = routing.shown_model(state.route(cfg), providers.qualified_model_id(stamp.get("provider"), stamp["model"]))
         if number is None:
             msgs.say(msgs.MODEL_SET, model=model)
@@ -157,11 +166,12 @@ def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = 
         if ask.source == routing.PICK:
             # The store holds a pick, so /save writes it.
             state.settings["MODEL"] = providers.qualified_model_id(ask.provider_id, ask.model)
-        say_model(switch(state, cfg, lambda: ask_route(state, cfg, (*state.typed, ask))))
+        now = state.config_now(cfg)
+        say_model(switch(state, now, lambda: ask_route(state, now, (*state.typed, ask))), now)
 
     if arg or pick:
-        return with_asked_model(arg, state.route(cfg), state, use)
-    say_model(live_stamp(cfg, state))
+        return with_asked_model(arg, lambda: state.asks(state.config_now(cfg)), state, use)
+    say_model(live_stamp(cfg, state), cfg)
     return None
 
 

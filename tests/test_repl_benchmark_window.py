@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -219,11 +220,29 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert (body.get("max_completion_tokens") or body.get("max_tokens")) == 91
                 assert authorization == f"Bearer {key}"
                 drawn.wait("wall")
+                repl.sendline(f"/bench suite -q -u http://other@127.0.0.1:{server.server_port}/other/v1")
+                assert "TYPED" in prompt()
+                assert seen[-1][0]["model"] == "other"
+                assert key not in seen[-1][1]
+                drawn.wait("wall")
                 repl.sendline("exit")
                 repl.expect(pexpect.EOF)
                 repl.close()
                 assert repl.exitstatus == 0
                 assert requests.empty()
+            finally:
+                release.set()
+        release.clear()
+        # A REPL that is killed takes the run it started with it.
+        with pexpect.spawn(sys.executable, argv, cwd=start, env=env, encoding="utf-8",
+                           dimensions=(48, 120), timeout=15) as repl:
+            try:
+                repl.sendline("/agent suite")
+                assert "CASE-ONE" in prompt()
+                started = psutil.Process(repl.pid).children(recursive=True)
+                assert any("js.repl_child" in proc.cmdline() for proc in started)
+                repl.kill(signal.SIGKILL)
+                assert not psutil.wait_procs(started, timeout=10)[1]
             finally:
                 release.set()
                 server.shutdown()

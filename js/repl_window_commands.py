@@ -562,26 +562,29 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
             model = routing.shown_model(cfg, providers.qualified_model_id(cfg.provider_id, cfg.model))
             repl_model_commands.say_window_model(view.number, model)
 
+        def active() -> Config:
+            return owner.config or owner.initial_model_config(state.config_for_turn(state.config_now(cfg)))
+
         try:
-            active = owner.config or owner.initial_model_config(state.config_for_turn(cfg))
+            before = active()
         except (run_assembly.RunNotSettled, routing.ProviderNotLoggedInError) as exc:
             return msgs.COMMAND_REFUSED.said(error=str(exc))
         if not changing:
-            say_model(active)
+            say_model(before)
             return None
-        asks = routing.asks_of(active)
 
         def use(ask: routing.Ask) -> str | None:
             if owner.busy():  # a line was typed here while a model list was read
                 return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
-            asked = (*asks, ask)
-            now = config_mod.apply_route(active, routing.resolve(asked), asks=asked)
+            now = active()
+            asked = (*routing.asks_of(now), ask)
+            now = config_mod.apply_route(now, routing.resolve(asked), asks=asked)
             now = login_defaults.for_turn(login_defaults.with_own_effort(now) if now.layer_asked else now)
             owner.set_model_config(now)
             say_model(now)
             return None
 
-        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), owner, use)
+        return repl_model_commands.with_asked_model(arg, lambda: routing.asks_of(active()), owner, use)
 
 
 def _current(state: ReplState) -> int:
