@@ -237,7 +237,8 @@ def test_streaming_reasoning_and_retry_ignore_display_preferences(monkeypatch, c
 
 
 def test_prompt_load_failure_starts_then_errors_with_its_cause(monkeypatch, capsys):
-    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda *a, **kw: (_ for _ in ()).throw(ValueError("broken persona")))
+    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda *a, **kw: (_ for _ in ()).throw(
+        ValueError("broken persona\n  in line 2:\n    tools: [read\n           ^")))
     assert cli.main(["-p", "hi", "--json-stream"]) == 2
     events = _events(capsys.readouterr().out)
     assert [event["type"] for event in events] == ["start", "error", "end"]
