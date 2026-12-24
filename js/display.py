@@ -19,11 +19,20 @@ from typing import Any, Protocol
 
 from markdown_it.token import Token
 
-from . import fset, output, settings as _settings
+from . import fset, messages as msgs, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
 from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
 from .rich_text import Reading, render_markdown
-from .text_layout import TAB, block_width, cells, char_width, cut_points, terminal_width, wrap_words
+from .text_layout import (
+    TAB,
+    block_width,
+    cells,
+    char_width,
+    cut_points,
+    joined_cells,
+    terminal_width,
+    wrap_words,
+)
 
 
 # The two voices of a conversation hang off their marks: column 0 holds only
@@ -171,7 +180,6 @@ class TtyLive:
     def commit(self, rendered: str) -> None:
         self._erase()
         self._write(rendered)
-        self._rows = 0
         self._flush()
 
 
@@ -191,12 +199,9 @@ class _PlainFlow:
         self._word, self._word_cells = "", 0
         self._row_start = True
 
-    def _measure(self) -> None:
-        self._room = block_width() - self._indent
-
     def feed(self, text: str) -> str:
         """What ``text`` adds to the screen."""
-        self._measure()
+        self._room = block_width() - self._indent
         out: list[str] = []
         for char in text:
             if char == "\n":
@@ -216,7 +221,7 @@ class _PlainFlow:
 
     def end(self) -> str:
         """The word and the spaces still held."""
-        self._measure()
+        self._room = block_width() - self._indent
         return self._place_word() + self._place_spaces()
 
     def _new_row(self, mark: str) -> str:
@@ -314,10 +319,7 @@ class Display:
     @classmethod
     def for_stream(cls, stream: Any, *, markdown: bool = True) -> Display:
         flush = getattr(stream, "flush", None)
-        try:
-            tty = bool(stream.isatty())
-        except Exception:  # noqa: BLE001 - a closed or foreign stream is not a terminal
-            tty = False
+        tty = msgs.is_terminal(stream)
         live = TtyLive(stream.write, flush) if (markdown and tty) else None
         return cls(stream.write, live=live, flush=flush, colour=tty and fset.colour_on())
 
@@ -399,7 +401,8 @@ class Display:
             self._trailing = None
 
     def _rendered(self, source: str, tokens: list[Token] | None, *, keep: bool) -> str:
-        rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source)), keep=keep)
+        measure = joined_cells if isinstance(self.live, TtyLive) else cells
+        rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source), measure), keep=keep)
         return "\n" + rendered if self._committed_any else rendered
 
     def _commit(self, source: str, tokens: list[Token] | None = None) -> None:
@@ -435,20 +438,17 @@ class Display:
         """Commit whatever is open and end the stream on a fresh line."""
         self._cancel_trailing()
         held = self._cleaner.flush()  # the text of a string sequence never ended
-        if held and self.live is not None:
-            self._source += held
-        elif held:
-            self._write_plain(held)
         if self.live is not None:
-            value = self._source
+            value = self._source + held
             if value.strip():
                 self._commit(value)
             self._source = ""
             self._committed_any = False
-        elif self._wrote:
-            held = self._flow.end() if self._flow is not None else ""
-            if held:
-                self._write(held)
+        elif held:
+            self._write_plain(held)
+        if self._wrote:
+            if self._flow is not None and (rest := self._flow.end()):
+                self._write(rest)
             if self._last_char != "\n":
                 self._write("\n")
             self._flush()

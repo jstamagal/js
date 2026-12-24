@@ -67,7 +67,7 @@ def test_retries_collapse_but_keep_final_action(monkeypatch):
     from js.console import ConsoleSink
 
     lines = []
-    monkeypatch.setattr(network_display, "always", lines.append)
+    monkeypatch.setattr(network_display, "draw", lambda line, **_: lines.append(line))
     sink = ConsoleSink(SimpleNamespace())
     error = failure("busy", status=529, provider="anthropic")
     for n in range(1, 5):
@@ -85,7 +85,7 @@ def test_retry_sequences_are_task_local_and_reset(monkeypatch):
     from js.console import ConsoleSink
 
     lines = []
-    monkeypatch.setattr(network_display, "always", lines.append)
+    monkeypatch.setattr(network_display, "draw", lambda line, **_: lines.append(line))
     sink = ConsoleSink(SimpleNamespace())
     error = failure("busy", status=529, provider="anthropic")
 
@@ -109,7 +109,7 @@ def test_raw_errors_stay_in_the_session_even_when_screen_collapses(monkeypatch, 
     from js.runtime import Telemetry
 
     lines = []
-    monkeypatch.setattr(network_display, "always", lines.append)
+    monkeypatch.setattr(network_display, "draw", lambda line, **_: lines.append(line))
     session = tmp_path / "session.jsonl"
     memory.append_message(session, {"role": "user", "content": "hi"})
     sink = ConsoleSink(Telemetry(session_file=session))
@@ -137,7 +137,7 @@ def test_success_reports_repeat_count_and_clears_state(monkeypatch):
     from js.console import ConsoleSink
 
     lines = []
-    monkeypatch.setattr(network_display, "always", lines.append)
+    monkeypatch.setattr(network_display, "draw", lambda line, **_: lines.append(line))
     sink = ConsoleSink(SimpleNamespace())
     error = failure("busy", status=529)
     for n in (1, 2, 3):

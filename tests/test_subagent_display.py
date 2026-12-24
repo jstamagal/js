@@ -176,7 +176,7 @@ def _think(pane) -> None:
 
 
 @pytest.mark.parametrize("markdown", [True, False])
-@pytest.mark.parametrize("draw", [_print, _start_subagent, _think, lambda pane: pane.exchange().open("DRAWN\n"),
+@pytest.mark.parametrize("draw", [_print, _start_subagent, _think, lambda pane: pane.exchange().update("DRAWN\n"),
                                   lambda pane: pane.folded("DRAWN\n", "DRAWN\nwhole\n")])
 def test_what_is_drawn_while_a_reply_streams_lands_above_it(draw, markdown):
     shown = _streamed(draw, markdown)
@@ -193,7 +193,7 @@ def test_a_tool_row_opened_above_a_reply_finishes_where_it_stands():
 
     def draw(pane) -> None:
         row = pane.exchange()
-        row.open("running\n")
+        row.update("running\n")
         rows.append(row)
         pane.print("then a line\n")
         row.close("DRAWN\n")

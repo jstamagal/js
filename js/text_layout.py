@@ -10,7 +10,7 @@ import re
 import shutil
 from bisect import bisect_right
 
-from wcwidth import wcwidth
+from wcwidth import wcswidth, wcwidth
 
 from . import fset
 
@@ -39,27 +39,18 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
     word-wrapped. Wrapping works on the plain text; the colours ride along."""
     parts = [(colour, text.expandtabs(TAB)) for colour, text in parts]
     plain = fset.to_plain(parts)
-    pieces = plain.split(FIELD_BREAK)
-    spans: list[tuple[int, int]] = []
-    position = 0
-    for piece in pieces:
-        spans.append((position, position + len(piece)))
-        position += len(piece) + len(FIELD_BREAK)
-    if len(pieces) == 1:
+    head, *fields = plain.split(FIELD_BREAK)
+    if not fields:
         return [slice_runs(parts, low, high) for low, high in word_rows(plain, width)]
-    head_low, head_high = spans[0]
-    head = plain[head_low:head_high]
-    rows: list[list[fset.Run]] = []
-    start = 0
-    head_cuts = cut_points(head, width) if head else [0]
-    for end in head_cuts:
-        # The text before the first field wraps like any line.
-        rows.append(slice_runs(parts, head_low + start, head_low + end))
-        start = end
+    # The text before the first field wraps like any line.
+    head_cuts = cut_points(head, width)
+    rows = [slice_runs(parts, start, end) for start, end in itertools.pairwise([0, *head_cuts])]
     used = cells(head[head_cuts[-2]:] if len(head_cuts) > 1 else head)
     lead = used if used < width // 2 else 0
-    for index, (low, high) in enumerate(spans[1:]):
-        field = plain[low:high]
+    high = len(head)
+    for index, field in enumerate(fields):
+        low = high + len(FIELD_BREAK)
+        high = low + len(field)
         size = cells(field)
         gap = 2 if index else 0
         if used + gap + size > width and used > lead:
@@ -73,23 +64,13 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
             used += gap + size
             continue
         # Wider than what is left of the row: it breaks at the column.
-        start = 0
         cuts = cut_points(field, max(room, 1), max(width - lead, 1), words=False)
-        for number, end in enumerate(cuts):
-            if number:
+        for start, end in itertools.pairwise([0, *cuts]):
+            if start:
                 rows.append([("", " " * lead)] if lead else [])
             rows[-1] += slice_runs(parts, low + start, low + end)
-            start = end
         used = (lead if len(cuts) > 1 else used + gap) + cells(field[cuts[-2] if len(cuts) > 1 else 0:])
     return rows
-
-
-def drawn_rows(parts: list[fset.Run], width: int, base: str = "") -> list[str]:
-    """Runs word-wrapped to ``width`` columns (`field_rows`), each row as
-    drawn text; a run with no colour of its own in colour entry ``base``."""
-    colour = fset.hex_for(base) if base else None
-    parts = [(own or colour or "", text) for own, text in parts]
-    return [fset.to_ansi(row) for row in field_rows(parts, width)]
 
 
 def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
@@ -122,11 +103,20 @@ def char_width(char: str) -> int:
 def cells(text: str) -> int:
     """Terminal columns ``text`` takes on one line from column 0: colour
     escapes not counted, a tab out to the next stop, a wide character two.
-    Every measure in js goes through here."""
+    Every measure of js's own screen goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
     text = fset.plain(text).expandtabs(TAB)
     return len(text) + sum([char_width(char) - 1 for char in _OTHER.findall(text)])
+
+
+def joined_cells(text: str) -> int:
+    """`cells` where the lines go to the terminal itself: it draws an emoji of
+    several characters as one. js's own screen draws each character."""
+    if text.isascii():
+        return cells(text)
+    columns = wcswidth(fset.plain(text))
+    return columns if columns >= 0 else cells(text)
 
 
 def elide(text: str, columns: int) -> str:
@@ -144,8 +134,8 @@ def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = 
     each row, the last one ``len(plain)``. The first row holds ``room``
     columns, the rest ``rest`` (``room`` by default). With ``words`` a row
     ends after its last space that fits, else at the column; a row always
-    holds at least one character.
-    Every wrapping in js goes through here."""
+    holds at least one character. An answer's Markdown breaks its rows by
+    `pieces.word_breaks`."""
     # The columns used up to the end of each character.
     if plain.isascii() and plain.isprintable():
         used = range(1, len(plain) + 1)
