@@ -234,8 +234,8 @@ class ChatProvider:
         end = next((at for at in range(len(messages) - 1, kept.count, -1)
                     if messages[at].role in ("user", "assistant")), kept.count)
         closed, open_ = messages[kept.count:end], messages[end:]
-        closed_ids = _call_ids(closed)
-        if not kept.ids.isdisjoint(closed_ids | _call_ids(open_)):
+        closed_ids, open_ids = _call_ids(closed), _call_ids(open_)
+        if closed_ids & open_ids or not kept.ids.isdisjoint(closed_ids | open_ids):
             return await self._entries(messages)  # refuses the repeated id
         if closed:
             entries = await self._entries(closed)

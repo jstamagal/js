@@ -836,11 +836,18 @@ def test_a_growing_turn_sends_what_its_history_sent_whole_would(monkeypatch, pro
                 model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
                 messages=messages, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
         assert sent[-2] == sent[-1]
-    convo.append(calls("a"), result("a"))
-    with pytest.raises(history_utils.IntegrityError, match="duplicate-tool-call"):
-        model_client.stream_model(
-            model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
-            messages=convo.ai, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+    # An id used again is refused before it goes out: one of a call long sent, and one of the newest.
+    for repeated in ("a", "e"):
+        if repeated == "e":
+            convo = TurnConvo("sys", [{"role": "user", "content": "go"}, calls("e"), result("e")],
+                              provider_id=provider_id, model="claude")
+        convo.append(calls(repeated), result(repeated))
+        before = len(sent)
+        with pytest.raises(history_utils.IntegrityError, match="duplicate-tool-call"):
+            model_client.stream_model(
+                model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+                messages=convo.ai, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+        assert len(sent) == before
 
 
 def _reply(monkeypatch, chunks, **kwargs):
