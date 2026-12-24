@@ -759,6 +759,7 @@ ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback
 ROLE_MOVED = Message("{role}: {passed}; running on {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
+NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js --login")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")

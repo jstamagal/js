@@ -239,7 +239,7 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
     text = motd.pick(settings.knob(state.settings, "MOTD_FILE"), settings.knob(state.settings, "MOTD_DIR"))
     opening = "\n".join([
         *([motd.lines_for_scrollback(text.rstrip("\r\n")) + motd.RESET] if text else []),
-        msgs.STARTUP_TITLE.line(model=state.route(cfg).model, agent=cfg.agent_id),
+        msgs.STARTUP_TITLE.line(model=state.route(cfg).model or msgs.NO_MODEL.words(), agent=cfg.agent_id),
         *_isolation_lines(),
         "",
     ])

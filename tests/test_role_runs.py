@@ -23,6 +23,7 @@ from js import (
     model_roles,
     paths,
     providers,
+    repl_model_commands,
     retry,
     run_assembly,
     runtime,
@@ -31,7 +32,8 @@ from js import (
 )
 from js.config import from_env
 from js.conversation import Conversation
-from js.toolkit import ToolContext
+from js.repl_state import ReplState
+from js.toolkit import ToolContext, subagents
 from js.toolkit.registry import stock_registry
 
 
@@ -118,6 +120,22 @@ def test_an_effort_given_with_the_role_wins(tmp_path):
     assert run_assembly.settle(cfg, model="fast", reasoning="max").effort == "max"
 
 
+def test_model_command_takes_a_role_with_its_effort_and_refuses_an_unset_one():
+    _roles(default={"model": "one/main", "effort": "high"}, fast={"model": "two/quick", "effort": "low"})
+    cfg = from_env(cwd=Path.cwd(), save_session=False)
+    state = ReplState(settings=dict(cfg.settings), live_set={"EFFORT": "max"})
+
+    def runs() -> tuple:
+        turn = state.config_for_turn(cfg)
+        return turn.provider_id, turn.model, turn.reasoning_effort
+
+    assert runs() == ("one", "main", "max")
+    assert repl_model_commands.main_model("fast", state, cfg) is None
+    assert runs() == ("two", "quick", "low")
+    assert "js --login" in repl_model_commands.main_model("tiny", state, cfg)
+    assert runs() == ("two", "quick", "low")
+
+
 # --- going on to the next entry -----------------------------------------------
 
 def test_an_entry_with_no_login_is_passed_over_and_the_turn_says_so(asked, capsys):
@@ -187,6 +205,25 @@ def test_a_resumed_chat_keeps_its_model_and_its_roles_fallbacks(asked):
                              context=ToolContext(cwd=Path.cwd())).ask("again"))
 
     assert asked == ["quick", "quick", "spare"]
+
+
+def test_a_subagent_goes_on_to_its_roles_next_entry_and_the_next_one_starts_there(asked, tmp_path):
+    _roles(default="one/main", worker={"model": "two/quick", "fallback": ["one/spare"], "effort": "low"})
+    asked.answers = {"quick": _refused(400, CREDIT)}
+    worker = tmp_path / ".js" / "etc" / "agents" / "subagents" / "worker"
+    worker.mkdir(parents=True)
+    (worker / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
+    (worker / "01-prompt.md").write_text("WORK\n", encoding="utf-8")
+    context = ToolContext(cwd=tmp_path)
+    context.config = _chat().cfg
+
+    async def work():
+        for _ in range(2):
+            assert "done" in await subagents.task_async(tasks=["work"], agent_id="worker", context=context)
+
+    asyncio.run(work())
+
+    assert asked == ["quick", "spare", "spare"]
 
 
 # --- nothing set ----------------------------------------------------------------

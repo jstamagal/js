@@ -69,7 +69,11 @@ def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing
     if arg:
         # A role named again starts at its main model.
         model_roles.forget(arg)
-        use(routing.Ask("/model command", model=arg, here=True))
+        ask = routing.Ask("/model command", model=arg, here=True)
+        pick = routing.resolve((*route.asks, ask)).pick
+        if pick is not None and not pick.entry:
+            return pick.refusal()
+        use(ask)
         return None
 
     async def pick() -> None:
