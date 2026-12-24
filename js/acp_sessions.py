@@ -23,7 +23,7 @@ from . import (
     skills,
 )
 from .acp_library import RequestError, schema as acp
-from .acp_updates import TurnUpdates
+from .acp_updates import TurnUpdates, update
 from .toolkit.discovery import DISCOVERY_TOOL_NAME
 
 # The name `session/new` gives a chat.
@@ -165,7 +165,7 @@ async def replay(chat: Path, updates: TurnUpdates) -> None:
     for message in messages:
         role = message.get("role")
         if role == "user" and (words := _words(message)):
-            await updates.send(acp.UserMessageChunk(content=acp.TextContentBlock(text=words), message_id=str(uuid4())))
+            await updates.send(update("user_message_chunk", content={"text": words, "type": "text"}, messageId=str(uuid4())))
         elif role == "assistant":
             await _reply(message, results, updates)
 

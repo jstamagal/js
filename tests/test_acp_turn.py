@@ -387,13 +387,13 @@ def _workspace(tmp_path, monkeypatch, base_url, tools="read:eager"):
 
 class _Client:
     """The client's half of a connection: it allows every tool call, after
-    ``on_permission``, and keeps what it is told."""
+    ``on_permission``, and keeps what it is told, read as the protocol has it."""
 
     def __init__(self, on_permission=None):
         self.updates, self.on_permission = [], on_permission
 
     async def session_update(self, session_id, update):
-        self.updates.append(update)
+        self.updates.append(acp.SessionNotification.model_validate({"sessionId": session_id, "update": update}).update)
 
     async def request_permission(self, **kwargs):
         if self.on_permission is not None:

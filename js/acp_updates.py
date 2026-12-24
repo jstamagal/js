@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -40,13 +41,42 @@ TITLE_CHARS = 200
 _FENCED = frozenset({"execute", "read", "search"})
 
 
+# The fields of a tool call, in the order the protocol's schema has them.
+_CALL = ("toolCallId", "title", "name", "kind", "status", "content", "locations", "rawInput", "rawOutput", "_meta")
+_CALL_UPDATE = ("toolCallId", "kind", "status", "title", "name", "content", "locations", "rawInput", "rawOutput", "_meta")
+
+
 def _line(text: str) -> str:
     first, *more = text.strip().split("\n")
     return first[:TITLE_CHARS - 1] + "…" if len(first) > TITLE_CHARS else first + (" …" if more else "")
 
 
-def _text(text: str) -> acp.ContentToolCallContent:
-    return acp.ContentToolCallContent(content=acp.TextContentBlock(text=text))
+def _text(text: str) -> dict:
+    return {"content": {"text": text, "type": "text"}, "type": "content"}
+
+
+def update(kind: str, /, **fields: Any) -> dict:
+    """The session update ``kind`` as it goes over the wire: a dict, since one
+    is sent for every token and the library's types cost four times as much.
+    A field that is None is left out."""
+    return {**{name: value for name, value in fields.items() if value is not None}, "sessionUpdate": kind}
+
+
+def _call(order: tuple[str, ...], **fields: Any) -> dict:
+    return {name: fields[name] for name in order if fields.get(name) is not None}
+
+
+def _progress(**fields: Any) -> dict:
+    return update("tool_call_update", **_call(_CALL_UPDATE, **fields))
+
+
+def _finite(value: Any) -> Any:
+    """``value`` without the numbers JSON has no word for."""
+    if isinstance(value, dict):
+        return {key: _finite(each) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_finite(each) for each in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 @dataclass
@@ -120,8 +150,8 @@ class TurnUpdates:
         self._next_message()
         for call in self.calls.values():
             if call.running:
-                await self.connection.session_update(session_id=call.session_id, update=acp.ToolCallProgress(
-                    tool_call_id=call.row, status="in_progress", **call.fields))
+                await self.connection.session_update(session_id=call.session_id, update=_progress(
+                    toolCallId=call.row, status="in_progress", **call.fields))
         await self.send_held()
 
     async def send_held(self) -> None:
@@ -178,8 +208,8 @@ class TurnUpdates:
         locations = None
         if path is not None and kind in {"read", "edit", "delete", "search"}:
             line = args.get("start_line")
-            locations = [acp.ToolCallLocation(path=path, line=line if isinstance(line, int) and line > 0 else None)]
-        return dict(title=self._title(name, arguments, path), name=name, kind=kind, raw_input=arguments,
+            locations = [{"path": path, "line": line} if isinstance(line, int) and line > 0 else {"path": path}]
+        return dict(title=self._title(name, arguments, path), name=name, kind=kind, rawInput=_finite(arguments),
                     locations=locations)
 
     def _proposed(self, call: dict) -> list | None:
@@ -209,17 +239,17 @@ class TurnUpdates:
         if worker is not None and session_id == self.session_id:
             # Told apart from the main agent's own calls.
             fields["title"] = f"[{worker}] {fields['title']}"
-        args = fields["raw_input"]
+        args = fields["rawInput"]
         due = len(args["tasks"]) if (call.get("name") == "task" and isinstance(args, dict)
                                      and isinstance(args.get("tasks"), list)) else 0
         made = self.calls[worker, call.get("id")] = Call(uuid4().hex, session_id, fields, workers_due=due)
         content, meta = self._proposed(call), None
         if fields["kind"] == "execute" and "terminal_output" in self.shows:
             made.printed = ""
-            content = [acp.TerminalToolCallContent(type="terminal", terminal_id=made.row)]
+            content = [{"terminalId": made.row, "type": "terminal"}]
             meta = {"terminal_info": {"terminal_id": made.row, "cwd": str(self.cwd)}}
-        await self.send(acp.ToolCallStart(tool_call_id=made.row, status="pending", content=content,
-                                          field_meta=meta, **fields), session_id)
+        await self.send(update("tool_call", **_call(
+            _CALL, toolCallId=made.row, status="pending", content=content, _meta=meta, **fields)), session_id)
         return made
 
     @staticmethod
@@ -246,9 +276,8 @@ class TurnUpdates:
             meta["terminal_exit"] = {"terminal_id": call.row, "exit_code": exit_code}
         if exit_code is not None:
             raw = {"output": raw, "exitCode": exit_code}
-        await self.send(acp.ToolCallProgress(
-            tool_call_id=call.row, status="completed" if ok else "failed", content=content, raw_output=raw,
-            field_meta=meta,
+        await self.send(_progress(
+            toolCallId=call.row, status="completed" if ok else "failed", content=content, rawOutput=raw, _meta=meta,
         ), call.session_id)
 
     async def finish_pending(self, message: str) -> None:
@@ -278,7 +307,7 @@ class TurnUpdates:
                 await self._finish(key, False, refusal)
             return refusal
         made.running = True
-        await self.send(acp.ToolCallProgress(tool_call_id=made.row, status="in_progress", **made.fields),
+        await self.send(_progress(toolCallId=made.row, status="in_progress", **made.fields),
                         made.session_id)
         return None
 
@@ -290,11 +319,11 @@ class TurnUpdates:
             return None
         asked = asyncio.ensure_future(self.connection.request_permission(
             session_id=made.session_id,
-            tool_call=acp.ToolCallUpdate(tool_call_id=made.row, status="pending", content=proposed, **made.fields),
+            tool_call=_call(_CALL_UPDATE, toolCallId=made.row, status="pending", content=proposed, **made.fields),
             options=[
-                acp.PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
-                acp.PermissionOption(option_id="always", name=f"Allow {name} for this session", kind="allow_always"),
-                acp.PermissionOption(option_id="deny", name="Reject", kind="reject_once"),
+                {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                {"optionId": "always", "name": f"Allow {name} for this session", "kind": "allow_always"},
+                {"optionId": "deny", "name": "Reject", "kind": "reject_once"},
             ],
         ))
         quiet = asyncio.ensure_future(self.quiet.wait())
@@ -323,9 +352,9 @@ class TurnUpdates:
             return
         text = shown(event["text"])
         terminal = call.printed is not None
-        await self.send(acp.ToolCallProgress(tool_call_id=call.row, status="in_progress",
-                                             content=None if terminal else [_text(fenced(text.rstrip()))], raw_output=text,
-                                             field_meta=self._print(call, text) if terminal else None),
+        await self.send(_progress(toolCallId=call.row, status="in_progress",
+                                  content=None if terminal else [_text(fenced(text.rstrip()))], rawOutput=text,
+                                  _meta=self._print(call, text) if terminal else None),
                         call.session_id)
 
     async def _done(self, event: dict) -> None:
@@ -351,13 +380,13 @@ class TurnUpdates:
     async def _show_workers(self, call: Call) -> None:
         said = self._workers_said(call)
         if said:
-            await self.send(acp.ToolCallProgress(tool_call_id=call.row, status="in_progress",
-                                                 content=[_text(said), *self._sessions(call)], raw_output=said),
+            await self.send(_progress(toolCallId=call.row, status="in_progress",
+                                      content=[_text(said), *self._sessions(call)], rawOutput=said),
                             call.session_id)
 
     def _sessions(self, call: Call) -> list:
         """The sessions of the subagents ``call`` started, for a client that shows them."""
-        return [acp.ToolCallContentSession(session_id=self.children[handle])
+        return [{"sessionId": self.children[handle], "type": "session"}
                 for handle in call.workers if handle in self.children]
 
     async def _subagent(self, event: dict) -> None:
@@ -386,12 +415,11 @@ class TurnUpdates:
         child = self.children[handle] = f"{self.session_id}.{handle}.{uuid4().hex[:8]}"
         await self.send(_subagent_update(child, title=event.get("label") or handle, description=event.get("agent")),
                         parent)
-        tasks = call.fields["raw_input"].get("tasks") if call is not None else None
+        tasks = call.fields["rawInput"].get("tasks") if call is not None else None
         with suppress(LookupError, TypeError):
-            await self.send(acp.SessionUpdateSessionMessage.model_validate({
-                "sessionUpdate": "session_message", "messageId": str(uuid4()), "senderSessionId": parent,
-                "recipientSessionId": child,
-                "content": [{"type": "text", "text": str(tasks[event["index"] - 1])}]}), child)
+            await self.send(update(
+                "session_message", messageId=str(uuid4()), senderSessionId=parent, recipientSessionId=child,
+                content=[{"text": str(tasks[event["index"] - 1]), "type": "text"}]), child)
         await self.send(_subagent_update(child, state=state), parent)
 
     # -- the worker's events ---------------------------------------------------
@@ -401,20 +429,19 @@ class TurnUpdates:
         worker, delta, said = event.get("worker"), event.get("delta"), event["type"] == "text"
         if not delta or (worker is not None and worker not in self.children):
             return
-        chunk = acp.AgentMessageChunk if said else acp.AgentThoughtChunk
-        if worker is not None:
-            await self.send(chunk(content=acp.TextContentBlock(text=delta)), self.children[worker])
-            return
-        self.streamed_text |= said
-        await self.send(chunk(content=acp.TextContentBlock(text=delta),
-                              message_id=self.message_id if said else self.thought_id))
+        chunk = {"content": {"text": delta, "type": "text"}}
+        if worker is None:
+            self.streamed_text |= said
+            chunk["messageId"] = self.message_id if said else self.thought_id
+        chunk["sessionUpdate"] = "agent_message_chunk" if said else "agent_thought_chunk"
+        await self.send(chunk, self.children.get(worker))
 
     async def _context(self, event: dict) -> None:
         """How full the chat's context is, and what the chat has cost."""
         used, size, cost = event.get("used"), event.get("size"), event.get("cost")
         if used and size:
-            await self.send(acp.UsageUpdate(
-                used=used, size=size, cost=acp.Cost(amount=cost, currency="USD") if cost else None))
+            await self.send(update(
+                "usage_update", used=used, size=size, cost={"amount": float(cost), "currency": "USD"} if cost else None))
 
     def _count(self, usage: dict) -> None:
         turn = {name: max(0, int(usage.get(name) or 0) - int(self.used_before.get(name) or 0)) for name in (
@@ -445,13 +472,14 @@ class TurnUpdates:
             self._next_message()
             await self._context(event)
         elif kind == "title":
-            await self.send(acp.SessionInfoUpdate(title=event.get("title")))
+            await self.send(update("session_info_update", title=event.get("title")))
         elif kind == "compaction" and "compaction" in self.shows:
             await self._compaction(event)
         elif kind == "retry" and "notices" in self.shows:
-            await self.send(acp.SessionUpdateNotice(
-                session_update="notice", severity="warning", description=event.get("message") or None,
-                title=f"Retry {event.get('attempt')} of {event.get('attempts')} in {event.get('delay') or 0:.0f} s"))
+            await self.send(update(
+                "notice", severity="warning",
+                title=f"Retry {event.get('attempt')} of {event.get('attempts')} in {event.get('delay') or 0:.0f} s",
+                description=event.get("message") or None))
         elif kind == "held":
             self.held = []
         elif kind == "start" and not self.used_before:
@@ -468,14 +496,14 @@ class TurnUpdates:
         else:
             self.compacting.discard(done)
         status = {"start": "in_progress", "success": "completed", "cancelled": "cancelled"}.get(stage, "failed")
-        await self.send(acp.SessionUpdateCompactionUpdate(
-            session_update="compaction_update", compaction_id=done, status=status,
+        await self.send(update(
+            "compaction_update", compactionId=done, status=status,
             error=event.get("detail") if status == "failed" else None))
 
     async def _end(self, event: dict) -> None:
         if event.get("ok") and not self.streamed_text and (answer := event.get("answer")):
-            await self.send(acp.AgentMessageChunk(content=acp.TextContentBlock(text=answer),
-                                                  message_id=self.message_id))
+            await self.send(update("agent_message_chunk", content={"text": answer, "type": "text"},
+                                   messageId=self.message_id))
         if isinstance(event.get("usage"), dict):
             self._count(event["usage"])
         reason = event.get("stop_reason")
@@ -483,14 +511,13 @@ class TurnUpdates:
             self.stop_reason = reason
 
 
-def _subagent_update(child: str, **fields: Any) -> acp.SessionUpdateSubagentUpdate:
-    return acp.SessionUpdateSubagentUpdate.model_validate(
-        {"sessionUpdate": "subagent_update", "sessionId": child, **fields})
+def _subagent_update(child: str, **fields: Any) -> dict:
+    return update("subagent_update", sessionId=child, **fields)
 
 
 def _diffs(changes: list[dict]) -> list | None:
-    return [acp.FileEditToolCallContent(type="diff", path=change["path"], old_text=change.get("before"),
-                                        new_text=change["after"])
+    return [{"path": change["path"], **({"oldText": change["before"]} if isinstance(change.get("before"), str) else {}),
+             "newText": change["after"], "type": "diff"}
             for change in changes
             if isinstance(change.get("after"), str)
             and len(change.get("before") or "") + len(change["after"]) <= DIFF_MAX_CHARS] or None

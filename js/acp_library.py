@@ -26,7 +26,9 @@ def _import() -> None:
 
 _import()
 
-from acp import RequestError, run_agent, schema  # noqa: E402
+from acp import RequestError, schema  # noqa: E402
+from acp.agent.router import build_agent_router  # noqa: E402
+from acp.connection import Connection  # noqa: E402
 from acp.stdio import stdio_streams  # noqa: E402
 
-__all__ = ["RequestError", "run_agent", "schema", "stdio_streams"]
+__all__ = ["Connection", "RequestError", "build_agent_router", "schema", "stdio_streams"]
