@@ -80,6 +80,9 @@ class PromptClient:
     # Awaits a turn on the context given, and may cut it short
     # (`acp_turn._Client.run_turn`).
     run_turn: Callable[[Coroutine, ToolContext], Awaitable[None]] | None = None
+    # Awaits what the prompt asks for: the message for the model, or None when
+    # the prompt was a command, which has run and been answered.
+    expand: Callable[[str, ReplState, Config], Awaitable[str | None]] | None = None
 
 
 prompt_client: ContextVar[PromptClient | None] = ContextVar("prompt_client", default=None)
@@ -215,6 +218,8 @@ class _Run:
         self.echo_user = display_mod.echo_user if inputs.debug else None
         self.call_stats: list[dict] = []
         self.started_at = 0.0
+        # The prompt was a command, so no turn ran.
+        self.was_command = False
         # LOOP or HALT when the agent's user files ended the run on that word.
         self.control: str | None = None
         self.wakes = bool(settings.live_bool_setting(cfg.settings, ("SUBAGENT_WAKE",), True))
@@ -390,6 +395,12 @@ class _Run:
         prompt is not sent."""
         inputs, cfg, chat = self.inputs, self.cfg, self.chat
         prompt_spec = self.opened.settled.prompt_spec
+        if inputs.client is not None and inputs.client.expand is not None:
+            prompt = await inputs.client.expand(inputs.prompt or "", self.state, cfg)
+            if prompt is None:
+                self.was_command = True
+                return
+            inputs = self.inputs = replace(inputs, prompt=prompt)
         # When a user file carried the prompt to the model (`takes_prompt`), the
         # prompt's own turn is not sent after the exchanges. A prompt with
         # attachments still sends its turn: the attachments ride on it.
@@ -511,6 +522,8 @@ class _Run:
         needs no answer and exits with that word's code; for a protocol client
         the word ends the turn, which exits 0."""
         inputs, cfg = self.inputs, self.cfg
+        if self.was_command:
+            return 0 if self._record_stats("") else 1
         answer = history_record.turn_answer(self.chat.messages).strip()
         stats_ok = self._record_stats(answer)
         if not answer and self.control is None:
@@ -540,7 +553,7 @@ class _Run:
         inputs, cfg, events = self.inputs, self.cfg, self.inputs.events
         if not (inputs.stats_json or inputs.stats_csv or events is not None):
             return True
-        ended = bool(answer) or self.control is not None
+        ended = bool(answer) or self.control is not None or self.was_command
         error = None if ended else msgs.NO_ANSWER.words()
         row = {"name": "prompt", "prompt": inputs.prompt or "",
                "max_tokens": cfg.max_output_tokens,

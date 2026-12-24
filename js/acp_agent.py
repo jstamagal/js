@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import json
 import mimetypes
 import os
 import re
@@ -20,8 +21,19 @@ from uuid import uuid4
 from acp import RequestError, run_agent, schema as acp
 from acp.stdio import stdio_streams
 
-from . import atomic, command_line, logins, paths, session_store, settings
-from .acp_turn import TurnInput
+from . import (
+    acp_commands,
+    agent_catalog,
+    atomic,
+    command_line,
+    logins,
+    model_roles,
+    paths,
+    reasoning,
+    session_store,
+    settings,
+)
+from .acp_turn import BESIDE, TurnInput
 from .acp_updates import TurnUpdates
 from .config import run_settings
 from .mcp_config import MCPConfigError, parse_servers
@@ -32,7 +44,13 @@ MESSAGE_LIMIT = 4 * 1024 * 1024
 # answers once it has the prompt in the chat.
 HOLD_SECONDS = 5
 MODEL_CONFIG_ID = "model"
+EFFORT_CONFIG_ID = "effort"
+AGENT_CONFIG_ID = "agent"
+# The value of an option left as js itself would have it.
 MODEL_VALUE = "configured"
+# How long after its answer a new session is told its commands: the client
+# knows a session's id from the answer.
+COMMANDS_AFTER_S = 0.1
 
 
 @dataclass
@@ -102,7 +120,9 @@ def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str]]:
             raise RequestError.invalid_params({"message": f"Unsupported prompt content: {block.type}"})
     if not files and not any(part.strip() for part in parts):
         raise RequestError.invalid_params({"message": "Prompt must contain text, an image or a resource reference"})
-    return "\n\n".join(parts), files
+    # A command is the first block alone; what is beside it is not its argument.
+    command = BESIDE if isinstance(blocks[0], acp.TextContentBlock) and parts[0].lstrip().startswith("/") else "\n\n"
+    return command.join([parts[0], "\n\n".join(parts[1:])]) if len(parts) > 1 else "".join(parts), files
 
 
 def _cwd(value: str) -> Path:
@@ -126,18 +146,23 @@ def _restored(marker: Path) -> Path:
     return marker
 
 
-def _saved_model(marker: Path) -> str:
+def _chosen(marker: Path) -> dict[str, str]:
+    """The options the client chose for a session, by id. A file from before
+    there were more holds the model alone."""
     try:
-        return (marker / "model").read_text(encoding="utf-8") or MODEL_VALUE
+        text = (marker / "model").read_text(encoding="utf-8")
     except FileNotFoundError:
-        return MODEL_VALUE
+        return {}
+    if not text.startswith("{"):
+        return {MODEL_CONFIG_ID: text} if text else {}
+    return {str(key): str(value) for key, value in json.loads(text).items()}
 
 
 @contextmanager
 def _session_lock(marker: Path):
-    """Hold the session's `model` file alone: one prompt or model change at a
-    time per session, over every ACP process. Yields its descriptor, which a
-    model change writes in place, so the lock is never on a replaced inode.
+    """Hold the session's `model` file alone: one prompt or option change at a
+    time per session, over every ACP process. Yields its descriptor, which an
+    option change writes in place, so the lock is never on a replaced inode.
     The chat's directory is the worker's, which holds it while it runs."""
     fd = os.open(marker / "model", os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -152,45 +177,107 @@ def _session_lock(marker: Path):
         os.close(fd)
 
 
+def _select(option_id: str, name: str, category: str | None, current: str,
+            choices: dict[str, str]) -> acp.SessionConfigOptionSelect:
+    return acp.SessionConfigOptionSelect(
+        id=option_id, name=name, category=category, current_value=current,
+        options=[acp.SessionConfigSelectOption(value=value, name=label) for value, label in choices.items()])
+
+
 class Agent:
     def __init__(self, options: list[str]):
         self.options = options
         self.sessions: dict[str, Session] = {}
         # What the client can show, from its `initialize`.
-        self.subagents = False
+        self.shows: frozenset[str] = frozenset()
         args = command_line.parser().parse_args(options)
         self.pinned_model = args.model
+        self.pinned_effort = args.reasoning
+        self.pinned_agent = args.agent
+        self._telling: set[asyncio.Task] = set()
         self.isolate = True if args.isolate else False if args.no_isolate else None
 
-    def _model_options(self, cwd: Path, current: str) -> list[acp.SessionConfigOptionSelect]:
+    def _options(self, cwd: Path, chosen: dict[str, str]) -> list[acp.SessionConfigOptionSelect]:
+        """The options of a session in ``cwd`` with ``chosen`` chosen. One
+        that `js --acp` was started with is not the client's to change."""
+        previous = paths.isolate_override()
+        paths.configure_isolate(self.isolate)
+        try:
+            values = run_settings(cwd)
+            models = [f"{provider}/{name}" for provider, names in logins.load_model_cache().items()
+                      if provider for name in names if name] if paths.uses_home(cwd) else []
+            agents = {entry.name: entry.model for entry in agent_catalog.entries(paths.agent_roots(cwd))
+                      if entry.kind == "chat" and entry.healthy}
+        finally:
+            paths.configure_isolate(previous)
+        default = str(settings.knob(values, "DEFAULT_AGENT"))
+        # An agent may name a model of its own.
+        model = (agents.get(self.pinned_agent or chosen.get(AGENT_CONFIG_ID, default))
+                 or model_roles.main_model(values) or "")
         if self.pinned_model is not None:
-            choices = {self.pinned_model: self.pinned_model}
-            current = self.pinned_model
+            options = [_select(MODEL_CONFIG_ID, "Model", "model", self.pinned_model, {self.pinned_model: self.pinned_model})]
         else:
-            choices = {MODEL_VALUE: "js default (session or configured model)"}
-            previous = paths.isolate_override()
-            paths.configure_isolate(self.isolate)
-            try:
-                if paths.uses_home(cwd):
-                    cache = logins.load_model_cache()
-                    for model in sorted({f"{provider}/{name}" for provider, names in cache.items()
-                                         if provider for name in names if name}):
-                        choices[model] = model
-            finally:
-                paths.configure_isolate(previous)
+            current = chosen.get(MODEL_CONFIG_ID, MODEL_VALUE)
+            choices = {MODEL_VALUE: f"{model or 'none set'} (default)", **{each: each for each in sorted(set(models))}}
             choices.setdefault(current, current)
-        return [acp.SessionConfigOptionSelect(
-            id=MODEL_CONFIG_ID, name="Model", category="model", current_value=current,
-            options=[acp.SessionConfigSelectOption(value=value, name=name)
-                     for value, name in choices.items()],
-        )]
+            options = [_select(MODEL_CONFIG_ID, "Model", "model", current, choices)]
+            model = model if current == MODEL_VALUE else current
+        if self.pinned_effort is None:
+            options.append(self._effort(model, str(values.get("EFFORT") or ""), chosen))
+        if self.pinned_agent is None and len(agents) > 1:
+            options.append(_select(AGENT_CONFIG_ID, "Agent", None, chosen.get(AGENT_CONFIG_ID, MODEL_VALUE), {
+                MODEL_VALUE: f"{default} (default)", **{name: name for name in agents if name != default}}))
+        return options
+
+    @staticmethod
+    def _effort(model: str, default: str, chosen: dict[str, str]) -> acp.SessionConfigOptionSelect:
+        served = reasoning.supported_efforts(model)
+        stops = [stop for stop in reasoning.EFFORT_LADDER if served is None or stop in served]
+        names = {MODEL_VALUE: f"{default} (default)" if default else "default",
+                 **{stop: "off" if stop == "none" else stop for stop in stops}}
+        current = chosen.get(EFFORT_CONFIG_ID, MODEL_VALUE)
+        return _select(EFFORT_CONFIG_ID, "Effort", "thought_level", current if current in names else MODEL_VALUE, names)
+
+    def _flags(self, cwd: Path, chosen: dict[str, str]) -> list[str]:
+        """The command line of a turn with ``chosen`` chosen."""
+        now = {option.id: option.current_value for option in self._options(cwd, chosen)}
+        flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
+        return [*self.options, *(f"{flags[key]}={value}" for key, value in now.items()
+                                 if value not in (MODEL_VALUE, self.pinned_model))]
+
+    def _tell_commands(self, session_id: str, cwd: Path) -> None:
+        """Tell the client, after the answer it waits for, what the session's commands are."""
+        async def tell() -> None:
+            found = await asyncio.to_thread(self._commands, cwd)
+            await asyncio.sleep(COMMANDS_AFTER_S)
+            with suppress(ConnectionError, OSError):
+                await self.connection.session_update(session_id=session_id, update=acp.AvailableCommandsUpdate(
+                    available_commands=[acp.AvailableCommand(
+                        name=each["name"], description=each["description"],
+                        input=acp.UnstructuredCommandInput(hint=each["hint"]) if each["hint"] else None,
+                    ) for each in found]))
+
+        task = asyncio.create_task(tell())
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
+
+    def _commands(self, cwd: Path) -> list[dict[str, str]]:
+        previous = paths.isolate_override()
+        paths.configure_isolate(self.isolate)
+        try:
+            return acp_commands.available(cwd, run_settings(cwd))
+        finally:
+            paths.configure_isolate(previous)
 
     def on_connect(self, connection) -> None:
         self.connection = connection
 
     async def initialize(self, protocol_version: int, client_capabilities: acp.ClientCapabilities | None = None,
                          **kwargs: Any) -> acp.InitializeResponse:
-        self.subagents = getattr(client_capabilities, "subagents", None) is not None
+        session = getattr(client_capabilities, "session", None)
+        self.shows = frozenset(name for name, held in (
+            ("subagents", client_capabilities), ("compaction", session), ("notices", session),
+        ) if getattr(held, name, None) is not None)
         return acp.InitializeResponse(
             protocol_version=1,
             agent_info=acp.Implementation(name="js", version=version("js")),
@@ -212,7 +299,8 @@ class Agent:
         except OSError as exc:
             raise RequestError.internal_error({"message": f"Could not save ACP session: {exc}"}) from exc
         self.sessions[session_id] = Session(path, servers)
-        return acp.NewSessionResponse(session_id=session_id, config_options=self._model_options(path, MODEL_VALUE))
+        self._tell_commands(session_id, path)
+        return acp.NewSessionResponse(session_id=session_id, config_options=self._options(path, {}))
 
     async def resume_session(
         self, session_id: str, cwd: str, mcp_servers: list | None = None, **kwargs: Any,
@@ -227,27 +315,30 @@ class Agent:
         if session and session.turn is not None and not session.turn.done():
             raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
         self.sessions[session_id] = Session(path, _servers(mcp_servers or []))
-        return acp.ResumeSessionResponse(config_options=self._model_options(
-            path, _saved_model(_session_marker(path, session_id)),
-        ))
+        self._tell_commands(session_id, path)
+        return acp.ResumeSessionResponse(config_options=self._options(
+            path, _chosen(_session_marker(path, session_id))))
 
     async def set_config_option(
         self, config_id: str, session_id: str, value: str | bool, **kwargs: Any,
     ) -> acp.SetSessionConfigOptionResponse:
         session = self.sessions.get(session_id)
-        if session is None or config_id != MODEL_CONFIG_ID or not isinstance(value, str):
-            raise RequestError.invalid_params({"message": "Unknown session, config option or value"})
+        if session is None or not isinstance(value, str):
+            raise RequestError.invalid_params({"message": "Unknown session or value"})
         marker = _restored(_session_marker(session.cwd, session_id))
         with _session_lock(marker) as fd:
-            options = self._model_options(session.cwd, _saved_model(marker))
-            if not any(option.value == value for option in options[0].options):
-                raise RequestError.invalid_params({"message": "Unknown model"})
-            if self.pinned_model is None:
-                data = value.encode("utf-8")
+            chosen = _chosen(marker)
+            options = self._options(session.cwd, chosen)
+            option = next((each for each in options if each.id == config_id), None)
+            if option is None or not any(each.value == value for each in option.options):
+                raise RequestError.invalid_params({"message": f"Unknown {config_id}: {value}"})
+            if option.current_value != value:
+                chosen = {key: each for key, each in (chosen | {config_id: value}).items() if each != MODEL_VALUE}
+                data = json.dumps(chosen).encode("utf-8") if chosen else b""
                 os.ftruncate(fd, 0)
                 os.pwrite(fd, data, 0)
                 os.fsync(fd)
-                options[0].current_value = value
+                options = self._options(session.cwd, chosen)
         return acp.SetSessionConfigOptionResponse(config_options=options)
 
     async def prompt(self, session_id: str, prompt: list, **kwargs: Any) -> acp.PromptResponse:
@@ -275,7 +366,7 @@ class Agent:
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False
-            session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.subagents)
+            session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.shows)
             session.steers = TurnInput()
             session.turn = asyncio.create_task(self._turns(session, session_id, text, files, marker))
 
@@ -294,9 +385,7 @@ class Agent:
         from .acp_turn import run_turn
 
         updates, steers = session.updates, session.steers
-        options = self.options
-        if self.pinned_model is None and (model := _saved_model(marker)) != MODEL_VALUE:
-            options = [*options, f"--model={model}"]
+        options = self._flags(session.cwd, _chosen(marker))
         try:
             while True:
                 await run_turn(

@@ -276,7 +276,7 @@ def test_a_resumed_acp_session_gets_its_model_from_a_rotated_chat(tmp_path):
     (marker / "model").write_text("chosen/model")
     os.utime(marker / "model", (0, 0))
     archive.archive_file(marker / "model", "xz")
-    assert acp_agent._saved_model(acp_agent._restored(marker)) == "chosen/model"
+    assert acp_agent._chosen(acp_agent._restored(marker)) == {"model": "chosen/model"}
 
 
 # --- js cleanup -------------------------------------------------------------------------

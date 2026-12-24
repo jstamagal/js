@@ -82,14 +82,16 @@ class TurnUpdates:
     for the main agent) and its id, which two agents may both use."""
 
     def __init__(self, connection, session_id: str, cwd: Path, allowed: set[str] | None = None,
-                 subagents: bool = False):
+                 shows: frozenset[str] = frozenset()):
         self.connection = connection
         self.session_id = session_id
         self.cwd = cwd
         # The tools the user allowed for the whole session.
         self.allowed = allowed if allowed is not None else set()
-        # The client shows subagents as sessions of their own.
-        self.subagents = subagents
+        # What the client can show of `subagents` (as sessions of their own),
+        # `compaction` and `notices`.
+        self.shows = shows
+        self.compacting: set[str] = set()
         self.children: dict[str, str] = {}
         self.calls: dict[tuple[str | None, Any], Call] = {}
         self.stop_reason = "end_turn"
@@ -236,6 +238,9 @@ class TurnUpdates:
 
     async def finish_pending(self, message: str) -> None:
         """End what is still open: the turn is over."""
+        for compaction in list(self.compacting):
+            with suppress(ConnectionError, OSError):
+                await self._compaction({"id": compaction, "stage": "cancelled"})
         for key, call in list(self.calls.items()):
             with suppress(ConnectionError, OSError):
                 await self._finish(key, False, self._workers_said(call) or message)
@@ -331,7 +336,7 @@ class TurnUpdates:
         handle, state = event["handle"], event["state"]
         key = event.get("parent"), event.get("call")
         call = self.calls.get(key)
-        if self.subagents:
+        if "subagents" in self.shows:
             await self._child(event, call)
         if call is None:
             return
@@ -410,12 +415,33 @@ class TurnUpdates:
         elif kind == "reply":
             self._next_message()
             await self._context(event)
+        elif kind == "title":
+            await self.send(acp.SessionInfoUpdate(title=event.get("title")))
+        elif kind == "compaction" and "compaction" in self.shows:
+            await self._compaction(event)
+        elif kind == "retry" and "notices" in self.shows:
+            await self.send(acp.SessionUpdateNotice(
+                session_update="notice", severity="warning", description=event.get("message") or None,
+                title=f"Retry {event.get('attempt')} of {event.get('attempts')} in {event.get('delay') or 0:.0f} s"))
         elif kind == "held":
             self.held = []
         elif kind == "start" and not self.used_before:
             self.used_before = event.get("usage") or {}
         elif kind == "end":
             await self._end(event)
+
+    async def _compaction(self, event: dict) -> None:
+        """A compaction began or ended. One the user asked for and js skipped
+        ends with the reason: silence would read as done."""
+        done, stage = event["id"], event["stage"]
+        if stage == "start":
+            self.compacting.add(done)
+        else:
+            self.compacting.discard(done)
+        status = {"start": "in_progress", "success": "completed", "cancelled": "cancelled"}.get(stage, "failed")
+        await self.send(acp.SessionUpdateCompactionUpdate(
+            session_update="compaction_update", compaction_id=done, status=status,
+            error=event.get("detail") if status == "failed" else None))
 
     async def _end(self, event: dict) -> None:
         if event.get("ok") and not self.streamed_text and (answer := event.get("answer")):

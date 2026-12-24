@@ -40,6 +40,10 @@ def shown(text: str) -> str:
     return f"{text[:OUTPUT_HEAD_CHARS]}\n[{left_out} characters not shown]\n{text[-OUTPUT_TAIL_CHARS:]}"
 
 
+# Between a command and what the client put beside it in one prompt.
+BESIDE = "\x1e"
+
+
 class TurnError(RuntimeError):
     """The worker could not complete the turn."""
 
@@ -73,11 +77,14 @@ class TurnInput:
             await _write_input(self._stdin, self._hold_line)
 
     def take_waiting(self) -> tuple[str, list[str]]:
-        """The steers no worker took, as the text and files of one prompt."""
-        waiting, self.waiting = self.waiting, []
+        """The steers no worker took, as the text and files of one prompt. A
+        command is a prompt of its own."""
+        count = next((n for n, steer in enumerate(self.waiting) if n and "/" in (
+            steer["steer"].lstrip()[:1], self.waiting[0]["steer"].lstrip()[:1])), len(self.waiting))
+        taken, self.waiting = self.waiting[:count], self.waiting[count:]
         self._let_go()
-        return ("\n\n".join(steer["steer"] for steer in waiting if steer["steer"]),
-                [path for steer in waiting for path in steer["files"]])
+        return ("\n\n".join(steer["steer"] for steer in taken if steer["steer"]),
+                [path for steer in taken for path in steer["files"]])
 
     def _let_go(self) -> None:
         self.holding, self._hold_line = False, b""
@@ -220,8 +227,8 @@ async def run_turn(
         if code == INTERRUPTED and steers is not None and steers.holding:
             return
         if code or end is None or end.get("ok") is not True:
-            detail = error or diagnostic or ("missing end event" if end is None else "turn failed")
-            raise TurnError(f"js worker exited with status {code}: {detail}")
+            detail = error or diagnostic or f"js worker exited with status {code} and said nothing"
+            raise TurnError(detail)
     finally:
         if steers is not None:
             steers._stdin = None
@@ -262,6 +269,9 @@ class _Client:
         self._go_on = asyncio.Event()
         self._turn: asyncio.Future | None = None
         self._context: Any = None
+        self._state: Any = None
+        # Why a compaction a command asked for was skipped, while one runs.
+        self.skipped: str | None = None
         self._cut = False
 
     def read(self, lines) -> None:
@@ -354,6 +364,24 @@ class _Client:
             return "Tool approval connection closed"
         return response["refusal"]
 
+    async def expand(self, text: str, state, cfg) -> str | None:
+        """The message ``text`` is for the model; None for a command, which has
+        run and whose answer the client has got."""
+        from . import acp_commands, session_catalog
+
+        self._state = state
+        running = self._turn is not None and not self._turn.done()
+        titled, self.skipped = session_catalog.session_title(cfg.session_file), None
+        message, answer = await acp_commands.run(text, state, cfg, turn_running=running)
+        if message is not None:
+            return message
+        self._emit("reply")
+        self._emit("text", delta=answer or self.skipped)
+        self._emit("reply")
+        if (title := session_catalog.session_title(cfg.session_file)) != titled:
+            self._emit("title", title=title)
+        return None
+
     async def steer(self, cfg, room) -> dict | None:
         """What the user said since the last call; while held, once they do."""
         from . import attach
@@ -365,8 +393,11 @@ class _Client:
         if not taken:
             return None
         self._emit("steered", count=len(taken))
-        text = "\n\n".join(steer["steer"] for steer in taken if steer["steer"])
+        said = [await self.expand(steer["steer"], self._state, cfg) if steer["steer"] else None for steer in taken]
+        text = "\n\n".join(each for each in said if each)
         files = [path for steer in taken for path in steer.get("files", ())]
+        if not files and not text:
+            return None
         if not files:
             return {"role": "user", "content": text}
         return attach.build_user_message(text, files, cfg, missing_ok=True, room=room(),
@@ -475,6 +506,18 @@ class _Follower:
         if not label and CURRENT_WORKER.get() is None:
             self.server._replied(prompt_tokens + tokens)
 
+    def _on_notice(self, *, message, fields, **_) -> None:
+        """A compaction of the chat, a subagent's aside, begins, ends or is skipped."""
+        from . import messages as msgs
+        from .toolkit.task_jobs import CURRENT_WORKER
+
+        if message is not msgs.COMPACTION_NOTICE or CURRENT_WORKER.get() is not None:
+            return
+        detail = msgs.words_of(fields["detail"])
+        if fields["stage"] == "skipped":
+            self.server.skipped = detail
+        self.server._emit("compaction", id=fields["id"], stage=fields["stage"], detail=detail)
+
     def _on_subagent_start(self, **launch) -> None:
         self._subagent("running", launch)
 
@@ -493,7 +536,7 @@ def _worker() -> int:
         server = _Client()
         threading.Thread(target=server.read, args=(lines,), daemon=True).start()
         client = prompt_run.PromptClient(request["mcp_servers"], server.approve if request["approval"] else None,
-                                         server.steer, server.run_turn)
+                                         server.steer, server.run_turn, server.expand)
         output.follower.set(_Follower(server))
         token = prompt_run.prompt_client.set(client)
         try:
