@@ -397,28 +397,15 @@ def status_line(
         found = values()
         return [render_group(pieces, found) for pieces in (left_pieces, centre_pieces, right_pieces)]
 
-    def truncate_model() -> None:
-        nonlocal model_text
-        if len(model_text) > 12:
-            model_text = "…" + model_text[-12:]
-
-    steps = (
-        lambda: show.update(directory=False),
-        lambda: show.update(keepalive=False),
-        lambda: show.update(activity=False),
-        lambda: show.update(cache=False),
-        truncate_model,
-        lambda: show.update(provider=False),
-        lambda: show.update(count=False),
-        lambda: show.update(cost=False),
-        lambda: show.update(agent=False),
-    )
     texts = groups()
     cells = [text_layout.cells(text) for text in texts]
-    for step in steps:
+    # What gives way, in order; the model only loses its head.
+    for part in ("directory", "keepalive", "activity", "cache", "model", "provider", "count", "cost", "agent"):
         if sum(cells) + (4 if texts[1] else 2 if texts[2] else 0) <= width:
             break
-        step()
+        show[part] = False
+        if part == "model" and len(model_text) > 12:
+            model_text = "…" + model_text[-12:]
         texts = groups()
         cells = [text_layout.cells(text) for text in texts]
 
