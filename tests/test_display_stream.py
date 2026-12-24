@@ -9,6 +9,7 @@ import re
 from dataclasses import replace
 
 from repl_driver import run_async
+from wcwidth import wcswidth
 
 from js import (
     control_sequences,
@@ -295,6 +296,12 @@ def test_a_markdown_table_cell_wraps_instead_of_losing_its_tail(monkeypatch):
     _stream("| a | b |\n|---|---|\n| short | " + "x" * 26 + "TAIL |\n", sink, size=200)
     shown = "".join(text for kind, text in live.events if kind == "commit")
     assert "TAIL" in "".join(ANSI.sub("", shown).split()) and "…" not in ANSI.sub("", shown)
+    # A terminal draws an emoji of several characters as one, and the columns after it stay in line.
+    out: list[str] = []
+    sink = display.Display(out.append, live=display.TtyLive(out.append))
+    _stream("| a | b |\n|---|--:|\n| ⚠️ | END |\n| 👩‍💻 | END |\n| 1 | ⚠️ END |\n", sink, size=200)
+    rows = [row for row in ANSI.sub("", "".join(out)).split("\n") if "END" in row]
+    assert rows and len({wcswidth(row[:row.index("END")]) for row in rows}) == 1, rows
 
 
 def test_rendered_prose_shows_every_character_of_its_source():

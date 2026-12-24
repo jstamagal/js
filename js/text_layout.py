@@ -10,7 +10,7 @@ import re
 import shutil
 from bisect import bisect_right
 
-from wcwidth import wcwidth
+from wcwidth import wcswidth, wcwidth
 
 from . import fset
 
@@ -108,6 +108,15 @@ def cells(text: str) -> int:
         return len(text)
     text = fset.plain(text).expandtabs(TAB)
     return len(text) + sum([char_width(char) - 1 for char in _OTHER.findall(text)])
+
+
+def joined_cells(text: str) -> int:
+    """`cells` where the lines go to the terminal itself: it draws an emoji of
+    several characters as one. js's own screen draws each character."""
+    if text.isascii():
+        return cells(text)
+    columns = wcswidth(fset.plain(text))
+    return columns if columns >= 0 else cells(text)
 
 
 def elide(text: str, columns: int) -> str:

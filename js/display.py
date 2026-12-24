@@ -23,7 +23,16 @@ from . import fset, messages as msgs, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
 from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
 from .rich_text import Reading, render_markdown
-from .text_layout import TAB, block_width, cells, char_width, cut_points, terminal_width, wrap_words
+from .text_layout import (
+    TAB,
+    block_width,
+    cells,
+    char_width,
+    cut_points,
+    joined_cells,
+    terminal_width,
+    wrap_words,
+)
 
 
 # The two voices of a conversation hang off their marks: column 0 holds only
@@ -392,7 +401,8 @@ class Display:
             self._trailing = None
 
     def _rendered(self, source: str, tokens: list[Token] | None, *, keep: bool) -> str:
-        rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source)), keep=keep)
+        measure = joined_cells if isinstance(self.live, TtyLive) else cells
+        rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source), measure), keep=keep)
         return "\n" + rendered if self._committed_any else rendered
 
     def _commit(self, source: str, tokens: list[Token] | None = None) -> None:

@@ -6,6 +6,7 @@ Markdown parser.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from markdown_it import MarkdownIt
@@ -65,8 +66,8 @@ class _Page:
     starts with the mark a copy reads (`js.copy_rows`), but after a list's
     bullet, which is part of its line."""
 
-    def __init__(self, tokens: list[Token]) -> None:
-        self._tokens, self._at = tokens, 0
+    def __init__(self, tokens: list[Token], measure: Callable[[str], int]) -> None:
+        self._tokens, self._at, self._measure = tokens, 0, measure
         self._theme, self._colour = Theme(), fset.colour_on()
         self._padding = _settings.display_value(None, "MARKDOWN_INLINE_PADDING")
         self._hard_breaks = _settings.display_value(None, "MARKDOWN_HARD_BREAKS")
@@ -212,7 +213,7 @@ class _Page:
         heading = with_codes("22", self._theme.highlight)
         grid[0] = [[(with_codes(own, heading), text) for own, text in cell] for cell in grid[0]]
         border = with_codes(codes, self._theme.separator)
-        widths = _column_widths(grid, width)
+        widths = _column_widths(grid, width, self._measure)
         if widths is None:
             if len(grid) == 1:
                 return [row for cell in grid[0] for row in wrapped(cell, width)]
@@ -226,7 +227,8 @@ class _Page:
         edge = [(border, " " * (sum(widths) + 2 * len(widths)))]
         rows = [edge]
         for index, line in enumerate(grid):
-            drawn = [wrapped(cell, room, align) for cell, room, align in zip(line, widths, aligned, strict=True)]
+            drawn = [wrapped(cell, room, align, measure=self._measure)
+                     for cell, room, align in zip(line, widths, aligned, strict=True)]
             height = max(map(len, drawn))
             for cell in drawn:
                 # Headings stand on the rule under them, other cells hang from the top.
@@ -237,7 +239,7 @@ class _Page:
                 for number, (piece, room) in enumerate(zip(pieces, widths, strict=True)):
                     row += piece
                     if number < len(widths) - 1:
-                        row.append(("", " " * (room - cells(fset.to_plain(piece)) + 2)))
+                        row.append(("", " " * (room - self._measure(fset.to_plain(piece)) + 2)))
                 rows.append(row)
             if not index:
                 rows.append([(border, f" {'─' * (sum(widths) + 2 * len(widths) - 2)} ")])
@@ -247,7 +249,7 @@ class _Page:
 _MARKERS = {"em_open": "3", "s_open": "9", "strong_open": "1"}
 
 
-def _column_widths(grid: list[list[Row]], width: int) -> list[int] | None:
+def _column_widths(grid: list[list[Row]], width: int, measure: Callable[[str], int]) -> list[int] | None:
     """How wide each column of a table is in ``width`` columns: as wide as its
     widest cell, the widest columns narrowed to the next until all fit. None
     when a cell would not show whole. Two spaces go between columns, one of
@@ -255,7 +257,8 @@ def _column_widths(grid: list[list[Row]], width: int) -> list[int] | None:
     columns = [[fset.to_plain(cell) for cell in column] for column in zip(*grid, strict=True)]
     last = len(columns) - 1
     room = width - last - 2
-    whole = [max(cells(line) for text in column for line in text.split("\n")) + (number < last)
+    # A cell is wrapped by `cells`, so a column holds its text in that measure too.
+    whole = [max([each(line) for each in {cells, measure} for text in column for line in text.split("\n")]) + (number < last)
              for number, column in enumerate(columns)]
     widths = [min(each, room) or 1 for each in whole]
     if sum(widths) > room:
@@ -314,11 +317,12 @@ def render_code_fence(code: str, info: str) -> str:
     return "\n".join([CODE_ROW + line for line in lines])
 
 
-def render_markdown(source: str, width: int, tokens: list[Token] | None = None) -> str:
+def render_markdown(source: str, width: int, tokens: list[Token] | None = None,
+                    measure: Callable[[str], int] = cells) -> str:
     """ANSI rendering of Markdown source at `width` columns: no blank lines
     before or after, ending in one newline. A top-level code block goes to
     `render_code_fence`. ``tokens`` is ``source`` parsed, from a caller that
-    has it."""
+    has it; ``measure`` counts a table's columns as what shows it draws them."""
     if tokens is None:
         tokens = Reading().parse(source)
     lines = source.split("\n")
@@ -327,7 +331,7 @@ def render_markdown(source: str, width: int, tokens: list[Token] | None = None) 
 
     def end_prose() -> None:
         if prose:
-            rows = [painted(row).rstrip(" ") for row in _Page(prose).rows(width)]
+            rows = [painted(row).rstrip(" ") for row in _Page(prose, measure).rows(width)]
             pieces.append(marked("\n".join(rows).strip("\n")))
             prose.clear()
 

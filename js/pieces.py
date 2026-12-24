@@ -14,6 +14,7 @@ import itertools
 import math
 import re
 from bisect import bisect_right
+from collections.abc import Callable
 
 from . import fset
 from .copy_rows import LINE, SPLIT, WRAP
@@ -165,9 +166,10 @@ def word_breaks(plain: str, width: int) -> list[int]:
         start, before = end, used[end - 1]
 
 
-def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False) -> list[Row]:
+def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False,
+            measure: Callable[[str], int] = cells) -> list[Row]:
     """``text`` word-wrapped to ``width``; with ``marks``, each row starting
-    with the one a copy reads."""
+    with the one a copy reads. A row is moved by its columns in ``measure``."""
     moved = align in ("center", "right")
     rows: list[Row] = []
     for line in fset.split_lines(text):
@@ -185,7 +187,7 @@ def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False) -> l
                 row = slice_runs(row, 0, len(part))
             if marks and part.strip():
                 row.insert(0, ("", LINE if not start else WRAP if plain[start - 1].isspace() else SPLIT))
-            if moved and (room := width - cells(part)) > 0:
+            if moved and (room := width - measure(part)) > 0:
                 row.insert(0, ("", " " * (room // 2 if align == "center" else room)))
             rows.append(row)
             start = end
