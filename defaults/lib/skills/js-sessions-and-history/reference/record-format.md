@@ -237,14 +237,14 @@ branched-from: <parent display name> #NNNN | -
 ## Real lines (shortened)
 
 ```json
-{"id":"b362839b","parent":null,"kind":"session_metadata","version":3,"ts":1790982456.736,"cwd":"/home/me/js","caller_key":null,"job_id":null,"agent":"defaultagent","model":"claude-opus-5-5","mode":"repl","command":["js"]}
+{"id":"b362839b","parent":null,"kind":"session_metadata","version":3,"ts":1790982456.736,"cwd":"/home/me/js","caller_key":null,"job_id":null,"agent":"defaultagent","model":"claude-opus-5-6","mode":"repl","command":["js"]}
 {"id":"77559072","parent":null,"kind":"mark","ts":1790982456.740,"version":1,"marker":"session_start"}
 {"id":"ae9cb04c","parent":"77559072","kind":"mark","ts":1790982456.741,"version":1,"marker":"prompt_seen:32a662598332cfb0"}
 {"id":"f01a8445","parent":"ae9cb04c","kind":"mark","ts":1790982456.742,"version":1,"marker":"system:{\"system\":\"…\"}"}
 {"id":"3a850ac8","parent":"c55b51ba","kind":"message","ts":1790982510.539,"version":1,"message":{"role":"user","content":"/seet ui.net 1"}}
 {"id":"a95f8797","parent":"3a850ac8","kind":"mark","ts":1790982511.122,"version":1,"marker":"rollback_to:0"}
 {"id":"65fed8ef","parent":"a95f8797","kind":"mark","ts":1790982511.123,"version":1,"marker":"error: ProviderBadRequestError: …"}
-{"id":"bf9d7c69","parent":"7f5775d2","kind":"model_switch","ts":1790982586.885,"stamp":{"model":"hyper/Qwen3.7-Plus","provider":"cpa","reasoning":"high"},"previous":{"model":"claude-opus-5-5","provider":"cpa","reasoning":"high"}}
+{"id":"bf9d7c69","parent":"7f5775d2","kind":"model_switch","ts":1790982586.885,"stamp":{"model":"hyper/Qwen3.7-Plus","provider":"cpa","reasoning":"high"},"previous":{"model":"claude-opus-5-6","provider":"cpa","reasoning":"high"}}
 {"id":"c753b935","parent":"d00b1db3","kind":"usage","version":1,"ts":1790982592.623,"call":{"model":"hyper/Qwen3.7-Plus","provider":"cpa","input_tokens":12503,"output_tokens":45,"cache_read_tokens":0,"cache_write_tokens":0,"reasoning_tokens":17,"cost":null},"totals":{"calls":1,…}}
 {"id":"8ac0ccf8","parent":"d00b1db3","kind":"message","ts":1790982592.653,"version":1,"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_b77f…","type":"function","function":{"name":"shell","arguments":"{\"command\":\"date\"}"}}],"reasoning_content":"…"},"stamp":{"model":"hyper/Qwen3.7-Plus","provider":"cpa","reasoning":"high"}}
 {"id":"c5d1c514","parent":"8ac0ccf8","kind":"message","ts":1790982592.686,"version":1,"message":{"role":"tool","tool_call_id":"call_b77f…","name":"shell","content":"shell=/usr/bin/bash\nexit=0\n--- stdout ---\nFri Oct  2 …"}}

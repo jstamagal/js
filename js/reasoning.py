@@ -116,7 +116,7 @@ def translate_effort(effort: str, allowed: frozenset[str] | None) -> str:
 # Every other model on the wire gets the effort word as typed. ``thinking``
 # carries a token budget only when `THINKING_BUDGET` sets one.
 
-# claude-opus-5-5, claude-fable-5-2, claude-6, claude-sonnet-6.1-high: the
+# claude-opus-5-6, claude-fable-5-2, claude-6, claude-sonnet-6.1-high: the
 # version after `claude-` and an optional family word.
 _CLAUDE_VERSION = re.compile(r"claude-(?:[a-z]+-)?(\d+)(?:[-.](\d{1,2}))?(?!\d)")
 _ADAPTIVE_4_6_EFFORTS = frozenset({"low", "medium", "high", "max"})
