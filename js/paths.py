@@ -133,7 +133,7 @@ def home_named() -> bool:
 
 def custom_home() -> bool:
     """Whether this profile is separate from the operator's default profile."""
-    return home() != (default_home()).resolve(strict=False)
+    return home() != default_home().resolve(strict=False)
 
 
 def gitdir_of(marker: Path) -> Path | None:
@@ -727,11 +727,11 @@ def global_toolbox_dir() -> Path:
     return home() / BIN_REL
 
 
-def old_shape_layers(cwd: Path | None = None) -> tuple[Path, ...]:
-    """Each project `.js/` around ``cwd`` still in the shape before `etc/`
+def old_shape_layers() -> tuple[Path, ...]:
+    """Each project `.js/` around the working directory still in the shape before `etc/`
     and `lib/`: a real directory `agents/`, `skills/`, `commands/` or
     `toolbox/` at its top. js does not read those."""
-    return tuple(directory for directory in project_dirs(cwd)
+    return tuple(directory for directory in project_dirs()
                  if any((directory / name).is_dir() and not (directory / name).is_symlink()
                         for name in OLD_LAYER_DIRS))
 

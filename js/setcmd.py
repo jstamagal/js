@@ -61,19 +61,16 @@ def masks_secrets(settings: dict | None) -> bool:
 def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
     """Render a setting's current value with honest empty states. A secret
     shows as <set> when ``masked``."""
-    if value is None:
-        return _empty_display(spec)
-    if spec.type == "bool":
+    if spec.type == "bool" and value is not None:
         return msgs.SETTING_VALUE_ON.words() if value else msgs.SETTING_VALUE_OFF.words()
-    if spec.secret and masked:
-        return msgs.SETTING_VALUE_SECRET.words() if value else _empty_display(spec)
+    hidden = spec.secret and masked
+    if value is None or not value and (hidden or isinstance(value, (dict, list, tuple))):
+        return _empty_display(spec)
+    if hidden:
+        return msgs.SETTING_VALUE_SECRET.words()
     if isinstance(value, dict):
-        if not value:
-            return _empty_display(spec)
         return ", ".join(f"{k}={v}" for k, v in value.items())
     if isinstance(value, (list, tuple)):
-        if not value:
-            return _empty_display(spec)
         return json.dumps(value)
     return str(value)
 
@@ -119,14 +116,12 @@ class LiveValue:
     source: str    # e.g. "--model flag", "login testes", "env JS_TEMPERATURE"
 
 
-def _annotate(line: str, live: LiveValue | None) -> str:
-    return line if live is None else msgs.line_for(msgs.SETTING_LIVE, line=line, source=live.source)
-
-
 def _setting_lines(message: msgs.Message, key: str, value: str, *,
                    live: LiveValue | None = None, columns: int | None = None) -> list[str]:
     if columns is None:
-        return [_annotate(msgs.line_for(message, key=key, value=value), live)]
+        line = msgs.line_for(message, key=key, value=value)
+        return [line if live is None else msgs.line_for(msgs.SETTING_LIVE, line=line, source=live.source)]
+
     def said(text: str) -> msgs.Said:
         line = message.said(key=key, value=text)
         return line if live is None else msgs.SETTING_LIVE.said(line=line, source=live.source)

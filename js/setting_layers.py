@@ -43,7 +43,6 @@ from .settings import (
     SettingSpec,
     env_names_for,
     knob,
-    package_settings,
     seed_defaults,
     set_dotted,
 )
@@ -158,12 +157,10 @@ JsrcCommand = tuple[Path, int, str]
 
 
 def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str],
-                lines: list[str] | None = None, commands: list[JsrcCommand] | None = None,
-                baseline: dict | None = None) -> str | None:
-    """Apply the settings lines of the jsrc at ``path`` (or ``lines``, read
-    as that file) onto ``settings``, the files it loads with it, in order.
-    `set -KEY` takes the ``baseline`` value (default: the stock settings),
-    the layers below this file. A
+               *, commands: list[JsrcCommand] | None, baseline: dict) -> str | None:
+    """Apply the settings lines of the jsrc at ``path`` onto ``settings``,
+    the files it loads with it, in order. `set -KEY` takes the value of
+    ``baseline``, the layers below this file. A
     loaded file stops at its first bad setting, as `/load` stops it, and so
     does every loaded file containing it; the top-level jsrc warns once, with
     the chain of files, and goes on. Every
@@ -171,11 +168,10 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
     (`repl_commands.run_rc_commands`); ``commands`` collects those lines.
     Returns why a loaded file stopped, or None."""
 
-    if lines is None:
-        try:
-            lines = path.read_text(encoding="utf-8-sig").splitlines()
-        except (OSError, UnicodeError) as exc:
-            return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(exc).__name__}: {exc}")
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError) as exc:
+        return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(exc).__name__}: {exc}")
     loaded = bool(stack)
     stack.append(path)
     try:
@@ -205,8 +201,7 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
                 if error is not None:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
             else:
-                result = setcmd.apply_config_line(
-                    settings, raw, baseline=package_settings() if baseline is None else baseline)
+                result = setcmd.apply_config_line(settings, raw, baseline=baseline)
                 if result.handled and result.error:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=result.error)
                 elif not result.handled and commands is not None:

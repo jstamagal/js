@@ -26,15 +26,14 @@ from pathlib import Path
 from . import messages as msgs, paths, settings as _settings
 
 
-def sweep_tmp(now: float | None = None, *, settings: dict | None = None) -> list[Path]:
+def sweep_tmp() -> None:
     """Remove top-level `tmp/` entries not modified for TMP_AGE_MAX seconds."""
     root = paths.tmp_root()
-    cutoff = (time.time() if now is None else now) - float(_settings.live_value("TMP_AGE_MAX", settings))
-    removed: list[Path] = []
+    cutoff = time.time() - float(_settings.live_value("TMP_AGE_MAX"))
     try:
         entries = list(os.scandir(root))
     except OSError:
-        return removed
+        return
     for entry in entries:
         try:
             info = entry.stat(follow_symlinks=False)
@@ -46,24 +45,19 @@ def sweep_tmp(now: float | None = None, *, settings: dict | None = None) -> list
                 os.unlink(entry.path)
         except OSError:
             continue
-        removed.append(Path(entry.path))
-    return removed
 
 
-def old_dirs(home: Path | None = None) -> list[str]:
+def old_dirs(home: Path) -> list[str]:
     """The top-level directories of the layout before `etc/` and `var/`
-    (`paths.PREVIOUS_LAYOUT_DIRS`) in ``home`` (default: the home) that are
-    there; `agents` and `skills` only when they are real directories, not the
-    layout's links."""
-    home = paths.home() if home is None else home
+    (`paths.PREVIOUS_LAYOUT_DIRS`) in ``home`` that are there; `agents` and
+    `skills` only when they are real directories, not the layout's links."""
     return [name for name in paths.PREVIOUS_LAYOUT_DIRS
             if (home / name).is_dir() and not (home / name).is_symlink()]
 
 
-def current_layout(home: Path | None = None) -> bool:
+def current_layout(home: Path) -> bool:
     """Whether ``home`` has the current layout: its `var/` holds a record (a
     file outside `var/cache/`, which any run may write)."""
-    home = paths.home() if home is None else home
     var = home / "var"
     if not var.is_dir() or var.is_symlink():
         return False
@@ -79,6 +73,7 @@ def previous_layout(home: Path | None = None) -> list[str]:
     """The directories of the layout before `etc/` and `var/` in ``home``
     when the home is of that layout (`old_dirs`); none when it has the
     current one (`current_layout`), where they are strays (`settle_strays`)."""
+    home = paths.home() if home is None else home
     found = old_dirs(home)
     return [] if not found or current_layout(home) else found
 
@@ -95,11 +90,11 @@ def _prune(directory: Path) -> None:
         os.rmdir(directory)
 
 
-def settle_strays(home: Path | None = None) -> list[str]:
+def settle_strays() -> list[str]:
     """In a home of the current layout, the directories of the layout before
     that are there again: each one that holds no file is removed; the names
     of those that hold files are returned, left as they are."""
-    home = paths.home() if home is None else home
+    home = paths.home()
     found = old_dirs(home)
     if not found or not current_layout(home):
         return []
