@@ -70,6 +70,10 @@ from . import (
     text_layout,
 )
 
+# How long after a key SCREEN_REDRAWS_MAX holds no frame back, in seconds:
+# what a key does (a turn stopped, a tool ended) shows a few ms after it.
+KEY_CAUSES_S = 0.03
+
 
 class _Drawn:
     """One block of a window as its writer holds it, on any thread: each call
@@ -1060,8 +1064,8 @@ def build_app(
         now = {text: text() for text in list(drawn)}
         if now != drawn:
             drawn.update(now)
-            windows.invalidate()
-            frame["asked"], frame["read"] = False, True
+            frame["read"] = True
+            app.invalidate()
 
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
@@ -1170,6 +1174,9 @@ def build_app(
     def _after_render(app: Application) -> None:
         # The mark follows what the frame showed; moving it redraws two
         # blocks and asks for the next frame.
+        if time.monotonic() - frame.get("key", 0.0) < KEY_CAUSES_S:
+            # The next frame may show what the key did: it is not held back either.
+            app._last_redraw_time = 0.0
         windows.mark_folds()
         windows.place_sixels(app, erased[0])
 
@@ -1197,6 +1204,7 @@ def build_app(
     def _key_draws_now(_processor: object) -> None:
         # SCREEN_REDRAWS_MAX paces text that arrives: a key does not wait for
         # the frame that is held back, it gets its own.
+        frame["key"] = time.monotonic()
         if app.min_redraw_interval and time.time() - app._last_redraw_time < app.min_redraw_interval:
             app._last_redraw_time, app._invalidated = 0.0, False
 
@@ -1299,10 +1307,11 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         # line and a row of the window above it stay on screen.
         return max(3, rows - 4)
 
-    @watched
     def _lines() -> list[frames.Line]:
         size = _screen_size()
         return frames.lines_of(agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows)))
+
+    lines = watched(_lines, [])
 
     def _title() -> str:
         # A rule across the pane's top naming it, as a window's label names
@@ -1311,7 +1320,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         return lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead))
 
     kb = KeyBindings()
-    pane = frames.Lines(lambda _columns, _rows: _lines(), kb, lambda: _most(_screen_size().rows))
+    pane = frames.Lines(lambda _columns, _rows: lines(), kb, lambda: _most(_screen_size().rows))
 
     def focus_pane() -> None:
         agents.shown = True

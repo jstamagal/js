@@ -325,7 +325,7 @@ class AgentsView:
         says = (row.doing if row.state not in ("done", "error", "stopped") and row.doing
                 else worker.latest_text() or worker.prompt)
         usage = worker.usage()
-        key = (worker, worker.session_file, worker.model, usage, task_tree.age(worker.age()),
+        key = (worker, worker.session_file, worker.agent, worker.model, usage, task_tree.age(worker.age()),
                row.depth, row.state, row.folded, says, width)
         text = self._texts[key] = drawn.get(key) or self._draw_row(row, width, says, usage)
         return text

@@ -26,8 +26,7 @@ import os
 import re
 import time
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from prompt_toolkit.application import get_app
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
@@ -70,13 +69,21 @@ def _drawable(text: str) -> str:
 UNFOLD_S = 0.02
 
 
-# One row of the screen: each column's character. A row laid out is never
-# changed, so a row that is the same object as last frame's shows the same.
-Row = defaultdict[int, Char]
-
 _BLANK = _CHAR_CACHE[" ", Transparent]
 # The right half of a wide character.
 _HALF = _CHAR_CACHE["", ""]
+
+
+class Row(dict[int, Char]):
+    """One row of the screen: each column's character, blank where it has
+    none. A row laid out is never changed, and reading it leaves it as it is,
+    so a row that is the same object as last frame's shows the same."""
+
+    def __missing__(self, column: int) -> Char:
+        return _BLANK
+
+    def copy(self) -> Row:
+        return Row(self)
 
 
 _ESCAPES = re.compile(f"({control_sequences.SGR.pattern})")
@@ -108,11 +115,16 @@ def _fragments(text: str) -> Iterator[tuple[str, str]]:
 def _rows_of(text: str, columns: int, style: str) -> list[Row]:
     """One line of the scrollback as rows of ``columns`` cells, broken at the
     column, its colour escapes read, on the screen's own ``style``."""
+    return rows_of(_fragments(text), columns, style)
+
+
+def rows_of(fragments: Iterable[tuple[str, str]], columns: int, style: str) -> list[Row]:
+    """`_rows_of` a line that is (style, text) pieces."""
     cells = _CHAR_CACHE
-    row: Row = defaultdict(lambda: _BLANK)
+    row = Row()
     rows = [row]
     x = last = 0
-    for fragment, chars in _fragments(text):
+    for fragment, chars in fragments:
         drawn = f"{style} {fragment}" if style else fragment
         if x + len(chars) <= columns and chars.isascii() and chars.isprintable():
             row.update(enumerate(map(cells.__getitem__, zip(chars, itertools.repeat(drawn))), x))
@@ -136,7 +148,7 @@ def _rows_of(text: str, columns: int, style: str) -> list[Row]:
                     row[last] = cells[row[last].char + char, row[last].style]
                 continue
             if x + width > columns:
-                row = defaultdict(lambda: _BLANK)
+                row = Row()
                 rows.append(row)
                 x = 0
             row[x] = cell
