@@ -8,6 +8,6 @@ little. `just jsmark` adds the line ([how](../../docs/jsmark.md)).
 
 | measured | commit | CPU | REPL | Tool | Agent | CLI | Prompt | JS Mark | others | change |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | 0d9fbf24 | ryzen-9600x | 105 ±7 | 100 ±2 | 164 ±98 | 100 ±4 | 100 ±1 | **110 ±10** | 2% | test_board: the burst timing excludes a garbage collection of earlier tests' leftovers; uninstall's comment in order |
 | 2026-12-24 | 9d9fe389 | ryzen-9600x | 222 ±23 | 173 ±7 | 685 ±4 | 333 ±6 | 198 ±3 | **260 ±10** | 6% | scripts/claude2js copies a Claude Code chat into js |
 | 2026-12-24 | cb1db265 | ryzen-9600x | 249 ±2 | 192 ±6 | 882 ±26 | 336 ±3 | 194 ±1 | **288 ±3** | 3% | Merge the PENDING.md work: bugs, model names, one command table, agent switch, T3 Code and Zed |
+| 2026-12-24 | 0d9fbf24 | ryzen-9600x | 99 ±6 | 98 ±9 | 246 ±1 | 102 ±3 | 100 ±0 | **114 ±4** | 1% | test_board: the burst timing excludes a garbage collection of earlier tests' leftovers; uninstall's comment in order |
