@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`--cap` stops a run started in the background by a script.** `js -p … &` in a shell script ignores ^C, and the cap stopped a run with one: it ran on, past any cap.
+
 - **js has one HTTP library.** `js generate`, the local-server probes and the price list use `httpx2`, as model calls and MCP servers already did, and `httpx`, `httpcore` and `certifi` are no longer dependencies. They now trust the certificates your system trusts (or `SSL_CERT_FILE` / `SSL_CERT_DIR`), not a bundled list.
 
 - **A short `js -p` reply costs a quarter fewer CPU instructions**, about 1.4 billion: on Python 3.15 the provider SDKs load the modules a run uses, not all of them, and YAML is read by the C parser.

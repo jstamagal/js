@@ -9,16 +9,14 @@ prompt would spend a cap in a few calls.
 
 Nothing about the cap reaches the model. The REPL shows what is left on its
 status bar; a -p run prints it on stderr after each model call. The caller
-arms the stop it wants (`RunCap.arm`): -p sends itself SIGINT, the REPL
+arms the stop it wants (`RunCap.arm`): -p cancels its turns, the REPL
 closes its screen as ^D does.
 """
 
 from __future__ import annotations
 
 import math
-import os
 import re
-import signal
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -77,11 +75,6 @@ def counted(call: usage_mod.CallUsage) -> int:
     """The tokens ``call`` spends of a cap: its input less its cache reads
     (`usage` counts cache writes in the input), and its output."""
     return max(0, call.input_tokens - call.cache_read_tokens) + call.output_tokens
-
-
-def interrupt_main() -> None:
-    """^C, sent to this process: its main thread takes it as a keypress."""
-    os.kill(os.getpid(), signal.SIGINT)
 
 
 class RunCap:

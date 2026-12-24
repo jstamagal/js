@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import signal
 import threading
 import time
 
@@ -133,14 +134,15 @@ def _session(tmp_path, name: str):
     return session_store.folder_for(tmp_path) / name / "session.jsonl"
 
 
-def _model(monkeypatch, *, tokens: int, seconds: float = 0.0):
+def _model(monkeypatch, *, tokens: int, seconds: float = 0.0, calls_max: int = 1000):
     """A model that answers each call with a tool call, spending ``tokens``
     of input and 10 of output after ``seconds``: the turn goes on until
-    something stops it."""
+    something stops it, or fails on the call past ``calls_max``."""
     calls = []
 
     async def stream(**kwargs):
         calls.append(len(calls))
+        assert len(calls) <= calls_max
         await asyncio.sleep(seconds)
         return dataclasses.replace(reply((f"c{len(calls)}", "look", "{}")),
                                    usage=ai.types.usage.Usage(input_tokens=tokens, output_tokens=10))
@@ -164,6 +166,18 @@ def test_a_token_cap_stops_a_p_run_as_c_does_and_exits_124(tmp_path, monkeypatch
     assert msgs.TURN_INTERRUPTED.text() not in err
     roles = [m["role"] for m in load_replay_messages(_session(tmp_path, "kept"))]
     assert roles[:1] == ["user"] and "assistant" in roles
+
+
+def test_a_cap_stops_a_p_run_that_ignores_sigint(tmp_path, monkeypatch):
+    # As a shell script starts `js -p … &`.
+    _agent(tmp_path, monkeypatch, {})
+    calls = _model(monkeypatch, tokens=400, calls_max=8)
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        assert js(monkeypatch, "-n", "--cap", "1k", "-p", "look") == run_cap.EXIT
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert len(calls) == 3
 
 
 def test_a_time_cap_stops_a_p_run_waiting_on_the_model(tmp_path, monkeypatch, capsys):

@@ -270,26 +270,31 @@ class _Run:
         at_exit.callback(repl_state.emit_session_event, state, telemetry, cfg, "session_end")
         running: list[asyncio.Task] = []
 
-        async def turns() -> None:
-            running.append(asyncio.current_task())
-            await self._exchanges_and_prompt()
-            if self.control is None:
-                await self._background_turns()
-
-        # A --cap that runs out stops the turns as ^C does; once they end it stops nothing.
         cap = run_cap.active()
+
+        async def turns() -> None:
+            turn, loop = asyncio.current_task(), asyncio.get_running_loop()
+            running.append(turn)
+            if cap is not None:
+                # One that runs out cancels the turns, as ^C does; a script's
+                # `js -p … &` ignores SIGINT itself.
+                cap.arm(lambda: loop.call_soon_threadsafe(turn.cancel), on_call=run_cap.meter_line)
+            try:
+                await self._exchanges_and_prompt()
+                if self.control is None:
+                    await self._background_turns()
+            finally:
+                if cap is not None:
+                    cap.disarm()
+
         try:
             # The turns and the subagents they start share one loop, so a subagent
             # left running goes on from turn to turn; it ends with the run.
             with owning_loop.owned_loop() as loop:
                 try:
-                    if cap is not None:
-                        cap.arm(run_cap.interrupt_main, on_call=run_cap.meter_line)
                     # Under -d the concise trace and the streamed answer are live on the terminal.
                     with contextlib.nullcontext() if inputs.debug else self._captured(trace_sink):
                         loop.run(turns())
-                    if cap is not None:
-                        cap.disarm()
                 except (KeyboardInterrupt, asyncio.CancelledError):
                     repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
                     capped = cap is not None and cap.ran_out is not None
@@ -309,8 +314,6 @@ class _Run:
                         headless.emit_failure(events, network_display.error_text(e), code)
                     return code
         finally:
-            if cap is not None:
-                cap.disarm()
             context.delivers_task_results = delivered_before
             board.announce = None
             if seat is not None:
