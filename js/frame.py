@@ -8,17 +8,21 @@ written."""
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Callable, Iterator
+from itertools import repeat
 
 from prompt_toolkit import renderer
 from prompt_toolkit.application import application, get_app
 from prompt_toolkit.application.application import _CombinedRegistry
 from prompt_toolkit.cache import SimpleCache
 from prompt_toolkit.data_structures import Point
+from prompt_toolkit.formatted_text import StyleAndTextTuples, split_lines
 from prompt_toolkit.key_binding import ConditionalKeyBindings, KeyBindings, KeyBindingsBase
 from prompt_toolkit.key_binding.key_bindings import Binding, _MergedKeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Container, HSplit, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.screen import _CHAR_CACHE, Screen
 
@@ -168,6 +172,12 @@ class Stack(HSplit):
         return sizes
 
 
+def _completing() -> bool:
+    """Whether the completions may be drawn over other rows of this frame."""
+    buffer = get_app().layout.current_buffer
+    return buffer is not None and buffer.complete_state is not None
+
+
 class Text(Container):
     """Lines of text with colour escapes over the whole width, each cut at
     the last column, on ``height`` rows."""
@@ -197,43 +207,78 @@ class Text(Container):
             text, style, columns, height = self._drawn = drawn
             lines = text.split("\n")[:height]
             self._rows = [_rows_of(line, columns, style)[0] for line in lines + [""] * (height - len(lines))]
-        # The completions may be drawn over these rows.
-        rows = [row.copy() for row in self._rows] if get_app().current_buffer.complete_state else self._rows
+        rows = [row.copy() for row in self._rows] if _completing() else self._rows
         screen.data_buffer.update(enumerate(rows, write_position.ypos))
         screen.height = max(screen.height, write_position.ypos + write_position.height)
 
 
 class Lines(Window):
-    """A whole screen of lines, each (style, text) pieces cut at the last
+    """Lines over the whole width, each (style, text) pieces cut at the last
     column. Given the columns and rows there are, ``lines`` returns them; one
-    that was in the last frame is the same row again."""
+    that was in the last frame is the same row again. It takes the rows it is
+    given, or with ``most`` one a line and no more than that says."""
 
-    def __init__(self, lines: Callable[[int, int], list[Line]]) -> None:
-        super().__init__(always_hide_cursor=True)
-        self._lines = lines
-        self._drawn: dict[tuple[Line, int], Row] = {}
+    def __init__(self, lines: Callable[[int, int], list[Line]], key_bindings: KeyBindings | None = None,
+                 most: Callable[[], int] | None = None) -> None:
+        super().__init__(FormattedTextControl(focusable=True, key_bindings=key_bindings), always_hide_cursor=True)
+        self._lines, self._most = lines, most
+        self._drawn: dict[tuple, Row] = {}
+
+    def preferred_height(self, width: int, max_available_height: int) -> Dimension:
+        if self._most is None:
+            return Dimension()
+        rows = max(1, min(len(self._lines(width, max_available_height)), self._most()))
+        return Dimension(min=1, max=rows, preferred=rows)
 
     def write_to_screen(self, screen, mouse_handlers, write_position, parent_style, erase_bg, z_index) -> None:
-        columns, height = write_position.width, write_position.height
-        last, self._drawn = self._drawn, {}
-        for y, line in enumerate(self._lines(columns, height)[:height], write_position.ypos):
-            key = line, columns
-            self._drawn[key] = screen.data_buffer[y] = last.get(key) or self._drawn.get(key) or _row(line, columns)
-        screen.height = max(screen.height, write_position.ypos + height)
+        columns, height, top = write_position.width, write_position.height, write_position.ypos
+        lines = self._lines(columns, height)[:height]
+        last, self._drawn, completing = self._drawn, {}, _completing()
+        for y, line in enumerate(lines + [()] * (height - len(lines)), top):
+            key = line, columns, parent_style
+            row = last.get(key) or self._drawn.get(key) or _row(line, columns, parent_style)
+            self._drawn[key] = row
+            screen.data_buffer[y] = row.copy() if completing else row
+        screen.height = max(screen.height, top + height)
         screen.visible_windows_to_write_positions[self] = write_position
+        screen.set_cursor_position(self, Point(write_position.xpos, top))
 
 
-def _row(line: Line, columns: int) -> Row:
+def lines_of(fragments: StyleAndTextTuples) -> list[Line]:
+    return [tuple(line) for line in split_lines(fragments)]
+
+
+# Runs of characters of one column each, and what is between them.
+_PLAIN = re.compile("[ -~]+|[^ -~]+")
+
+
+def _row(line: Line, columns: int, own: str) -> Row:
     row = _NOTHING.copy()
     x = 0
-    for style, text in line:
+    for style, text in ((f"{own} {style}".strip(), part) for style, text in line for part in _PLAIN.findall(text)):
+        if text.isascii() and text.isprintable():
+            text = text[:columns - x]
+            row.update(enumerate(map(_CHAR_CACHE.__getitem__, zip(text, repeat(style))), x))
+            x += len(text)
+            continue
         for char in text:
             if x >= columns:
                 return row
-            cell = row[x] = _CHAR_CACHE[char, style]
+            cell = _CHAR_CACHE[char, style]
+            if not cell.width:
+                # A combining character joins the one before it.
+                before = max(row, default=None)
+                while before and not row[before].width:
+                    before -= 1  # over the right half of a wide one
+                if before is not None:
+                    row[before] = _CHAR_CACHE[row[before].char + char, row[before].style]
+                continue
+            row[x] = cell
             for half in range(x + 1, x + cell.width):
                 row[half] = _HALF
             x += cell.width
+    if own:
+        row.update(dict.fromkeys(range(x, columns), _CHAR_CACHE[" ", own]))
     return row
 
 

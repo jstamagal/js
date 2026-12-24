@@ -44,7 +44,7 @@ from prompt_toolkit.layout import (
     Layout,
     Window,
 )
-from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+from prompt_toolkit.layout.controls import BufferControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
@@ -1277,21 +1277,18 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         return max(3, rows - 4)
 
     @watched
-    def _text():
+    def _lines() -> list[frames.Line]:
         size = _screen_size()
-        return agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows))
+        return frames.lines_of(agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows)))
 
-    def _title():
+    def _title() -> str:
         # A rule across the pane's top naming it, as a window's label names
         # the window under it.
         lead = f"── {msgs.AGENTS_TITLE.words()} "
-        return [("bold", lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead)))]
+        return lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead))
 
     kb = KeyBindings()
-    control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
-    pane = Window(control, height=lambda: Dimension(min=1, max=_most(_screen_size().rows)),
-                  dont_extend_height=True, wrap_lines=False)
-    title = Window(FormattedTextControl(_title), height=1)
+    pane = frames.Lines(lambda _columns, _rows: _lines(), kb, lambda: _most(_screen_size().rows))
 
     def focus_pane() -> None:
         agents.shown = True
@@ -1346,7 +1343,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
             focus_input()
 
     handlers["agents"] = Handler(_toggle)
-    return ConditionalContainer(frames.Stack([title, pane], style=style), filter=Condition(lambda: agents.shown))
+    return ConditionalContainer(frames.Stack([frames.Text(_title, "bold"), pane], style=style), filter=Condition(lambda: agents.shown))
 
 
 def type_keys(app: Application, text: str) -> None:

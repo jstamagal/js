@@ -16,7 +16,7 @@ from typing import Any
 from prompt_toolkit.application import Application, in_terminal
 from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.filters import Condition
-from prompt_toolkit.formatted_text import StyleAndTextTuples, split_lines
+from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input import Input, create_input
 from prompt_toolkit.input.typeahead import get_typeahead
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
@@ -138,7 +138,7 @@ def list_application(state: Any, style: Style, *,
         nonlocal top
         head = [state.title(), state.subtitle()][: 1 + state.subtitle_height()]
         fragments, cursor = state.body()
-        body = _lines(fragments)
+        body = frames.lines_of(fragments)
         top = _scrolled(top, cursor, len(body), rows - len(head))
         return [tuple(line) for line in head] + body[top:]
 
@@ -147,10 +147,6 @@ def list_application(state: Any, style: Style, *,
         input=input, output=output)
     app.key_processor = KeyProcessor(frames.Bindings(app))
     return app
-
-
-def _lines(fragments: StyleAndTextTuples) -> list[frames.Line]:
-    return [tuple(line) for line in split_lines(fragments)]
 
 
 def _scrolled(top: int, cursor: int, count: int, rows: int) -> int:
@@ -360,7 +356,7 @@ class ModelPicker:
 
     def _pane(self, pane: str, title: str, columns: int, rows: int) -> list[frames.Line]:
         """The lines of a pane in its frame, ``columns`` wide and ``rows`` high."""
-        body = _lines(self._rows_text(pane))
+        body = frames.lines_of(self._rows_text(pane))
         cursor = self.provider_index if pane == "providers" else self.model_index
         top = self._top[pane] = _scrolled(self._top[pane], cursor, len(body), rows - 2)
         border, title = "class:frame.border", f" {title} "
