@@ -9,7 +9,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
 ### The process
 
 - A real ipykernel started through `jupyter_client` over unix sockets in a private 0700 temporary directory. It runs **the interpreter that runs js**.
-- To add a package: `uv pip install --python <that sys.executable> pkg`. It is gone after the next `just sync`.
+- To add a package: `uv pip install --python <that sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it.
 - **One kernel per ToolContext**, which in practice means one per session. Each subagent gets its own kernel, shut down when its turn ends.
 - The kernel starts lazily on the first call. That result opens `kernel started (cwd …); the namespace is empty`.
 - Artifacts go under `<chat>/kernel/<stamp>-<hex>/`: figures, plus `kernel.log` holding the kernel's own stdout/stderr. The fallback is `<home>/tmp/kernel/`.
