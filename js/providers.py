@@ -72,364 +72,327 @@ class ProviderDef:
         return self.kind or self.id
 
 
-def _p(
-    id: str,
-    display_name: str,
-    transport: Transport,
-    *,
-    sdk: str | None = None,
-    base: str | None = None,
-    key: str | None = None,
-    key_env: tuple[str, ...] = (),
-    base_env: tuple[str, ...] = (),
-    model_env: tuple[str, ...] = (),
-    aliases: tuple[str, ...] = (),
-    requires_api_key: bool = True,
-    established: bool = True,
-    models_list_validates_auth: bool = True,
-    local: bool = False,
-    env_key_routes_prefix: bool = False,
-) -> ProviderDef:
-    return ProviderDef(
-        id=id,
-        display_name=display_name,
-        transport=transport,
-        sdk_provider_id=sdk,
-        default_base_url=base,
-        default_api_key=key,
-        api_key_env=key_env,
-        base_url_env=base_env,
-        model_env=model_env,
-        aliases=aliases,
-        requires_api_key=requires_api_key,
-        established=established,
-        models_list_validates_auth=models_list_validates_auth,
-        local=local,
-        env_key_routes_prefix=env_key_routes_prefix,
-    )
-
-
 _OPENCODE_GO_OPENAI_BASE_URL = "https://opencode.ai/zen/go/v1"
 _BUILTINS: tuple[ProviderDef, ...] = (
-    _p(
+    ProviderDef(
         "deepseek",
         "DeepSeek",
         "deepseek",
-        sdk="deepseek",
-        base="https://api.deepseek.com",
-        key_env=("DEEPSEEK_API_KEY",),
-        base_env=("DEEPSEEK_BASE_URL",),
+        sdk_provider_id="deepseek",
+        default_base_url="https://api.deepseek.com",
+        api_key_env=("DEEPSEEK_API_KEY",),
+        base_url_env=("DEEPSEEK_BASE_URL",),
         model_env=("DEEPSEEK_MODEL",),
     ),
-    _p(
+    ProviderDef(
         "ollama",
         "Ollama Local",
         "ollama",
-        sdk="openai",
-        base="http://127.0.0.1:11434/v1",
-        key="ollama",
-        key_env=("OLLAMA_API_KEY", "OLLAMA_LOCAL_API_KEY"),
-        base_env=("OLLAMA_BASE_URL", "OLLAMA_LOCAL_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:11434/v1",
+        default_api_key="ollama",
+        api_key_env=("OLLAMA_API_KEY", "OLLAMA_LOCAL_API_KEY"),
+        base_url_env=("OLLAMA_BASE_URL", "OLLAMA_LOCAL_BASE_URL"),
         model_env=("OLLAMA_MODEL", "OLLAMA_LOCAL_MODEL"),
         aliases=("ollama-local",),
         requires_api_key=False,
         local=True,
     ),
-    _p(
+    ProviderDef(
         "ollama-cloud",
         "Ollama Cloud",
         "ollama",
-        sdk="openai",
-        base="https://ollama.com/v1",
-        key_env=("OLLAMA_CLOUD_API_KEY",),
-        base_env=("OLLAMA_CLOUD_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="https://ollama.com/v1",
+        api_key_env=("OLLAMA_CLOUD_API_KEY",),
+        base_url_env=("OLLAMA_CLOUD_BASE_URL",),
         model_env=("OLLAMA_CLOUD_MODEL",),
     ),
-    _p(
+    ProviderDef(
         "llama.cpp",
         "llama.cpp",
         "llama.cpp",
-        sdk="openai",
-        base="http://127.0.0.1:8080/v1",
-        key="x",
-        key_env=("LLAMACPP_API_KEY", "LLAMA_CPP_API_KEY"),
-        base_env=("LLAMACPP_BASE_URL", "LLAMA_CPP_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:8080/v1",
+        default_api_key="x",
+        api_key_env=("LLAMACPP_API_KEY", "LLAMA_CPP_API_KEY"),
+        base_url_env=("LLAMACPP_BASE_URL", "LLAMA_CPP_BASE_URL"),
         model_env=("LLAMACPP_MODEL", "LLAMA_CPP_MODEL"),
         aliases=("llamacpp", "llama-cpp"),
         requires_api_key=False,
         local=True,
     ),
-    _p(
+    ProviderDef(
         "vllm",
         "vLLM",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:8000/v1",
-        key_env=("VLLM_API_KEY",),
-        base_env=("VLLM_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:8000/v1",
+        api_key_env=("VLLM_API_KEY",),
+        base_url_env=("VLLM_BASE_URL",),
         model_env=("VLLM_MODEL",),
         aliases=("vllm-openai",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "lmstudio",
         "LM Studio",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:1234/v1",
-        key_env=("LMSTUDIO_API_KEY", "LM_STUDIO_API_KEY"),
-        base_env=("LMSTUDIO_BASE_URL", "LM_STUDIO_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:1234/v1",
+        api_key_env=("LMSTUDIO_API_KEY", "LM_STUDIO_API_KEY"),
+        base_url_env=("LMSTUDIO_BASE_URL", "LM_STUDIO_BASE_URL"),
         model_env=("LMSTUDIO_MODEL", "LM_STUDIO_MODEL"),
         aliases=("lm-studio",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "koboldcpp",
         "KoboldCpp",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:5001/v1",
-        key_env=("KOBOLDCPP_API_KEY", "KOBOLD_API_KEY"),
-        base_env=("KOBOLDCPP_BASE_URL", "KOBOLD_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:5001/v1",
+        api_key_env=("KOBOLDCPP_API_KEY", "KOBOLD_API_KEY"),
+        base_url_env=("KOBOLDCPP_BASE_URL", "KOBOLD_BASE_URL"),
         model_env=("KOBOLDCPP_MODEL", "KOBOLD_MODEL"),
         aliases=("kobold-cpp",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "text-generation-webui",
         "text-generation-webui",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:5000/v1",
-        key_env=("TEXT_GENERATION_WEBUI_API_KEY", "OOBABOOGA_API_KEY"),
-        base_env=("TEXT_GENERATION_WEBUI_BASE_URL", "OOBABOOGA_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:5000/v1",
+        api_key_env=("TEXT_GENERATION_WEBUI_API_KEY", "OOBABOOGA_API_KEY"),
+        base_url_env=("TEXT_GENERATION_WEBUI_BASE_URL", "OOBABOOGA_BASE_URL"),
         model_env=("TEXT_GENERATION_WEBUI_MODEL", "OOBABOOGA_MODEL"),
         aliases=("oobabooga", "textgen-webui", "text-generation-ui"),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "localai",
         "LocalAI",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:8080/v1",
-        key_env=("LOCALAI_API_KEY", "LOCAL_AI_API_KEY"),
-        base_env=("LOCALAI_BASE_URL", "LOCAL_AI_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:8080/v1",
+        api_key_env=("LOCALAI_API_KEY", "LOCAL_AI_API_KEY"),
+        base_url_env=("LOCALAI_BASE_URL", "LOCAL_AI_BASE_URL"),
         model_env=("LOCALAI_MODEL", "LOCAL_AI_MODEL"),
         aliases=("local-ai",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "tabbyapi",
         "TabbyAPI",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:5000/v1",
-        key_env=("TABBYAPI_API_KEY", "TABBY_API_KEY"),
-        base_env=("TABBYAPI_BASE_URL", "TABBY_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:5000/v1",
+        api_key_env=("TABBYAPI_API_KEY", "TABBY_API_KEY"),
+        base_url_env=("TABBYAPI_BASE_URL", "TABBY_BASE_URL"),
         model_env=("TABBYAPI_MODEL", "TABBY_MODEL"),
         aliases=("tabby-api",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "tgi",
         "TGI",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:8080/v1",
-        key_env=("TGI_API_KEY", "TEXT_GENERATION_INFERENCE_API_KEY"),
-        base_env=("TGI_BASE_URL", "TEXT_GENERATION_INFERENCE_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:8080/v1",
+        api_key_env=("TGI_API_KEY", "TEXT_GENERATION_INFERENCE_API_KEY"),
+        base_url_env=("TGI_BASE_URL", "TEXT_GENERATION_INFERENCE_BASE_URL"),
         model_env=("TGI_MODEL", "TEXT_GENERATION_INFERENCE_MODEL"),
         aliases=("text-generation-inference",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "sglang",
         "SGLang",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:30000/v1",
-        key_env=("SGLANG_API_KEY",),
-        base_env=("SGLANG_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:30000/v1",
+        api_key_env=("SGLANG_API_KEY",),
+        base_url_env=("SGLANG_BASE_URL",),
         model_env=("SGLANG_MODEL",),
         aliases=("sgl",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "llamafile",
         "llamafile",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:8080/v1",
-        key_env=("LLAMAFILE_API_KEY",),
-        base_env=("LLAMAFILE_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:8080/v1",
+        api_key_env=("LLAMAFILE_API_KEY",),
+        base_url_env=("LLAMAFILE_BASE_URL",),
         model_env=("LLAMAFILE_MODEL",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "jan",
         "Jan",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:1337/v1",
-        key_env=("JAN_API_KEY",),
-        base_env=("JAN_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:1337/v1",
+        api_key_env=("JAN_API_KEY",),
+        base_url_env=("JAN_BASE_URL",),
         model_env=("JAN_MODEL",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "xinference",
         "Xinference",
         "openai_compatible",
-        sdk="openai",
-        base="http://127.0.0.1:9997/v1",
-        key_env=("XINFERENCE_API_KEY",),
-        base_env=("XINFERENCE_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="http://127.0.0.1:9997/v1",
+        api_key_env=("XINFERENCE_API_KEY",),
+        base_url_env=("XINFERENCE_BASE_URL",),
         model_env=("XINFERENCE_MODEL",),
         aliases=("xinference-local",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "openrouter",
         "OpenRouter",
         "openai_compatible",
-        sdk="openai",
-        base="https://openrouter.ai/api/v1",
-        key_env=("OPENROUTER_API_KEY",),
-        base_env=("OPENROUTER_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="https://openrouter.ai/api/v1",
+        api_key_env=("OPENROUTER_API_KEY",),
+        base_url_env=("OPENROUTER_BASE_URL",),
         model_env=("OPENROUTER_MODEL",),
         env_key_routes_prefix=True,
     ),
-    _p(
+    ProviderDef(
         "opencode-go",
         "opencode-go OpenAI-compatible",
         "openai_compatible",
-        sdk="openai",
-        base=_OPENCODE_GO_OPENAI_BASE_URL,
-        key_env=("OPENCODE_GO_API_KEY",),
-        base_env=("OPENCODE_GO_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url=_OPENCODE_GO_OPENAI_BASE_URL,
+        api_key_env=("OPENCODE_GO_API_KEY",),
+        base_url_env=("OPENCODE_GO_BASE_URL",),
         model_env=("OPENCODE_GO_MODEL",),
         models_list_validates_auth=False,
     ),
-    _p(
+    ProviderDef(
         "opencode-go-anthropic",
         "opencode-go Anthropic-compatible",
         "anthropic",
-        sdk="anthropic",
-        base=_OPENCODE_GO_ANTHROPIC_BASE_URL,
-        key_env=("OPENCODE_GO_API_KEY",),
-        base_env=("OPENCODE_GO_ANTHROPIC_BASE_URL",),
+        sdk_provider_id="anthropic",
+        default_base_url=_OPENCODE_GO_ANTHROPIC_BASE_URL,
+        api_key_env=("OPENCODE_GO_API_KEY",),
+        base_url_env=("OPENCODE_GO_ANTHROPIC_BASE_URL",),
         model_env=("OPENCODE_GO_ANTHROPIC_MODEL",),
         models_list_validates_auth=False,
     ),
-    _p(
+    ProviderDef(
         "mimo",
         "Xiaomi MiMo API",
         "openai_compatible",
-        sdk="openai",
-        base="https://api.xiaomimimo.com/v1",
-        key_env=("XIAOMI_API_KEY", "MIMO_API_KEY"),
-        base_env=("XIAOMI_API_BASE_URL", "MIMO_API_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="https://api.xiaomimimo.com/v1",
+        api_key_env=("XIAOMI_API_KEY", "MIMO_API_KEY"),
+        base_url_env=("XIAOMI_API_BASE_URL", "MIMO_API_BASE_URL"),
         model_env=("XIAOMI_API_MODEL", "MIMO_API_MODEL"),
         aliases=("xiaomi", "xiaomi-api"),
     ),
-    _p(
+    ProviderDef(
         "mimo-token-plan",
         "Xiaomi MiMo Token Plan",
         "openai_compatible",
-        sdk="openai",
-        base="https://token-plan-sgp.xiaomimimo.com/v1",
-        key_env=("XIAOMI_TP_KEY", "MIMO_TP_KEY"),
-        base_env=("XIAOMI_TP_BASE_URL", "MIMO_TP_BASE_URL"),
+        sdk_provider_id="openai",
+        default_base_url="https://token-plan-sgp.xiaomimimo.com/v1",
+        api_key_env=("XIAOMI_TP_KEY", "MIMO_TP_KEY"),
+        base_url_env=("XIAOMI_TP_BASE_URL", "MIMO_TP_BASE_URL"),
         model_env=("XIAOMI_TP_MODEL", "MIMO_TP_MODEL"),
         aliases=("mimo-tp", "xiaomi-token-plan"),
     ),
-    _p(
+    ProviderDef(
         "minimax",
         "MiniMax",
         "anthropic",
-        sdk="anthropic",
-        base="https://api.minimax.io/anthropic/v1",
-        key_env=("MINIMAX_API_KEY",),
-        base_env=("MINIMAX_BASE_URL",),
+        sdk_provider_id="anthropic",
+        default_base_url="https://api.minimax.io/anthropic/v1",
+        api_key_env=("MINIMAX_API_KEY",),
+        base_url_env=("MINIMAX_BASE_URL",),
         model_env=("MINIMAX_MODEL",),
     ),
-    _p(
+    ProviderDef(
         "xai",
         "xAI API",
         "openai",
-        sdk="openai",
-        base="https://api.x.ai/v1",
-        key_env=("XAI_API_KEY",),
-        base_env=("XAI_BASE_URL",),
+        sdk_provider_id="openai",
+        default_base_url="https://api.x.ai/v1",
+        api_key_env=("XAI_API_KEY",),
+        base_url_env=("XAI_BASE_URL",),
         model_env=("XAI_MODEL",),
         aliases=("grok",),
     ),
-    _p(
+    ProviderDef(
         "openai",
         "OpenAI API",
         "openai",
-        sdk="openai",
-        key_env=("OPENAI_API_KEY",),
-        base_env=("OPENAI_BASE_URL", "OPENAI_API_BASE"),
+        sdk_provider_id="openai",
+        api_key_env=("OPENAI_API_KEY",),
+        base_url_env=("OPENAI_BASE_URL", "OPENAI_API_BASE"),
         model_env=("OPENAI_MODEL",),
     ),
-    _p(
+    ProviderDef(
         "openai-completions",
         "Custom OpenAI-compatible endpoint",
         "custom_openai",
-        sdk="openai",
-        key_env=("OPENAI_API_KEY",),
-        base_env=("OPENAI_BASE_URL",),
+        sdk_provider_id="openai",
+        api_key_env=("OPENAI_API_KEY",),
+        base_url_env=("OPENAI_BASE_URL",),
         model_env=("OPENAI_MODEL",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "openai-responses",
         "Custom OpenAI Responses endpoint",
         "custom_responses",
-        sdk="openai",
-        key_env=("OPENAI_API_KEY",),
-        base_env=("OPENAI_BASE_URL",),
+        sdk_provider_id="openai",
+        api_key_env=("OPENAI_API_KEY",),
+        base_url_env=("OPENAI_BASE_URL",),
         model_env=("OPENAI_MODEL",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "anthropic",
         "Anthropic API",
         "anthropic",
-        sdk="anthropic",
-        key_env=("ANTHROPIC_API_KEY",),
-        base_env=("ANTHROPIC_BASE_URL",),
+        sdk_provider_id="anthropic",
+        api_key_env=("ANTHROPIC_API_KEY",),
+        base_url_env=("ANTHROPIC_BASE_URL",),
         model_env=("ANTHROPIC_MODEL",),
     ),
-    _p(
+    ProviderDef(
         "anthropic-custom",
         "Custom Anthropic-compatible endpoint",
         "custom_anthropic",
-        sdk="anthropic",
-        key_env=("ANTHROPIC_API_KEY",),
-        base_env=("ANTHROPIC_BASE_URL",),
+        sdk_provider_id="anthropic",
+        api_key_env=("ANTHROPIC_API_KEY",),
+        base_url_env=("ANTHROPIC_BASE_URL",),
         model_env=("ANTHROPIC_MODEL",),
         established=False,
     ),
-    _p(
+    ProviderDef(
         "omp",
         "Oh My Pi gateway",
         "openai_compatible",
-        sdk="openai",
-        key_env=("OMP_API_KEY", "OMP_GATEWAY_API_KEY"),
-        base_env=("OMP_BASE_URL", "OMP_GATEWAY_BASE_URL"),
+        sdk_provider_id="openai",
+        api_key_env=("OMP_API_KEY", "OMP_GATEWAY_API_KEY"),
+        base_url_env=("OMP_BASE_URL", "OMP_GATEWAY_BASE_URL"),
         model_env=("OMP_MODEL", "OMP_GATEWAY_MODEL"),
         requires_api_key=False,
     ),
-    _p(
+    ProviderDef(
         "cliproxyapi",
         "CLIProxyAPI",
         "cliproxyapi",
-        sdk="openai",
-        key_env=("CLIPROXYAPI_API_KEY", "CLIPROXY_API_KEY"),
-        base_env=("CLIPROXYAPI_BASE_URL", "CLIPROXY_BASE_URL"),
+        sdk_provider_id="openai",
+        api_key_env=("CLIPROXYAPI_API_KEY", "CLIPROXY_API_KEY"),
+        base_url_env=("CLIPROXYAPI_BASE_URL", "CLIPROXY_BASE_URL"),
         model_env=("CLIPROXYAPI_MODEL", "CLIPROXY_MODEL"),
         established=False,
         local=True,
@@ -437,29 +400,17 @@ _BUILTINS: tuple[ProviderDef, ...] = (
 )
 
 _BUILTIN_BY_ID: dict[str, ProviderDef] = {p.id: p for p in _BUILTINS}
-_ALIAS: dict[str, str] = {}
-for _provider in _BUILTINS:
-    _ALIAS[_provider.id.lower()] = _provider.id
-    for _alias in _provider.aliases:
-        _ALIAS[_alias.lower()] = _provider.id
-
-
-def _modelsdev_provider_supported(provider: modelsdotdev.Provider) -> bool:
-    return provider.id in _SDK_HANDLES or provider.npm in _SDK_HANDLES
-
-
-def _modelsdev_transport(provider: modelsdotdev.Provider) -> Transport:
-    return _MODELSDEV_TRANSPORTS.get(provider.npm, "modelsdev")
+_ALIAS: dict[str, str] = {name.lower(): p.id for p in _BUILTINS for name in (p.id, *p.aliases)}
 
 
 def _modelsdev_provider_def(provider: modelsdotdev.Provider) -> ProviderDef:
-    return _p(
+    return ProviderDef(
         provider.id,
         provider.name,
-        _modelsdev_transport(provider),
-        sdk=provider.id,
-        base=provider.api,
-        key_env=tuple(str(name) for name in provider.env),
+        _MODELSDEV_TRANSPORTS.get(provider.npm, "modelsdev"),
+        sdk_provider_id=provider.id,
+        default_base_url=provider.api,
+        api_key_env=tuple(str(name) for name in provider.env),
         requires_api_key=bool(provider.env),
     )
 
@@ -470,25 +421,25 @@ def _catalog_providers() -> dict[str, ProviderDef]:
 
     This runs on every routing lookup, several times per model call, and the
     catalog is a SQLite file that only changes when a refresh replaces it. The
-    rows are kept with the file's identity (path, inode, size, mtime) and
+    rows are kept with the file's identity (path, size, mtime) and
     returned again while it is unchanged; the full read, including the
     staleness check that can refresh the catalog, runs again when it changes
     or after `_CATALOG_RECHECK_S`.
     """
     global _dynamic
-    from . import model_metadata
-
     key = _catalog_identity()
     now = time.monotonic()
     if _dynamic is not None and _dynamic[0] == key and now - _dynamic[1] < _CATALOG_RECHECK_S:
         return _dynamic[2]
     try:
+        from . import model_metadata
+
         model_metadata.ensure_fresh_catalog()
         rows: dict[str, ProviderDef] = {}
         for provider in modelsdotdev.iter_providers():
             if provider.id in _BUILTIN_BY_ID or provider.id.lower() in _ALIAS:
                 continue
-            if not _modelsdev_provider_supported(provider):
+            if provider.id not in _SDK_HANDLES and provider.npm not in _SDK_HANDLES:
                 continue
             rows[provider.id.lower()] = _modelsdev_provider_def(provider)
     except Exception:  # noqa: BLE001 - routing works without a catalog
@@ -506,11 +457,7 @@ _dynamic: tuple[tuple, float, dict[str, ProviderDef]] | None = None
 def _catalog_identity() -> tuple:
     """What a change to the catalog changes."""
     path = str(paths.model_catalog_db_path())
-    try:
-        info = os.stat(path)
-    except OSError:
-        return path, None
-    return path, info.st_ino, info.st_size, info.st_mtime_ns
+    return path, paths.file_stamp(path)
 
 
 def login_providers() -> tuple[ProviderDef, ...]:
@@ -576,13 +523,13 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
             kind=shape.kind_id,
         )
     transport: Transport = "custom_anthropic" if sdk == "anthropic" else "custom_openai"
-    return _p(
+    return ProviderDef(
         provider_id,
         provider_id,
         transport,
-        sdk=sdk,
-        base=login.provider_base_url,
-        key=login.provider_api_key,
+        sdk_provider_id=sdk,
+        default_base_url=login.provider_base_url,
+        default_api_key=login.provider_api_key,
         established=False,
         requires_api_key=False,
     )
@@ -624,11 +571,7 @@ def get_provider(provider_id: str | None) -> ProviderDef | None:
 
 
 def known_provider_ids() -> set[str]:
-    ids = set(_ALIAS)
-    ids.update(provider.id for provider in login_providers())
-
-    ids.update(_logins.load_logins())
-    return ids
+    return {*_ALIAS, *(provider.id for provider in login_providers()), *_logins.load_logins()}
 
 
 def parse_model_prefix(model: str | None) -> tuple[str | None, str | None]:
@@ -639,9 +582,7 @@ def parse_model_prefix(model: str | None) -> tuple[str | None, str | None]:
     and Ollama model ids commonly contain slashes that are part of the real model name.
     """
 
-    if not model:
-        return None, model
-    if "/" not in model:
+    if not model or "/" not in model:
         return None, model
     first, rest = model.split("/", 1)
     if first and re.fullmatch(r"[A-Za-z0-9_.-]+", first) is None:
@@ -664,16 +605,13 @@ def qualified_model_id(provider_id: str | None, model: str) -> str:
 def first_env(names: tuple[str, ...], env: Mapping[str, str] | None = None) -> str | None:
     source = os.environ if env is None else env
     for name in names:
-        value = source.get(name)
-        if value is not None and value != "":
+        if value := source.get(name):
             return value
     return None
 
 
 def provider_base_url(provider: ProviderDef, explicit: str | None, env: Mapping[str, str] | None = None) -> str | None:
-    if explicit:
-        return explicit
-    return first_env(provider.base_url_env, env) or provider.default_base_url
+    return explicit or first_env(provider.base_url_env, env) or provider.default_base_url
 
 
 def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bool:
@@ -712,9 +650,7 @@ def sdk_keyless_headers(sdk: str, configured_names: Iterable[str]) -> dict[str, 
 
 
 def provider_api_key(provider: ProviderDef, explicit: str | None, env: Mapping[str, str] | None = None) -> str | None:
-    if explicit:
-        return explicit
-    return first_env(provider.api_key_env, env) or provider.default_api_key
+    return explicit or first_env(provider.api_key_env, env) or provider.default_api_key
 
 
 def assert_endpoint_configured(provider: ProviderDef, base_url: str | None) -> None:
@@ -746,8 +682,6 @@ def assert_endpoint_configured(provider: ProviderDef, base_url: str | None) -> N
 
 def provider_for_login(provider_id: str) -> ProviderDef:
     normalized = normalize_provider_id(provider_id) or provider_id
-    provider = get_provider(normalized)
-    if provider is None:
-        return _p(normalized, normalized, "custom_openai", sdk="openai", established=False)
-    return provider
+    return get_provider(normalized) or ProviderDef(
+        normalized, normalized, "custom_openai", sdk_provider_id="openai", established=False)
 
