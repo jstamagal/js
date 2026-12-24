@@ -1,0 +1,71 @@
+# What is left, in order
+
+The notes named in brackets are in /home/ronald_rump/.js/home/defaultagent/deslop/jobs/
+
+1. /rewind, /say, /echo, /xecho, hooks with patterns and { } (rewind.md)
+2. Error handling: retry, switch or stop, Hermes' phrase list with credit; IMAGE_MODEL fallback (retry.md)
+3. grok_search: try it on grok-4.7-build-fast, refuse a reply made without searching (after-restart.md)
+4. Top and bottom bar: no solid navy, quiet like the rest of the screen; the teal agent line goes away by itself; terminal title is the chat's title. The owner has a second complaint about the bar still to say. Mock first.
+5. js and the REPL taken apart
+6. Kernel and toolbox rewrite, pictures first (kernel.md)
+7. Trash: gomi behind rm (trash.md)
+8. --cap and --leg (cap.md)
+9. Cleanup of 18 areas (cleanup.md), messages, comments (comments.md)
+10. JS Mark for both boxes; Antigravity subagents through agy
+
+Waiting on the owner
+- Cooldown for fallbacks: wanted or not
+- New js on yoda; the push
+- TYPESAFE_API_KEY here, for the opinionated-code scoring
+- His defaultagent, then it becomes the stock one
+- Mocks from Neon, Astra and Opus
+
+On a timer on yoda: Claude reset Fri Dec 25 02:30, Codex reset Sat Dec 26 00:30
+
+# From the review of the 20 most-patched functions
+
+Eight agents read the functions and their fix history on 2026-12-23. Every bug below was rerun on 55702fcd on 2026-12-24 and still happens; line numbers are from that commit. Nothing here has been fixed. A fix marked "untried" is a proposal.
+
+Most of these are a second copy of logic that missed a fix made to the first.
+
+Bugs, most likely to be met first
+- [ ] terminal_session stop and a hook's timeout leave programs running. `timeout 15 sleep 15` was still alive after both. They kill the process group only (toolkit/terminal.py:160, hookexec.py:83 and :153). shell got the fix in 669f5127: `_signal_tree` (capped_process.py:315) kills the whole session. Share that one. Untried.
+- [ ] A line typed to a finished subagent in its window runs outside the task tree: `list` says done, `kill` says nothing to stop, `send` starts a job that fails with "worker session is already running". The window keeps its own `resume` (toolkit/subagents.py:627) beside `_resumed` (:1080). Send typed lines through `_resumed`. Untried; mind unsaved chats and the slot limit.
+- [ ] After /model in a subagent's window the request still sends the launch effort, while the chat record and the tree say the new one (`reasoning_effort_override`, toolkit/subagents.py:597, observer.py:129 and :211).
+- [ ] A swarm agent hangs when its own subagent calls `ask`: the question stays unread until a cancel. `_until_done_or_told` (toolkit/subagents.py:1224) takes depth 0 to mean the main agent, and a swarm agent is depth 0 too. Testing `_results_come_back(context)` there is untried; the swarm would then also have to hand over `task_jobs.completion_notes`.
+- [ ] `js --compact` on a chat open in another js ignores the lock, and that js's next save fails with ESTALE. cli.py:244 has its own copy of `conversation.compact_and_say` (:252). Call that one, take the lock first, refuse with `CHAT_OPEN_ELSEWHERE`. Untried.
+- [ ] A cut-off reply is lost when the resend with a larger cap is rate-limited until retries end. turn_call.py:275 keeps the reply only for errors that are not retryable; the `delay is None` case (:288) should return it too. Untried.
+- [ ] A message sent mid-turn over ACP is saved without `steered`, so it counts as the start of a turn and compaction takes it for the request (acp_turn.py:242). Set the mark once in `runtime._take_steer` (:521). Untried; no compaction was run to see the damage.
+- [ ] Settings files can pick the wrong provider, silently. Home `MODEL: alpha/m` with a project `PROVIDER: beta`, or a project `BASE_URL` and `API_KEY`, still goes to alpha. Home `BASE_URL` with a project `PROVIDER: beta` sends beta's key to the home URL. `-m` and `/set` are right, because they go through `routing.resolve`; files use a second rule, `one_layer` (setting_layers.py:259). One `Ask` per settings layer would replace it. Low priority: it needs a project settings file, env or --extra. Untried.
+- [ ] With $HOME itself on PATH, the jailed shell can list the home (73 entries against 2) (jail.py:558).
+
+Do not fix these in place; the file tools below may replace the code
+- [ ] `read` gives 25 KB of a long file and then points at a temp copy, because its 2,000-line page is larger than the 50 KB a result may carry (toolkit/fs.py:387). `pi_read` pages correctly.
+- [ ] `patch` refuses a file with a form feed or U+2028 (toolkit/patch.py:327). `read` takes any file named .png for an image (toolkit/fs.py:147).
+
+Fixed since the review: idle compaction no longer reports a skip twice.
+
+Can be deleted
+- [ ] The repeat-search memo in `fs_search` and `**rg_flags`: it saves about 1.5 ms and sends the whole result again. `_stat_stamp`, `search_cache`, `invalidate_search_cache`, SEARCH_DEDUPLICATE. Keep `ToolContext.changed`.
+- [ ] `handler_factory` (screen.py:816), `configure` (swarm_run.py:297, :639): only tests pass them. `KeysPane.shown` (screen.py:1208): nothing reads it.
+- [ ] `last_incomplete_reason`, `compacted_during_turn`, `tokens_until_compaction` on ToolContext: written, read only by tests.
+- [ ] The `sampling` argument the REPL passes to a turn (repl.py:753, :1367): the turn works out the same values. The sampling settings and flags stay.
+- [ ] The line-by-line read tracking behind FILE_REQUIRE_READ, off by default. Keep `changed_since_read`: it is what stops one agent overwriting another's change.
+- Not dead, though only tests set it: `ToolContext.subagent_worker`. docs/specs/subagent-processes.md needs it.
+
+Wrong text
+- [ ] SEARCH_DEDUPLICATE's help says a repeat returns a short note. It returns everything.
+- [ ] shell-and-net.md:139 in the js-tools skill says browse is not jailed. It is.
+- [ ] settings_ui.json says a deleted example tool comes back. Since 549f0c64 it does not.
+
+Tool changes under discussion
+- read, write, edit: a Rust version that matches Pi 1.11.0 exactly is being written outside the repo. **Comparison pending**: the same 3,732 calls through real Pi 1.11.0 and the Rust tools, comparing replies and saved files. Results go here.
+- js's own Pi tools, same calls: `pi_read` and `pi_write` behave as Pi 1.7.0 does, apart from error wording. `pi_edit` has not since 9018348d, which made it follow `patch`: Pi rewrites the lines of a loose match in plain quotes and dashes, js keeps the file's own. 1.11.0 also takes file names exactly as written, a leading @ included.
+- What Pi's tools lack and js has: refusing to overwrite a file changed since it was read, PDFs, notebooks, refusing binaries, refusing to edit invalid UTF-8 (Pi damages it), skills offered by path, files re-attached after compaction.
+- Speed is not a reason for Rust: a read or an edit takes 0.3 to 0.5 ms in Python now, about what starting a process costs.
+- fetch and browse could be one tool. browser_probe tests pages rather than reading them; browse's screenshots duplicate it.
+- js-term and js-sessions: copy the built programs to tools/bin and find them with `resolve_binary`. terminal.py:45 and session_binary.py:33 name rust/target/release instead. Every installed release shares one tools/bin, so an older js would get newer programs.
+
+Waiting on the owner, added
+- Kernel and toolbox: item 6 says rewrite; taking the kernel out has also come up. If it goes, does the toolbox go with it?
+- edit: Pi's behaviour exactly, or js's, which leaves quotes and dashes alone?
