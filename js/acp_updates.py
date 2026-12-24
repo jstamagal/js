@@ -273,8 +273,10 @@ class TurnUpdates:
         key = call.get("worker"), call.get("id")
         made = self.calls.get(key) or await self.start_tool(call)
         # An `on tool_call` handler may have rewritten the arguments since.
-        made.fields = {**self.tool_fields(call), "title": self.tool_fields(call)["title"]
-                       if key[0] is None or made.session_id != self.session_id else made.fields["title"]}
+        fields = self.tool_fields(call)
+        if key[0] is not None and made.session_id == self.session_id:
+            fields["title"] = made.fields["title"]
+        made.fields = fields
         refusal = await self._ask(made, self._proposed(call))
         if refusal is NOT_RUN and key[0] is not None:
             raise LaterError  # a subagent waits for the steer and asks again

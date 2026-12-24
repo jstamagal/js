@@ -161,11 +161,8 @@ def _own_attachments(chat: Path, copy: Path, branch: Path) -> None:
 
 async def replay(chat: Path, updates: TurnUpdates) -> None:
     """Tell a client the whole chat, a compaction's older messages too."""
-    results: dict[Any, dict] = {}
     messages = memory.retained_messages(session_store.session_file_of(chat))
-    for message in messages:
-        if message.get("role") == "tool":
-            results[message.get("tool_call_id")] = message
+    results = {message.get("tool_call_id"): message for message in messages if message.get("role") == "tool"}
     for message in messages:
         role = message.get("role")
         if role == "user" and (words := _words(message)):

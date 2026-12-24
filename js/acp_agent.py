@@ -646,8 +646,7 @@ async def _serve(options: list[str]) -> int:
                     session.turn.cancel()
             task.cancel()
 
-    if os.name == "posix":
-        loop.add_signal_handler(signal.SIGTERM, terminate)
+    loop.add_signal_handler(signal.SIGTERM, terminate)
     try:
         reader, writer = await stdio_streams(limit=MESSAGE_LIMIT)
         with redirect_stdout(sys.stderr):
@@ -656,8 +655,7 @@ async def _serve(options: list[str]) -> int:
         if not terminating:
             raise
     finally:
-        if os.name == "posix":
-            loop.remove_signal_handler(signal.SIGTERM)
+        loop.remove_signal_handler(signal.SIGTERM)
     return 128 + signal.SIGTERM if terminating else 0
 
 
