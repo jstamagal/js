@@ -1,0 +1,203 @@
+"""What finds a key's bindings and draws a frame of the REPL's screen where
+prompt_toolkit does work that changes nothing: the whole layout walked for a
+key, rows shared out one at a time, text laid out again that reads as it did,
+and every cell compared with the last frame's. A row that shows the same is
+the same object as in the last frame, and only the others are compared and
+written."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from prompt_toolkit import renderer
+from prompt_toolkit.application import get_app
+from prompt_toolkit.application.application import _CombinedRegistry
+from prompt_toolkit.data_structures import Point
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import Container, HSplit
+from prompt_toolkit.layout.dimension import Dimension
+
+from .screen_scrollback import Row, _rows_of
+
+# A screen row nothing is drawn on.
+_NOTHING = _rows_of("", 0, "")[0]
+
+# What prompt_toolkit writes for a frame, given it and the one before.
+_write_frame = renderer._output_screen_diff
+
+
+def _write_changed_rows(app, output, screen, cursor, color_depth, previous, last_style, is_done, full_screen,
+                        attrs_for_style_string, style_string_has_style, size, previous_width):
+    """`_write_frame`, which goes over every cell, for a frame that has one of
+    its size before it: the same bytes from the rows that are other objects."""
+    columns, height = size.columns, size.rows
+    if previous is None or is_done or not full_screen or previous_width != columns:
+        return _write_frame(app, output, screen, cursor, color_depth, previous, last_style, is_done, full_screen,
+                            attrs_for_style_string, style_string_has_style, size, previous_width)
+    output.hide_cursor()
+    at_x, at_y = cursor
+
+    def move(x: int, y: int) -> None:
+        nonlocal at_x, at_y, last_style
+        if y > at_y:
+            # A newline would draw a background colour.
+            output.reset_attributes()
+            last_style = None
+            output.write("\r\n" * (y - at_y))
+            output.cursor_forward(x)
+        else:
+            if y < at_y:
+                output.cursor_up(at_y - y)
+            if at_x >= columns - 1:
+                output.write("\r")
+                output.cursor_forward(x)
+            elif x < at_x:
+                output.cursor_backward(at_x - x)
+            elif x > at_x:
+                output.cursor_forward(x - at_x)
+        at_x, at_y = x, y
+
+    def end(row: Row) -> int:
+        """The last column that shows something."""
+        return min(columns - 1, max((x for x, cell in row.items() if cell.char != " " or style_string_has_style[cell.style]), default=0))
+
+    rows, before = screen.data_buffer, previous.data_buffer
+    for y in sorted(rows.keys() | before.keys()):
+        row, old = rows.get(y, _NOTHING), before.get(y, _NOTHING)
+        if row is old or y >= height:
+            continue
+        escapes = screen.zero_width_escapes[y]
+        last, old_last = end(row), end(old)
+        x = 0
+        while x <= last:
+            cell, was = row[x], old[x]
+            width = cell.width or 1
+            if cell is not was and (cell.char != was.char or cell.style != was.style):
+                move(x, y)
+                if x in escapes:
+                    output.write_raw(escapes[x])
+                if cell.style != last_style:
+                    attrs = attrs_for_style_string[cell.style]
+                    if not last_style or attrs != attrs_for_style_string[last_style]:
+                        output.set_attributes(attrs, color_depth)
+                    last_style = cell.style
+                output.write(cell.char)
+                at_x += width
+            x += width
+        if last < old_last:
+            move(last + 1, y)
+            output.reset_attributes()
+            last_style = None
+            output.erase_end_of_line()
+    if min(screen.height, height) > previous.height:
+        move(0, min(screen.height, height) - 1)
+    move(*screen.get_cursor_position(app.layout.current_window))
+    output.reset_attributes()
+    if screen.show_cursor:
+        output.show_cursor()
+    return Point(at_x, at_y), None
+
+
+renderer._output_screen_diff = _write_changed_rows
+
+
+class Stack(HSplit):
+    """`HSplit` with the same rows for each child, shared out in as many
+    steps as there are children instead of one row at a time."""
+
+    @property
+    def _all_children(self) -> list[Container]:
+        return self.children  # no empty window between two
+
+    def _divide_heights(self, write_position) -> list[int] | None:
+        height = write_position.height
+        wanted = [child.preferred_height(write_position.width, height) for child in self.children]
+        sizes = [each.min for each in wanted]
+        if sum(sizes) > height:
+            return None
+        limits = [[each.preferred for each in wanted]]
+        if not get_app().is_done:
+            limits.append([each.max for each in wanted])
+        turn = 0
+        for limit in limits:
+            rows = min(height, sum(limit)) - sum(sizes)
+            while rows > 0:
+                # A row each in turn: those with room, from the one whose turn it is.
+                short = sorted((i for i in range(len(sizes)) if sizes[i] < limit[i]), key=lambda i: (i < turn, i))
+                rounds = min((rows - 1) // len(short), min(limit[i] - sizes[i] for i in short))
+                each, given = (rounds, short) if rounds else (1, short[:rows])
+                for i in given:
+                    sizes[i] += each
+                rows -= each * len(given)
+                turn = given[-1] + 1
+        return sizes
+
+
+class Text(Container):
+    """Lines of text with colour escapes over the whole width, each cut at
+    the last column, on ``height`` rows."""
+
+    def __init__(self, text: Callable[[], str], style: str | Callable[[], str] = "",
+                 height: Callable[[], int] = lambda: 1) -> None:
+        self._text, self._style, self._height = text, style, height
+        self._drawn: tuple = ()
+        self._rows: list[Row] = []
+
+    def reset(self) -> None:
+        pass
+
+    def get_children(self) -> list[Container]:
+        return []
+
+    def preferred_width(self, max_available_width: int) -> Dimension:
+        return Dimension()
+
+    def preferred_height(self, width: int, max_available_height: int) -> Dimension:
+        return Dimension.exact(self._height())
+
+    def write_to_screen(self, screen, mouse_handlers, write_position, parent_style, erase_bg, z_index) -> None:
+        own = self._style() if callable(self._style) else self._style
+        drawn = self._text(), f"{parent_style} {own}".strip(), write_position.width, write_position.height
+        if drawn != self._drawn:
+            text, style, columns, height = self._drawn = drawn
+            lines = text.split("\n")[:height]
+            self._rows = [_rows_of(line, columns, style)[0] for line in lines + [""] * (height - len(lines))]
+        # The completions may be drawn over these rows.
+        rows = [row.copy() for row in self._rows] if get_app().current_buffer.complete_state else self._rows
+        screen.data_buffer.update(enumerate(rows, write_position.ypos))
+        screen.height = max(screen.height, write_position.ypos + write_position.height)
+
+
+class Bindings(_CombinedRegistry):
+    """The key bindings in force, by their first key. They change with the
+    window that has the focus and with the application's own; no other part of
+    the layout has any."""
+
+    def __init__(self, app) -> None:
+        super().__init__(app)
+        self._found: tuple = ()
+        self._all: list = []
+        self._first: set[Keys | str] = set()
+        # The bindings that start with a key, or with any; Keys.Any stands for each key no binding names.
+        self._starting: dict[Keys | str, KeyBindings] = {}
+
+    def _with(self, key: Keys | str) -> KeyBindings:
+        found = self.app.layout.current_window, self.app.key_bindings._version
+        if found != self._found:
+            self._found, self._all = found, self._key_bindings.bindings
+            self._starting = {}
+            self._first = {binding.keys[0] for binding in self._all}
+        if key not in self._first:
+            key = Keys.Any
+        starting = self._starting.get(key)
+        if starting is None:
+            starting = self._starting[key] = KeyBindings()
+            starting.bindings.extend(binding for binding in self._all if binding.keys[0] in (key, Keys.Any))
+        return starting
+
+    def get_bindings_for_keys(self, keys):
+        return self._with(keys[0]).get_bindings_for_keys(keys)
+
+    def get_bindings_starting_with_keys(self, keys):
+        return self._with(keys[0]).get_bindings_starting_with_keys(keys)

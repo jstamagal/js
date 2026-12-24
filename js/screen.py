@@ -15,7 +15,6 @@ from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from prompt_toolkit import renderer
 from prompt_toolkit.application import Application, get_app, run_in_terminal
 from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
@@ -35,13 +34,13 @@ from prompt_toolkit.filters import (
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, KeyPress, merge_key_bindings
+from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import (
     ConditionalContainer,
     DynamicContainer,
     Float,
     FloatContainer,
-    HSplit,
     Layout,
     Window,
 )
@@ -58,6 +57,7 @@ from prompt_toolkit.widgets import SearchToolbar
 
 from . import (
     display,
+    frame as frames,
     fset,
     keys,
     media_preview,
@@ -68,30 +68,6 @@ from . import (
     status_bar,
     text_layout,
 )
-
-# What prompt_toolkit writes for a frame, given it and the one before.
-_write_changes = renderer._output_screen_diff
-
-
-def _write_changed_rows(app, output, screen, cursor, color_depth, previous, *args, previous_width, size, **kwargs):
-    """`_write_changes`, which compares two frames cell by cell, with the rows
-    the two share taken out of both: a scrollback row laid out once is the
-    same object in every frame it stays in (`ScrollbackWindow`)."""
-    shared: dict = {}
-    if previous is not None and previous_width == size.columns:
-        rows, before = screen.data_buffer, previous.data_buffer
-        shared = {y: row for y, row in rows.items() if before.get(y) is row}
-        blank: dict = {y: rows.default_factory() for y in shared}
-        rows.update(blank)
-        before.update(blank)
-    result = _write_changes(app, output, screen, cursor, color_depth, previous, *args,
-                            previous_width=previous_width, size=size, **kwargs)
-    screen.data_buffer.update(shared)
-    return result
-
-
-renderer._output_screen_diff = _write_changed_rows
-
 
 
 class _Drawn:
@@ -194,7 +170,7 @@ class View:
         self.height: int | None = None
         self.pane: Pane | None = None
         self.window = screen_scrollback.ScrollbackWindow(scrollback)
-        self.label_window: Window | None = None
+        self.label_row: frames.Text | None = None
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
@@ -711,13 +687,12 @@ class Windows:
             view.window.height = view.height if split else None
             return view.window
 
-        def label(view: View) -> Window:
-            if view.label_window is None:
-                text = watched(lambda: self.label(view), f"[{view.number}]")
-                view.label_window = Window(FormattedTextControl(lambda: ANSI(text())), height=1, style="class:status")
-            return view.label_window
+        def label(view: View) -> frames.Text:
+            if view.label_row is None:
+                view.label_row = frames.Text(watched(lambda: self.label(view), f"[{view.number}]"), "class:status")
+            return view.label_row
 
-        def current() -> HSplit | screen_scrollback.ScrollbackWindow:
+        def current() -> frames.Stack | screen_scrollback.ScrollbackWindow:
             views = [self._views[n] for n in self.visible]
             if len(views) == 1:
                 return pane(views[0], split=False)
@@ -726,11 +701,11 @@ class Windows:
             if rows < len(views) + 3:
                 return pane(self._views[self.current], split=False)
             if rows < 2 * len(views) + 3:
-                return HSplit([pane(view) for view in views])
+                return frames.Stack([pane(view) for view in views])
             parts = []
             for view in views:
                 parts += [pane(view), label(view)]
-            return HSplit(parts)
+            return frames.Stack(parts)
 
         return DynamicContainer(current)
 
@@ -1127,15 +1102,12 @@ def build_app(
 
     layout = Layout(
         FloatContainer(
-            HSplit([
-                ConditionalContainer(
-                    Window(FormattedTextControl(lambda: ANSI(_topbar_text())), height=1, style="class:status"),
-                    filter=Condition(lambda: frame["topbar"]),
-                ),
+            frames.Stack([
+                ConditionalContainer(frames.Text(_topbar_text, "class:status"), Condition(lambda: frame["topbar"])),
                 *([_board_panel(board, _watched, _watched(status_bar.board_style))] if board is not None else []),
                 windows.container(_watched),
                 *([agents_pane] if agents_pane is not None else []),
-                Window(FormattedTextControl(lambda: ANSI(_status_text())), height=1, style="class:status"),
+                frames.Text(_status_text, "class:status"),
                 Window(BufferControl(buffer=input_buffer,
                                      input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
                                      search_buffer_control=search_toolbar.control,
@@ -1143,10 +1115,8 @@ def build_app(
                        # A long line wraps; the box grows to half the screen before it scrolls.
                        height=_input_height, dont_extend_height=True, wrap_lines=True,
                        get_line_prefix=_before_input),
-                ConditionalContainer(
-                    Window(FormattedTextControl(lambda: ANSI(fset.tint("COLOR_WARN", hint.get("text", "")))), height=1),
-                    filter=Condition(lambda: bool(hint)),
-                ),
+                ConditionalContainer(frames.Text(lambda: fset.tint("COLOR_WARN", hint.get("text", ""))),
+                                     Condition(lambda: bool(hint))),
                 ConditionalContainer(
                     Window(BufferControl(buffer=ex_buffer, input_processors=[pastes.PartLabels()]),
                            height=1, get_line_prefix=lambda *_: ":"),
@@ -1197,6 +1167,7 @@ def build_app(
     )
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
+    app.key_processor = KeyProcessor(frames.Bindings(app))
     windows.invalidate, windows.refresh, windows.hint = app.invalidate, _refresh, _hint
     windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
@@ -1275,9 +1246,7 @@ def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], st
         size = _screen_size()
         return "\n".join(board.lines(size.columns, size.rows))
 
-    panel = Window(FormattedTextControl(lambda: ANSI(_text())), height=lambda: Dimension.exact(max(1, _rows())),
-                   dont_extend_height=True, wrap_lines=False, style=style)
-    return ConditionalContainer(panel, filter=Condition(lambda: _rows() > 0))
+    return ConditionalContainer(frames.Text(_text, style, _rows), filter=Condition(lambda: _rows() > 0))
 
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
@@ -1364,7 +1333,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
             focus_input()
 
     handlers["agents"] = Handler(_toggle)
-    return ConditionalContainer(HSplit([title, pane], style=style), filter=Condition(lambda: agents.shown))
+    return ConditionalContainer(frames.Stack([title, pane], style=style), filter=Condition(lambda: agents.shown))
 
 
 def type_keys(app: Application, text: str) -> None:
