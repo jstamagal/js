@@ -57,11 +57,17 @@ def repair_jsonish(raw: str) -> dict:
     newlines and tabs inside string values are accepted."""
     if not raw:
         return {}
-    if _settings.live_value("TOOL_ARGUMENT_STRICT"):
+    strict = _settings.live_value("TOOL_ARGUMENT_STRICT")
+    try:
         parsed = json.loads(raw)
-        if not isinstance(parsed, dict):
+    except (ValueError, RecursionError):
+        if strict:
+            raise
+    else:
+        if isinstance(parsed, dict):
+            return parsed
+        if strict:
             raise ValueError(f"tool args must be an object, got {type(parsed).__name__}")
-        return parsed
     for candidate in _repairs(raw):
         try:
             parsed = json.loads(candidate, strict=False)
@@ -238,15 +244,16 @@ def _validator(schema_json: str) -> Any:
     return validator_type(schema)
 
 
-def schema_error(arguments: object, schema: object) -> str | None:
+def schema_error(arguments: object, schema: object, spelt: str = "") -> str | None:
     """One line saying how ``arguments`` break ``schema``; None when they fit
-    or there is no schema."""
+    or there is no schema. ``spelt`` is the `Tool.schema_json` of a tool's
+    own schema, which spares spelling it again."""
     if not isinstance(schema, dict):
         return None
     from jsonschema import exceptions as jsonschema_exceptions
 
     try:
-        _validator(json.dumps(schema, sort_keys=True)).validate(arguments)
+        _validator(spelt or json.dumps(schema, sort_keys=True)).validate(arguments)
     except (jsonschema_exceptions.SchemaError, jsonschema_exceptions.ValidationError) as exc:
         return " ".join(exc.message.split())
     return None

@@ -261,6 +261,11 @@ class Tool:
         parameters = inspect.signature(self.handler).parameters
         return frozenset(parameters), any(p.kind is p.VAR_KEYWORD for p in parameters.values())
 
+    @functools.cached_property
+    def schema_json(self) -> str:
+        """The schema of its arguments as JSON, the keys sorted."""
+        return json.dumps(self.openai_spec()["function"]["parameters"], sort_keys=True)
+
     def reading(self) -> Tool | None:
         """This tool as an agent with `read_only: true` has it, None when it
         cannot run without writing: one that writes only under some arguments

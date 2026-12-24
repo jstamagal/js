@@ -340,7 +340,7 @@ def _checked(tool: Any, arguments: dict, registry: Any, invalid: str) -> tuple[d
     if tool.prepare_args is not None:
         arguments = tool.prepare_args(arguments)
     arguments = tool_args.coerce_to_schema(arguments, schema)
-    problem = tool_args.schema_error(arguments, schema)
+    problem = tool_args.schema_error(arguments, schema, tool.schema_json)
     if problem is not None:
         return arguments, invalid.format(name=tool.name, problem=problem)
     return arguments, registry.argument_refusal(tool.name, arguments)

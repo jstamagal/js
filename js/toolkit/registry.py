@@ -409,13 +409,15 @@ class TurnToolSurface:
 
     @property
     def tools(self) -> tuple[Tool, ...]:
-        eager = tuple(tool for tool in self._eager if tool.name not in self.operator_lazy)
-        eager_names = {tool.name for tool in eager}
+        eager = self._eager
+        if self.operator_lazy:
+            eager = tuple(tool for tool in eager if tool.name not in self.operator_lazy)
         lazy = self._lazy_tools()
-        loaded = tuple(
-            tool for tool in lazy.values()
-            if tool.name in self._loaded and tool.name not in eager_names
-        )
+        loaded: tuple[Tool, ...] = ()
+        if self._loaded:
+            eager_names = {tool.name for tool in eager}
+            loaded = tuple(tool for tool in lazy.values()
+                           if tool.name in self._loaded and tool.name not in eager_names)
         host = self.mcp_host
         mcp_tools = (host.tools(self._mcp_loaded | host.eager_names(self._reach), self._reach)
                      if host is not None else ())
@@ -721,7 +723,7 @@ class TurnToolSurface:
         Each skill is offered at most once per session; a skill already loaded
         is marked offered without a reminder. Returns "" when nothing is new.
         """
-        relative = os.path.relpath(os.path.abspath(path), os.path.abspath(cwd))
+        relative = os.path.relpath(path, cwd)
         offers = []
         with self._activation_lock:
             matched = [
