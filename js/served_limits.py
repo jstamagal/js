@@ -32,17 +32,12 @@ def positive_int(value: Any) -> int | None:
     return int(value) if value > 0 and value.is_integer() else None
 
 
-def _key_matches(key: Any, names: set[str]) -> bool:
-    lowered = str(key).lower()
-    return lowered in names or any(lowered.endswith(f".{name}") for name in names)
-
-
 def find_positive_int(payload: Any, names: set[str]) -> int | None:
     """The first `positive_int` under a key named in ``names`` (or ending
     `.name`) anywhere in ``payload``: a mapping's own keys before what is
     nested in its values."""
     if isinstance(payload, dict):
-        own = (positive_int(value) for key, value in payload.items() if _key_matches(key, names))
+        own = (positive_int(value) for key, value in payload.items() if str(key).lower().rpartition(".")[2] in names)
         nested = payload.values()
     elif isinstance(payload, list):
         own, nested = (), payload
