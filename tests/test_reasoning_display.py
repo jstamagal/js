@@ -13,6 +13,7 @@ from turn_driver import js, one_turn
 from js import (
     config,
     control_sequences,
+    demo,
     history_record,
     memory,
     model_client,
@@ -183,8 +184,9 @@ def test_screen_reasoning_shares_stdout_ordering_without_losing_queued_input():
     async def drive():
         scroll = screen_scrollback.Scrollback()
         loop = asyncio.get_running_loop()
-        output = screen._ScreenStdout(loop, scroll, io.StringIO())
-        display = screen.ScreenReasoningDisplay(loop, scroll, 2)
+        pane = screen.Pane(loop, scroll, demo.Unseen(80))
+        output = screen._ScreenStdout(pane, io.StringIO())
+        display = pane.reasoning(2)
         output.write("before\n")
         display.append("first\n")
         output.write("queued input\n")
@@ -292,9 +294,9 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
         )) as client:
             monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
             loop = asyncio.get_running_loop()
-            telemetry = runtime.Telemetry(None, reasoning_factory=lambda level: screen.ScreenReasoningDisplay(loop, scroll, level))
+            telemetry = runtime.Telemetry(None, pane=screen.Pane(loop, scroll, demo.Unseen(80)))
             messages = [{"role": "user", "content": "first"}]
-            with screen.capture_stdio(loop, scroll):
+            with screen.capture_stdio(telemetry.pane):
                 await runtime.run_turn_async(
                     cfg, "system", messages, telemetry, trace_override=False,
                     tool_context=ToolContext(cwd=tmp_path),

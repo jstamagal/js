@@ -16,8 +16,10 @@ from js import (
     attach,
     chat_title,
     conversation,
+    fset,
     messages as msgs,
     model_roles,
+    output,
     repl,
     repl_commands,
     runtime,
@@ -443,3 +445,41 @@ def test_a_command_goes_on_while_the_model_names_the_chat(monkeypatch, cfg, prom
 
     assert session_catalog.session_title(cfg.session_file) == "Red kites"
     assert prompts[0] == "about kites"
+
+
+def test_what_is_typed_while_a_reply_streams_never_splits_it(monkeypatch, cfg):
+    streaming, go_on = threading.Event(), threading.Event()
+    stock = repl_commands.COMMANDS["stats"]
+    monkeypatch.setitem(repl_commands.COMMANDS, "stats", replace(stock, run=lambda *args: print("THE STATS")))
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        sink, stream = output.sink_of(telemetry), output.Key()
+
+        def say(text: str) -> None:
+            sink.emit(output.event("answer", stream=stream, text=text, markdown=True, suppressed=False))
+
+        sink.emit(output.event("stream_open", stream=stream))
+        say("First paragraph.\n\nSecond paragraph, ")
+        streaming.set()
+        await thread_event(go_on, "the rest of the reply")
+        say("to its end.\n\nThird paragraph.\n")
+        sink.emit(output.event("answer_end", stream=stream, suppressed=False))
+        messages.append({"role": "assistant", "content": "done"})
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    shown = []
+
+    async def script(live):
+        live._pipe.send_text("a prompt\r")
+        await thread_event(streaming, "the reply to start")
+        live._pipe.send_text("/stats\r")
+        await until(lambda: "THE STATS" in live.scrollback.text, "the command's output")
+        go_on.set()
+        await live.idle()
+        shown.append(fset.plain(live.scrollback.text))
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    places = [shown[0].index(part) for part in (
+        "a prompt", "THE STATS", "First paragraph.", "Second paragraph, to its end.", "Third paragraph.")]
+    assert places == sorted(places)

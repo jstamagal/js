@@ -13,6 +13,7 @@ from email.utils import format_datetime
 import ai
 import httpx
 import pytest
+from repl_driver import pane_on
 from turn_driver import config, reply
 
 from js import (
@@ -57,8 +58,8 @@ def _run(cfg, messages, telemetry=None):
 
 class _Events:
     trace_sink = None
-    reasoning_factory = None
-    display_factory = None
+    pane = None
+    answer_stream = None
 
     def __init__(self):
         self.kinds: list[tuple[str, dict]] = []
@@ -329,27 +330,7 @@ def test_keepalives_keep_a_stream_alive(tmp_path):
     assert len(server.arrivals) == 1
 
 
-class _ScrollbackLive:
-    """display.LiveSurface straight onto a Scrollback, without an app."""
-
-    def __init__(self, scrollback):
-        self.scrollback = scrollback
-
-    def width(self):
-        return 80
-
-    def update(self, rendered):
-        self.scrollback.answer_update(rendered)
-
-    def commit(self, rendered):
-        self.scrollback.answer_commit(rendered)
-
-    def shown(self):
-        return True
-
-
 def test_text_streamed_before_a_turn_fails_stays_on_the_screen(tmp_path, monkeypatch):
-    from js import display
 
     def stream(**kwargs):
         if not replies:
@@ -363,8 +344,7 @@ def test_text_streamed_before_a_turn_fails_stays_on_the_screen(tmp_path, monkeyp
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     scrollback = screen_scrollback.Scrollback()
     telemetry = runtime.Telemetry(None)
-    telemetry.display_factory = lambda _markdown: display.Display(
-        scrollback.append, live=_ScrollbackLive(scrollback), flush=scrollback.flush)
+    telemetry.pane = pane_on(scrollback)
     cfg = _config(tmp_path)
 
     def turn(messages):

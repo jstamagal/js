@@ -36,7 +36,7 @@ start_repl (js/repl.py)                    once per process
   repl_commands.run_rc_commands            -> jsrc lines replayed as commands
   Repl(...).run() under owning_loop
     screen.build_app(...)                  -> Application + window 1 Scrollback
-    telemetry.{display,reasoning,exchange}_factory -> draw into the scrollback
+    telemetry.pane = window 1's Pane       -> the turn draws into the scrollback
     screen.capture_stdio                   -> sys.stdout/stderr = the scrollback
     Turns (state.turns)                    -> the sent lines that wait, run in order
     status_bar.tick task                   -> repaints 10x/s busy, 1x/s idle
@@ -61,8 +61,8 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | The other commands, by area | `js/repl_{agent,hook,job,model,session,settings,window,workspace}_commands.py` | each exports `COMMANDS` |
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
 | Markdown commands (`etc/commands/*.md`) | `js/prompt_commands.py` | `discover`, `expand` |
-| Layout, key handlers, `Windows`, stdout capture, screen adapters | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `_ScreenStdout`, `ScreenLive`, `ScreenExchange`, `ScreenReasoningDisplay` |
-| Scrollback blocks, replaceable spans, folding, trimming, drawing only the rows on screen | `js/screen_scrollback.py` | `Scrollback`, `ScrollbackControl`, `AnswerSpan`, `ReasoningBlock` |
+| Layout, key handlers, `Windows`, each window's `Pane`, stdout capture | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `Pane`, `_ScreenStdout` |
+| Scrollback blocks, replaceable spans, folding, trimming, drawing only the rows on screen | `js/screen_scrollback.py` | `Scrollback`, `ScrollbackWindow`, `Reply`, `Exchange`, `ReasoningBlock` |
 | Status bar text and style | `js/status_bar.py` | `status_line`, `turn_centre`, `tick` |
 | Subagent windows | `js/subagent_windows.py` | `SubagentWindows`, `SubagentWindow` |
 | Key actions, default keymap, keybindings file | `js/keys.py` | `ACTIONS`, `default_keymap`, `load`, `keys_file` |
@@ -173,21 +173,17 @@ Nothing in the turn path writes straight to the terminal. In order:
    `tool_result`, `call_stats`, `notice`, and others.
 2. `sink_of` hands them to `ConsoleSink`, unless the telemetry has a sink of
    its own.
-3. In the REPL, `ConsoleSink` uses the three telemetry factories `Repl.run`
-   installs:
-   - `display_factory` → `screen.reply_display`: a `display.Display` with
-     `screen.ScreenLive`. Committed markdown blocks go through
-     `Scrollback.answer_commit`, and the open last block is redrawn with
-     `answer_update`, at most once per 0.1 s. Until the reply ends, notices
-     for that scrollback wait (`Scrollback.notice`).
-   - `reasoning_factory` → `ScreenReasoningDisplay` → `ReasoningBlock`.
-   - `exchange_factory` → `ScreenExchange` → `AnswerSpan`. The span is drawn
-     when the call starts, redrawn while it runs, and replaced in place when it
-     ends.
+3. In the REPL, `ConsoleSink` draws in the window's `screen.Pane`
+   (`Telemetry.pane`):
+   - `reply` → a `display.Display` over a `Reply` block. Committed markdown
+     blocks go through `Reply.commit`, and the open last block is redrawn with
+     `Reply.update`, at most once per 0.1 s. Until the reply ends it is the last
+     block, and whatever else is drawn goes above it.
+   - `reasoning` → a `ReasoningBlock`.
+   - `exchange` → an `Exchange`. It is drawn when the call starts, redrawn
+     while it runs, and replaced in place when it ends.
 
-   A subagent's window, and the `/demo` window, get the same three on their
-   own scrollback through `screen.drawing_into(telemetry, loop, scrollback,
-   app)`.
+   Each subagent's window, and the `/demo` window, has a pane of its own.
 4. Any other `print` goes through `_ScreenStdout`, which marshals the write to
    the loop with `call_soon_threadsafe` and calls `Scrollback.append`.
    `isatty()` is True. Text is held until a newline arrives or 200 characters
@@ -201,13 +197,13 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | Symptom | Look at |
 |---|---|
 | Text overwritten, ghost characters, row shifted one column | `screen_scrollback._drawable` (it drops U+FE0E/FE0F, and skin tones on `TERM=linux`); `text_layout.cells`; any wide glyph in a `/fset` format |
-| Prompt doubled, or output racing the input line | output must go through `_ScreenStdout` / the factories. A write to `sys.__stdout__` or a raw `print` before `capture_stdio` or after it exits bypasses the screen. Check `screen.capture_stdio` and `Repl.run`'s `finally` order |
+| Prompt doubled, or output racing the input line | output must go through `_ScreenStdout` or the window's `Pane`. A write to `sys.__stdout__` or a raw `print` before `capture_stdio` or after it exits bypasses the screen. Check `screen.capture_stdio` and `Repl.run`'s `finally` order |
 | Answer markdown wrong (stars, tables, chips, line breaks) | `display.render_markdown`, `_Markdown`, `_FoldingTable`; `MARKDOWN`, `MARKDOWN_HARD_BREAKS`, `MARKDOWN_INLINE_PADDING` |
-| Answer block redrawn or duplicated in the REPL | `Display._refresh` / `_commit`; `Scrollback.answer_update` / `answer_commit` / `_render_span` |
+| Answer block redrawn or duplicated in the REPL | `Display._refresh` / `_commit`; `Reply.update` / `commit` |
 | Tool header, key argument or other arguments wrong | `tool_display._Block.header`, `key_argument`, `_other_arguments`; the tool's `Presentation(...)` on its `Tool` row |
 | Tool shows a panel where a one-line row was expected (or the reverse) | `tool_screen.call_kind`, `tool_display._finished_brief`, `TOOLS_DISPLAY`, `TOOLS_QUIET`, `SHELL_QUIET` |
 | No line numbers, no diff, exit code missing | `tool_screen.tool_output`, `read_data`, `diff_data` |
-| A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `AnswerSpan.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
+| A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `Exchange.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
 | Reasoning leaks, never folds, or folds too early | `console._on_reasoning`, `ReasoningBlock.render` / `answer_started`, `REASONING_DISPLAY` |
 | Grey too dim, a colour wrong | `defaults/fset` role → slot (`COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`), the active theme's `PALETTE_nn`, `fset.hex_for`, `NO_COLOR` |
 | Status bar field missing or cut | `/fset STATUS_FORMAT` (the bar's %-codes), `status_bar.status_line` (fields drop out in a fixed order), `Repl.status`, the `STATUS_*` formats |
@@ -226,7 +222,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
   `/help` order tuple in `repl_commands.py` with no row raises at import.
 - **Printing from a worker thread with `sys.__stdout__`.** That paints over the
   full-screen app. Use `print`/`msgs.say` (they go through `_ScreenStdout`), or
-  `screen.writing(scrollback)` to aim at a window.
+  `screen.writing(pane)` to aim at a window.
 - **Touching `state.messages` outside the consumer.** Commands that change it
   are marked `turn_state=True` so they are refused mid-turn. Keep new ones that
   way.
@@ -290,7 +286,7 @@ js/exline.py               vi ':' ex line
 js/pastes.py               pastes and images in the input line
 js/clipimage.py            clipboard image key
 js/screen.py               layout, key handlers, Windows, stdout capture, screen adapters
-js/screen_scrollback.py    Scrollback, AnswerSpan, ReasoningBlock, folding, trim
+js/screen_scrollback.py    Scrollback, Reply, Exchange, ReasoningBlock, folding, trim
 js/status_bar.py           status bar
 js/subagent_windows.py     subagent windows
 js/output.py               OutputEvent, sinks

@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from prompt_toolkit.output import DummyOutput
+
 from js import repl
 
 REPO, OUT = map(Path, sys.argv[1:3])
@@ -138,6 +140,7 @@ async def type_line(cfg, messages, line, during=None):
     class Keyboard:
         def __init__(self, on_line, on_eof, on_interrupt):
             self.on_line, self.on_eof, self.on_interrupt = on_line, on_eof, on_interrupt
+            self.output = DummyOutput()
             self.exited = False
 
         async def run_async(self):

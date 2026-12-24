@@ -9,6 +9,7 @@ import json
 import re
 
 import pytest
+from prompt_toolkit.output import DummyOutput
 from repl_driver import stub_screen, turn_stub
 
 from js import cli, runtime, screen, screen_scrollback
@@ -42,6 +43,7 @@ class _Screen:
     def __init__(self, script, on_line, on_eof, scrollback, terminal: _Recorder) -> None:
         self.script, self.on_line, self.on_eof = script, on_line, on_eof
         self.scrollback, self.terminal = scrollback, terminal
+        self.output = DummyOutput()
         self.exited: asyncio.Event | None = None
         self.exits = 0
 

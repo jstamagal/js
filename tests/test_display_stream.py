@@ -116,13 +116,14 @@ def test_markdown_off_on_a_terminal_writes_plain_bytes():
 def test_scrollback_live_answer_is_replaced_until_committed():
     scrollback = screen_scrollback.Scrollback()
     scrollback.append("before\n")
-    scrollback.answer_update("a\n")
-    scrollback.answer_update("ab\n")
-    scrollback.answer_commit("AB\n")
-    scrollback.answer_update("next\n")
+    reply = scrollback.reply()
+    reply.update("a\n")
+    reply.update("ab\n")
+    reply.commit("AB\n")
+    reply.update("next\n")
+    reply.commit("NEXT\n")
+    reply.end()
     scrollback.append("after\n")
-    scrollback.answer_commit("NEXT\n")
-    scrollback.flush()
 
     assert scrollback.text == "before\nAB\nNEXT\nafter\n"
 
@@ -131,10 +132,11 @@ def test_scrollback_live_answer_follows_a_collapsing_reasoning_block():
     scrollback = screen_scrollback.Scrollback()
     block = scrollback.reasoning(1)
     block.append("thinking hard\nstill thinking\n")
-    scrollback.answer_update("x\n")
+    reply = scrollback.reply()
+    reply.update("x\n")
     block.answer_started()
-    scrollback.answer_update("xy\n")
-    scrollback.answer_commit("XY\n")
+    reply.update("xy\n")
+    reply.commit("XY\n")
 
     text = scrollback.text
     assert text.endswith("XY\n")
@@ -215,11 +217,11 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
         {"role": "tool", "tool_call_id": None, "content": "ORPHAN_RESULT"},
     ]
     exchanges: list[str] = []
-    for name in ("exchange_open", "exchange_update", "exchange_close"):
-        def record(self, *args, _real=getattr(screen_scrollback.Scrollback, name)):
+    for name in ("open", "update", "close"):
+        def record(self, *args, _real=getattr(screen_scrollback.Exchange, name)):
             exchanges.extend(arg for arg in args if isinstance(arg, str))
             return _real(self, *args)
-        monkeypatch.setattr(screen_scrollback.Scrollback, name, record)
+        monkeypatch.setattr(screen_scrollback.Exchange, name, record)
     run_async(monkeypatch, cfg, [], messages=messages)
     shown = capsys.readouterr().out + "".join(exchanges)
     assert "RESUMED_PROMPT" in shown
@@ -232,14 +234,14 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
 def test_an_open_tool_exchange_is_redrawn_where_it_stands_after_later_text():
     scrollback = screen_scrollback.Scrollback()
     scrollback.append("before\n")
-    span = scrollback.exchange_open("running\n")
+    span = scrollback.exchange("running\n")
     scrollback.append("after\n")
 
-    scrollback.exchange_update(span, "running\nits output\n")
+    span.update("running\nits output\n")
     scrollback.flush()
     assert scrollback.text == "before\nrunning\nits output\nafter\n"
 
-    scrollback.exchange_close(span, "finished\n")
+    span.close("finished\n")
     scrollback.flush()
     assert scrollback.text == "before\nfinished\nafter\n"
 

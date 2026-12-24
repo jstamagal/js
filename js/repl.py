@@ -76,7 +76,6 @@ from . import (
     run_opening,
     runtime,
     screen,
-    screen_scrollback,
     session_catalog,
     session_picker,
     session_store,
@@ -1011,13 +1010,14 @@ class Repl:
             compact=turns.compact_when_idle,
             telemetry=telemetry,
         )
-        scrollback = self._build_screen(build_screen, agents, panel)
+        telemetry.pane = pane = self._build_screen(build_screen, agents, panel)
+        ending.callback(setattr, telemetry, "pane", None)
         ending.enter_context(self._registered(agents))
-        ending.enter_context(screen.capture_stdio(loop, scrollback))
+        ending.enter_context(screen.capture_stdio(pane))
         ending.callback(network_display.install_sink, None)
-        self._print_startup(screen.ScreenLive(loop, scrollback, self.app).width())
+        self._print_startup(pane.width())
         turns.asked.turn_ended()
-        background = [status_bar.tick(self.app, lambda: _bar_turning(sup, windows)),
+        background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
                       self._settings_changes(), self._keepalive.run()]
         if state.mcp_host is not None:
@@ -1040,11 +1040,10 @@ class Repl:
         turns.start()
 
     def _build_screen(self, build_screen: Callable, agents: agents_view.AgentsView,
-                      panel: board_panel.BoardPanel) -> screen_scrollback.Scrollback:
-        """Build the app, with the main chat's turns drawn in its first
-        window, whose scrollback this returns."""
-        state, telemetry, turns, windows = self.state, self.telemetry, self.turns, self.windows
-        loop = turns.sup.loop
+                      panel: board_panel.BoardPanel) -> screen.Pane:
+        """Build the app, with the main chat in its first window, whose pane
+        this returns."""
+        state, turns, windows = self.state, self.turns, self.windows
         if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
             # A band of the screen is drawn a hair off the terminal's own
             # background: ask it for that once, before the screen reads the keys.
@@ -1078,11 +1077,7 @@ class Repl:
         if typed := terminal_background.typed():
             # Keys typed while the terminal answered: the screen reads them first.
             app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
-        telemetry.display_factory = lambda markdown: screen.reply_display(
-            loop, scrollback, app, markdown, sys.stdout.write, sys.stdout.flush)
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
-        return scrollback
+        return windows.windows.main.pane
 
     @contextlib.contextmanager
     def _registered(self, agents: agents_view.AgentsView):
@@ -1182,7 +1177,7 @@ class Repl:
                     if not self._command(text, None):
                         self.turns.send(line)
             else:
-                with screen.writing(shown.scrollback):
+                with screen.writing(shown.pane):
                     handled = self._command(text, shown)
                 if not handled:
                     shown.send(text)
@@ -1336,7 +1331,7 @@ class Repl:
         live = self.state.settings
         count = settings.knob(live, "RESUME_EXCHANGES")
         replay = runtime.Telemetry(None)
-        replay.exchange_factory = self.telemetry.exchange_factory
+        replay.pane = self.telemetry.pane
         context = SimpleNamespace(config=SimpleNamespace(settings=live))
         for kind, part in resume_view.resume_parts(self.state.messages, count if isinstance(count, int) else 0,
                                                    width=width, markdown=display_mod.markdown_enabled(live)):

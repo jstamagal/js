@@ -11,11 +11,11 @@ import contextlib
 import functools
 import subprocess
 import sys
-import threading
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from prompt_toolkit import renderer
 from prompt_toolkit.application import Application, get_app, run_in_terminal
 from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
@@ -68,18 +68,108 @@ from . import (
     text_layout,
 )
 
-# --- status bar ------------------------------------------------------------
+# What prompt_toolkit writes for a frame, given it and the one before.
+_write_changes = renderer._output_screen_diff
 
-# The scrollback that ``sys.stdout`` writes made in this context land in; None
-# is the original conversation's. A subagent's window sets it for that
-# subagent's task, so what it prints lands in its window.
-writing_to: ContextVar[screen_scrollback.Scrollback | None] = ContextVar("js_screen_writing_to", default=None)
+
+def _write_changed_rows(app, output, screen, cursor, color_depth, previous, *args, previous_width, size, **kwargs):
+    """`_write_changes`, which compares two frames cell by cell, with the rows
+    the two share taken out of both: a scrollback row laid out once is the
+    same object in every frame it stays in (`ScrollbackWindow`)."""
+    shared: dict = {}
+    if previous is not None and previous_width == size.columns:
+        rows, before = screen.data_buffer, previous.data_buffer
+        shared = {y: row for y, row in rows.items() if before.get(y) is row}
+        blank: dict = {y: rows.default_factory() for y in shared}
+        rows.update(blank)
+        before.update(blank)
+    result = _write_changes(app, output, screen, cursor, color_depth, previous, *args,
+                            previous_width=previous_width, size=size, **kwargs)
+    screen.data_buffer.update(shared)
+    return result
+
+
+renderer._output_screen_diff = _write_changed_rows
+
+
+
+class _Drawn:
+    """One block of a window as its writer holds it, on any thread: each call
+    is queued on the loop, in order with whatever else the window is sent,
+    and the first one puts the block there (``make``)."""
+
+    def __init__(self, loop, make: Callable[[], object]) -> None:
+        self._loop, self._make = loop, make
+        self._block: object = None
+
+    def __getattr__(self, method: str) -> Callable[..., None]:
+        return functools.partial(self._loop.call_soon_threadsafe, self._call, method)
+
+    def _call(self, method: str, *args) -> None:
+        if self._block is None:
+            self._block = self._make()
+        getattr(self._block, method)(*args)
+
+
+class _Answer(_Drawn):
+    """`display.LiveSurface` over an open reply (`screen_scrollback.Reply`)."""
+
+    def __init__(self, pane: Pane) -> None:
+        super().__init__(pane.loop, pane.scrollback.reply)
+        self.width, self.shown = pane.width, pane.scrollback.on_screen
+
+
+class Pane:
+    """Where one window's turns and commands draw, from any thread. Each call
+    is queued on the loop and asks for no redraw: the scrollback's window does
+    when it is on screen (`Windows`). While a reply streams it is the last
+    thing in the window, and what else is drawn goes above it
+    (`Scrollback._end`)."""
+
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
+        self.loop, self.scrollback, self._app = loop, scrollback, app
+
+    def width(self) -> int:
+        """The columns a line drawn in it may fill."""
+        return max(20, self._app.output.get_size().columns - 1)
+
+    def print(self, text: str) -> None:
+        self.loop.call_soon_threadsafe(self.scrollback.append, text)
+
+    def flush(self) -> None:
+        self.loop.call_soon_threadsafe(self.scrollback.flush)
+
+    def folded(self, folded: str, whole: str) -> None:
+        """A block shown as ``folded`` that the fold keys unfold to ``whole``,
+        as a folded tool row is."""
+        self.exchange().close(folded, whole)
+
+    def reply(self, markdown: bool) -> display.Display:
+        """What one streamed answer draws with: rendered Markdown, else its
+        text as it comes. `Display.end` closes the reply."""
+        answer = _Answer(self)
+        return display.Display(answer.commit, live=answer if markdown else None, on_end=answer.end)
+
+    def reasoning(self, level: int) -> _Drawn:
+        """One stretch of reasoning (`screen_scrollback.ReasoningBlock`)."""
+        return _Drawn(self.loop, lambda: self.scrollback.reasoning(level))
+
+    def exchange(self) -> _Drawn:
+        """One tool exchange (`screen_scrollback.Exchange`): opened when the
+        call starts, redrawn in place while it runs, closed when it ends."""
+        return _Drawn(self.loop, self.scrollback.exchange)
+
+
+# The pane that ``sys.stdout`` writes made in this context land in; None is
+# the original conversation's. A subagent's window sets it for that subagent's
+# task, so what it prints lands in its window.
+writing_to: ContextVar[Pane | None] = ContextVar("js_screen_writing_to", default=None)
 
 
 @contextlib.contextmanager
-def writing(scrollback: screen_scrollback.Scrollback):
-    """Send this context's ``sys.stdout`` writes to ``scrollback``."""
-    token = writing_to.set(scrollback)
+def writing(pane: Pane):
+    """Send this context's ``sys.stdout`` writes to ``pane``."""
+    token = writing_to.set(pane)
     try:
         yield
     finally:
@@ -87,7 +177,8 @@ def writing(scrollback: screen_scrollback.Scrollback):
 
 
 class View:
-    """One window: its number, its name ("" for none), its scrollback, what it
+    """One window: its number, its name ("" for none), its scrollback and the
+    pane that draws there (`Windows.attach`), what it
     shows (``owner``: None for the original conversation, else the object that opened it),
     whether it has output not yet seen (``active``), and the rows it asks for
     on a split screen (``height``; None shares the rows left over)."""
@@ -99,21 +190,13 @@ class View:
         self.owner = owner
         self.active = False
         self.height: int | None = None
-        self.window: Window | None = None
+        self.pane: Pane | None = None
+        self.window = screen_scrollback.ScrollbackWindow(scrollback)
         self.label_window: Window | None = None
-        self.layout_pending = False
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
-        info = self.window.render_info if self.window is not None else None
-        return info.window_height if info is not None else None
-
-
-def _pane_height(rows: int | None) -> Dimension:
-    """Sized panes ask for their rows first. Unsized panes share what is left."""
-    if rows:
-        return Dimension(min=1, max=rows, preferred=rows)
-    return Dimension(min=1, preferred=1)
+        return self.window.rows or None
 
 
 class Windows:
@@ -127,7 +210,8 @@ class Windows:
     ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
     names the window of whatever started a window's owner, for `up`;
     ``left`` hears of each window that leaves the screen and stays open,
-    ``closed`` of each window closed."""
+    ``closed`` of each window closed. Once `attach` has told it the loop and
+    the application, each window has its `Pane`."""
 
     # Ctrl-W then a digit reaches windows 1 to 9; `/window N` and Ctrl-W g
     # reach any number.
@@ -136,11 +220,14 @@ class Windows:
     def __init__(self) -> None:
         self._views: dict[int, View] = {}
         self.main: View | None = None
+        self._screen: tuple | None = None
         self.visible: list[int] = []
         self.current = 1
         # The window that was current before this one, for `back`.
         self.previous: int | None = None
         self.invalidate: Callable[[], None] = lambda: None
+        # Redraw if a line with a clock of its own would now read otherwise.
+        self.refresh: Callable[[], None] = lambda: None
         # The line under each window of a split screen.
         self.label: Callable[[View], str] = lambda view: f"[{view.number}] {view.name}"
         # The sixel pictures drawn on the terminal: the terminal's size, and
@@ -161,10 +248,23 @@ class Windows:
     def set_main(self, scrollback: screen_scrollback.Scrollback) -> None:
         """Window 1 shows ``scrollback``."""
         if self.main is None:
-            self.main = self._views[1] = View(1, scrollback)
+            self.main = self._new(1, scrollback)
             self.visible = [1]
-            scrollback.changed = functools.partial(self._changed, self._views[1])
-            scrollback.on_screen = functools.partial(self._on_screen, self._views[1])
+
+    def _new(self, number: int, scrollback: screen_scrollback.Scrollback, owner=None) -> View:
+        view = self._views[number] = View(number, scrollback, owner)
+        scrollback.changed = functools.partial(self._changed, view)
+        scrollback.on_screen = functools.partial(self._on_screen, view)
+        if self._screen is not None:
+            view.pane = Pane(self._screen[0], scrollback, self._screen[1])
+        return view
+
+    def attach(self, loop, app: Application) -> None:
+        """The windows are on ``app``'s screen, which runs on ``loop``."""
+        self._screen = loop, app
+        self.invalidate = app.invalidate
+        for view in self._views.values():
+            view.pane = Pane(loop, view.scrollback, app)
 
     def view(self, number: int | None = None) -> View | None:
         return self._views.get(self.current if number is None else number)
@@ -187,13 +287,10 @@ class Windows:
         its output marking it active; None when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return None
-        view = View(self._free(), screen_scrollback.Scrollback(), owner)
+        view = self._new(self._free(), screen_scrollback.Scrollback(), owner)
         main = self.main
         view.scrollback.toggle_key = main.scrollback.toggle_key if main is not None else ""
         view.scrollback.choose_keys = main.scrollback.choose_keys if main is not None else ""
-        view.scrollback.changed = functools.partial(self._changed, view)
-        view.scrollback.on_screen = functools.partial(self._on_screen, view)
-        self._views[view.number] = view
         self.invalidate()
         return view
 
@@ -217,8 +314,9 @@ class Windows:
         """Tell ``left`` of each window that was on screen in ``before``
         and is open but off screen now."""
         for number in before:
-            view = self._views.get(number)
-            if view is not None and number not in self.visible:
+            if number not in self.visible:
+                view = self._views[number]
+                view.window.leave()
                 self.left(view)
 
     def _changed(self, view: View) -> None:
@@ -322,6 +420,7 @@ class Windows:
         if self.previous == number:
             self.previous = None
         view = self._views.pop(number)
+        view.window.leave()
         self.invalidate()
         self.closed(view)
         return view
@@ -421,8 +520,7 @@ class Windows:
         scrollback = view.scrollback
         if scrollback.following() or not scrollback.below:
             return False
-        info = view.window.render_info if view.window is not None else None
-        lines = info.displayed_lines if info is not None else None
+        lines = view.window.lines
         return not lines or lines[-1] < scrollback.line_count - 1
 
     def page(self) -> int:
@@ -433,67 +531,53 @@ class Windows:
     # --- the screen's view of a scrollback: scrolling and folds ---------
 
     def shown_lines(self, view: View) -> tuple[int, int] | None:
-        """The first and last visible scrollback line, if the view has been painted."""
-        window = view.window
-        info = window.render_info if window is not None else None
-        if info is None or not self._on_screen(view):
-            return None
-        pending = view.layout_pending
-        if pending:
-            # A second key may arrive before the redraw. Lay out just this
-            # window in memory using the same wrapping as the terminal paint.
-            position = WritePosition(0, 0, info.window_width, info.window_height)
-            window.write_to_screen(Screen(), MouseHandlers(), position, "", False, None)
-            info = window.render_info
-            view.layout_pending = False
-        lines = info.displayed_lines
-        if not lines:
-            return None
-        top, bottom = lines[0], lines[-1]
-        if pending:
-            view.scrollback.mark_on_screen(top, bottom)
-        return top, bottom
+        """The first and last line of its scrollback ``view`` shows; None when
+        it is off the screen or not painted yet."""
+        lines = view.window.lines
+        return (lines[0], lines[-1]) if lines and self._on_screen(view) else None
+
+    def _moved(self, view: View) -> None:
+        """A key moved ``view``: lay it out there now, so that a key read
+        before the next frame acts on what it shows. The frame draws the same
+        rows."""
+        if self.shown_lines(view) is not None:
+            view.window.place()
+            self._mark_fold(view)
 
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
         view = self._views[self.current]
         view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
-        view.layout_pending = True
+        self._moved(view)
 
     def mark_folds(self) -> None:
-        """Place the fold mark of each window on screen for the lines it
-        shows (`Scrollback.mark_on_screen`)."""
+        """Place the fold mark of each window on screen for the lines it shows."""
         for number in self.visible:
-            view = self._views.get(number)
-            if view is None:
-                continue
-            view.layout_pending = False
-            shown = self.shown_lines(view)
-            if shown is not None:
-                view.scrollback.mark_on_screen(*shown)
+            self._mark_fold(self._views[number])
+
+    def _mark_fold(self, view: View) -> None:
+        shown = self.shown_lines(view)
+        if shown is not None:
+            view.scrollback.mark_on_screen(*shown)
 
     def _sixels_shown(self) -> set[tuple[int, int, int]]:
         """Each sixel picture a window on screen shows whole: its number and
         the screen row and column of its first cell."""
         shown: set[tuple[int, int, int]] = set()
         for number in self.visible:
-            view = self._views.get(number)
-            window = view.window if view is not None else None
-            info = window.render_info if window is not None else None
-            if info is None:
-                continue
-            # The rows as the window's ScrollbackControl parsed them for this frame.
-            lex = window.content._fragments
-            cells: dict[int, dict[int, tuple[int, int]]] = {}
-            for line in dict.fromkeys(info.displayed_lines):
-                for picture, row, column in media_preview.sixel_marks(lex(view.scrollback.line(line))):
-                    where = info._rowcol_to_yx.get((line, column))
-                    if where is not None:
-                        cells.setdefault(picture, {})[row] = where
-            for picture, rows in cells.items():
-                top = rows.get(0)
-                if top is not None and all(rows.get(row) == (top[0] + row, top[1])
-                                           for row in range(media_preview.sixel_rows(picture))):
+            view = self._views[number]
+            window = view.window
+            starts: dict[int, dict[int, tuple[int, int]]] = {}
+            for y, (line, row) in enumerate(zip(window.lines, window.shown), window.y):
+                if "\x1b[8;38;2;" not in view.scrollback.line(line):
+                    continue
+                cells = [(row[x].style, " " if row[x].char == " " else "x") for x in range(window.columns)]
+                for picture, part, column in media_preview.sixel_marks(cells):
+                    starts.setdefault(picture, {}).setdefault(part, (y, column))
+            for picture, parts in starts.items():
+                top = parts.get(0)
+                if top is not None and all(parts.get(part) == (top[0] + part, top[1])
+                                           for part in range(media_preview.sixel_rows(picture))):
                     shown.add((picture, *top))
         return shown
 
@@ -529,7 +613,7 @@ class Windows:
         row = self._row_of(view, block)
         view.scrollback.toggle(block)
         self._keep(view, block, row)
-        view.layout_pending = True
+        self._moved(view)
         return True
 
     def fold_step(self, step: int) -> bool:
@@ -553,8 +637,8 @@ class Windows:
         if row is not None:
             self._keep(view, block, row)
         elif anchor is not None:
-            self._show_from(view, view.scrollback.anchored_line(anchor))
-        view.layout_pending = True
+            view.window.show_from(view.scrollback.anchored_line(anchor))
+        self._moved(view)
         return True
 
     def _row_of(self, view: View, block) -> int | None:
@@ -566,43 +650,15 @@ class Windows:
             return None
         if start < shown[0]:
             return 0 if block in view.scrollback.folds_on_screen(*shown) else None
-        return view.window.render_info.input_line_to_visible_line.get(start)
+        return view.window.lines.index(start)
 
     def _keep(self, view: View, block, row: int | None) -> None:
         """Scroll ``view`` so ``block``'s first line is on screen row ``row``,
         the cursor on the last line that fits under it; the view follows
         the tail when that is the last line. Nothing when ``row`` is None."""
-        if row is None:
-            return
         start = view.scrollback.first_line(block)
-        if start is None:
-            return
-        rows = self._line_height(view.window)
-        top, above = start, 0
-        while top > 0 and above + rows(top - 1) <= row:
-            above += rows(top - 1)
-            top -= 1
-        self._show_from(view, top)
-
-    @staticmethod
-    def _line_height(window: Window) -> Callable[[int], int]:
-        info = window.render_info
-        width = info.window_width
-        content = window.content.create_content(width, info.window_height)
-        return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
-
-    def _show_from(self, view: View, top: int, height: int | None = None) -> None:
-        """Show a page from ``top``, with the cursor on its last full line;
-        ``height`` is the window's rows when the next frame gives it others."""
-        window = view.window
-        height = window.render_info.window_height if height is None else height
-        rows = self._line_height(window)
-        window.vertical_scroll, window.vertical_scroll_2 = top, 0
-        line, used, last = top, 0, view.scrollback.line_count - 1
-        while line <= last and used + rows(line) <= height:
-            used += rows(line)
-            line += 1
-        view.scrollback.hold(max(top, line - 1))
+        if row is not None and start is not None:
+            view.window.keep(start, row)
 
     def keep_bottom(self, rows: int) -> None:
         """``rows`` rows are taken from the top of the scrollback region (given
@@ -611,49 +667,31 @@ class Windows:
         panel. A window that follows the tail keeps its bottom anyway; with
         more than one window on screen, which one gives up the rows is the
         layout's, and nothing is moved."""
-        views = [self._views[n] for n in self.visible if n in self._views] or [self.main]
+        views = [self._views[n] for n in self.visible]
         if len(views) != 1 or not rows:
             return
-        view = views[0]
-        window = view.window
-        info = window.render_info if window is not None else None
-        if info is None or not info.displayed_lines or view.scrollback.following():
-            return
-        line_rows = self._line_height(window)
-        top, moved, last = info.displayed_lines[0], 0, view.scrollback.line_count - 1
-        if rows > 0:
-            while moved < rows and top < last:
-                moved += line_rows(top)
-                top += 1
-        else:
-            while moved < -rows and top > 0:
-                top -= 1
-                moved += line_rows(top)
-        self._show_from(view, top, max(1, info.window_height - rows))
+        window = views[0].window
+        if window.lines and not window.scrollback.following():
+            window.shift(rows)
 
-    def container(self, make: Callable[[screen_scrollback.Scrollback], Window]) -> DynamicContainer:
+    def container(self, watched: Callable[..., Callable]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
-        keeping its own prompt_toolkit Window (and so its own scroll
-        position). Only the windows drawn read rows of their scrollback."""
-        def pane(view: View, *, split: bool = True) -> Window:
-            if view.window is None:
-                view.window = make(view.scrollback)
-            view.window.height = _pane_height(view.height if split else None)
+        keeping its own window (and so its own scroll position). Only the
+        windows drawn read rows of their scrollback. ``watched`` wraps the
+        text of a line whose clock runs by itself."""
+        def pane(view: View, *, split: bool = True) -> screen_scrollback.ScrollbackWindow:
+            view.window.height = view.height if split else None
             return view.window
 
         def label(view: View) -> Window:
             if view.label_window is None:
-                def text():
-                    try:
-                        return ANSI(self.label(view))
-                    except Exception:  # noqa: BLE001 - a label must never take the screen down
-                        return f"[{view.number}]"
-                view.label_window = Window(FormattedTextControl(text), height=1, style="class:status")
+                text = watched(lambda: self.label(view), f"[{view.number}]")
+                view.label_window = Window(FormattedTextControl(lambda: ANSI(text())), height=1, style="class:status")
             return view.label_window
 
-        def current() -> HSplit | Window:
-            views = [self._views[n] for n in self.visible if n in self._views] or [self.main]
+        def current() -> HSplit | screen_scrollback.ScrollbackWindow:
+            views = [self._views[n] for n in self.visible]
             if len(views) == 1:
                 return pane(views[0], split=False)
             rows = get_app().output.get_size().rows
@@ -670,158 +708,31 @@ class Windows:
         return DynamicContainer(current)
 
 
-# The writers below change a scrollback on the loop and ask for no redraw:
-# the scrollback's window does that when it is on screen (`Windows`).
-
-
-class ScreenReasoningDisplay:
-    """Schedule reasoning and ordinary stdout writes on the same loop queue."""
-
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, level: int) -> None:
-        self._loop, self._scrollback = loop, scrollback
-        self._level = level
-        self._block: screen_scrollback.ReasoningBlock | None = None
-
-    def _apply(self, method: str, *args) -> None:
-        if self._block is None:
-            self._block = self._scrollback.reasoning(self._level)
-        getattr(self._block, method)(*args)
-
-    def append(self, text: str) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "append", text)
-
-    def answer_started(self) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "answer_started")
-
-    def finish(self, tokens: int | None = None) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "finish", tokens)
-
-
-class ScreenLive:
-    """`display.LiveSurface` over the scrollback. Calls are queued on the loop
-    in the same order as ordinary stdout writes."""
-
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
-        self._loop, self._scrollback, self._app = loop, scrollback, app
-
-    def width(self) -> int:
-        try:
-            return max(20, self._app.output.get_size().columns - 1)
-        except Exception:  # noqa: BLE001 - output not attached yet
-            return 79
-
-    def _apply(self, method: str, rendered: str) -> None:
-        getattr(self._scrollback, method)(rendered)
-
-    def shown(self) -> bool:
-        return self._scrollback.on_screen()
-
-    def update(self, rendered: str) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "answer_update", rendered)
-
-    def commit(self, rendered: str) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "answer_commit", rendered)
-
-
-def reply_display(loop, scrollback: screen_scrollback.Scrollback, app: Application, markdown: bool,
-                  write: Callable[[str], object], flush: Callable[[], None]) -> display.Display:
-    """The Display one streamed reply draws in ``scrollback`` with: rendered
-    Markdown on a `ScreenLive` when ``markdown``, else the text through
-    ``write``. From now until its `end`, notices for ``scrollback`` wait
-    (`Scrollback.notice`). Its calls are queued on the loop in the same order
-    as ordinary stdout writes; the notices a reply's end lets through ask for
-    their own redraw (`Scrollback.changed`)."""
-    loop.call_soon_threadsafe(scrollback.reply_open)
-    return display.Display(write, live=ScreenLive(loop, scrollback, app) if markdown else None, flush=flush,
-                           on_end=lambda: loop.call_soon_threadsafe(scrollback.reply_close))
-
-
-class ScreenExchange:
-    """One tool exchange on the scrollback: drawn when the call starts,
-    redrawn in place while it runs, and replaced by the finished exchange when
-    it ends. Calls are queued on the loop in the same order as ordinary stdout
-    writes."""
-
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
-        self._loop, self._scrollback = loop, scrollback
-        self._span: screen_scrollback.AnswerSpan | None = None
-
-    def _open(self, rendered: str) -> None:
-        self._span = self._scrollback.exchange_open(rendered)
-
-    def _close(self, rendered: str, expanded: str | screen_scrollback.Whole | None) -> None:
-        if self._span is None:
-            self._span = self._scrollback.exchange_open(rendered)
-        self._scrollback.exchange_close(self._span, rendered, expanded)
-
-    def _update(self, rendered: str, expanded: str | screen_scrollback.Whole | None) -> None:
-        if self._span is not None:
-            self._scrollback.exchange_update(self._span, rendered, expanded)
-
-    def open(self, rendered: str) -> None:
-        self._loop.call_soon_threadsafe(self._open, rendered)
-
-    def update(self, rendered: str, expanded: str | screen_scrollback.Whole | None = None) -> None:
-        """Redraw the running exchange; ``expanded`` is the whole form of the
-        calls in it that have returned."""
-        self._loop.call_soon_threadsafe(self._update, rendered, expanded)
-
-    def close(self, rendered: str, expanded: str | screen_scrollback.Whole | None = None) -> None:
-        """Finish the exchange; ``expanded`` is its whole form when ``rendered``
-        is folded."""
-        self._loop.call_soon_threadsafe(self._close, rendered, expanded)
-
-
 class _ScreenStdout:
-    """`sys.stdout` for the life of the app. Writes from executor threads are
-    marshalled onto the loop; the app repaints on its own schedule."""
+    """`sys.stdout` for the life of the app: what is written lands in the pane
+    of the context it is written in, else in ``pane``."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, scrollback: screen_scrollback.Scrollback, real) -> None:
-        self._loop = loop
-        self._scrollback = scrollback
+    def __init__(self, pane: Pane, real) -> None:
+        self._pane = pane
         self._real = real
         self.encoding = getattr(real, "encoding", "utf-8")
 
-    def _target(self) -> screen_scrollback.Scrollback:
-        return writing_to.get() or self._scrollback
+    @property
+    def pane(self) -> Pane:
+        return writing_to.get() or self._pane
 
     def write(self, s: str) -> int:
-        self._loop.call_soon_threadsafe(self._target().append, s)
+        self.pane.print(s)
         return len(s)
 
     def flush(self) -> None:
-        self._loop.call_soon_threadsafe(self._target().flush)
+        self.pane.flush()
 
     def isatty(self) -> bool:
         return True
 
     def fileno(self) -> int:
         return self._real.fileno()
-
-    def write_folded(self, folded: str, whole: str) -> None:
-        """A block shown as ``folded`` that the fold keys unfold to
-        ``whole``, as a folded tool row is."""
-        self._loop.call_soon_threadsafe(self._fold, self._target(), folded, whole)
-
-    def _fold(self, scrollback: screen_scrollback.Scrollback, folded: str, whole: str) -> None:
-        span = scrollback.exchange_open(folded)
-        scrollback.exchange_close(span, folded, whole)
-
-    def write_notice(self, text: str) -> None:
-        """A notice line, held while a reply streams in its window
-        (`Scrollback.notice`)."""
-        self._loop.call_soon_threadsafe(self._target().notice, text)
-
-
-def drawing_into(telemetry, loop, scrollback: screen_scrollback.Scrollback, app):
-    """``telemetry`` with its answer, reasoning and tool exchanges drawn in
-    ``scrollback``, as a window other than the main one draws them."""
-    out = _ScreenStdout(loop, scrollback, sys.__stdout__)
-    telemetry.reasoning_factory = lambda level: ScreenReasoningDisplay(loop, scrollback, level)
-    telemetry.display_factory = lambda markdown: reply_display(loop, scrollback, app, markdown, out.write, out.flush)
-    telemetry.exchange_factory = lambda: ScreenExchange(loop, scrollback)
-    telemetry.lock = threading.RLock()
-    return telemetry
 
 
 class InputEditor:
@@ -1031,23 +942,9 @@ def build_app(
         key = msgs.describe_keys(sequences[0]) if sequences else ""
         return ANSI(msgs.EXIT_ARMED.body(key=key))
 
-    def _fold(act: Callable[[], bool]):
-        def handler(event) -> None:
-            if act():
-                event.app.invalidate()
-        return handler
-
-    def _switch(number: int):
-        def handler(event) -> None:
-            if windows.switch(number):
-                event.app.invalidate()
-        return handler
-
-    def _window(act: Callable[[], object]):
-        def handler(event) -> None:
-            act()
-            event.app.invalidate()
-        return handler
+    def _act(act: Callable[..., object], *args) -> Callable:
+        # A frame follows every key's handler: prompt_toolkit asks for it.
+        return lambda event: act(*args)
 
     def _window_command(line: str):
         def handler(event) -> None:
@@ -1063,10 +960,14 @@ def build_app(
         event.app.layout.focus(input_buffer)
         event.app.vi_state.input_mode = InputMode.INSERT
 
-    def _window_active() -> None:
+    def _window_active(event) -> None:
         number = windows.next_active()
         if number is not None:
             windows.switch(number)
+
+    def _window_back(event) -> None:
+        if windows.previous is not None:
+            windows.switch(windows.previous)
 
     def _tab(event) -> None:
         # The first Tab fills in what every match shares and lists them all;
@@ -1092,105 +993,113 @@ def build_app(
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
-        "fold_toggle": Handler(_fold(windows.fold_toggle)),
-        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1))),
-        "fold_next": Handler(_fold(lambda: windows.fold_step(1))),
-        "fold_all": Handler(_fold(windows.fold_all)),
+        "fold_toggle": Handler(_act(windows.fold_toggle)),
+        "fold_previous": Handler(_act(windows.fold_step, -1)),
+        "fold_next": Handler(_act(windows.fold_step, 1)),
+        "fold_all": Handler(_act(windows.fold_all)),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
         "scroll_up": Handler(lambda event: windows.scroll(-windows.page())),
         "scroll_down": Handler(lambda event: windows.scroll(windows.page())),
         "complete": Handler(_tab),
-        **{f"window_{n}": Handler(_switch(n)) for n in range(1, Windows.KEYED + 1)},
-        "window_focus_next": Handler(_window(windows.focus_next), Condition(lambda: len(windows.visible) > 1)),
-        "window_next": Handler(_window(lambda: windows.cycle(1))),
-        "window_previous": Handler(_window(lambda: windows.cycle(-1))),
-        "window_back": Handler(_window(lambda: windows.previous is not None and windows.switch(windows.previous))),
-        "window_active": Handler(_window(_window_active)),
-        "window_up": Handler(_window(windows.up)),
+        **{f"window_{n}": Handler(_act(windows.switch, n)) for n in range(1, Windows.KEYED + 1)},
+        "window_focus_next": Handler(_act(windows.focus_next), Condition(lambda: len(windows.visible) > 1)),
+        "window_next": Handler(_act(windows.cycle, 1)),
+        "window_previous": Handler(_act(windows.cycle, -1)),
+        "window_back": Handler(_window_back),
+        "window_active": Handler(_window_active),
+        "window_up": Handler(_act(windows.up)),
         "window_goto": Handler(_window_goto),
         "window_list": Handler(_window_command("/window")),
         "window_keys": Handler(_window_command("/window keys")),
-        "window_hide": Handler(_window(windows.hide)),
-        "window_kill": Handler(_window(lambda: windows.kill(windows.current))),
+        "window_hide": Handler(_act(windows.hide)),
+        "window_kill": Handler(lambda event: windows.kill(windows.current)),
         # Without an agents pane the agents key does nothing.
         "agents": Handler(lambda event: None),
     }
-    agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, lambda: frame["pane"])
+    # What each text that changes by itself (a clock, a spinner, a setting)
+    # read when the last frame drew it.
+    drawn: dict[Callable[[], object], object] = {}
+
+    def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
+        def read() -> object:
+            try:
+                return text()
+            except Exception:  # noqa: BLE001 - a line of its own must never take the screen down
+                return broken
+
+        def draw() -> object:
+            drawn[read] = value = read()
+            return value
+        return draw
+
+    def _refresh() -> None:
+        """Ask for a frame when one of those texts reads otherwise now."""
+        if any(text() != value for text, value in list(drawn.items())):
+            windows.invalidate()
+
+    agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     scrollback.toggle_key, scrollback.choose_keys = screen_scrollback.fold_key_names(keymap)
 
-    def _status_text():
-        try:
-            columns = get_app().output.get_size().columns
-            focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
-            if focused is not None:
-                # The pane's keys stand in for the bar while it has the focus.
-                return text_layout.elide(focused.keys(columns), columns)
-            return ANSI(status(columns))
-        except Exception:  # noqa: BLE001 — the bar must never take the screen down
-            return " "
+    @_watched
+    def _status_text() -> str:
+        columns = _screen_size().columns
+        focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
+        if focused is not None:
+            # The pane's keys stand in for the bar while it has the focus.
+            return text_layout.elide(focused.keys(columns), columns)
+        return status(columns)
 
-    def _topbar_text():
-        try:
-            columns = get_app().output.get_size().columns
-            line = topbar(columns) if topbar is not None else None
-            return ANSI(line) if line else " "
-        except Exception:  # noqa: BLE001 — the bar must never take the screen down
-            return " "
+    @_watched
+    def _topbar_text() -> str:
+        line = topbar(_screen_size().columns) if topbar is not None else None
+        return line or " "
 
-    def _topbar_shown() -> bool:
-        try:
-            return topbar is not None and status_bar.topbar_format() is not None
-        except Exception:  # noqa: BLE001
-            return False
-
-    # The bar's style sheet and the screen's own style, resolved from the
-    # colour settings once a frame (`_before_render`); prompt_toolkit asks
-    # for them two or three times while it draws one.
+    # What the settings say of a frame: its style sheet, whether it has a top
+    # bar, the editing mode and the redraw cap.
     frame: dict = {}
 
-    def _resolve_colours() -> None:
-        try:
-            colours = status_bar.status_style()
-        except Exception:  # noqa: BLE001
-            colours = ""
-        frame["sheet"] = status_bar.status_style_sheet(colours)
-        frame["screen"] = status_bar.screen_style()
-        frame["pane"] = status_bar.pane_style()
-        frame["board"] = status_bar.board_style()
+    def _settings() -> dict:
+        cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
+        return {"sheet": status_bar.status_style_sheet(status_bar.status_style()),
+                "topbar": topbar is not None and status_bar.topbar_format() is not None,
+                "editing": EditingMode.VI if editing_mode() == "vi" else EditingMode.EMACS,
+                "interval": 1.0 / cap if cap > 0 else None}
 
-    _resolve_colours()
+    # Settings it cannot read leave the frame as it was.
+    _frame_settings = _watched(_settings, {})
+    frame.update(_frame_settings())
 
     def _input_height() -> Dimension:
-        try:
-            rows = get_app().output.get_size().rows
-        except Exception:  # noqa: BLE001 - output not attached yet
-            rows = 24
-        return Dimension(min=1, max=max(10, rows // 2))
+        return Dimension(min=1, max=max(10, _screen_size().rows // 2))
 
+    @_watched
     def _prompt() -> str:
         return prompt() if callable(prompt) else prompt
+
+    def _before_input(lineno: int, wrap: int):
+        shown = _prompt()
+        return to_formatted_text(ANSI(shown if lineno == 0 and not wrap else " " * text_layout.cells(shown)))
 
     layout = Layout(
         FloatContainer(
             HSplit([
                 ConditionalContainer(
-                    Window(FormattedTextControl(_topbar_text), height=1, style="class:status"),
-                    filter=Condition(_topbar_shown),
+                    Window(FormattedTextControl(lambda: ANSI(_topbar_text())), height=1, style="class:status"),
+                    filter=Condition(lambda: frame["topbar"]),
                 ),
-                *([_board_panel(board, lambda: frame["board"])] if board is not None else []),
-                windows.container(lambda shown: Window(screen_scrollback.ScrollbackControl(shown), wrap_lines=True)),
+                *([_board_panel(board, _watched, _watched(status_bar.board_style))] if board is not None else []),
+                windows.container(_watched),
                 *([agents_pane] if agents_pane is not None else []),
-                Window(FormattedTextControl(_status_text), height=1, style="class:status"),
+                Window(FormattedTextControl(lambda: ANSI(_status_text())), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,
                                      input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
                                      search_buffer_control=search_toolbar.control,
                                      lexer=None),
                        # A long line wraps; the box grows to half the screen before it scrolls.
                        height=_input_height, dont_extend_height=True, wrap_lines=True,
-                       get_line_prefix=lambda lineno, wrap: to_formatted_text(ANSI(_prompt() if lineno == 0 and not wrap
-                                                                                   else " " * text_layout.cells(_prompt())))),
+                       get_line_prefix=_before_input),
                 ConditionalContainer(
                     Window(FormattedTextControl(_exit_hint), height=1),
                     filter=Condition(lambda: bool(armed)),
@@ -1201,32 +1110,22 @@ def build_app(
                     filter=has_focus(ex_buffer),
                 ),
                 search_toolbar,
-            ], style=lambda: frame["screen"]),
+            ], style=_watched(status_bar.screen_style)),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
                           content=MultiColumnCompletionsMenu())],
         ),
         focused_element=input_buffer,
     )
-    def _editing_mode() -> EditingMode:
-        return EditingMode.VI if editing_mode() == "vi" else EditingMode.EMACS
-
-    def _redraw_interval() -> float | None:
-        cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
-        return 1.0 / cap if cap > 0 else None
-
     # Whether the frame being drawn starts from a clean screen.
     erased = [False]
 
     def _before_render(app: Application) -> None:
-        app.editing_mode = _editing_mode()
-        app.min_redraw_interval = _redraw_interval()
-        _resolve_colours()
+        drawn.clear()
+        frame.update(_frame_settings())
+        app.editing_mode, app.min_redraw_interval = frame["editing"], frame["interval"]
         if board is not None:
             # The board panel grew or shrank: what the window shows stays on its rows.
-            try:
-                rows = board.rows(app.output.get_size().rows)
-            except Exception:  # noqa: BLE001 - the panel must never take the screen down
-                rows = 0
+            rows = board.rows(app.output.get_size().rows)
             moved, frame["board_rows"] = rows - frame.get("board_rows", 0), rows
             if moved:
                 windows.keep_bottom(moved)
@@ -1246,14 +1145,14 @@ def build_app(
         # Truecolor always: on TERM=linux prompt_toolkit would otherwise pick
         # 4-bit and snap the bar's hex to the nearest of sixteen colours.
         color_depth=ColorDepth.DEPTH_24_BIT,
-        editing_mode=_editing_mode(),
+        editing_mode=frame["editing"],
         before_render=_before_render,
         after_render=_after_render,
         full_screen=True,
         mouse_support=False,
-        min_redraw_interval=_redraw_interval(),
+        min_redraw_interval=frame["interval"],
     )
-    windows.invalidate = app.invalidate
+    windows.invalidate, windows.refresh = app.invalidate, _refresh
 
     def _to_terminal(text: str) -> None:
         def write() -> None:
@@ -1312,38 +1211,30 @@ def pane_keys(pane: msgs.Message, table, columns: int) -> str:
 
 
 
-def _board_panel(board, style: Callable[[], str]) -> ConditionalContainer:
+def _screen_size() -> Size:
+    return get_app().output.get_size()
+
+
+def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
     """The board panel at the top of the screen: ``board``'s rows on
     ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
     one row a message; hidden while it has none to show."""
 
-    def _size() -> tuple[int, int]:
-        try:
-            size = get_app().output.get_size()
-            return size.columns, size.rows
-        except Exception:  # noqa: BLE001 - output not attached yet
-            return 80, 24
-
     def _rows() -> int:
-        try:
-            return board.rows(_size()[1])
-        except Exception:  # noqa: BLE001 - the panel must never take the screen down
-            return 0
+        return board.rows(_screen_size().rows)
 
-    def _text():
-        columns, rows = _size()
-        try:
-            return ANSI("\n".join(board.lines(columns, rows)))
-        except Exception:  # noqa: BLE001
-            return [("", " ")]
+    @watched
+    def _text() -> str:
+        size = _screen_size()
+        return "\n".join(board.lines(size.columns, size.rows))
 
-    panel = Window(FormattedTextControl(_text), height=lambda: Dimension.exact(max(1, _rows())),
+    panel = Window(FormattedTextControl(lambda: ANSI(_text())), height=lambda: Dimension.exact(max(1, _rows())),
                    dont_extend_height=True, wrap_lines=False, style=style)
     return ConditionalContainer(panel, filter=Condition(lambda: _rows() > 0))
 
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
-                 style: Callable[[], str]) -> ConditionalContainer:
+                 watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
     """The agents pane: a title rule over ``agents`` rendered to fit, half
     the screen at most, or all but a few rows of it while its keys' help or
     an opened row needs them, every row of it on ``style`` (COLOR_PANE_BG), with
@@ -1351,34 +1242,25 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     keys meanwhile. Adds the agents key's handler to ``handlers`` and the
     pane to ``panes``."""
 
-    def _size() -> tuple[int, int]:
-        try:
-            size = get_app().output.get_size()
-            return size.columns, size.rows
-        except Exception:  # noqa: BLE001 - output not attached yet
-            return 80, 24
-
     def _most(rows: int) -> int:
         # What the screen spares it: its title, the status bar, the input
         # line and a row of the window above it stay on screen.
         return max(3, rows - 4)
 
+    @watched
     def _text():
-        columns, rows = _size()
-        try:
-            return agents.fragments(columns, max(3, rows // 2 - 1), _most(rows))
-        except Exception:  # noqa: BLE001 - the pane must never take the screen down
-            return [("", " ")]
+        size = _screen_size()
+        return agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows))
 
     def _title():
         # A rule across the pane's top naming it, as a window's label names
         # the window under it.
         lead = f"── {msgs.AGENTS_TITLE.words()} "
-        return [("bold", lead + "─" * max(0, _size()[0] - text_layout.cells(lead)))]
+        return [("bold", lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead)))]
 
     kb = KeyBindings()
     control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
-    pane = Window(control, height=lambda: Dimension(min=1, max=_most(_size()[1])),
+    pane = Window(control, height=lambda: Dimension(min=1, max=_most(_screen_size().rows)),
                   dont_extend_height=True, wrap_lines=False)
     title = Window(FormattedTextControl(_title), height=1)
 
@@ -1496,10 +1378,10 @@ def snapshot(app: Application) -> str:
 
 
 class capture_stdio:
-    """Route sys.stdout/sys.stderr into the scrollback while the app runs."""
+    """Route sys.stdout/sys.stderr into ``pane`` while the app runs."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
-        self._proxy = _ScreenStdout(loop, scrollback, sys.__stdout__)
+    def __init__(self, pane: Pane) -> None:
+        self._proxy = _ScreenStdout(pane, sys.__stdout__)
 
     def __enter__(self):
         self._saved = (sys.stdout, sys.stderr)
