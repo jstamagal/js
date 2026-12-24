@@ -15,7 +15,7 @@ from js.toolkit import tool_screen
 from js.toolkit.presentation import command_counts
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
-NOTHING_QUIET = {"TOOLS_QUIET": []}
+NOTHING_QUIET = {"TOOL_QUIET": []}
 UNKNOWN = "mcp_unknown_tool"
 SHELL_RESULT = "{out}\n[exit {code}, 0.3s]"
 PATCHED = ("patched /tmp/a.py (1 edit, hash abc123)\n--- a/x\n+++ b/x\n"
@@ -64,7 +64,7 @@ def test_an_unknown_tool_shows_its_path_lists_its_arguments_and_shows_its_result
 
 
 def test_read_shows_its_path_its_range_apart_and_its_result_as_numbered_file_rows():
-    """The range stays off the argument list below TOOLS_DISPLAY 3."""
+    """The range stays off the argument list below TOOL_DISPLAY 3."""
     args = {"file_path": "/srv/data/notes.txt", "start_line": 4, "end_line": 6}
     rows = _rows("read", args, READ_RESULT, level=3)
     header = _header(_rows("read", args, READ_RESULT, level=2))
@@ -76,7 +76,7 @@ def test_read_shows_its_path_its_range_apart_and_its_result_as_numbered_file_row
 
 
 def test_patch_shows_its_result_as_a_numbered_diff_and_leaves_the_edit_text_off_the_header():
-    """Below TOOLS_DISPLAY 3, which lists every argument whole."""
+    """Below TOOL_DISPLAY 3, which lists every argument whole."""
     args = {"file_path": "/srv/a.py", "old_string": "old text", "new_string": "new text"}
     for level in (1, 3):
         rows = _rows("patch", args, PATCHED, level=level)
@@ -213,5 +213,5 @@ def test_skill_shows_its_name():
 
 
 def test_a_quiet_call_of_any_tool_is_one_row():
-    rows = _rows("read", {"file_path": "/srv/n.txt"}, READ_RESULT, level=1, settings={"TOOLS_QUIET": ["read"]})
+    rows = _rows("read", {"file_path": "/srv/n.txt"}, READ_RESULT, level=1, settings={"TOOL_QUIET": ["read"]})
     assert len(rows) == 1 and "/srv/n.txt" in rows[0]

@@ -248,10 +248,10 @@ REGISTRY: tuple[SettingSpec, ...] = (
     # --- display: /fset entries ---
     SettingSpec("REASONING_DISPLAY", "int"),
     SettingSpec("NET_DISPLAY", "int"),
-    SettingSpec("TOOLS_DISPLAY", "int"),
-    SettingSpec("TOOLS_QUIET", "json"),
+    SettingSpec("TOOL_DISPLAY", "int"),
+    SettingSpec("TOOL_QUIET", "json"),
     SettingSpec("SHELL_QUIET", "json"),
-    SettingSpec("TOOLS_PREVIEW_LINES", "int"),
+    SettingSpec("TOOL_PREVIEW_LINES", "int"),
     SettingSpec("GENERATE_PREVIEW", "str"),
     SettingSpec("GENERATE_PREVIEW_ROWS_MAX", "int"),
     SettingSpec("MARKDOWN", "bool"),

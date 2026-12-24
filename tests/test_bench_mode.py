@@ -194,7 +194,7 @@ def test_bench_tools_keep_telemetry_order_and_unknown_marker(tmp_path, monkeypat
     async def turn(cfg, system, messages, telemetry, **kw):
         assert kw["trace_override"] is True
         assert cfg.settings["REASONING_DISPLAY"] == 3
-        assert cfg.settings["TOOLS_DISPLAY"] == 3
+        assert cfg.settings["TOOL_DISPLAY"] == 3
         assert cfg.settings["MARKDOWN"] is False
         for kind, name in [("tool_ok", "read"), ("tool_error", "write"),
                            ("tool_exception", "write"), ("tool_unknown", "shell"),
@@ -286,8 +286,8 @@ def test_bench_parallel_calls_keep_model_order_and_full_output(tmp_path, monkeyp
                                  finish_reason="stop", assistant_message=ai.assistant_message("**raw markdown**"))
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
     assert cli.main(["--bench", "jokertest", "--extra", "PARALLEL_TOOLS_MAX=2",
-                     "--extra", "REASONING_DISPLAY=0", "--extra", "TOOLS_DISPLAY=0",
-                     "--extra", "TOOLS_PREVIEW_LINES=1", "--extra", "MARKDOWN=on"]) == 0
+                     "--extra", "REASONING_DISPLAY=0", "--extra", "TOOL_DISPLAY=0",
+                     "--extra", "TOOL_PREVIEW_LINES=1", "--extra", "MARKDOWN=on"]) == 0
     captured = capsys.readouterr()
     assert completed == ["fast", "slow"]
     assert "full-output-39" in captured.out

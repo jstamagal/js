@@ -128,7 +128,7 @@ Synchronous leaf tools run in dispatch threads; read-only groups can run in
 parallel.
 
 Each child says when it starts and when it ends, one line each, on stderr in
-`-p` and in the REPL's scrollback, whatever `TOOLS_DISPLAY` is:
+`-p` and in the REPL's scrollback, whatever `TOOL_DISPLAY` is:
 
 ```
 *** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-5 effort medium  window 4

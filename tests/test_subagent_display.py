@@ -98,7 +98,7 @@ def test_a_subagents_kernel_cell_never_draws_in_window_1(monkeypatch, tmp_path, 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("JS_WINDOW_MAX", window_max)
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
-    monkeypatch.setenv("JS_TOOLS_DISPLAY", "2")  # at 1 a cell is only counted
+    monkeypatch.setenv("JS_TOOL_DISPLAY", "2")  # at 1 a cell is only counted
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)

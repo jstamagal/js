@@ -50,21 +50,21 @@ class Presentation:
     lexer: str | None = None
     # The body is a file's text: numbered rows, even when it is one line.
     body_is_file: bool = False
-    # Arguments the header leaves out below TOOLS_DISPLAY 3: text the result's
+    # Arguments the header leaves out below TOOL_DISPLAY 3: text the result's
     # diff or the header's note shows.
     unlisted: tuple[str, ...] = ()
     # The argument holding what the call says: left off the header and shown
-    # at TOOLS_DISPLAY 1 in place of the result, which only acknowledges it.
+    # at TOOL_DISPLAY 1 in place of the result, which only acknowledges it.
     said: str | None = None
     # The dim note the header opens its other arguments with: "range", the
     # line or byte range read; "lines", the body's line count; "edits", how
     # many `edits` the call carries.
     note: str | None = None
-    # What TOOLS_DISPLAY 1 shows of a call (`call_kind`): "loud", "command"
+    # What TOOL_DISPLAY 1 shows of a call (`call_kind`): "loud", "command"
     # or "diff".
     kind: str = "loud"
     # The row of a call made only to look at or steer the caller's own work,
-    # its bookkeeping: TOOLS_DISPLAY 1 shows such a call as one row, the
+    # its bookkeeping: TOOL_DISPLAY 1 shows such a call as one row, the
     # tool's name and then `row(args, text)`, what the call did and how it
     # came out, its result folded behind the fold_toggle key. ``text``
     # is None while the call runs, then its result's text. None for a call

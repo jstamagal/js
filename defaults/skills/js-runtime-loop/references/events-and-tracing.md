@@ -160,7 +160,7 @@ everything.
 | Flag / setting | Effect |
 |---|---|
 | `TRACE` (default on) | run line + tool exchanges on the console; `trace_override=` per turn |
-| `--debug` | TOOLS_DISPLAY, NET_DISPLAY and REASONING_DISPLAY at 3 (an `--extra` still wins); `-p` also shows each user line, the trace and the streamed answer on stdout, and does not print the answer again at the end. Writes no file |
+| `--debug` | TOOL_DISPLAY, NET_DISPLAY and REASONING_DISPLAY at 3 (an `--extra` still wins); `-p` also shows each user line, the trace and the streamed answer on stdout, and does not print the answer again at the end. Writes no file |
 | `-d` | ignored |
 | `--debug-file PATH` | the request trace, appended to PATH (`debug_trace.open_trace`), in `-p` and the REPL; can't be combined with `--debug` |
 | `REASONING_DISPLAY` 0-3 (0) | how much reasoning the console shows |

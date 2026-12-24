@@ -115,7 +115,7 @@ def test_every_fallback_printer_writes_plain_text_to_a_stream_that_is_not_a_term
     telemetry = runtime.Telemetry(None)
     ConsoleSink(telemetry).emit(output.event("run_line", fields=["model=m", "ctx=1"]))
     context = ToolContext()
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     console.trace_result(telemetry, context, "shell", "ok", args={"command": "x"})
     console.settle_tool_trace(telemetry)
     traced = out.getvalue()

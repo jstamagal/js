@@ -173,7 +173,7 @@ def enter_run_directory(cd: str | None) -> int | None:
 
 
 # What --debug adds ahead of the --extra values: every view whole.
-_DEBUG_VIEWS = ("TOOLS_DISPLAY=3", "NET_DISPLAY=3", "REASONING_DISPLAY=3", "TRACE=true")
+_DEBUG_VIEWS = ("TOOL_DISPLAY=3", "NET_DISPLAY=3", "REASONING_DISPLAY=3", "TRACE=true")
 
 
 def invocation_sources(args: argparse.Namespace) -> InvocationSources:

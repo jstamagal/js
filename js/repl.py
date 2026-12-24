@@ -1326,7 +1326,7 @@ class Repl:
                 # A call the session holds no result for is drawn as it was left, running.
                 console.settle_tool_trace(replay)
                 print(msgs.for_stream(tool_display.render_exchange(
-                    name, args, None, level=tool_display.tools_level(live), preview=tool_display.preview_lines(live),
+                    name, args, None, level=tool_display.tool_level(live), preview=tool_display.preview_lines(live),
                     settings=live)), end="")
                 continue
             opened = console.trace_call(replay, context, name, args)

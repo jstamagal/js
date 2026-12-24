@@ -77,18 +77,18 @@
 - **The metrics footer** is `[failed · L of N tries left · ][exit N · ]N lines[ of M][ · K shown] · size`; for an answer of no, what the exit means (`no match`) stands in place of `exit N`.
 - **Hidden lines** are summarised as `… {count} lines hidden` (`TOOL_MORE_LINES`).
 
-### Levels (`TOOLS_DISPLAY`, stock 1)
+### Levels (`TOOL_DISPLAY`, stock 1)
 
 | Level | Shows |
 |---|---|
 | 0 | nothing |
 | running | header + `running Xs`; from level 2 also the program; a live output tail up to `SHELL_LIVE_LINES_MAX` (6) rows for tools with `live=True` (shell) |
-| 1 | `_finished_brief`, chosen by `tool_screen.call_kind`: quiet → header only (folded with its neighbours); command → last line as tail; failed command → `exit N · last line` in `COLOR_ERROR`; an answer of no → what it means (`no match`) in `COLOR_WARN`; diff → summary + numbered diff capped at `TOOLS_PREVIEW_LINES` (12); `said` → its text; else a capped panel |
-| 2 | `_finished_full`: header, program, result, capped at `TOOLS_PREVIEW_LINES` |
+| 1 | `_finished_brief`, chosen by `tool_screen.call_kind`: quiet → header only (folded with its neighbours); command → last line as tail; failed command → `exit N · last line` in `COLOR_ERROR`; an answer of no → what it means (`no match`) in `COLOR_WARN`; diff → summary + numbered diff capped at `TOOL_PREVIEW_LINES` (12); `said` → its text; else a capped panel |
+| 2 | `_finished_full`: header, program, result, capped at `TOOL_PREVIEW_LINES` |
 | 3 | everything, whole header |
 
 **`call_kind`** decides the shape:
-- `quiet` when the tool is in `TOOLS_QUIET`;
+- `quiet` when the tool is in `TOOL_QUIET`;
 - `agent` when the call has a `tasks` list;
 - `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, writes nowhere (`>`), runs nothing else (`&`, `$(...)`, backticks) and no argument makes it change something, as `find -delete` or `git branch -D`);
 - otherwise `Presentation.kind` (`loud`, `command` or `diff`).
@@ -122,7 +122,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 ### Kernel and network
 
-- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). On the screen at `TOOLS_DISPLAY` 1 the run's row stands for it unless it is `verbose` (`ToolTrace.counts_cell`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `Pane.folded`.
+- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). On the screen at `TOOL_DISPLAY` 1 the run's row stands for it unless it is `verbose` (`ToolTrace.counts_cell`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `Pane.folded`.
 - **Network** (`network_display`): a line shows when `NET_DISPLAY` ≥ its level. In `-p`, the countdown is one stderr row redrawn with `\r\033[2K`.
 
 ## Reasoning
@@ -152,11 +152,11 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 | Setting | Stock | Effect |
 |---|---|---|
-| `TOOLS_DISPLAY` | 1 | exchange level 0-3 |
-| `TOOLS_PREVIEW_LINES` | 12 | rows before "lines hidden" |
+| `TOOL_DISPLAY` | 1 | exchange level 0-3 |
+| `TOOL_PREVIEW_LINES` | 12 | rows before "lines hidden" |
 | `GENERATE_PREVIEW` | auto | how a `generate` exchange draws the images it wrote (`js/media_preview.py`): kitty Unicode placeholders, sixel over blank rows (placed by `Windows.place_sixels` in after_render), chafa symbols, or off |
 | `GENERATE_PREVIEW_ROWS_MAX` | 30 | rows a generate picture takes at most |
-| `TOOLS_QUIET` | read, fs_search, fetch, browse, … | tools that fold at level 1 |
+| `TOOL_QUIET` | read, fs_search, fetch, browse, … | tools that fold at level 1 |
 | `SHELL_QUIET` | cd, ls, cat, … | shell commands counted quiet |
 | `SHELL_LIVE_LINES_MAX` | 6 | live tail rows |
 | `ARGUMENT_CHARACTERS_MAX` | 40 | cut per other-argument |
@@ -207,7 +207,7 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.
 - **Formats:** one per `js/messages.py` entry, with the same name (`CALL_STATS`, `STATUS_CLOCK`, `FOLD_HINT_EXPAND`, …). `/fset` with no argument lists them all.
 - **Names in either spelling.** `/fset COLOUR_ERROR 05`, an fset file or a theme finds `COLOR_ERROR` (`js/spelling.py`); js prints and saves `COLOR_*`.
-- **Seeing all of it at once.** `/demo` (or `js demo [GROUP…] -o FILE`) draws one of everything js shows through the code a chat draws with: the conversation, every tool at each `TOOLS_DISPLAY` level in each state, every message, the status bar, windows, the agents pane, the pickers, and every `COLOR_*` entry and palette slot in itself; a `/set` or `/fset` redraws the open window where it stands (`js/demo.py`).
+- **Seeing all of it at once.** `/demo` (or `js demo [GROUP…] -o FILE`) draws one of everything js shows through the code a chat draws with: the conversation, every tool at each `TOOL_DISPLAY` level in each state, every message, the status bar, windows, the agents pane, the pickers, and every `COLOR_*` entry and palette slot in itself; a `/set` or `/fset` redraws the open window where it stands (`js/demo.py`).
 
 ### File format
 
@@ -283,7 +283,7 @@ A project `.js/` cannot replace the `fset` file or the themes. A project setting
 /fset THEME paper
 /fset CALL_STATS
 /fset -CALL_STATS
-/set TOOLS_DISPLAY 2
+/set TOOL_DISPLAY 2
 /set REASONING_DISPLAY 0
 /set NET_DISPLAY 3
 /save

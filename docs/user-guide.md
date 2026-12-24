@@ -226,8 +226,8 @@ REPL commands:
 /exec <command>               run a shell command; its stdout goes with the next message
 /set EFFORT high
 /set REASONING_DISPLAY 2     show reasoning and leave it visible (0, the default, hides it)
-/set TOOLS_DISPLAY 3         show every tool call and its whole result
-/set TOOLS_DISPLAY 1         fold reads and searches, show diffs, running commands and failures
+/set TOOL_DISPLAY 3         show every tool call and its whole result
+/set TOOL_DISPLAY 1         fold reads and searches, show diffs, running commands and failures
 /set COMPACTION_AUTO off
 /on turn_start set COMPACTION_AUTO off
 /agent prompt                  print the system prompt, up to its first 2048 characters
@@ -647,7 +647,7 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 - `batch`: the lines wait for the turn to end and then go in as ONE message.
 - `one`: each line is its own turn, in order.
 
-Tool exchanges follow `TOOLS_DISPLAY`. Drawn on its own, one sits behind a bar down its left
+Tool exchanges follow `TOOL_DISPLAY`. Drawn on its own, one sits behind a bar down its left
 edge, amber while the call runs, green when it finished, amber when it worked
 and answered no, red when it failed, with a mark (`…`, `✓`, `−`, `✗`). An
 answer of no is a shell exit `SHELL_ANSWER_EXITS` lists, as rg's 1 when
@@ -667,22 +667,22 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   picture have a row of their own. Ctrl-O opens the marked row to every call in
   it, whole.
 - `2` shows every call on its own with its program and the first
-  `TOOLS_PREVIEW_LINES` lines of the result.
+  `TOOL_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.
 
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
 unfolds the marked row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, and each call is printed once, when it finishes, as its level draws it:
 at `1` each call has a row, a call that only looks around (a tool in
-`TOOLS_QUIET`, a shell command made only of `SHELL_QUIET` ones) nothing more,
-and any other its result, diff or message cut at `TOOLS_PREVIEW_LINES`; at
+`TOOL_QUIET`, a shell command made only of `SHELL_QUIET` ones) nothing more,
+and any other its result, diff or message cut at `TOOL_PREVIEW_LINES`; at
 `2` every result is cut there; only `3` prints every call whole. A subagent run
 also gets a row when it starts. `session.jsonl` keeps every call and the result the model got.
 
 ### Folds
 
 On the screen a block that folds (reasoning, a folded tool row, a result cut
-at `TOOLS_PREVIEW_LINES`, a long kernel cell) can be opened. One block in
+at `TOOL_PREVIEW_LINES`, a long kernel cell) can be opened. One block in
 the window is marked, and says `▸ Ctrl-O to expand` (`▸ Ctrl-O to fold` once
 open) on its first row. **Ctrl-O** (`fold_toggle`) unfolds or folds the marked block and only
 that one.
@@ -712,7 +712,7 @@ The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THE
 
 `/demo` opens a window that draws one of everything js shows through the
 code a chat draws it with: the conversation, every tool at each
-`TOOLS_DISPLAY` level and in each state (ok, an answer of no, an error),
+`TOOL_DISPLAY` level and in each state (ok, an answer of no, an error),
 every `***` line and every message, the status bar, the split screen, the
 window list, keys and help, the agents pane and the pickers, and every
 `COLOR_*` entry and palette slot in its own colour. `/demo tools` shows one
@@ -727,7 +727,7 @@ draw it in another theme or width, and `--extra KEY=VALUE` under another
 setting. It calls no model.
 
 In a chat's `session.txt` every call is a line of its own whatever
-`TOOLS_DISPLAY` says, so `grep ' tool:shell '` finds every shell call. Tool output, tool arguments and
+`TOOL_DISPLAY` says, so `grep ' tool:shell '` finds every shell call. Tool output, tool arguments and
 model text are stripped of escape sequences and control bytes before the
 terminal sees them.
 
@@ -1006,7 +1006,7 @@ own `session` names the run. Relative stats paths resolve from the run
 directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
 streams events and ends with it.
 
-`--debug` shows everything: `TOOLS_DISPLAY`, `NET_DISPLAY` and
+`--debug` shows everything: `TOOL_DISPLAY`, `NET_DISPLAY` and
 `REASONING_DISPLAY` at 3, in the REPL and under `-p`, where the answer also
 streams to stdout as it comes. `-d` is ignored. `--debug-file` writes
 the full request trace (system prompt, tool schemas, messages) to a file and

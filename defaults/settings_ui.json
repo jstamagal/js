@@ -927,13 +927,13 @@
       "details": "How much the full-screen REPL tells you about the connection to the model. 0 nothing; 1 failures and things that change the chat, like a compaction request or a resend with a bigger reply limit; 2 also prompt-cache misses; 3 also every connect, catalog refresh and per-call speed stats. Retries, giving up, and the wait for a first byte show at every level.",
       "when": "now"
     },
-    "TOOLS_DISPLAY": {
+    "TOOL_DISPLAY": {
       "label": "Tool Call Detail",
       "help": "0 none, 1 counted, 2 short, 3 full.",
       "details": "How much of each tool call you see. 0 nothing. 1 one row that counts a run of calls (read 3 files, ran 4 commands), a running command's last lines and a failed call's error under it. 2 every call with the first lines of its result. 3 every call in full. Ctrl-O opens a row; the model always gets the whole result.",
       "when": "now"
     },
-    "TOOLS_QUIET": {
+    "TOOL_QUIET": {
       "label": "Quiet Tools under js -p",
       "help": "One row a call when Tool Call Detail is 1.",
       "example": "[\"read\", \"fs_search\"]",
@@ -947,7 +947,7 @@
       "details": "Shell commands that only look around, which js -p shows as one row without their output at Tool Call Detail 1. A JSON list matched against a command's first word or first two words (\"git status\"). A command line counts only if every part joined by |, &&, || or ; is listed, it is a single line, and it has no > redirect.",
       "when": "now"
     },
-    "TOOLS_PREVIEW_LINES": {
+    "TOOL_PREVIEW_LINES": {
       "label": "Result Preview Lines",
       "help": "Ctrl-O shows the rest.",
       "example": "30",

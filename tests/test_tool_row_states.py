@@ -430,7 +430,7 @@ def _traced_on_screen(calls) -> str:
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     for name, args, result in calls:
         opened = console.trace_call(telemetry, context, name, args)
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened)

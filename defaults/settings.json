@@ -199,10 +199,10 @@
       "REASONING_DISPLAY": 0,
       "_NET_DISPLAY": "network display: 0 off, 1 failures and what changes the session, 2 also prompt cache breaks, 3 also every request with its speed",
       "NET_DISPLAY": 2,
-      "_TOOLS_DISPLAY": "tool call display: 0 off, 1 one row counting a run of calls, 2 each call with its first TOOLS_PREVIEW_LINES result lines, 3 each call whole",
-      "TOOLS_DISPLAY": 1,
-      "_TOOLS_QUIET": "tools js -p shows as one row a call at TOOLS_DISPLAY 1: a JSON list of names",
-      "TOOLS_QUIET": [
+      "_TOOL_DISPLAY": "tool call display: 0 off, 1 one row counting a run of calls, 2 each call with its first TOOL_PREVIEW_LINES result lines, 3 each call whole",
+      "TOOL_DISPLAY": 1,
+      "_TOOL_QUIET": "tools js -p shows as one row a call at TOOL_DISPLAY 1: a JSON list of names",
+      "TOOL_QUIET": [
         "read",
         "fs_search",
         "fetch",
@@ -216,7 +216,7 @@
         "take_task",
         "terminal_snapshot"
       ],
-      "_SHELL_QUIET": "shell commands js -p shows as one row a call at TOOLS_DISPLAY 1, by first word or first two: a JSON list",
+      "_SHELL_QUIET": "shell commands js -p shows as one row a call at TOOL_DISPLAY 1, by first word or first two: a JSON list",
       "SHELL_QUIET": [
         "cd",
         "ls",
@@ -245,15 +245,15 @@
         "git show",
         "git branch"
       ],
-      "_TOOLS_PREVIEW_LINES": "Lines of a result, a diff or a program shown before the rest is hidden at TOOLS_DISPLAY 1 and 2. On the screen the fold_toggle key, Ctrl-O, unfolds the marked one; under js -p they stay hidden.",
-      "TOOLS_PREVIEW_LINES": 12,
+      "_TOOL_PREVIEW_LINES": "Lines of a result, a diff or a program shown before the rest is hidden at TOOL_DISPLAY 1 and 2. On the screen the fold_toggle key, Ctrl-O, unfolds the marked one; under js -p they stay hidden.",
+      "TOOL_PREVIEW_LINES": 12,
       "_SHELL_LIVE_LINES_MAX": "Lines of a running shell command's output shown live.",
       "SHELL_LIVE_LINES_MAX": 6,
       "_ARGUMENT_CHARACTERS_MAX": "Characters of a tool argument shown on its one-line row.",
       "ARGUMENT_CHARACTERS_MAX": 40,
       "_TRACE": "Pretty-print the tool-call trace line as the model runs.",
       "TRACE": true,
-      "_KERNEL_VERBOSITY": "kernel cell display: quiet errors only, normal code and output, verbose also stdout and stderr apart and kernel starts; in the REPL at TOOLS_DISPLAY 1 only verbose draws a cell",
+      "_KERNEL_VERBOSITY": "kernel cell display: quiet errors only, normal code and output, verbose also stdout and stderr apart and kernel starts; in the REPL at TOOL_DISPLAY 1 only verbose draws a cell",
       "KERNEL_VERBOSITY": "normal",
       "_KERNEL_LINES_MAX": "Line cap per section of the kernel's terminal render, so a 4000-line cell cannot scroll the screen away. Only the screen caps it, as a fold the fold_toggle key, Ctrl-O, unfolds to the whole render; anywhere else nothing can unfold it, so it prints whole. The hidden count is shown, and the model still gets the untrimmed output.",
       "KERNEL_LINES_MAX": 24,

@@ -44,7 +44,7 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[int]:
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scrollback)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     for n, result in enumerate(results):
         args = {"file_path": f"/tmp/f{n}.py"}
         opened = console.trace_call(telemetry, context, "read", args)

@@ -60,7 +60,7 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
 def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
-    """What TOOLS_DISPLAY 1 shows of a call drawn on its own, as `js -p`
+    """What TOOL_DISPLAY 1 shows of a call drawn on its own, as `js -p`
     draws each (on the screen most join a run: `stands_alone`).
 
     quiet        one row
@@ -72,7 +72,7 @@ def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
     loud         its result
     """
     args = args if isinstance(args, dict) else {}
-    if name in listed_names(settings, "TOOLS_QUIET"):
+    if name in listed_names(settings, "TOOL_QUIET"):
         return "quiet"
     if isinstance(args.get("tasks"), list):
         return "agent"
@@ -85,7 +85,7 @@ def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
 
 
 def stands_alone(name: str, args: dict | None, settings: Any = None) -> bool:
-    """Whether a call keeps a row of its own on the screen at TOOLS_DISPLAY 1
+    """Whether a call keeps a row of its own on the screen at TOOL_DISPLAY 1
     instead of joining the run of calls around it: one that says something or
     draws a picture."""
     shown = declared(name)

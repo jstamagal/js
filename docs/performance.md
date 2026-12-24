@@ -46,7 +46,7 @@ records, each synced to disk.
 ## What repeated
 
 - **A tool result was drawn more than once.** The console drew it at the
-  TOOLS_DISPLAY level and drew it again whole for the unfold key.
+  TOOL_DISPLAY level and drew it again whole for the unfold key.
   Now the whole form of a long result is drawn only when it is unfolded,
   and a folded `read` highlights only the rows it shows. A block is printed in one call, not one a row.
 - **Every captured command polled.** `capped_process` read its pipes

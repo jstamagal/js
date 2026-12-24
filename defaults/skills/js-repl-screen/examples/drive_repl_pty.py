@@ -11,7 +11,7 @@ Run from the repo root (the home is a fresh temporary directory, so no real
 
     uv run --extra test python defaults/skills/js-repl-screen/examples/drive_repl_pty.py
     uv run --extra test python defaults/skills/js-repl-screen/examples/drive_repl_pty.py \
-        --rows 30 --cols 100 "/set TOOLS_DISPLAY 2" "hello"
+        --rows 30 --cols 100 "/set TOOL_DISPLAY 2" "hello"
 
 Each argument is one line typed at the prompt. The driver waits one second
 for local slash commands and waits for the fixture reply for prompts, including

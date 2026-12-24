@@ -11,7 +11,7 @@ samples: an answer's text, a tool call's arguments and its result.
 
 What it walks, so a new one shows without an edit here: every `js.messages`
 entry, under the `# --- Name ---` section of `js/messages.py` it sits in;
-every stock tool (`tool_screen.stock_tools`), at each TOOLS_DISPLAY level;
+every stock tool (`tool_screen.stock_tools`), at each TOOL_DISPLAY level;
 every colour role and palette slot (`js.fset`); every display setting; and
 every event the console draws, which the groups between them emit.
 `Stage.drawn` records what was walked.
@@ -385,7 +385,7 @@ def _settle(stage: Stage) -> None:
 def draw_tools(stage: Stage) -> None:
     tools = stock_tools()
     for level in (1, 2, 3):
-        context = stage.context(TOOLS_DISPLAY=level)
+        context = stage.context(TOOL_DISPLAY=level)
         stage.section(msgs.DEMO_TOOLS_EVERY, level=level)
         for tool in tools:
             args, result = tool_call(tool)
@@ -486,7 +486,7 @@ KeyError: 'paper'"""
 
 
 def _kernel(stage: Stage, verbosity: str) -> None:
-    context = stage.context(KERNEL_VERBOSITY=verbosity, TOOLS_DISPLAY=2)
+    context = stage.context(KERNEL_VERBOSITY=verbosity, TOOL_DISPLAY=2)
     base = dict(context=context, level=verbosity, stderr="", display="", error="", elapsed=0.42, added=[],
                 removed=[], namespace=["Path", "paths"], images=[])
     stage.emit("kernel_note", context=context, kind="entry", level=verbosity,

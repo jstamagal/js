@@ -1,5 +1,5 @@
 """An agent's bookkeeping, the calls it makes only to look at or steer its
-own work, is one row at TOOLS_DISPLAY 1: what the call did and how it came
+own work, is one row at TOOL_DISPLAY 1: what the call did and how it came
 out, its result folded behind the reasoning_toggle key. Through the REPL a
 `task` list made while tasks run and their results arrive is drawn once."""
 
@@ -149,7 +149,7 @@ def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch):
 @pytest.mark.parametrize("action", ["poll", "wait"])
 def test_stdout_trace_keeps_completed_task_results(workers, capsys, action):
     ctx = _context(main=False)
-    ctx.config.settings = {"TOOLS_DISPLAY": 1}
+    ctx.config.settings = {"TOOL_DISPLAY": 1}
     job = _launched_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx))
     workers.gate("alpha").set()
     _until(lambda: not task_jobs.find(job, ctx.task_owner).running(), "the task to finish")
@@ -165,7 +165,7 @@ def test_stdout_trace_keeps_completed_task_results(workers, capsys, action):
 
 def test_stdout_trace_keeps_bookkeeping_error(capsys):
     ctx = _context()
-    ctx.config.settings = {"TOOLS_DISPLAY": 1}
+    ctx.config.settings = {"TOOL_DISPLAY": 1}
     args = {"action": "wait"}
     result = subagents.task(context=ctx, **args) + "\nThe caller can continue in a new turn."
 
@@ -204,8 +204,8 @@ def test_the_stock_setup_shows_every_bookkeeping_tool_as_its_own_row():
         assert call_kind(name, args, stock) == "bookkeeping", name
 
 
-def test_a_tool_the_operator_lists_in_tools_quiet_folds_instead():
-    assert call_kind("task", {"action": "list"}, {"TOOLS_QUIET": ["task"]}) == "quiet"
+def test_a_tool_the_operator_lists_in_tool_quiet_folds_instead():
+    assert call_kind("task", {"action": "list"}, {"TOOL_QUIET": ["task"]}) == "quiet"
 
 
 def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeypatch, tmp_path):

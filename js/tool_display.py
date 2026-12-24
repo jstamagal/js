@@ -1,6 +1,6 @@
 """Tool exchanges as the screen draws them.
 
-The tool renderers build the exchange a turn prints at TOOLS_DISPLAY 0-3: a
+The tool renderers build the exchange a turn prints at TOOL_DISPLAY 0-3: a
 header (mark, tool name, key argument, the other arguments dim), the program
 or output in a panel, a file or a diff as a numbered view, and a dim footer
 with the metrics. The colours are /fset's `COLOR_*` entries (`js.fset`).
@@ -34,15 +34,15 @@ from .toolkit.tool_screen import ScreenResult, bookkeeping_row, call_kind, decla
 from .toolkit.tool_suites import display_name
 
 
-def tools_level(settings: Any) -> int:
-    """TOOLS_DISPLAY from live settings: 0 nothing, 1 what matters, 2 preview, 3 whole."""
-    level = setting(settings, "TOOLS_DISPLAY")
-    return level if isinstance(level, int) and level in range(4) else _settings.default_value("TOOLS_DISPLAY")
+def tool_level(settings: Any) -> int:
+    """TOOL_DISPLAY from live settings: 0 nothing, 1 what matters, 2 preview, 3 whole."""
+    level = setting(settings, "TOOL_DISPLAY")
+    return level if isinstance(level, int) and level in range(4) else _settings.default_value("TOOL_DISPLAY")
 
 
 def preview_lines(settings: Any) -> int:
-    lines = setting(settings, "TOOLS_PREVIEW_LINES")
-    return lines if isinstance(lines, int) and lines > 0 else _settings.default_value("TOOLS_PREVIEW_LINES")
+    lines = setting(settings, "TOOL_PREVIEW_LINES")
+    return lines if isinstance(lines, int) and lines > 0 else _settings.default_value("TOOL_PREVIEW_LINES")
 
 
 # Screen marks of an exchange. `MARK` opens a call that has not finished;
@@ -320,7 +320,7 @@ class _Block:
         self.theme = colours
         self.state = state
         self.rows: list[Text] = []
-        self.whole = False  # TOOLS_DISPLAY 3: the header shows every argument whole
+        self.whole = False  # TOOL_DISPLAY 3: the header shows every argument whole
 
     def colour(self) -> str:
         return {MARK: self.theme.warn, OK: self.theme.ok, NO: self.theme.warn, FAIL: self.theme.error}[self.state]
@@ -464,7 +464,7 @@ class RunCall:
     exit_code: int | None = None
     tail: list[str] = field(default_factory=list)
     changed: tuple[int, int] = (0, 0)  # lines added and removed
-    whole: Any = None                  # the call as TOOLS_DISPLAY 3 draws it
+    whole: Any = None                  # the call as TOOL_DISPLAY 3 draws it
 
     def finish(self, output: ScreenResult, whole: Any) -> None:
         self.failed = output.failed or bool(self.error)
@@ -503,7 +503,7 @@ def _run_words(calls: list[RunCall], colours: Theme) -> Text:
 
 
 def render_run(calls: list[RunCall]) -> str:
-    """The calls between two things that are not calls, as TOOLS_DISPLAY 1
+    """The calls between two things that are not calls, as TOOL_DISPLAY 1
     shows them on the screen: one row counting what they did; under it each
     call that failed with the end of its output, and each command that has
     run for a while with the tail of its own."""
@@ -563,7 +563,7 @@ def _last_line(output: ScreenResult) -> str:
 
 
 def _program(block: _Block, name: str, args: dict, level: int, preview: int) -> None:
-    """The call's program under its header at TOOLS_DISPLAY 2 and 3: a `write`'s
+    """The call's program under its header at TOOL_DISPLAY 2 and 3: a `write`'s
     file as a numbered view, any other body of more than one line as a panel."""
     shown = declared(name)
     body = args.get(shown.body or "")
@@ -621,7 +621,7 @@ def _bookkeeping(block: _Block, name: str, row: tuple[str, str], style: str = ""
 
 def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, kind: str,
                     preview: int, malformed: bool, can_unfold: bool) -> None:
-    """A finished exchange at TOOLS_DISPLAY 1."""
+    """A finished exchange at TOOL_DISPLAY 1."""
     colours = block.theme
     header = functools.partial(block.header, name, args, malformed=malformed)
     command = kind == "command" or declared(name).result == "command"
@@ -672,12 +672,12 @@ def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, 
 
 def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, level: int,
                    preview: int, malformed: bool) -> None:
-    """A finished exchange at TOOLS_DISPLAY 2 and 3: the program, the result as
+    """A finished exchange at TOOL_DISPLAY 2 and 3: the program, the result as
     a file view, a diff or a panel, and its metrics."""
     colours = block.theme
     block.header(name, args, malformed=malformed)
     _program(block, name, args, level, preview)
-    # TOOLS_DISPLAY 1 shows this in place of the result.
+    # TOOL_DISPLAY 1 shows this in place of the result.
     said = _said_rows(name, args, colours)
     _capped(block, said, preview if level == 2 else len(said), block.panel)
     limit = preview if level == 2 else max(len(output.lines), 1)
@@ -732,7 +732,7 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
     that declares them wrote (`Presentation.pictures`) under its exchange,
     while GENERATE_PREVIEW is on.
 
-    TOOLS_DISPLAY  1  what `call_kind` says of the call (on the screen most
+    TOOL_DISPLAY  1  what `call_kind` says of the call (on the screen most
                       calls share a `render_run` row instead): a quiet call is one
                       row, a bookkeeping call one row of its own, a command
                       its last line, a patch its diff, anything else its

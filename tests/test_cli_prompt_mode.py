@@ -261,12 +261,12 @@ def test_interactive_model_flag_with_provider_prefix_routes_provider_override(mo
 
 @pytest.mark.parametrize(("argv", "shown"), [
     ([], None), (["-d"], None), (["--debug"], "3"), (["-d", "--debug"], "3"),
-    (["--debug", "--extra", "TOOLS_DISPLAY=2"], "2"),
+    (["--debug", "--extra", "TOOL_DISPLAY=2"], "2"),
 ])
 def test_debug_raises_every_view_and_d_alone_changes_nothing(argv, shown):
     args = command_line.parser().parse_args([*argv, "-p", "hi"])
     extras = dict(extra.split("=", 1) for extra in cli.invocation_sources(args).extras)
-    assert extras.get("TOOLS_DISPLAY") == shown
+    assert extras.get("TOOL_DISPLAY") == shown
     assert args.debug is ("--debug" in argv)
     assert ("NET_DISPLAY" in extras) is ("REASONING_DISPLAY" in extras) is args.debug
 

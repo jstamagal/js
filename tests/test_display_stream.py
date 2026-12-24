@@ -217,7 +217,7 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
     monkeypatch.chdir(tmp_path)
     cfg = replace(from_env(), session_file=tmp_path / "session.jsonl")
     cfg.settings["RESUME_EXCHANGES"] = 1
-    cfg.settings["TOOLS_DISPLAY"] = 3
+    cfg.settings["TOOL_DISPLAY"] = 3
     messages = [
         {"role": "user", "content": "RESUMED_PROMPT"},
         {"role": "assistant", "content": "", "tool_calls": [

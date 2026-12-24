@@ -56,7 +56,7 @@ def _print_trace(telemetry: Any, text: str) -> None:
 _LIVE_TICK_S = 0.5
 _LIVE_AFTER_S = 1.0
 # A call with more lines than this in its program and result is long: its
-# preview at TOOLS_DISPLAY 2 shows less than all of it.
+# preview at TOOL_DISPLAY 2 shows less than all of it.
 _LONG_ROWS = 40
 
 
@@ -99,7 +99,7 @@ class _OpenCall:
 class ToolTrace:
     """What one turn shows of its tool calls.
 
-    At TOOLS_DISPLAY 1 the calls between two things that are not calls are a
+    At TOOL_DISPLAY 1 the calls between two things that are not calls are a
     run: one row that counts them, drawn when the first starts and redrawn as
     calls join it and return. Only a window (`Telemetry.pane`) has runs; on
     plain stdout every call has a row of its own."""
@@ -129,7 +129,7 @@ class ToolTrace:
     def call(self, tool_context: ToolContext | None, name: str, args: dict | None,
              malformed: bool) -> _OpenCall | None:
         settings = _tool_settings(tool_context)
-        level = tool_display.tools_level(settings)
+        level = tool_display.tool_level(settings)
         if level <= 0:
             return None
         with output.lock_of(self._telemetry):
@@ -157,7 +157,7 @@ class ToolTrace:
         """Whether the run's row stands for what the kernel shows of a call
         at KERNEL_VERBOSITY ``level``, whose result says it all. A cell that
         raised ``error`` is a failed call."""
-        if self._pane is None or tool_display.tools_level(_tool_settings(tool_context)) != 1:
+        if self._pane is None or tool_display.tool_level(_tool_settings(tool_context)) != 1:
             return False
         with output.lock_of(self._telemetry):
             for call in self._run.calls if error and self._run is not None else ():
@@ -187,7 +187,7 @@ class ToolTrace:
                     continue
                 # Its row is on the screen at any level: a /set redraws it as it now draws.
                 opened.exchange.update(tool_display.render_exchange(
-                    opened.name, opened.args, None, level=max(1, tool_display.tools_level(settings)),
+                    opened.name, opened.args, None, level=max(1, tool_display.tool_level(settings)),
                     preview=tool_display.preview_lines(settings), settings=settings,
                     live=lines, elapsed=_elapsed_text(seconds)))
 
@@ -200,13 +200,13 @@ class ToolTrace:
         # The display settings are read now: a /set since the call started
         # draws its result. What the call put on the screen is finished.
         settings = _tool_settings(tool_context)
-        level = tool_display.tools_level(settings)
+        level = tool_display.tool_level(settings)
         if level <= 0:
             if opened is None or (opened.exchange is None and opened.joined is None):
                 if opened is not None:
                     opened.done.set()
                 return
-            # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
+            # Its row is on the screen: it closes as TOOL_DISPLAY 1 draws it.
             level = 1
         can_unfold = self._pane is not None
         if screen is None:

@@ -201,7 +201,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | Answer markdown wrong (stars, tables, chips, line breaks) | `display.render_markdown`, `_Markdown`, `_FoldingTable`; `MARKDOWN`, `MARKDOWN_HARD_BREAKS`, `MARKDOWN_INLINE_PADDING` |
 | Answer block redrawn or duplicated in the REPL | `Display._refresh` / `_commit`; `Reply.update` / `commit` |
 | Tool header, key argument or other arguments wrong | `tool_display._Block.header`, `key_argument`, `_other_arguments`; the tool's `Presentation(...)` on its `Tool` row |
-| Tool shows a panel where a one-line row was expected (or the reverse) | `tool_screen.call_kind`, `tool_display._finished_brief`, `TOOLS_DISPLAY`, `TOOLS_QUIET`, `SHELL_QUIET` |
+| Tool shows a panel where a one-line row was expected (or the reverse) | `tool_screen.call_kind`, `tool_display._finished_brief`, `TOOL_DISPLAY`, `TOOL_QUIET`, `SHELL_QUIET` |
 | No line numbers, no diff, exit code missing | `tool_screen.tool_output`, `read_data`, `diff_data` |
 | A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `Exchange.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
 | Reasoning leaks, never folds, or folds too early | `console._on_reasoning`, `ReasoningBlock.render` / `answer_started`, `REASONING_DISPLAY` |

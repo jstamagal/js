@@ -148,7 +148,7 @@ the three, and the scorecard shows the three beside it.
 | Answer tables | narrow and wide tables arriving in chunks |
 | Answer code | fenced code with and without a language arriving in chunks |
 | Reasoning | streamed reasoning at each REASONING_DISPLAY level |
-| File tool rows | read, write, patch, search exchanges at each TOOLS_DISPLAY level |
+| File tool rows | read, write, patch, search exchanges at each TOOL_DISPLAY level |
 | Shell rows | a shell command with live output, a handle, a long result |
 | Kernel rows | a kernel cell with code, output, an error, at each KERNEL_VERBOSITY |
 | Tool row states | ok, an answer of no, failed, cancelled, refused, timed out |
