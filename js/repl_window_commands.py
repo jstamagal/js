@@ -548,17 +548,15 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
         if not changing:
             say_model(active)
             return None
-        route = ReplState(model=active.model, provider_id=active.provider_id,
-                          provider_base_url=active.provider_base_url, provider_api_key=active.provider_api_key,
-                          provider_headers=active.provider_headers, settings=dict(active.settings or {}),
-                          has_unscoped_api_key=active.has_unscoped_api_key)
+        asks = routing.asks_of(active)
 
-        def chosen() -> None:
-            now = login_defaults.for_turn(route.config_for_route(active))
+        def use(ask: routing.Ask) -> None:
+            asked = (*asks, ask)
+            now = login_defaults.for_turn(config_mod.apply_route(active, routing.resolve(asked), asks=asked))
             owner.set_model_config(now)
             say_model(now)
 
-        return repl_model_commands.select_model(arg, route, chosen)
+        return repl_model_commands.with_asked_model(arg, routing.resolve(asks), use)
 
 
 def _current(state: ReplState) -> int:

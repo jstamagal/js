@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.
 
+- **`js -p` starts faster on Python 3.15.** It loads the modules a run uses, a third fewer than before: nothing that draws a screen or renders Markdown when the answer goes to a pipe.
+
+- **`--cap` stops a run started in the background by a script.** `js -p … &` in a shell script ignores ^C, and the cap stopped a run with one: it ran on, past any cap.
+
+- **js has one HTTP library.** `js generate`, the local-server probes and the price list use `httpx2`, as model calls and MCP servers already did, and `httpx`, `httpcore` and `certifi` are no longer dependencies. They now trust the certificates your system trusts (or `SSL_CERT_FILE` / `SSL_CERT_DIR`), not a bundled list.
+
 - **A short `js -p` reply costs a quarter fewer CPU instructions**, about 1.4 billion: on Python 3.15 the provider SDKs load the modules a run uses, not all of them, and YAML is read by the C parser.
 
 - **A chat started under `js -C` stays in its jail.** `--last`, `--session-key` and `JS_SESSION` resumed one with no jail at all, and `%%LOOP%%` and `--loop` ran the repeats of a resumed one outside it. Resuming it from another directory now works in the jail's directory, as `--session NAME` did. A repeat under a relative `-C DIR` no longer fails.

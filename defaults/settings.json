@@ -446,7 +446,7 @@
       "BROWSE_STEALTH": true,
       "_BROWSER_FALLBACK_FILE": "Browser executable used when Playwright's own browser is missing.",
       "BROWSER_FALLBACK_FILE": "/opt/chrome-for-testing/chrome-linux64/chrome",
-      "_DOWNLOAD_TIMEOUT": "aria2c transfer timeout in seconds for saved, binary, and oversized fetch() responses. Downloads are bounded by size, not by how fast a page renders.",
+      "_DOWNLOAD_TIMEOUT": "fetch(save=...) deadline in seconds. Downloads are bounded by size, not by how fast a page renders.",
       "DOWNLOAD_TIMEOUT": 300,
       "_DOWNLOAD_MAX": "Size ceiling for fetch(save=...) in bytes. 0 = unlimited: a save streams to disk and never lands in memory, so an ISO or a model weight is a normal download. Set a number only to impose a quota.",
       "DOWNLOAD_MAX": 0

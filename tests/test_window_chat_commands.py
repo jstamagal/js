@@ -8,7 +8,6 @@ from test_subagent_windows import _until, _worker
 
 from js import messages as msgs, runtime, screen, supervisor
 from js.config import from_env
-from js.toolkit import task_jobs
 
 
 @pytest.fixture
@@ -18,7 +17,6 @@ def chats(monkeypatch, tmp_path):
     typed into from window 2; ``view(number)`` shows a window."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JS_MODEL", "main-model")
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     _worker(tmp_path)
 
     async def turn(cfg, system, messages, *args, **kwargs):

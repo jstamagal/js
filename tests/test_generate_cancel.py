@@ -8,6 +8,7 @@ import asyncio
 import json
 import threading
 import time
+from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -79,7 +80,7 @@ def test_cancelling_the_turn_aborts_the_generate_request_and_keeps_the_job_id(vi
     assert asyncio.run(drive()) < 2
     [(_call, _args, result)] = progress.records.values()
     assert "job-7" in str(result)
-    assert generate_tool.interrupt_inflight(context) == 0
+    assert context.stops.waiting_on() == []
 
 
 def _presses_to_exit(*, stuck_turn: bool, presses: int = 6) -> int | None:
@@ -153,7 +154,7 @@ def test_repeated_interrupts_while_a_turn_is_still_cancelling_reach_exit_as_when
 
 
 def test_quitting_stops_a_cancelled_turn_waiting_on_a_call_nothing_interrupts(tmp_path, monkeypatch):
-    monkeypatch.setattr(turn_dispatch, "_ABANDON", threading.Event())
+    monkeypatch.setattr(turn_dispatch, "_ABANDON", Future())
     monkeypatch.setattr(turn_dispatch, "_STRANDED", [])
     started, release = threading.Event(), threading.Event()
 

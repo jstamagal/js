@@ -9,7 +9,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import ai
-import httpx
 import httpx2
 
 from . import fset, messages as msgs, output, provider_errors, routing
@@ -138,10 +137,10 @@ def describe_failure(exc: BaseException) -> msgs.Said:
         )):
             return _failure(msgs.NET_DNS_FAILURE, host)
     for err in chain:
-        if isinstance(err, (httpx2.TimeoutException, httpx.TimeoutException, TimeoutError)):
+        if isinstance(err, (httpx2.TimeoutException, TimeoutError)):
             return _failure(msgs.NET_TIMEOUT, host)
     for err in chain:
-        if isinstance(err, (httpx2.ConnectError, httpx.ConnectError, ConnectionError)):
+        if isinstance(err, (httpx2.ConnectError, ConnectionError)):
             return _failure(msgs.NET_CONNECT_FAILED, f"{host} {_one_line(err)}".strip())
     return msgs.NET_FAILURE.said(kind=msgs.NET_FAILURE_TYPE.said(name=type(exc).__name__), detail=_one_line(exc))
 

@@ -10,9 +10,9 @@ import pytest
 from repl_driver import run_on_screen, until
 from test_subagent_windows import _worker
 
-from js import memory, messages as msgs, runtime, subagent_windows
+from js import history_record, memory, messages as msgs, runtime, subagent_windows
 from js.config import from_env
-from js.toolkit import subagents, task_jobs
+from js.toolkit import subagents
 
 
 class Chats:
@@ -41,7 +41,6 @@ class Chats:
 def chats(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     _worker(tmp_path)
     chats = Chats()
     monkeypatch.setattr(runtime, "run_turn_async", chats.turn)
@@ -73,6 +72,8 @@ def test_main_is_saved_and_woken_while_another_window_is_shown(monkeypatch, tmp_
     saved = _saved(cfg.session_file)
     assert saved == [str(m["content"]) for m in state.messages]
     assert saved[0] == "start a worker" and saved[1] == "main answer 1" and saved[-1] == "main answer 2"
+    asked = [m for m in memory.load_replay_messages(cfg.session_file) if m["role"] == "user"]
+    assert [history_record.author(m) for m in asked] == [None, "js"]
 
 
 def test_a_finished_subagent_goes_on_with_its_own_session_also_in_a_reopened_window(monkeypatch, tmp_path, chats):

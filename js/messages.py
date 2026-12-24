@@ -763,6 +763,7 @@ CD_HIDDEN_IN_JAIL = Message("/cd: hidden in the jail, nothing to see there: {pat
 NO_JAIL = Message("There is no jail; /{verb} works under js -C DIR.")
 ADD_BAD = Message("/jail add: {error}")
 ADD_MISSING = Message("/jail add: no such path: {path}")
+ADD_HIDDEN = Message("/jail add: hidden in the jail (JAIL_HIDE), an add does not show it: {path}")
 ADD_DONE = Message(
     "{path} is visible in the jail, {access}, from the next tool call. A running kernel or "
     "terminal session sees it after a restart.")

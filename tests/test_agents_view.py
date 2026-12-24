@@ -9,7 +9,8 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from test_task_tree import _start, _until, loop_sup, main  # noqa: F401 - fixtures
+from task_loop import on_loop, until as _until
+from test_task_tree import _start, main  # noqa: F401 - fixture
 
 from js import agents_view, messages as msgs, repl_commands, runtime
 from js.repl_state import ReplState
@@ -28,11 +29,15 @@ def _grown(job: task_jobs.TaskJob) -> bool:
 
 
 @pytest.fixture
-def tree(main, loop_sup):  # noqa: F811 - fixtures
-    job = _start(loop_sup, main, ["lead", "spawner"], labels=["lead the dig", "spawn an orphan"])
+def tree(main, repl_loop):  # noqa: F811 - fixtures
+    job = _start(repl_loop, main, ["lead", "spawner"], labels=["lead the dig", "spawn an orphan"])
     _until(lambda: _grown(job), "the tree grew")
     yield main, job
-    task_jobs.wait_killed(task_jobs.kill_tree(job), 5)
+
+    async def stop() -> None:
+        await task_jobs.wait_killed(task_jobs.kill_tree(job), 5)
+
+    on_loop(repl_loop, stop())
 
 
 def test_rows_nest_under_who_started_them_grouped_by_top_level_state(tree):

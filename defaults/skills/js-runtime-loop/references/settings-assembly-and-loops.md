@@ -29,7 +29,7 @@ How the table is wired:
   of `config.Config`. `ContextSettings` (on_context rows only) is the base of
   `toolkit.core.ToolContext`. Each field defaults to `row.default()`, the
   `defaults/settings.json` value run through the reader.
-- **Readers.** `number`, `integer`, `at_least_one`, `optional_integer`, `flag`
+- **Readers.** `integer`, `at_least_one`, `optional_integer`, `flag`
   (bool only), `text`, `optional_text`, `choice(*allowed)`, `names` (tuple
   of stripped strings), `paths`, `variable_map`, `header_lines`, `entries`.
   A reader returns `INVALID` for a value it cannot use. `_in_range` also
@@ -45,8 +45,9 @@ How the table is wired:
   kwargs. It is called in `toolkit/subagents._child_context`.
 
 So: a tool handler reads `context.<attr>`. The loop and the model call read
-`cfg.<attr>` (or `_settings.knob(cfg.settings, "KEY")` for settings that
-have no row, such as `OUTPUT_RESUMES_MAX`).
+`cfg.<attr>`, or `_settings.knob(cfg.settings, "KEY")` for a setting that has
+no row. Both follow a `/set` from the next turn. A setting has a row when code
+reads the attribute; one that is only ever read by key needs none.
 
 Rows the loop itself reads:
 
@@ -55,14 +56,13 @@ Rows the loop itself reads:
 | `max_tool_results_per_turn_bytes` | `PARALLEL_RESULTS_MAX` | 200000 | `cap_batch_results` |
 | `max_tool_result_bytes` (ctx) | `TOOL_RESULT_MAX` | 262144 | `_run_call` cap |
 | `max_parallel_tools` (ctx) | `PARALLEL_TOOLS_MAX` | 8 | read groups |
-| `tool_errors_max` | `TOOL_ERRORS_MAX` | 4 | `ToolErrorTracker` steer (read via knob) |
 | `silent_overflow_recovery`, `signed_reasoning_recovery` | `SILENT_OVERFLOW_RECOVERY`, `SIGNED_REASONING_RECOVERY` | on | `CallLimits` |
-| `compaction_overflow_rounds_max` | `COMPACTION_OVERFLOW_ROUNDS_MAX` | 3 | `CallLimits` |
 | `max_output_tokens` | `OUTPUT_TOKENS_MAX` | unset | `ModelRequest.max_out` |
 | `trace` | `TRACE` | on | run line, exchanges |
 | `task_max_depth`, `subagent_max_workers` (ctx) | `SUBAGENT_DEPTH_MAX`, `SUBAGENT_WORKERS_MAX` | 2, 8 | subagents |
 
-Read as knobs without a row: `OUTPUT_RESUMES_MAX` 3, `OUTPUT_TOKENS_RETRY_MAX`
+Read as knobs without a row: `TOOL_ERRORS_MAX` 4, `COMPACTION_OVERFLOW_ROUNDS_MAX` 3,
+the `RETRY_BACKOFF_*` and `ANTHROPIC_*` settings, `OUTPUT_RESUMES_MAX` 3, `OUTPUT_TOKENS_RETRY_MAX`
 64000, `RETRY_COUNT_MAX` 3, `RETRY_WAIT_MAX` 120, `CONNECT_TIMEOUT` 15,
 `FIRST_BYTE_TIMEOUT` 0, `STREAM_IDLE_TIMEOUT` 300, `STEER_MODE` now,
 `ACP_STEER_TIMEOUT` 2, `COMPACTION_AUTO` on,
@@ -133,7 +133,8 @@ tools=None, expand_prompt=True) -> SettledRun`, step by step:
 1. `load_spec(cfg)` loads the agent prompt spec, unexpanded.
 2. For a fresh session, `persona.apply_agent_model` applies agent.yaml's
    `model:`. A resumed session stays on its stamped model unless the run names one.
-3. `route(cfg, model)` → `routing.resolve_model_route` → `config.apply_route`.
+3. `start_route(cfg, spec, resumed)` adds the agent's, the stamp's and the run's
+   own ask to `cfg.asks`; `routing.resolve` → `config.apply_route`.
 4. `for_model(spec, cfg)` reloads the spec when the routed model matches
    another profile.
 5. Registry: `registry_for(cfg).select(spec.tool_selectors, tool_aliases=...)`.

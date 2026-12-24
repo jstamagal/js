@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
+import httpx2
 
 from . import (
     config,
@@ -242,7 +242,7 @@ def run(a, values=None):
     if a.enhance:
         generate_writer.enhance(a, target, values)
         req = endpoint.prepare(a)
-    with contextlib.closing(a.network), a.network.client(timeout=httpx.Timeout(600, connect=15)) as client:
+    with contextlib.closing(a.network), a.network.client(timeout=httpx2.Timeout(600, connect=15)) as client:
         results = endpoint.execute(client, req, a)
     if a.submit_only:
         return Generated(job=a.job, cost_ticks=a.cost_ticks)

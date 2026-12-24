@@ -187,14 +187,13 @@ def test_set_dash_in_a_user_jsrc_runs_and_shows_the_package_value(monkeypatch, t
 
     cfg = from_env(save_session=False, cwd=project)
 
-    assert cfg.session_text_auto_refresh is settings.default_value("SESSION_TEXT_AUTO_REFRESH")
+    refreshes = cfg.settings["SESSION_TEXT_AUTO_REFRESH"]
+    assert refreshes is settings.default_value("SESSION_TEXT_AUTO_REFRESH")
     assert cfg.max_read_lines == settings.default_value("READ_LINES_MAX")
     assert cfg.allow_inline_code is settings.default_value("INLINE_CODE")
     printed = _type(monkeypatch, project, capsys,
                     ["/set SESSION_TEXT_AUTO_REFRESH", "/set READ_LINES_MAX", "/set INLINE_CODE"])
-    assert _show_value(printed["/set SESSION_TEXT_AUTO_REFRESH"]) == (
-        "on" if cfg.session_text_auto_refresh else "off"
-    )
+    assert _show_value(printed["/set SESSION_TEXT_AUTO_REFRESH"]) == ("on" if refreshes else "off")
     assert _show_value(printed["/set READ_LINES_MAX"]) == str(cfg.max_read_lines)
     assert _show_value(printed["/set INLINE_CODE"]) == (
         "on" if cfg.allow_inline_code else "off"
@@ -312,12 +311,12 @@ def test_fetch_sends_the_configured_user_agent(monkeypatch, tmp_path):
         def __exit__(self, *exc):
             return False
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         seen["agent"] = req.get_header("User-agent")
         return Response()
 
     monkeypatch.setattr(fetch, "resolve_binary", lambda _name: None)
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path, user_agent="knob-agent/2")
 
     fetch.fetch("https://example.test/", context=context)

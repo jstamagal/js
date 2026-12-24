@@ -89,7 +89,7 @@ persists each completed turn.
 | `js/request_params.py` | a request's parameters: sampling per wire, output and reasoning budgets, the prompt-cache key |
 | `js/stream_transport.py` | the request's HTTP layer: response ownership, the network channel (`NetCall`), the first-byte wait |
 | `js/network_display.py` | the network channel's notices and failures, and its installed sink (`NetSink`, `install_sink`) |
-| `js/owning_loop.py` | a coroutine run to its end on a loop of its own (`run_owning_loop`), for sync callers |
+| `js/owning_loop.py` | an event loop of a sync caller's own: for several coroutines (`owned_loop`, a `-p` run) or for one (`run_owning_loop`) |
 | `js/debug_trace.py` | `--debug-file`: the open file (`DebugTraceSink`), the request trace written to it (`emit_request_trace`), and its copy of the concise trace on stderr (`StderrTee`) |
 | `js/runtime.py` | the turn loop (`run_turn_async`), recording replies and tool results |
 | `js/turn_dispatch.py` | a turn's tool batch run: reads beside reads, writes alone, fan-out on the loop, cancellation (`dispatch_batch`) |
@@ -101,7 +101,8 @@ persists each completed turn.
 | `js/console.py` | js's console sink (`ConsoleSink`): draws output events on stdout or the screen, folds tool runs (`ToolTrace`); `trace_call`, `trace_result`, `emit_event` |
 | `js/turn_stream.py` | a turn's events (`TurnEvents`) and its streamed reply as output events (`StreamSink`) |
 | `js/output.py` | output events (`OutputEvent`), the `Sink` a turn emits them to (`Telemetry.sink`), the list of the loop's events and their fields |
-| `js/display.py` | answer text on its way to the terminal: the speakers' marks, Markdown rendering (`render_markdown`), the answer stream (`Display`), the colours (`Theme`) |
+| `js/display.py` | answer text on its way to the terminal: the speakers' marks, the answer stream (`Display`), the colours (`Theme`) |
+| `js/rich_text.py` | what is drawn with rich: Markdown (`render_markdown`), the colours (`Theme`), a console that renders to a string; loaded only when something is drawn |
 | `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`, `render_fold`) |
 | `js/resume_view.py` | a resumed session's last exchanges, in the order a turn drew them (`resume_parts`) |
 | `js/text_layout.py` | text in terminal columns: `cells`, `cut_points`, wrapping, the terminal's width |
@@ -561,7 +562,7 @@ Provider request retry:
   `retry.call` under the same budget.
 - Three clocks bound a request (`retry.StreamLimits`, 0 is no limit for
   each). `CONNECT_TIMEOUT` (default 15) is the TCP and TLS handshake, laid
-  on each request's httpx timeout by `stream_transport.own_responses`, which
+  on each request's httpx2 timeout by `stream_transport.own_responses`, which
   also clears the transport's read timeout. `_stream_async` runs the request
   under one `asyncio.timeout`: from the request being sent to the first
   response body byte it is `FIRST_BYTE_TIMEOUT` (default 0), the prefill;

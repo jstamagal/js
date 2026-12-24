@@ -10,7 +10,7 @@ import pytest
 from task_results import without_digest
 from tool_loading import after_loading, callable_names
 
-from js import context_window, runtime, snippets
+from js import context_window, history_record, runtime, snippets
 from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_replay_messages
@@ -18,7 +18,7 @@ from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry
-from js.toolkit.subagents import task
+from js.toolkit.subagents import task, task_async
 
 
 @pytest.fixture(autouse=True)
@@ -160,12 +160,12 @@ def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monke
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
 def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, outcome):
-    from js.toolkit.subagents import _run_one_task_async
     from js.toolkit.terminal import close_terminal_sessions, terminal_session
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     parent = ToolContext(cwd=tmp_path)
+    parent.config = cfg
     children = []
     processes = []
 
@@ -183,17 +183,10 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     try:
-        call = _run_one_task_async(1, 1, "work", parent, cfg, build_default_registry(), "subagents/worker", None)
-        if outcome == "cancel":
-            with pytest.raises(asyncio.CancelledError):
-                asyncio.run(call)
-        else:
-            result = asyncio.run(call)
-            if outcome == "success":
-                assert result == "done"
-            else:
-                assert isinstance(result, task_jobs.WorkerFailure)
-                assert "failed turn" in result.text
+        result = task(["work"], agent_id="worker", context=parent)
+        assert {"success": "done", "error": "failed turn", "cancel": "CancelledError"}[outcome] in result
+        [job] = task_jobs.jobs(parent.task_owner)
+        assert job.workers[0].state == {"success": "done", "error": "error", "cancel": "stopped"}[outcome]
         assert len(processes) == 1
         assert processes[0].process.poll() is not None
         assert processes[0].process.stdin.closed
@@ -205,7 +198,6 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
 
 def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
-    from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -221,8 +213,9 @@ def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    result = asyncio.run(_run_one_task_async(
-        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
+    context = ToolContext(cwd=tmp_path)
+    context.config = cfg
+    result = task(["work"], agent_id="worker", context=context)
     assert "done" in result
     assert on_disk == [["user", "assistant", "tool"]]
 
@@ -305,7 +298,6 @@ def test_a_child_of_a_config_without_layers_runs_its_agent_yaml_reasoning(monkey
 @pytest.mark.parametrize("async_dispatch", [False, True])
 @pytest.mark.parametrize("session_id", [None, "existing"])
 def test_missing_agent_fails_without_worker_or_session_changes(monkeypatch, tmp_path, async_dispatch, session_id):
-    from js.toolkit.subagents import task_async
 
     cfg = make_cfg(tmp_path, "parent", tmp_path / "prompts" / "parent")
     context = ToolContext(cwd=tmp_path)
@@ -572,6 +564,48 @@ def test_a_resumed_subagent_sends_the_prompt_and_tools_it_started_with(monkeypat
     assert users == ["first", snippets.render("prompt-changed"), "second"]
 
 
+def test_an_answer_the_output_cap_cut_short_comes_back_whole(monkeypatch, tmp_path):
+    """Its caller has nothing but the result: the reply the cap cut and the
+    ones that resumed it are one answer."""
+    prompts = prompt_dir(tmp_path, "worker")
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent, max_output_tokens=1000,
+                   settings={"OUTPUT_TOKENS_RETRY_MAX": 0})
+    cut = {"finish_reason": "incomplete:max_output_tokens", "incomplete_reason": "max_output_tokens"}
+    left = iter([replace(_fake_stream_result("1 2 3 "), **cut), replace(_fake_stream_result("4 5 6 "), **cut),
+                 _fake_stream_result("7 8")])
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(left))
+
+    assert "1 2 3 4 5 6 7 8" in task(["count"], agent_id="worker", context=ToolContext(cwd=tmp_path))
+
+
+def test_a_changed_prompt_is_told_once_though_the_run_it_was_for_is_stopped(monkeypatch, tmp_path):
+    prompts = prompt_dir(tmp_path, "worker")
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
+    sent: list[str] = []
+
+    async def run(text: str, stop: bool = False) -> None:
+        async def turn(cfg, system, messages, telemetry, **kwargs):
+            if stop:
+                raise asyncio.CancelledError
+            sent.append("\n".join(str(m["content"]) for m in messages))
+            messages.append({"role": "assistant", "content": f"did {text}"})
+
+        monkeypatch.setattr(runtime, "run_turn_async", turn)
+        await task_async(tasks=[text], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
+
+    asyncio.run(run("first"))
+    (prompts / "01-prompt.md").write_text("WORKER, EDITED\n", encoding="utf-8")
+    asyncio.run(run("second", stop=True))
+    asyncio.run(run("third"))
+    asyncio.run(run("fourth"))
+
+    told = snippets.render("prompt-changed")
+    assert [text.count(told) for text in sent] == [0, 1, 1]
+    [chat] = tmp_path.rglob("resume-me/session.jsonl")
+    [note] = [message for message in load_replay_messages(chat) if message["content"] == told]
+    assert history_record.author(note) == "js"
+
+
 def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
@@ -789,7 +823,6 @@ def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path)
 
 
 def test_what_fails_in_a_child_is_recorded_in_its_own_chat(monkeypatch, tmp_path):
-    from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -799,8 +832,9 @@ def test_what_fails_in_a_child_is_recorded_in_its_own_chat(monkeypatch, tmp_path
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    result = asyncio.run(_run_one_task_async(
-        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
+    context = ToolContext(cwd=tmp_path)
+    context.config = cfg
+    result = task(["work"], agent_id="worker", context=context)
 
     assert "done" in result
     child, = (cfg.session_file.parent / "agents").rglob("session.jsonl")
@@ -827,7 +861,6 @@ def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:
                                       "subagents/../defaultagent"])
 @pytest.mark.parametrize("async_dispatch", [False, True])
 def test_a_task_naming_an_agent_outside_subagents_is_refused(monkeypatch, tmp_path, agent_id, async_dispatch):
-    from js.toolkit.subagents import task_async
 
     stock, home = _layered_roots(tmp_path)
     context = ToolContext(cwd=tmp_path)
@@ -860,3 +893,14 @@ def test_a_task_runs_an_agent_under_subagents_by_its_name_or_its_full_id(monkeyp
 
     assert without_digest(task(["work"], agent_id=agent_id, context=context)) == "ran"
     assert f"{system} SYSTEM" in seen[0]
+
+
+def test_an_agent_that_does_not_load_starts_nothing_and_leaves_no_chat(tmp_path):
+    prompts = prompt_dir(tmp_path, "worker", "tools: 3\n")
+    context = ToolContext(cwd=tmp_path)
+    context.config = cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
+
+    result = task(["work", "more work"], agent_id="worker", context=context)
+
+    assert result.count("ERROR could not load agent 'subagents/worker'") == 2
+    assert not (cfg.session_file.parent / "agents").exists()

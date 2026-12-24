@@ -12,6 +12,7 @@ from repl_driver import record_turns, run_async, turn_stub
 from js import cli, logins, messages as msgs, repl_state, settings
 from js.config import Config
 from js.memory import append_message
+from js.routing import Ask
 
 
 def make_cfg(tmp_path: Path) -> Config:
@@ -202,7 +203,7 @@ def test_model_list_count_below_one_or_not_a_number_is_refused(tmp_path, monkeyp
     from js import repl_model_commands
 
     monkeypatch.setattr(logins, "models_for_provider", lambda *args: ["a", "b", "c"])
-    state = repl_state.ReplState(provider_id="openai")
+    state = repl_state.ReplState(asked=(Ask("flag", provider_id="openai"),))
     for count in ("0", "-1", "x"):
         error = asyncio.run(repl_model_commands.COMMANDS["model"].run(f"list {count}", state, None))
         assert error == msgs.MODELS_LIMIT_NOT_A_NUMBER.text(value=count)

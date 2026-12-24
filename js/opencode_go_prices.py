@@ -38,7 +38,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 
 from . import atomic, model_matching, paths, providers, request_params
 
@@ -54,7 +54,7 @@ _DAYS = {name: number for number, day in enumerate(
     ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")) for name in (day, day[:3])}
 _COMPARE = {"gte": operator.ge, "gt": operator.gt, "lt": operator.lt, "lte": operator.le}
 # The download; offline tests replace it.
-_http_get = httpx.get
+_http_get = httpx2.get
 
 _read: tuple = (None, {})   # (file stamp, content) of the last read of the cache
 

@@ -5,6 +5,8 @@ on the next user message, and a resumed session is put back where it was."""
 from __future__ import annotations
 
 import asyncio
+import os
+from pathlib import Path
 
 import pytest
 from jail_probe import needs_bwrap
@@ -260,3 +262,17 @@ def test_cd_into_a_jail_hidden_path_is_refused(tmp_path, monkeypatch, capsys):
     assert result is not None
     assert str(hidden) in result
     assert capsys.readouterr().out == ""
+
+
+@needs_bwrap
+def test_add_refuses_a_path_the_jail_hides(monkeypatch, places, turns, capsys):
+    root, _extra = places
+    keys = Path(os.environ["HOME"]) / ".ssh"
+    keys.mkdir()
+    turns.probes = {"read": read(keys)}
+
+    repl(monkeypatch, ["-C", str(root)], [f"/jail add {keys}", "look"])
+
+    assert msgs.ADD_HIDDEN.text(path=keys) in capsys.readouterr().out
+    assert snippets.render("jail-path-added", PATH=keys, ACCESS="read-only") not in turns.sent[0]
+    assert "hidden in the jail" in turns.results[0]["read"] or "outside the jail" in turns.results[0]["read"]

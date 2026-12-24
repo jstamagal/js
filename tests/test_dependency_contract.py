@@ -21,7 +21,7 @@ def test_installed_provider_stack_matches_project_constraints():
         "ai": "0.12.0",
         "openai": "3.73.0",
         "anthropic": "1.17.0",
-        "httpx": "0.29.0",
+        "httpx2": "2.18.1",
     }
     # the oldest each one js's code works with; the declared floor may be
     # newer, since a dependency bump (`js bump-deps`) raises it to the lock.

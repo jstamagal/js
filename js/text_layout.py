@@ -4,11 +4,12 @@ runs wrapped to a width, and the width of the terminal itself."""
 
 from __future__ import annotations
 
+import functools
 import itertools
 import shutil
 from bisect import bisect_right
 
-from prompt_toolkit.utils import get_cwidth
+from wcwidth import wcwidth
 
 from . import fset
 
@@ -106,13 +107,20 @@ def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
 TAB = 8
 
 
+@functools.cache
+def char_width(char: str) -> int:
+    """Columns ``char`` takes, a control character none: prompt_toolkit's
+    `get_cwidth`, without the 115 modules that loads."""
+    return max(0, wcwidth(char))
+
+
 def cells(text: str) -> int:
     """Terminal columns ``text`` takes on one line from column 0: colour
     escapes not counted, a tab out to the next stop, a wide character two.
     Every measure in js goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
-    return sum(get_cwidth(char) for char in fset.plain(text).expandtabs(TAB))
+    return sum(char_width(char) for char in fset.plain(text).expandtabs(TAB))
 
 
 def elide(text: str, columns: int) -> str:
@@ -136,7 +144,7 @@ def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = 
     if plain.isascii() and plain.isprintable():
         used = range(1, len(plain) + 1)
     else:
-        used = list(itertools.accumulate(map(get_cwidth, plain)))
+        used = list(itertools.accumulate(map(char_width, plain)))
     cuts: list[int] = []
     start, before = 0, 0
     while True:

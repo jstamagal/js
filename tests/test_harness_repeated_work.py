@@ -13,13 +13,13 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.utils import get_cwidth
 from rich.syntax import Syntax
 
 from js import (
     capped_process,
     context_budget,
     fset,
-    model_metadata,
     screen,
     setcmd,
     skills,
@@ -51,7 +51,7 @@ def test_several_colours_from_one_read_are_each_colour_looked_up_alone():
 
 @pytest.mark.parametrize("text", ["", "plain ascii", "x" * 300, "tab\there", "café", "漢字 wide", "bell\x07"])
 def test_cells_counts_columns_the_same_for_ascii_and_any_other_text(text):
-    assert text_layout.cells(text) == sum(text_layout.get_cwidth(char) for char in fset.plain(text).expandtabs(text_layout.TAB))
+    assert text_layout.cells(text) == sum(get_cwidth(char) for char in fset.plain(text).expandtabs(text_layout.TAB))
 
 
 @pytest.mark.parametrize("text", ["short", "exactly ten", "a much longer line that has to wrap somewhere"])
@@ -78,54 +78,24 @@ def test_schema_error_still_names_bad_arguments_and_a_bad_schema():
     assert tool_args.schema_error({}, {"type": "no-such-type"}) is not None
 
 
-def test_wait_exit_ends_with_the_process_and_gives_none_while_it_runs():
-    quick = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
-    assert capped_process._wait_exit(quick, 10) == 3
-    slow = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+def test_a_wait_ends_with_the_process_and_gives_none_while_it_runs():
+    quick = capped_process.start_capped([sys.executable, "-c", "raise SystemExit(3)"], None, cwd=None, cap=100)
+    assert quick.wait(10).returncode == 3
+    slow = capped_process.start_capped([sys.executable, "-c", "import time; time.sleep(30)"], None, cwd=None, cap=100)
     try:
         started = time.monotonic()
-        assert capped_process._wait_exit(slow, 0.2) is None
+        assert slow.wait(0.2) is None
         assert time.monotonic() - started < 5
     finally:
-        slow.kill()
-        assert capped_process._wait_exit(slow, 10) is not None
+        slow.send_kill()
+        assert slow.wait(10) is not None
 
 
 def test_a_capped_run_returns_its_output_as_soon_as_the_process_ends():
     started = time.monotonic()
-    result = capped_process.run_capped(["sh", "-c", "printf out; printf err >&2"], timeout=10, cwd=None, cap=10_000)
+    result = capped_process.run_capped(["sh", "-c", "printf out; printf err >&2"], None, timeout=10, cwd=None, cap=10_000)
     assert (result.returncode, result.stdout, result.stderr) == (0, b"out", b"err")
     assert time.monotonic() - started < capped_process.READER_GRACE_S
-
-
-def test_catalog_rows_are_kept_and_read_back_until_the_database_changes(tmp_path, monkeypatch):
-    database = tmp_path / "catalog.db"
-    database.write_bytes(b"one")
-    monkeypatch.setattr(model_metadata.modelsdotdev_data, "_database_path", lambda: database)
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: tmp_path / "none.db")
-    monkeypatch.setattr(model_metadata, "_rows_file", lambda: tmp_path / "cache" / "rows.json")
-    monkeypatch.setattr(model_metadata, "_release_dates", dict)
-    reads: list[int] = []
-
-    class Model:
-        def __init__(self, name: str) -> None:
-            self.provider_id, self.id, self.limits, self.family, self.modalities = "maker", name, None, None, None
-
-    def iter_models():
-        reads.append(1)
-        return iter([Model(f"model-{len(reads)}")])
-
-    monkeypatch.setattr(model_metadata.modelsdotdev, "iter_models", iter_models)
-    try:
-        model_metadata._all_models.cache_clear()
-        first = model_metadata._all_models()
-        model_metadata._all_models.cache_clear()
-        assert model_metadata._all_models() == first and len(reads) == 1
-        database.write_bytes(b"another, longer")
-        model_metadata._all_models.cache_clear()
-        assert [row.model_id for row in model_metadata._all_models()] == ["model-2"]
-    finally:
-        model_metadata.reset_caches()
 
 
 def test_a_usage_anchor_holds_for_the_same_history_and_not_for_a_changed_one():

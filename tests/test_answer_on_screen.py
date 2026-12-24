@@ -173,6 +173,18 @@ def _retry_line(n: int, of: int, seconds: float) -> str:
     return msgs.RETRY_WAIT.words(n=n, of=of, seconds=seconds, failure=f"504 {DROPPED_MESSAGE}")
 
 
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="js's imports wait for a use from Python 3.15 on")
+def test_a_piped_answer_loads_nothing_that_draws(tmp_path, serve):
+    code = ("import atexit, runpy, sys; atexit.register(lambda: print('LOADED', *sys.modules, file=sys.stderr)); "
+            "runpy.run_module('js', run_name='__main__', alter_sys=True)")
+    run = subprocess.run([sys.executable, "-c", code, *_argv()[3:]], env=_env(tmp_path, serve(STREAM)), cwd=tmp_path,
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert LAST_ITEM in run.stdout, run.stderr
+    loaded = set(run.stderr.rpartition("LOADED ")[2].split())
+    assert "js.prompt_run" in loaded
+    assert not loaded & {"prompt_toolkit", "rich", "markdown_it", "js.screen", "js.repl"}
+
+
 # The terminal falls behind where the answer is written: plain -p reprints it
 # after the call's stats line; -d streams it as it arrives.
 @pytest.mark.parametrize(("flags", "stall_on"), [((), "finish=stop"), (("-d",), FIRST_ITEM)],

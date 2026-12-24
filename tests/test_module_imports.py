@@ -5,6 +5,9 @@ js.cli's own order can hide one that `import js.headless` alone trips. A
 module whose import fails only for a missing optional package (an extra that
 is not installed) is skipped with that package named.
 
+Modules load eagerly here: a loop that js's lazy imports (`js.__init__`) would
+hide still breaks Python before 3.15.
+
 The packages outside js load once in a parent interpreter, and each module
 imports in a child forked from it, before any js module is loaded there.
 """
@@ -44,6 +47,8 @@ for name in open(preload).read().split():
         importlib.import_module(name)
     except BaseException:
         pass
+if hasattr(sys, "set_lazy_imports_filter"):
+    sys.set_lazy_imports_filter(lambda *_: False)
 for name in [name for name in sys.modules if name == "js" or name.startswith("js.")]:
     del sys.modules[name]
 

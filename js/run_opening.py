@@ -22,7 +22,7 @@ from . import (
     snippets,
 )
 from .config import Config, InvocationSources
-from .toolkit import task_records
+from .toolkit import ToolContext, task_records
 
 
 @dataclass
@@ -50,7 +50,7 @@ class OpenRun:
 
 def open_run(session: str | None, sources: InvocationSources, mode: str, *, save: bool,
              agent_id: str | None = None, model: str | None = None, reasoning: str | None = None,
-             caller_key: str | None = None, task_owner: str | None = None,
+             caller_key: str | None = None, task_owner: ToolContext | None = None,
              prepared: Config | None = None) -> OpenRun:
     """The run ``mode`` (`run_assembly.REPL`...) starts on ``session``.
 
@@ -100,7 +100,7 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
         notices.append(msgs.EMPTY_SESSION.said(path=cfg.session_file))
     if save:
         if opened.messages and opened.saved:
-            _adopt_subagents(opened, task_owner or runtime.T.STOCK_CONTEXT.task_owner)
+            _adopt_subagents(opened, task_owner or runtime.T.STOCK_CONTEXT)
         _record_prompt(opened)
     else:
         opened.config = replace(cfg, session_file=Path(os.devnull))
@@ -121,7 +121,7 @@ def _config(session: str | None, sources: InvocationSources, mode: str, save: bo
     return cfg
 
 
-def _adopt_subagents(opened: OpenRun, owner: str) -> None:
+def _adopt_subagents(opened: OpenRun, owner: ToolContext) -> None:
     """The chat is held alone now, so the subagents its records leave
     unfinished were cut off. Those of a chat another process holds may still
     be running there."""

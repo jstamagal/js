@@ -43,10 +43,9 @@ class Workers:
 
 
 @pytest.fixture
-def workers(monkeypatch):
+def workers(monkeypatch, loop_sup):
     fake = Workers()
     monkeypatch.setattr(subagents, "_run_one_task_async", fake.run)
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     yield fake
     for gate in list(fake.release.values()):
         gate.set()
@@ -242,7 +241,8 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     async def script(on_line):
         ctx = runtime.T.STOCK_CONTEXT
         for item in ("alpha", "beta", LABEL):
-            await subagents.task_async(tasks=[item], agent_id="coder", context=ctx)
+            receipt = await subagents.task_async(tasks=[item], agent_id="coder", context=ctx)
+            assert not receipt.startswith("ERROR"), receipt
         await on_line("what is running")
         while len(calls) < 2:
             await asyncio.sleep(0.01)
@@ -264,4 +264,4 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     rows = [row for row in seen["folded"].split("\n") if "task" in row and "list" in row]
     assert len(rows) == 1
     assert LABEL not in seen["folded"] and seen["folded again"] == seen["folded"]
-    assert seen["unfolded"].count(LABEL) == 1
+    assert seen["unfolded"].count(LABEL) == 1, seen["unfolded"]

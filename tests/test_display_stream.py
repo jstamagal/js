@@ -10,7 +10,15 @@ from dataclasses import replace
 
 from repl_driver import run_async
 
-from js import control_sequences, display, resume_view, screen_scrollback, text_layout, tool_display
+from js import (
+    control_sequences,
+    display,
+    resume_view,
+    rich_text,
+    screen_scrollback,
+    text_layout,
+    tool_display,
+)
 from js.config import from_env
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -300,11 +308,11 @@ def test_rendered_prose_shows_every_character_of_its_source():
         "use <program> to run <foo/>",
         "<div>\nhi\n</div>",
     ):
-        assert ANSI.sub("", display.render_markdown(source, 400)).rstrip("\n") == source
+        assert ANSI.sub("", rich_text.render_markdown(source, 400)).rstrip("\n") == source
 
 
 def test_strong_emphasis_is_drawn_bold_without_its_stars():
-    rendered = display.render_markdown("**js:** done", 400)
+    rendered = rich_text.render_markdown("**js:** done", 400)
     assert ANSI.sub("", rendered).rstrip("\n") == "js: done"
     assert "\x1b[1mjs:" in rendered
 

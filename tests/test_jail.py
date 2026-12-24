@@ -33,10 +33,21 @@ from js import (
     runtime,
     setting_values,
     settings,
+    tool_calls,
     tool_errors,
+    turn_dispatch,
     turn_settings,
 )
-from js.toolkit import ToolContext, call_tool, outcome, python_kernel, shell, terminal
+from js.toolkit import (
+    ToolContext,
+    browser,
+    call_tool,
+    outcome,
+    python_kernel,
+    shell,
+    terminal,
+    web_search,
+)
 from js.toolkit.registry import build_default_registry
 
 needs_kernel = pytest.mark.skipif(
@@ -230,7 +241,7 @@ def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch
     bin_dir.mkdir(parents=True)
     (bin_dir / "tool").write_text("#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}/usr/bin")
-    if not any(bin_dir.resolve().is_relative_to(h) for h in jail.hidden_roots()):
+    if not any(bin_dir.resolve().is_relative_to(h) for h in jail._Layout(jail.active()).hidden_roots):
         pytest.skip("the jail dir is not inside a hidden tree here")
 
     argv = active.argv(["true"], env_path=os.environ["PATH"])
@@ -242,7 +253,7 @@ def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch
 def test_a_path_directory_under_the_host_tmp_is_bound_back_read_only(jailed, tmp_path_factory, monkeypatch):
     # tmp_path is the test HOME, a hidden tree; the venv sits outside it.
     venv = tmp_path_factory.mktemp("venv").resolve()
-    if Path("/tmp") not in venv.parents or any(venv.is_relative_to(h) for h in jail.hidden_roots()):
+    if Path("/tmp") not in venv.parents or any(venv.is_relative_to(h) for h in jail._Layout(jail.active()).hidden_roots):
         pytest.skip("pytest's temporary tree is not plainly under /tmp")
     bin_dir = venv / "bin"
     bin_dir.mkdir()
@@ -626,7 +637,7 @@ def test_jail_bind_setting_refuses_a_relative_path():
 
 @needs_bwrap
 def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
-    from js.toolkit.subagents import _run_one_task_async
+    from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -640,7 +651,8 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    asyncio.run(_run_one_task_async(1, 1, "work", jailed, cfg, build_default_registry(), "subagents/worker", None))
+    jailed.config = cfg
+    subagents.task(["work"], agent_id="worker", context=jailed)
 
     assert seen["bind"] == ("/opt/some-bind",)
     assert ".zshrc" not in seen["ls"]
@@ -648,7 +660,7 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
 
 
 @needs_bwrap
-def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path):
+def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path, loop_sup):
     from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")
@@ -708,6 +720,42 @@ def test_kernel_runs_in_the_jail_and_survives_an_interrupt(jailed):
     assert ".zshrc" not in listing
     assert "KeyboardInterrupt" in stopped
     assert "still-here" in after
+
+
+@needs_bwrap
+@needs_kernel
+def test_a_kernel_and_a_background_command_outlive_the_call_that_started_them(jailed):
+    """Each batch of calls runs on a thread of its own, which ends with it;
+    bwrap's --die-with-parent follows the thread that started bwrap."""
+    jailed.kernel_wait_seconds = 30
+    registry = build_default_registry()
+
+    async def call(name: str, **args) -> str:
+        [(_call, _args, result)] = await turn_dispatch.dispatch_batch(
+            [tool_calls.PendingToolCall("1", name, [json.dumps(args)])], runtime.Telemetry(None),
+            0, False, tool_errors.ToolErrorTracker(), registry, jailed, asyncio.get_running_loop())
+        return str(result)
+
+    async def drive() -> list[str]:
+        return [
+            await call("kernel", code="x = 'kept'"),
+            await call("kernel", code="print(x)"),
+            await call("kernel", restart=True, code="y = 'restarted'"),
+            await call("kernel", code="print(y)"),
+            await call("shell", command="for i in 1 2 3 4; do echo tick $i; sleep 0.5; done", timeout=1),
+            await call("shell", action="wait", timeout=30),
+        ]
+
+    try:
+        _, kept, _, restarted, started, waited = asyncio.run(drive())
+    finally:
+        if jailed.kernel_session is not None:
+            jailed.kernel_session.shutdown()
+
+    assert "kept" in kept
+    assert "restarted" in restarted
+    assert "still running" in started
+    assert "tick 4" in waited and "[exit 0, " in waited
 
 
 @needs_bwrap
@@ -1219,3 +1267,122 @@ def test_a_preloaded_library_the_jail_shows_is_kept(tmp_path, monkeypatch):
     env = {"PATH": "/usr/bin", "LD_PRELOAD": str(hidden)}
     jail.wrap(["true"], context, cwd=root, env=env)
     assert "LD_PRELOAD" not in env
+
+
+@needs_bwrap
+def test_a_path_directory_that_is_a_symlink_shows_in_the_jail(jailed, tmp_path, monkeypatch):
+    real = tmp_path / "elsewhere" / "bin"
+    real.mkdir(parents=True)
+    (real / "linked-tool").write_text("#!/bin/sh\necho found\n")
+    (real / "linked-tool").chmod(0o755)
+    linked, inside = Path(os.environ["HOME"]) / "linkbin", real / "again"
+    linked.symlink_to(real)
+    # A link in a directory the jail shows anyway is not mounted on.
+    inside.symlink_to(real)
+    monkeypatch.setenv("PATH", f"{linked}:{inside}:{real}:{os.environ['PATH']}")
+
+    assert run_shell(f"ls {linked}; linked-tool", jailed) == (0, "again\nlinked-tool\nfound\n")
+
+
+def test_hiding_one_entry_of_a_read_only_bind_keeps_its_others(jailed, tmp_path):
+    """The read-only bind lies in a writable one, whose own mount the blank covers."""
+    shelf = tmp_path / "data" / "shelf"
+    (shelf / "secret").mkdir(parents=True)
+    (shelf / "secret" / "key").write_text("key\n")
+    (shelf / "note.txt").write_text("shown\n")
+    jailed.jail_bind = (f"{shelf.parent}:rw", f"{shelf}:ro")
+    jailed.jail_hide = (str(shelf / "secret"),)
+
+    assert run_shell(f"cd {shelf}; ls . secret; cat note.txt; touch new 2>/dev/null || echo refused", jailed) == (
+        0, ".:\nnote.txt\nsecret\n\nsecret:\nshown\nrefused\n")
+
+
+def test_a_spilled_result_reads_back_where_the_js_home_is_under_tmp(jailed, tmp_path, monkeypatch):
+    results = tmp_path / "js-home" / "tool-results"
+    monkeypatch.setattr(jail, "_RESULT_DIRS", {})
+    jail.share_results(results)
+    results.mkdir(parents=True)
+    (results / "result.txt").write_text("whole\n")
+
+    assert run_shell(f"cat {results}/result.txt", jailed) == (0, "whole\n")
+    assert jailed.resolve_path(str(results / "result.txt")) == results / "result.txt"
+    with pytest.raises(jail.JailError, match="read-only"):
+        jailed.resolve_path(str(results / "result.txt"), write=True)
+
+
+@needs_bwrap
+@pytest.mark.parametrize("rw", [False, True])
+def test_an_added_symlink_inside_dir_shows_what_it_names(jailed, tmp_path, rw):
+    target = tmp_path / "data"
+    target.mkdir()
+    (target / "file").write_text("shown\n")
+    link = jailed.cwd / "link"
+    link.symlink_to(target)
+    jail.active().add(jail.Bind(link, rw))
+
+    assert run_shell("cat link/file; { echo new > link/new; } 2>/dev/null || echo refused", jailed) == (
+        0, "shown\n" if rw else "shown\nrefused\n")
+    assert (target / "new").exists() is rw
+    assert jailed.resolve_path("link/file") == target / "file"
+
+
+@needs_bwrap
+def test_browse_shows_the_jails_file_not_the_hosts(jailed, tmp_path, monkeypatch):
+    program = tmp_path / "tools" / "obscura"
+    program.parent.mkdir()
+    program.write_text('#!/bin/sh\nfor url; do :; done\n[ "$url" = 5 ] || exec cat "${url#file://}"\n')
+    program.chmod(0o755)
+    monkeypatch.setattr(web_search, "resolve_binary", lambda _name: str(program))
+    with tempfile.NamedTemporaryFile("w", dir="/tmp", prefix="js-host-page-") as page:
+        page.write(SECRET)
+        page.flush()
+        run_shell(f"echo the jail\\'s page > {page.name}", jailed)
+
+        assert tool("browse", jailed, url=f"file://{page.name}", dump="text") == "the jail's page"
+        # What the page itself loads is no wider.
+        program.write_text(f"#!/bin/sh\ncat {tmp_path}/notes.txt {Path(os.environ['HOME'])}/notes.txt\n")
+        assert SECRET not in tool("browse", jailed, url="https://example.test/", dump="text")
+
+
+@needs_bwrap
+def test_browser_probe_starts_its_browser_in_the_jail(jailed, tmp_path):
+    """The one Playwright picks itself, the headless shell beside the full
+    browser it names, and with the host's font cache, not the rest of its home."""
+    full = tmp_path / "browsers" / "chromium-7" / "chrome-linux" / "chrome"
+    program = tmp_path / "browsers" / "chromium_headless_shell-7" / "shell-linux" / "chrome-headless-shell"
+    program.parent.mkdir(parents=True)
+    program.write_text('#!/bin/sh\necho "$1"\ncat ~/.cache/fontconfig/fonts "$HOME/notes.txt" ~/.zshrc\n')
+    program.chmod(0o755)
+    fonts = Path(os.environ["HOME"]) / ".cache" / "fontconfig"
+    fonts.mkdir(parents=True)
+    (fonts / "fonts").write_text("every font\n")
+    scripts = []
+
+    def launch(executable_path, args, env):
+        scripts.append(Path(executable_path))
+        return subprocess.run([executable_path, "a b", *args], env=env, capture_output=True, text=True)
+
+    ran = browser._launch_browser(
+        SimpleNamespace(chromium=SimpleNamespace(executable_path=str(full), launch=launch)), jailed)
+
+    assert ran.stdout == "a b\nevery font\n"
+    assert "No such file" in ran.stderr
+    assert not scripts[0].exists()
+
+
+@needs_bwrap
+@pytest.mark.skipif(not terminal.engine_path().is_file(), reason="the terminal engine is not built")
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):
+    if saved:
+        chat = paths.home() / "var" / "sessions" / "p" / "chat"
+        chat.mkdir(parents=True)
+        jailed.attach_chat(chat / "session.jsonl")
+    try:
+        terminal.terminal_session(action="start", command="echo drawn; sleep 30", wait_for="drawn", context=jailed)
+        drawn = tool("terminal_snapshot", jailed)
+    finally:
+        terminal.close_terminal_sessions(jailed)
+
+    assert "main-01.png" in str(drawn)
+    assert "outside the jail" not in str(drawn)

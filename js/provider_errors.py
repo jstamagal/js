@@ -6,7 +6,6 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import ai
-import httpx
 import httpx2
 
 from . import messages as msgs, routing
@@ -221,7 +220,7 @@ def _connect_timeout(exc: BaseException) -> bool:
     current: BaseException | None = exc
     seen: list[BaseException] = []
     while current is not None and all(current is not e for e in seen):
-        if isinstance(current, (httpx2.ConnectTimeout, httpx.ConnectTimeout)):
+        if isinstance(current, httpx2.ConnectTimeout):
             return True
         seen.append(current)
         current = current.__cause__ or current.__context__

@@ -28,7 +28,7 @@ from . import (
     toolkit as T,
 )
 from .tool_calls import PendingToolCall
-from .toolkit import file_search, generate, python_kernel, shell, subagents, web_search
+from .toolkit import subagents
 from .toolkit.core import (
     CancelledWithResult,
     ToolContext,
@@ -395,7 +395,7 @@ def _dispatch_tool_calls(
 # Set when the operator quits while a cancelled turn still waits on a sync
 # tool call that nothing can interrupt: the turn stops waiting, and the call
 # is left on its worker thread (`stranded_calls`) for the process exit to end.
-_ABANDON = threading.Event()
+_ABANDON: Future = Future()
 _STRANDED: list[Future] = []
 
 
@@ -403,42 +403,15 @@ def abandon_stuck_calls() -> bool:
     """Stop every cancelled turn waiting on its sync tool calls; false when
     that was done already. For quitting only: the calls go on running with
     no turn to take their results."""
-    if _ABANDON.is_set():
+    if _ABANDON.done():
         return False
-    _ABANDON.set()
+    _ABANDON.set_result(None)
     return True
 
 
 def stranded_calls() -> int:
     """How many tool calls a turn stopped waiting on are still running."""
     return sum(not future.done() for future in _STRANDED)
-
-
-def _interrupt_inflight(tool_context: ToolContext) -> None:
-    """Stop the external process a cancelled turn's tool call is blocked on.
-
-    A worker thread running a sync tool cannot be cancelled, so a cancelled turn
-    leaves the call running to its own deadline. The kernel tool owns a process
-    that outlives the call, and a cell left executing there would sit behind the
-    next call; interrupting it makes the drain short and the kernel idle. A
-    shell call blocked on its command gets that command's process tree killed,
-    so ^C ends the turn now rather than when the shell wait runs out, and a
-    generate or web search call gets its HTTP connections shut down rather
-    than waiting for the provider to answer.
-    """
-
-    if tool_context.tool_approval is not None:
-        tool_context.tool_approval.cancel()
-    python_kernel.interrupt_inflight(tool_context)
-    _stop_waiting(tool_context)
-
-
-def _stop_waiting(tool_context: ToolContext) -> None:
-    """End what a sync call is blocked on: its command, search or HTTP request."""
-    shell.interrupt_inflight(tool_context)
-    file_search.interrupt_inflight(tool_context)
-    generate.interrupt_inflight(tool_context)
-    web_search.interrupt_inflight(tool_context)
 
 
 async def dispatch_batch(
@@ -493,22 +466,20 @@ async def dispatch_batch(
             await asyncio.shield(future)
         except asyncio.CancelledError:
             progress.stopped.set()
-            _interrupt_inflight(tool_context)
+            if tool_context.tool_approval is not None:
+                tool_context.tool_approval.cancel()
+            # End what the running calls are blocked on, now or later.
+            tool_context.stops.stop()
+            quitting = asyncio.wrap_future(_ABANDON, loop=loop)
             while not future.done():
-                if _ABANDON.is_set():
+                if quitting.done():
                     # The operator quit: the call is left running.
                     abandoned = True
                     _STRANDED.append(running)
                     raise
-                try:
-                    await asyncio.wait_for(asyncio.shield(future), 0.05)
-                except TimeoutError:
-                    # A command, search or HTTP request started just before
-                    # the cancel registers as stoppable only once its call
-                    # is under way; signal again until it returns.
-                    _stop_waiting(tool_context)
-                except asyncio.CancelledError:
-                    continue
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait((future, quitting), return_when=asyncio.FIRST_COMPLETED)
+            tool_context.stops.rearm()
             future.result()
             raise
         finally:

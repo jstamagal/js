@@ -29,6 +29,7 @@ from . import (
     events,
     headless,
     herdr,
+    history_record,
     login_defaults,
     loop_controller,
     mcp_config,
@@ -140,7 +141,7 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
         opened = run_opening.open_run(
             inputs.session, inputs.sources, inputs.mode, save=inputs.save, agent_id=inputs.agent,
             model=inputs.model, reasoning=inputs.reasoning, caller_key=inputs.caller_key,
-            task_owner=inputs.tool_context.task_owner)
+            task_owner=inputs.tool_context)
     except run_assembly.RunNotSettled as exc:
         msgs.warn(msgs.FAILED, error=exc.shown)
         return 2
@@ -179,11 +180,6 @@ class _Run:
         self.state = ReplState(
             system=settled.system,
             messages=opened.messages,
-            model=cfg.model,
-            provider_id=cfg.provider_id,
-            provider_base_url=cfg.provider_base_url,
-            provider_api_key=cfg.provider_api_key,
-            provider_headers=dict(cfg.provider_headers),
             settings=cfg.settings,
             events=standalone_hooks.table(cfg, config_files(cfg.project_dir or Path.cwd(), inputs.sources)),
         )
@@ -267,39 +263,52 @@ class _Run:
         herdr.attach(state.events, tokens=lambda: {"model": cfg.model, "agent": cfg.agent_id})
         repl_state.emit_session_event(state, telemetry, cfg, "session_start")
         at_exit.callback(repl_state.emit_session_event, state, telemetry, cfg, "session_end")
-        # A --cap that runs out stops the turns as ^C does; once they end it stops nothing.
+        running: list[asyncio.Task] = []
+
         cap = run_cap.active()
-        try:
+
+        async def turns() -> None:
+            turn, loop = asyncio.current_task(), asyncio.get_running_loop()
+            running.append(turn)
+            if cap is not None:
+                # One that runs out cancels the turns, as ^C does; a script's
+                # `js -p … &` ignores SIGINT itself.
+                cap.arm(lambda: loop.call_soon_threadsafe(turn.cancel), on_call=run_cap.meter_line)
             try:
-                if cap is not None:
-                    cap.arm(run_cap.interrupt_main, on_call=run_cap.meter_line)
-                # Under -d the concise trace and the streamed answer are live on the terminal.
-                with contextlib.nullcontext() if inputs.debug else self._captured(trace_sink):
-                    self._exchanges_and_prompt()
-                    if self.control is None:
-                        self._background_turns()
+                await self._exchanges_and_prompt()
+                if self.control is None:
+                    await self._background_turns()
+            finally:
                 if cap is not None:
                     cap.disarm()
-            except (KeyboardInterrupt, asyncio.CancelledError):
-                repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
-                capped = cap is not None and cap.ran_out is not None
-                if capped:
-                    message, fields = cap.ran_out_line()
-                    msgs.warn(message, **fields)
-                else:
-                    msgs.warn(msgs.TURN_INTERRUPTED)
-                _stop_subagents(context.task_owner)
-                return run_cap.EXIT if capped else 130
-            except Exception as e:  # noqa: BLE001
-                msgs.warn(msgs.FAILED, error=network_display.error_text(e))
-                code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
-                events = inputs.events
-                if events is not None and not events.errored:
-                    headless.emit_failure(events, network_display.error_text(e), code)
-                return code
+
+        try:
+            # The turns and the subagents they start share one loop, so a subagent
+            # left running goes on from turn to turn; it ends with the run.
+            with owning_loop.owned_loop() as loop:
+                try:
+                    # Under -d the concise trace and the streamed answer are live on the terminal.
+                    with contextlib.nullcontext() if inputs.debug else self._captured(trace_sink):
+                        loop.run(turns())
+                except (KeyboardInterrupt, asyncio.CancelledError):
+                    repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
+                    capped = cap is not None and cap.ran_out is not None
+                    if capped:
+                        message, fields = cap.ran_out_line()
+                        msgs.warn(message, **fields)
+                    else:
+                        msgs.warn(msgs.TURN_INTERRUPTED)
+                    with contextlib.suppress(KeyboardInterrupt):
+                        loop.run(_stop_subagents(context.task_owner, running))
+                    return run_cap.EXIT if capped else 130
+                except Exception as e:  # noqa: BLE001
+                    msgs.warn(msgs.FAILED, error=network_display.error_text(e))
+                    code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
+                    events = inputs.events
+                    if events is not None and not events.errored:
+                        headless.emit_failure(events, network_display.error_text(e), code)
+                    return code
         finally:
-            if cap is not None:
-                cap.disarm()
             context.delivers_task_results = delivered_before
             board.announce = None
             if seat is not None:
@@ -334,7 +343,7 @@ class _Run:
         finally:
             telemetry.answer_stream = None
 
-    def _exchanges_and_prompt(self) -> None:
+    async def _exchanges_and_prompt(self) -> None:
         """The agent's startup exchanges when the session has no messages, then
         the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
         prompt is not sent."""
@@ -345,11 +354,11 @@ class _Run:
         # attachments still sends its turn: the attachments ride on it.
         taken = False
         if prompt_spec.exchanges and not chat.messages:
-            initialization = owning_loop.run_owning_loop(agent_messages.initialize(
+            initialization = await agent_messages.initialize(
                 cfg, prompt_spec, chat.messages, self.telemetry,
                 system=chat.system, save=inputs.save, tool_context=chat.context, echo_user=self.echo_user,
                 prompt=inputs.prompt or "", **self.turn_kwargs,
-            ))
+            )
             self.control = initialization.control
             taken = initialization.took_prompt and not inputs.files and inputs.stdin_attachment is None
         sent = self.control is None and not taken and inputs.prompt is not None
@@ -359,7 +368,7 @@ class _Run:
         if message is not None:
             repl_state.emit_repl_event(self.state, self.telemetry, "input", text=inputs.prompt,
                                        attachments=[each for each in inputs.files if isinstance(each, str)])
-            self._turn(message, inputs.prompt)
+            await self._turn(message, inputs.prompt)
 
     def _user_message(self) -> dict:
         """The message the prompt sends: its attachments, and the notes on a
@@ -383,7 +392,7 @@ class _Run:
             message = attach.with_note(message, note)
         return message
 
-    def _turn(self, message: dict, echoed: str) -> None:
+    async def _turn(self, message: dict, echoed: str) -> None:
         def started() -> None:
             """The message is on disk and echoed before the model is called."""
             if self.inputs.save:
@@ -392,7 +401,7 @@ class _Run:
             if self.echo_user is not None:
                 self.echo_user(echoed)
 
-        owning_loop.run_owning_loop(self.chat.turn(message, started=started, **self.turn_kwargs))
+        await self.chat.turn(message, started=started, **self.turn_kwargs)
 
     def _room(self) -> context_window.AttachmentRoom:
         return context_window.attachment_room(self.cfg, self.chat.system, self.chat.messages,
@@ -409,7 +418,7 @@ class _Run:
             context.task_owner, int(context.max_tool_result_bytes or 0), room_bytes=lambda: self._room().bytes,
         ) + board.notes(context.seat)
 
-    def _background_turns(self) -> None:
+    async def _background_turns(self) -> None:
         """With SUBAGENT_WAKE on, the run waits for each background task the
         agent left running and gives it the result in a turn of its own, until
         none is left; the last of those turns' answers is the run's. What comes
@@ -418,13 +427,12 @@ class _Run:
         observers, so their reports are saved."""
         owner, seat = self.chat.context.task_owner, self.chat.context.seat
         if not self.wakes:
-            observer.wait(owner)
+            await observer.wait(owner)
             return
-        while task_jobs.outstanding(owner) or observer.pending(owner):
-            if task_jobs.outstanding(owner):
-                task_jobs.wait_any(owner, until=lambda: board.wake_due(seat))
-            else:
-                observer.wait(owner, until=lambda: board.wake_due(seat))
+        while (left := task_jobs.outstanding(owner)) or observer.pending(owner):
+            if not task_jobs.unread(owner) and not board.wake_due(seat):
+                # In short steps: an observer and the board call nobody.
+                await task_jobs.wait_any(left, 0.5)
             finished = task_jobs.unread(owner)
             if not finished and not board.wake_due(seat):
                 # An observer's quiet `flag: none` starts no turn.
@@ -432,11 +440,11 @@ class _Run:
             notes = self._task_notes()
             if not notes:
                 continue
-            message = {"role": "user",
-                       "content": snippets.render("background-task-wake" if finished else "board-wake").strip()}
+            message = history_record.js_message(
+                snippets.render("background-task-wake" if finished else "board-wake").strip())
             for note in notes:
                 message = attach.with_note(message, note)
-            self._turn(message, message["content"])
+            await self._turn(message, message["content"])
 
     def finish(self) -> int:
         """The stats files and the JSON result, then the answer printed and the
@@ -445,7 +453,7 @@ class _Run:
         needs no answer and exits with that word's code; for a protocol client
         the word ends the turn, which exits 0."""
         inputs, cfg = self.inputs, self.cfg
-        answer = _turn_answer(self.chat.messages)
+        answer = history_record.turn_answer(self.chat.messages).strip()
         stats_ok = self._record_stats(answer)
         if not answer and self.control is None:
             if inputs.client and inputs.events and inputs.events.stop_reason and stats_ok:
@@ -490,36 +498,19 @@ class _Run:
         return stats_ok
 
 
-def _stop_subagents(owner: str) -> None:
-    """The subagents a stopped run leaves running stopped too: each running
-    job's tree is killed, and they get KILL_GRACE_S in all to wind down. A
-    second ^C stops the wait."""
+async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
+    """The turn a SIGTERM left ``running`` ended, then the subagents a stopped
+    run leaves running stopped too: each running job's tree is killed, and
+    they get KILL_GRACE_S in all to wind down. A second ^C stops the wait."""
+    for turn in running:
+        turn.cancel()
+        await asyncio.wait([turn])
     kills = [task_jobs.kill_tree(job) for job in task_jobs.jobs(owner) if job.tree_running()]
     deadline = time.monotonic() + task_jobs.KILL_GRACE_S
-    with contextlib.suppress(KeyboardInterrupt):
-        for kill in kills:
-            task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
+    for kill in kills:
+        await task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
 
 
 def _say_board(root: Path) -> None:
     """A `-d` run's line, at its first subagent: how to follow the board."""
     msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
-
-
-def _turn_answer(messages: list[dict]) -> str:
-    """The answer of the turn that ended ``messages``: the text of its last
-    assistant message, after the text of each one before it that the output
-    cap cut short. "" when they have none."""
-    parts: list[str] = []
-    resumed = True
-    for message in reversed(messages):
-        role = message.get("role")
-        if role == "assistant" and resumed:
-            content = message.get("content")
-            parts.append(content if isinstance(content, str) else "")
-            resumed = False
-        elif message.get("resume_nudge"):
-            resumed = True
-        elif role == "user" or parts:
-            break
-    return "".join(reversed(parts)).strip()

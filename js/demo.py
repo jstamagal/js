@@ -35,7 +35,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
+import httpx2
 
 from . import (
     console,
@@ -128,10 +128,7 @@ class Stage:
 
     def at(self, **values: Any) -> dict:
         """The live settings with ``values`` set over them."""
-        changed = copy.deepcopy(self.settings)
-        for key, value in values.items():
-            _settings.set_dotted(changed, _settings.SPEC_BY_KEY[key].path, value)
-        return changed
+        return {**copy.deepcopy(self.settings), **values}
 
     def context(self, **values: Any) -> SimpleNamespace:
         """A tool call's context as the console reads it, on the live
@@ -583,7 +580,7 @@ def draw_notices(stage: Stage) -> None:
         for line in lines:
             stage.emit("network", level=level, line=line, fallback=False)
     stage.item(msgs.DEMO_RETRIES)
-    timeout = httpx.ReadTimeout("read timed out", request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    timeout = httpx2.ReadTimeout("read timed out", request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
     stage.emit("retry_wait", n=1, attempts=5, delay=2.0, error=timeout, label="")
     stage.emit("retry_tick", left=1.0)
     stage.emit("retry_done")
@@ -824,7 +821,7 @@ def _agents() -> Any:
                                  parent=parent)
         for index, (prompt, state) in enumerate(prompts, 1):
             worker = task_jobs.Worker(made, index, prompt)
-            worker.model, worker.state = "claude-haiku-4-5", "running" if state in ("tool", "paused") else state
+            worker.model, worker.fate = "claude-haiku-4-5", "running" if state in ("tool", "paused") else state
             worker.created = worker.started = now - 60 * index
             worker.session_file = Path(f"~/.js/var/sessions/js/me-01/{agent}-{index:02d}/session.jsonl")
             worker.messages = [{"role": "assistant", "content": f"{prompt}: three of them so far."}]
@@ -835,7 +832,8 @@ def _agents() -> Any:
             if state == "tool":
                 worker.context = SimpleNamespace(turn_status=TurnStatus(tool="fs_search", tool_started=now - 9))
             if state == "paused":
-                worker.paused = worker.held = True
+                worker.pause(True)
+                worker.held = True
             made.workers.append(worker)
         return made
 

@@ -16,9 +16,10 @@ import json
 import math
 import os
 import secrets
+import threading
 import time
-from collections.abc import Callable
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -331,8 +332,55 @@ class TurnStatus:
             setattr(self, name, spec.default)
 
 
-class _TaskOwnerLifetime:
-    """Shared by shallow copies of a task owner's context."""
+class OwnedTasks:
+    """The jobs one task owner started (`task_jobs`), oldest first: shared by
+    the shallow copies of its context, gone with the last of them."""
+
+    def __init__(self) -> None:
+        self.jobs: list[Any] = []
+
+
+class StopScope:
+    """The blocking waits of the tool calls running on one context, and how to
+    end each: a worker thread cannot be cancelled, so a cancelled turn ends
+    what its call is blocked on, and the call returns by itself."""
+
+    def __init__(self) -> None:
+        self._waits: list[tuple[Callable[[], Any], Any]] = []
+        self._stopped = False
+        self._lock = threading.Lock()
+
+    def stop(self) -> None:
+        """End every wait there is, and each begun until `rearm` as it begins."""
+        with self._lock:
+            self._stopped = True
+            waits = list(self._waits)
+        for stop, _what in waits:
+            stop()
+
+    def rearm(self) -> None:
+        """The cancelled calls have returned: waits begin as usual again."""
+        self._stopped = False
+
+    @contextmanager
+    def stoppable(self, stop: Callable[[], Any], what: Any = None) -> Iterator[None]:
+        """`ToolContext.stoppable`; ``what`` is listed by `waiting_on`."""
+        wait = (stop, what)
+        with self._lock:
+            self._waits.append(wait)
+            stopped = self._stopped
+        try:
+            if stopped:
+                stop()
+            yield
+        finally:
+            with self._lock:
+                self._waits.remove(wait)
+
+    def waiting_on(self) -> list[Any]:
+        """The ``what`` of each wait there is, oldest first."""
+        with self._lock:
+            return [what for _stop, what in self._waits]
 
 
 @dataclass
@@ -409,8 +457,7 @@ class ToolContext(_turn_settings.ContextSettings):
     # Names this context as the owner of the background tasks it starts; only
     # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
-    task_owner_lifetime: _TaskOwnerLifetime = field(default_factory=_TaskOwnerLifetime, repr=False, compare=False,
-                                                    kw_only=True)
+    tasks: OwnedTasks = field(default_factory=OwnedTasks, repr=False, compare=False, kw_only=True)
     # The subagent (`task_jobs.Worker`) whose turns run on this context; the
     # tasks they start hang under it in the tree. None on the main agent.
     task_worker: Any = field(default=None, repr=False)
@@ -418,6 +465,19 @@ class ToolContext(_turn_settings.ContextSettings):
     # running (the REPL's main agent, a `-p` run with SUBAGENT_WAKE on): its
     # task calls return handles at once unless told to wait.
     delivers_task_results: bool = False
+    # What a cancelled turn on this context calls to end its calls' waits.
+    stops: StopScope = field(default_factory=StopScope, init=False, repr=False, compare=False)
+
+    def __copy__(self) -> ToolContext:
+        """A copy runs calls of its own, which this context's cancel leaves alone."""
+        copied = object.__new__(type(self))
+        copied.__dict__.update(self.__dict__, stops=StopScope())
+        return copied
+
+    def stoppable(self, stop: Callable[[], Any], what: Any = None) -> AbstractContextManager[None]:
+        """Around a blocking wait of a tool call: ``stop`` ends it, called from
+        another thread when the turn is cancelled, at once when it already was."""
+        return self.stops.stoppable(stop, what)
 
     def resolve_path(self, raw: str | os.PathLike[str], *, write: bool = False,
                      follow: bool = True) -> Path:

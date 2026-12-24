@@ -786,7 +786,7 @@ def test_fs_read_pdf_text_is_cut_by_bytes_to_the_result_cap(tmp_path, monkeypatc
     pdf = tmp_path / "sample.pdf"
     pdf.write_bytes(_simple_pdf_bytes("Hello PDF Text"))
     text = "\u00e9\u4e2d" * 400
-    monkeypatch.setattr(fs, "run_capped", lambda argv, **kwargs: shell.CappedProcessResult(0, text.encode(), b""))
+    monkeypatch.setattr(fs, "run_capped", lambda argv, _context, **kwargs: shell.CappedProcessResult(0, text.encode(), b""))
 
     capped = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=300))
     whole = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=0))
@@ -806,13 +806,14 @@ def test_shell_sanitizes_bool_command_and_invalid_timeouts(tmp_path, monkeypatch
         pid = 1
         def running(self): return False
         def elapsed(self): return 0.0
+        def send_kill(self): pass
         def snapshot(self): return b"", b""
         def stream(self, name): return capped_process._StreamCapture(0)
         def wait(self, timeout):
             waits.append(timeout)
             return shell.CappedProcessResult(returncode=0, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(shell, "start_capped", lambda argv, **kw: FakeProcess())
+    monkeypatch.setattr(shell, "start_capped", lambda argv, _context, **kw: FakeProcess())
     context = ToolContext(cwd=tmp_path, shell_wait_seconds=42, shell_program="/bin/sh")
 
     assert shell.shell(True, timeout=True, context=context).startswith("ERROR: command is required")

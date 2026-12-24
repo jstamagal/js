@@ -23,7 +23,8 @@ from rich.text import Text
 
 from . import fset, media_preview, messages as msgs, settings as _settings
 from .control_sequences import clean
-from .display import Theme, render_console, setting, theme
+from .display import setting
+from .rich_text import Theme, render_console, theme
 from .text_bytes import elide
 from .text_layout import TAB, block_width, cells, cut_points
 from .toolkit import STOCK_CONTEXT, outcome as _outcome

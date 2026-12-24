@@ -260,11 +260,12 @@ A job started from inside a subagent's turn hangs under that subagent
 `TaskJob.parent`, `Worker.children`), so from the main agent's jobs the
 whole tree beneath them is reachable. Handles are `tN` for a job and
 `tN.K` for its K-th worker, unique in the process. A handle reaches a job
-when the caller owns it or a job above it (`TaskJob.reachable_by`): the
+when the caller owns it or a job above it (`task_jobs.find`): the
 main agent reaches everything beneath its tasks, a subagent what it started
-and what that started. A finished tree is kept until it is one of more than
-`KEEP_FINISHED_JOBS` settled trees of its owner; a tree with anything still
-running stays.
+and what that started. The jobs are a list on the context that started them
+(`ToolContext.tasks`) and go with it. Its finished trees are kept until there
+are more than `KEEP_FINISHED_JOBS` of them (`task_jobs.trim`); a tree with
+anything still running, or a result nobody has read, stays.
 
 A node's live state comes from the runtime's own objects
 (`task_tree.activity`): `queued` while it waits at the subagent gate,
@@ -329,11 +330,11 @@ the main agent and each subagent act on their own jobs and the trees beneath
 them. `/new` drops the reminder for jobs of the conversation
 it ends.
 
-Under the REPL a background job is one `subagent` job on the REPL's loop
-(`js/toolkit/task_jobs.py`), so it outlives the turn that started it, and
-each worker of a waited-on job is a `subagent` job labelled with its handle.
-Without a supervisor (`-p`) a background job runs on a private loop in a
-daemon thread.
+A job runs on the event loop of the turn that started it: the REPL's, or
+the one loop of a whole `-p` run (`js/toolkit/task_jobs.py`). The loop
+outlives the turn, so a background job does too. Under the REPL a
+background job is one `subagent` job of `/jobs`, and each worker of a
+waited-on job is one, labelled with its handle.
 
 **The operator's view.** `/agents` and Ctrl-W `a` bring up the agents pane
 (`js/agents_view.py`) over the same jobs: one row per worker nested under

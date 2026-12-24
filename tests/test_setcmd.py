@@ -46,7 +46,7 @@ def test_set_and_show_roundtrip_per_registry_type(key: str, raw: str, expected):
     assert changed.handled is True
     assert changed.changed is True
     assert changed.error is None
-    assert settings.get_dotted(live_settings, spec.path) == expected
+    assert live_settings.get(spec.key) == expected
     assert shown.error is None
     assert shown.lines[0] == _is(key.upper(), setcmd.render_value(spec, expected, masked=False))
 
@@ -204,7 +204,7 @@ def test_registry_defaults_seed_and_env_overrides_roundtrip():
     missing = object()
 
     for spec in settings.REGISTRY:
-        value = settings.get_dotted(seeded, spec.path, missing)
+        value = seeded.get(spec.key, missing)
         if spec.default is None:
             assert value is missing
             continue
@@ -217,7 +217,7 @@ def test_registry_defaults_seed_and_env_overrides_roundtrip():
             continue
         raw, expected = _env_case(spec)
         overlaid = setting_layers.apply_env_overrides(settings.seed_defaults(), {spec.env: raw})
-        assert settings.get_dotted(overlaid, spec.path) == expected
+        assert overlaid.get(spec.key) == expected
 
 
 def _env_case(spec: settings.SettingSpec) -> tuple[str, object]:

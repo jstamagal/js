@@ -16,6 +16,7 @@ from . import (
     compaction,
     conversation,
     exline,
+    history_record,
     jail,
     jsrc_line,
     memory as M,
@@ -325,7 +326,7 @@ def _append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
     mangled by chat templates that assume alternation."""
     messages = state.messages
     if not messages or messages[-1].get("role") != "user":
-        message = {"role": "user", "content": reminder}
+        message = history_record.js_message(reminder)
         messages.append(message)
         M.append_message(cfg.session_file, message)
         return

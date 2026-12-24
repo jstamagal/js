@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import ai
 import ai.types.usage
-import httpx
+import httpx2
 import pytest
 from turn_driver import reply
 
@@ -51,7 +51,7 @@ def _cut(text: str, calls: list[ModelToolCall] | None = None, *, input_tokens: i
 
 
 def _retryable(headers: dict[str, str] | None = None) -> ai.ProviderAPIError:
-    response = httpx.Response(429, headers=headers or {})
+    response = httpx2.Response(429, headers=headers or {})
     return ai.ProviderRateLimitError(
         "slow down", http_context=ai.errors.HTTPErrorContext(status_code=429, response=response))
 

@@ -10,6 +10,9 @@ import re
 
 # An SGR sequence (CSI ... m): the colour and style a rendered row carries.
 SGR = re.compile(r"\x1b\[[0-9;]*m")
+# Starts every row of a code block, so `hang` leaves it at column 0. It is an
+# escape that conceals and reveals again: where one is left in, it draws nothing.
+CODE_ROW = "\x1b[8;28m"
 
 # The states of the DEC/ECMA-48 escape parser (Paul Williams, "A parser for
 # DEC's ANSI-compatible video terminals"), those that hide the same characters

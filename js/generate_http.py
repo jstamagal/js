@@ -9,8 +9,8 @@ import threading
 from decimal import Decimal
 from urllib.request import getproxies
 
-import httpcore
-import httpx
+import httpcore2
+import httpx2
 
 
 def cost_ticks(data):
@@ -107,7 +107,7 @@ def local_endpoint(response):
     try:
         for key in (origin.scheme, "all"):
             if proxy := proxies.get(key):
-                proxy_url = httpx.URL(proxy if "://" in proxy else "http://" + proxy)
+                proxy_url = httpx2.URL(proxy if "://" in proxy else "http://" + proxy)
                 if port == endpoint_port(proxy_url) and address in resolved_addresses(proxy_url):
                     return False
         return address in resolved_addresses(origin)
@@ -119,10 +119,10 @@ def endpoint_port(url):
     return url.port or {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}.get(url.scheme)
 
 
-class Network(httpcore.SyncBackend):
+class Network(httpcore2.SyncBackend):
     """The connections of one run, for stopping it from another thread.
 
-    `client` makes an httpx client whose connections this backend opens;
+    `client` makes an httpx2 client whose connections this backend opens;
     `abort` shuts their sockets down, so a request blocked on one fails at
     once, and every connection asked for after it fails. Closing a client
     does not do this: a socket closed while another thread reads it leaves that
@@ -136,12 +136,12 @@ class Network(httpcore.SyncBackend):
         self._sockets = []
 
     def client(self, **kwargs):
-        client = httpx.Client(event_hooks={"response": [record_peer]}, **kwargs)
-        # httpx takes no network backend, so each pool's is set here, the
+        client = httpx2.Client(event_hooks={"response": [record_peer]}, **kwargs)
+        # httpx2 takes no network backend, so each pool's is set here, the
         # proxies' mounted from the environment included.
         for transport in (client._transport, *client._mounts.values()):
             pool = getattr(transport, "_pool", None)
-            if isinstance(pool, httpcore.ConnectionPool):
+            if isinstance(pool, httpcore2.ConnectionPool):
                 pool._network_backend = self
         return client
 
@@ -150,7 +150,7 @@ class Network(httpcore.SyncBackend):
         self._sockets.append(stream.get_extra_info("socket").dup())
         if self.aborted.is_set():
             stream.close()
-            raise httpcore.ConnectError("cancelled")
+            raise httpcore2.ConnectError("cancelled")
         return stream
 
     def abort(self):
@@ -174,13 +174,13 @@ def public_get(client, url, headers, network):
                                    extensions={"sni_hostname": url.raw_host.decode("ascii")})
     request.headers["Host"] = url.netloc.decode("ascii")
     # No proxy from the environment, but the certificates it names.
-    with network.client(timeout=client.timeout, trust_env=False, verify=httpx.create_ssl_context()) as direct:
+    with network.client(timeout=client.timeout, trust_env=False, verify=httpx2.create_ssl_context()) as direct:
         for address in addresses:
             request.url = url.copy_with(host=str(address))
             try:
                 response = direct.send(request, follow_redirects=False)
                 break
-            except (httpx.ConnectError, httpx.ConnectTimeout):
+            except (httpx2.ConnectError, httpx2.ConnectTimeout):
                 if address == addresses[-1]:
                     raise
         request.url = url

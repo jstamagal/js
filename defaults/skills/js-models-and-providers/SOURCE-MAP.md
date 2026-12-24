@@ -4,8 +4,8 @@
 
 | File | Holds |
 | --- | --- |
-| `js/providers.py` | `ProviderDef`, the `_BUILTINS` registry and aliases. Also: models.dev providers (`_dynamic_login_providers`), saved logins as providers (`_saved_login_provider_def`), `parse_model_prefix`, `qualified_model_id`, env lookups (`provider_base_url`/`provider_api_key`/`provider_model`), and `assert_endpoint_configured` |
-| `js/routing.py` | `resolve_model_route` (the one route resolver), `ModelRoute`, `Wire` / `resolve_wire` (which wire and protocol), `ProviderNotLoggedInError`, `provider_extra_params` |
+| `js/providers.py` | `ProviderDef`, the `_BUILTINS` registry and aliases. Also: models.dev providers (`_catalog_providers`), saved logins as providers (`_saved_login_provider_def`), `parse_model_prefix`, `qualified_model_id`, env lookups (`provider_base_url`/`provider_api_key`/`provider_model`), and `assert_endpoint_configured` |
+| `js/routing.py` | `resolve` (the one route resolver: a list of `Ask`s to a `ModelRoute`), `require`, `Wire` / `resolve_wire` (which wire and protocol), `ProviderNotLoggedInError`, `provider_extra_params` |
 | `js/endpoint_uri.py` | the `-u` / `JS_BASE_URL` endpoint-URL grammar: `split`, `parse`, `from_env`, `WIRES`, `shown` (key masking) |
 | `js/model_client.py` | the model I/O boundary: `resolve_model` (route → `ai.Model` + protocol), the shared HTTP clients, `stream_model_async` / `_stream_async` (stream, clocks, finish/incomplete reason), `turn_headers`, and `using_model_factory` (the test seam) |
 | `js/turn_call.py` | `ModelCaller.call`, one call of a turn: retries, overflow recovery, silent overflow, output-cap escalation, signed-reasoning and image-rejection resends |
@@ -18,9 +18,9 @@
 | `js/auth_cli.py` | `js auth login/logout/models/list` and their short names `js --login` / `--logout` / `--models-edit`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | What the login screen and `js auth` share besides the store: the providers to log in to, a gateway's wire dialects, the test request |
 | `js/listings.py` | `--list-providers`, `--list-logins`, `--list-models`, `--list-sessions` printers |
-| `js/model_metadata.py` | the models.dev catalog mirror and refresh, `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
+| `js/model_metadata.py` | catalog lookups: `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |
-| `js/catalog_refresh.py` | the detached catalog refresher (`python -m js.catalog_refresh`) |
+| `js/model_catalog.py` | the models.dev catalog file: status, staleness, download, `rows`; run as `python -m js.model_catalog`, the detached refresher |
 | `js/served_limits.py` | `SERVED_CONTEXT_KEYS`; finding a window in a server payload |
 | `js/context_window.py` | `resolve_context_window` order, effective window for compaction |
 | `js/config.py` | `vision_enabled_for_model`, the vision name hints, `mark_text_only`, `apply_route`, `Config` |

@@ -1,50 +1,39 @@
 """Dynamic model capability lookup backed by models.dev data.
 
-js keeps its own writable mirror of the models.dev catalog under ~/.js/var/cache.
-The bundled DB from the installed package is only the seed. A lookup uses the
-catalog there is. When that one is older than MODEL_CATALOG_AGE_MAX (8 hours
-by default) and MODEL_CATALOG_AUTO_REFRESH is on, a detached process
-(`js.catalog_refresh`) downloads a new one, and lookups read it once it is
-in place. A forced refresh is available from js CLI/REPL commands.
+A lookup uses the catalog there is (`model_catalog`) and reads from it only
+the rows that may answer. When the catalog is older than MODEL_CATALOG_AGE_MAX
+(8 hours by default) and MODEL_CATALOG_AUTO_REFRESH is on, a detached process
+downloads a new one, and lookups read it once it is in place. A forced refresh
+is available from js CLI/REPL commands.
 """
 
 from __future__ import annotations
 
 import argparse
-import contextlib
-import fcntl
 import ipaddress
 import json
-import os
 import re
-import sqlite3
-import subprocess
-import sys
-import tempfile
 import time
 from contextvars import ContextVar
-from dataclasses import astuple, dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
 from functools import lru_cache, wraps
-from pathlib import Path
 from threading import RLock
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
-import httpx
+import httpx2
 import modelsdotdev
-from modelsdotdev._internal import data as modelsdotdev_data, sync as modelsdotdev_sync
 
 from . import (
-    atomic,
     messages as msgs,
+    model_catalog,
     model_matching,
-    oslock,
     paths,
     providers,
     served_limits,
     settings as _settings,
 )
+from .model_catalog import CatalogStatus, ModelRow
 
 _policy_settings: ContextVar[dict | None] = ContextVar("js_metadata_settings", default=None)
 
@@ -58,7 +47,6 @@ def bind_settings(settings: dict | None) -> None:
 def _policy(key: str):
     return _settings.knob(_policy_settings.get(), key)
 
-_STATUS_VERSION = 1
 # A local server that has not answered in this many seconds is not up.
 _LOCAL_PROBE_MAX_S = 3.0
 _OPENAI_PROBE_TRANSPORTS = {"openai_compatible", "custom_openai", "openai"}
@@ -72,41 +60,6 @@ class ModelLimits:
     context_window: int | None
     max_output_tokens: int | None
     max_input_tokens: int | None
-    match_method: str = "exact"
-
-
-@dataclass(frozen=True)
-class CatalogStatus:
-    db_path: Path
-    generated_at: datetime | None
-    refreshed_at: datetime | None
-    source: str | None
-    provider_count: int | None
-    model_count: int | None
-
-    @property
-    def checked_at(self) -> datetime | None:
-        return self.refreshed_at or self.generated_at
-
-
-@dataclass(frozen=True)
-class _ModelRow:
-    provider_id: str
-    model_id: str
-    context_window: int | None
-    max_output_tokens: int | None
-    max_input_tokens: int | None
-    family: str | None = None
-    release_date: str | None = None
-    image_input: bool = False
-
-
-def _takes_image(model: Any) -> bool:
-    modalities = getattr(model, "modalities", None)
-    return any(
-        str(getattr(modality, "value", modality)).lower() == "image"
-        for modality in getattr(modalities, "input", ()) or ()
-    )
 
 
 _catalog_lock = RLock()
@@ -126,7 +79,6 @@ def _catalog_cache(maxsize: int):
                 generation = _catalog_generation
             return cached(generation, *args, **kwargs)
 
-        lookup.cache_clear = cached.cache_clear
         return lookup
     return decorate
 
@@ -136,116 +88,20 @@ def reset_caches() -> None:
     global _catalog_generation
     with _catalog_lock:
         _catalog_generation += 1
-        _all_models.cache_clear()
-        lookup_limits.cache_clear()
-        _model_prices.cache_clear()
-        _rows_by_name.cache_clear()
-        _accepts_image_input.cache_clear()
-        _image_inputs.cache_clear()
         _probe_answers.clear()
         _served_pages.clear()
         _checked.clear()
 
 
-_ROWS_VERSION = 1
+@_catalog_cache(maxsize=4)
+def _rows(word: str) -> tuple[ModelRow, ...]:
+    return model_catalog.rows(word)
 
 
-def _rows_stamp() -> list:
-    """What `_all_models` reads: the catalog database in use and the release
-    dates beside it, each by path, size and modification time."""
-    stamp: list = [_ROWS_VERSION]
-    for path in (modelsdotdev_data._database_path(), _custom_db_path()):
-        try:
-            stat = path.stat()
-            stamp.append([str(path), stat.st_size, stat.st_mtime_ns])
-        except OSError:
-            stamp.append([str(path), None, None])
-    return stamp
-
-
-def _rows_file() -> Path:
-    return paths.model_catalog_dir() / "rows.json"
-
-
-def _saved_rows(stamp: list) -> tuple[_ModelRow, ...] | None:
-    """The rows `_all_models` saved for the databases ``stamp`` names, or None."""
-    try:
-        saved = json.loads(_rows_file().read_text(encoding="utf-8"))
-        if saved["stamp"] != stamp:
-            return None
-        return tuple(_ModelRow(*row) for row in saved["rows"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _save_rows(stamp: list, rows: tuple[_ModelRow, ...]) -> None:
-    saved = json.dumps({"stamp": stamp, "rows": [astuple(row) for row in rows]})
-    with contextlib.suppress(OSError):
-        atomic.write(_rows_file(), saved.encode("utf-8"), mode=0o600)
-
-
-@_catalog_cache(maxsize=1)
-def _all_models() -> tuple[_ModelRow, ...]:
-    """Every catalog model as the row js matches against. Reading the catalog
-    builds an object a model, so the rows are kept in the cache directory and
-    read back while the databases they came from are unchanged."""
-    stamp = _rows_stamp()
-    saved = _saved_rows(stamp)
-    if saved is not None:
-        return saved
-    rows: list[_ModelRow] = []
-    dates = _release_dates()
-    for model in modelsdotdev.iter_models():
-        limits = getattr(model, "limits", None)
-        rows.append(
-            _ModelRow(
-                provider_id=model.provider_id,
-                model_id=model.id,
-                context_window=None if limits is None else limits.context,
-                max_output_tokens=None if limits is None else limits.output,
-                max_input_tokens=None if limits is None else limits.input,
-                family=getattr(model, "family", None),
-                release_date=dates.get(f"{model.provider_id}:{model.id}"),
-                image_input=_takes_image(model),
-            )
-        )
-    _save_rows(stamp, tuple(rows))
-    return tuple(rows)
-
-
-def _release_dates() -> dict[str, str]:
-    path = _custom_db_path()
-    if not path.is_file():
-        return {}
-    with contextlib.closing(sqlite3.connect(path)) as connection:
-        exists = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_release_dates'"
-        ).fetchone()
-        if not exists:
-            return {}
-        return dict(connection.execute("SELECT full_id, release_date FROM model_release_dates"))
-
-
-def _generate_database(*, output: Path) -> None:
-    """Keep release dates from the same upstream payload as the limits."""
-    payload = modelsdotdev_sync._load_providers(modelsdotdev_sync.API_URL)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as staging_dir:
-        staged = Path(staging_dir) / output.name
-        modelsdotdev_sync._write_database(payload, staged, modelsdotdev_sync.API_URL)
-        with contextlib.closing(sqlite3.connect(staged)) as connection:
-            connection.execute(
-                "CREATE TABLE model_release_dates (full_id TEXT PRIMARY KEY, release_date TEXT NOT NULL)"
-            )
-            connection.executemany(
-                "INSERT INTO model_release_dates VALUES (?, ?)",
-                [(f"{provider}:{model}", data["release_date"])
-                 for provider, info in payload.items()
-                 for model, data in info["models"].items()
-                 if data.get("release_date")],
-            )
-            connection.commit()
-        os.replace(staged, output)
+def _rows_for(request: str) -> tuple[ModelRow, ...]:
+    """The catalog rows that may name the model ``request`` names: the ten
+    thousand others are never read."""
+    return _rows(model_matching.search_word(request))
 
 
 def _provider_candidates(provider_id: str | None, *, include_sdk: bool = True) -> tuple[str, ...]:
@@ -259,13 +115,7 @@ def _provider_candidates(provider_id: str | None, *, include_sdk: bool = True) -
         # A login that is another key to a catalog provider has its models.
         if provider is not None and provider.kind:
             candidates.append(provider.kind)
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for item in candidates:
-        if item and item not in seen:
-            seen.add(item)
-            ordered.append(item)
-    return tuple(ordered)
+    return tuple(dict.fromkeys(candidates))
 
 
 def _normalize_request(model_id: str, provider_id: str | None) -> tuple[str, str | None]:
@@ -297,50 +147,34 @@ def accepts_image_input(model_id: str) -> bool | None:
 
 @_catalog_cache(maxsize=256)
 def _accepts_image_input(model_id: str) -> bool | None:
-    wanted = _bare_model_name(model_id)
+    wanted = _letters(model_id)
     if not wanted:
         return None
-    rows = _all_models()
-    matched, _method = model_matching.match_routed(model_id, rows)
-    if matched is not None:
-        return _row_takes_image(matched, rows)
-    known = _image_inputs().get(wanted)
-    if known is not None:
-        return known
-    derived, _method = model_matching.match_family(model_id, rows)
-    return None if derived is None else _row_takes_image(derived, rows)
+    rows = _rows_for(model_id)
+    matched = model_matching.match_routed(model_id, rows)
+    if matched is None:
+        known = [row.image_input for row in rows if _letters(row.model_id) == wanted]
+        if known:
+            return any(known)
+        matched = model_matching.match_family(model_id, rows)
+    return None if matched is None else _row_takes_image(matched, rows)
 
 
-def _row_takes_image(row: _ModelRow, rows: tuple[_ModelRow, ...]) -> bool:
+def _letters(model_id: str) -> str:
+    """The letters and digits of a model name: `glm-53` is `glm-5.3`."""
+    return re.sub(r"[-:]", "", model_matching.name_key(model_id))
+
+
+def _row_takes_image(row: ModelRow, rows: tuple[ModelRow, ...]) -> bool:
     """``row``'s image input. A maker's row answers alone. A reseller's row
     (picked for its limits, when the maker has none) is outvoted by any row of
     the same model that takes image: resellers disagree, and an image sent to
     a model that cannot take it is refused once and remembered
     (`config.mark_text_only`), while one withheld is dropped without a word."""
     if row.image_input or model_matching.issuer_rank(row) == 1:
-        return row.image_input
+        return bool(row.image_input)
     key = model_matching.name_key(row.model_id)
     return any(other.image_input for other in rows if model_matching.name_key(other.model_id) == key)
-
-
-@_catalog_cache(maxsize=1)
-def _image_inputs() -> dict[str, bool]:
-    """Every catalog model's bare name, and whether any model by that name
-    takes image input."""
-    found: dict[str, bool] = {}
-    for row in _all_models():
-        name = _bare_model_name(row.model_id)
-        found[name] = found.get(name, False) or row.image_input
-    return found
-
-
-def _bare_model_name(model_id: str) -> str:
-    """Strip provider/router prefixes and punctuation so ``openai/qwen3.8:27B``,
-    ``9router/cx/gpt-5.6-sol`` and ``Qwen/Qwen3.8-27B`` compare equal to their
-    catalog rows."""
-    name = (model_id or "").strip().lower()
-    name = name.rsplit("/", 1)[-1]
-    return name.replace(":", "-").replace("_", "-").replace(".", "")
 
 
 def _served_context_window(payload: Any) -> int | None:
@@ -362,7 +196,8 @@ def _server_root_url(base_url: str) -> str:
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
     timeout = min(float(_settings.default_value("FETCH_TIMEOUT")), _LOCAL_PROBE_MAX_S)
-    with httpx.Client(timeout=timeout) as client:
+    # A TLS context costs more than the request, and a local server is plain http.
+    with httpx2.Client(timeout=timeout, verify=url.startswith("https:")) as client:
         response = client.request(method, url, json=json_body)
         response.raise_for_status()
         return response.json()
@@ -701,157 +536,12 @@ def served_model(model_id: str, provider_id: str | None = None, *, base_url: str
     return ServedModel(image, tuple(name for name in dict.fromkeys(names) if name != model_id))
 
 
-def _parse_dt(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
-
-def _status_file_path() -> Path:
-    return paths.model_catalog_status_path()
-
-
-def _custom_db_path() -> Path:
-    return paths.model_catalog_db_path()
-
-
-def bundled_db_path() -> Path:
-    return modelsdotdev_data.DB_PATH
-
-
-def _activate_database(path: Path) -> None:
-    os.environ[modelsdotdev_data.DATABASE_PATH_ENV] = str(path)
-
-
-def _read_db_metadata(path: Path) -> dict[str, str] | None:
-    if not path.is_file():
-        return None
-    try:
-        with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
-            rows = connection.execute("SELECT key, value FROM metadata").fetchall()
-    except sqlite3.Error:
-        return None
-    if not rows:
-        return None
-    return {str(key): str(value) for key, value in rows}
-
-
-def _status_from_db(path: Path, *, refreshed_at: datetime | None = None) -> CatalogStatus | None:
-    metadata = _read_db_metadata(path)
-    if metadata is None:
-        return None
-    try:
-        provider_count = int(metadata["provider_count"]) if metadata.get("provider_count") else None
-        model_count = int(metadata["model_count"]) if metadata.get("model_count") else None
-    except ValueError:
-        return None
-    return CatalogStatus(
-        db_path=path,
-        generated_at=_parse_dt(metadata.get("generated_at")),
-        refreshed_at=refreshed_at,
-        source=metadata.get("source"),
-        provider_count=provider_count,
-        model_count=model_count,
-    )
-
-
-def _read_status_file() -> CatalogStatus | None:
-    path = _status_file_path()
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return None
-    if not isinstance(data, dict) or data.get("version") != _STATUS_VERSION:
-        return None
-    db_path_raw = data.get("db_path")
-    if not isinstance(db_path_raw, str):
-        return None
-    db_path = Path(db_path_raw)
-    if not db_path.is_file():
-        return None
-    return CatalogStatus(
-        db_path=db_path,
-        generated_at=_parse_dt(data.get("generated_at") if isinstance(data.get("generated_at"), str) else None),
-        refreshed_at=_parse_dt(data.get("refreshed_at") if isinstance(data.get("refreshed_at"), str) else None),
-        source=data.get("source") if isinstance(data.get("source"), str) else None,
-        provider_count=int(data["provider_count"]) if isinstance(data.get("provider_count"), int) else None,
-        model_count=int(data["model_count"]) if isinstance(data.get("model_count"), int) else None,
-    )
-
-
-def _write_status_file(status: CatalogStatus) -> None:
-    path = _status_file_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {
-        "version": _STATUS_VERSION,
-        "db_path": str(status.db_path),
-        "generated_at": None if status.generated_at is None else status.generated_at.isoformat(),
-        "refreshed_at": None if status.refreshed_at is None else status.refreshed_at.isoformat(),
-        "source": status.source,
-        "provider_count": status.provider_count,
-        "model_count": status.model_count,
-    }
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def current_catalog_status() -> CatalogStatus | None:
-    custom = _custom_db_path()
-    if custom.is_file():
-        status = _read_status_file()
-        if status is not None and status.db_path == custom:
-            return status
-        return _status_from_db(custom)
-    return _status_from_db(bundled_db_path())
-
-
-def catalog_is_stale(
-    status: CatalogStatus | None, *, now: datetime | None = None, age_max: float | None = None,
-) -> bool:
-    if status is None:
-        return True
-    checked_at = status.checked_at
-    if checked_at is None:
-        return True
-    current = datetime.now(tz=UTC) if now is None else now.astimezone(UTC)
-    if age_max is None:
-        age_max = float(_policy("MODEL_CATALOG_AGE_MAX"))
-    if current - checked_at >= timedelta(seconds=age_max):
-        return True
-    try:
-        with contextlib.closing(sqlite3.connect(status.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
-            return connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_release_dates'"
-            ).fetchone() is None
-    except sqlite3.Error:
-        return True
-
-
 def refresh_catalog() -> CatalogStatus:
     """Download the catalog now and read lookups from it; raises when that fails."""
-    output = _custom_db_path()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    _generate_database(output=output)
+    status = model_catalog.download()
     with _catalog_lock:
-        _activate_database(output)
-        status = record_refreshed(output)
+        model_catalog.activate(status.db_path)
         reset_caches()
-    return status
-
-
-def record_refreshed(db_path: Path, *, refreshed_at: datetime | None = None) -> CatalogStatus:
-    """Write the status file that records the catalog at ``db_path`` as
-    refreshed at ``refreshed_at`` (now by default), and return that status."""
-    status = _status_from_db(db_path, refreshed_at=refreshed_at or datetime.now(tz=UTC))
-    if status is None:
-        raise RuntimeError(f"refreshed models.dev catalog missing metadata: {db_path}")
-    _write_status_file(status)
     return status
 
 
@@ -866,27 +556,23 @@ _seen_db: list = []
 _checked: dict[tuple, tuple[float, CatalogStatus | None]] = {}
 CATALOG_CHECK_S = 60.0
 
-# Seconds a background refresh has to itself before another may be started.
-REFRESH_CLAIM_S = 300.0
-
-
 def ensure_fresh_catalog() -> CatalogStatus | None:
     """The catalog to look models up in, without waiting on models.dev: a
     stale one is used as it is while a process of its own refreshes it, and
     the lookups read the new one once it lands."""
     with _catalog_lock:
-        path = _custom_db_path()
+        path = paths.model_catalog_db_path()
         db = (path, paths.file_stamp(path))
-        key = (db, paths.file_stamp(_status_file_path()),
-               _policy("MODEL_CATALOG_AUTO_REFRESH"), _policy("MODEL_CATALOG_AGE_MAX"))
+        auto, age_max = _policy("MODEL_CATALOG_AUTO_REFRESH"), float(_policy("MODEL_CATALOG_AGE_MAX"))
+        key = (db, paths.file_stamp(paths.model_catalog_status_path()), auto, age_max)
         checked = _checked.get(key)
         if checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:
             return checked[1]
-        status = current_catalog_status()
-        if status is not None:
-            _activate_database(status.db_path)
-        if _policy("MODEL_CATALOG_AUTO_REFRESH") and catalog_is_stale(status):
-            refresh_in_background()
+        status = model_catalog.current_catalog_status()
+        # A damaged copy has no status: the bundled one serves until it is replaced.
+        model_catalog.activate(model_catalog.bundled_db_path() if status is None else status.db_path)
+        if auto and model_catalog.catalog_is_stale(status, age_max):
+            model_catalog.refresh_in_background(age_max)
         if _seen_db != [db]:
             if _seen_db:
                 reset_caches()
@@ -894,59 +580,6 @@ def ensure_fresh_catalog() -> CatalogStatus | None:
         _checked.clear()
         _checked[key] = (time.monotonic(), status)
         return status
-
-
-def _refresh_claim_path() -> Path:
-    return paths.model_catalog_dir() / "refresh.claim"
-
-
-def refresh_in_background() -> bool:
-    """Start `python -m js.catalog_refresh` detached from this process, unless
-    one was started in the last REFRESH_CLAIM_S. It outlives a short run, and
-    says nothing. True when it started one."""
-    claim = _refresh_claim_path()
-    try:
-        claim.parent.mkdir(parents=True, exist_ok=True)
-        # Launchers arbitrate on the directory. The worker can acquire its
-        # download lock on the claim file as soon as it starts.
-        with oslock.held(claim.parent, oslock.EXCLUSIVE, wait=False):
-            try:
-                if time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
-                    return False
-            except FileNotFoundError:
-                pass
-            claim.touch()
-            _start_refresher(float(_policy("MODEL_CATALOG_AGE_MAX")))
-    except OSError:
-        return False
-    return True
-
-
-def _start_refresher(age_max: float) -> None:
-    subprocess.Popen(
-        [sys.executable, "-m", "js.catalog_refresh", str(age_max)],
-        env={**os.environ, "JS_HOME": str(paths.home())}, cwd=str(paths.home()),
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True)
-
-
-def refresh_if_older(age_max: float) -> bool:
-    """Refresh the catalog unless it was checked within ``age_max`` seconds or
-    another process is refreshing it now. True when it refreshed."""
-    claim = _refresh_claim_path()
-    claim.parent.mkdir(parents=True, exist_ok=True)
-    with open(claim, "a") as held:
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return False
-        current = current_catalog_status()
-        if current is not None and current.db_path == _custom_db_path() and not catalog_is_stale(
-            current, age_max=age_max,
-        ):
-            return False
-        refresh_catalog()
-        return True
 
 
 def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
@@ -996,27 +629,6 @@ def _refresh_opencode_go_prices() -> bool:
     return True
 
 
-def _is_wrapper_request(catalog_id: str, request: str) -> bool:
-    """True when ``request`` is ``catalog_id`` plus a wrapper suffix, e.g. the
-    catalog id ``deepseek-v4-pro`` against the request ``deepseek-v4-pro:cloud``.
-
-    Requires an exact prefix match followed by a boundary that is not itself
-    part of a bare model slug (letters, digits, ``-`` and ``.`` continue one), so a
-    genuinely distinct sibling model — ``gpt-5-mini-2026`` against the catalog
-    id ``gpt-5`` — is rejected: ``-`` continues the slug, it isn't a wrapper
-    marker like ``:``.
-    """
-    if not request.startswith(catalog_id):
-        return False
-    tail = request[len(catalog_id):]
-    return not tail or not (tail[0].isalnum() or tail[0] in "-.")
-
-
-def _limits_of(row: _ModelRow, method: str = "exact") -> ModelLimits:
-    return ModelLimits(row.provider_id, row.model_id, row.context_window, row.max_output_tokens,
-                       row.max_input_tokens, method)
-
-
 @_catalog_cache(maxsize=512)
 def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits | None:
     """Resolve exact IDs, routed names and newest dated family aliases.
@@ -1042,21 +654,10 @@ def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits 
                 max_input_tokens=None if limits is None else limits.input,
             )
 
-    matched, method = model_matching.match_routed(model_id, _all_models())
-    if matched is not None:
-        return _limits_of(matched, method)
-
-    request = model_id.lower()
-    pattern_matches = [row for row in _all_models() if _is_wrapper_request(row.model_id.lower(), request)]
-    if not pattern_matches:
+    row = model_matching.match_routed(model_id, _rows_for(model_id))
+    if row is None:
         return None
-
-    def _rank(row: _ModelRow) -> tuple[int, int, int, str]:
-        preferred = 1 if row.provider_id in candidates else 0
-        provider_hint = 1 if row.provider_id.lower() in request else 0
-        return (preferred, provider_hint, len(row.model_id), row.provider_id)
-
-    return _limits_of(max(pattern_matches, key=_rank))
+    return ModelLimits(row.provider_id, row.model_id, row.context_window, row.max_output_tokens, row.max_input_tokens)
 
 
 def _cached_server_metadata(model_id: str, provider_id: str | None):
@@ -1151,15 +752,6 @@ def own_hardware(provider_id: str | None) -> bool:
     return provider is not None and provider.local
 
 
-@_catalog_cache(maxsize=1)
-def _rows_by_name() -> dict[str, tuple[_ModelRow, ...]]:
-    """Every catalog row under its model's `name_key`."""
-    found: dict[str, list[_ModelRow]] = {}
-    for row in _all_models():
-        found.setdefault(model_matching.name_key(row.model_id), []).append(row)
-    return {name: tuple(rows) for name, rows in found.items()}
-
-
 def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:
     """The catalog providers a call goes through: its provider, and a provider
     named by a route segment of the model id (`opencode-go` in cpa's
@@ -1178,15 +770,12 @@ def price_rows(model_id: str, routes: tuple[str, ...] = ()) -> list[str]:
     its maker's first (claude: anthropic, deepseek: deepseek, glm: zai), then
     the row of a provider in ``routes`` the call went through, which is what
     it charged (opencode-go's deepseek-v4.1-flash-fast), then
-    `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. A name the
-    catalog does not know is retried without a `:tag` (`gpt-5:cloud`), then
-    without an effort suffix (`gpt-6-luna-high`)."""
-    index = _rows_by_name()
-    key = model_matching.name_key(model_id)
-    rows: list[_ModelRow] = []
-    for request in dict.fromkeys((model_id, key.split(":", 1)[0], model_matching.without_effort(key))):
+    `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. The name is
+    looked for in each of its `model_matching.spellings`."""
+    rows: list[ModelRow] = []
+    for request in model_matching.spellings(model_id, _rows_for(model_id)):
         names = model_matching.same_model(request)
-        rows = [row for name in names for row in index.get(name, ())]
+        rows = [row for name in names for row in _rows_for(name) if model_matching.name_key(row.model_id) == name]
         if rows:
             break
     if not rows:
@@ -1196,7 +785,7 @@ def price_rows(model_id: str, routes: tuple[str, ...] = ()) -> list[str]:
     maker = next((found for name in names if (found := model_matching.makers(name))), ())
     fallback = PRICE_FALLBACK_PROVIDERS
 
-    def rank(row: _ModelRow) -> tuple:
+    def rank(row: ModelRow) -> tuple:
         provider = row.provider_id
         return (
             maker.index(provider) if provider in maker else len(maker),

@@ -57,10 +57,6 @@ def _rg_types(rg: str) -> frozenset[str]:
     )
 
 
-_SEARCH_PROCESSES: dict[int, set[subprocess.Popen]] = {}
-_SEARCH_PROCESSES_LOCK = threading.Lock()
-
-
 def _kill_search_process(proc: subprocess.Popen) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -68,21 +64,13 @@ def _kill_search_process(proc: subprocess.Popen) -> None:
         pass
 
 
-def interrupt_inflight(context: ToolContext) -> int:
-    """Stop searches owned by a cancelled turn; their workers reap the children."""
-    with _SEARCH_PROCESSES_LOCK:
-        processes = tuple(_SEARCH_PROCESSES.get(id(context), ()))
-        for proc in processes:
-            _kill_search_process(proc)
-    return len(processes)
-
-
 def _rg_stream(
     argv: list[str],
     want: int,
     timeout: int,
     cwd: str | None = None,
-    context: ToolContext | None = None,
+    *,
+    context: ToolContext,
 ) -> tuple[list[str], int | None, str, bool]:
     """Run rg and collect at most *want* output lines, then stop it.
 
@@ -110,8 +98,6 @@ def _rg_stream(
         )
     except OSError as exc:
         return [], 2, str(exc), False
-    with _SEARCH_PROCESSES_LOCK:
-        _SEARCH_PROCESSES.setdefault(id(context), set()).add(proc)
     lines: list[str] = []
     stopped_early = False
     expired = threading.Event()
@@ -133,20 +119,21 @@ def _rg_stream(
     reader.start()
     assert proc.stdout is not None
     try:
-        # Split the raw bytes on b"\n" only. Text-mode universal newlines would
-        # turn a bare CR inside a matched line (a file with CR line endings) into
-        # a break, splitting one match into several lines; decoding with
-        # backslashreplace renders bytes that are not valid UTF-8 as \xNN escapes
-        # instead of dropping them to U+FFFD.
-        for raw in proc.stdout:
-            lines.append(raw.rstrip(b"\n").decode("utf-8", errors="backslashreplace"))
-            if len(lines) >= want:
-                stopped_early = True
-                break
-        if stopped_early:
-            _kill_search_process(proc)
-        proc.wait()
-        reader.join()
+        with context.stoppable(lambda: _kill_search_process(proc)):
+            # Split the raw bytes on b"\n" only. Text-mode universal newlines would
+            # turn a bare CR inside a matched line (a file with CR line endings) into
+            # a break, splitting one match into several lines; decoding with
+            # backslashreplace renders bytes that are not valid UTF-8 as \xNN escapes
+            # instead of dropping them to U+FFFD.
+            for raw in proc.stdout:
+                lines.append(raw.rstrip(b"\n").decode("utf-8", errors="backslashreplace"))
+                if len(lines) >= want:
+                    stopped_early = True
+                    break
+            if stopped_early:
+                _kill_search_process(proc)
+            proc.wait()
+            reader.join()
     finally:
         _kill_search_process(proc)
         proc.wait()
@@ -154,11 +141,6 @@ def _rg_stream(
         proc.stdout.close()
         proc.stderr.close()
         watchdog.cancel()
-        with _SEARCH_PROCESSES_LOCK:
-            processes = _SEARCH_PROCESSES.get(id(context), set())
-            processes.discard(proc)
-            if not processes:
-                _SEARCH_PROCESSES.pop(id(context), None)
     stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
     timed_out = expired.is_set()
     rc = None if stopped_early else proc.returncode

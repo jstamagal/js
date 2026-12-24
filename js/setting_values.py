@@ -9,6 +9,7 @@ import json
 import math
 import re
 import shlex
+from collections.abc import Callable
 from typing import Any
 
 from . import (
@@ -19,7 +20,7 @@ from . import (
     sampling as _sampling,
     setting_choices,
 )
-from .settings import SettingSpec, default_value, get_dotted, parent_spec, set_dotted
+from .settings import SettingSpec, default_value, parent_spec, set_dotted
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
@@ -32,12 +33,15 @@ _TOOL_ALIAS_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 def is_key_name(value: object) -> bool:
     """True for a key prompt_toolkit can bind: key names separated by spaces,
-    e.g. `c-v` or `escape v`. The form `PASTE_IMAGE_KEY` takes."""
-    from prompt_toolkit.key_binding import KeyBindings
-
+    e.g. `c-v` or `escape v`. The form `PASTE_IMAGE_KEY` takes. The plain names
+    are known here: asking prompt_toolkit loads all of it, at every start."""
     keys = value.split() if isinstance(value, str) else []
     if not keys:
         return False
+    if all(re.fullmatch(r"c-[a-z]|escape|.", key) for key in keys):
+        return True
+    from prompt_toolkit.key_binding import KeyBindings
+
     try:
         KeyBindings().add(*keys)
     except ValueError:
@@ -95,11 +99,14 @@ def coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
     not JSON is read as a jsrc line gives it first (`_unquoted`), so a quoted
     line means what its string would typed. The error for a secret setting
     never repeats any part of the value."""
-    value, error = _coerce_value(spec, raw)
-    if error is not None and spec.secret:
+    try:
+        return _coerce_value(spec, raw), None
+    except ValueError as exc:
+        [error] = exc.args
+    if spec.secret:
         # Both forms: as typed, and as decoded from a quoted JSON string.
         error = _without_value(_without_value(error, _unquoted(spec, raw.strip())), raw)
-    return value, error
+    return None, error
 
 
 def map_spec(key: str) -> SettingSpec | None:
@@ -116,11 +123,10 @@ def coerce_map_entry(spec: SettingSpec, settings: dict, key: str, raw: str) -> t
     with the entry set is checked as a whole value of it would be."""
     decoded = jsrc_line.from_line_literal(raw.strip())
     value = decoded if decoded != raw.strip() else coerce_extra_value(raw)
-    current = get_dotted(settings, spec.path, None)
-    merged: dict = {}
-    set_dotted(merged, spec.path, copy.deepcopy(current) if isinstance(current, dict) else {})
+    current = settings.get(spec.key)
+    merged = {spec.key: copy.deepcopy(current) if isinstance(current, dict) else {}}
     set_dotted(merged, tuple(key.split(".")), value)
-    _merged, error = coerce_value(spec, json.dumps(get_dotted(merged, spec.path, None), default=str))
+    _merged, error = coerce_value(spec, json.dumps(merged[spec.key], default=str))
     return (value, None) if error is None else (None, error)
 
 
@@ -133,143 +139,167 @@ def _without_value(error: str, raw: str) -> str:
     return error
 
 
-def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
-    text = _unquoted(spec, raw.strip())
-    if spec.key == "EFFORT":
-        if not text or len(text.split()) != 1:
-            return None, msgs.EXPECTED_EFFORT_WORD.said(value=text)
-        return text, None
-    if spec.key == "TEMPLATE_KWARGS" and text:
-        try:
-            _sampling.parse_template_kwargs(text)
-        except ValueError as exc:
-            return None, str(exc)
-        return text, None
-    if spec.key == "PROVIDER":
-        if not text:
-            return text, None
-        from . import providers as _providers
+def _effort(text: str) -> str:
+    if len(text.split()) != 1:
+        raise ValueError(msgs.EXPECTED_EFFORT_WORD.said(value=text))
+    return text
 
-        if _providers.get_provider(text) is None:
-            nearest = ", ".join(setting_choices.for_setting("PROVIDER").nearest(text))
-            return None, msgs.UNKNOWN_PROVIDER_ID.said(provider=text, nearest=nearest)
-        return text, None
+
+def _template_kwargs(text: str) -> str:
+    if text:
+        _sampling.parse_template_kwargs(text)
+    return text
+
+
+def _provider(text: str) -> str:
+    from . import providers as _providers
+
+    if text and _providers.get_provider(text) is None:
+        nearest = ", ".join(setting_choices.for_setting("PROVIDER").nearest(text))
+        raise ValueError(msgs.UNKNOWN_PROVIDER_ID.said(provider=text, nearest=nearest))
+    return text
+
+
+def _key(text: str) -> str:
+    if not is_key_name(text):
+        raise ValueError(msgs.EXPECTED_KEY.said(value=text))
+    return " ".join(text.split())
+
+
+def _command(text: str) -> str:
+    try:
+        words = shlex.split(text)
+    except ValueError as exc:
+        raise ValueError(msgs.EXPECTED_SHELL_QUOTED_COMMAND.words(exc=exc)) from None
+    if not words:
+        raise ValueError(msgs.EXPECTED_COMMAND.words())
+    return text
+
+
+def _headers(text: str) -> str:
+    parse_header_lines(text)
+    return text
+
+
+def _url(text: str) -> str:
+    if text and not text.startswith(("http://", "https://")):
+        raise ValueError(msgs.EXPECTED_URL.said(value=text))
+    return text
+
+
+# How a text setting that takes only some text reads it.
+_TEXT: dict[str, Callable[[str], str]] = {
+    "EFFORT": _effort, "TEMPLATE_KWARGS": _template_kwargs, "PROVIDER": _provider, "PASTE_IMAGE_KEY": _key,
+    "PASTE_IMAGE_COMMAND": _command, "COPY_COMMAND": _command, "EDITOR_PROGRAM": _command,
+    "EXTRA_HEADERS": _headers, "BASE_URL": _url,
+}
+
+
+def _strings(refusal: msgs.Message, usable: Callable[[str], Any] = str.strip) -> Callable[[Any], None]:
+    """A check that a value is a list of strings, each of them ``usable``."""
+    def check(value: Any) -> None:
+        if not isinstance(value, list) or not all(isinstance(item, str) and usable(item) for item in value):
+            raise ValueError(refusal.said())
+    return check
+
+
+def _model_policy(value: Any) -> None:
+    from . import model_policy
+
+    model_policy.parse(value)
+
+
+def _tool_profiles(value: Any) -> None:
+    from . import model_profiles
+
+    model_profiles.parse_profiles(value, "TOOL_PROFILES")
+
+
+def _alias_profiles(value: Any) -> None:
+    if not isinstance(value, list):
+        raise ValueError(msgs.EXPECTED_JSON_LIST.said())
+    for profile in value:
+        match = profile.get("match") if isinstance(profile, dict) else None
+        aliases = profile.get("aliases") if isinstance(profile, dict) else None
+        if not isinstance(match, (str, list)) or not isinstance(aliases, dict):
+            raise ValueError(msgs.EXPECTED_ALIAS_PROFILES.said())
+        if not aliases:
+            raise ValueError(msgs.EXPECTED_NONEMPTY_ALIASES.said())
+        matches = [match] if isinstance(match, str) else match
+        if not matches or any(not isinstance(item, str) or not item.strip() for item in matches):
+            raise ValueError(msgs.EXPECTED_NONEMPTY_MATCH.said())
+        seen: set[str] = set()
+        for canonical, alias in aliases.items():
+            if not isinstance(canonical, str) or _TOOL_ALIAS_NAME_RE.fullmatch(canonical) is None:
+                raise ValueError(msgs.EXPECTED_CANONICAL_TOOL_NAMES.said())
+            if not isinstance(alias, str) or _TOOL_ALIAS_NAME_RE.fullmatch(alias) is None:
+                raise ValueError(msgs.EXPECTED_ALIAS_NAMES.said())
+            if alias.lower() in seen:
+                raise ValueError(msgs.EXPECTED_UNIQUE_ALIASES.said())
+            seen.add(alias.lower())
+
+
+_ENV_NAMES = _strings(msgs.EXPECTED_ENV_NAMES)
+
+# What a JSON setting's value must be beside JSON.
+_JSON: dict[str, Callable[[Any], Any]] = {
+    "TOOL_ALIASES": _alias_profiles, "MODEL_POLICY": _model_policy, "TOOL_PROFILES": _tool_profiles,
+    "SHELL_ENV_KEEP": _ENV_NAMES, "TOOLS_QUIET": _ENV_NAMES, "SHELL_QUIET": _ENV_NAMES,
+    "SKILLS_DISABLED": _strings(msgs.EXPECTED_SKILL_NAMES),
+    "DRY_SEQUENCE_BREAKERS": _strings(msgs.EXPECTED_STRING_LIST, lambda item: True),
+    "JAIL_SYSTEM_DIRS": _strings(msgs.JAIL_SYSTEM_DIRS_ENTRIES, re.compile(r"/[^/]+", re.DOTALL).fullmatch),
+    "JAIL_BIND": jail.parse_binds, "JAIL_HIDE": jail.parse_hides,
+    "SHELL_ANSWER_EXITS": lambda value: parse_answer_exits(value),
+}
+
+
+def _json_value(spec: SettingSpec, raw: str) -> Any:
+    if spec.key == "MCP_SERVERS":
+        return mcp_config.parse_servers_json(raw)
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        raise ValueError(msgs.EXPECTED_JSON.said()) from None
+    if spec.type == "map" and not isinstance(value, dict):
+        raise ValueError(msgs.EXPECTED_JSON_OBJECT.said())
+    if (check := _JSON.get(spec.key)) is not None:
+        check(value)
+    return value
+
+
+def _number(spec: SettingSpec, text: str) -> int | float:
+    integer = spec.type == "int"
+    try:
+        value = int(text) if integer else float(text)
+    except ValueError:
+        raise ValueError((msgs.EXPECTED_INTEGER if integer else msgs.EXPECTED_NUMBER).said()) from None
+    if not math.isfinite(value):  # nan or inf is no setting's value
+        raise ValueError(msgs.EXPECTED_FINITE_NUMBER.said())
     choices = setting_choices.for_setting(spec.key)
-    if choices is not None and not choices.open and spec.type == "str":
-        found = choices.match(text)
-        if found is None:
-            return None, choices.refusal(text)
-        return found, None
-    if spec.key == "PASTE_IMAGE_KEY":
-        if not is_key_name(text):
-            return None, msgs.EXPECTED_KEY.said(value=text)
-        return " ".join(text.split()), None
-    if spec.key in ("PASTE_IMAGE_COMMAND", "COPY_COMMAND", "EDITOR_PROGRAM"):
-        try:
-            words = shlex.split(text)
-        except ValueError as exc:
-            return None, msgs.EXPECTED_SHELL_QUOTED_COMMAND.words(exc=exc)
-        if not words:
-            return None, msgs.EXPECTED_COMMAND.words()
-        return text, None
-    if spec.key == "EXTRA_HEADERS" and text:
-        try:
-            parse_header_lines(text)
-        except ValueError as exc:
-            return None, str(exc)
-    if spec.key == "BASE_URL" and text:
-        if not text.startswith(("http://", "https://")):
-            return None, msgs.EXPECTED_URL.said(value=text)
-        return text, None
-    kind = spec.type
-    if kind == "bool":
-        parsed = parse_bool(text)
-        if parsed is None:
-            return None, choices.refusal(text)
-        return parsed, None
+    if integer and choices is not None and choices.match(str(value)) is None:
+        raise ValueError(choices.refusal(text))
     bound = setting_choices.bound_for_setting(spec.key)
-    if kind == "int":
-        try:
-            value = int(text)
-        except ValueError:
-            return None, msgs.EXPECTED_INTEGER.said()
-        if choices is not None and choices.match(str(value)) is None:
-            return None, choices.refusal(text)
-        if bound is not None and not bound.admits(value):
-            return None, msgs.EXPECTED_BOUND.said(bound=bound.text(integer=True))
-        return value, None
-    if kind == "float":
-        try:
-            number = float(text)
-        except ValueError:
-            return None, msgs.EXPECTED_NUMBER.said()
-        if not math.isfinite(number):  # nan or inf is no setting's value
-            return None, msgs.EXPECTED_FINITE_NUMBER.said()
-        if bound is not None and not bound.admits(number):
-            return None, msgs.EXPECTED_BOUND.said(bound=bound.text(integer=False))
-        return number, None
-    if kind in ("json", "map"):
-        if spec.key == "MCP_SERVERS":
-            try:
-                value = mcp_config.parse_servers_json(raw)
-            except mcp_config.MCPConfigError as exc:
-                return None, str(exc)
-        else:
-            try:
-                value = json.loads(raw)
-            except (json.JSONDecodeError, ValueError):
-                return None, msgs.EXPECTED_JSON.said()
-        if kind == "map" and not isinstance(value, dict):
-            return None, msgs.EXPECTED_JSON_OBJECT.said()
-        if spec.key == "TOOL_ALIASES":
-            error = _validate_alias_profiles(value)
-            if error is not None:
-                return None, error
-        if spec.key == "MODEL_POLICY":
-            from . import model_policy
+    if bound is not None and not bound.admits(value):
+        raise ValueError(msgs.EXPECTED_BOUND.said(bound=bound.text(integer=integer)))
+    return value
 
-            try:
-                model_policy.parse(value)
-            except ValueError as exc:
-                return None, str(exc)
-        if spec.key == "JAIL_SYSTEM_DIRS":
-            if not isinstance(value, list) or any(
-                not isinstance(item, str) or not item.startswith("/") or item.count("/") != 1 or item == "/"
-                for item in value
-            ):
-                return None, msgs.JAIL_SYSTEM_DIRS_ENTRIES.said()
-        if spec.key == "TOOL_PROFILES":
-            from . import model_profiles
 
-            try:
-                model_profiles.parse_profiles(value, "TOOL_PROFILES")
-            except ValueError as exc:
-                return None, str(exc)
-        if spec.key in {"SHELL_ENV_KEEP", "TOOLS_QUIET", "SHELL_QUIET"}:
-            if not isinstance(value, list) or any(
-                not isinstance(item, str) or not item.strip() for item in value
-            ):
-                return None, msgs.EXPECTED_ENV_NAMES.said()
-        if spec.key == "DRY_SEQUENCE_BREAKERS":
-            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-                return None, msgs.EXPECTED_STRING_LIST.said()
-        if spec.key == "SKILLS_DISABLED":
-            if not isinstance(value, list) or any(
-                not isinstance(item, str) or not item.strip() for item in value
-            ):
-                return None, msgs.EXPECTED_SKILL_NAMES.said()
-        if spec.key == "SHELL_ANSWER_EXITS":
-            try:
-                parse_answer_exits(value)
-            except ValueError as exc:
-                return None, str(exc)
-        if spec.key in {"JAIL_BIND", "JAIL_HIDE"}:
-            try:
-                (jail.parse_binds if spec.key == "JAIL_BIND" else jail.parse_hides)(value)
-            except ValueError as exc:
-                return None, str(exc)
-        return value, None
-    return text, None  # str
+def _coerce_value(spec: SettingSpec, raw: str) -> Any:
+    """``raw`` as ``spec``'s value. Raises ValueError with why it is not one."""
+    if spec.type in ("json", "map"):
+        return _json_value(spec, raw)
+    text = _unquoted(spec, raw.strip())
+    if spec.type in ("int", "float"):
+        return _number(spec, text)
+    if (read := _TEXT.get(spec.key)) is not None:
+        return read(text)
+    choices = setting_choices.for_setting(spec.key)
+    if choices is None or choices.open:
+        return text
+    found = parse_bool(text) if spec.type == "bool" else choices.match(text)
+    if found is None:
+        raise ValueError(choices.refusal(text))
+    return found
 
 
 # What an HTTP/1.1 request can carry (RFC 9110): a name is a token, a value
@@ -315,34 +345,6 @@ def parse_answer_exits(value: Any) -> dict[str, dict[int, str]]:
             meanings[int(str(code).strip())] = words.strip()
         table[" ".join(command.split())] = meanings
     return table
-
-
-def _validate_alias_profiles(value: Any) -> str | None:
-    if not isinstance(value, list):
-        return msgs.EXPECTED_JSON_LIST.said()
-    for profile in value:
-        if not isinstance(profile, dict):
-            return msgs.EXPECTED_ALIAS_PROFILES.said()
-        match = profile.get("match")
-        aliases = profile.get("aliases")
-        if not isinstance(match, (str, list)) or not isinstance(aliases, dict):
-            return msgs.EXPECTED_ALIAS_PROFILES.said()
-        if not aliases:
-            return msgs.EXPECTED_NONEMPTY_ALIASES.said()
-        matches = [match] if isinstance(match, str) else match
-        if not matches or any(not isinstance(item, str) or not item.strip() for item in matches):
-            return msgs.EXPECTED_NONEMPTY_MATCH.said()
-        seen_aliases: set[str] = set()
-        for canonical, alias in aliases.items():
-            if not isinstance(canonical, str) or _TOOL_ALIAS_NAME_RE.fullmatch(canonical) is None:
-                return msgs.EXPECTED_CANONICAL_TOOL_NAMES.said()
-            if not isinstance(alias, str) or _TOOL_ALIAS_NAME_RE.fullmatch(alias) is None:
-                return msgs.EXPECTED_ALIAS_NAMES.said()
-            key = alias.lower()
-            if key in seen_aliases:
-                return msgs.EXPECTED_UNIQUE_ALIASES.said()
-            seen_aliases.add(key)
-    return None
 
 
 # ---------------------------------------------------------------------------

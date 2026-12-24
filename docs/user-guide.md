@@ -1110,10 +1110,12 @@ see `<dir>`, and it puts the tools in a jail:
   `pkexec` and every setuid program. TCP listeners on the host stay
   reachable, since the network is shared.
 - The file tools (`read`, `write`, `patch`, `remove`, `fs_search`,
-  `fetch file://` and `save=`, `browse` screenshots)
+  `fetch file://` and `save=`, `browse` of a `file://` page and its screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
   path under `/tmp` or `~/.js/tmp` names the file the jailed commands see there.
-- Subagents run in the same jail.
+- Subagents run in the same jail. So do the browsers of `browse` and
+  `browser_probe`; the latter also gets the GPU (`/dev/dri`, and `/sys`
+  read-only), which WebGL draws on.
 - An MCP stdio server is started inside the jail, like any other command a
   tool starts: its tools act in `<dir>` and the bound paths, with the
   environment a jailed command gets and the server's own `env` on top. One

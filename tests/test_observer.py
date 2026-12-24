@@ -15,11 +15,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from task_loop import result_of
 from test_agent_messages import _agent
 from test_runtime_offline_integration import offline_config
 from turn_driver import js
 
-from js import board, observer, runtime, snippets, supervisor
+from js import board, observer, runtime, snippets
 from js.conversation import Conversation
 from js.toolkit import ToolContext, subagents
 
@@ -84,7 +85,7 @@ def test_a_flag_wakes_the_parent_and_names_the_report_saved_beside_the_chat(tmp_
     chat = _worker_chat(tmp_path)
     before = _digest(chat.cfg.session_file.parent)
     assert observer.observe(worker, "owner-1", chat, {"steer": object()})
-    observer.wait("owner-1")
+    asyncio.run(observer.wait("owner-1"))
     assert not observer.pending("owner-1")
     report = chat.cfg.session_file.parent / "observer-offline-test-model.txt"
     assert report.read_text().startswith(FLAGGED)
@@ -109,7 +110,7 @@ def test_only_jev_runs_every_other_call_is_refused_as_an_error(tmp_path, monkeyp
     given = _answers(monkeypatch, "flag: none\n")
     _main, worker = _tree(tmp_path)
     observer.observe(worker, "owner-j", _worker_chat(tmp_path), {})
-    observer.wait("owner-j")
+    asyncio.run(observer.wait("owner-j"))
     approve = given[0]["approve"]
     assert approve({"name": "jev", "arguments": "{}"}) is None
     for name in ("shell", "read", "task", "post"):
@@ -120,7 +121,7 @@ def test_flag_none_is_on_the_board_and_never_in_the_parents_context(tmp_path, mo
     _answers(monkeypatch, "flag: none\n\nNothing I said goes past what I did.")
     main, worker = _tree(tmp_path)
     observer.observe(worker, "owner-2", _worker_chat(tmp_path), {})
-    observer.wait("owner-2")
+    asyncio.run(observer.wait("owner-2"))
     assert not board.wake_due(main)
     assert board.notes(main) == []
     assert "t1.1 -> main observer-clean: js's observer (offline-test-model) read this worker's chat: flag: none" \
@@ -132,7 +133,7 @@ def test_a_turn_that_fails_wakes_the_parent_with_why(tmp_path, monkeypatch):
     main, worker = _tree(tmp_path)
     chat = _worker_chat(tmp_path)
     observer.observe(worker, "owner-3", chat, {})
-    observer.wait("owner-3")
+    asyncio.run(observer.wait("owner-3"))
     assert board.wake_due(main)
     [note] = board.notes(main)
     assert "could not audit this worker's chat: ConnectionError: proxy down" in note
@@ -143,13 +144,13 @@ def test_its_own_model_and_effort_by_default_or_the_ones_set(tmp_path, monkeypat
     given = _answers(monkeypatch, "flag: none\n")
     _main, worker = _tree(tmp_path)
     observer.observe(worker, "o", _worker_chat(tmp_path), {"reasoning_effort_override": "low"})
-    observer.wait("o")
+    asyncio.run(observer.wait("o"))
     assert given[0]["cfg"].model == "offline-test-model" and given[0]["reasoning_effort_override"] == "low"
     routed = []
     monkeypatch.setattr("js.run_assembly.route", lambda cfg, model: routed.append(model) or cfg)
     observer.observe(worker, "o", _worker_chat(tmp_path / "b", OBSERVER_MODEL="cpa/claude-sonnet-5-5",
                                                OBSERVER_EFFORT="high"), {"reasoning_effort_override": "low"})
-    observer.wait("o")
+    asyncio.run(observer.wait("o"))
     assert routed == ["cpa/claude-sonnet-5-5"] and given[1]["reasoning_effort_override"] == "high"
 
 
@@ -188,7 +189,7 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
         if system == "WORKER SYSTEM":
             messages.append({"role": "assistant", "content": report})
             return
-        turns.append(messages[-1]["content"])
+        turns.append(dict(messages[-1]))
         messages.append({"role": "assistant", "content": "done"})
         if len(turns) == 1:
             main = kwargs["tool_context"]
@@ -199,9 +200,11 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
     worker_chat = _worker_chat(tmp_path)
     assert js(monkeypatch, "-n", "-p", "look") == 0
     assert not observer.pending(runtime.T.STOCK_CONTEXT.task_owner)
-    assert turns[0] == "look" and len(turns) == (2 if wakes else 1)
+    assert turns[0]["content"] == "look" and len(turns) == (2 if wakes else 1)
+    assert "author" not in turns[0]
     if wakes:
-        assert "flag: I said I ran the test suite" in turns[1]
+        assert "flag: I said I ran the test suite" in turns[1]["content"]
+        assert turns[1]["author"] == "js"
 
 
 def test_a_subagent_waits_for_the_observers_of_the_workers_it_started(tmp_path, monkeypatch):
@@ -216,7 +219,7 @@ def test_a_subagent_waits_for_the_observers_of_the_workers_it_started(tmp_path, 
     observer.observe(worker, "parent-owner", _worker_chat(tmp_path), {})
     assert subagents._waited_on("parent-owner")
     release.set()
-    observer.wait("parent-owner")
+    asyncio.run(observer.wait("parent-owner"))
     assert not subagents._waited_on("parent-owner")
 
 
@@ -253,21 +256,6 @@ class _Replay(BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
-def repl_loop():
-    """A loop on a thread of its own with a supervisor on it, as the REPL has."""
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    supervisor.set_current(supervisor.Supervisor(loop))
-    try:
-        yield loop
-    finally:
-        supervisor.set_current(None)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=2)
-
-
 def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_appended(
         tmp_path, monkeypatch, repl_loop, home_model_catalog):
     from test_task_background import _agent, _job
@@ -294,7 +282,7 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
             started = asyncio.run_coroutine_threadsafe(
                 subagents.task_async(tasks=["fix it"], agent_id=agent, context=main), repl_loop).result(timeout=20)
             job = _job(started.split("HANDLE ")[1].split()[0], main)
-            assert job.future.result(timeout=20).startswith("I ran the tests; they pass.")
+            assert result_of(job).startswith("I ran the tests; they pass.")
             return job.workers[0]
 
         server.replies.insert(0, _stream("I ran the tests; they pass."))
@@ -302,7 +290,7 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
         assert not observer.pending(main.task_owner)
         worker = run("coder")
         before = _digest(worker.session_file.parent)
-        observer.wait(main.task_owner)
+        asyncio.run(observer.wait(main.task_owner))
     finally:
         server.shutdown()
     *_, asked, audited = server.requests

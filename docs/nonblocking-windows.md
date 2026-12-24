@@ -71,9 +71,10 @@ Full async, not worker threads (fork B resolved — see below).
   "Windows").
 - Cancel = `task.cancel()`. Ctrl-C or ESC cancels the active turn; the turn's
   `CancelledError` handler persists partial work and heals orphaned tool_calls.
-  A cancelled batch skips its queued tool calls, interrupts the shell, kernel
-  or file-search process a running call is blocked on, and waits for that
-  call to return (`turn_dispatch.dispatch_batch`).
+  A cancelled batch skips its queued tool calls, ends what a running call is
+  blocked on (`ToolContext.stoppable`: a command, a kernel cell, a search, an
+  HTTP request), and waits for that call to return
+  (`turn_dispatch.dispatch_batch`).
 
 ## Windows (the view)
 

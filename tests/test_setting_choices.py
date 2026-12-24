@@ -89,8 +89,7 @@ def test_each_display_level_says_what_it_does():
         assert all(found.meanings[value].words() for value in found.values)
 
 
-@pytest.mark.parametrize("key", ["ANTHROPIC_REQUIRED_EFFORT", "ANTHROPIC_THINKING_DISPLAY",
-                                 "PARANOID_MODE"])
+@pytest.mark.parametrize("key", ["PARANOID_MODE", "JAIL_ROOT"])
 def test_a_turn_reads_exactly_the_choices_set_takes(key):
     [row] = [row for row in turn_settings.TURN_SETTINGS if row.key == key]
     for value in _choices(key).values:

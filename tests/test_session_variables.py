@@ -71,7 +71,7 @@ def test_system_variable_uses_the_model_selected_for_the_run(tmp_path, monkeypat
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("model: ollama/agent-model\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("model=%%CURRENT_SESSION_MODEL%%", encoding="utf-8")
-    cfg = replace(from_env(save_session=False, agent_id="voice"), explicit_model=False)
+    cfg = from_env(save_session=False, agent_id="voice")
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     seen = []
 

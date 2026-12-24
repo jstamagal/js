@@ -134,6 +134,7 @@ def test_mcp_channel_wakes_idle_repl_and_persists_literal_content(monkeypatch, t
     reloaded = load_replay_messages(_session_file(tmp_path))
     assert [m["role"] for m in reloaded] == ["user", "assistant"] * len(turns)
     assert reloaded[-2]["content"] == turns[-1]
+    assert [m.get("author") for m in reloaded if m["role"] == "user"] == [None, "js"][-len(turns):]
     assert host.channel_sink is None
 
 

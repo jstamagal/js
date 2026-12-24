@@ -59,7 +59,7 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
             return msgs.CD_OUTSIDE_JAIL.said(path=target, root=jail.root)
         # A JAIL_HIDE path is an empty tmpfs in the jail, whatever a
         # /jail add bind over it says: there is nothing to work in.
-        if jail.hidden(_jail.real_path(target), settings.knob(state.settings, "JAIL_HIDE")):
+        if jail.hidden_test(settings.knob(state.settings, "JAIL_HIDE"))(_jail.real_path(target)):
             return msgs.CD_HIDDEN_IN_JAIL.said(path=target)
     set_working_dir(target)
     state.pending_notes.append(snippets.render("working-directory", PATH=target))
@@ -81,6 +81,8 @@ def _jail_add(arg: str, state: ReplState, cfg: Config) -> str | None:
         return msgs.ADD_BAD.said(error=exc)
     if not bind.path.exists():
         return msgs.ADD_MISSING.said(path=bind.path)
+    if jail.hidden_test(settings.knob(state.settings, "JAIL_HIDE"))(_jail.real_path(bind.path)):
+        return msgs.ADD_HIDDEN.said(path=bind.path)
     jail.add(bind)
     state.pending_notes.append(snippets.render("jail-path-added", PATH=bind.path, ACCESS=_access(bind)))
     _record_workspace(cfg)

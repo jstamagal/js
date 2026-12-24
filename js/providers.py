@@ -16,7 +16,7 @@ from typing import Any
 import modelsdotdev
 from ai.providers.base import _PROVIDER_REGISTRY
 
-from . import logins as _logins, messages as msgs
+from . import logins as _logins, messages as msgs, paths
 
 Transport = str
 
@@ -466,16 +466,16 @@ def _modelsdev_provider_def(provider: modelsdotdev.Provider) -> ProviderDef:
     )
 
 
-def _dynamic_login_providers() -> tuple[ProviderDef, ...]:
-    """The models.dev providers js can log in to, read from the catalog once
-    per version of it.
+def _catalog_providers() -> dict[str, ProviderDef]:
+    """The models.dev providers js can log in to, by lower-case id, read from
+    the catalog once per version of it.
 
     This runs on every routing lookup, several times per model call, and the
     catalog is a SQLite file that only changes when a refresh replaces it. The
-    rows are kept with the identity (path, inode, size, mtime) of the catalog
-    and its status file and returned again while both are unchanged; the full
-    read, including the staleness check that can refresh the catalog, runs
-    again when either changes or after `_CATALOG_RECHECK_S`.
+    rows are kept with the file's identity (path, inode, size, mtime) and
+    returned again while it is unchanged; the full read, including the
+    staleness check that can refresh the catalog, runs again when it changes
+    or after `_CATALOG_RECHECK_S`.
     """
     global _dynamic
     from . import model_metadata
@@ -486,57 +486,53 @@ def _dynamic_login_providers() -> tuple[ProviderDef, ...]:
         return _dynamic[2]
     try:
         model_metadata.ensure_fresh_catalog()
-        rows: list[ProviderDef] = []
+        rows: dict[str, ProviderDef] = {}
         for provider in modelsdotdev.iter_providers():
             if provider.id in _BUILTIN_BY_ID or provider.id.lower() in _ALIAS:
                 continue
             if not _modelsdev_provider_supported(provider):
                 continue
-            rows.append(_modelsdev_provider_def(provider))
+            rows[provider.id.lower()] = _modelsdev_provider_def(provider)
     except Exception:  # noqa: BLE001 - routing works without a catalog
         # No catalog to read (broken catalog path): routing must still work for builtins and saved logins. Nothing
         # is cached, so the next lookup tries the catalog again.
-        return ()
-    _dynamic = (_catalog_identity(), now, tuple(rows))
+        return {}
+    _dynamic = (_catalog_identity(), now, rows)
     return _dynamic[2]
 
 
 _CATALOG_RECHECK_S = 60.0
-_dynamic: tuple[tuple, float, tuple[ProviderDef, ...]] | None = None
+_dynamic: tuple[tuple, float, dict[str, ProviderDef]] | None = None
 
 
 def _catalog_identity() -> tuple:
-    """What a change to the catalog or its status file changes."""
-    from . import model_metadata
-
-    parts: list[tuple] = []
-    for path in (model_metadata._custom_db_path(), model_metadata._status_file_path()):
-        try:
-            info = os.stat(path)
-        except OSError:
-            parts.append((str(path), None))
-        else:
-            parts.append((str(path), info.st_ino, info.st_size, info.st_mtime_ns))
-    return tuple(parts)
+    """What a change to the catalog changes."""
+    path = str(paths.model_catalog_db_path())
+    try:
+        info = os.stat(path)
+    except OSError:
+        return path, None
+    return path, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def login_providers() -> tuple[ProviderDef, ...]:
-    return _BUILTINS + _dynamic_login_providers()
+    return (*_BUILTINS, *_catalog_providers().values())
 
 
 def normalize_provider_id(provider_id: str | None) -> str | None:
-    if provider_id is None:
-        return None
-    key = provider_id.strip()
-    if not key:
-        return None
-    lowered = key.lower()
+    """``provider_id`` as the provider it names spells it; an unknown one as given."""
+    name = (provider_id or "").strip()
+    return _known_id(name) or name or None
+
+
+def _known_id(name: str) -> str | None:
+    """The id of the built-in or catalog provider ``name`` is, in any case or
+    by an alias."""
+    lowered = name.lower()
     if lowered in _ALIAS:
         return _ALIAS[lowered]
-    for provider in _dynamic_login_providers():
-        if lowered == provider.id.lower():
-            return provider.id
-    return key
+    listed = _catalog_providers().get(lowered) if name else None
+    return listed.id if listed is not None else None
 
 
 def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
@@ -599,19 +595,20 @@ def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
     """The known provider a saved login is another key to: the shape it was
     stored with, else the one provider whose own endpoint its base URL is."""
     builtin = _BUILTIN_BY_ID
-    catalog = {p.id: p for p in _dynamic_login_providers()}
+    catalog = _catalog_providers()
     shape_id = getattr(login, "shape_provider_id", None)
     if shape_id:
         shape_id = normalize_provider_id(shape_id) or shape_id
-        return builtin.get(shape_id) or catalog.get(shape_id)
+        return builtin.get(shape_id) or catalog.get(shape_id.lower())
     base = (login.provider_base_url or "").rstrip("/")
     if not base:
         return None
     # js's own providers first, so a catalog entry on the same URL cannot make
     # a login ambiguous.
+    spelled = (base, base + "/")
     for known in (builtin.values(), catalog.values()):
         matches = [p for p in known
-                   if not p.local and p.default_base_url and p.default_base_url.rstrip("/") == base
+                   if p.default_base_url in spelled and not p.local
                    and (p.effective_sdk_provider_id or "openai") == sdk]
         if matches:
             return matches[0] if len(matches) == 1 else None
@@ -619,16 +616,14 @@ def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
 
 
 def get_provider(provider_id: str | None) -> ProviderDef | None:
-    normalized = normalize_provider_id(provider_id)
-    if normalized is None:
+    """The provider ``provider_id`` names, in any case or by an alias: a
+    built-in one, one of the catalog's, or a saved login's own."""
+    name = (provider_id or "").strip()
+    if not name:
         return None
-    provider = _BUILTIN_BY_ID.get(normalized)
-    if provider is not None:
-        return provider
-    for candidate in _dynamic_login_providers():
-        if candidate.id == normalized:
-            return candidate
-    return _saved_login_provider_def(normalized)
+    lowered = name.lower()
+    return (_BUILTIN_BY_ID.get(_ALIAS.get(lowered, "")) or _catalog_providers().get(lowered)
+            or _saved_login_provider_def(name))
 
 
 def known_provider_ids() -> set[str]:
@@ -654,10 +649,8 @@ def parse_model_prefix(model: str | None) -> tuple[str | None, str | None]:
     first, rest = model.split("/", 1)
     if first and re.fullmatch(r"[A-Za-z0-9_.-]+", first) is None:
         raise ValueError(f"Invalid provider name: {first!r}; use letters, digits, '.', '_' or '-'.")
-    provider_id = normalize_provider_id(first)
-    if provider_id and get_provider(provider_id) is not None and rest:
-        return provider_id, rest
-    return None, model
+    provider_id = _known_id(first) or (first if first in _logins.load_logins() else None)
+    return (provider_id, rest) if provider_id and rest else (None, model)
 
 
 def qualified_model_id(provider_id: str | None, model: str) -> str:

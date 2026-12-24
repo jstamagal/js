@@ -28,6 +28,7 @@ from . import (
     compaction,
     compaction_settings,
     context_window,
+    history_record,
     memory,
     message_times,
     messages as msgs,
@@ -82,6 +83,13 @@ class Conversation:
             Path(cfg.session_file).parent.mkdir(parents=True, exist_ok=True)
         self.messages = memory.load_replay_messages(cfg.session_file) if messages is None else messages
 
+    def catch_up(self) -> None:
+        """Take up what others wrote to the chat since this Conversation last
+        read or saved it. For one kept while the chat was not held: with the
+        chat held again, before its next turn."""
+        if memory.behind(self.cfg.session_file, self.messages):
+            self.messages = memory.load_replay_messages(self.cfg.session_file)
+
     @property
     def stamp(self) -> dict:
         """The stamp each assistant message this Conversation saves carries."""
@@ -115,10 +123,12 @@ class Conversation:
             self.save()
 
     def answer(self) -> str:
-        """The last assistant reply with text, or ""."""
-        for message in reversed(self.messages):
+        """The last assistant reply with text, all of it when the output cap
+        cut it short on the way (`history_record.turn_answer`), or ""."""
+        for end in range(len(self.messages), 0, -1):
+            message = self.messages[end - 1]
             if message.get("role") == "assistant" and message.get("content"):
-                return str(message["content"])
+                return history_record.turn_answer(self.messages[:end])
         return ""
 
     async def maybe_compact(self, *, emit: Callable[..., Any] | None = None) -> bool:
