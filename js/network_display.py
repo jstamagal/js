@@ -109,13 +109,7 @@ def describe_failure(exc: BaseException) -> msgs.Said:
     """One line naming a failed model request: status, js's own timeout,
     DNS, timeout or connect. A `said()` entry: NET_STATUS_FAILURE or
     NET_FAILURE."""
-    seen: set[int] = set()
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        chain.append(current)
-        current = current.__cause__ or current.__context__
+    chain = provider_errors.error_chain(exc)
 
     outage = outage_failure(chain)
     if outage is not None:

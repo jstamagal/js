@@ -249,16 +249,6 @@ def test_resolve_model_allows_model_outside_static_allowlist():
     assert result.id == "glm-5.2"
 
 
-def test_tool_specs_to_ai_tools_requires_function_type():
-    with pytest.raises(ValueError, match="provider"):
-        model_client.tool_specs_to_ai_tools([{"type": "provider"}])
-
-
-def test_tool_specs_to_ai_tools_requires_name():
-    with pytest.raises(ValueError, match="function.name"):
-        model_client.tool_specs_to_ai_tools([{"type": "function", "function": {}}])
-
-
 def test_tool_specs_to_ai_tools_converts_spec():
     specs = [
         {

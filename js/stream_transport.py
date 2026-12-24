@@ -65,11 +65,7 @@ def set_role(label: str = "", *, agent: str = "", status: Any = None,
 def say_or_print(line: str) -> None:
     """A network line that predates the channel: the channel decides while a
     sink is installed; otherwise it prints to stderr."""
-    emit = _output.get()
-    if emit is not None:
-        emit(line, False, True)
-    else:
-        output.emit(output.event("network", line=line, debug=False, fallback=True))
+    say(line, fallback=True)
 
 
 def say_for_caller(line: str) -> None:
@@ -102,19 +98,15 @@ def net_role(label: str = "", *, agent: str = "", status: Any = None) -> Iterato
         reset_role(token)
 
 
-def say(line: str, *, debug: bool = False) -> None:
+def say(line: str, *, debug: bool = False, fallback: bool = False) -> None:
     """Print one network line; one marked `debug` only while DEBUG is on. A
     `said()` entry draws through its own format, which decides whether
     `$BANNER` leads it; plain text through NET_LINE's."""
     emit = _output.get()
     if emit is not None:
-        emit(line, debug, False)
+        emit(line, debug, fallback)
     else:
-        output.emit(output.event("network", line=line, debug=debug, fallback=False))
-
-
-def _host(url: str) -> str:
-    return urlsplit(url).hostname or url
+        output.emit(output.event("network", line=line, debug=debug, fallback=fallback))
 
 
 class NetCall:
@@ -154,7 +146,7 @@ class NetCall:
             return
         self._connected = True
         ms = int((time.perf_counter() - self._started) * 1000)
-        host = _host(self._url)
+        host = urlsplit(self._url).hostname or self._url
         if self._role.label:
             say(msgs.NET_ROLE_CONNECTED.said(role=self._role.label, host=host, ms=ms), debug=True)
         else:
@@ -251,19 +243,17 @@ class _OwnedCoreStream:
 # The hooks of the model request running in this context. A client carries
 # one dispatcher per hook kind (`_dispatch`), which runs only these, so model
 # calls sharing one client never run each other's hooks.
-_call_hooks: contextvars.ContextVar[tuple[tuple, tuple] | None] = contextvars.ContextVar(
-    "js_call_hooks", default=None)
+_call_hooks: contextvars.ContextVar[tuple[tuple, tuple]] = contextvars.ContextVar(
+    "js_call_hooks", default=((), ()))
 
 
 async def _dispatch_request(request: Any) -> None:
-    hooks = _call_hooks.get()
-    for hook in hooks[0] if hooks is not None else ():
+    for hook in _call_hooks.get()[0]:
         await hook(request)
 
 
 async def _dispatch_response(response: Any) -> None:
-    hooks = _call_hooks.get()
-    for hook in hooks[1] if hooks is not None else ():
+    for hook in _call_hooks.get()[1]:
         await hook(response)
 
 

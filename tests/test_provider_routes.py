@@ -3,7 +3,7 @@
 Four answers say which wire a route speaks: ``wire_name``, the `-u` wire name
 the CLI and the trace banner show (`routing.resolve_wire(...).name`),
 `model_client.resolve_model` (the SDK provider and protocol a request is sent
-with), ``route``, what `build_request_params` and `_stream_with_model` gate
+with), ``route``, what `build_request_params` and `stream_model_async` gate
 on, and `history_record.history_to_ai_messages` (whether a replayed reply
 keeps its reasoning). `fixtures/provider_routes.json` pins their answers for every
 registered provider and for the routes no provider registers.
@@ -141,7 +141,7 @@ def _observe(provider_id: str | None, base_url: str | None, model_id: str) -> di
 def _kinds(observed: dict) -> dict[str, str]:
     """Each derivation's answer as a wire kind. The decoder only tells chat
     completions from the rest; the send-time reasoning strip in
-    `_stream_with_model` reads chat completions off the route."""
+    `stream_model_async` reads chat completions off the route."""
     wire = observed["wire_name"]
     kinds = {"wire_name": {"openai": "chat"}.get(wire, wire)}
     resolved = observed["resolve_model"]

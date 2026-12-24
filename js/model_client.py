@@ -237,22 +237,13 @@ def tool_specs_to_ai_tools(specs: list[dict]) -> list[ai.types.tools.Tool]:
     shape ``{"type": "function", "function": {"name": ..., "description": ...,
     "parameters": ...}}``.
     """
-    tools: list[ai.types.tools.Tool] = []
-    for spec in specs:
-        if spec.get("type") != "function":
-            raise ValueError(f"unsupported tool spec type: {spec.get('type')!r}")
-        fn = spec.get("function", {})
-        name = fn.get("name")
-        if not name:
-            raise ValueError("tool spec missing function.name")
-        spec_obj = ai.types.tools.ToolSpec(
+    return [
+        ai.types.tools.Tool(kind="function", name=fn["name"], spec=ai.types.tools.ToolSpec(
             description=fn.get("description") or "",
             params=fn.get("parameters") or {"type": "object"},
-        )
-        tools.append(
-            ai.types.tools.Tool(kind="function", name=name, spec=spec_obj)
-        )
-    return tools
+        ))
+        for fn in (spec["function"] for spec in specs)
+    ]
 
 
 def _lay_headers(sdk_client: Any, headers: dict[str, str]):
@@ -264,9 +255,7 @@ def _lay_headers(sdk_client: Any, headers: dict[str, str]):
             if value}
 
     async def lay(request: Any) -> None:
-        for name, value in headers.items():
-            request.headers[name] = value
-        for name, value in auth.items():
+        for name, value in (*headers.items(), *auth.items()):
             request.headers[name] = value
 
     return lay
@@ -285,10 +274,7 @@ def _http_client(model: ai.Model) -> Any:
     """The provider's HTTP client when it exposes per-request event hooks."""
     if isinstance(model.provider, chat_completions.ChatProvider):
         return model.provider.http_client
-    sdk_client = _sdk_client(model)
-    if sdk_client is not None:
-        return sdk_client._client
-    return None
+    return getattr(_sdk_client(model), "_client", None)
 
 
 @asynccontextmanager
@@ -460,11 +446,8 @@ async def _stream_async(
         getattr(stream.message, "provider_metadata", None)
         or stream_provider_metadata
     )
-    incomplete_reason = provider_errors.incomplete_reason_from_metadata(provider_metadata)
-    if incomplete_reason is None and finish_reason == provider_errors.OUTPUT_CAP_FINISH:
-        incomplete_reason = "max_output_tokens"
-    if incomplete_reason is None and finish_reason == "content_filter":
-        incomplete_reason = "content_filter"
+    incomplete_reason = provider_errors.incomplete_reason_from_metadata(provider_metadata) or {
+        provider_errors.OUTPUT_CAP_FINISH: "max_output_tokens", "content_filter": "content_filter"}.get(finish_reason)
     tool_calls = [
         ModelToolCall(
             id=part.tool_call_id,
@@ -473,7 +456,7 @@ async def _stream_async(
         )
         for part in stream.message.tool_calls
     ]
-    finish = provider_errors.incomplete_finish_reason(incomplete_reason) if incomplete_reason else ("tool_calls" if tool_calls else "stop")
+    finish = f"incomplete:{incomplete_reason}" if incomplete_reason else ("tool_calls" if tool_calls else "stop")
     return ModelStreamResult(
         text=text,
         tool_calls=tool_calls,
@@ -493,6 +476,40 @@ def _provider_kind(provider_id: str | None) -> str | None:
     is another opencode-go key answers `opencode-go`."""
     provider = providers.get_provider(provider_id)
     return provider.kind_id if provider is not None else providers.normalize_provider_id(provider_id)
+
+
+@asynccontextmanager
+async def _opened_model(model_id: str, *, provider_id: str | None, provider_base_url: str | None,
+                        provider_api_key: str | None, provider_headers: dict[str, str] | None,
+                        cache_key: str | None) -> AsyncIterator[ai.Model]:
+    """The SDK model of one request. Its provider owns an HTTP client, which
+    every way out of the scope closes, a failure while the request is still
+    being assembled included."""
+    try:
+        factory = _model_factory.get() or resolve_model
+        if request_params.is_opencode_go(_provider_kind(provider_id), provider_base_url):
+            session_header = request_params.opencode_go_headers(cache_key, f"js-{uuid.uuid4().hex}")
+            if factory is resolve_model:
+                factory = partial(resolve_model, request_defaults=session_header)
+            else:
+                provider_headers = with_extra_headers(session_header, provider_headers)
+        model = factory(
+            model_id,
+            provider_id=provider_id,
+            provider_base_url=provider_base_url,
+            provider_api_key=provider_api_key,
+            provider_headers=provider_headers,
+        )
+    except Exception as exc:
+        friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
+        if friendly is not None:
+            raise friendly from exc
+        raise
+    try:
+        yield model
+    finally:
+        with contextlib.suppress(Exception):
+            await model.provider.aclose()
 
 
 async def stream_model_async(
@@ -529,172 +546,98 @@ async def stream_model_async(
     ``stream_limits`` are the request's clocks (`retry.StreamLimits`; None:
     none): CONNECT_TIMEOUT, FIRST_BYTE_TIMEOUT and STREAM_IDLE_TIMEOUT.
     """
-    try:
-        factory = _model_factory.get() or resolve_model
-        if request_params.is_opencode_go(_provider_kind(provider_id), provider_base_url):
-            session_header = request_params.opencode_go_headers(cache_key, f"js-{uuid.uuid4().hex}")
-            if factory is resolve_model:
-                factory = partial(resolve_model, request_defaults=session_header)
-            else:
-                provider_headers = with_extra_headers(session_header, provider_headers)
-        model = factory(
-            model_id,
-            provider_id=provider_id,
-            provider_base_url=provider_base_url,
-            provider_api_key=provider_api_key,
-            provider_headers=provider_headers,
-        )
-    except routing.ProviderNotLoggedInError:
-        raise
-    except Exception as exc:
-        friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
-        if friendly is not None:
-            raise friendly from exc
-        raise
-    # The provider owns an HTTP client from here on; every exit below, including
-    # a failure while the request is still being assembled, must close it.
-    try:
-        return await _stream_with_model(
-            model,
+    async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
+                             provider_api_key=provider_api_key, provider_headers=provider_headers,
+                             cache_key=cache_key) as model:
+        wire = routing.resolve_wire(provider_id, base_url=provider_base_url, model_id=model_id)
+        if wire.anthropic:
+            messages = tool_result_messages.without_empty_text_parts(messages)
+            systems = [message for message in messages if message.role == "system"]
+            if len(systems) > 1:
+                system = "\n\n".join("".join(part.text for part in message.parts
+                                           if isinstance(part, ai.types.messages.TextPart))
+                                       for message in systems)
+                messages = [ai.system_message(system),
+                            *(message for message in messages if message.role != "system")]
+
+        params = request_params.build_request_params(
             model_id=model_id,
             provider_id=provider_id,
             provider_base_url=provider_base_url,
-            messages=messages,
-            tools=tools,
             max_output_tokens=max_output_tokens,
             reasoning_effort=reasoning_effort,
-            on_text=on_text,
-            on_reasoning=on_reasoning,
-            trace_request=trace_request,
-            trace_sink=trace_sink,
-            trace_request_schemas=trace_request_schemas,
-            trace_request_from=trace_request_from,
-            sampling=sampling,
-            provider_extra=provider_extra,
             thinking_budget=thinking_budget,
+            provider_extra=provider_extra,
+            sampling=sampling,
             cache_key=cache_key,
-            stream_limits=stream_limits,
             settings=settings,
+            wire=wire,
         )
-    finally:
+
+        # The OpenAI chat-completions wire re-serializes replayed reasoning as a
+        # non-standard ``message.reasoning`` field that some backends (glm) reject,
+        # which otherwise breaks resume and mid-conversation model switches. Strip it
+        # only for those models, so a stored session stays portable without rewriting
+        # history for backends (mimo, kimi) that accept the field.
+        if wire.chat_completions and reasoning.rejects_reasoning_replay(model_id.lower()):
+            messages = tool_result_messages.strip_reasoning_parts(messages)
+
+        if trace_request and trace_sink is not None:
+            debug_trace.emit_request_trace(
+                sink=trace_sink,
+                model_id=model_id,
+                provider_id=provider_id,
+                provider_base_url=provider_base_url,
+                params=params,
+                messages=messages,
+                tools=tools,
+                dump_schemas=trace_request_schemas,
+                dump_from=trace_request_from,
+            )
+
+        # The request goes out here: open its network-channel record.
+        net_call = stream_transport.begin_call(
+            str(getattr(model.provider, "base_url", None) or provider_base_url or provider_id or "ai-gateway"),
+            "/".join(filter(None, (provider_id, model_id))),
+        )
+        collected = chat_completions.ReasoningBlocks()
+        blocks_token = chat_completions.reasoning_blocks_sink.set(collected)
         try:
-            await model.provider.aclose()
-        except Exception:
-            pass
-
-
-async def _stream_with_model(
-    model: ai.Model,
-    *,
-    model_id: str,
-    provider_id: str | None,
-    provider_base_url: str | None,
-    messages: list[ai.messages.Message],
-    tools: list[ai.types.tools.Tool] | None,
-    max_output_tokens: int | None,
-    reasoning_effort: str | None,
-    on_text: Callable[[str], None],
-    on_reasoning: Callable[[str], None] | None,
-    trace_request: bool,
-    trace_sink: Any,
-    trace_request_schemas: bool,
-    trace_request_from: int,
-    sampling: Sampling | None,
-    provider_extra: dict[str, Any] | None,
-    thinking_budget: int | None,
-    cache_key: str | None,
-    stream_limits: retry.StreamLimits | None,
-    settings: dict | None,
-) -> ModelStreamResult:
-    wire = routing.resolve_wire(provider_id, base_url=provider_base_url, model_id=model_id)
-    if wire.anthropic:
-        messages = tool_result_messages.without_empty_text_parts(messages)
-        systems = [message for message in messages if message.role == "system"]
-        if len(systems) > 1:
-            system = "\n\n".join("".join(part.text for part in message.parts
-                                       if isinstance(part, ai.types.messages.TextPart))
-                                   for message in systems)
-            messages = [ai.system_message(system),
-                        *(message for message in messages if message.role != "system")]
-
-    params = request_params.build_request_params(
-        model_id=model_id,
-        provider_id=provider_id,
-        provider_base_url=provider_base_url,
-        max_output_tokens=max_output_tokens,
-        reasoning_effort=reasoning_effort,
-        thinking_budget=thinking_budget,
-        provider_extra=provider_extra,
-        sampling=sampling,
-        cache_key=cache_key,
-        settings=settings,
-        wire=wire,
-    )
-
-    # The OpenAI chat-completions wire re-serializes replayed reasoning as a
-    # non-standard ``message.reasoning`` field that some backends (glm) reject,
-    # which otherwise breaks resume and mid-conversation model switches. Strip it
-    # only for those models, so a stored session stays portable without rewriting
-    # history for backends (mimo, kimi) that accept the field.
-    if wire.chat_completions and reasoning.rejects_reasoning_replay(model_id.lower()):
-        messages = tool_result_messages.strip_reasoning_parts(messages)
-
-    if trace_request and trace_sink is not None:
-        debug_trace.emit_request_trace(
-            sink=trace_sink,
-            model_id=model_id,
-            provider_id=provider_id,
-            provider_base_url=provider_base_url,
-            params=params,
-            messages=messages,
-            tools=tools,
-            dump_schemas=trace_request_schemas,
-            dump_from=trace_request_from,
-        )
-
-    # The request goes out here: open its network-channel record.
-    net_call = stream_transport.begin_call(
-        str(getattr(model.provider, "base_url", None) or provider_base_url or provider_id or "ai-gateway"),
-        "/".join(filter(None, (provider_id, model_id))),
-    )
-    collected = chat_completions.ReasoningBlocks()
-    blocks_token = chat_completions.reasoning_blocks_sink.set(collected)
-    try:
-        result = await _stream_async(
-            model=model,
-            messages=messages,
-            tools=tools,
-            params=params,
-            on_text=on_text,
-            on_reasoning=on_reasoning,
-            limits=stream_limits or retry.StreamLimits(),
-            call=net_call,
-        )
-        blocks = collected.blocks()
-        if blocks is None:
-            return result
-        words = ["", ""]
-        for n, block in enumerate(blocks):
-            text, spoken = block.get("thinking") or "", is_narration(block.get("signature"))
-            words[spoken] += text
-            if spoken:
-                on_text(text)
-            elif n and text and collected.later and on_reasoning is not None:
-                on_reasoning(text)
-        if words[True]:
-            result = replace(result, text=words[True] + result.text, reasoning=words[False])
-        return replace(result, reasoning_blocks=blocks)
-    except routing.ProviderNotLoggedInError:
-        raise
-    except Exception as exc:
-        if net_call is not None:
-            net_call.failed(exc)
-        friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
-        if friendly is not None:
-            raise friendly from exc
-        raise
-    finally:
-        chat_completions.reasoning_blocks_sink.reset(blocks_token)
+            result = await _stream_async(
+                model=model,
+                messages=messages,
+                tools=tools,
+                params=params,
+                on_text=on_text,
+                on_reasoning=on_reasoning,
+                limits=stream_limits or retry.StreamLimits(),
+                call=net_call,
+            )
+            blocks = collected.blocks()
+            if blocks is None:
+                return result
+            words = ["", ""]
+            for n, block in enumerate(blocks):
+                text, spoken = block.get("thinking") or "", is_narration(block.get("signature"))
+                words[spoken] += text
+                if spoken:
+                    on_text(text)
+                elif n and text and collected.later and on_reasoning is not None:
+                    on_reasoning(text)
+            if words[True]:
+                result = replace(result, text=words[True] + result.text, reasoning=words[False])
+            return replace(result, reasoning_blocks=blocks)
+        except routing.ProviderNotLoggedInError:
+            raise
+        except Exception as exc:
+            if net_call is not None:
+                net_call.failed(exc)
+            friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
+            if friendly is not None:
+                raise friendly from exc
+            raise
+        finally:
+            chat_completions.reasoning_blocks_sink.reset(blocks_token)
 
 
 def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> ModelStreamResult:

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from . import messages as msgs
@@ -33,9 +34,7 @@ class Sampling:
 
     def merge(self, other: Sampling) -> Sampling:
         """Overlay ``other``'s set fields over this sampling value."""
-        values = self.as_dict_nonnull()
-        values.update(other.as_dict_nonnull())
-        return Sampling.from_mapping(values)
+        return replace(self, **other.as_dict_nonnull())
 
     @classmethod
     def from_mapping(cls, d: Mapping[str, Any] | None) -> Sampling:
@@ -60,14 +59,8 @@ class Sampling:
 
     @classmethod
     def from_env(cls, env: Mapping[str, Any]) -> Sampling:
-        values: dict[str, Any] = {}
-        for key, env_names in _ENV_KEYS.items():
-            for env_name in env_names:
-                raw = env.get(env_name)
-                if raw not in (None, ""):
-                    values[key] = raw
-                    break
-        return cls.from_mapping(values)
+        """Each field from its env var, JS_<SETTING> (TEMPERATURE -> JS_TEMPERATURE)."""
+        return cls.from_mapping({key: env.get(f"JS_{key.upper()}") for key in SAMPLING_FIELDS})
 
     def as_dict_nonnull(self) -> dict[str, Any]:
         return {
@@ -91,9 +84,6 @@ SAMPLING_FIELDS: tuple[str, ...] = tuple(field.name for field in fields(Sampling
 _INT_FIELDS = frozenset({"top_k", "dry_allowed_length", "dry_penalty_last_n"})
 _LIST_FIELDS = frozenset({"dry_sequence_breakers"})
 
-# Each sampling field's env var: JS_<SETTING>, the setting being the field
-# name in capitals (TEMPERATURE -> JS_TEMPERATURE).
-_ENV_KEYS = {field: ("JS_" + field.upper(),) for field in SAMPLING_FIELDS}
 
 
 def _coerce_float(key: str, raw: Any) -> float:
@@ -109,25 +99,14 @@ def _coerce_float(key: str, raw: Any) -> float:
 
 
 def _coerce_int(key: str, raw: Any) -> int:
-    if isinstance(raw, bool):
-        raise ValueError(msgs.SAMPLING_SAMPLING_MUST_BE_AN_INTEGER.words(key=key))
-    if isinstance(raw, int):
+    if isinstance(raw, int) and not isinstance(raw, bool):
         return raw
-    if isinstance(raw, float):
-        if raw.is_integer():
-            return int(raw)
-        raise ValueError(msgs.SAMPLING_SAMPLING_MUST_BE_AN_INTEGER.words(key=key))
-    text = str(raw).strip()
-    try:
-        return int(text)
-    except ValueError:
-        try:
-            as_float = float(text)
-        except ValueError as exc:
-            raise ValueError(msgs.SAMPLING_SAMPLING_MUST_BE_AN_INTEGER.words(key=key)) from exc
-        if as_float.is_integer():
-            return int(as_float)
-        raise ValueError(msgs.SAMPLING_SAMPLING_MUST_BE_AN_INTEGER.words(key=key))
+    with contextlib.suppress(ValueError):
+        return int(str(raw).strip())
+    with contextlib.suppress(ValueError):
+        if (value := float(str(raw))).is_integer():
+            return int(value)
+    raise ValueError(msgs.SAMPLING_SAMPLING_MUST_BE_AN_INTEGER.words(key=key))
 
 
 def _coerce_strings(key: str, raw: Any) -> tuple[str, ...]:
