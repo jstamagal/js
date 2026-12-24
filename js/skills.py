@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import cached_property
 from html import escape
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -64,18 +65,21 @@ class SkillMetadata:
         parts = PurePosixPath(relative).parts
         if not parts or parts[0] in {"..", "/"}:
             return False
+        globs = self._globs
+        return any(_glob_match(parts, glob) for glob in (*globs.get(parts[0], ()), *globs.get("", ())))
+
+    @cached_property
+    def _globs(self) -> dict[str, list[tuple[str, ...]]]:
+        """The components of each pattern of ``paths``, by the first one when
+        it is a plain name, else under ""."""
+        globs: dict[str, list[tuple[str, ...]]] = {}
         for raw in self.paths:
             anchored = "/" in raw.strip().rstrip("/")
             pattern = raw.strip().removeprefix("/").removesuffix("/**").rstrip("/")
-            if not pattern:
-                continue
-            if not anchored:
-                if any(fnmatchcase(part, pattern) for part in parts):
-                    return True
-                continue
-            if _glob_match(parts, (*pattern.split("/"), "**")):
-                return True
-        return False
+            if pattern:
+                glob = (*([] if anchored else ["**"]), *pattern.split("/"), "**")
+                globs.setdefault("" if _is_pattern(glob[0]) else glob[0], []).append(glob)
+        return globs
 
 
 @dataclass(frozen=True)
@@ -267,6 +271,15 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
     return f"{block}\n\n{request}" if request else block
 
 
+def _is_pattern(glob: str) -> bool:
+    return "*" in glob or "?" in glob or "[" in glob
+
+
+def _name_match(name: str, glob: str) -> bool:
+    """`fnmatchcase`, without a regular expression for a plain name."""
+    return fnmatchcase(name, glob) if _is_pattern(glob) else name == glob
+
+
 def _glob_match(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
     """Match path components against pattern components; ``**`` spans any number.
 
@@ -278,7 +291,7 @@ def _glob_match(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
     while i < len(parts):
         if j < len(pattern) and pattern[j] == "**":
             star, taken = j, i
-        elif j < len(pattern) and fnmatchcase(parts[i], pattern[j]):
+        elif j < len(pattern) and _name_match(parts[i], pattern[j]):
             i += 1
         elif star >= 0:
             taken += 1
