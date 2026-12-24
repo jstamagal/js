@@ -30,8 +30,8 @@ def test_settings_values_wrap_under_the_value(monkeypatch, tmp_path, capsys, col
     assert len(lines) > 1
     assert all(text_layout.cells(line) < columns for line in lines)
     value = setcmd.render_value(spec, settings.knob(values, key), masked=setcmd.masks_secrets(values))
-    original = messages.SETTING_IS.plain(key=key, value=value)
-    marker = messages.SETTING_IS.plain(key=key, value="\x00")
+    original = messages.SETTING_IS.line(colour=False, key=key, value=value)
+    marker = messages.SETTING_IS.line(colour=False, key=key, value="\x00")
     indent = text_layout.cells(marker.partition("\x00")[0])
     if indent > (columns - 1) // 2:
         indent = min(4, (columns - 1) // 2)
@@ -95,7 +95,7 @@ def test_set_confirmation_wraps_and_preserves_ordinary_words(monkeypatch, capsys
     lines = capsys.readouterr().out.splitlines()
     assert all(text_layout.cells(line) < columns for line in lines)
     assert any("long-hyphenated-word" in line for line in lines)
-    original = messages.SETTING_CHANGED.plain(key="CLEANUP_DIRS", value=raw)
+    original = messages.SETTING_CHANGED.line(colour=False, key="CLEANUP_DIRS", value=raw)
     assert "".join("".join(lines).split()) == "".join(original.split())
 
 
@@ -115,7 +115,7 @@ def test_live_custom_prefix_is_included_in_value_alignment(monkeypatch):
     monkeypatch.setattr(messages.Message, "format", lambda self: "prefix $0-" if self is messages.SETTING_LIVE else original_format(self))
     value = "word " * 40
     result = setcmd.show_lines({}, "BANNER", {"BANNER": setcmd.LiveValue(value, "source")}, columns=100)
-    marker = messages.SETTING_LIVE.plain(line=messages.SETTING_IS.said(key="BANNER", value="\x00"), source="source")
+    marker = messages.SETTING_LIVE.line(colour=False, line=messages.SETTING_IS.said(key="BANNER", value="\x00"), source="source")
     indent = text_layout.cells(marker.partition("\x00")[0])
     assert all(fset.plain(line).startswith(" " * indent) for line in result.lines[1:])
     assert all(text_layout.cells(line) <= 100 for line in result.lines)

@@ -30,7 +30,8 @@
   - The text builds up as source.
   - `_refresh` commits every finished top-level block once (`render_markdown` → `live.commit`) and redraws only the last, open block (`live.update`).
   - Redraws are capped at one per 0.1 s; a trailing timer draws anything that arrived in between.
-- **Plain mode** (`MARKDOWN off`): `_hang_plain` word-wraps the text under the speaker mark as it arrives.
+  - In a hidden window it draws once, which marks the window active, then collects the text (`HIDDEN_TEXT_MAX`) until the window is shown or the answer ends.
+- **Plain mode** (`MARKDOWN off`): `_PlainFlow` word-wraps the text under the speaker mark as it arrives.
 - **`render_markdown`** is a rich `Console` that renders to a string, in truecolor, with no colour under `NO_COLOR`.
   - It uses markdown-it with HTML off and tables and strikethrough on.
   - `_Markdown` keeps `*`, `_`, `~~`, escapes and entities as written. `**x**` becomes bold with its stars removed.
@@ -97,7 +98,7 @@
 - **When it folds:** only at level 1, only on the screen, and only for quiet calls with well-formed arguments.
 - **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row; a quiet answer of no stays in it, its label in `COLOR_WARN`.
 - **When a fold ends:** `settle()` closes it before an answer, before reasoning, and before any call that is not quiet.
-- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as text when it is short, else as a `screen_scrollback.Whole`, drawn the first time it is unfolded. The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it; `FOLD_HINT_CHOOSE` (`{keys} to choose`) shows on one other row only, the first that showed it.
+- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as a `screen_scrollback.Whole`, drawn the first time it is unfolded (a short preview at level 2 at once, to see whether it hides anything). The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it; `FOLD_HINT_CHOOSE` (`{keys} to choose`) shows on one other row only, the first that showed it.
 - **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
 
 ### Per-tool declaration (`js/toolkit/presentation.py`)

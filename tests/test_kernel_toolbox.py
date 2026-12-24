@@ -49,7 +49,7 @@ def stderr_of(monkeypatch, fn):
     """Run fn with the rich console pointed at a buffer; return what it rendered."""
     buffer = io.StringIO()
 
-    def fake_console():
+    def fake_console(_file):
         from rich.console import Console
 
         return Console(file=buffer, width=100, force_terminal=False,
