@@ -150,13 +150,10 @@ _MODEL_LAYERS = frozenset({"jsrc", "model", "set"})
 def env_layer(env: Any) -> dict[str, Any]:
     """The `KEYS` values the environment sets. A value `set` would refuse is
     left out; the settings loader already warned about it."""
-    out: dict[str, Any] = {}
     missing = object()
-    for key in KEYS:
-        value = setting_layers.env_value(_settings.SPEC_BY_KEY[key], env, missing)
-        if value is not missing:
-            out[key] = value
-    return out
+    values = {spec.key: setting_layers.env_value(spec, env, missing) for spec in setting_layers.env_specs(env)
+              if spec.key in KEYS}
+    return {key: values[key] for key in KEYS if values.get(key, missing) is not missing}
 
 
 def flag_layer(extras: tuple[str, ...]) -> dict[str, Any]:
