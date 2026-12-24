@@ -153,6 +153,8 @@ def said(message: dict) -> Any:
     (`reasoning.is_narration`) where it stood. The record keeps that among its
     reasoning, as the provider gets it back."""
     content = message.get("content")
+    if not (message.get("reasoning_parts") or message.get("reasoning_blocks")):
+        return content
     narrated = [thought["text"] for thought in message.get("reasoning_parts") or ()
                 if reasoning.narrates(thought.get("provider_metadata"))]
     narrated += [block.get("thinking") or "" for block in message.get("reasoning_blocks") or ()

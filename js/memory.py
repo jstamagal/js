@@ -222,7 +222,7 @@ def compaction_summary_message(summary: str) -> dict:
 # The tags js wraps its own text in when it writes a user message: reminders,
 # compaction summaries and the files reattached after a compaction.
 HARNESS_USER_TAGS = ("js-reminder", "compaction-summary", "post-compaction-files")
-_HARNESS_USER_PREFIXES = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
+HARNESS_USER_PREFIXES = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
 
 
 def turn_cut_off(messages: list[dict]) -> bool:
@@ -233,7 +233,7 @@ def turn_cut_off(messages: list[dict]) -> bool:
     assistant message that carries tool calls or an `incomplete_reason`."""
     last = next((message for message in reversed(messages) if not (
         message.get("role") == "user" and isinstance(message.get("content"), str)
-        and message["content"].startswith(_HARNESS_USER_PREFIXES))), {})
+        and message["content"].startswith(HARNESS_USER_PREFIXES))), {})
     role = last.get("role")
     if role == "assistant":
         return bool(last.get("tool_calls") or last.get("incomplete_reason"))
