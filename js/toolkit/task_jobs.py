@@ -51,11 +51,13 @@ from .. import (
     board,
     board_watch,
     control_sequences,
+    history_record,
     paths,
     session_store,
     settings as _settings,
     snippets,
     supervisor,
+    swarm,
     usage,
 )
 from ..text_bytes import byte_size, cap_text
@@ -136,6 +138,16 @@ class WorkerFailure:
     """A failed worker's display text, which may have been clipped."""
 
     text: str
+
+
+def joined(parts: list[str], authors: set[str | None], **flags: bool) -> dict:
+    """``parts`` as one user message, from ``authors`` (`history_record.author`):
+    the user's when he wrote any of it, an agent's when it wrote all of it,
+    else js's."""
+    text = "\n\n".join(parts)
+    if None in authors:
+        return {"role": "user", "content": text, **flags}
+    return history_record.js_message(text, author=authors.pop() if len(authors) == 1 else "js", **flags)
 
 
 class Worker:
@@ -292,10 +304,11 @@ class Worker:
         if last and not board.wake_due(self.seat):
             self.reading = False
             return None
-        notes = board.notes(self.seat)
-        if not notes:
+        if self.seat is None or self.seat.retired:
             return None
-        return {"role": "user", "content": "\n\n".join(notes)}
+        came = self.seat.inbox.drain(skip=swarm.RUNNER_KINDS)
+        senders = {None if msg.sender == board.OWNER else msg.sender for msg in came}
+        return joined([board.render(came, self.seat)], senders) if came else None
 
     async def hold(self) -> None:
         """Wait here while it is paused, lending its gate slot meanwhile."""

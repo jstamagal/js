@@ -32,7 +32,9 @@ from turn_driver import (
 )
 
 from js import (
+    board,
     context_window,
+    history_record,
     repl_session_commands,
     runtime,
     session_store,
@@ -1044,6 +1046,76 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     loop.call_soon_threadsafe(release.set)
     result = result_of(_job(handle, main))
     assert len(result.encode()) <= 30 and result.endswith("answer to and beta") and result.startswith("answer to")
+
+
+@pytest.mark.parametrize(("senders", "author"), [
+    (["main"], "main"),                # its caller's `task` send
+    ([board.OWNER], None),             # the user's own words: `/agents`, `js say`
+    (["main", board.OWNER], None),     # his among them
+    (["main", "reviewer"], "js"),      # js hands it what several agents wrote
+])
+@pytest.mark.parametrize("ends", [False, True], ids=["at a tool boundary", "after its answer"])
+def test_a_message_to_a_subagent_names_its_author_unless_the_user_wrote_it(monkeypatch, tmp_path, loop_sup, senders,
+                                                                           author, ends):
+    loop, _sup = loop_sup
+    working = threading.Event()
+    release = asyncio.Event()
+    seen: list[dict] = []
+
+    async def turn(cfg, system, messages, telemetry, *, steer=None, **kwargs):
+        if not working.is_set():
+            working.set()
+            await release.wait()
+            if not ends:
+                messages.append(await steer())
+        seen[:] = [dict(message) for message in messages if message["role"] == "user"]
+        messages.append({"role": "assistant", "content": "done"})
+
+    main = _real_turns(monkeypatch, tmp_path, turn)
+    job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="coder", context=main)), main)
+    assert working.wait(10)
+    for sender in senders:
+        assert job.workers[0].send(f"from {sender}", sender)
+    loop.call_soon_threadsafe(release.set)
+    result_of(job)
+
+    prompt, came = seen
+    # The task it was started on is no message of an agent's: it opens the chat.
+    assert (prompt["content"], history_record.author(prompt)) == ("alpha", None)
+    assert all(f"from {sender}" in came["content"] for sender in senders)
+    assert history_record.author(came) == author
+    # Only what joins a running turn is steered; after its answer it opens one.
+    assert came.get("steered", False) is not ends
+
+
+def test_a_task_result_a_subagent_reads_is_js_speaking(monkeypatch, tmp_path, loop_sup):
+    inner_runs = threading.Event()
+    release = asyncio.Event()
+    seen: list[dict] = []
+
+    async def turn(cfg, system, messages, telemetry, *, tool_context=None, steer=None, **kwargs):
+        prompt = messages[-1]["content"]
+        if prompt == "inner":
+            inner_runs.set()
+            await release.wait()
+        elif prompt == "outer":
+            # Word from above cuts its wait short: the result comes in a turn of its own.
+            await subagents.task_async(tasks=["inner"], agent_id="coder", context=tool_context)
+            messages.append(await steer())
+            release.set()
+        else:
+            seen.append(dict(messages[-1]))
+        messages.append({"role": "assistant", "content": f"answer to {prompt}"})
+
+    main = _real_turns(monkeypatch, tmp_path, turn)
+    job = _job(_handle(subagents.task(tasks=["outer"], agent_id="coder", context=main)), main)
+    assert inner_runs.wait(10)
+    assert job.workers[0].send("hurry", "main")
+    result_of(job)
+
+    [came] = seen
+    assert "answer to inner" in came["content"]
+    assert history_record.author(came) == "js"
 
 
 def test_a_message_read_at_a_tool_boundary_stays_in_the_running_turn(monkeypatch, tmp_path, loop_sup):

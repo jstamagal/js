@@ -24,6 +24,7 @@ from .. import (
     board_watch,
     cli_options,
     config,
+    history_record,
     login_defaults,
     memory,
     observer,
@@ -559,9 +560,8 @@ async def _run_one_task_async(
             running turn, not a new one. A paused one holds here."""
             await worker.hold()
             pickups()
-            came = [window.steer() if window is not None else None, worker.take_inbox()]
-            parts = [message["content"] for message in came if message is not None] + _task_notes(context)
-            return {"role": "user", "content": "\n\n".join(parts), "steered": True} if parts else None
+            typed = window.steer() if window is not None else None
+            return _came([typed, worker.take_inbox()], _task_notes(context), steered=True)
 
         turn_kwargs = {
             "trace_override": None if window is not None else False,
@@ -586,7 +586,7 @@ async def _run_one_task_async(
                 # turn; the answer it had given stays in its result.
                 while (came := await _next_message(worker, context)) is not None:
                     answered.append(chat.answer().strip())
-                    await chat.turn({"role": "user", "content": came}, call_stats=call_stats, **turn_kwargs)
+                    await chat.turn(came, call_stats=call_stats, **turn_kwargs)
             outcome = "ok"
         except snippets.SnippetError:
             raise
@@ -633,7 +633,16 @@ def _task_notes(context: ToolContext) -> list[str]:
     return task_jobs.completion_notes(context.task_owner, int(context.max_tool_result_bytes or 0))
 
 
-async def _next_message(worker: task_jobs.Worker, context: ToolContext) -> str | None:
+def _came(messages: list[dict | None], notes: list[str], **flags: bool) -> dict | None:
+    """``messages`` and js's ``notes`` as the one message a subagent reads."""
+    came = [message for message in messages if message is not None]
+    if not came and not notes:
+        return None
+    authors = {history_record.author(message) for message in came} | ({"js"} if notes else set())
+    return task_jobs.joined([*(message["content"] for message in came), *notes], authors, **flags)
+
+
+async def _next_message(worker: task_jobs.Worker, context: ToolContext) -> dict | None:
     """What a subagent's next turn answers once a turn has ended: what was
     sent to it since, and its tasks' results; None when nothing came and it
     ends. While a task it stopped waiting on to answer a message runs on, it
@@ -649,10 +658,7 @@ async def _next_message(worker: task_jobs.Worker, context: ToolContext) -> str |
                 while _waited_on(owner) and not task_jobs.unread(owner) and not board.wake_due(worker.seat):
                     await swarm.next_look()
             continue
-        sent = worker.take_inbox(last=not notes)
-        if sent is None and not notes:
-            return None
-        return "\n\n".join(([sent["content"]] if sent is not None else []) + notes)
+        return _came([worker.take_inbox(last=not notes)], notes)
 
 
 def _result_text(parent_context: ToolContext, total: int, last: str, answered: list[str], error: str | None,
