@@ -1321,15 +1321,13 @@ def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], st
     ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
     one row a subagent; hidden while it has none to show."""
 
-    def _rows() -> int:
-        return board.rows(_screen_size().rows)
-
-    @watched
-    def _text() -> str:
+    def _lines() -> list[str]:
         size = _screen_size()
-        return "\n".join(board.lines(size.columns, size.rows))
+        return board.lines(size.columns, size.rows)
 
-    return ConditionalContainer(frames.Text(_text, style, _rows), filter=Condition(lambda: _rows() > 0))
+    lines = watched(_lines, [])
+    return ConditionalContainer(frames.Text(lambda: "\n".join(lines()), style, lambda: len(lines())),
+                                filter=Condition(lambda: bool(lines())))
 
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
