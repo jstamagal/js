@@ -151,7 +151,7 @@ def layout(px: Prompt) -> dict:
         project.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", str(project)], check=True)
     project_agents = project / ".js" / "etc" / "agents"
-    stock = paths.stock_agents_dir()
+    stock = jsapi.stock_agents_dir()
     # the home layer shadows a stock agent whole
     _agent(home_agents, "slim", "jsmark home slim prompt %%CURRENT_SESSION_AGENT%%\n")
     _agent(home_agents, "jsmark-home", "jsmark home agent\n!{sh echo jsmark-home-sh}\n")
@@ -404,7 +404,7 @@ def cases(work: Path) -> list[Case]:
 
 def enumerate_surface() -> dict:
     """What prompt assembly can do, read from js."""
-    from js import agent_messages, paths, promptexpand
+    from js import agent_messages, promptexpand
 
     escape_groups = [g for g in promptexpand._DIRECTIVE.groupindex
                      if g in ("bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick", "literal_span")]
@@ -412,7 +412,7 @@ def enumerate_surface() -> dict:
             "variables": sorted(promptexpand.session_variables(object())),
             "escapes": escape_groups,
             "controls": [agent_messages.PASS, agent_messages.LOOP, agent_messages.HALT],
-            "stock_agents": sorted(p.name for p in (paths.stock_agents_dir()).iterdir()
+            "stock_agents": sorted(p.name for p in jsapi.stock_agents_dir().iterdir()
                                    if (p / "agent.yaml").exists())}
 
 

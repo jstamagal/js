@@ -87,6 +87,13 @@ def commands_were_flags() -> bool:
     return not hasattr(commands, "Command")
 
 
+def stock_agents_dir() -> Path:
+    """Where js ships its agents: `defaults/agents` up to 9d9fe389, `defaults/etc/agents` since."""
+    from js import paths
+
+    return paths.stock_agents_dir() if hasattr(paths, "stock_agents_dir") else paths.defaults_dir() / "agents"
+
+
 def help_page(verb: str) -> str:
     """What `js VERB --help` prints; for a command only the REPL has, what `/VERB --help` does."""
     from js import commands
