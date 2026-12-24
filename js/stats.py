@@ -7,15 +7,13 @@ A "turn" is one user prompt run to completion; it makes one or more model calls
 
 from __future__ import annotations
 
-import contextlib
 import csv
+import io
 import json
-import os
-import secrets
 from pathlib import Path
 from typing import Any
 
-from . import messages as msgs
+from . import atomic, messages as msgs
 
 # CSV column order; JSON rows carry the same keys (plus any caller extras).
 ROW_FIELDS = (
@@ -72,34 +70,22 @@ def summarize_calls(call_stats: list[dict], *, wall_s: float | None = None) -> d
     }
 
 
-@contextlib.contextmanager
-def _staging(path: str | Path):
+def _replace(path: str | Path, text: str) -> None:
+    """``path``, through any link, replaced whole; an existing file's mode is kept."""
     target = Path(path).resolve(strict=False)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Created as an ordinary new file (0666 less the umask), unlike mkstemp's 0600.
-    temporary = target.parent / f".stats-{secrets.token_hex(16)}.tmp"
-    os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
-    try:
-        yield temporary
-        if target.exists():
-            temporary.chmod(target.stat().st_mode & 0o7777)
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic.write(target, text.encode("utf-8"), mode=target.stat().st_mode & 0o7777 if target.exists() else None)
 
 
 def write_json(path: str | Path, payload: dict) -> None:
-    with _staging(path) as temporary:
-        temporary.write_text(json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8")
+    _replace(path, json.dumps(payload, indent=2, default=str) + "\n")
 
 
 def write_csv(path: str | Path, rows: list[dict], fields: tuple[str, ...] = ROW_FIELDS) -> None:
-    with _staging(path) as temporary:
-        with open(temporary, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(fields), extrasaction="ignore")
-            writer.writeheader()
-            for row in rows:
-                writer.writerow({k: row.get(k) for k in fields})
+    text = io.StringIO(newline="")
+    writer = csv.DictWriter(text, fieldnames=list(fields), extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(rows)
+    _replace(path, text.getvalue())
 
 
 def write_requested(json_path, csv_path, payload, rows, *, announce: bool = False,

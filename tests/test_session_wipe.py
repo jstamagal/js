@@ -26,8 +26,8 @@ def test_new_leaves_the_chat_whole_and_continues_in_a_new_one(monkeypatch, tmp_p
     # holding what it held (the run's start record and logs only add to it).
     for path, data in before.items():
         assert path.read_bytes().startswith(data)
-    assert memory.load_messages(session) == old_messages
+    assert memory.load_replay_messages(session) == old_messages
     fresh = state.switch_session.path
     assert fresh != session and fresh.parent.parent == chat.parent
     assert fresh.parent.name.startswith("repl-") and fresh.is_file()
-    assert memory.load_messages(fresh) == []
+    assert memory.load_replay_messages(fresh) == []

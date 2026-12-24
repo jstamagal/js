@@ -1067,7 +1067,7 @@ def _cached_server_metadata(model_id: str, provider_id: str | None):
     try:
         from . import logins
 
-        provider_metadata = logins.load_model_cache_metadata().get(provider_id, {})
+        provider_metadata = logins.cached_metadata(provider_id)
     except Exception:  # noqa: BLE001 - cache lookup must never break model resolution
         return None, model_id, provider_id
     return provider_metadata.get(model_id), model_id, provider_id

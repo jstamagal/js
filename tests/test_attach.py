@@ -36,7 +36,7 @@ from js import (
     screen,
 )
 from js.config import Config
-from js.memory import append_message, load_messages
+from js.memory import append_message, load_replay_messages
 from js.repl_state import ReplState
 
 _TINY_PNG = base64.b64decode(
@@ -71,7 +71,7 @@ def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, caps
     assert seen and seen[0].startswith("summarize\n\nAttached file:")
     assert str(note) in seen[0]
     assert "alpha\nbeta" in seen[0]
-    persisted = load_messages(cfg.session_file)
+    persisted = load_replay_messages(cfg.session_file)
     assert persisted[0] == {"role": "user", "content": seen[0]}
 
 
@@ -382,7 +382,7 @@ def test_prompt_file_image_attachment_sends_file_part_and_persists_stub(monkeypa
     assert file_part.data == _TINY_PNG
     assert file_part.media_type == "image/png"
 
-    persisted = load_messages(cfg.session_file)
+    persisted = load_replay_messages(cfg.session_file)
     assert persisted[0]["role"] == "user"
     assert isinstance(persisted[0]["content"], str)
     assert f"VISUAL_FILE {image}" in persisted[0]["content"]
@@ -409,7 +409,7 @@ def test_prompt_file_image_vision_off_falls_back_to_text(monkeypatch, tmp_path, 
     assert len(seen[0].parts) == 1
     assert isinstance(seen[0].parts[0], ai.types.messages.TextPart)
     assert "vision disabled; image bytes not sent" in seen[0].parts[0].text
-    assert "vision disabled; image bytes not sent" in load_messages(cfg.session_file)[0]["content"]
+    assert "vision disabled; image bytes not sent" in load_replay_messages(cfg.session_file)[0]["content"]
 
 
 def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
@@ -430,7 +430,7 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     # ' '.join(tokens) rebuild, which collapsed it away.
     assert seen and seen[0].startswith("summarize \n\nAttached file:")
     assert "repl attachment" in seen[0]
-    assert load_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
+    assert load_replay_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
 
 
 def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, capsys):
@@ -453,7 +453,7 @@ def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, ca
     assert f"ATTACHED_BINARY_FILE {binary}" in seen[0]
     assert "application/octet-stream" in seen[0]
     assert "content not inlined" in seen[0]
-    assert load_messages(cfg.session_file)[0]["content"] == seen[0]
+    assert load_replay_messages(cfg.session_file)[0]["content"] == seen[0]
 
 
 def test_missing_attachment_fails_without_model_call(monkeypatch, tmp_path):
@@ -468,7 +468,7 @@ def test_missing_attachment_fails_without_model_call(monkeypatch, tmp_path):
     actual = js(monkeypatch, "--file", str(tmp_path / "missing.txt"), "-p", "summarize")
 
     assert actual == 2
-    assert load_messages(cfg.session_file) == []
+    assert load_replay_messages(cfg.session_file) == []
 
 
 def test_split_repl_attachments_apostrophe_does_not_drop_attachment(tmp_path):

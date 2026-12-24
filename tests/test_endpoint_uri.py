@@ -91,6 +91,13 @@ def test_a_tag_after_the_last_colon_stays_in_the_model(tag):
     assert got.api_key == DUMMY_KEY
 
 
+@pytest.mark.parametrize("key", ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"])
+def test_a_uuid_after_the_last_colon_is_the_key(key):
+    got = parse(f"http://qwen3:27b:{key}@box/v1")
+    assert got.model == "qwen3:27b"
+    assert got.api_key == key
+
+
 def test_slashes_in_the_model_are_fine():
     assert parse("http://antigravity/gemini-3.8-flash@box:8317/v1").model == "antigravity/gemini-3.8-flash"
 

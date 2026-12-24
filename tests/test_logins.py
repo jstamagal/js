@@ -17,11 +17,15 @@ def tmp_logins_dir(tmp_path: Path, monkeypatch):
     logins.set_config_dir(tmp_path)
     yield tmp_path
     logins.set_config_dir(paths.login_store_dir())
-def test_load_logins_degrades_to_empty_on_corrupt_file(tmp_logins_dir):
+def test_load_logins_degrades_to_empty_on_corrupt_file(tmp_logins_dir, capsys):
     # Read paths run on every routing/picker call and must never crash — a
-    # malformed file just looks like "no logins" here.
-    (tmp_logins_dir / "logins.toml").write_bytes(b"not valid toml {{{")
+    # malformed file is "no logins" here, named once.
+    path = tmp_logins_dir / "logins.toml"
+    path.write_bytes(b"not valid toml {{{")
     assert logins.load_logins() == {}
+    assert str(path) in capsys.readouterr().err
+    assert logins.load_logins() == {}
+    assert str(path) not in capsys.readouterr().err
 
 
 def test_save_login_refuses_to_overwrite_a_corrupt_file(tmp_logins_dir):
@@ -255,7 +259,7 @@ def test_model_cache_metadata_round_trip_keeps_old_list_view(tmp_logins_dir):
     )
 
     assert logins.load_model_cache()["vllm"] == ["served-model"]
-    metadata = logins.load_model_cache_metadata()["vllm"]["served-model"]
+    metadata = logins.cached_metadata("vllm")["served-model"]
     assert metadata.context_window == 32768
     assert metadata.max_output_tokens == 4096
     assert metadata.training_context_window == 262144

@@ -4,7 +4,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from prompt_toolkit.application import Application
+from prompt_toolkit.application.current import set_app
+from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import BufferControl, Layout, Window
 from prompt_toolkit.output import DummyOutput
 
 from js import logins, paths, picker, providers
@@ -212,6 +216,55 @@ def test_picker_switching_provider_does_not_leak_prior_base_or_key(tmp_path: Pat
 
     try:
         asyncio.run(smoke())
+    finally:
+        _reset_logins()
+
+
+def test_a_route_on_no_login_is_its_own_row_and_the_one_picked(tmp_path: Path):
+    logins.set_config_dir(tmp_path)
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-deepseek"))
+    logins.cache_models("deepseek", ["deepseek-v4-flash"])
+
+    async def smoke() -> None:
+        for provider_id in ("openai-completions", "nobody-knows-it", None):
+            state = picker.ModelPicker(provider_id=provider_id, provider_base_url="http://box:8080/v1",
+                                       provider_api_key="sk-route", provider_headers={"A": "b"}, model="qwen:27b")
+            assert [row.id for row in state.provider_rows] == [provider_id or "", "deepseek"]
+            assert await _drive(state, "\t", "\r") == {
+                "provider_id": provider_id,
+                "provider_base_url": "http://box:8080/v1",
+                "provider_api_key": "sk-route",
+                "provider_headers": {"A": "b"},
+                "model": "qwen:27b",
+            }
+
+    try:
+        asyncio.run(smoke())
+    finally:
+        _reset_logins()
+
+
+def test_keys_typed_after_a_picker_closes_reach_the_app_under_it(tmp_path: Path):
+    logins.set_config_dir(tmp_path)
+
+    async def scenario() -> str:
+        with create_pipe_input() as pipe:
+            line = Buffer()
+            host = Application(Layout(Window(BufferControl(line))), input=pipe, output=DummyOutput())
+            running = asyncio.ensure_future(host.run_async())
+            await asyncio.sleep(0.05)
+            app = picker.ModelPicker().application(input=pipe, output=DummyOutput())
+            with set_app(host):
+                modal = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
+            await asyncio.sleep(0.2)
+            pipe.send_text("\x03quit")
+            assert await asyncio.wait_for(modal, timeout=10) is None
+            host.exit()
+            await running
+            return line.text
+
+    try:
+        assert asyncio.run(scenario()) == "quit"
     finally:
         _reset_logins()
 

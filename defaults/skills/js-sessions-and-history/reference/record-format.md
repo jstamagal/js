@@ -119,6 +119,9 @@ OpenAI-shaped, plus js's own keys. Roles: `user`, `assistant`, `tool`, `system`.
   `\n\n<js-reminder>…</js-reminder>`.
 - `media`: `[{"type":"media","sha256","mime","size"}]`; bytes in the chat's
   `images/<sha256>`.
+- `author`: who wrote it when the user did not: `js`, or an agent's name
+  (`history_record.js_message`). Absent on the user's own messages, and on
+  everything written before the field existed. Never sent to a provider.
 - `steered: true`: injected into a running turn (typed while it ran,
   background-task completions, swarm messages).
 - `resume_nudge: true`: js's "Output token limit hit. Resume directly…" after a
@@ -167,8 +170,8 @@ records; replay builds them from the compaction mark.
 Two views of one file:
 - **Live view** (`load_replay_messages`): what the next turn sends.
 - **Everything said** (`memory.retained_messages`): every message record minus
-  those a `rollback_to` took out. Compaction and reset remove nothing here. The
-  picker's message screen uses it.
+  those a `rollback_to` took out. Compaction and reset remove nothing here.
+  `session.txt` and the picker's message screen show the same messages.
 
 Old files written before 2026-08-14 may repeat a tool-call id (runs appended
 twice); js repairs those epochs (`memory._Reappends`).
@@ -198,7 +201,7 @@ twice); js repairs those epochs (`memory._Reappends`).
 ## `session.txt`
 
 A derived transcript for people and `rg`. Regenerated after each write while
-`SESSION_TEXT_AUTO_REFRESH` is on (default); `session_text.render(path)` builds it
+`SESSION_TEXT_AUTO_REFRESH` is on (default); `session_text.parse(path).text()` builds it
 from scratch.
 
 ```
@@ -227,6 +230,8 @@ branched-from: <parent display name> #NNNN | -
   compaction summary.
 - **Not** filtered: `<js-reminder>` user messages (shown as `you` rows), steered
   messages, inlined attachments and expanded pastes. Compaction removes nothing.
+- `turns:` counts the messages that opened a turn: not steered ones, resume
+  nudges, js's own reminders or any other message with an `author`.
 
 ## Real lines (shortened)
 

@@ -196,9 +196,7 @@ def resumed_spec(args: argparse.Namespace, task: str, chat: Path) -> dict:
     root = Path(spec["root"])
     for agent in spec["agents"]:
         agent["opener"] = RESUMED.format(task=task or "Carry on with the task.").strip()
-        # A run that was killed leaves its sleep markers behind, and a stop or
-        # cancel that landed after an agent ended would end it again at once.
-        (root / agent["name"] / "asleep").unlink(missing_ok=True)
+        # A stop or cancel that landed after an agent ended would end it again at once.
         Inbox(Room(root), agent["name"]).take(frozenset({"stop", "cancel"}))
         if args.reasoning:
             agent["effort"] = args.reasoning
