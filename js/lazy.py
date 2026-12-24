@@ -8,9 +8,12 @@ import sys
 from importlib.machinery import PathFinder
 
 
-class _Everything:
-    def __contains__(self, _name: str) -> bool:
-        return True
+class _AllBut:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __contains__(self, name: str) -> bool:
+        return name != self.name
 
 
 class LazyImports:
@@ -18,17 +21,24 @@ class LazyImports:
     import what it names when it uses it. A turn uses a tenth of what an SDK's
     packages import by name, some two thousand modules for Anthropic's, and a
     `-p` run none of the screen. Python before 3.15 does not read
-    `__lazy_modules__` and loads all of it. In `ai` only the package itself is
-    lazy: the modules below it register providers as they load."""
+    `__lazy_modules__` and loads all of it.
+
+    Two things in `ai` load at once. A provider class enters `ai`'s registry
+    as it is made, so `ai.providers` has all of them, each from the `provider`
+    module of its package. And `ai.telemetry` exports a function under the
+    name of the module it comes from: loaded late, the module would take the
+    function's place."""
+
+    AT_ONCE = ("ai.providers", "ai.telemetry")
 
     @staticmethod
     def find_spec(name, path, target=None):
-        if name != "ai" and name.partition(".")[0] not in ("openai", "anthropic", "js"):
+        if name.partition(".")[0] not in ("ai", "openai", "anthropic", "js") or name in LazyImports.AT_ONCE:
             return None
         spec = PathFinder.find_spec(name, path, target)
         if spec is not None and spec.loader is not None:
             module = type(sys)(name)
-            module.__lazy_modules__ = _Everything()
+            module.__lazy_modules__ = _AllBut(f"{name}.provider")
             spec.loader.create_module = lambda _spec: module
         return spec
 
