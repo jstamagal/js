@@ -906,6 +906,19 @@ def test_the_kernels_own_stderr_goes_to_a_log_file_not_the_operators_screen(ctx,
 
 
 @needs_kernel
+def test_cells_stay_out_of_the_operators_ipython_history(ctx, monkeypatch, tmp_path):
+    """The kernel still has its own cells in ``In``."""
+    monkeypatch.setenv("IPYTHONDIR", str(tmp_path / "ipython"))
+
+    python_kernel.kernel(code="first = 1", context=ctx)
+    result = python_kernel.kernel(code="In[1]", context=ctx)
+
+    assert "first = 1" in result
+    ctx.kernel_session.shutdown()
+    assert not list((tmp_path / "ipython").rglob("history.sqlite"))
+
+
+@needs_kernel
 def test_a_tool_saved_from_the_kernel_loads_into_a_fresh_one_with_its_imports(ctx):
     cwd = Path(ctx.cwd)
     python_kernel.kernel(code=(
