@@ -17,6 +17,8 @@ one `path:line: error` line and skipped; the rest of the file still applies.
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,44 +40,44 @@ class Action:
     name: str
     context: str
     keys: tuple[KeySequence, ...]  # the default bindings
-    doc: str
+    doc: Callable[[], str]  # what it does, worded when it is shown
 
 
 ACTIONS: tuple[Action, ...] = (
-    Action("submit", INPUT, (("enter",),), msgs.KEY_ACTION_SUBMIT.format()),
+    Action("submit", INPUT, (("enter",),), msgs.KEY_ACTION_SUBMIT.format),
     Action("history_search", INPUT, (("c-r",),),
-           msgs.KEY_ACTION_HISTORY_SEARCH.words()),
-    Action("ex_open", INPUT, ((":",),), msgs.KEY_ACTION_EX_OPEN.format()),
-    Action("ex_run", EX, (("enter",),), msgs.KEY_ACTION_EX_RUN.words()),
-    Action("ex_cancel", EX, (("escape",),), msgs.KEY_ACTION_EX_CANCEL.words()),
-    Action("interrupt", SCREEN, (("c-c",),), msgs.KEY_ACTION_INTERRUPT.words()),
-    Action("cancel_turn", INPUT, (("escape",),), msgs.KEY_ACTION_CANCEL_TURN.words()),
-    Action("eof", SCREEN, (("c-d",),), msgs.KEY_ACTION_EOF.words()),
-    Action("suspend", SCREEN, (("c-z",),), msgs.KEY_ACTION_SUSPEND.words()),
+           msgs.KEY_ACTION_HISTORY_SEARCH.words),
+    Action("ex_open", INPUT, ((":",),), msgs.KEY_ACTION_EX_OPEN.format),
+    Action("ex_run", EX, (("enter",),), msgs.KEY_ACTION_EX_RUN.words),
+    Action("ex_cancel", EX, (("escape",),), msgs.KEY_ACTION_EX_CANCEL.words),
+    Action("interrupt", SCREEN, (("c-c",),), msgs.KEY_ACTION_INTERRUPT.words),
+    Action("cancel_turn", INPUT, (("escape",),), msgs.KEY_ACTION_CANCEL_TURN.words),
+    Action("eof", SCREEN, (("c-d",),), msgs.KEY_ACTION_EOF.words),
+    Action("suspend", SCREEN, (("c-z",),), msgs.KEY_ACTION_SUSPEND.words),
     # The fold keys: one block, the mark moved up or down, every block.
-    Action("fold_toggle", SCREEN, (("c-o",),), msgs.KEY_ACTION_FOLD_TOGGLE.words()),
-    Action("fold_previous", SCREEN, (("escape", "up"),), msgs.KEY_ACTION_FOLD_PREVIOUS.words()),
-    Action("fold_next", SCREEN, (("escape", "down"),), msgs.KEY_ACTION_FOLD_NEXT.words()),
-    Action("fold_all", SCREEN, (("escape", "o"),), msgs.KEY_ACTION_FOLD_ALL.words()),
-    Action("redraw", SCREEN, (("c-l",),), msgs.KEY_ACTION_REDRAW.words()),
-    Action("scroll_up", SCREEN, (("pageup",),), msgs.KEY_ACTION_SCROLL_UP.words()),
-    Action("scroll_down", SCREEN, (("pagedown",),), msgs.KEY_ACTION_SCROLL_DOWN.words()),
-    Action("complete", SCREEN, (("tab",),), msgs.KEY_ACTION_COMPLETE.words()),
+    Action("fold_toggle", SCREEN, (("c-o",),), msgs.KEY_ACTION_FOLD_TOGGLE.words),
+    Action("fold_previous", SCREEN, (("escape", "up"),), msgs.KEY_ACTION_FOLD_PREVIOUS.words),
+    Action("fold_next", SCREEN, (("escape", "down"),), msgs.KEY_ACTION_FOLD_NEXT.words),
+    Action("fold_all", SCREEN, (("escape", "o"),), msgs.KEY_ACTION_FOLD_ALL.words),
+    Action("redraw", SCREEN, (("c-l",),), msgs.KEY_ACTION_REDRAW.words),
+    Action("scroll_up", SCREEN, (("pageup",),), msgs.KEY_ACTION_SCROLL_UP.words),
+    Action("scroll_down", SCREEN, (("pagedown",),), msgs.KEY_ACTION_SCROLL_DOWN.words),
+    Action("complete", SCREEN, (("tab",),), msgs.KEY_ACTION_COMPLETE.words),
     # Window chords start with Ctrl-W; on its own it still deletes a word.
-    *(Action(f"window_{n}", SCREEN, (("c-w", str(n)),), msgs.KEY_ACTION_WINDOW.words(n=n))
+    *(Action(f"window_{n}", SCREEN, (("c-w", str(n)),), functools.partial(msgs.KEY_ACTION_WINDOW.words, n=n))
       for n in range(1, 10)),
-    Action("window_focus_next", SCREEN, (("c-w", "w"), ("c-w", "c-w")), msgs.KEY_ACTION_WINDOW_FOCUS_NEXT.words()),
-    Action("window_next", SCREEN, (("c-w", "n"),), msgs.KEY_ACTION_WINDOW_NEXT.words()),
-    Action("window_previous", SCREEN, (("c-w", "p"),), msgs.KEY_ACTION_WINDOW_PREVIOUS.words()),
-    Action("window_back", SCREEN, (("c-w", "b"),), msgs.KEY_ACTION_WINDOW_BACK.words()),
-    Action("window_active", SCREEN, (("c-w", "+"),), msgs.KEY_ACTION_WINDOW_ACTIVE.words()),
-    Action("window_up", SCREEN, (("c-w", "u"),), msgs.KEY_ACTION_WINDOW_UP.words()),
-    Action("window_goto", SCREEN, (("c-w", "g"),), msgs.KEY_ACTION_WINDOW_GOTO.words()),
-    Action("window_list", SCREEN, (("c-w", "l"),), msgs.KEY_ACTION_WINDOW_LIST.words()),
-    Action("window_keys", SCREEN, (("c-w", "?"),), msgs.KEY_ACTION_WINDOW_KEYS.words()),
-    Action("window_hide", SCREEN, (("c-w", "h"),), msgs.KEY_ACTION_WINDOW_HIDE.words()),
-    Action("window_kill", SCREEN, (("c-w", "k"),), msgs.KEY_ACTION_WINDOW_KILL.words()),
-    Action("agents", SCREEN, (("c-w", "a"),), msgs.KEY_ACTION_AGENTS.words()),
+    Action("window_focus_next", SCREEN, (("c-w", "w"), ("c-w", "c-w")), msgs.KEY_ACTION_WINDOW_FOCUS_NEXT.words),
+    Action("window_next", SCREEN, (("c-w", "n"),), msgs.KEY_ACTION_WINDOW_NEXT.words),
+    Action("window_previous", SCREEN, (("c-w", "p"),), msgs.KEY_ACTION_WINDOW_PREVIOUS.words),
+    Action("window_back", SCREEN, (("c-w", "b"),), msgs.KEY_ACTION_WINDOW_BACK.words),
+    Action("window_active", SCREEN, (("c-w", "+"),), msgs.KEY_ACTION_WINDOW_ACTIVE.words),
+    Action("window_up", SCREEN, (("c-w", "u"),), msgs.KEY_ACTION_WINDOW_UP.words),
+    Action("window_goto", SCREEN, (("c-w", "g"),), msgs.KEY_ACTION_WINDOW_GOTO.words),
+    Action("window_list", SCREEN, (("c-w", "l"),), msgs.KEY_ACTION_WINDOW_LIST.words),
+    Action("window_keys", SCREEN, (("c-w", "?"),), msgs.KEY_ACTION_WINDOW_KEYS.words),
+    Action("window_hide", SCREEN, (("c-w", "h"),), msgs.KEY_ACTION_WINDOW_HIDE.words),
+    Action("window_kill", SCREEN, (("c-w", "k"),), msgs.KEY_ACTION_WINDOW_KILL.words),
+    Action("agents", SCREEN, (("c-w", "a"),), msgs.KEY_ACTION_AGENTS.words),
 )
 ACTION_BY_NAME: dict[str, Action] = {action.name: action for action in ACTIONS}
 

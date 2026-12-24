@@ -1,12 +1,21 @@
 """Offline compaction CLI routing and notice regressions."""
 
 import io
-from types import SimpleNamespace
 
 import pytest
+from test_agent_messages import _agent
 from turn_driver import config
 
-from js import cli, compaction_settings, paths, run_assembly
+from js import cli, compaction_settings, memory, paths, run_assembly, session_store
+
+
+def _started(cfg) -> None:
+    """``cfg``'s agent, and its chat with nothing in it yet."""
+    cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.prompts_dir / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
+    (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg.session_file.touch()
 
 
 @pytest.mark.parametrize("arguments, stdin, expected", [
@@ -17,8 +26,7 @@ from js import cli, compaction_settings, paths, run_assembly
 ])
 def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path, arguments, stdin, expected):
     cfg = config(tmp_path, {})
-    cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
-    cfg.session_file.touch()
+    _started(cfg)
     sessions, calls = [], []
 
     def from_env(session, *args, **kwargs):
@@ -30,7 +38,6 @@ def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path
         return "summary complete"
 
     monkeypatch.setattr(run_assembly, "from_env", from_env)
-    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: SimpleNamespace(system=""))
     monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(stdin))
     assert cli.main(["--compact", "test-session", *arguments]) == 0
@@ -72,16 +79,11 @@ def _run_compact_route(monkeypatch, cfg, route):
     if route == "manual":
         from repl_driver import run_async
 
-        cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
-        (cfg.prompts_dir / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
-        (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+        _started(cfg)
         run_async(monkeypatch, cfg, ["/compact"])
     else:
-        cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
-        cfg.session_file.touch()
+        _started(cfg)
         monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
-        monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: SimpleNamespace(system=""))
-        monkeypatch.setattr(cli.M, "load_replay_messages", lambda path: [])
         assert cli.main(["--compact", "test-session"]) == 0
 
 
@@ -110,7 +112,7 @@ def test_real_empty_compaction_publishes_skip_once(monkeypatch, tmp_path, capsys
 
 def test_missing_compact_session_does_not_create_file_or_run_work(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: pytest.fail("loaded prompt for missing session"))
+    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg, **_options: pytest.fail("loaded prompt for missing session"))
     monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: pytest.fail("compacted missing session"))
 
     assert cli.main(["--compact", "never-existed"]) != 0
@@ -125,7 +127,7 @@ def test_compact_session_removed_after_resolution_fails_before_prompt(monkeypatc
     cfg = config(tmp_path, {})
     assert not cfg.session_file.exists()
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
-    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: pytest.fail("loaded prompt after session vanished"))
+    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg, **_options: pytest.fail("loaded prompt after session vanished"))
     assert cli.main(["--compact", "vanished"]) != 0
     captured = capsys.readouterr()
     assert "vanished" in captured.err or str(cfg.session_file) in captured.err
@@ -136,8 +138,7 @@ def test_compact_session_removed_after_resolution_fails_before_prompt(monkeypatc
 @pytest.mark.parametrize("explicit", ["operator-summarizer", None])
 def test_offline_compaction_explicit_model_wins_without_rewriting_config(monkeypatch, tmp_path, external, explicit):
     cfg = config(tmp_path, {"COMPACTION_EXTERNAL_MODEL": external})
-    cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
-    cfg.session_file.touch()
+    _started(cfg)
     observed = []
 
     def compact(actual_cfg, system, messages, *, model=None, **kwargs):
@@ -145,7 +146,6 @@ def test_offline_compaction_explicit_model_wins_without_rewriting_config(monkeyp
         return "summary complete"
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
-    monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: SimpleNamespace(system=""))
     monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
     assert cli.main(["--compact", "existing", *(["--model", explicit] if explicit else [])]) == 0
     expected = explicit or (external if external not in {"", "same"} else cfg.model)
@@ -159,7 +159,7 @@ def test_offline_compaction_explicit_model_wins_without_rewriting_config(monkeyp
     (["--no-global-config"], {"SHELL_WAIT": None, "FETCH_TIMEOUT": 42, "SUBAGENT_DEPTH_MAX": None}),
 ])
 def test_compact_loads_the_jsrc_stack_its_command_line_names(monkeypatch, tmp_path, flags, expected):
-    from js import session_store, settings
+    from js import settings
 
     (tmp_path / ".js").mkdir()
     (tmp_path / ".js" / "jsrc").write_text("set SHELL_WAIT 41\n", encoding="utf-8")
@@ -184,3 +184,25 @@ def test_compact_loads_the_jsrc_stack_its_command_line_names(monkeypatch, tmp_pa
 
     defaults = {key: settings.default_value(key) for key in expected}
     assert seen == [{key: defaults[key] if value is None else value for key, value in expected.items()}]
+
+
+@pytest.mark.parametrize("model, writes", [((), "stamped"), (("--model", "summarizer"), "summarizer")])
+def test_compact_works_on_the_model_the_session_last_ran_on(monkeypatch, tmp_path, model, writes):
+    _agent(tmp_path, monkeypatch, {})
+    session_file = session_store.folder_for(tmp_path) / "kept" / "session.jsonl"
+    memory.append_system_prompt(session_file, "THE PROMPT IT BEGAN WITH")
+    memory.append_message(session_file, {"role": "user", "content": "q"})
+    memory.append_message(session_file, {"role": "assistant", "content": "a"},
+                          stamp=memory.stamp_for("stamped", None, None))
+    before = session_file.read_bytes()
+    seen = []
+
+    def compact(cfg, system, messages, *, model=None, **kwargs):
+        seen.append((cfg.model, model or compaction_settings.get_model(cfg), system, len(messages), cfg.session_file))
+        return "summary complete"
+
+    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
+    assert cli.main(["--compact", "kept", *model]) == 0
+    assert seen == [("stamped", writes, "THE PROMPT IT BEGAN WITH", 2, session_file)]
+    # Reading the chat to compact it records no start of its own.
+    assert session_file.read_bytes() == before

@@ -172,7 +172,7 @@ async def _stream_to_terminal(pieces: list[str], rows: int, cols: int) -> tuple[
         sink = pane.reply(True)
         sink.refresh_s = 0
         for piece in pieces:
-            sink.chunk("text", piece)
+            sink.chunk(piece)
             paint()
         sink.finish()
         paint()

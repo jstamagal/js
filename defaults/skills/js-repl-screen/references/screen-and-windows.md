@@ -104,8 +104,8 @@ the bar below; `tests/test_status_format.py` holds the bar's code from before
 the format and checks the default draws the same text. A code with nothing to
 show takes the spaces before it with it (after it at a group's start); an
 unknown code is its text; colour codes work as in any format and colour the
-codes' text too. `screen` puts the first `STATUS_CLOCK` in `COLOR_STATUS_ACCENT`
-(`status_bar.accent_clock`), wherever `%c` is. `/help fset STATUS_FORMAT` lists
+codes' text too. `status_line` puts the clock in `COLOR_STATUS_ACCENT`, wherever
+`%c` is. `/help fset STATUS_FORMAT` lists
 the codes.
 
 | Code | Shows | Format it is drawn through |

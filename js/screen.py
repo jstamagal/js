@@ -822,8 +822,8 @@ def build_app(
     deletes the character under the cursor inside a line, and at the end of
     a line with text arms the exit, quitting on a second press within the
     same window. While an exit is armed a row under the input says so. A
-    sent line's paste markers (`js.pastes`) are expanded before ``on_line`` gets it; the
-    scrollback echoes the line as typed when ``echo`` of the expanded line is true.
+    sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
+    scrollback echoes the line as it was drawn when ``echo`` of the expanded line is true.
     Sent lines are handled one at a time, in the order typed: a line waits,
     not yet echoed, until ``on_line`` has returned for the one before it, so
     what follows `/window 2` goes to window 2. A line ``quits`` is true of
@@ -890,7 +890,7 @@ def build_app(
     async def handle(line: str, sent: str) -> None:
         windows.scrollback().line_sent()
         if sent and echo(sent):
-            windows.scrollback().append(display.user_line(line))
+            windows.scrollback().append(display.user_line(pastes.shown(line)))
         for pane in panes:
             pane.asked = False
         await on_line(sent)
@@ -1092,12 +1092,12 @@ def build_app(
         if focused is not None:
             # The pane's keys stand in for the bar while it has the focus.
             return text_layout.elide(focused.keys(columns), columns)
-        return status_bar.accent_clock(status(columns))
+        return status(columns)
 
     @_watched
     def _topbar_text() -> str:
         line = topbar(_screen_size().columns) if topbar is not None else None
-        return status_bar.accent_clock(line) if line else " "
+        return line or " "
 
     # What the settings say of a frame: its style sheet, whether it has a top
     # bar, the editing mode and the redraw cap.
@@ -1137,7 +1137,7 @@ def build_app(
                 *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(lambda: ANSI(_status_text())), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,
-                                     input_processors=[HighlightIncrementalSearchProcessor()],
+                                     input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
                                      search_buffer_control=search_toolbar.control,
                                      lexer=None),
                        # A long line wraps; the box grows to half the screen before it scrolls.
@@ -1148,7 +1148,8 @@ def build_app(
                     filter=Condition(lambda: bool(armed)),
                 ),
                 ConditionalContainer(
-                    Window(BufferControl(buffer=ex_buffer), height=1, get_line_prefix=lambda *_: ":"),
+                    Window(BufferControl(buffer=ex_buffer, input_processors=[pastes.PartLabels()]),
+                           height=1, get_line_prefix=lambda *_: ":"),
                     filter=has_focus(ex_buffer),
                 ),
                 search_toolbar,

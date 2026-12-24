@@ -198,12 +198,15 @@ class SubagentWindow(_Launched):
         self.started, self.ended, self.outcome = time.monotonic(), None, None
 
     def steer(self) -> dict | None:
-        """The lines typed since the last model call, as one user message."""
-        if not self.inbox:
-            return None
+        """The lines typed since the last model call, as one user message in the turn that runs."""
+        text = self._typed()
+        return {"role": "user", "content": text, "steered": True} if text else None
+
+    def _typed(self) -> str:
+        """The lines that waited, as one text; none waits any more."""
         text = "\n".join(self.inbox)
         self.inbox.clear()
-        return {"role": "user", "content": text}
+        return text
 
     def finished(self, resume: Callable[[str], Awaitable[None]], outcome: str = OK, *,
                  chat: Conversation | None = None) -> None:
@@ -216,7 +219,7 @@ class SubagentWindow(_Launched):
 
     def _resume_or_settle(self) -> None:
         if self.inbox:
-            self._start(self.steer()["content"])
+            self._start(self._typed())
         else:
             self._owner.settle(self)
 
@@ -224,7 +227,14 @@ class SubagentWindow(_Launched):
         return self.task is not None and not self.task.done()
 
     @property
-    def chat_config(self) -> Config | None:
+    def messages(self) -> list[dict]:
+        """The conversation here so far, also while its first turn runs."""
+        held = self._chat or getattr(self.context, "task_worker", None)
+        return held.messages or [] if held is not None else []
+
+    @property
+    def config(self) -> Config | None:
+        """What the conversation here runs on; None before there is one."""
         return self._chat.cfg if self._chat is not None else getattr(self.context, "config", None)
 
     def initial_model_config(self, parent: Config) -> Config:
@@ -252,10 +262,11 @@ class SubagentWindow(_Launched):
                 record_model_switch(cfg.session_file, stamp=stamp, previous=before)
         self._owner.windows.invalidate()
 
-    def start_compact(self, model: str | None, focus: str, forced: bool, *, busy: msgs.Said) -> msgs.Said | None:
-        """Reserve the window on the REPL loop before a new line can start a turn."""
+    def compact(self, model: str | None, focus: str, forced: bool) -> msgs.Said | None:
+        """Start compacting the conversation here; why not, or None. It holds
+        the window from this call on, so a line typed next waits for it."""
         if self.busy():
-            return busy
+            return msgs.TURN_RUNNING.said(command="/compact")
         chat = self._chat
         if chat is None or chat.cfg.session_file == Path(os.devnull):
             return msgs.WINDOW_COMPACT_NO_CHAT.said()
@@ -347,8 +358,7 @@ class SubagentWindow(_Launched):
                     except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                         outcome = ERROR
                         msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
-                steered = self.steer()
-                text = steered["content"] if steered else ""
+                text = self._typed()
         finally:
             self.ended, self.outcome = time.monotonic(), outcome
             if self.task is asyncio.current_task():

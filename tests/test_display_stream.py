@@ -54,7 +54,7 @@ class RecordingLive:
 
 def _stream(text: str, sink: display.Display, size: int = 5) -> None:
     for start in range(0, len(text), size):
-        sink.chunk("text", text[start:start + size])
+        sink.chunk(text[start:start + size])
     sink.finish()
 
 
@@ -82,8 +82,8 @@ def test_text_the_throttle_held_back_is_drawn_when_no_more_text_comes():
 
     async def stream_then_go_quiet() -> None:
         sink = display.Display(lambda _text: None, live=live, refresh_s=0.02)
-        sink.chunk("text", "swarm-pick unt")
-        sink.chunk("text", "ouched.")
+        sink.chunk("swarm-pick unt")
+        sink.chunk("ouched.")
         await asyncio.sleep(0.2)
 
     asyncio.run(stream_then_go_quiet())
@@ -94,11 +94,9 @@ def test_text_the_throttle_held_back_is_drawn_when_no_more_text_comes():
 def test_not_a_terminal_writes_plain_bytes_as_they_arrive():
     out = io.StringIO()
     sink = display.Display.for_stream(out)
-    assert not sink.pretty
-
-    sink.chunk("text", "**bold** and `code`\x1b[31m")
+    sink.chunk("**bold** and `code`\x1b[31m")
     assert out.getvalue() == "**bold** and `code`"
-    sink.chunk("text", " end")
+    sink.chunk(" end")
     sink.finish()
 
     assert out.getvalue() == "**bold** and `code` end\n"
@@ -273,7 +271,7 @@ def test_plain_streaming_shows_each_full_row_of_an_unbroken_run_as_it_arrives(mo
         sink = display.Display(out.write)
         sink.speaker(*display.agent_speaker())
         for _ in range(120):
-            sink.chunk("text", char)
+            sink.chunk(char)
         shown = ANSI.sub("", out.getvalue())
         assert shown.count(char) >= 60, (char, shown)  # the full rows are out before the turn ends
         sink.finish()

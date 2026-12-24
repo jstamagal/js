@@ -41,7 +41,7 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 **Scheduling and screen**
 - `js/supervisor.py`: one asyncio loop and a registry of tasks.
 - `js/repl.py` (`Repl.run`): a thread pool of 32; the `OwnerSeat` of window contexts; the `AgentsView`; `wake` and `task_settled` (SUBAGENT_WAKE); `board.open_main`; `wind_down` and the backstop that cancels every job on exit; `task_records.adopt` at start. `_status_bar_line` reads the shown window's `context.turn_status`, `last_prompt_tokens` and `context_tokens`.
-- `js/subagent_windows.py`, `SubagentWindow`: `telemetry` (its turns draw in the window's `screen.Pane`), `writing` (aims prints at the window), `steer` (lines typed there), `finished` (keeps the in-process resume closure and `chat`), `chat_config`, `set_model_config` (mutates `chat.cfg`), `start_compact` (in-process compaction), `send`, `_launch` (`/window new`), `_turns`, `cancel` (cancels the task). `SubagentWindows` has `open` and `window_of`.
+- `js/subagent_windows.py`, `SubagentWindow`: `telemetry` (its turns draw in the window's `screen.Pane`), `writing` (aims prints at the window), `steer` (lines typed there), `finished` (keeps the in-process resume closure and `chat`), `config`, `messages`, `set_model_config` (mutates `chat.cfg`), `compact` (in-process compaction), `send`, `_launch` (`/window new`), `_turns`, `cancel` (cancels the task). `SubagentWindows` has `open` and `window_of`.
 - `js/screen.py`: the writer seam is `Pane` (`print`, `reply`, `reasoning`, `exchange`), which `_ScreenStdout` writes to as well. Each method marshals a call with string arguments onto the loop, and that is all a window ever receives. `Display._refresh` already skips when its window is hidden.
 
 **Cross-process pieces**
@@ -227,7 +227,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
   - **Parity test**: the worker's first model request (system, tools, messages), captured at the model boundary, is byte-identical across modes, for a fresh chat and for a `session_id` resume.
 
 **S5. Windows over the wire.** Needs S4; parallel with S6.
-- Files: new `js/screen_ops.py` (worker adapters that serialize, a merging 50 ms flusher, the hub applier, the `screen-ops.jsonl` writer for committed ops); `js/subagent_windows.py` remote mode (`RemoteWindow` link, `finished` without an in-process chat, `set_model_config` via `set_route`, `start_compact` via a compact process, `send` via a turn process); `js/repl.py` sends `size` on resize and `shown` on window switch; the status bar reads `RemoteContext`.
+- Files: new `js/screen_ops.py` (worker adapters that serialize, a merging 50 ms flusher, the hub applier, the `screen-ops.jsonl` writer for committed ops); `js/subagent_windows.py` remote mode (`RemoteWindow` link, `finished` without an in-process chat, `set_model_config` via `set_route`, `compact` via a compact process, `send` via a turn process); `js/repl.py` sends `size` on resize and `shown` on window switch; the status bar reads `RemoteContext`.
 - Tests:
   - golden test: the same scripted subagent turn gives identical `Scrollback.text()` in both modes;
   - a hidden window receives no `Reply.update` ops;

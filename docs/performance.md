@@ -129,9 +129,10 @@ What it was:
 - **Every frame re-parsed the colour escapes of every row it drew**, changed
   or not; now a row is laid out once, when it comes on screen.
 - **A hidden window's live answer block was rendered as Markdown ten times a
-  second.** `Display` holds it back while its surface is not shown and
-  draws it at the first interval that finds it shown; finished blocks are
-  still committed as they end.
+  second**, and its text looked through for finished blocks as often.
+  `Display` now draws once, for the activity mark, and then only collects
+  the text (`HIDDEN_TEXT_MAX`) until an interval finds its surface shown or
+  the answer ends.
 - **The throbber's ten repaints a second ran whenever any subagent ran**,
   though the bar draws a throbber only while the window on screen runs a
   turn. It now ticks for that window alone.

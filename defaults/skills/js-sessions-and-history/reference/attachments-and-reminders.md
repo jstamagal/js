@@ -77,13 +77,13 @@ cat log.txt | js -p "what failed?"      # piped text joins the prompt
 
 ## Pastes
 
-- A bracketed paste collapses to a marker when it has more than
+- A bracketed paste becomes one part of the line, drawn as its label, when it has more than
   `PASTE_COLLAPSE_LINES` (10) lines or more than `PASTE_COLLAPSE_CHARS` (1000)
   characters (0 = no limit), in the main input buffer only.
 - Stored **in process memory only**, numbered for the life of the process.
-- Expanded on submit in a single regex pass (a marker inside a paste stays
-  literal), before attachments and the turn. `session.jsonl` and prompt history
-  hold the full text, never the marker.
+- Put back on submit, before attachments and the turn; text that reads like a
+  label is only text. `session.jsonl` and prompt history
+  hold the full text, never the label.
 
 ## Images
 
@@ -103,8 +103,8 @@ that is not an image by magic bytes is refused. Failures: `CLIPBOARD_NONE` ("No
 clipboard: no Wayland or X11 display…"), `CLIPBOARD_TOOL_MISSING`,
 `CLIPBOARD_READ_FAILED`, `CLIPBOARD_NO_IMAGE`.
 
-The bytes stay in process memory and `[image #N]` is inserted at the cursor; the
-placeholder stays in the text and its stub is `VISUAL_FILE [image #N] mime=… size=…`.
+The bytes stay in process memory and the image is one part of the line at the
+cursor, drawn `[image #N]`; the label stays in the text and its stub is `VISUAL_FILE [image #N] mime=… size=…`.
 
 **Sending**: vision from `VISION` (unset → inferred). With vision,
 `imagefit.fit` keeps images ≤ 2000 px and ≤ 3.75 MiB as they are, else re-encodes
@@ -127,7 +127,7 @@ command output as `<\/js-reminder>`.
 | kind | snippet / source | delivered as |
 |---|---|---|
 | env / welcome block | the agent's `02-env.md`: `<js-reminder welcome-to="!{sh hostname}">` + envctx output | part of the **system prompt**, frozen in the `system:` mark; a resume does not refresh it. `-i`/`--no-shell-history` drops its recent-shell block for a run |
-| prompt changed | `prompt-changed.md` | standalone user message at launch (REPL and saved `-p`) |
+| prompt changed | `prompt-changed.md` | queued onto the next user message at launch (REPL and saved `-p`), again at the next launch when none was sent |
 | turn cut off | `turn-cut-off.md` | queued onto the next user message |
 | mode switch (REPL ↔ `-p`) | `mode-switch.md` + `mode-presence-*.md` | appended to the user message |
 | model switch | `model-changed.md` | appended to the user message |

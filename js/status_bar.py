@@ -134,16 +134,10 @@ def turn_centre(status, *, now: float) -> tuple[str, int | None]:
         elapsed = int(max(0.0, now - status.tool_started))
         return msgs.STATUS_TOOL_ELAPSED.words(tool=display_name(status.tool), extra=extra, elapsed=elapsed), None
     if status.compacting:
-        return _field(msgs.STATUS_COMPACTING), None
+        return msgs.STATUS_COMPACTING.line(), None
     if status.waiting_since and now - status.waiting_since >= 1:
         return msgs.STATUS_FIRST_BYTE_WAIT.words(waited=msgs.duration(now - status.waiting_since)), None
     return "", status.output_tokens or None
-
-
-def _field(message: msgs.Message, **fields) -> str:
-    """One status bar field through its /fset format, palette colours kept;
-    a tab is one space on the bar's one row."""
-    return message.line(**fields).replace("\t", " ")
 
 
 def _width(text: str) -> int:
@@ -262,7 +256,7 @@ def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
     """One group of a format with each code's text from ``values``. A code
     with nothing to show takes the spaces before it with it (after it, when
     none are before it), so the pieces around it stay one space apart; the
-    group's own leading and trailing spaces go."""
+    group's own leading and trailing spaces go. A tab is one space."""
     out: list[list[str]] = []
     eat = False
     for kind, value, colour in pieces:
@@ -296,7 +290,7 @@ def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
             break
         out.pop()
     return "".join(fset.to_ansi([(colour, value)]) if kind == "text" else _painted(colour, value)
-                   for kind, value, colour in out)
+                   for kind, value, colour in out).replace("\t", " ")
 
 
 def status_format() -> str:
@@ -354,8 +348,8 @@ def status_line(
     ``effort`` the reasoning effort the next turn asks for;
     ``editing`` the input's editing mode; ``title`` the chat's title (%T)
     and ``directory`` the working directory (%D), which the top bar draws. Each code's text is drawn through
-    its /fset format, STATUS_CLOCK and the rest; the screen draws the clock
-    in COLOR_STATUS_ACCENT (`accent_clock`). Fields that do not fit give way in a fixed order:
+    its /fset format, STATUS_CLOCK and the rest, the clock in
+    COLOR_STATUS_ACCENT. Fields that do not fit give way in a fixed order:
     the directory, then the keepalive, then the activity list past its first
     `ACTIVITY_RUNS_SHORT` runs, then cache, then the model's head, then the
     provider, then the centre count, then the cost, then the agent id. The
@@ -370,13 +364,9 @@ def status_line(
             "count": output_tokens is not None, "agent": bool(agent_id), "cost": bool(cost),
             "activity": True, "directory": True}
 
-    clock_field = _field(msgs.STATUS_CLOCK, clock=clock)
-    clock_text = clock_field
-    if window is not None:
-        clock_text += " " + _field(msgs.STATUS_WINDOW, number=window)
-
     used = {value for pieces in (left_pieces, centre_pieces, right_pieces)
             for kind, value, _colour in pieces if kind == "code"}
+    clock_text = msgs.STATUS_CLOCK.line(clock=clock).replace("\t", " ") if "c" in used else ""
 
     def values() -> dict[str, str]:
         runs = None if show["activity"] else ACTIVITY_RUNS_SHORT
@@ -386,42 +376,37 @@ def status_line(
         who = "/".join(filter(None, (shown_agent, session_text)))
         busy = bool(throbber)
         pieces: dict[str, Callable[[], str]] = {
-            "c": lambda: clock_field,
-            "n": lambda: _field(msgs.STATUS_WINDOW, number=window) if window is not None else "",
-            "r": lambda: _field(msgs.STATUS_ROUTE, route=route) if route else "",
+            "c": lambda: clock_text,
+            "n": lambda: msgs.STATUS_WINDOW.line(number=window) if window is not None else "",
+            "r": lambda: msgs.STATUS_ROUTE.line(route=route) if route else "",
             "p": lambda: shown_provider or "",
             "m": lambda: model_text,
-            "x": lambda: "" if context_tokens is None else _field(msgs.STATUS_CONTEXT, tokens=f"{context_tokens:,}"),
-            "b": lambda: _field(msgs.STATUS_SPINNER, spinner=throbber) if busy else "",
-            "d": lambda: _field(msgs.STATUS_PHASE, phase=phase) if busy and phase else "",
-            "o": lambda: (_field(msgs.STATUS_REPLY, tokens=format_count(output_tokens))
+            "x": lambda: "" if context_tokens is None else msgs.STATUS_CONTEXT.line(tokens=f"{context_tokens:,}"),
+            "b": lambda: msgs.STATUS_SPINNER.line(spinner=throbber) if busy else "",
+            "d": lambda: msgs.STATUS_PHASE.line(phase=phase) if busy and phase else "",
+            "o": lambda: (msgs.STATUS_REPLY.line(tokens=format_count(output_tokens))
                           if busy and show["count"] and output_tokens is not None else ""),
             "v": lambda: below or "",
-            "a": lambda: (_field(msgs.STATUS_ACTIVITY, numbers=activity_numbers(activity, runs))
+            "a": lambda: (msgs.STATUS_ACTIVITY.line(numbers=activity_numbers(activity, runs))
                           if activity else ""),
-            "w": lambda: _field(msgs.STATUS_WHO, who=who) if who else "",
+            "w": lambda: msgs.STATUS_WHO.line(who=who) if who else "",
             "g": lambda: shown_agent or "",
             "s": lambda: session_text,
-            "u": lambda: _field(msgs.STATUS_KEEPALIVE, at=keepalive) if show["keepalive"] else "",
-            "h": lambda: _field(msgs.STATUS_CACHE, pct=cache_pct) if show["cache"] else "",
-            "$": lambda: _field(msgs.STATUS_COST, cost=cost) if show["cost"] else "",
-            "t": lambda: _field(msgs.STATUS_CAP, left=cap) if cap else "",
-            "e": lambda: _field(msgs.STATUS_EFFORT, effort=effort) if effort else "",
-            "k": lambda: _field(msgs.STATUS_EDITING, mode=editing) if editing else "",
+            "u": lambda: msgs.STATUS_KEEPALIVE.line(at=keepalive) if show["keepalive"] else "",
+            "h": lambda: msgs.STATUS_CACHE.line(pct=cache_pct) if show["cache"] else "",
+            "$": lambda: msgs.STATUS_COST.line(cost=cost) if show["cost"] else "",
+            "t": lambda: msgs.STATUS_CAP.line(left=cap) if cap else "",
+            "e": lambda: msgs.STATUS_EFFORT.line(effort=effort) if effort else "",
+            "k": lambda: msgs.STATUS_EDITING.line(mode=editing) if editing else "",
             "T": lambda: title or "",
             "D": lambda: (directory or "") if show["directory"] else "",
         }
         # Only the codes the format names are drawn.
         return {code: pieces[code]() for code in used}
 
-    def groups() -> tuple[str, str, str]:
+    def groups() -> list[str]:
         found = values()
-        return (render_group(left_pieces, found), render_group(centre_pieces, found),
-                render_group(right_pieces, found))
-
-    def fits(left: str, centre: str, right: str) -> bool:
-        gaps = 4 if centre else (2 if right else 0)
-        return _width(left) + _width(centre) + _width(right) + gaps <= width
+        return [render_group(pieces, found) for pieces in (left_pieces, centre_pieces, right_pieces)]
 
     def truncate_model() -> None:
         nonlocal model_text
@@ -439,51 +424,42 @@ def status_line(
         lambda: show.update(cost=False),
         lambda: show.update(agent=False),
     )
-    left, centre, right = groups()
+    texts = groups()
+    cells = [_width(text) for text in texts]
     for step in steps:
-        if fits(left, centre, right):
+        if sum(cells) + (4 if texts[1] else 2 if texts[2] else 0) <= width:
             break
         step()
-        left, centre, right = groups()
+        texts = groups()
+        cells = [_width(text) for text in texts]
 
-    gap = width - _width(left) - _width(right)
-    if centre and gap >= _width(centre) + 4:
-        before = max(2, (gap - _width(centre)) // 2)
-        middle = " " * before + centre
-        line = left + middle + " " * (gap - _width(middle)) + right
+    left, centre, right = texts
+    gap = width - cells[0] - cells[2]
+    if centre and gap >= cells[1] + 4:
+        before = max(2, (gap - cells[1]) // 2)
+        line = left + " " * before + centre + " " * (gap - before - cells[1]) + right
     elif not centre and gap >= (2 if right else 0):
         line = left + " " * gap + right
     else:
         # Still too wide: keep the clock, throbber and session, cut the left group.
-        room = width - _width(clock_text) - 1 - (_width(centre) + 1 if centre else 0)
-        session_text = text_layout.elide(session_text, room)
+        lead = _width(clock_text)
+        if window is not None:
+            lead += 1 + _width(msgs.STATUS_WINDOW.line(number=window))
+        session_text = text_layout.elide(session_text, width - lead - 1 - (cells[1] + 1 if centre else 0))
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
-        room = max(_width(clock_text), width - _width(tail) - 1)
-        line = " ".join(filter(None, (_cut(left, room), tail)))
-    if _width(line) > width:
-        line = _cut(fset.plain(line), width)
-    return line + " " * (width - _width(line))
-
-
-def accent_clock(line: str) -> str:
-    """``line``, a status bar, with its clock (the first STATUS_CLOCK in it,
-    wherever STATUS_FORMAT puts %c) in COLOR_STATUS_ACCENT, as ANSI text. A
-    reset ends it: on the bar a reset is the bar's own style again, its text
-    in COLOR_STATUS_TEXT."""
-    code = fset.fg("COLOR_STATUS_ACCENT")
-    head, mark, tail = _field(msgs.STATUS_CLOCK, clock="\x00").partition("\x00")
-    if not code or not mark:
-        return line
-    found = re.search(re.escape(head) + r"\d\d:\d\d" + re.escape(tail), line)
-    if found is None:
-        return line
-    return f"{line[:found.start()]}{code}{found[0]}{fset.RESET}{line[found.end():]}"
+        line = " ".join(filter(None, (_cut(left, max(lead, width - _width(tail) - 1)), tail)))
+        if _width(line) > width:
+            line = _cut(line, width)
+        line += " " * (width - _width(line))
+    if clock_text and (accent := fset.fg("COLOR_STATUS_ACCENT")):
+        line = line.replace(clock_text, f"{accent}{clock_text}{fset.RESET}", 1)
+    return line
 
 
 def session_short(session_file) -> str:
     """The session as the bar names it: its chat's name."""
-    if not session_file or Path(session_file) == Path(os.devnull):
+    if not session_file or str(session_file) == os.devnull:
         return ""
     return session_store.chat_label(Path(session_file))
 

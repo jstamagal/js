@@ -14,6 +14,7 @@ import pytest
 from js import (
     cli,
     commit_helper,
+    fset,
     messages as msgs,
     settings,
     tool_binaries,
@@ -33,9 +34,14 @@ def _plain(text: str) -> str:
     return ANSI.sub("", text)
 
 
+def _banner(text: str) -> str:
+    """`text` as a banner entry shows it: the BANNER setting, then the text."""
+    return f"{fset.banner_text()} {text}"
+
+
 def test_format_specs_and_conversions_survive_painting():
     entry = msgs.Message("{fullness:.0%} {name!r}")
-    assert _plain(entry.line(fullness=0.5, name="x")) == msgs.banner(entry.text(fullness=0.5, name="x"))
+    assert _plain(entry.line(fullness=0.5, name="x")) == _banner(entry.text(fullness=0.5, name="x"))
 
 
 def _string_parts(node: ast.AST) -> list[str]:
@@ -95,7 +101,7 @@ def test_a_failed_directive_without_stderr_warns_without_a_paren_aside(capsys):
     assert expand_prompt("x !{sh exit 3} y", allow_code=True) == "x  y"
     err = _plain(capsys.readouterr().err).strip()
     reason = msgs.DIRECTIVE_EXITED_SILENT.text(label="!{sh}", code=3)
-    assert err == msgs.banner(msgs.DIRECTIVE_NOT_EXPANDED.text(error=reason))
+    assert err == _banner(msgs.DIRECTIVE_NOT_EXPANDED.text(error=reason))
     assert _clean([err]) == []
 
 
@@ -141,7 +147,7 @@ def test_a_bad_command_line_is_refused_through_the_slot(capsys):
         cli.main(["--no-such-flag"])
     assert exc.value.code == 2
     err = capsys.readouterr().err.splitlines()
-    assert err[-1].startswith(msgs.banner("")) and "--no-such-flag" in err[-1]
+    assert err[-1].startswith(_banner("")) and "--no-such-flag" in err[-1]
     assert _clean(err) == []
 
 
@@ -155,11 +161,11 @@ def test_say_paints_a_terminal_and_nothing_else():
     msgs.say(msgs.NOT_SAVED_NO_RESUME, file=terminal)
     msgs.say(msgs.NOT_SAVED_NO_RESUME, file=pipe)
     assert terminal.getvalue() == msgs.NOT_SAVED_NO_RESUME.line() + "\n"
-    assert pipe.getvalue() == msgs.banner(msgs.NOT_SAVED_NO_RESUME.text()) + "\n"
+    assert pipe.getvalue() == _banner(msgs.NOT_SAVED_NO_RESUME.text()) + "\n"
 
 
 def test_the_urllib_fallback_is_an_entry_on_stderr_once_per_purpose(monkeypatch, capsys):
     monkeypatch.setattr(tool_binaries, "_URLLIB_FALLBACK_REPORTED", set())
     tool_binaries.warn_urllib_fallback("x")
     tool_binaries.warn_urllib_fallback("x")
-    assert capsys.readouterr().err.splitlines() == [msgs.banner(msgs.URLLIB_FALLBACK.text(purpose="x"))]
+    assert capsys.readouterr().err.splitlines() == [_banner(msgs.URLLIB_FALLBACK.text(purpose="x"))]

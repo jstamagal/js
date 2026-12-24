@@ -66,8 +66,8 @@ The expanded body is sent as a normal turn.
 
 ## Input
 
-- `@path` / `@"path with spaces"` attaches a file; `[image #N]` placeholders
-  attach pasted images; a missing file becomes a note.
+- `@path` / `@"path with spaces"` attaches a file; an image pasted into
+  the line (drawn `[image #N]`) attaches too; a missing file becomes a note.
 - Ctrl-C: cancel the running turn (partial work kept) and drop queued lines;
   idle, or while a cancelled turn still waits on a tool call, two presses
   within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc cancels a turn.

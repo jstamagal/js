@@ -30,7 +30,7 @@ Two runnable files sit in `examples/`. `examples/repl_turn_example.py` is an end
 
 ```
 start_repl (js/repl.py)                    once per process
-  run_assembly.from_env / resume / settle  -> cfg, prompt_spec, system
+  run_opening.open_run                     -> cfg, settled run, messages, notices
   keys.load(keys_file)                     -> keymap (read ONCE)
   live_state(...)                          -> ReplState (js/repl_state.py)
   repl_commands.run_rc_commands            -> jsrc lines replayed as commands
@@ -67,8 +67,8 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Subagent windows | `js/subagent_windows.py` | `SubagentWindows`, `SubagentWindow` |
 | Key actions, default keymap, keybindings file | `js/keys.py` | `ACTIONS`, `default_keymap`, `load`, `keys_file` |
 | Tab completion | `js/replcomplete.py` | `JsCompleter.candidates` |
-| Large pastes → `[paste #N …]` | `js/pastes.py` | `insert`, `expand` |
-| Clipboard image → `[image #N]` | `js/clipimage.py` | `key_bindings`, `read_image` |
+| Parts of the input line: `[paste #N …]`, `[image #N]` | `js/pastes.py` | `insert`, `parts`, `expand`, `shown`, `PartLabels` |
+| Clipboard image key | `js/clipimage.py` | `key_bindings`, `read_image` |
 | vi `:` ex line | `js/exline.py` | `run_ex`, `EX_COMMANDS` |
 | Output event shape and sinks | `js/output.py` | `OutputEvent`, `emit`, `sink_of` |
 | Draws events (answer, reasoning, tools, stats) | `js/console.py` | `ConsoleSink`, `ToolTrace` |
@@ -130,7 +130,7 @@ can be:
   and `SUBAGENT_WAKE` is on.
 
 `_supervised_turn` builds the user message. It does these in order:
-1. splits off `@path` and `[image #N]` attachments
+1. splits off `@path` and pasted-image attachments
    (`attach.split_repl_attachments`);
 2. emits the `input` event (`on input` hooks);
 3. expands `/skill name …` or a markdown `/cmd`;
@@ -283,7 +283,7 @@ js/prompt_commands.py      etc/commands/*.md markdown commands
 js/replcomplete.py         Tab completion
 js/keys.py                 actions, default keymap, keybindings file
 js/exline.py               vi ':' ex line
-js/pastes.py               bracketed paste collapse
+js/pastes.py               pastes and images in the input line
 js/clipimage.py            clipboard image key
 js/screen.py               layout, key handlers, Windows, stdout capture, screen adapters
 js/screen_scrollback.py    Scrollback, Reply, Exchange, ReasoningBlock, folding, trim
