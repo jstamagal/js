@@ -7,7 +7,7 @@ import os
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
+from fnmatch import fnmatchcase, translate
 from functools import cached_property
 from html import escape
 from pathlib import Path
@@ -66,15 +66,15 @@ class SkillMetadata:
         parts = relative.split("/")
         if parts[0] in {"", ".", ".."}:
             return False
-        names, name_globs, anchored = self._globs
+        names, name_glob, anchored = self._globs
         return (not names.isdisjoint(parts)
-                or any(fnmatchcase(part, glob) for glob in name_globs for part in parts)
+                or (name_glob is not None and any(map(name_glob, parts)))
                 or any(_glob_match(parts, glob) for glob in (*anchored.get(parts[0], ()), *anchored.get("", ()))))
 
     @cached_property
-    def _globs(self) -> tuple[frozenset[str], list[str], dict[str, list[tuple[str, ...]]]]:
-        """``paths`` taken apart: the plain names and the globs that match a
-        name at any depth, and the components of each anchored pattern by its
+    def _globs(self) -> tuple[frozenset[str], Callable | None, dict[str, list[tuple[str, ...]]]]:
+        """``paths`` taken apart: the plain names, and what matches a name
+        its globs match, for a name at any depth, and the components of each anchored pattern by its
         first one, "" when that is a glob."""
         names: set[str] = set()
         name_globs: list[str] = []
@@ -90,7 +90,8 @@ class SkillMetadata:
                 name_globs.append(pattern)
             else:
                 names.add(pattern)
-        return frozenset(names), name_globs, anchored
+        name_glob = re.compile("|".join(map(translate, name_globs))).match if name_globs else None
+        return frozenset(names), name_glob, anchored
 
 
 @dataclass(frozen=True)
