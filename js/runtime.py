@@ -41,6 +41,7 @@ from . import (
     result_caps,
     retry,
     routing,
+    session_store,
     settings as _settings,
     skills,
     snippets,
@@ -186,7 +187,7 @@ def _cache_key(cfg: Config) -> str | None:
     session_file = getattr(cfg, "session_file", None)
     if session_file is None or Path(session_file).name in ("", os.devnull, "null"):
         return None
-    identity = f"{cfg.agent_id}\0{Path(session_file).expanduser().resolve(strict=False)}"
+    identity = f"{cfg.agent_id}\0{session_store.file_key(os.path.expanduser(session_file))}"
     return "js-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:_CACHE_KEY_MAX - 3]
 
 

@@ -86,7 +86,7 @@ def log_file() -> Path:
 
 def _room_id(cfg: Any) -> str:
     session = getattr(cfg, "session_file", None)
-    if session is not None and Path(session) != Path(os.devnull):
+    if session is not None and str(session) != os.devnull:
         name = Path(session).parent.name
     else:
         name = getattr(cfg, "agent_id", "") or "run"
