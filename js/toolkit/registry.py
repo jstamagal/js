@@ -8,7 +8,7 @@ import re
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cache, lru_cache
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -146,7 +146,7 @@ class ToolRegistry:
             return (f'{error} Use {public_discovery_name} to find an allowed tool and load its exact catalog id before calling it.')
         return "{error} This agent's tools: {join_names}.".format(error=error, join_names=', '.join(names))
 
-    @property
+    @cached_property
     def by_name(self) -> dict[str, Tool]:
         return {tool.name: tool for tool in self.tools}
 
