@@ -7,8 +7,11 @@ from __future__ import annotations
 import asyncio
 import gc
 import re
+import subprocess
+import sys
 import weakref
 
+import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -154,6 +157,57 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
     assert len(set(child_sessions)) == 1
     saved = [m.get("content") for m in load_replay_messages(child_sessions[0])]
     assert "hello child" in saved and "and again" in saved and "child reply 2" in saved
+
+
+@pytest.mark.parametrize("writer", ["the main agent's message", "another js"])
+def test_a_line_typed_after_the_chat_went_on_elsewhere_continues_all_of_it(monkeypatch, tmp_path, writer):
+    monkeypatch.chdir(tmp_path)
+    _worker(tmp_path)
+    turns: list[list[str]] = []
+    sessions = []
+    looked_at = asyncio.Event()     # a window nobody looks at closes when its subagent ends
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        if cfg.agent_id != "subagents/worker":     # the main agent, handed the results
+            messages.append({"role": "assistant", "content": "noted"})
+            return
+        sessions.append(cfg.session_file)
+        turns.append([str(m["content"]) for m in messages])
+        if len(turns) == 1:
+            await looked_at.wait()
+        messages.append({"role": "assistant", "content": f"reply {len(turns)}"})
+
+    async def script(on_line):
+        windows = subagents.window_opener.get().__self__
+        main = windows.parent_context()
+        await subagents.task_async(tasks=["work"], agent_id="worker", background=True, context=main)
+        [job] = task_jobs.jobs(main.task_owner)
+        await _until(lambda: turns)
+        windows.windows.switch(2)
+        looked_at.set()
+        await _until(lambda: not job.running())
+        if writer == "another js":
+            # It writes to the chat while no turn of ours holds it.
+            subprocess.run([sys.executable, "-c",
+                            "import sys; from pathlib import Path; from js.memory import append_message as add\n"
+                            "add(Path(sys.argv[1]), {'role': 'user', 'content': 'meanwhile'})\n"
+                            "add(Path(sys.argv[1]), {'role': 'assistant', 'content': 'reply 2'})", str(sessions[0])],
+                           check=True, timeout=60)
+            turns.append([])
+        else:
+            await subagents.task_async(action="send", handle=job.workers[0].handle, message="meanwhile", context=main)
+            await _until(lambda: len(turns) == 2 and not any(j.running() for j in task_jobs.jobs(main.task_owner)))
+        await _settle()
+        assert windows.windows.current == 2
+        await on_line("and again")
+        await _until(lambda: len(turns) == 3 and not windows.windows.view(2).owner.busy())
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
+    run_async(monkeypatch, from_env(), script)
+
+    chat = ["work", "reply 1", "meanwhile", "reply 2", "and again"]
+    assert turns[2] == chat
+    assert [m["content"] for m in load_replay_messages(sessions[0])] == [*chat, "reply 3"]
 
 
 def _drive(keys: list[str], windows: screen.Windows) -> list[str]:

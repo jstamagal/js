@@ -608,6 +608,8 @@ async def _run_one_task_async(
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
                     with worker_session(session_file), window.writing(), _running_turn():
+                        chat.catch_up()
+                        worker.messages = chat.messages
                         try:
                             await chat.turn({"role": "user", "content": text},
                                             **{**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)})

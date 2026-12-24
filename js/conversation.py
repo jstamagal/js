@@ -82,6 +82,13 @@ class Conversation:
             Path(cfg.session_file).parent.mkdir(parents=True, exist_ok=True)
         self.messages = memory.load_replay_messages(cfg.session_file) if messages is None else messages
 
+    def catch_up(self) -> None:
+        """Take up what others wrote to the chat since this Conversation last
+        read or saved it. For one kept while the chat was not held: with the
+        chat held again, before its next turn."""
+        if memory.behind(self.cfg.session_file, self.messages):
+            self.messages = memory.load_replay_messages(self.cfg.session_file)
+
     @property
     def stamp(self) -> dict:
         """The stamp each assistant message this Conversation saves carries."""
