@@ -28,7 +28,7 @@ An agent's place decides who runs it:
   `subagents/`, globs allowed) and its `task` tool lists and starts only
   those; any other name is refused with an ERROR. Without the key, every
   agent under `subagents/` is open; without `task` on its tool list, none is.
-- `media-agents/` holds the prompt writers of media generation. Only
+- `media/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js
   cleanup`) and `util/commit` (`js --commit`).
@@ -214,7 +214,7 @@ What exists today:
 - prompt-directory agents under stock `defaults/etc/agents/`, global
   `~/.js/etc/agents/` and project `.js/etc/agents/`.
 - bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
-  top; `subagents/` (the agents `task` runs); `media-agents/` (the media prompt writers of `js
+  top; `subagents/` (the agents `task` runs); `media/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
   --commit`, `util/cleanup` for `js cleanup`).
 - `js cleanup` runs its rules as code, then the `util/cleanup` agent only to

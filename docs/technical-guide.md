@@ -223,7 +223,7 @@ of a pipeline js or a script runs, such as the `js generate` writers). Another
 value fails the load. Neither key changes how the agent runs: `--list-agents`
 shows them, and the task tool lists each agent under `subagents/` with its
 description. What may call an agent is its directory, not its kind:
-`subagents/` for the task tool, `media-agents/` for `js generate` and the
+`subagents/` for the task tool, `media/` for `js generate` and the
 `generate` tool, `util/` for the js commands that name it (docs/subagents.md).
 
 ### The agent catalog

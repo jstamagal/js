@@ -1323,7 +1323,7 @@ Set them in `settings.json` (the `model` tab's `generate` section), with `/set`,
 then the agent's model, then the normal js text model. The stock writer
 follows the operation and the target model's family; `WRITERS` in
 `js/generate_writer.py` is the table, each writer an agent under
-`defaults/etc/agents/media-agents/` (`media-agents/h3-image`):
+`defaults/etc/agents/media/` (`media/h3-image`):
 
 | Operation | Target | Writer |
 | --- | --- | --- |
@@ -1338,10 +1338,10 @@ follows the operation and the target model's family; `WRITERS` in
 | music | any | `elevenlabs-music` |
 | sound effects | any | `elevenlabs-sfx` |
 
-Any other target gets the general `media-agents/media-writer`. Use `-a` to
-pick another agent by its full name (`-a media-agents/gpt-image`). The model
+Any other target gets the general `media/media-writer`. Use `-a` to
+pick another agent by its full name (`-a media/gpt-image`). The model
 can generate media the same way with the `generate` tool, whose `writer`
-names one of the agents under `media-agents/` and no other. Agent instructions can include trusted
+names one of the agents under `media/` and no other. Agent instructions can include trusted
 prompt files using normal js inline directives. The writer receives an ordered
 list of picture sources, with local image files attached when its model supports
 vision. URL references are listed by URL. Video keyframes are listed and
@@ -1627,7 +1627,7 @@ and project `.js/etc/agents/`. The nearest matching agent supplies all its files
 Where an agent sits decides who may run it. The `task` tool runs only the
 agents under a `subagents/` directory (stock `defaults/etc/agents/subagents/`, or
 `etc/agents/subagents/` in the home or a project) and refuses any other; its
-description lists them. `media-agents/` holds the prompt writers only `js
+description lists them. `media/` holds the prompt writers only `js
 generate` and the `generate` tool run, and `util/` the agents js commands run
 by name (`util/commit`, `util/cleanup`). Every other agent is yours to run
 with `-a`, `/agent` or `--bench`; no agent is a tool.

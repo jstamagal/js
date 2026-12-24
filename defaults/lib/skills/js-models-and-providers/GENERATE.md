@@ -72,7 +72,7 @@ model at all: `js generate: set JS_IMAGE_MODEL or pass -m MODEL`.
 ## `--enhance` (a prompt writer model)
 
 - **Turning it on.** `-a AGENT`, `--enhance-model M` or `--enhance-url URL` each turn it on.
-- **Which writer agent.** `-a` (a full agent name), else the first `generate_writer.WRITERS` row matching the kind and the model's last path segment, else `media-writer`. The stock writers are the agents under `defaults/etc/agents/media-agents/` (`media-agents/h3-image`); only `js generate` and the `generate` tool run them, and the tool's `writer` takes no other agent:
+- **Which writer agent.** `-a` (a full agent name), else the first `generate_writer.WRITERS` row matching the kind and the model's last path segment, else `media-writer`. The stock writers are the agents under `defaults/etc/agents/media/` (`media/h3-image`); only `js generate` and the `generate` tool run them, and the tool's `writer` takes no other agent:
   - image: `h3-image`, `gpt-image`, `^grok-` → grok-image, `gemini-*image` / `nano-banana` → gemini-image, `^imagen-` → imagen-image;
   - video: `^grok-` → grok-video, `hailuo` / `minimax-h3` → h3-video;
   - tts: `^gpt-*tts` → gpt-speech;
