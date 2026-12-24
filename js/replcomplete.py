@@ -25,7 +25,6 @@ rotating menu is configured on the screen, not here.
 
 from __future__ import annotations
 
-import glob
 import os
 import re
 import subprocess
@@ -76,12 +75,18 @@ def path_candidates(token: str) -> list[str]:
     at = token.startswith("@")
     raw = token[1:] if at else token
     base = os.path.expanduser(raw)
+    cut = base.rfind("/") + 1
+    folder, start = ("@" if at else "") + base[:cut], base[cut:]
     try:
-        hits = glob.glob(glob.escape(base) + "*")
+        with os.scandir(base[:cut] or ".") as entries:
+            hits = [entry for entry in entries if entry.name.startswith(start)
+                    and (start.startswith(".") or not entry.name.startswith("."))]
+        # The listing says what is a folder; only a link has to be looked at.
+        folders = {entry.name for entry in hits
+                   if (os.path.isdir(entry.path) if entry.is_symlink() else entry.is_dir(follow_symlinks=False))}
     except OSError:
         return []
-    prefix = "@" if at else ""
-    return [prefix + (h + "/" if os.path.isdir(h) else h) for h in sorted(hits)]
+    return [folder + name + ("/" if name in folders else "") for name in sorted(entry.name for entry in hits)]
 
 
 def event_candidates(token: str) -> list[str]:
