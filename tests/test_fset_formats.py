@@ -4,8 +4,6 @@ own text."""
 
 from __future__ import annotations
 
-import pytest
-
 from js import fset, messages as msgs
 
 
@@ -69,10 +67,12 @@ def test_every_shipped_fset_format_draws_its_entry_s_own_words():
     assert changed == {}
 
 
-@pytest.mark.parametrize("name", sorted(msgs.ENTRIES))
-def test_an_entry_drawn_through_its_default_format_reads_as_its_text(name):
-    entry = msgs.ENTRIES[name]
-    values = _sample(entry)
-    drawn = _drawn(entry, entry.default_format(), values)
-    expected = _banner(entry.text(**values)) if entry.banner else entry.text(**values)
-    assert drawn == expected.rstrip(" ")
+def test_every_entry_drawn_through_its_default_format_reads_as_its_text():
+    changed = {}
+    for name, entry in msgs.ENTRIES.items():
+        values = _sample(entry)
+        drawn = _drawn(entry, entry.default_format(), values)
+        expected = _banner(entry.text(**values)) if entry.banner else entry.text(**values)
+        if drawn != expected.rstrip(" "):
+            changed[name] = (drawn, expected)
+    assert changed == {}

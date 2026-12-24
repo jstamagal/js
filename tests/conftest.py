@@ -3,12 +3,14 @@ and keep the models.dev catalog local."""
 
 import asyncio
 import contextvars
+import fcntl
 import os
 import shutil
 import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from contextlib import closing
 from datetime import UTC, datetime
@@ -30,6 +32,54 @@ from js import (
 # A shell's background job starts with ^C ignored, and so would each js a test interrupts.
 if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
     signal.signal(signal.SIGINT, signal.default_int_handler)
+
+# Up to this many named test files run in one process.
+SERIAL_FILES_MAX = 8
+ROOT = Path(__file__).resolve().parents[1]
+_suite_turn = pytest.StashKey[int]()
+
+
+def parallel_workers():
+    """A quarter of the CPU threads: several agents test on one machine, next
+    to its owner."""
+    return max(2, (os.cpu_count() or 2) // 4)
+
+
+def pytest_xdist_auto_num_workers(config):
+    """How many processes `-n auto` (the default) and `-n logical` start:
+    none beside pytest itself for a few named files, whose workers would cost
+    more to start than the tests take."""
+    named = {arg.split("::")[0] for arg in config.args}
+    if len(named) <= SERIAL_FILES_MAX and all(name.endswith(".py") for name in named):
+        return 0
+    return parallel_workers()
+
+
+def _wait_for_turn(path):
+    """Hold the machine's one turn at a parallel run; closing the descriptor
+    this returns, or dying, gives it up."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Another parallel test run is going on this machine; this one starts when it ends. "
+              "`just test FILE` does not wait.", file=sys.stderr, flush=True)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def pytest_configure(config):
+    """Parallel runs take turns, whichever checkout they are in."""
+    if not config.option.numprocesses or config.option.collectonly or "PYTEST_XDIST_WORKER" in os.environ:
+        return
+    config.stash[_suite_turn] = _wait_for_turn(Path(tempfile.gettempdir()) / f"js-tests-{os.getuid()}.lock")
+    os.nice(10)
+
+
+def pytest_unconfigure(config):
+    if _suite_turn in config.stash:
+        os.close(config.stash[_suite_turn])
+        del config.stash[_suite_turn]
 
 
 @pytest.fixture(autouse=True)
@@ -91,16 +141,53 @@ def sessions_binary():
     js lists, searches and picks sessions through the one and runs terminal
     sessions on the other. cargo does nothing when they are current; workers
     that start together wait on cargo's own build lock. js-term's Ghostty
-    core builds with the Zig scripts/ghostty-zig.sh provides."""
+    core builds with the Zig scripts/ghostty-zig.sh provides.
+
+    A linked worktree whose rust/ is the main checkout's builds there and
+    copies the binaries, so ten worktrees cost one build."""
     from js import session_binary
 
-    root = Path(__file__).resolve().parents[1]
-    zig = subprocess.run([str(root / "scripts" / "ghostty-zig.sh")], check=True,
+    builder = _rust_checkout(ROOT)
+    zig = subprocess.run([str(ROOT / "scripts" / "ghostty-zig.sh")], check=True,
                          capture_output=True, text=True).stdout.strip()
-    subprocess.run(["cargo", "build", "--release", "--locked", "--quiet", "--manifest-path",
-                    str(root / "rust" / "Cargo.toml")], check=True,
+    subprocess.run(["cargo", "build", "--release", "--locked", "--quiet", "--jobs", str(parallel_workers()),
+                    "--manifest-path", str(builder / "rust" / "Cargo.toml")], check=True,
                    env={**os.environ, "PATH": f"{zig}:{os.environ.get('PATH', '')}"})
+    if builder != ROOT:
+        _copy_binaries(builder, ROOT)
     return session_binary.binary()
+
+
+def _rust_checkout(root):
+    """The checkout that builds `root`'s Rust: the main one when `root` is a
+    linked worktree with the same rust/, committed and clean in both."""
+    def git(where, *args):
+        done = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, check=False)
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common is None or Path(common).name != ".git" or Path(common).parent == root:
+        return root
+    main = Path(common).parent
+    committed = git(root, "rev-parse", "HEAD:rust")
+    same = committed is not None and committed == git(main, "rev-parse", "HEAD:rust")
+    clean = all(git(where, "status", "--porcelain", "--", "rust") == "" for where in (root, main))
+    return main if same and clean else root
+
+
+def _copy_binaries(source, target):
+    """Put `source`'s release binaries in `target`, each replaced in one step:
+    another worker may be running the one that is there."""
+    built = target / "rust" / "target" / "release"
+    built.mkdir(parents=True, exist_ok=True)
+    for name in ("js-sessions", "js-term"):
+        new, old = source / "rust" / "target" / "release" / name, built / name
+        if old.exists() and (old.stat().st_mtime_ns, old.stat().st_size) == (
+                new.stat().st_mtime_ns, new.stat().st_size):
+            continue
+        partial = built / f".{name}.{os.getpid()}"
+        shutil.copy2(new, partial)
+        partial.replace(old)
 
 
 @pytest.fixture(scope="session")

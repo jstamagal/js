@@ -4,7 +4,6 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 
 ## js
 
-- **One test uses every core.** `pyproject.toml` adds `-n logical` to every pytest run, so a single test starts 32 workers. Pass `-n0` for focused runs.
 - **`--list-logins --json` prints raw API keys** under the default `PARANOID_MODE off`.
 - **`--last` can resume a subagent run**; every worker run updates its agent's latest-session record.
 - **A session file with the same assistant message saved 25 times** (`defaultagent-15` of this chat).

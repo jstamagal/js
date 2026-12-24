@@ -36,7 +36,7 @@ def cached_test_repo(tmp_path):
 
     def run(*args, exit_code=0):
         result = subprocess.run(
-            [just, "test", *args], cwd=tmp_path,
+            [just, "test-all", *args], cwd=tmp_path,
             env={**os.environ, "PATH": str(uv.parent) + os.pathsep + os.environ["PATH"],
                  "XDG_RUNTIME_DIR": str(runtime)},
             capture_output=True, text=True,
@@ -53,14 +53,14 @@ def cached_test_repo(tmp_path):
     ("-x",),
     ("tests/a file.py", "-k", "literal $HOME; value"),
 ])
-def test_test_recipe_forwards_pytest_arguments(cached_test_repo, args):
+def test_test_all_recipe_forwards_pytest_arguments(cached_test_repo, args):
     calls = cached_test_repo(*args)
     assert len(calls) == 1
     assert calls[0][:4] == ["run", "--extra", "test", "pytest"]
     assert calls[0][-len(args):] == list(args)
 
 
-def test_test_recipe_cache_and_force(cached_test_repo):
+def test_test_all_recipe_cache_and_force(cached_test_repo):
     assert len(cached_test_repo("-k", "first")) == 1
     assert len(cached_test_repo("-k", "first")) == 1
     assert len(cached_test_repo("-k", "second")) == 2

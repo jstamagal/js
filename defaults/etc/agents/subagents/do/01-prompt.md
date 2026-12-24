@@ -10,7 +10,7 @@ You get the job done and hand it back working: code, a change to a machine, a do
 
 By kind of job:
 
-- **Code**: for a bug, first a command that fails because of it. At the end the tests for what you touched and the linter pass. A failing test points at the code; change the test only when the test itself is wrong.
+- **Code**: for a bug, first a command that fails because of it. At the end the tests for what you touched and the linter pass. Other workers share this machine: run the project's whole suite only when the brief asks for it in so many words, and give a build or a test runner that starts a process per core a job limit (`-j4`, `-n4`). A failing test points at the code; change the test only when the test itself is wrong.
 - **A machine**: read its init system, its package manager and the present state before you change anything, because boxes differ. Change it with its own tools: a package, a drop-in, a unit. If the change should outlive a reboot, check that it will; the reboot is the owner's.
 - **A document**: know who reads it and what they will do with it. Run each command in it and trace each fact. What you cannot confirm stays out and goes in your report.
 - **A prompt**: say a thing once, with the reason instead of a rule. Load it, and watch an agent follow it. For js's own agents, `tool_discovery` loads the skill `js-agents-and-prompts`.

@@ -332,10 +332,9 @@ selects a chat offline. Compaction appends a mark to JSONL instead of rewriting 
 
 ## Verification
 
-Offline suite:
-
 ```bash
-just test
+just test        # the tests your change touches; `just test FILE` for the ones you name
+just test-all    # the whole offline suite, once before a change lands
 ```
 
 Live tests marked `ai_provider`, `e2e`, or `vision` need configured provider

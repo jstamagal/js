@@ -264,13 +264,33 @@ rust-lint:
 
 # ── testing ─────────────────────────────────────────────────────────────────
 
-# the verified offline command from docs/testing-and-development.md.
-# skips ai_provider (needs live creds), vision (needs a local vision model),
-# and e2e (live end-to-end paths).
-# offline suite — skips the live markers. Cached per tree state: an unchanged
-# tree replays the last run. `just test --force` reruns.
+# Which tests that is: scripts/affected_tests.py. With arguments, pytest runs
+# those instead: just test tests/test_picker.py, just test -k compaction.
+# A few files run in one process; more run on a quarter of the CPU threads,
+# one such run at a time on the machine (tests/conftest.py).
+# test what this checkout changes against main, or the tests you name.
 [positional-arguments]
 test *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ $# -eq 0 ]; then
+        picked="$(python3 scripts/affected_tests.py)"
+        if [ -z "$picked" ]; then
+            echo "Nothing to test: no test covers what this checkout changes against main."
+            exit 0
+        fi
+        mapfile -t files <<<"$picked"
+        printf '  %s\n' "${files[@]}"
+        set -- "${files[@]}"
+    fi
+    uv run --extra test pytest -q -p no:cacheprovider "$@"
+
+# The offline suite: everything but the live markers. Once per change, by
+# whoever lands it, after the merge; not by each worker. Cached per tree
+# state: an unchanged tree replays the last run, and --force reruns.
+# the whole offline suite, once before a change lands (--force reruns).
+[positional-arguments]
+test-all *args:
     #!/usr/bin/env bash
     set -euo pipefail
     cache_args=()
@@ -282,7 +302,7 @@ test *args:
             pytest_args+=("$arg")
         fi
     done
-    scripts/cached-test.sh "${cache_args[@]}" uv run --extra test pytest -q -m "not ai_provider and not vision and not e2e and not live" -p no:cacheprovider -n logical --dist worksteal "${pytest_args[@]}"
+    scripts/cached-test.sh "${cache_args[@]}" uv run --extra test pytest -q -p no:cacheprovider "${pytest_args[@]}"
 
 # run one test file or node. e.g. just test-file tests/test_picker.py
 [positional-arguments]
