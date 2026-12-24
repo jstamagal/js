@@ -614,7 +614,7 @@ def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
         return active.confine(path if path.is_absolute() else Path.cwd() / path, setting=bind, hide=hide)
 
     return Confinement(spans=tuple(spans), wrap=wrap, readable=readable, environ=env,
-                       scratch=jail.scratch_dir())
+                       scratch=active.js_tmp)
 
 
 def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
