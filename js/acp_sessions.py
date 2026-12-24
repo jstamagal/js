@@ -10,8 +10,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from acp import RequestError, schema as acp
-
 from . import (
     chat_title,
     headless,
@@ -24,6 +22,7 @@ from . import (
     session_store,
     skills,
 )
+from .acp_library import RequestError, schema as acp
 from .acp_updates import TurnUpdates
 from .toolkit.discovery import DISCOVERY_TOOL_NAME
 

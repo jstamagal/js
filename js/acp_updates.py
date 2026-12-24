@@ -11,9 +11,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from acp import schema as acp
-
 from . import headless
+from .acp_library import schema as acp
 from .acp_turn import DIFF_MAX_CHARS, LaterError, shown
 from .attach import fenced
 

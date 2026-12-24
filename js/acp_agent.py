@@ -18,9 +18,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from acp import RequestError, run_agent, schema as acp
-from acp.stdio import stdio_streams
-
 from . import (
     acp_commands,
     acp_sessions,
@@ -40,6 +37,7 @@ from . import (
     session_store,
     settings,
 )
+from .acp_library import RequestError, run_agent, schema as acp, stdio_streams
 from .acp_turn import BESIDE, TurnInput
 from .acp_updates import TurnUpdates
 from .config import run_settings
