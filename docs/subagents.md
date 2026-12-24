@@ -365,7 +365,8 @@ go on; what was sent meanwhile is read then.
 
 - a running worker gets it in its inbox on the board (`Worker.seat`, see
   [The agent board](board.md)), joined with any line typed in its window, as a
-  user message at its next tool boundary (the child turn's `steer`). What arrives after its last tool call it answers in
+  user message at its next tool boundary (the child turn's `steer`), which a
+  command, a cell or subagents it waits on do not hold up. What arrives after its last tool call it answers in
   a further turn before the job has its result, and its result is the
   answer it had given followed by that turn's;
 - a finished worker answers it in a new turn in its own session, with

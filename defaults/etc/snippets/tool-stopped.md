@@ -1,0 +1,1 @@
+<js-reminder>The user stopped this tool call. It may have run in part, or not at all. The turn goes on: carry on without it, and do not make the same call again unless asked to.</js-reminder>

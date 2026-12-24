@@ -295,6 +295,8 @@ class Worker:
         if not self.reading or self.seat is None:
             return False
         self.seat.room.send(sender, self.seat.name, text)
+        if self.context is not None:
+            self.context.stops.wake()
         return True
 
     def take_inbox(self, *, last: bool = False) -> dict | None:

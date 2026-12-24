@@ -573,13 +573,14 @@ it, its state, what it does now and its label.
 What you type in a subagent's window goes to that subagent; commands still
 run as commands, their output in that window. While the subagent runs, the
 line is queued and reaches it as a user message at its next tool boundary,
-before its next model call; a line still queued when its task ends runs as
+before its next model call, a running command, cell or subagent of its own
+going on meanwhile; a line still queued when its task ends runs as
 the next turn. Once it has finished, a line runs a new turn on the
 subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
-Ctrl-C in a subagent's window cancels what runs there and drops the lines
-queued for it; it leaves the original conversation's turn alone. The bar in a subagent's
+Ctrl-C in a subagent's window cancels what runs there and puts the lines
+queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
 `NET_DISPLAY` sets how much of the network shows, 0 to 3. Retries print at
@@ -644,7 +645,9 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 
 - `now` (default): the line joins the running turn. It reaches the model as a
   user message at the next tool boundary, after the tool results and before
-  the next model call, and `*** Steered.` marks the spot. Several lines typed
+  the next model call, and `*** Steered.` marks the spot. A running `shell`
+  command or kernel cell does not hold it up: the call returns with the command
+  still running, and the model can wait for it again. Several lines typed
   before the boundary go in together, in order. If the turn makes no further
   tool call, the lines go in as one message right after it ends.
 - `batch`: the lines wait for the turn to end and then go in as ONE message.
@@ -751,8 +754,20 @@ list, fenced code) is highlighted once and stays put; only the block still
 being written is redrawn. `/set MARKDOWN off` writes the text as it arrives.
 Output that is not a terminal, such as `js -p ... | less`, is plain text.
 
-Ctrl-C cancels the active turn and drops queued and steering lines;
-`/cancel queued` drops them without touching the turn, typed or run by an alias
+Esc stops the tool that runs and the turn goes on: a command is killed, the
+calls behind it do not run, and the model is told and carries on with the lines
+typed meanwhile. Esc again within `EXIT_ARM_TIMEOUT` seconds (2), or with no
+tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
+what runs there. Each press says what it stops in a row under the input line.
+Subagents in the background and commands the model left running
+go on (a command only your own line cut short is stopped with the turn); the
+agents pane and `/cancel ID` stop subagents.
+
+Ctrl-C cancels the active turn. Stopping a turn gives back what was typed: the
+lines that waited, or that the model had not answered, go ahead of the text in
+the input line, and a prompt the model had not begun to answer does too. What
+had come from background tasks by then waits for your next line.
+`/cancel queued` drops the waiting lines without touching the turn, typed or run by an alias
 or an `on` handler (`on error cancel queued` stops the prompts queued behind a
 turn that failed). A slow command (`/exec`, a picker, `/name auto`) runs beside
 all this: typing goes on, quick commands run at once, and a prompt sent after it
@@ -760,8 +775,9 @@ shows at once and waits for it. `exit` or Ctrl-D during a turn does what
 Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
 the screen closes once the turn has ended.
 
-With no turn running, Ctrl-C clears the input line and shows `Press Ctrl-C
-again to exit` under it; a second Ctrl-C within two seconds quits. Ctrl-D quits on an empty line and deletes the character under
+With no turn running, Ctrl-C clears the input line, which Up brings back, and shows `Press Ctrl-C
+again to exit` under it; a second Ctrl-C within two seconds quits, and Esc
+shows `No turn is running.` there. With the completion menu open Esc closes it. Ctrl-D quits on an empty line and deletes the character under
 the cursor inside a line; at the end of a line with text it shows the same
 hint, and a second Ctrl-D within two seconds quits.
 
@@ -849,7 +865,7 @@ written out whole.
 
 ```
 bind c-f history_search     # add a key to an action
-bind escape r redraw        # a sequence: Esc, then r
+bind escape r redraw        # Alt-R, which a terminal sends as Esc and r
 unbind c-z                  # take a key off every action
 ```
 
@@ -858,7 +874,7 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `pageup`, `f5`, `space`, one character). The actions and their default keys:
 `submit` Enter, `history_search` Ctrl-R, `ex_open` `:` (vi normal mode),
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
-`cancel_turn` Esc (in the input line, while a turn runs), `eof`
+`cancel_turn` Esc (in the input line), `eof`
 Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
 `fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to

@@ -7,7 +7,8 @@ holds all of it.
 The call waits up to `timeout` seconds. A command still running then is not
 killed: you get its output so far and a handle. Call again with that `handle`
 and action="poll" for new output, "wait" to block up to `timeout` more, or
-"kill" to stop it.
+"kill" to stop it. A message for you ends the wait early the same way, and the
+command goes on.
 {{#if jail}}
 
 Commands run jailed: only {{JAIL_DIR}} (and bound paths) is writable, /tmp is

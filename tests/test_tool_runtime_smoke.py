@@ -807,6 +807,7 @@ def test_shell_sanitizes_bool_command_and_invalid_timeouts(tmp_path, monkeypatch
         def running(self): return False
         def elapsed(self): return 0.0
         def send_kill(self): pass
+        def stop_waiting(self): pass
         def snapshot(self): return b"", b""
         def stream(self, name): return capped_process._StreamCapture(0)
         def wait(self, timeout):

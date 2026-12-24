@@ -16,7 +16,8 @@ blocked.
    command. An unknown `/word` → `Unknown command`; `/usr/bin/x …`,
    `/README.md`, `//text` go to the model as prose.
 5. Prose during a turn with `STEER_MODE now` (stock) → steer inbox: it
-   reaches the model at the next tool boundary. `batch` joins everything
+   reaches the model at the next tool boundary; a running command or cell
+   goes on and does not hold it up. `batch` joins everything
    queued into one message after the turn; `one` runs each line as its own
    turn.
 7. Otherwise queued (`Queued. N ahead.`).
@@ -68,9 +69,11 @@ The expanded body is sent as a normal turn.
 
 - `@path` / `@"path with spaces"` attaches a file; an image pasted into
   the line (drawn `[image #N]`) attaches too; a missing file becomes a note.
-- Ctrl-C: cancel the running turn (partial work kept) and drop queued lines;
+- Ctrl-C: cancel the running turn (partial work kept); queued lines go back
+  to the input line;
   idle, or while a cancelled turn still waits on a tool call, two presses
-  within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc cancels a turn.
+  within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc stops the running tool and the turn goes
+  on; again within that time, or with no tool running, it stops the turn.
   Ctrl-D on an empty line quits.
 - `EDITING_MODE emacs` (stock): Enter sends, one line. `vi`: multi-line,
   Esc then `:` for the ex line — `:x` send, `:w [file]`, `:wq`, `:q [note]`,

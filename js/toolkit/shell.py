@@ -10,6 +10,7 @@ import secrets
 import shlex
 import shutil
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -23,9 +24,10 @@ from ..capped_process import (
 )
 from ..control_sequences import SGR, StreamCleaner
 from ..tool_binaries import TOOLS_DIR
-from .core import Tool, ToolContext, ToolOutput, view as _view
+from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, looks_around
+from .reads import FOR_MODEL
 from .sanitize import int_or_default, text_or_default
 
 # The stock SHELL_ENV_KEEP, for a context whose own value is not a list.
@@ -279,12 +281,19 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
     test run finishing on its own beats one killed at an arbitrary deadline,
     and the model gets a handle to come back to it instead of the operator
     sitting through the wait. A poll waits 0 seconds and never kills. ``stop``
-    is what a cancelled turn does about it."""
-    with context.stoppable(stop, (job.command, job.process)):
-        result = job.process.wait(seconds)
-    if result is None and seconds and context.shell_kill_unfinished:
+    is what a cancelled turn does about it. A message for the turn ends the
+    wait early, and never kills; a kernel cell's call, whose code waits for
+    the command's end, does not listen for one."""
+    stops, listens = context.stops, FOR_MODEL.get()
+    deadline = time.monotonic() + seconds
+    with context.stoppable(stop, (job.command, job.process), job.process.stop_waiting if listens else None):
+        result = job.process.wait(min(seconds, MESSAGE_WAIT_S) if listens and stops.message_waits() else seconds)
+    early = time.monotonic() < deadline
+    if result is None and seconds and context.shell_kill_unfinished and not early:
         result = job.process.kill()
-    return _report(job, result, context, since_last=since_last)
+    if told := result is None and early and listens and stops.message_waits():
+        stops.cut.append(job.process.send_kill)
+    return _report(job, result, context, since_last=since_last, preface=MESSAGE_CAME if told else "")
 
 
 def _managed_path(context: ToolContext, allowed: set[str] | None) -> bool:
@@ -397,8 +406,9 @@ def _shell_job_action(action: str, handle: str | None, timeout: int | None,
                    else f"handle {job.id} had already exited")
         return _report(job, result, context, since_last=True, preface=preface)
     wait_s = 0 if action == "poll" else int_or_default(timeout, int(context.shell_wait_seconds), minimum=1)
-    # ^C ends the wait; a job the model left running goes on.
-    return _wait(job, wait_s, context, job.process.stop_waiting, since_last=True)
+    # ^C ends the wait; a job the model left running goes on, one only a message cut short does not.
+    cut = job.process.send_kill in context.stops.cut
+    return _wait(job, wait_s, context, job.process.send_kill if cut else job.process.stop_waiting, since_last=True)
 
 
 def tools() -> tuple[Tool, ...]:

@@ -13,7 +13,7 @@ import threading
 import time
 
 import pytest
-from repl_driver import run_async
+from repl_driver import run_async, settled
 from turn_driver import reply
 
 from js import attach, cli, memory, runtime, supervisor, turn_budget, turn_dispatch
@@ -134,6 +134,7 @@ def _run(monkeypatch, tmp_path, *, point: str, failing: _Failing) -> dict:
         await enter("first")
         await _until("the injected failure", failing.raised.is_set)
         await _until("the failed turn to end", lambda: not sup.turn_active())
+        await settled()  # a job leaves the registry in a callback of its ended task
         seen["jobs_after_failure"] = [job.label for job in sup.jobs("turn")]
         failing.broken.clear()
         await enter("second")

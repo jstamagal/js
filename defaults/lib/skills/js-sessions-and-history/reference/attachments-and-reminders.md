@@ -128,6 +128,7 @@ command output as `<\/js-reminder>`.
 | env / welcome block | the agent's `02-env.md`: `<js-reminder welcome-to="!{sh hostname}">` + envctx output | part of the **system prompt**, frozen in the `system:` mark; a resume does not refresh it. `-i`/`--no-shell-history` drops its recent-shell block for a run |
 | prompt changed | `prompt-changed.md` | queued onto the next user message at launch (REPL and saved `-p`), again at the next launch when none was sent |
 | turn cut off | `turn-cut-off.md` | queued onto the next user message |
+| tool call stopped with Esc | `tool-stopped.md` | after the call's result |
 | mode switch (REPL ↔ `-p`) | `mode-switch.md` + `mode-presence-*.md` | appended to the user message |
 | model switch | `model-changed.md` | appended to the user message |
 | `/cd`, `/jail add`, `/jail drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
