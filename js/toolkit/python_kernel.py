@@ -299,8 +299,9 @@ class KernelSession:
             launch["env"] = self.launch_env
         elif self.board_env:
             launch["env"] = {**os.environ, **self.board_env}
+        # IPython's history database makes each cell wait until the one before is on disk.
         jail.start(self.manager.start_kernel, cwd=str(self.cwd), stdout=self.log_handle,
-                   stderr=self.log_handle, **launch)
+                   stderr=self.log_handle, extra_arguments=["--HistoryManager.enabled=False"], **launch)
         self._connect()
         _LIVE_SESSIONS.add(self)
         self.install_tools()

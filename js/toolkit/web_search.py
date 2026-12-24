@@ -11,6 +11,7 @@ uses the base URL and key of the saved `cpa` login (CLIProxyAPI).
 from __future__ import annotations
 
 import contextlib
+import functools
 import http.client
 import ipaddress
 import json
@@ -51,6 +52,12 @@ def same_server(url: str, other: str) -> bool:
     return there in ((scheme, host, port), ("https", host, 443 if port == 80 else port))
 
 
+@functools.cache
+def _tls_context() -> Any:
+    """urllib's own TLS context, made once: making one reads every CA certificate."""
+    return urllib.request.HTTPSHandler()._context
+
+
 class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
     """Opens the http and https URLs of one tool call on connections `stop`
     can end from another thread, whether they are connecting, in the TLS
@@ -58,7 +65,7 @@ class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urlli
     the request's credentials behind."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(context=_tls_context())
         self.stopped = False
         # The host last connected to: a redirect's, when it led to another.
         self.host = ""
