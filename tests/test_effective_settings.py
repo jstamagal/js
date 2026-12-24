@@ -153,8 +153,9 @@ def test_set_names_the_login_behind_the_route_and_masks_its_key(monkeypatch, tmp
     for key in ("MODEL", "PROVIDER", "BASE_URL", "API_KEY"):
         assert repl_settings_commands.cmd_set(key, state, cfg) is None
         shown[key] = capsys.readouterr().out
-    assert "login" not in shown["MODEL"]
-    assert all("login testes" in shown[key] for key in ("PROVIDER", "BASE_URL", "API_KEY"))
+    source = msgs.SETTING_SOURCE_LOGIN.words(provider_id="testes")
+    assert source not in shown["MODEL"]
+    assert all(source in shown[key] for key in ("PROVIDER", "BASE_URL", "API_KEY"))
     assert "http://localhost:8050/v1" in shown["BASE_URL"]
     # secret is never printed in the clear
     assert "sk-login" not in shown["API_KEY"]

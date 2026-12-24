@@ -7,7 +7,11 @@ from __future__ import annotations
 import json
 import os
 
+import pytest
 from repl_driver import record_turns, type_into_js
+
+from js import fset, messages as msgs, settings_file
+from js.logins import Login, save_login
 
 
 def _home(monkeypatch, tmp_path):
@@ -55,7 +59,6 @@ def test_save_writes_only_the_setting_changed_this_session(monkeypatch, tmp_path
     _type(monkeypatch, project, ["/set FETCH_TIMEOUT 77", "/save"])
 
     assert _set(saved) == {"FETCH_TIMEOUT": 77}
-    assert json.loads(saved.read_text(encoding="utf-8"))["tools"]["web"]["FETCH_TIMEOUT"] == 77
     assert not saved.with_name("jsrc").exists()
 
 
@@ -74,6 +77,25 @@ def test_a_second_save_adds_only_what_changed_after_the_first(monkeypatch, tmp_p
     _type(monkeypatch, project, ["/set FETCH_TIMEOUT 77", "/save", "/set READ_LINES_MAX 5", "/save"])
 
     assert _set(saved) == {"READ_LINES_MAX": 5, "FETCH_TIMEOUT": 77}
+
+
+@pytest.mark.parametrize(("typed", "kept"), [
+    ([], None),
+    (["/set FETCH_TIMEOUT 77", "/set EFFORT high"], {"FETCH_TIMEOUT": 77, "EFFORT": "high"}),
+])
+def test_save_after_a_change_of_agent_leaves_out_what_the_agent_brought(monkeypatch, tmp_path, typed, kept):
+    saved, project = _home(monkeypatch, tmp_path)
+    save_login(Login(provider_id="beta", sdk_provider_id="anthropic", provider_base_url="https://beta.test",
+                     provider_api_key="k"))
+    coder = saved.parent / "etc" / "agents" / "coder"
+    coder.mkdir(parents=True)
+    (coder / "01-prompt.md").write_text("CODER\n", encoding="utf-8")
+    (coder / "agent.yaml").write_text("tools: []\nmodel: beta/of-coder\nreasoning: low\nmax_tokens: 3000\n",
+                                      encoding="utf-8")
+
+    _type(monkeypatch, project, [*typed, "/agent coder", "/save"])
+
+    assert (_set(saved) if saved.exists() else None) == kept
 
 
 def test_what_the_operator_wrote_is_left_as_it_is(monkeypatch, tmp_path):
@@ -101,7 +123,7 @@ def test_save_leaves_the_jsrc_and_names_what_its_lines_set_back(monkeypatch, tmp
     assert _set(saved) == {"FETCH_TIMEOUT": 77}
     assert jsrc.read_text(encoding="utf-8") == text
     out = capsys.readouterr()
-    assert "FETCH_TIMEOUT: saved, but" in out.out + out.err
+    assert msgs.SAVE_SET_BACK.words(key="FETCH_TIMEOUT", path=settings_file.shown(jsrc)) in fset.plain(out.out + out.err)
 
 
 def test_save_with_any_word_but_server_writes_nothing(monkeypatch, tmp_path):

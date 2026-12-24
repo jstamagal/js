@@ -172,6 +172,13 @@ def replay(path: Path):
                 removed.update(e.index for e in history[keep:] if e.index is not None)
                 del history[keep:]
                 seen_calls = {cid for e in history for cid in call_ids(e.message)}
+            elif marker.startswith("agent:"):
+                try:
+                    data = json.loads(marker.split(":", 1)[1])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(data, dict):
+                    events.append((len(read), record.get("ts"), f"/agent {data.get('agent')}"))
             elif marker.startswith("compaction:"):
                 try:
                     data = json.loads(marker.split(":", 1)[1])

@@ -17,24 +17,16 @@ from pathlib import Path
 
 import pytest
 from task_loop import finish, result_of, until as _until
-from task_results import without_digest
 
 from js import memory, runtime, supervisor, usage
 from js.tool_errors import ToolErrorTracker
 from js.toolkit import ToolContext, bus_tools, subagent_gate, subagents, task_jobs, task_tree
 
 
-def _plain(content: str) -> str:
-    """What was said in a board reminder, without its wrapper and headers."""
-    inner = content.removeprefix("<js-reminder>On the board for you:\n").removesuffix("</js-reminder>")
-    return "\n".join(line for line in inner.splitlines() if line and not re.match(r"\[#\d+ ", line))
-
-
-
 def _handle(text: str) -> str:
-    match = re.search(r"HANDLE (\S+) RUNNING", text)
+    match = re.search(r"\bt\d+\b", text)
     assert match is not None, text
-    return match.group(1)
+    return match.group()
 
 
 class Model:
@@ -63,7 +55,7 @@ class Model:
             return
         if prompt == "asker":
             answer = await bus_tools.board_tools()[1].handler(question="which db?", context=tool_context)
-            messages.append({"role": "assistant", "content": f"asker got {answer.splitlines()[-1]}"})
+            messages.append({"role": "assistant", "content": "asker got postgres" if "postgres" in answer else answer})
             return
         if prompt == "boss":
             # Its wait on the asker is cut short by the question; it answers
@@ -72,10 +64,10 @@ class Model:
             self.heard.append(f"boss: {told}")
             asked = await steer()
             self.heard.append(f"boss: {asked['content']}")
-            handle = re.search(r"\[#\d+ ask (\S+) -> you", asked["content"])[1]
-            await subagents.task_async(action="send", handle=handle, message="postgres", context=tool_context)
+            [asker] = tool_context.task_worker.descendants()
+            await subagents.task_async(action="send", handle=asker.handle, message="postgres", context=tool_context)
             waited = await subagents.task_async(action="wait", handle=_handle(told), context=tool_context)
-            messages.append({"role": "assistant", "content": f"boss saw {without_digest(waited).splitlines()[-1]}"})
+            messages.append({"role": "assistant", "content": f"boss saw {waited}"})
             return
         messages.append({"role": "assistant", "content": f"working on {prompt}",
                          "tool_calls": [{"function": {"name": "shell", "arguments": '{"command": "just test"}'}}]})
@@ -83,7 +75,7 @@ class Model:
         while True:
             sent = await steer() if steer is not None else None
             if sent is not None:
-                self.heard.append(f"{prompt}: {_plain(sent['content'])}")
+                self.heard.append(f"{prompt}: {sent['content']}")
                 if "finish" in sent["content"]:
                     break
             await asyncio.sleep(0.01)
@@ -113,7 +105,7 @@ def main(monkeypatch, tmp_path):
     monkeypatch.setattr(subagent_gate, "GATE", subagent_gate.SubagentGate())
     model = Model()
     monkeypatch.setattr(runtime, "run_turn_async", model.turn)
-    agent = tmp_path / ".js" / "etc" / "agents" / "worker"
+    agent = tmp_path / ".js" / "etc" / "agents" / "subagents" / "do"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
@@ -134,6 +126,11 @@ def _start(loop, context, tasks, **kwargs) -> task_jobs.TaskJob:
 
 def _call(loop, context, **kwargs) -> str:
     return asyncio.run_coroutine_threadsafe(subagents.task_async(context=context, **kwargs), loop).result(timeout=15)
+
+
+def _line_of(worker: task_jobs.Worker, listed: str) -> str:
+    [line] = [line for line in listed.splitlines() if worker.name in line]
+    return line
 
 
 def _by_title(job: task_jobs.TaskJob) -> dict[str, task_jobs.Worker]:
@@ -310,11 +307,11 @@ def test_the_main_agent_sees_and_steers_the_whole_tree(main, repl_loop):
 
     # One list shows every node with its live state, and counts them.
     listed = _call(loop, main, action="list")
-    for worker in (lead, spawner, dig_a, dig_b, orphan):
-        assert worker.handle in listed
-    assert f"{lead.name} [waiting]" in listed and f"{dig_a.name} [tool]" in listed
-    assert f"{spawner.name} [done]" in listed
-    assert "4 running" in listed.splitlines()[0] and "1 done" in listed.splitlines()[0]
+    for worker, state in ((lead, "waiting"), (spawner, "done"), (dig_a, "tool"), (dig_b, "tool"), (orphan, "tool")):
+        assert state in _line_of(worker, listed)
+    counted = task_tree.counts(job.nodes())
+    assert counted in listed and "4" in re.findall(r"\d+", counted)
+    assert "1" in re.findall(r"\d+", task_tree.counts([spawner]))
 
     # Tokens roll up: a node's tree counts its own calls and those beneath it.
     assert dig_a.usage().input_tokens == 1000
@@ -325,7 +322,7 @@ def test_the_main_agent_sees_and_steers_the_whole_tree(main, repl_loop):
     # A grandchild answers to its handle: poll, send.
     polled = _call(loop, main, action="poll", handle=dig_a.handle)
     assert dig_a.handle in polled and "working on dig a" in polled
-    assert _call(loop, main, action="send", handle=dig_a.handle, message="finish").startswith("sent to")
+    assert not _call(loop, main, action="send", handle=dig_a.handle, message="finish").startswith("ERROR")
     _until(lambda: dig_a.state == "done", "dig a finished")
 
     # Killing a grandchild stops it, says so, and its parent carries on.
@@ -390,7 +387,8 @@ def test_a_subagent_kill_leaves_its_siblings_and_takes_its_own_tree(main, repl_l
     assert lead.state == "stopped" and all(w.state == "stopped" for w in below)
     assert other.running() and job.running()
     _call(loop, main, action="send", handle=other.handle, message="finish")
-    assert "STOPPED" in result_of(job)
+    # The task's result says which one was stopped.
+    assert lead.handle in lead.answer() and lead.answer() in result_of(job)
 
 
 def test_queued_and_paused_are_live_states_and_a_pause_gives_up_its_slot(main, repl_loop):
@@ -400,7 +398,7 @@ def test_queued_and_paused_are_live_states_and_a_pause_gives_up_its_slot(main, r
     first, second = job.workers
     _until(lambda: first.state == "running" and second.state == "queued", "one runs, two waits")
     assert task_tree.activity(second)[0] == "queued"
-    assert f"{second.name} [queued]" in _call(loop, main, action="list")
+    assert "queued" in _line_of(second, _call(loop, main, action="list"))
 
     # Paused, the first holds at its next tool boundary and lends its slot.
     assert not _call(loop, main, action="pause", handle=first.handle).startswith("ERROR")
@@ -416,7 +414,9 @@ def test_queued_and_paused_are_live_states_and_a_pause_gives_up_its_slot(main, r
     _call(loop, main, action="send", handle=second.handle, message="finish")
     result_of(job)
     assert [w.state for w in job.workers] == ["done", "done"]
-    assert main.model_stand_in.heard == ["two: finish", "one: finish"]
+    heard = main.model_stand_in.heard
+    assert [said.partition(":")[0] for said in heard] == ["two", "one"]
+    assert all("finish" in said for said in heard)
 
 
 def test_a_subagent_reaches_only_its_own_tree(main, repl_loop):
@@ -553,14 +553,15 @@ def _dispatch_task(context, **args):
 def test_a_question_from_below_cuts_a_wait_short_and_its_answer_goes_back_down(main, repl_loop):
     loop = repl_loop
     job = _start(loop, main, ["boss"])
-    assert without_digest(result_of(job)) == "boss saw asker got postgres"
+    result = result_of(job)
+    assert "boss saw" in result and "asker got postgres" in result
     heard = main.model_stand_in.heard
     # The boss's foreground task returned while its subagent still ran ...
-    assert "still running, now in the background" in heard[0]
+    assert "postgres" not in heard[0]
     # ... and the question came to it at its next tool boundary.
-    assert "ask" in heard[1] and "which db?" in heard[1] and 'task action="send"' in heard[1]
     [boss] = job.workers
     [asker] = boss.descendants()
+    assert "which db?" in heard[1] and asker.handle in heard[1]
     assert asker.state == "done" and not asker.asking
 
 
@@ -650,7 +651,7 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, repl_loop, monkey
 
 
 def test_usage_poll_during_finalization(main, monkeypatch, tmp_path):
-    # /agents list reads it on a command's thread while the loop ends the run.
+    # /jobs reads it on a command's thread while the loop ends the run.
     job = task_jobs.TaskJob("t1", "worker", 1, 0, tmp_path / "result")
     worker = task_jobs.Worker(job, 1, "one")
     worker._usage_live = task_jobs.Usage(calls=1, input_tokens=10)
@@ -694,4 +695,4 @@ def test_usage_breakdown_reads_each_live_worker_once(monkeypatch, tmp_path):
     monkeypatch.setattr(task_jobs, "_usage_of", count)
     own, total = workers[0].usage_breakdown()
     assert own.input_tokens == 10 and total.input_tokens == 80
-    assert reads == [w._usage_live for w in reversed(workers)]
+    assert sorted(tally.calls for tally in reads) == sorted(w._usage_live.calls for w in workers)

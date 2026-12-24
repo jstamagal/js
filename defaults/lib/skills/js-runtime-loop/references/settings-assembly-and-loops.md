@@ -130,8 +130,9 @@ config_pins=False, agent_reasoning=True, layered=True, expand_recorded=False,
 tools=None, expand_prompt=True) -> SettledRun`, step by step:
 
 1. `load_spec(cfg)` loads the agent prompt spec, unexpanded.
-2. For a fresh session, `persona.apply_agent_model` applies agent.yaml's
-   `model:`. A resumed session stays on its stamped model unless the run names one.
+2. For a fresh session, `persona.agent_ask` is agent.yaml's `model:`. A resumed
+   session stays on its stamped model unless the run names one, or another agent
+   takes it over (`Resume.left`) and brings its own.
 3. `start_route(cfg, spec, resumed)` adds the agent's, the stamp's and the run's
    own ask to `cfg.asks`; `routing.resolve` → `config.apply_route`.
 4. `for_model(spec, cfg)` reloads the spec when the routed model matches
@@ -141,7 +142,8 @@ tools=None, expand_prompt=True) -> SettledRun`, step by step:
 6. With `layered`, `login_defaults.for_turn(login_defaults.with_agent(...))`
    runs, plus the resume layer (the stamp's effort).
 7. The system prompt is the agent's prompt, expanded last. A resumed session
-   sends its recorded prompt instead, unless the prompt is replaced or the run is a chat.
+   sends its recorded prompt instead, unless the prompt is replaced, the run is a
+   chat, or another agent takes it over.
 
 `SettledRun(config, system, prompt_spec, registry, resume, recorded_system,
 effort)`. `turn_kwargs(**more)` gives the run_turn_async kwargs.
@@ -152,7 +154,7 @@ model did not route: `cause` is the exception, `shown` what the owner is told.
 from the home, project chain and env.
 
 `run_opening.open_run(session, sources, mode, save=...)` is how `-p`, the REPL,
-`--compact` and `--bench` do all of this for a session: config, `resume`,
+`--compact` and `js bench` do all of this for a session: config, `resume`,
 `settle_for(mode, ...)`, holding the chat, its history, the recorded system
 prompt. It returns `notices` for the owner and `reminders` for the next user
 message, and prints nothing.
@@ -175,8 +177,8 @@ context=None, telemetry=None, on_notice=print, run_turn=None, messages=None)`:
 - One Conversation keeps one `ToolContext`, which holds token state and read
   coverage across turns.
 
-`note_mode_switch` and `note_model_switch` add the reminder notes when a
-session moves between REPL and `-p`, or changes model. `maybe_auto_compact_async`
+`note_mode_switch` and `switch_notes` give the reminder notes when a session
+moves between REPL and `-p`, or changes model or agent. `maybe_auto_compact_async`
 and `idle_compact_async` are the REPL's between-turn and idle compaction.
 
 ## Driving a turn from Python
@@ -256,7 +258,7 @@ From sync code, use `owning_loop.run_owning_loop(coro)` (as
   run started by hand, `--json` / `--json-stream` report `ok`, because
   `after_run` has already mapped HALT to 0. A run a loop controller started
   reports `ok: false` with `exit_code` 75/76 (`headless.json_run`). The REPL,
-  subagents, swarm and `--bench` call `initialize` too and simply continue
+  subagents, swarm and `js bench` call `initialize` too and simply continue
   after it returns.
 - Then `cli._main` → `loop_controller.after_run(code, argv, ...)`. For a run
   started by hand, 76 → exit 0, and 75 → re-run the same command line as fresh
@@ -274,7 +276,7 @@ calls `loop_controller.run(argv, limit, ...)` instead of running.
 - `parse_limit`: `""` (bare `--loop`) means unlimited. `5` means 5 completed
   runs, and `30m` / `2h` set a deadline.
 - Each run is `python -m js <argv without --loop>` in a new session group, with
-  `JS_LOOP_CHILD` set. With no `-p`, `--bench`, stdin or `--commit`, it adds
+  `JS_LOOP_CHILD` set. With no `-p` or stdin, and no command word, it adds
   `-p "Carry out your assigned task for this fresh session."`
   (`snippets/fresh-session.md`). Piped stdin is read once and replayed to each run.
 - Exit handling:

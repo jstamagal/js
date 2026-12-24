@@ -111,10 +111,10 @@ def test_a_piece_past_thirty_days_is_archived_with_its_junk_gone(spaces):
     assert not (archived / "render.mp4").exists() and not (archived / "node_modules").exists()
     assert report.archived == ["sdcpp-bench"] and report.freed > 0
     log = (area.parent / "cleanup.log").read_text().splitlines()
-    assert any("  deleted  " in line and line.split("  ")[2].endswith("render.mp4") for line in log)
-    assert any("  moved  " in line and f"->  {area / 'sdcpp-bench'}" in line for line in log)
+    assert any(str(workspace / "sdcpp-bench" / "render.mp4") in line for line in log)
+    assert any(str(workspace / "sdcpp-bench") in line and str(archived) in line for line in log)
     index = (area / cleanup.INDEX).read_text()
-    assert "## sdcpp-bench" in index and "render.mp4" in index and "bench-tp16.csv" in index
+    assert str(archived) in index and "render.mp4" in index and "bench-tp16.csv" in index
     assert str(area / cleanup.INDEX) in (workspace / cleanup.INDEX).read_text()
 
 
@@ -160,9 +160,9 @@ def test_loose_files_go_by_day_text_kept_binaries_removed(spaces):
     assert run(workspace, area, days=10).moved == 0
     run(workspace, area, days=45)
 
-    day = cleanup._date(NOW)
-    assert (area / f"loose-{day}" / "argsort-gpu1.log").read_text() == "1.9 ms\n"
-    assert not (workspace / "ik-argsort.o").exists() and not (area / f"loose-{day}" / "ik-argsort.o").exists()
+    [kept] = area.rglob("argsort-gpu1.log")
+    assert kept.read_text() == "1.9 ms\n" and cleanup._date(NOW) in kept.parent.name
+    assert not (workspace / "ik-argsort.o").exists() and not list(area.rglob("ik-argsort.o"))
 
 
 def test_a_tree_copied_in_with_old_times_is_as_new_as_the_copy(spaces):
@@ -202,7 +202,7 @@ def test_gzip_at_sixty_days_then_tar_at_ninety(spaces):
     assert not (piece / "NOTES.md").exists()
     assert gzip.decompress((piece / "NOTES.md.gz").read_bytes()) == original
     assert (piece / "NOTES.md.gz").stat().st_mtime == stamp
-    assert "gzipped" in (area / cleanup.INDEX).read_text()
+    assert "sdcpp-bench/NOTES.md.gz" in (area / cleanup.INDEX).read_text()
 
     report = run(workspace, area, days=100)
 
@@ -211,7 +211,7 @@ def test_gzip_at_sixty_days_then_tar_at_ninety(spaces):
     with tarfile.open(tar) as archive:
         assert "sdcpp-bench/NOTES.md.gz" in archive.getnames()
     index = (area / cleanup.INDEX).read_text()
-    assert "tarred" in index and "sdcpp-bench/NOTES.md.gz" in index
+    assert str(tar) in index and "sdcpp-bench/NOTES.md.gz" in index
 
 
 def test_a_piece_past_ninety_days_reaches_the_last_stage_in_one_run(spaces):
@@ -333,7 +333,7 @@ def test_a_worktree_with_work_its_repository_lacks_is_patched_then_retired(space
 
     report = run(workspace, area, days=40)
 
-    patch = area / "sd-bench" / "sd-worktree.patch"
+    [patch] = (area / "sd-bench").glob("*.patch")
     text = patch.read_text()
     assert "agent change" in text and "return 1" in text and "TILE 64" in text
     assert (area / "sd-bench" / cleanup.BUILD_KEPT / "sd" / "build" / "CMakeCache.txt").is_file()
@@ -355,7 +355,7 @@ def test_the_patch_carries_a_changed_binary_file_whole(spaces, tmp_path):
 
     run(workspace, area, days=40)
 
-    patch = area / "sd-bench" / "sd-worktree.patch"
+    [patch] = (area / "sd-bench").glob("*.patch")
     assert "GIT binary patch" in patch.read_text()
     _git("-C", str(owner), "checkout", "-q", "kept")
     _git("-C", str(owner), "apply", str(patch))
@@ -368,7 +368,7 @@ def test_a_worktree_its_repository_already_has_is_retired_without_a_patch(spaces
 
     report = run(workspace, area, days=40)
 
-    assert not report.patches and not (area / "sd-bench" / "sd-worktree.patch").exists()
+    assert not report.patches and not list((area / "sd-bench").glob("*.patch"))
     assert str(checkout) not in _git("-C", str(owner), "worktree", "list")
 
 

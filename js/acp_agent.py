@@ -7,12 +7,11 @@ import fcntl
 import json
 import mimetypes
 import os
-import re
 import signal
 import sys
 from base64 import b64decode
-from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
-from dataclasses import dataclass
+from contextlib import ExitStack, chdir, contextmanager, redirect_stdout, suppress
+from dataclasses import dataclass, field, replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -21,36 +20,63 @@ from uuid import uuid4
 from acp import RequestError, run_agent, schema as acp
 from acp.stdio import stdio_streams
 
-from . import atomic, command_line, headless, logins, paths, session_store, settings
-from .acp_turn import TurnInput
+from . import (
+    acp_commands,
+    acp_sessions,
+    agent_catalog,
+    atomic,
+    cli,
+    cli_options,
+    command_line,
+    config,
+    dotenv,
+    endpoint_uri,
+    logins,
+    paths,
+    reasoning,
+    run_assembly,
+    session_catalog,
+    session_store,
+    settings,
+)
+from .acp_turn import BESIDE, TurnInput
+from .acp_updates import TurnUpdates
 from .config import run_settings
+from .conversation import stamp_label
 from .mcp_config import MCPConfigError, parse_servers
 
-TOOL_PREVIEW_CHARS = 8_192
+ERROR_CHARS = 8_192
 MESSAGE_LIMIT = 4 * 1024 * 1024
+# Longest wait for a cancelled turn to stand still. One still starting up
+# answers once it has the prompt in the chat.
+HOLD_SECONDS = 5
 MODEL_CONFIG_ID = "model"
+EFFORT_CONFIG_ID = "effort"
+AGENT_CONFIG_ID = "agent"
+# The value of an option left as js itself would have it.
 MODEL_VALUE = "configured"
-TOOL_KINDS = {
-    "read": "read", "write": "edit", "edit": "edit", "shell": "execute",
-    "patch": "edit", "remove": "delete",
-    "pi_read": "read", "pi_write": "edit", "pi_edit": "edit", "pi_bash": "execute",
-    "search": "search", "fs_search": "search", "fetch": "fetch",
-}
+# How long after its answer a new session is told its commands: the client
+# knows a session's id from the answer.
+COMMANDS_AFTER_S = 0.1
 
 
 @dataclass
 class Session:
     cwd: Path
     mcp_servers: dict
+    # The options the client was last told.
+    options: list[acp.SessionConfigOptionSelect] = field(default_factory=list)
     turn: asyncio.Task | None = None
     cancelled: bool = False
     updates: TurnUpdates | None = None
     steers: TurnInput | None = None
-    # Between a cancel and what follows it: the prompt request the cancel
-    # answered is let go through ``released``, and ``stop`` ends the turn
-    # unless a prompt steers it first.
-    released: asyncio.Event | None = None
+    # The tools the user allowed until the session ends.
+    allowed: set[str] = field(default_factory=set)
+    # After a cancel: ends the turn unless a prompt steers it first.
     stop: asyncio.TimerHandle | None = None
+    # How many cancels came: one that comes while a prompt waits for the turn
+    # before it is that prompt's.
+    cancels: int = 0
 
 
 def _servers(definitions: list) -> dict:
@@ -79,9 +105,10 @@ def _servers(definitions: list) -> dict:
     return servers
 
 
-def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str]]:
-    """The text of a prompt and the files it attaches. An image is written
-    under the session's ``marker`` directory, where the worker reads it."""
+def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str], str]:
+    """The text of a prompt, the files it attaches, and what of the text the
+    user typed. An image is written under the session's ``marker`` directory,
+    where the worker reads it."""
     parts, files = [], []
     for block in blocks:
         if isinstance(block, acp.TextContentBlock):
@@ -106,7 +133,10 @@ def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str]]:
             raise RequestError.invalid_params({"message": f"Unsupported prompt content: {block.type}"})
     if not files and not any(part.strip() for part in parts):
         raise RequestError.invalid_params({"message": "Prompt must contain text, an image or a resource reference"})
-    return "\n\n".join(parts), files
+    # A command is the first block alone; what is beside it is not its argument.
+    command = BESIDE if isinstance(blocks[0], acp.TextContentBlock) and parts[0].lstrip().startswith("/") else "\n\n"
+    typed = "\n\n".join(block.text for block in blocks if isinstance(block, acp.TextContentBlock))
+    return command.join([parts[0], "\n\n".join(parts[1:])]) if len(parts) > 1 else "".join(parts), files, typed
 
 
 def _cwd(value: str) -> Path:
@@ -116,13 +146,6 @@ def _cwd(value: str) -> Path:
     return path.resolve()
 
 
-def _session_marker(cwd: Path, session_id: str) -> Path:
-    """The chat of ACP session ``session_id`` started in ``cwd``: named by the
-    id, in the project's directory, where the worker's `--session` finds
-    it. Its `model` and `attachments/` sit beside its record."""
-    return session_store.project_folder(cwd) / session_id
-
-
 def _restored(marker: Path) -> Path:
     """``marker``, its rotated files put back first (`js rotate`), so what is
     read from it is what the session saved."""
@@ -130,18 +153,23 @@ def _restored(marker: Path) -> Path:
     return marker
 
 
-def _saved_model(marker: Path) -> str:
+def _chosen(marker: Path) -> dict[str, str]:
+    """The options the client chose for a session, by id. A file from before
+    there were more holds the model alone."""
     try:
-        return (marker / "model").read_text(encoding="utf-8") or MODEL_VALUE
+        text = (marker / "model").read_text(encoding="utf-8")
     except FileNotFoundError:
-        return MODEL_VALUE
+        return {}
+    if not text.startswith("{"):
+        return {MODEL_CONFIG_ID: text} if text else {}
+    return {str(key): str(value) for key, value in json.loads(text).items()}
 
 
 @contextmanager
 def _session_lock(marker: Path):
-    """Hold the session's `model` file alone: one prompt or model change at a
-    time per session, over every ACP process. Yields its descriptor, which a
-    model change writes in place, so the lock is never on a replaced inode.
+    """Hold the session's `model` file alone: one prompt or option change at a
+    time per session, over every ACP process. Yields its descriptor, which an
+    option change writes in place, so the lock is never on a replaced inode.
     The chat's directory is the worker's, which holds it while it runs."""
     fd = os.open(marker / "model", os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -156,159 +184,187 @@ def _session_lock(marker: Path):
         os.close(fd)
 
 
-def _preview(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= TOOL_PREVIEW_CHARS else text[:TOOL_PREVIEW_CHARS] + "…"
+class TurnFailed(RequestError):
+    """A turn's failure, told in its message alone: the library sends
+    `"data": null`, which Zed shows as ": null" behind the message."""
 
-
-class TurnUpdates:
-    def __init__(self, connection, session_id: str, cwd: Path):
-        self.connection = connection
-        self.session_id = session_id
-        self.cwd = cwd
-        self.pending: dict[Any, str] = {}
-        self.stop_reason = "end_turn"
-        self.streamed_text = False
-        # Updates kept back while no prompt request is open, None when one is.
-        self.held: list | None = None
-
-    async def send(self, update) -> None:
-        if self.held is not None:
-            self.held.append(update)
-            return
-        await self.connection.session_update(session_id=self.session_id, update=update)
-
-    async def resume(self) -> None:
-        """Send what was kept back, in order, and send from here on."""
-        held, self.held = self.held or [], None
-        for update in held:
-            await self.send(update)
-
-    async def finish_tool(self, call_id: str, status: str, text: str) -> None:
-        await self.send(acp.ToolCallProgress(
-            tool_call_id=call_id, status=status,
-            content=[acp.ContentToolCallContent(content=acp.TextContentBlock(text=text))],
-        ))
-
-    async def finish_pending(self, message: str) -> None:
-        for call_id in self.pending.values():
-            with suppress(ConnectionError, OSError):
-                await self.finish_tool(call_id, "failed", message)
-        self.pending.clear()
-
-    def tool_fields(self, call: dict) -> dict:
-        name = call.get("name") or "Tool"
-        kind = TOOL_KINDS.get(name, "other")
-        arguments = headless._arguments(call.get("arguments"))
-        locations = None
-        if kind in {"read", "edit", "delete"} and isinstance(arguments, dict):
-            path = arguments.get("file_path") or arguments.get("path")
-            if isinstance(path, str) and path and "\0" not in path:
-                target = self.cwd / os.path.expanduser(path)
-                try:
-                    if name == "remove":
-                        target = target.parent.resolve() / target.name
-                    else:
-                        target = target.resolve()
-                except (OSError, RuntimeError):
-                    pass
-                locations = [acp.ToolCallLocation(path=str(target))]
-        return dict(title=name, name=name, kind=kind, raw_input=arguments, locations=locations)
-
-    async def start_tool(self, call: dict) -> str:
-        call_id = uuid4().hex
-        self.pending[call.get("id")] = call_id
-        await self.send(acp.ToolCallStart(
-            tool_call_id=call_id, status="pending", **self.tool_fields(call),
-        ))
-        return call_id
-
-    async def approve(self, call: dict) -> str | None:
-        call_id = self.pending.get(call.get("id")) or await self.start_tool(call)
-        fields = self.tool_fields(call)
-        try:
-            response = await self.connection.request_permission(
-                session_id=self.session_id,
-                tool_call=acp.ToolCallUpdate(
-                    tool_call_id=call_id, status="pending", **fields,
-                ),
-                options=[
-                    acp.PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
-                    acp.PermissionOption(option_id="deny", name="Reject once", kind="reject_once"),
-                ],
-            )
-        except Exception:
-            return "Tool permission could not be obtained from the ACP client"
-        outcome = getattr(response, "outcome", None)
-        if not isinstance(outcome, acp.AllowedOutcome) or outcome.option_id != "allow":
-            return "Tool permission was denied by the ACP client"
-        await self.send(acp.ToolCallProgress(tool_call_id=call_id, status="in_progress", **fields))
-        return None
-
-    async def emit(self, event: dict) -> None:
-        kind = event["type"]
-        if kind in {"text", "reasoning"} and (delta := event.get("delta")):
-            self.streamed_text |= kind == "text"
-            chunk = acp.AgentMessageChunk if kind == "text" else acp.AgentThoughtChunk
-            await self.send(chunk(content=acp.TextContentBlock(text=delta)))
-        elif kind == "tool_call" and event.get("id") not in self.pending:
-            await self.start_tool(event)
-        elif kind == "tool_result" and (call_id := self.pending.get(event.get("id"))):
-            result = event.get("result")
-            if not isinstance(result, str):
-                result = event.get("summary") or _preview(result)
-            status = "completed" if event.get("ok", True) else "failed"
-            await self.finish_tool(call_id, status, _preview(result))
-            del self.pending[event.get("id")]
-        elif kind == "end":
-            if event.get("ok") and not self.streamed_text and (answer := event.get("answer")):
-                await self.send(acp.AgentMessageChunk(content=acp.TextContentBlock(text=answer)))
-            reason = event.get("stop_reason")
-            if reason in {"end_turn", "max_tokens", "refusal", "cancelled"}:
-                self.stop_reason = reason
+    def to_error_obj(self) -> dict[str, Any]:
+        return {"code": self.code, "message": str(self)}
 
 
 class Agent:
     def __init__(self, options: list[str]):
         self.options = options
         self.sessions: dict[str, Session] = {}
-        args = command_line.parser().parse_args(options)
-        self.pinned_model = args.model
+        # What the client can show, from its `initialize`.
+        self.shows: frozenset[str] = frozenset()
+        self.args = args = command_line.parser().parse_args(options)
+        self.run_options = cli.run_options(args)
+        self.pinned = {key: value for key, value in (
+            (MODEL_CONFIG_ID, args.model), (EFFORT_CONFIG_ID, args.reasoning), (AGENT_CONFIG_ID, args.agent),
+        ) if value is not None}
+        self._telling: set[asyncio.Task] = set()
         self.isolate = True if args.isolate else False if args.no_isolate else None
 
-    def _model_options(self, cwd: Path, current: str) -> list[acp.SessionConfigOptionSelect]:
-        if self.pinned_model is not None:
-            choices = {self.pinned_model: self.pinned_model}
-            current = self.pinned_model
-        else:
-            choices = {MODEL_VALUE: "js default (session or configured model)"}
-            previous = paths.isolate_override()
-            paths.configure_isolate(self.isolate)
-            try:
-                if paths.uses_home(cwd):
-                    cache = logins.load_model_cache()
-                    for model in sorted({f"{provider}/{name}" for provider, names in cache.items()
-                                         if provider for name in names if name}):
-                        choices[model] = model
-            finally:
-                paths.configure_isolate(previous)
+    @contextmanager
+    def _as_a_turn(self, cwd: Path):
+        """What a turn in ``cwd`` finds: its directory, its `.env` files and js's options."""
+        previous, environ = paths.isolate_override(), dict(os.environ)
+        paths.configure_isolate(self.isolate)
+        try:
+            with chdir(cwd), cli_options.invocation(self.run_options):
+                dotenv.load()
+                yield
+        finally:
+            for name in os.environ.keys() - environ.keys():
+                del os.environ[name]
+            paths.configure_isolate(previous)
+
+    def _runs(self, chat: Path | None, picks: dict[str, str]) -> dict[str, str]:
+        """The agent, model and effort js runs ``chat`` on, None being a new
+        one, with ``picks`` on its command line. Of a run js would refuse, the
+        ones it names. Inside `_as_a_turn`."""
+        named = self.pinned | picks
+        agent, model, effort = (named.get(key) for key in (AGENT_CONFIG_ID, MODEL_CONFIG_ID, EFFORT_CONFIG_ID))
+        sources = cli.invocation_sources(self.args)
+        try:
+            if self.args.url:
+                endpoint = endpoint_uri.parse(self.args.url, settings=run_settings(sources=sources))
+                sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
+            with cli_options.invocation(replace(self.run_options, agent=agent)):
+                cfg = (config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent)
+                       if chat is None else
+                       run_assembly.from_env(str(session_store.session_file_of(chat)), save_session=False,
+                                             sources=sources, agent_id=agent))
+                run = run_assembly.settle_for(
+                    run_assembly.PROMPT, cfg, reasoning=effort, expand_prompt=False,
+                    resumed=run_assembly.resume(cfg, model, effort, explicit_endpoint=sources.explicit_endpoint))
+                agent, cfg = session_catalog.agent_of(run.config), run.config
+        except (run_assembly.RunNotSettled, ValueError, OSError):
+            return {MODEL_CONFIG_ID: "", EFFORT_CONFIG_ID: "", AGENT_CONFIG_ID: ""} | named
+        model = stamp_label(cfg.model, cfg.provider_id) if cfg.model else ""
+        effort = reasoning.snap_effort(run.effort or cfg.reasoning_effort, reasoning.supported_efforts(model))
+        return {MODEL_CONFIG_ID: model, EFFORT_CONFIG_ID: effort or "", AGENT_CONFIG_ID: agent}
+
+    def _settled(self, chat: Path) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+        """What the command line of ``chat``'s next turn names, what that turn
+        runs on, and what the defaults are. The chat goes on with what it ran
+        on last, so a default the client went back to is named. Inside `_as_a_turn`."""
+        picks = {key: value for key, value in _chosen(chat).items() if key not in self.pinned}
+        back = {key for key, value in picks.items() if value == MODEL_VALUE}
+        if AGENT_CONFIG_ID not in back and run_assembly.agent_gone(picks.get(AGENT_CONFIG_ID)):
+            del picks[AGENT_CONFIG_ID]
+        for key in back:
+            del picks[key]
+        record = chat if session_store.session_file_of(chat).is_file() else None
+        default_agent = self._runs(None, {})[AGENT_CONFIG_ID]
+        if AGENT_CONFIG_ID in back and default_agent:
+            picks[AGENT_CONFIG_ID] = default_agent
+        now = self._runs(record, picks)
+        # The default model is the agent's, and the default effort the model's.
+        agent = {AGENT_CONFIG_ID: now[AGENT_CONFIG_ID]} if now[AGENT_CONFIG_ID] not in ("", session_catalog.NO_AGENT) else {}
+        default = self._runs(None, agent)
+        if MODEL_CONFIG_ID in back and default[MODEL_CONFIG_ID]:
+            picks[MODEL_CONFIG_ID] = default[MODEL_CONFIG_ID]
+            now = self._runs(record, picks)
+        if now[MODEL_CONFIG_ID] not in ("", default[MODEL_CONFIG_ID]):
+            default[EFFORT_CONFIG_ID] = self._runs(None, agent | {MODEL_CONFIG_ID: now[MODEL_CONFIG_ID]})[EFFORT_CONFIG_ID]
+        if EFFORT_CONFIG_ID in back and default[EFFORT_CONFIG_ID]:
+            picks[EFFORT_CONFIG_ID] = default[EFFORT_CONFIG_ID]
+            now = self._runs(record, picks)
+        return picks, now, default | {AGENT_CONFIG_ID: default_agent}
+
+    def _options(self, session: Session, chat: Path) -> list[acp.SessionConfigOptionSelect]:
+        """The options of ``chat``, for the client: each on what the next turn
+        runs with. One that `js acp` was started with is not the client's to change."""
+        cwd = session.cwd
+        with self._as_a_turn(cwd):
+            picks, now, default = self._settled(chat)
+            models = [f"{provider}/{name}" for provider, names in logins.load_model_cache().items()
+                      if provider for name in names if name] if paths.uses_home(cwd) else []
+            agents = [entry.name for entry in agent_catalog.entries(paths.agent_roots(cwd))
+                      if entry.kind == "chat" and entry.healthy]
+        chosen = _chosen(chat)
+
+        def select(key: str, name: str, category: str | None, unset: str, choices: dict[str, str]) -> None:
+            choices = {MODEL_VALUE: f"{default[key]} (default)" if default[key] else unset, **choices}
+            if chosen.get(key) == picks.get(key) in choices:
+                current = picks[key]
+            else:
+                current = now[key] if now[key] not in ("", default[key]) else MODEL_VALUE
             choices.setdefault(current, current)
-        return [acp.SessionConfigOptionSelect(
-            id=MODEL_CONFIG_ID, name="Model", category="model", current_value=current,
-            options=[acp.SessionConfigSelectOption(value=value, name=name)
-                     for value, name in choices.items()],
-        )]
+            options.append(acp.SessionConfigOptionSelect(
+                id=key, name=name, category=category, current_value=current,
+                options=[acp.SessionConfigSelectOption(value=value, name=label) for value, label in choices.items()]))
+
+        options: list[acp.SessionConfigOptionSelect] = []
+        if (pinned := self.pinned.get(MODEL_CONFIG_ID)) is not None:
+            options.append(acp.SessionConfigOptionSelect(
+                id=MODEL_CONFIG_ID, name="Model", category="model", current_value=pinned,
+                options=[acp.SessionConfigSelectOption(value=pinned, name=pinned)]))
+        else:
+            select(MODEL_CONFIG_ID, "Model", "model", "none set (default)", {each: each for each in sorted(set(models))})
+        if EFFORT_CONFIG_ID not in self.pinned:
+            served = reasoning.supported_efforts(now[MODEL_CONFIG_ID])
+            select(EFFORT_CONFIG_ID, "Effort", "thought_level", "default", {
+                stop: "off" if stop == "none" else stop for stop in reasoning.EFFORT_LADDER if served is None or stop in served})
+        if AGENT_CONFIG_ID not in self.pinned and len(agents) > 1:
+            select(AGENT_CONFIG_ID, "Agent", None, "default", {
+                name: name for name in agents if name != default[AGENT_CONFIG_ID]})
+        session.options = options
+        return options
+
+    def _flags(self, cwd: Path, chat: Path) -> list[str]:
+        """The command line of the next turn of ``chat``."""
+        with self._as_a_turn(cwd):
+            picks, _, _ = self._settled(chat)
+        flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
+        return [*self.options, *(f"{flag}={picks[key]}" for key, flag in flags.items() if key in picks)]
+
+    def _tell_commands(self, session_id: str, cwd: Path) -> None:
+        """Tell the client, after the answer it waits for, what the session's commands are."""
+        async def tell() -> None:
+            found = await asyncio.to_thread(self._commands, cwd)
+            await asyncio.sleep(COMMANDS_AFTER_S)
+            with suppress(ConnectionError, OSError):
+                await self.connection.session_update(session_id=session_id, update=acp.AvailableCommandsUpdate(
+                    available_commands=[acp.AvailableCommand(
+                        name=each["name"], description=each["description"],
+                        input=acp.UnstructuredCommandInput(hint=each["hint"]) if each["hint"] else None,
+                    ) for each in found]))
+
+        task = asyncio.create_task(tell())
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
+
+    def _commands(self, cwd: Path) -> list[dict[str, str]]:
+        previous = paths.isolate_override()
+        paths.configure_isolate(self.isolate)
+        try:
+            return acp_commands.available(cwd, run_settings(cwd))
+        finally:
+            paths.configure_isolate(previous)
 
     def on_connect(self, connection) -> None:
         self.connection = connection
 
-    async def initialize(self, protocol_version: int, **kwargs: Any) -> acp.InitializeResponse:
+    async def initialize(self, protocol_version: int, client_capabilities: acp.ClientCapabilities | None = None,
+                         **kwargs: Any) -> acp.InitializeResponse:
+        session = getattr(client_capabilities, "session", None)
+        self.shows = frozenset(name for name, held in (
+            ("subagents", client_capabilities), ("compaction", session), ("notices", session),
+        ) if getattr(held, name, None) is not None)
+        if (getattr(client_capabilities, "field_meta", None) or {}).get("terminal_output") is True:
+            self.shows |= {"terminal_output"}
         return acp.InitializeResponse(
             protocol_version=1,
             agent_info=acp.Implementation(name="js", version=version("js")),
             agent_capabilities=acp.AgentCapabilities(
                 mcp_capabilities=acp.McpCapabilities(http=True),
-                session_capabilities=acp.SessionCapabilities(resume=acp.SessionResumeCapabilities()),
+                load_session=True,
+                session_capabilities=acp.SessionCapabilities(
+                    resume=acp.SessionResumeCapabilities(), list=acp.SessionListCapabilities(),
+                    fork=acp.SessionForkCapabilities(), delete=acp.SessionDeleteCapabilities(), close=acp.SessionCloseCapabilities()),
                 prompt_capabilities=acp.PromptCapabilities(embedded_context=True, image=True),
             ),
         )
@@ -319,78 +375,141 @@ class Agent:
         path = _cwd(cwd)
         servers = _servers(mcp_servers or [])
         session_id = uuid4().hex
+        chat = acp_sessions.marker(path, session_id)
         try:
-            _session_marker(path, session_id).mkdir(parents=True)
+            chat.mkdir(parents=True)
         except OSError as exc:
             raise RequestError.internal_error({"message": f"Could not save ACP session: {exc}"}) from exc
-        self.sessions[session_id] = Session(path, servers)
-        return acp.NewSessionResponse(session_id=session_id, config_options=self._model_options(path, MODEL_VALUE))
+        session = self.sessions[session_id] = Session(path, servers)
+        self._tell_commands(session_id, path)
+        return acp.NewSessionResponse(session_id=session_id, config_options=self._options(session, chat))
 
     async def resume_session(
         self, session_id: str, cwd: str, mcp_servers: list | None = None, **kwargs: Any,
     ) -> acp.ResumeSessionResponse:
+        options = self._reopen(session_id, _cwd(cwd), mcp_servers)
+        self._tell_commands(session_id, _cwd(cwd))
+        return acp.ResumeSessionResponse(config_options=options)
+
+    async def load_session(
+        self, session_id: str, cwd: str, mcp_servers: list | None = None, **kwargs: Any,
+    ) -> acp.LoadSessionResponse:
         path = _cwd(cwd)
-        if not re.fullmatch(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", session_id):
-            raise RequestError.invalid_params({"message": "Invalid ACP session ID"})
-        if not _session_marker(path, session_id).is_dir():
+        options = self._reopen(session_id, path, mcp_servers)
+        await acp_sessions.replay(acp_sessions.marker(path, session_id),
+                                  TurnUpdates(self.connection, session_id, path, shows=self.shows))
+        self._tell_commands(session_id, path)
+        return acp.LoadSessionResponse(config_options=options)
+
+    async def fork_session(
+        self, session_id: str, cwd: str, cursor_id: str | None = None, mcp_servers: list | None = None, **kwargs: Any,
+    ) -> acp.ForkSessionResponse:
+        if cursor_id is not None:
+            raise RequestError.invalid_params({"message": "js forks a session at its end"})
+        path, servers = _cwd(cwd), _servers(mcp_servers or [])
+        source = self.sessions.get(session_id)
+        chat = acp_sessions.marker(source.cwd if source is not None else path, session_id)
+        if not chat.is_dir():
             raise RequestError.resource_not_found(session_id)
-        _restored(_session_marker(path, session_id))
+        forked = uuid4().hex
+        copy = acp_sessions.marker(path, forked)
+        await asyncio.to_thread(acp_sessions.fork, _restored(chat), copy, path)
+        session = self.sessions[forked] = Session(path, servers)
+        self._tell_commands(forked, path)
+        return acp.ForkSessionResponse(session_id=forked, config_options=self._options(session, copy))
+
+    async def list_sessions(self, cwd: str | None = None, cursor: str | None = None,
+                            **kwargs: Any) -> acp.ListSessionsResponse:
+        return await asyncio.to_thread(acp_sessions.listed, cwd, cursor)
+
+    async def close_session(self, session_id: str, **kwargs: Any) -> acp.CloseSessionResponse:
+        """Stop the session's turn and forget the session: it can be resumed."""
+        session = self.sessions.pop(session_id, None)
+        if session is not None and (turn := session.turn) is not None and not turn.done():
+            if session.stop is not None:
+                session.stop.cancel()
+            self._stop(session)
+            await asyncio.wait({turn})
+        return acp.CloseSessionResponse()
+
+    async def delete_session(self, session_id: str, **kwargs: Any) -> acp.DeleteSessionResponse:
+        """Take a session off `session/list`. js keeps the chat, unless it is empty."""
+        session = self.sessions.get(session_id)
+        await self.close_session(session_id)
+        chat = acp_sessions.find(session_id) if session is None else acp_sessions.marker(session.cwd, session_id)
+        if chat is not None:
+            acp_sessions.hide(chat)
+        return acp.DeleteSessionResponse()
+
+    def _reopen(self, session_id: str, path: Path, mcp_servers: list | None) -> list[acp.SessionConfigOptionSelect]:
+        """Take up a saved chat: its options."""
+        chat = acp_sessions.marker(path, session_id)
+        # A turn runs in the project of its folder.
+        if not chat.is_dir() or chat.parent != session_store.project_folder(path):
+            raise RequestError.resource_not_found(session_id)
+        _restored(chat)
         session = self.sessions.get(session_id)
         if session and session.turn is not None and not session.turn.done():
             raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
-        self.sessions[session_id] = Session(path, _servers(mcp_servers or []))
-        return acp.ResumeSessionResponse(config_options=self._model_options(
-            path, _saved_model(_session_marker(path, session_id)),
-        ))
+        session = self.sessions[session_id] = Session(path, _servers(mcp_servers or []))
+        return self._options(session, chat)
 
     async def set_config_option(
         self, config_id: str, session_id: str, value: str | bool, **kwargs: Any,
     ) -> acp.SetSessionConfigOptionResponse:
         session = self.sessions.get(session_id)
-        if session is None or config_id != MODEL_CONFIG_ID or not isinstance(value, str):
-            raise RequestError.invalid_params({"message": "Unknown session, config option or value"})
-        marker = _restored(_session_marker(session.cwd, session_id))
+        if session is None or not isinstance(value, str):
+            raise RequestError.invalid_params({"message": "Unknown session or value"})
+        marker = _restored(acp_sessions.marker(session.cwd, session_id))
         with _session_lock(marker) as fd:
-            options = self._model_options(session.cwd, _saved_model(marker))
-            if not any(option.value == value for option in options[0].options):
-                raise RequestError.invalid_params({"message": "Unknown model"})
-            if self.pinned_model is None:
-                data = value.encode("utf-8")
+            options = self._options(session, marker)
+            option = next((each for each in options if each.id == config_id), None)
+            if option is None or not any(each.value == value for each in option.options):
+                raise RequestError.invalid_params({"message": f"Unknown {config_id}: {value}"})
+            if option.current_value != value:
+                # A chat that ran keeps what it ran on: going back to a default is a choice.
+                ran = session_store.session_file_of(marker).is_file()
+                chosen = {key: each for key, each in (_chosen(marker) | {config_id: value}).items()
+                          if ran or each != MODEL_VALUE}
+                data = json.dumps(chosen).encode("utf-8") if chosen else b""
                 os.ftruncate(fd, 0)
                 os.pwrite(fd, data, 0)
                 os.fsync(fd)
-                options[0].current_value = value
+                options = self._options(session, marker)
         return acp.SetSessionConfigOptionResponse(config_options=options)
 
     async def prompt(self, session_id: str, prompt: list, **kwargs: Any) -> acp.PromptResponse:
         session = self.sessions.get(session_id)
         if session is None:
             raise RequestError.invalid_params({"message": "Unknown session"})
-        marker = _restored(_session_marker(session.cwd, session_id))
-        text, files = _prompt_parts(prompt, marker)
+        marker = _restored(acp_sessions.marker(session.cwd, session_id))
+        text, files, typed = _prompt_parts(prompt, marker)
+        cancels = session.cancels
+        if session.stop is not None:
+            # A cancel and then a prompt is the client steering the turn: it
+            # goes on with the prompt, unless it was idle and has ended.
+            await self._at_rest(session)
+        if session.cancelled and session.turn is not None:
+            # Too late to steer it: it is being stopped.
+            await asyncio.wait({session.turn})
         if session.turn is not None and not session.turn.done():
             if session.stop is None:
                 raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
-            # A cancel and then a prompt is the client steering the turn: the
-            # turn goes on and takes the prompt at its next tool boundary.
             session.stop.cancel()
             session.stop = None
-            await session.steers.steer(text, files)
             await session.updates.resume()
+            await session.steers.steer(text, files, typed)
         else:
             if session.stop is not None:
                 # The turn that cancel was for has ended: its timer is not this turn's.
                 session.stop.cancel()
                 session.stop = None
-            if session.updates is not None:
-                # What the last turn said after its prompt request was answered.
-                await session.updates.resume()
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False
-            session.updates = TurnUpdates(self.connection, session_id, session.cwd)
+            session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.shows)
             session.steers = TurnInput()
-            session.turn = asyncio.create_task(self._turns(session, session_id, text, files, marker))
+            session.turn = asyncio.create_task(self._turns(session, session_id, text, files, typed, marker))
 
             def ended(turn: asyncio.Task) -> None:
                 held.close()
@@ -398,46 +517,51 @@ class Agent:
                     turn.exception()  # a turn no request is waiting on still ends observed
 
             session.turn.add_done_callback(ended)
+        if session.cancels != cancels:
+            holding = asyncio.create_task(self._hold(session))
+            self._telling.add(holding)
+            holding.add_done_callback(self._telling.discard)
         return await self._follow(session)
 
     async def _turns(self, session: Session, session_id: str, text: str, files: list[str],
-                     marker: Path) -> None:
+                     typed: str, marker: Path) -> None:
         """The turn of ``text`` and ``files``, then one more for each steer no worker took:
         it came after the last tool boundary."""
         from .acp_turn import run_turn
 
         updates, steers = session.updates, session.steers
-        options = self.options
-        if self.pinned_model is None and (model := _saved_model(marker)) != MODEL_VALUE:
-            options = [*options, f"--model={model}"]
+        # A terminal may have put the chat on others since.
+        told, options = session.options, self._flags(session.cwd, marker)
+        if (now := self._options(session, marker)) != told:
+            await self.connection.session_update(session_id=session_id, update=acp.ConfigOptionUpdate(config_options=now))
         try:
             while True:
                 await run_turn(
-                    cwd=session.cwd, session_id=session_id, text=text, options=options,
+                    cwd=session.cwd, session_id=marker.name, text=text, options=options,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
-                    steers=steers, files=files,
+                    steers=steers, files=files, typed=typed,
                 )
                 if not steers.waiting:
                     return
-                text, files = steers.take_waiting()
+                text, files, typed = steers.take_waiting()
         except asyncio.CancelledError:
-            updates.held = None
             with suppress(Exception):
+                await updates.send_held()
                 await updates.finish_pending("Cancelled")
             raise
 
     async def _follow(self, session: Session) -> acp.PromptResponse:
         """The response of a prompt request to the session's running turn."""
-        turn, updates = session.turn, session.updates
-        session.released = released = asyncio.Event()
-        let_go = asyncio.create_task(released.wait())
+        turn, updates, steers = session.turn, session.updates, session.steers
+        held = asyncio.create_task(steers.held.wait())
         try:
-            await asyncio.wait({turn, let_go}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({turn, held}, return_when=asyncio.FIRST_COMPLETED)
             if not turn.done():
                 return acp.PromptResponse(stop_reason="cancelled")
             await turn
             await updates.finish_pending("Turn ended before the tool returned")
-            return acp.PromptResponse(stop_reason=updates.stop_reason)
+            return acp.PromptResponse(stop_reason="cancelled" if steers.holding else updates.stop_reason,
+                                      usage=updates.usage)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
                 if not turn.cancelling():
@@ -450,9 +574,11 @@ class Agent:
             return acp.PromptResponse(stop_reason="cancelled")
         except Exception as exc:
             await updates.finish_pending("Turn failed")
-            raise RequestError(-32603, _preview(str(exc)) or "js turn failed") from exc
+            if steers.holding:
+                return acp.PromptResponse(stop_reason="cancelled")
+            raise TurnFailed(-32603, str(exc)[:ERROR_CHARS] or "js turn failed") from exc
         finally:
-            let_go.cancel()
+            held.cancel()
             if session.turn is turn and turn.done():
                 session.turn = None
 
@@ -465,22 +591,44 @@ class Agent:
             session.cancelled = True
             turn.cancel()
 
+    @staticmethod
+    async def _at_rest(session: Session) -> None:
+        """Wait until the turn a cancel was for has ended or stands still."""
+        if session.turn is None:
+            return
+        held = asyncio.create_task(session.steers.held.wait())
+        try:
+            await asyncio.wait({held, session.turn}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            held.cancel()
+
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
-        """End the session's turn, unless a prompt comes within ACP_STEER_TIMEOUT
-        seconds: the protocol has no steer, so a client that steers sends a
-        cancel and then the prompt. The open prompt request is answered now."""
-        session = self.sessions.get(session_id)
-        if (session is None or session.turn is None or session.turn.done()
-                or session.cancelled or session.stop is not None):
+        """Stop the session's turn: no model call and no tool starts after
+        this. The protocol has no steer, so a client that steers sends a cancel
+        and then the prompt: what is running, a tool or a subagent, goes on for
+        ACP_STEER_TIMEOUT seconds, and the open prompt request is answered at
+        once. With nothing running the turn ends, and then it is answered."""
+        if (session := self.sessions.get(session_id)) is not None:
+            session.cancels += 1
+            await self._hold(session)
+
+    async def _hold(self, session: Session) -> None:
+        """Let the session's turn start nothing more, and end it when no prompt comes."""
+        if session.turn is None or session.turn.done() or session.cancelled or session.stop is not None:
             return
         wait = int(settings.knob(run_settings(session.cwd), "ACP_STEER_TIMEOUT"))
         if wait <= 0:
             self._stop(session)
             return
-        session.updates.held = []
-        session.stop = asyncio.get_running_loop().call_later(wait, self._stop, session, session.turn)
-        if session.released is not None:
-            session.released.set()
+        loop, turn, updates, steers = asyncio.get_running_loop(), session.turn, session.updates, session.steers
+        session.stop = loop.call_later(HOLD_SECONDS, self._stop, session, turn)
+        updates.quiet.set()
+        await steers.hold(updates.running)
+        stopping = session.stop
+        await self._at_rest(session)
+        if session.stop is stopping and not turn.done():
+            stopping.cancel()
+            session.stop = loop.call_later(wait, self._stop, session, turn)
 
 
 async def _serve(options: list[str]) -> int:

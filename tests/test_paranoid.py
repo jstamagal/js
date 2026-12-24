@@ -1,4 +1,4 @@
-"""PARANOID_MODE where js reads it outside a turn: js --login and install."""
+"""PARANOID_MODE where js reads it outside a turn: js auth login and install."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def test_login_test_request_carries_extra_headers_and_the_scrub_header(monkeypat
         sent.update(kwargs)
         return SimpleNamespace(text="2")
 
-    # js --login opencode-go opens the saved login's details; t sends the
+    # js auth login opencode-go opens the saved login's details; t sends the
     # test request to its model.
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk",
                                    provider_headers={"X-Saved": "1"}))
@@ -47,7 +47,7 @@ def test_login_test_request_carries_extra_headers_and_the_scrub_header(monkeypat
     monkeypatch.setattr(login_cli.model_client, "stream_model", fake_stream_model)
     _at_a_terminal(monkeypatch)
     drive(monkeypatch, "t" + DRAW + DRAW + ESC + DRAW + ESC + DRAW + "q")
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert cli.main(["auth", "login", "opencode-go"]) == 0
     assert sent["model_id"] == "m"
     assert sent["provider_headers"] == {"X-Saved": "1", "X-Pool": "fofa", "X-JS-Scrub": "on"}
 
@@ -79,7 +79,7 @@ def test_project_jsrc_paranoid_mode_masks_login_keys(monkeypatch, tmp_path: Path
     (project / ".git").mkdir()
     (project / ".js" / "jsrc").write_text("set PARANOID_MODE on\n")
     monkeypatch.chdir(project)
-    assert _login_key_as_shown(monkeypatch, "--login", "openai") != "sk-1234567890abcd"
+    assert _login_key_as_shown(monkeypatch, "auth", "login", "openai") != "sk-1234567890abcd"
 
 
 SENTINEL = "SENTINEL-SECRET-4417"
@@ -110,16 +110,10 @@ def test_every_secret_setting_is_masked_everywhere_settings_are_shown():
         assert not any(SENTINEL in line for line in printed), key
 
 
-def test_an_extra_on_the_login_command_line_masks_the_login_screens(monkeypatch, tmp_path: Path):
-    from js import config
-
-    monkeypatch.delenv("JS_PARANOID_MODE", raising=False)
+def test_the_environment_masks_the_login_screens(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
     monkeypatch.chdir(tmp_path)
-    try:
-        shown = _login_key_as_shown(monkeypatch, "--extra", "PARANOID_MODE=on", "--login=openai")
-    finally:
-        config.set_invocation(config.InvocationSources())
-    assert shown != "sk-1234567890abcd"
+    assert _login_key_as_shown(monkeypatch, "auth", "login", "openai") != "sk-1234567890abcd"
 
 
 BAD_SECRET_VALUES = {
@@ -177,7 +171,7 @@ def test_login_test_request_carries_extra_headers_and_the_scrub_header_without_a
                                    provider_headers={"X-Saved": "1"}))
     monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (["m"], {}))
     monkeypatch.setattr(model_client, "stream_model", fake_stream_model)
-    assert cli.main(["--login", "opencode-go", "--test", "--non-interactive"]) == 0
+    assert cli.main(["auth", "login", "opencode-go", "--test", "--non-interactive"]) == 0
     assert sent["model_id"] == "m"
     assert sent["provider_headers"] == {"X-Saved": "1", "X-Pool": "fofa", "X-JS-Scrub": "on"}
 
@@ -201,7 +195,7 @@ def test_project_jsrc_paranoid_mode_masks_login_keys_without_a_screen(monkeypatc
     (project / ".git").mkdir()
     (project / ".js" / "jsrc").write_text("set PARANOID_MODE on\n")
     monkeypatch.chdir(project)
-    assert _flag_login_key_as_shown(monkeypatch, capsys, "--login", "openai") != "sk-1234567890abcd"
+    assert _flag_login_key_as_shown(monkeypatch, capsys, "auth", "login", "openai") != "sk-1234567890abcd"
 
 
 SENTINEL = "SENTINEL-SECRET-4417"
@@ -217,16 +211,10 @@ SECRET_SAMPLES = {
 }
 
 
-def test_an_extra_on_the_login_command_line_masks_a_flag_login(monkeypatch, capsys, tmp_path: Path):
-    from js import config
-
-    monkeypatch.delenv("JS_PARANOID_MODE", raising=False)
+def test_the_environment_masks_a_flag_login(monkeypatch, capsys, tmp_path: Path):
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
     monkeypatch.chdir(tmp_path)
-    try:
-        shown = _flag_login_key_as_shown(monkeypatch, capsys, "--extra", "PARANOID_MODE=on", "--login=openai")
-    finally:
-        config.set_invocation(config.InvocationSources())
-    assert shown != "sk-1234567890abcd"
+    assert _flag_login_key_as_shown(monkeypatch, capsys, "auth", "login", "openai") != "sk-1234567890abcd"
 
 
 BAD_SECRET_VALUES = {

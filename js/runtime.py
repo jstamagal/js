@@ -227,10 +227,11 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.vision_enabled = context.config.vision_enabled
     # Subagents started through this context answer to this turn's tool_call guards.
     context.tool_call_hooks = event_hooks
-    # Each turn owns its cancellation scope; child decisions also pass through
-    # the parent's approval on the parent's loop.
+    # Each turn owns its cancellation scope. A subagent asks what its parent
+    # asks, on the parent's loop, and goes on asking when the parent's turn is
+    # cut: it runs on.
     if isinstance(approve, event_mod.Approval):
-        context.tool_approval = event_mod.Approval(approve.refusal, approve.loop)
+        context.tool_approval = event_mod.Approval(approve.approve, approve.loop)
     else:
         context.tool_approval = (None if approve is None
                                  else event_mod.Approval(approve, asyncio.get_running_loop()))
@@ -270,7 +271,7 @@ def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolCont
         thinking_budget=request.thinking_budget, provider_extra=request.extra,
         sampling=request.sampling, cache_key=request.cache_key, settings=request.settings))
     bits = [f"host={socket.gethostname()}",
-            f"model={model}",
+            f"model={routing.shown_model(context.config, model, provider_id)}",
             f"key={key_state}",
             f"wire={routing.resolve_wire(provider_id).name}",
             f"provider={provider_label}",
@@ -428,7 +429,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             pending_calls[index] = replace(pc, validation_error=refusal, refused=True)
             telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, refusal=refusal)
         elif pc.validation_error is None and context.tool_approval is not None:
-            refusal = await context.tool_approval.refusal(call)
+            refusal = await context.tool_approval.refusal(context.asked(call))
             if refusal is not None:
                 pending_calls[index] = replace(pc, validation_error=refusal, refused=True)
                 telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, via="approval", refusal=refusal)

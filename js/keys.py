@@ -62,6 +62,11 @@ ACTIONS: tuple[Action, ...] = (
     Action("redraw", SCREEN, (("c-l",),), msgs.KEY_ACTION_REDRAW.words),
     Action("scroll_up", SCREEN, (("pageup",),), msgs.KEY_ACTION_SCROLL_UP.words),
     Action("scroll_down", SCREEN, (("pagedown",),), msgs.KEY_ACTION_SCROLL_DOWN.words),
+    Action("scroll_half_up", SCREEN, (("escape", "pageup"),), msgs.KEY_ACTION_SCROLL_HALF_UP.words),
+    Action("scroll_half_down", SCREEN, (("escape", "pagedown"),), msgs.KEY_ACTION_SCROLL_HALF_DOWN.words),
+    Action("scroll_line_up", SCREEN, (("c-up",),), msgs.KEY_ACTION_SCROLL_LINE_UP.words),
+    Action("scroll_line_down", SCREEN, (("c-down",),), msgs.KEY_ACTION_SCROLL_LINE_DOWN.words),
+    Action("scroll_reply", SCREEN, (("escape", "home"),), msgs.KEY_ACTION_SCROLL_REPLY.words),
     Action("complete", SCREEN, (("tab",),), msgs.KEY_ACTION_COMPLETE.words),
     # Window chords start with Ctrl-W; on its own it still deletes a word.
     *(Action(f"window_{n}", SCREEN, (("c-w", str(n)),), functools.partial(msgs.KEY_ACTION_WINDOW.words, n=n))
@@ -85,7 +90,8 @@ ACTION_BY_NAME: dict[str, Action] = {action.name: action for action in ACTIONS}
 # key, then the keys that act on the window on screen.
 WINDOW_KEYS: tuple[str, ...] = (
     *(action.name for action in ACTIONS if action.name.startswith("window_")),
-    "agents", "interrupt", "scroll_up", "scroll_down",
+    "agents", "interrupt", "scroll_up", "scroll_down", "scroll_half_up", "scroll_half_down",
+    "scroll_line_up", "scroll_line_down", "scroll_reply",
     "fold_toggle", "fold_previous", "fold_next", "fold_all",
 )
 

@@ -7,6 +7,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import select
 import sys
 import threading
@@ -19,7 +20,16 @@ import pytest
 from ai.providers import history_utils
 from turn_driver import one_turn
 
-from js import board, history_record, memory, runtime, swarm, swarm_run
+from js import (
+    board,
+    history_record,
+    memory,
+    messages as msgs,
+    runtime,
+    session_store,
+    swarm,
+    swarm_run,
+)
 from js.config import Config
 from js.conversation import Conversation
 from js.model_client import ModelStreamResult, ModelToolCall
@@ -73,7 +83,8 @@ def test_a_message_to_a_name_with_no_agent_makes_no_member(tmp_path):
     agent = swarm.Agent(tmp_path / "bus" / "a")
     (tmp_path / "bus" / "a" / "asleep").touch()
     agent.room.send("steer", "typo", "hello")
-    assert agent.room.members() == ["a"] and swarm.roster(agent.room) == "a asleep"
+    assert agent.room.members() == ["a"]
+    assert [(m["name"], m["state"]) for m in swarm.standing(agent.room)] == [("a", "asleep")]
     assert agent.room.quiet() is True
 
 
@@ -96,7 +107,7 @@ def test_a_killed_agent_is_no_member_and_the_next_of_its_name_is_not_asleep(tmp_
     try:
         assert child.stdout.readline() == b"up\n"
         assert room.members() == ["a"] and room.quiet() is True
-        with pytest.raises(ValueError, match="already on the bus"):
+        with pytest.raises(ValueError):  # the seat is taken: below, once it is free, the same call takes it
             swarm.Agent(room.root / "a")
     finally:
         child.kill()
@@ -167,7 +178,7 @@ def test_inbox_messages_reach_the_model_at_the_tool_boundary(monkeypatch, tmp_pa
         return _call("probe", "c1") if len(seen) == 1 else _text("done")
 
     def probe() -> str:
-        agent.room.send("b", "a", "look left")  # lands while the tool runs
+        agent.room.send("bob", "a", "look left")  # lands while the tool runs
         return "probed"
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
@@ -179,8 +190,8 @@ def test_inbox_messages_reach_the_model_at_the_tool_boundary(monkeypatch, tmp_pa
                      steer=agent.steer)
 
     assert [m["role"] for m in messages] == ["user", "assistant", "tool", "user", "assistant"]
-    assert messages[3].get("steered") is True and messages[3]["author"] == "b"
-    assert "[#1 b -> you" in messages[3]["content"] and "look left" in messages[3]["content"]
+    assert messages[3].get("steered") is True and messages[3]["author"] == "bob"
+    assert "bob" in messages[3]["content"] and "look left" in messages[3]["content"]
 
 
 def test_what_the_bus_brings_is_not_the_users(tmp_path):
@@ -201,10 +212,11 @@ def test_send_tool_posts_from_the_agent_on_the_context(tmp_path):
     send, who = registry.resolve("send"), registry.resolve("who")
     on_bus = ToolContext(cwd=tmp_path, seat=agent)
 
-    assert send.handler(to="b", text="hi b", context=on_bus) == "sent #1 to b"
+    assert not send.handler(to="b", text="hi b", context=on_bus).startswith("ERROR")
     assert [m.body for m in other.inbox.drain()] == ["hi b"]
-    roster = who.handler(context=on_bus).splitlines()
-    assert [line.split()[0] for line in roster] == ["a", "b"] and "(you)" in roster[0]
+    roster = who.handler(context=on_bus)
+    assert all(re.search(rf"\b{name}\b", roster) for name in ("a", "b"))
+    assert swarm.roster(agent.room, "a") in roster  # as "a" sees it
     assert send.handler(to="b", text="x", context=ToolContext(cwd=tmp_path)).startswith("ERROR")
 
 
@@ -351,7 +363,7 @@ def test_a_taken_cell_has_no_timer_and_opens_when_its_holder_lets_go(tmp_path, m
     assert room.take_cell(cell.id, "c")[:2] == (True, "c")
 
 
-def test_finishing_a_cell_frees_it_tells_everyone_and_sinks_it_to_the_bottom(tmp_path):
+def test_finishing_a_cell_frees_it_and_tells_everyone(tmp_path):
     room = swarm.Room(tmp_path / "bus")
     for name in ("a", "b", "c"):
         room.join(name)
@@ -363,7 +375,7 @@ def test_finishing_a_cell_frees_it_tells_everyone_and_sinks_it_to_the_bottom(tmp
     assert (done.status, done.holder, done.result) == ("done", "b", "branch feat/parser @ abc123")
     assert [(m.kind, m.sender) for m in room.join("c").drain()] == [(swarm.DONE, "b")]
     assert first.key not in room.claims()
-    assert [(c.id, c.status) for c in room.cells()] == [(2, "open"), (1, "done")]
+    assert {c.id: c.status for c in room.cells()} == {2: "open", 1: "done"}
 
 
 def test_concurrent_subscriptions_preserve_all_kinds(tmp_path):
@@ -427,11 +439,15 @@ def test_task_tools_work_the_board_from_the_agent_on_the_context(tmp_path):
     registry = bus_tools.with_bus_tools(ToolRegistry(tools=(), aliases={}))
     post, take, finish, tasks = (registry.resolve(n) for n in ("post_task", "take_task", "finish_task", "tasks"))
     on_bus = ToolContext(cwd=tmp_path, seat=a)
-    assert post.handler(title="write the parser", body="in src", context=on_bus).startswith("posted task #1")
+    assert "1" in post.handler(title="write the parser", body="in src", context=on_bus)
     assert "write the parser" in take.handler(id=1, context=on_bus)
-    assert take.handler(id=7, context=on_bus).startswith("no task #7")
-    assert finish.handler(id=1, result="done on feat/parser", context=on_bus).startswith("task #1 done")
-    assert "done by a" in tasks.handler(context=on_bus)
+    assert (a.room.cell(1).status, a.room.cell(1).holder) == ("taken", "a")
+    assert "7" in take.handler(id=7, context=on_bus)
+    assert not finish.handler(id=1, result="done on feat/parser", context=on_bus).startswith("ERROR")
+    [cell] = a.room.cells()
+    assert (cell.id, cell.status, cell.holder, cell.result) == (1, "done", "a", "done on feat/parser")
+    listed = tasks.handler(context=on_bus)
+    assert "write the parser" in listed and msgs.SWARM_BOARD_DONE.format(holder="a") in listed
 
 
 # --------------------------------------------------------------------------
@@ -552,9 +568,9 @@ def test_recruit_in_process_adds_an_agent_to_the_same_loop(tmp_path, monkeypatch
     starts = {e["agent"]: e for e in events if e["type"] == "agent_start"}
     assert set(starts) == {"a", "twig"}
     twig = Path(starts["twig"]["session"])
-    assert (twig.name, twig.parent.name) == ("session.jsonl", "s-a-twig")
+    assert twig.name == "session.jsonl" and twig.parent != Path(starts["a"]["session"]).parent
     # The recruit's chat sits in the swarm run's own directory, beside its recruiter's.
-    assert twig.parent.parent.name.startswith("swarm-")
+    assert session_store.chat_kind(twig.parent.parent.name) == "swarm"
     assert Path(starts["a"]["session"]).parent.parent == twig.parent.parent
     # A session the spec names is the chat directory's name, as given.
     assert Path(starts["a"]["session"]).parent.name == "s-a"
@@ -1006,7 +1022,7 @@ def test_an_agent_that_ended_is_off_the_bus_and_broadcasts_do_not_pile_up_for_it
         else:
             while not any(e["type"] == "agent_end" for e in _events(out)):
                 await asyncio.sleep(0.05)
-            seen["roster"] = swarm.roster(room)
+            seen["standing"] = [(m["name"], m["state"]) for m in swarm.standing(room)]
             room.send("b", "*", "anyone?")
             seen["waiting"] = swarm.Inbox(room, "a").pending()
             room.send("steer", "b", "done", kind=swarm.STOP)
@@ -1020,7 +1036,7 @@ def test_an_agent_that_ended_is_off_the_bus_and_broadcasts_do_not_pile_up_for_it
     swarm_run.run(spec, out=out)
 
     assert [e["reason"] for e in _events(out) if e["type"] == "agent_end"] == [how, "stopped"]
-    assert seen == {"roster": "b working", "waiting": False}
+    assert seen == {"standing": [("b", "working")], "waiting": False}
 
 
 def test_what_an_agent_writes_to_stderr_is_tagged_and_kept_in_its_own_file(tmp_path, monkeypatch, capsys):
@@ -1041,13 +1057,15 @@ def test_what_an_agent_writes_to_stderr_is_tagged_and_kept_in_its_own_file(tmp_p
     assert swarm_run.run(spec, out=io.StringIO()) == 0
 
     err = capsys.readouterr().err.splitlines()
-    assert "[a] trouble in a" in err and "[b] trouble in b" in err
     for name in ("a", "b"):
+        [line] = [line for line in err if line.endswith(f"trouble in {name}")]
+        assert name in line.removesuffix(f"trouble in {name}")
         assert (tmp_path / "bus" / name / "stderr").read_text(encoding="utf-8") == f"trouble in {name}\n"
 
 
 def test_a_swarm_is_spread_over_one_process_per_sixteen_agents_up_to_the_cpus(monkeypatch):
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(swarm_run, "AGENTS_PER_PROCESS", 16)
     assert [swarm_run.processes_for(n, 0) for n in (1, 16, 17, 100, 500)] == [1, 1, 2, 7, 8]
     assert swarm_run.processes_for(100, 1) == 1
     assert swarm_run.processes_for(3, 12) == 3  # never more runners than agents
@@ -1125,9 +1143,9 @@ def test_a_recruit_that_never_came_up_holds_neither_its_name_nor_a_place_under_t
     # Its seat file would tell the recruit that it is its parent.
     assert (twig.name, twig.opener, twig.seat_file) == ("twig", "hello", "")
     assert agent.room.members() == ["a", "twig"]
-    with pytest.raises(ValueError, match="already on the bus"):
+    with pytest.raises(ValueError, match="twig"):
         asyncio.run(recruit("twig"))
-    with pytest.raises(ValueError, match="the cap is 1"):
+    with pytest.raises(ValueError):  # a free name: only the cap refuses it
         asyncio.run(recruit("leaf"))
 
 

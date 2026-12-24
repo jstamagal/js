@@ -7,13 +7,14 @@ from __future__ import annotations
 import datetime as dt
 import fcntl
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from js import bump_deps, cli, paths, schedule_cli
+from js import bump_deps, cli, messages as msgs, paths, schedule_cli
 
 PYPROJECT = """[project]
 name = "js"
@@ -136,6 +137,7 @@ def _left(world) -> tuple[list[str], list[Path]]:
 
 
 def test_a_green_bump_lands_on_main_and_is_pushed(world, capsys):
+    before = world["threads"].read_text()
     assert _bump(world) == 0
     out = capsys.readouterr().out
     repo = world["repo"]
@@ -149,14 +151,15 @@ def test_a_green_bump_lands_on_main_and_is_pushed(world, capsys):
     assert '"pyyaml>=6.0"' in pyproject and "\"pytest>=9.0; sys_platform != 'android'\"" in pyproject
     assert (repo / "uv.lock").read_text() == _lock(NEW)
     message = _git(repo, "log", "-1", "--format=%B")
-    assert message.startswith("Bump dependencies\n\n")
-    assert "\nrich 1.0 → 2.0" in message.replace(", ", "\n") and "httpx>=0.30.1" in message and "Version 0.2.8" in message
+    assert message.startswith(msgs.BUMP_COMMIT_SUBJECT.text() + "\n\n")
+    assert msgs.BUMP_CHANGE.text(name="rich", old="1.0", new="2.0") in message
+    assert "httpx>=0.30.1" in message and "0.2.8" in message
     assert _git(repo, "show", "--name-only", "--format=", "main").splitlines() == ["pyproject.toml", "uv.lock"]
     just = (world["state"] / "just.calls").read_text()
     assert " lint\n" in just and " test-all --force\n" in just and "install" not in just
-    assert "the js launcher does not run" in out
+    assert msgs.BUMP_INSTALL_SKIPPED.words(repo=repo) in out
     assert _left(world) == ([], [])
-    assert "failed" not in world["threads"].read_text()
+    assert world["threads"].read_text() == before
 
 
 def test_just_install_runs_when_the_launcher_runs_the_checkout(world):
@@ -177,15 +180,17 @@ def test_a_failing_test_lands_nothing_and_names_the_package(world, capsys, monke
     after = world["threads"].read_text()
     assert after.startswith(before + "\n")
     [line] = after[len(before) + 1:].splitlines()
-    today = dt.date.today().isoformat()
-    assert line.startswith(f"- {today} ")
-    assert "monthly dependency bump failed, nothing landed: tests fail with rich 1.0 → 2.0:" in line
-    assert "tests/test_render.py::test_rich_table, tests/test_render.py::test_rich_markup[x]" in line
+    assert dt.date.today().isoformat() in line
+    tests = ["tests/test_render.py::test_rich_table", "tests/test_render.py::test_rich_markup[x]"]
+    assert all(test in line for test in tests)
+    rich = msgs.BUMP_CHANGE.text(name="rich", old="1.0", new="2.0")
+    what = msgs.BUMP_TESTS_FAIL.text(culprits=msgs.BUMP_WITH.text(packages=rich), tests=bump_deps.listed(tests))
+    assert what in line
     assert "httpx" not in line
     calls = (world["state"] / "uv.calls").read_text()
     assert "lock --upgrade-package httpx" in calls and "lock --upgrade-package rich" in calls
     assert _left(world) == ([], [])
-    assert "nothing landed" in capsys.readouterr().out
+    assert msgs.BUMP_FAILED.words(what=what) in capsys.readouterr().out
 
 
 def test_a_failure_on_main_too_is_said_so(world, monkeypatch):
@@ -194,14 +199,14 @@ def test_a_failure_on_main_too_is_said_so(world, monkeypatch):
     (world["repo"] / "uv.lock").write_text(_lock({**OLD, "rich": "2.0"}))
     _git(world["repo"], "commit", "-qam", "rich 2.0")
     assert _bump(world) == 1
-    assert "tests fail on main without the bump too:" in world["threads"].read_text()
+    assert msgs.BUMP_ON_MAIN.text() in world["threads"].read_text()
 
 
 def test_a_lock_that_does_not_resolve_is_said_and_nothing_lands(world, monkeypatch):
     monkeypatch.setenv("FAKE_LOCK_FAILS", "1")
     assert _bump(world) == 1
-    assert "uv lock --upgrade failed: error: No solution found: because rich>=2 requires markdown-it-py<3" \
-        in world["threads"].read_text()
+    said = "error: No solution found: because rich>=2 requires markdown-it-py<3"
+    assert msgs.BUMP_STEP_FAILED.text(step="uv lock --upgrade", error=said) in world["threads"].read_text()
     assert _git(world["repo"], "rev-parse", "main") == world["base"]
     assert _left(world) == ([], [])
 
@@ -209,7 +214,7 @@ def test_a_lock_that_does_not_resolve_is_said_and_nothing_lands(world, monkeypat
 def test_nothing_outdated_says_so_and_changes_nothing(world, capsys):
     (world["state"] / "new.lock").write_text(_lock(OLD))
     assert _bump(world) == 0
-    assert "Nothing to bump" in capsys.readouterr().out
+    assert msgs.BUMP_NOTHING.words() in capsys.readouterr().out
     assert _git(world["repo"], "rev-parse", "main") == world["base"]
     assert not (world["state"] / "just.calls").exists()
     assert _left(world) == ([], [])
@@ -217,7 +222,7 @@ def test_nothing_outdated_says_so_and_changes_nothing(world, capsys):
 
 def test_a_dry_run_leaves_main_alone(world, capsys):
     assert _bump(world, "--dry-run") == 0
-    assert "Dry run:" in capsys.readouterr().out
+    assert "0.2.8" in capsys.readouterr().out  # the version that passed
     assert _git(world["repo"], "rev-parse", "main") == world["base"]
     assert _git(world["remote"], "rev-parse", "main") == world["base"]
     assert _left(world) == ([], [])
@@ -227,7 +232,7 @@ def test_uncommitted_dependency_edits_in_the_checkout_land_nothing(world):
     (world["repo"] / "pyproject.toml").write_text(PYPROJECT + "# mine\n")
     (world["repo"] / "AGENTS.md").write_text("the owner's edit\n")
     assert _bump(world) == 1
-    assert "has uncommitted changes to pyproject.toml" in world["threads"].read_text()
+    assert msgs.BUMP_DIRTY.text(repo=world["repo"], files="pyproject.toml") in world["threads"].read_text()
     assert _git(world["repo"], "rev-parse", "main") == world["base"]
     assert (world["repo"] / "AGENTS.md").read_text() == "the owner's edit\n"
 
@@ -244,7 +249,8 @@ def test_a_failed_push_puts_main_back(world):
     assert _bump(world) == 1
     assert _git(world["repo"], "rev-parse", "main") == world["base"]
     assert (world["repo"] / "uv.lock").read_text() == _lock(OLD)
-    assert "git push origin main failed, so main is back at" in world["threads"].read_text()
+    said = world["threads"].read_text()
+    assert "gone.git" in said and world["base"][:7] in said  # git's error, and where main is again
 
 
 def test_main_moving_during_the_run_starts_it_over(world, monkeypatch):
@@ -272,7 +278,7 @@ def test_a_second_run_while_one_is_going_does_nothing(world, capsys):
         assert _bump(world) == 0
     finally:
         held.close()
-    assert "already running" in capsys.readouterr().out
+    assert msgs.BUMP_ALREADY_RUNNING.words(pid="?", repo=world["repo"]) in capsys.readouterr().out
     assert not (world["state"] / "uv.calls").exists()
     assert _git(world["repo"], "rev-parse", "main") == world["base"]
 
@@ -290,7 +296,7 @@ def test_the_threads_file_s_directory_is_made(world, monkeypatch):
     monkeypatch.setenv("FAKE_LOCK_FAILS", "1")
     world = {**world, "threads": world["threads"].parent / "new dir" / "threads.md"}
     assert _bump(world) == 1
-    assert world["threads"].read_text().startswith("- ")
+    assert "No solution found" in world["threads"].read_text()
 
 
 def test_a_linked_worktree_is_refused(world):
@@ -298,7 +304,7 @@ def test_a_linked_worktree_is_refused(world):
     _git(world["repo"], "worktree", "add", "-q", "-b", "other", str(linked))
     world = {**world, "repo": linked}
     assert _bump(world) == 1
-    assert "is a linked worktree" in world["threads"].read_text()
+    assert msgs.BUMP_LINKED_WORKTREE.text(path=linked) in world["threads"].read_text()
 
 
 def test_raise_floors_and_version():
@@ -311,8 +317,8 @@ def test_raise_floors_and_version():
 
 
 def test_what_failed_is_read_from_the_output():
-    assert bump_deps.lint_findings("js/a.py:3:8: F401 [*] `os` imported but unused\nFound 1 error.\n") == \
-        ["F401 js/a.py:3"]
+    [finding] = bump_deps.lint_findings("js/a.py:3:8: F401 [*] `os` imported but unused\nFound 1 error.\n")
+    assert {"F401", "js/a.py", "3"} <= set(re.split(r"[\s:]+", finding))
     assert bump_deps.error_of("Resolving\n  × No solution found when resolving dependencies:\n"
                               "  ╰─▶ Because a>2 needs b<1, a>2 is unusable.\n") == \
         "No solution found when resolving dependencies: Because a>2 needs b<1, a>2 is unusable."
@@ -347,19 +353,20 @@ def test_the_monthly_timer(scheduling, capsys):
     _script(scheduling["bin"] / "systemctl", 'printf "%s\\n" "$*" >> "$FAKE_STATE/systemctl.log"')
     assert cli.main(["schedule", "bump-deps"]) == 0
     out = capsys.readouterr().out
-    assert "runs on the 1st of every month at 03:00" in out
-    # the job's output is the service's, not the timer's
-    assert "(journalctl --user -u js-bump-deps)" in out
     units = Path.home() / ".config" / "systemd" / "user"
+    # the job's output is the service's, not the timer's
+    assert msgs.SCHEDULE_DONE_SYSTEMD.words(
+        job="bump-deps", every=msgs.SCHEDULE_MONTHLY.text(), at=schedule_cli.MONTHLY_AT,
+        unit="js-bump-deps.timer", service="js-bump-deps", directory=units) in out
     timer = (units / "js-bump-deps.timer").read_text()
     service = (units / "js-bump-deps.service").read_text()
-    assert "OnCalendar=*-*-1 03:00:00" in timer and "Description=Run js bump-deps on the 1st of every month" in timer
+    assert f"OnCalendar=*-*-1 {schedule_cli.MONTHLY_AT}:00" in timer
     assert f"ExecStart={scheduling['js']} bump-deps\n" in service
     assert str(scheduling["tools"]) in service and str(scheduling["venv"]) not in service
     assert [job.name for job, _ in schedule_cli.systemd_jobs()] == ["bump-deps"]
     assert cli.main(["schedule", "rotate"]) == 0
     rotate = (units / "js-rotate.service").read_text()
-    assert "OnCalendar=*-*-* 05:00:00" in (units / "js-rotate.timer").read_text()
+    assert f"OnCalendar=*-*-* {schedule_cli.DEFAULT_AT}:00" in (units / "js-rotate.timer").read_text()
     assert str(scheduling["tools"]) not in rotate
     assert cli.main(["schedule", "--remove", "bump-deps"]) == 0
     assert not (units / "js-bump-deps.timer").exists()
@@ -378,7 +385,7 @@ esac""")
     capsys.readouterr()
     assert cli.main(["schedule"]) == 0
     out = capsys.readouterr().out
-    assert "bump-deps" in out and "-01 02:30" in out
+    assert "bump-deps" in out and schedule_cli._next_run(2, 30, 1) in out
     assert cli.main(["schedule", "--remove", "bump-deps"]) == 0
     assert store.read_text() == ""
 
@@ -391,7 +398,8 @@ def test_bump_deps_is_not_scheduled_without_a_checkout(scheduling, monkeypatch, 
 
     monkeypatch.setattr(bump_deps, "checkout", none)
     assert cli.main(["schedule", "bump-deps"]) == 1
-    assert "Not scheduled: /x is not the top of a git checkout" in capsys.readouterr().err
+    said = msgs.SCHEDULE_NO_CHECKOUT.text(error="/x is not the top of a git checkout")
+    assert said in capsys.readouterr().err
     assert not (Path.home() / ".config" / "systemd" / "user" / "js-bump-deps.timer").exists()
 
 
@@ -404,4 +412,6 @@ def test_bump_deps_is_not_scheduled_without_a_checkout(scheduling, monkeypatch, 
 ])
 def test_next_run(now, day, expected):
     at = dt.datetime.strptime(now, "%Y-%m-%d %H:%M").astimezone()
-    assert expected in schedule_cli._next_run(3, 0, day, now=at)
+    # However a time is written: as a daily job's is, a minute before it runs.
+    just_before = dt.datetime.strptime(expected, "%Y-%m-%d %H:%M").replace(tzinfo=at.tzinfo) - dt.timedelta(minutes=1)
+    assert schedule_cli._next_run(3, 0, day, now=at) == schedule_cli._next_run(3, 0, now=just_before)

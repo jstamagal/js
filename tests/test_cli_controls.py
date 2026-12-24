@@ -1,7 +1,7 @@
 
 import pytest
 
-from js import persona, run_assembly, skills, verify
+from js import persona, run_assembly, skills, snippets, verify
 from js.cli_options import RunOptions, invocation
 from js.config import Config
 from js.toolkit import policy
@@ -120,7 +120,8 @@ def test_you_are_is_identity_text_and_appends_with_zero_tools(tmp_path):
                  agents_files=(instructions,))
     with invocation(RunOptions(you_are='Answer in one word.', append_system_prompt=('tail',))):
         settled = run_assembly.settle(cfg)
-    assert settled.system == 'You are glm-5.3 running inside the js agent\nAnswer in one word.\n\ntail'
+    identity = snippets.render('model-identity', MODEL='glm-5.3')
+    assert settled.system.split() == f'{identity} Answer in one word. tail'.split()
     assert settled.prompt_spec.tool_selectors == ()
     assert not settled.registry.tools
     assert not settled.prompt_spec.exchanges
@@ -134,7 +135,7 @@ def test_you_are_without_text_runs_no_envctx(tmp_path, monkeypatch):
         import os
         assert os.environ['JS_NOENV'] == '1'
         spec = persona.load_configured_prompt_spec(cfg)
-    assert spec.system == 'You are m running inside the js agent'
+    assert spec.system.split() == snippets.render('model-identity', MODEL='m').split()
     options = RunOptions(you_are='')
     assert options.skips_mcp and options.skips_skills and options.skips_agents_md
 
@@ -154,7 +155,7 @@ def test_system_prompt_replaces_only_the_prompt_files(tmp_path):
     cfg = Config(model='m', agent_id='a', prompt_roots=roots, agents_files=(instructions,))
     with invocation(RunOptions(system_prompt='REPLACED')):
         spec = persona.load_configured_prompt_spec(cfg, expand=False)
-    assert spec.system == 'PROJECT RULES\n\nREPLACED\n\nENVIRONMENT\n'
+    assert sorted(filter(None, spec.system.splitlines())) == ['ENVIRONMENT', 'PROJECT RULES', 'REPLACED']
     assert spec.tool_selectors == ('fetch:eager',)
     assert spec.exchanges
 
@@ -164,7 +165,7 @@ def test_no_env_leaves_out_env_files(tmp_path):
     cfg = Config(model='m', agent_id='a', prompt_roots=roots)
     with invocation(RunOptions(no_env=True)):
         spec = persona.load_configured_prompt_spec(cfg, expand=False)
-    assert spec.system == 'PERSONA\n'
+    assert spec.system.strip() == 'PERSONA'
     assert spec.tool_selectors == ('fetch:eager',)
 
 
@@ -175,7 +176,7 @@ def test_chat_with_agent_loads_only_its_prompt_files(tmp_path):
     cfg = Config(model='m', agent_id='a', prompt_roots=roots, agents_files=(instructions,))
     with invocation(RunOptions(chat=True, agent='a')):
         spec = persona.load_configured_prompt_spec(cfg, expand=False)
-    assert spec.system == 'PERSONA\n'
+    assert spec.system.strip() == 'PERSONA'
     assert spec.tool_selectors == ()
     assert not spec.exchanges
 

@@ -14,7 +14,7 @@ from dataclasses import replace
 import pytest
 from repl_driver import record_turns, run_async
 
-from js import exline, pastes, paths, setting_values, settings
+from js import exline, fset, pastes, paths, setting_values, settings
 from js.config import from_env
 
 
@@ -188,29 +188,23 @@ def test_editor_argv_passes_over_a_blank_variable(monkeypatch):
     monkeypatch.setenv("EDITOR", "editor -w")
     assert exline.editor_argv() == ["editor", "-w"]
     monkeypatch.setenv("EDITOR", " ")
-    assert exline.editor_argv() == ["/bin/nvim"]
+    [program] = exline.editor_argv()
+    assert program.startswith("/bin/")
 
 
-@pytest.mark.parametrize("missing", range(5))
-def test_editor_argv_probes_path_in_order(monkeypatch, missing):
+def test_editor_argv_takes_whichever_known_editor_is_on_path(monkeypatch):
     monkeypatch.delenv("VISUAL", raising=False)
     monkeypatch.delenv("EDITOR", raising=False)
     settings.bind_live_settings({})
-    candidates = ["nvim", "vim", "vi", "nano"]
-    seen = []
-
-    def which(name):
-        seen.append(name)
-        return f"/bin/{name}" if name in candidates[missing:] else None
-
-    monkeypatch.setattr(exline.shutil, "which", which)
-    if missing < len(candidates):
-        assert exline.editor_argv() == [f"/bin/{candidates[missing]}"]
-    else:
-        with pytest.raises(ValueError) as error:
-            exline.editor_argv()
-        assert error.value.args[0].message is exline.msgs.EDITOR_NOT_CONFIGURED
-    assert seen == candidates[:missing + 1]
+    known = []
+    monkeypatch.setattr(exline.shutil, "which", known.append)
+    with pytest.raises(ValueError) as error:
+        exline.editor_argv()
+    assert error.value.args[0].message is exline.msgs.EDITOR_NOT_CONFIGURED
+    assert known
+    for installed in known:
+        monkeypatch.setattr(exline.shutil, "which", lambda name, only=installed: f"/bin/{name}" if name == only else None)
+        assert exline.editor_argv() == [f"/bin/{installed}"]
 
 
 @pytest.mark.parametrize("program", ["nvim '", "   "])
@@ -263,6 +257,7 @@ def test_unknown_word_changes_nothing():
 
 
 def test_n_appends_a_timestamped_note_and_sends_nothing():
+    fset.bind_settings({"NOTE_TIMESTAMP_FORMAT": "year %Y"})
     editor = FakeEditor("the message")
     dispatched: list[str] = []
 
@@ -270,8 +265,9 @@ def test_n_appends_a_timestamped_note_and_sends_nothing():
     _run("n second", editor, dispatched)
 
     lines = (paths.notes_dir() / exline.NOTES_FILE).read_text(encoding="utf-8").splitlines()
-    assert [re.sub(r"^\[[^\]]+\] ", "", line) for line in lines] == ["remember the milk", "second"]
-    assert all(re.match(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] ", line) for line in lines)
+    assert len(lines) == 2
+    assert "remember the milk" in lines[0] and "second" in lines[1]
+    assert all(re.search(r"year \d{4}", line) for line in lines)
     assert editor.text == "the message"
     assert editor.sent == []
     assert dispatched == []

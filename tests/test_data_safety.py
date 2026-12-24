@@ -208,10 +208,10 @@ def test_new_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, monk
 
 def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monkeypatch):
     # The command line as cli dispatched it: run options, and the chat and
-    # agent the new start names for itself. The listing refuses -a and -s
-    # once the command line is recorded.
+    # agent the new start names for itself. --last refuses -s once the
+    # command line is recorded.
     cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high",
-              "-a", "default", "-s", "old-chat", "--list-sessions", "--json"])
+              "-a", "default", "-s", "old-chat", "--last"])
     assert command_line.run_option_words(command_line.INVOKED) == [
         "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high"]
     chat = _chat()
@@ -223,16 +223,14 @@ def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monke
 
     repl_session_commands._cmd_new("", state, cfg)
     repl.exec_session(state.switch_session)
-    repl_session_commands.start_new_chat(state, cfg, "coder")
-    repl.exec_session(state.switch_session)
 
-    for argv, agent in zip(ran, ("agent", "coder"), strict=True):
-        assert argv[argv.index("-a") + 1] == agent and argv.count("-a") == 1
-        assert argv.count("--session") == 1 and "-s" not in argv and "old-chat" not in argv
-        assert argv[argv.index("--session") + 1] != str(chat)
-        assert argv[argv.index("-m") + 1] == "prov/model"
-        assert argv[argv.index("--extra") + 1] == "A=1" and argv[argv.index("--preset") + 1] == "fast"
-        assert argv[argv.index("-r") + 1] == "high"
+    [argv] = ran
+    assert argv[argv.index("-a") + 1] == "agent" and argv.count("-a") == 1
+    assert argv.count("--session") == 1 and "-s" not in argv and "old-chat" not in argv
+    assert argv[argv.index("--session") + 1] != str(chat)
+    assert argv[argv.index("-m") + 1] == "prov/model"
+    assert argv[argv.index("--extra") + 1] == "A=1" and argv[argv.index("--preset") + 1] == "fast"
+    assert argv[argv.index("-r") + 1] == "high"
 
 
 def test_bare_is_carried_as_what_it_stands_for_besides_its_agent():
@@ -276,7 +274,7 @@ def test_a_resumed_acp_session_gets_its_model_from_a_rotated_chat(tmp_path):
     (marker / "model").write_text("chosen/model")
     os.utime(marker / "model", (0, 0))
     archive.archive_file(marker / "model", "xz")
-    assert acp_agent._saved_model(acp_agent._restored(marker)) == "chosen/model"
+    assert acp_agent._chosen(acp_agent._restored(marker)) == {"model": "chosen/model"}
 
 
 # --- js cleanup -------------------------------------------------------------------------

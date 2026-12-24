@@ -6,5 +6,6 @@ import re
 
 
 def without_digest(result: str) -> str:
-    """``result`` without the digest of the worker's board that ends it (`js.board.digest`)."""
-    return re.sub(r"\n\n\S+'s board: ran on [^\n]*(\n[\s\S]*)?$", "", result)
+    """``result`` without the digest of the worker's board (`js.board.digest`), the
+    paragraph that ends it and opens with the worker's handle."""
+    return re.sub(r"\n\n[a-z]+\d+(\.\d+)*\b[^\n]*(\n[\s\S]*)?$", "", result)

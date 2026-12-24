@@ -10,7 +10,7 @@ from repl_driver import run_async, turn_stub
 
 from js import cli
 from js.config import from_env
-from js.memory import append_message, load_replay_messages
+from js.memory import NOT_RECORDED, append_message, load_replay_messages
 
 
 def _session_file(tmp_path):
@@ -45,7 +45,7 @@ def test_interrupt_keeps_partial_work_across_reload(monkeypatch, tmp_path):
     assert [m["role"] for m in reloaded] == ["user", "assistant", "tool"]
     assert reloaded[0]["content"] == "please do the thing"
     assert reloaded[1]["tool_calls"][0]["id"] == "call_1"
-    assert "interrupted" in reloaded[2]["content"].lower()
+    assert reloaded[2]["content"] == NOT_RECORDED
 
 
 def test_turn_persistence_journals_mutated_history_without_overwriting(monkeypatch, tmp_path):

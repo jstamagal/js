@@ -21,7 +21,7 @@ def _message(path: Path, role: str, content: str) -> None:
 
 
 def catalog_sessions() -> list[dict]:
-    """`js --list-sessions --json`: the index caught up, then the binary's list."""
+    """`js sessions --json`: the index caught up, then the binary's list."""
     session_index.catch_up()
     return json.loads(session_binary.run_text(["list", "--home", str(paths.home())]))
 

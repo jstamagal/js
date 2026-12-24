@@ -62,7 +62,7 @@ from . import (
 )
 from .config import Config, apply_route
 from .conversation import Conversation, compact_and_say
-from .routing import ModelRoute
+from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs
 
@@ -88,10 +88,12 @@ class _Launched:
         return self._parent() if self._parent is not None else None
 
 
-def _who(launch: dict) -> str:
+def _who(launch: dict, agent: str = "") -> str:
     """A launched subagent's name as its subagent lines give it: its handle
-    in the task tree and the run's path (`task_jobs.agent_name`)."""
-    return task_jobs.agent_name(launch.get("handle", ""), launch.get("path") or launch["agent"])
+    in the task tree and the run's path (`task_jobs.agent_name`), and the
+    ``agent`` it is now when that is another."""
+    return task_jobs.agent_name(launch.get("handle", ""), launch.get("path") or launch["agent"],
+                                agent if agent != launch["agent"] else "")
 
 
 # The subagent whose run this context is: a window's, or one that ran
@@ -108,7 +110,7 @@ class SubagentWindow(_Launched):
         self.view = view
         # What its subagent_start said of it; None until a subagent runs here.
         self.launch = dict(launch) if launch is not None else None
-        # The agent the next line starts when no subagent runs here yet.
+        # The agent the next line is for, and starts when none ran here yet.
         self.agent = launch["agent"] if launch is not None else agent
         super().__init__("", parent)
         # Lines typed while a turn runs, delivered at its next tool boundary.
@@ -120,7 +122,10 @@ class SubagentWindow(_Launched):
         # Runs one turn on the subagent's session; set once its task has ended.
         self._resume: Callable[[str], Awaitable[None]] | None = None
         self._chat: Conversation | None = None
-        self.first_route: ModelRoute | None = None
+        # The route the owner picked here (`/model`), None when he has not.
+        self.picked_route: ModelRoute | None = None
+        # The last /model here while its model list is read; None once a model was chosen.
+        self.asking: Ask | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
         self.benchmark_dirs: tuple[Path, ...] = ()
@@ -132,7 +137,7 @@ class SubagentWindow(_Launched):
     def who(self) -> str:
         """The window's agent as its subagent lines name it (`_who`), else
         its agent."""
-        return _who(self.launch) if self.launch is not None else self.agent
+        return _who(self.launch, self.agent) if self.launch is not None else self.agent
 
     def label(self) -> str:
         """What the window's agent is for, as its subagent lines say it
@@ -237,19 +242,21 @@ class SubagentWindow(_Launched):
 
     def initial_model_config(self, parent: Config) -> Config:
         """The route this window's first prompt would launch."""
-        if self.first_route is not None:
-            return apply_route(parent, self.first_route, asks=self.first_route.asks)
+        if self.picked_route is not None:
+            return apply_route(parent, self.picked_route, asks=self.picked_route.asks)
         spec = run_assembly.load_spec(subagents.agent_prompt_config(parent, self.agent))
-        model, source = subagents.choose_model(parent, spec, role=subagents.role_of(self.agent, parent))
+        if (role := subagents.role_of(self.agent, parent)) is not None:
+            return apply_route(parent, role, asks=role.asks)
+        model, source = subagents.choose_model(parent, spec)
         return parent if source == "parent" else run_assembly.route(parent, model)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
         chat = self._chat
-        if chat is None:
-            self.first_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
-                                          cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, asks=cfg.asks)
-        else:
+        self.picked_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
+                                       cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, short=cfg.short,
+                                       asks=cfg.asks)
+        if chat is not None:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg
             if (worker := chat.context.task_worker) is not None:
@@ -259,6 +266,35 @@ class SubagentWindow(_Launched):
             if stamp != before and cfg.session_file != Path(os.devnull):
                 record_model_switch(cfg.session_file, stamp=stamp, previous=before)
         self._owner.windows.invalidate()
+
+    def set_agent(self, agent: str) -> None:
+        """The next line here is ``agent``'s, in the conversation there is.
+        It holds the window from this call on, so a line typed next waits."""
+        if self._chat is None:
+            self.agent = agent
+            msgs.say(msgs.WINDOW_AGENT_SET, number=self.number, agent=agent)
+        elif agent == self.agent:
+            msgs.say(msgs.AGENT_OF_WINDOW, number=self.number, agent=agent)
+        else:
+            self.task = self._owner.supervisor.spawn(self._go_on_as(self._chat, agent), kind="subagent",
+                                                     label=f"window {self.number}").task
+
+    async def _go_on_as(self, chat: Conversation, agent: str) -> None:
+        worker = chat.context.task_worker
+        starter = worker.parent.context if worker.parent is not None else self._owner.parent_context()
+        with self.writing():
+            try:
+                with subagents.worker_session(chat.cfg.session_file):
+                    chat.catch_up()
+                    worker.messages = chat.messages
+                    await subagents.go_on_as(chat, starter, agent, self.picked_route)
+                self.agent = agent
+                msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=worker.model)
+            except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
+                msgs.say(msgs.FAILED, error=exc)
+            finally:
+                self.task = None
+                self._resume_or_settle()
 
     def compact(self, model: str | None, focus: str, forced: bool) -> msgs.Said | None:
         """Start compacting the conversation here; why not, or None. It holds
@@ -330,7 +366,7 @@ class SubagentWindow(_Launched):
                 # The operator picked this window's agent: any agent runs here.
                 result = await subagents.task_async(tasks=[text], agent_id=self.agent,
                                                     context=self._owner.parent_context(), any_agent=True,
-                                                    **({"model_route": self.first_route} if self.first_route else {}))
+                                                    **({"model_route": self.picked_route} if self.picked_route else {}))
                 if not adopted:
                     msgs.warn(msgs.FAILED, error=result)
         except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
@@ -537,34 +573,42 @@ class SubagentWindows:
         return None
 
     def set_agent(self, number: int, agent: str, *, benchmark_dirs: tuple[Path, ...] = ()) -> msgs.Said | None:
-        """Select an agent in a slot, moving the main conversation if needed."""
+        """Window ``number`` of a subagent, or of none yet, is ``agent``'s from
+        the next line on. An agent with ``benchmark_dirs`` runs its suite: in
+        a window of its own where the one named holds a conversation."""
         view = self.windows.view(number)
         if view is None:
             return msgs.NO_SUCH_WINDOW.said(number=number)
-        if view is self.windows.main:
-            new = self._view()
-            if new is None:
-                return msgs.WINDOW_FULL.said(max=self.windows.limit())
-            self.windows.switch(number)
-            self.windows.renumber(new.number)
-            self.windows.switch(number)
-            view = new
         owner = view.owner
         if owner is not None and not isinstance(owner, SubagentWindow):
             return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=owner.who())
-        if owner is not None and owner.busy():
+        if benchmark_dirs and (owner is None or not owner.benchmark and not owner.fresh):
+            view = self._view()
+            if view is None:
+                return msgs.WINDOW_FULL.said(max=self.windows.limit())
+            self.windows.switch(view.number)
+        elif owner.busy():
             return msgs.WINDOW_AGENT_BUSY.said(number=number, agent=owner.agent)
-        owner = view.owner = SubagentWindow(self, view, None, agent=agent)
-        owner.benchmark_dirs = benchmark_dirs
-        with owner.writing():
-            msgs.say(msgs.WINDOW_BENCH_START if owner.benchmark else msgs.WINDOW_AGENT_SET, number=number, agent=agent)
-        if owner.benchmark:
-            owner.started = time.monotonic()
-            owner.task_text = msgs.WINDOW_BENCH_LABEL.words()
-            owner.task = self.supervisor.spawn(
-                self._benchmark(owner), kind="benchmark", label=f"window {number}").task
+        if benchmark_dirs:
+            self._start_benchmark(view, agent, benchmark_dirs)
+        else:
+            if owner.benchmark:
+                owner = view.owner = SubagentWindow(self, view, None)
+            with owner.writing():
+                owner.set_agent(agent)
         self.windows.invalidate()
         return None
+
+    def _start_benchmark(self, view: screen.View, agent: str, directories: tuple[Path, ...]) -> None:
+        """Run ``agent``'s suite in the window of ``view``."""
+        owner = view.owner = SubagentWindow(self, view, None, agent=agent)
+        owner.benchmark_dirs = directories
+        with owner.writing():
+            msgs.say(msgs.WINDOW_BENCH_START, number=view.number, agent=agent)
+        owner.started = time.monotonic()
+        owner.task_text = msgs.WINDOW_BENCH_LABEL.words()
+        owner.task = self.supervisor.spawn(
+            self._benchmark(owner), kind="benchmark", label=f"window {view.number}").task
 
     async def _benchmark(self, owner: SubagentWindow) -> None:
         outcome = CANCELLED

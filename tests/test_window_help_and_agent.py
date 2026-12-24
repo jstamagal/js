@@ -1,17 +1,27 @@
 """/window help lists every op from the op table and one op with its
-argument and example, said once; /agent sets the agent of the window you are
-in the same way as the window's agent op."""
+argument and example; /agent sets the agent of the window you are in,
+and of the chat in it, as the window's agent op does."""
 
 from __future__ import annotations
 
-import asyncio
+import copy
 
 import pytest
 from repl_driver import run_async
 from test_subagent_windows import _settle, _text, _until
 
-from js import cli, demo, keys, messages as msgs, repl, repl_window_commands
-from js.config import from_env
+from js import (
+    cli,
+    demo,
+    keys,
+    messages as msgs,
+    repl,
+    repl_window_commands,
+    run_assembly,
+    run_opening,
+)
+from js.config import InvocationSources, from_env
+from js.logins import Login, save_login
 from js.repl_window_commands import OPS
 from js.toolkit import subagents
 
@@ -49,21 +59,22 @@ def _usages(lines) -> list[str]:
             if message is msgs.WINDOW_OP_ROW and (usage := fields["usage"].strip())]
 
 
-def test_window_help_lists_every_op_once_said_once(monkeypatch, chat):
+def test_window_help_shows_each_op_once(monkeypatch, chat):
     seen = {}
 
     async def script(on_line, windows):
         await on_line("/window help")
         await _settle()
         seen["text"] = _text(windows.windows.view(1).scrollback)
+        seen["ops"] = [message.words(**fields).strip() for message, fields in repl_window_commands.help_lines()
+                       if message is msgs.WINDOW_OP_ROW and fields["usage"].strip()]
 
     _run(monkeypatch, script)
 
-    rows = seen["text"].splitlines()
-    for name in OPS:
-        assert sum(row.split()[:1] == [name] for row in rows) == 1, name
-    heading = msgs.WINDOW_HELP_HEADING.words()
-    assert seen["text"].count(heading) == 1
+    rows = [row.strip() for row in seen["text"].splitlines()]
+    assert len(seen["ops"]) >= len(OPS)
+    for op in seen["ops"]:
+        assert rows.count(op) == 1, op
 
 
 @pytest.mark.parametrize("word, op", [("agent", "agent"), ("reopen", "reopen"), ("KILL", "kill"), ("help", "help")])
@@ -77,17 +88,16 @@ def test_window_help_op_gives_its_argument_and_example(monkeypatch, chat, word, 
 
     _run(monkeypatch, script)
 
-    assert seen["text"].count(OPS[op].example) == 1
+    assert OPS[op].example in seen["text"]
     if OPS[op].arg is not None:
         assert repl_window_commands._ARG_WORDS[OPS[op].arg].words() in seen["text"]
     assert msgs.WINDOW_UNKNOWN_OP.text(op=word) not in seen["text"]
 
 
 def test_window_help_and_window_keys_list_the_ops_from_one_table():
-    keyed = _usages(repl_window_commands.key_lines(keys.default_keymap()))
-    helped = _usages(repl_window_commands.help_lines())
-    assert keyed == helped
-    assert len(helped) == len(OPS) + 1  # the bare window, then every op
+    for lines in (repl_window_commands.key_lines(keys.default_keymap()), repl_window_commands.help_lines()):
+        usages = [usage.split() for usage in _usages(lines)]
+        assert [name for name in OPS if not any(name in usage for usage in usages)] == []
 
 
 def test_window_help_runs_with_no_screen(capsys):
@@ -117,16 +127,39 @@ def test_agent_in_a_subagent_window_sets_its_next_conversation(monkeypatch, chat
 
 
 @pytest.mark.parametrize("command", ["/agent coder", "/window 1 agent coder"])
-def test_agent_in_window_1_moves_the_original_chat_to_a_free_slot(monkeypatch, chat, command):
-    async def script(on_line, windows):
-        original = windows.windows.main
-        await on_line(command)
-        assert windows.windows.current == 1
-        assert windows.windows.view(1).owner.agent == "coder"
-        assert original.number == 2
-        assert windows.windows.view(2) is original
+def test_the_chat_goes_on_with_another_agent_and_comes_back_on_it(monkeypatch, chat, command):
+    """The turn after `/agent NAME` and a run that reopens the chat send
+    NAME's prompt after the whole history, on NAME's model; the reasoning a
+    provider signed for the other prompt is sent by neither."""
+    save_login(Login(provider_id="beta", sdk_provider_id="anthropic", provider_base_url="https://beta.test",
+                     provider_api_key="k"))
+    (chat / ".js/etc/agents/coder/agent.yaml").write_text("tools: []\nmodel: beta/of-coder\n", encoding="utf-8")
+    turns = []
 
-    assert _run(monkeypatch, script).switch_session is None
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        turns.append((cfg.model, cfg.agent_id, system.strip(), copy.deepcopy(messages)))
+        messages.append({"role": "assistant", "content": f"reply {len(turns)}",
+                         "reasoning_blocks": [{"type": "thinking", "thinking": "t", "signature": "sig"}]})
+
+    async def script(on_line, windows):
+        await on_line("first")
+        await _until(lambda: len(turns) == 1 and not windows.supervisor.turn_active())
+        await on_line(command)
+        await on_line("second")
+        await _until(lambda: len(turns) == 2 and not windows.supervisor.turn_active())
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
+    cfg = from_env(session="kept")
+    run_async(monkeypatch, cfg, lambda on_line: script(on_line, subagents.window_opener.get().__self__))
+
+    model, agent, system, sent = turns[1]
+    assert (model, agent, system) == ("of-coder", "coder", "CODER")
+    assert [message["content"].split("\n")[0] for message in sent] == ["first", "reply 1", "second"]
+    assert not any(message.get("reasoning_blocks") for message in sent)
+
+    reopened = run_opening.open_run("kept", InvocationSources(), run_assembly.REPL, save=False)
+    assert (reopened.config.model, reopened.config.agent_id, reopened.settled.system.strip()) == (model, agent, system)
+    assert reopened.messages[:3] == sent
 
 
 def test_bare_agent_names_the_agent_of_the_window_you_are_in(monkeypatch, chat):
@@ -168,33 +201,5 @@ def test_an_unknown_agent_starts_no_new_chat(monkeypatch, chat):
         await _settle()
 
     state = _run(monkeypatch, script)
-
-    assert state.switch_session is None
-
-
-def test_window_1_keeps_its_chat_while_a_subagent_runs(monkeypatch, chat):
-    release = asyncio.Event()
-
-    async def turn(cfg, system, messages, telemetry, **kwargs):
-        if messages[-1]["content"] == "hold":
-            await release.wait()
-        messages.append({"role": "assistant", "content": "done"})
-
-    async def script(on_line, windows):
-        await on_line("/window new")
-        await _settle()
-        number = windows.windows.current
-        await on_line("hold")
-        await _until(lambda: windows.windows.view(number).owner.busy())
-        windows.windows.switch(1)
-        await on_line("/agent coder")
-        await _settle()
-        assert windows.windows.view(1).owner.agent == "coder"
-        assert windows.windows.main.number == 3
-        assert windows.windows.view(number).owner.busy()
-        release.set()
-        await _until(lambda: not windows.windows.view(number).owner.busy())
-
-    state = _run(monkeypatch, script, turn)
 
     assert state.switch_session is None

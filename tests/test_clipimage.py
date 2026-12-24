@@ -113,14 +113,14 @@ def test_missing_clipboard_tool_is_one_error(tmp_path, monkeypatch):
 # --- the key -----------------------------------------------------------------
 
 
-def test_no_clipboard_prints_one_line_and_leaves_the_line_alone(no_display, capsys):
+def test_no_clipboard_is_reported_and_leaves_the_line_alone(no_display, capsys):
     capsys.readouterr()
     lines, left = _drive(["hello", CTRL_V], {})
 
     assert left == "hello"
     assert lines == []
     assert pastes._kept == []
-    assert len(capsys.readouterr().out.strip().splitlines()) == 1
+    assert msgs.CLIPBOARD_NONE.words() in capsys.readouterr().out
 
 
 # --- submit ------------------------------------------------------------------
@@ -129,12 +129,13 @@ def test_images_become_attachments_and_their_labels_stay_in_the_text(tmp_path, m
     monkeypatch.chdir(tmp_path)
     (tmp_path / "a.png").write_bytes(_PNG)
     image = pastes.keep_image(_PNG)
+    label = msgs.IMAGE_PLACEHOLDER.format(n=1)
 
     prompt, attachments = attach.split_repl_attachments(f"compare {image} with @a.png and {image}")
 
-    assert attachments == ["a.png", "[image #1]"]
-    assert prompt == "compare [image #1] with  and [image #1]"
-    assert attach.split_repl_attachments("text [image #1]") == ("text [image #1]", [])
+    assert attachments == ["a.png", label]
+    assert prompt == f"compare {label} with  and {label}"
+    assert attach.split_repl_attachments(f"text {label}") == (f"text {label}", [])
 
 
 @pytest.mark.parametrize("vision", [True, False])

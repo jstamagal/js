@@ -7,7 +7,7 @@ from pathlib import Path
 AGENT_MANIFEST = "agent.yaml"
 # What an agent is written for, the agent.yaml `kind:`: one delegated to by
 # another agent, which answers that agent; a persona the operator chats with;
-# a set of --bench turns; one step of a pipeline js or a script runs.
+# a set of js bench turns; one step of a pipeline js or a script runs.
 AGENT_KINDS = ("subagent", "chat", "benchmark", "stage")
 PROMPT_KIND = "prompt"
 ENV_KIND = "env"
@@ -29,7 +29,7 @@ def _ends_in_keyword(path: Path, keyword: str) -> bool:
 
 
 def is_benchmark_file(path: Path) -> bool:
-    """A NN-benchmark.md (or bare benchmark.md) file: a --bench turn, never part
+    """A NN-benchmark.md (or bare benchmark.md) file: a js bench turn, never part
     of the system prompt."""
     return _ends_in_keyword(path, "benchmark")
 

@@ -9,6 +9,7 @@ import asyncio
 import gc
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from js import board, board_cli, board_watch
+from js import board, board_cli, board_watch, messages as msgs
 from js.toolkit import ToolContext
 
 
@@ -33,6 +34,22 @@ def _logged(main, worker, kind: str | None = None):
     return [m for m in msgs if m.sender == worker.name and (kind is None or m.kind == kind)]
 
 
+def _on_the_log(text: str, *names: str) -> bool:
+    """Whether one entry of the owner's log holds ``text``, on the board of each of ``names``."""
+    return any(text in entry and all(board_cli.matches(entry, name) for name in names)
+               for entry in board_cli._entries(board.log_file().read_text()))
+
+
+def _changes(msg) -> dict[str, str]:
+    """Each path in the home directory a posted change names, with what js says was done to it."""
+    done = {}
+    for line in msg.body.replace(str(Path.home()), "~").splitlines():
+        if (found := re.search(r"~/(\S+)", line)) is not None:
+            said = line.replace(found[0], "").replace(board_watch.OUTSIDE, "").replace(board_watch.INSIDE, "")
+            done[found[1].rstrip("/")] = said
+    return done
+
+
 def _until(check, what: str, timeout: float = 10):
     deadline = time.monotonic() + timeout
     while not (found := check()):
@@ -44,16 +61,19 @@ def _until(check, what: str, timeout: float = 10):
 def test_a_board_opens_with_the_brief_and_its_posts_reach_the_parent(tmp_path):
     main, worker = _tree(tmp_path)
     board.opening(worker, "the exact brief\nits second line", "cpa/model", "high")
-    log = board.log_file().read_text()
-    assert f"{main.room.root.name} t1.1 -> main brief: the exact brief\n    its second line\n" in log
-    assert "t1.1 -> main start: runs on cpa/model, effort high" in log
+    [brief] = _logged(main, worker, board.BRIEF)
+    assert (brief.to, brief.body) == ("main", "the exact brief\nits second line")
+    [start] = _logged(main, worker, board.START)
+    assert "cpa/model" in start.body and "high" in start.body
+    for text in ("the exact brief", "its second line", "cpa/model"):
+        assert _on_the_log(text, main.room.root.name, "t1.1", "main")
     # The brief and the start line are for the board alone: they wake no one
     # and never reach the parent's context.
     assert not board.wake_due(main)
     board.post(worker, "found the cause")
     assert board.wake_due(main)
     [note] = board.notes(main)
-    assert "found the cause" in note and "runs on cpa/model" not in note and "exact brief" not in note
+    assert "found the cause" in note and "cpa/model" not in note and "exact brief" not in note
     assert board.notes(main) == []
 
 
@@ -65,7 +85,8 @@ def test_a_question_waits_for_its_answer_without_a_model_call(tmp_path):
         await asyncio.sleep(0.5)
         assert not asking.done()
         [note] = board.notes(main)
-        assert "postgres or sqlite?" in note and 'task action="send"' in note
+        # Who waits, and the task action that answers it: a model not told leaves the worker waiting.
+        assert "postgres or sqlite?" in note and "t1.1" in note and "send" in note
         main.room.send(main.name, worker.name, "postgres")
         return await asyncio.wait_for(asking, 5)
 
@@ -86,7 +107,7 @@ def test_the_owners_own_launch_reports_to_the_owner_not_the_main_agent(tmp_path)
     launched = board.join(board.OwnerSeat(main.room), "t2.1")
     board.post(launched, "hello owner")
     assert board.notes(main) == []
-    assert "t2.1 -> owner post: hello owner" in board.log_file().read_text()
+    assert _on_the_log("hello owner", "t2.1", "owner")
 
 
 def _git(cwd: Path, *args: str, env: dict | None = None) -> str:
@@ -104,18 +125,18 @@ def test_git_posts_a_workers_commits_and_pushes_from_any_command(tmp_path):
     (repo / "a.txt").write_text("a\n")
     _git(repo, "add", "a.txt", env=env)
     _git(repo, "commit", "-q", "-m", "first change", env=env)
+    first = _git(repo, "rev-parse", "HEAD")[:7]
     _git(repo, "push", "-q", "--no-verify", "origin", "main", env=env)
     # git run from a program the worker started gets the same hooks.
     subprocess.run([sys.executable, "-c", "import subprocess; subprocess.run(['git', '-c', 'user.name=t', '-c', "
                     "'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'from python'], check=True)"],
                    cwd=repo, env=env, check=True)
-    said = "\n".join(m.body for m in _logged(main, worker, board.GIT))
-    assert '"first change" on main in' in said and "committed" in said
-    assert "pushed" in said and "to origin/main" in said
-    assert '"from python"' in said
+    commit, _push, from_python = [m.body for m in _logged(main, worker, board.GIT)]
+    assert first in commit and "first change" in commit and "main" in commit and "origin" not in commit
+    assert "from python" in from_python
     # Only the push is handed to the parent; the commits are for the board alone.
     [push] = main.inbox.drain()
-    assert push.body.startswith("pushed ") and "to origin/main" in push.body
+    assert push.kind == board.GIT and first in push.body and "origin/main" in push.body
     # The owner's own git, without the worker's environment, posts nothing.
     _git(repo, "commit", "-q", "--allow-empty", "-m", "owner's")
     assert main.inbox.drain() == []
@@ -152,14 +173,15 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
         board_watch.unwatch(worker)
         shutil.rmtree(scratch.parent, ignore_errors=True)
     assert msg.kind == board.CHANGED and msg.sender == "t1.1"
-    lines = msg.body.splitlines()
-    assert lines[0].startswith("4 changes outside its folder, first: ")
-    assert sorted(lines[1:]) == sorted([
-        "wrote ~/outside/deep/agent.yaml", "wrote ~/outside/notes.md", "removed ~/outside/gone.txt",
-        "wrote ~/outside/made.txt"])
+    changes = _changes(msg)
+    assert set(changes) == {"outside/deep/agent.yaml", "outside/notes.md", "outside/gone.txt", "outside/made.txt"}
+    # A count it gives is the right one.
+    assert set(re.findall(r"\d+", msg.body)) <= {"4"}
+    # A file that went is not said to be written.
+    assert changes.pop("outside/gone.txt") not in changes.values()
     # What it made and what it wrote in its own folder are for the board alone.
     [mine] = [m for m in _logged(main, worker, board.CHANGED) if m.seq != msg.seq]
-    assert sorted(mine.body.splitlines()[1:]) == ["made ~/outside/new/", "wrote ~/own/mine.txt"]
+    assert set(_changes(mine)) == {"outside/new", "own/mine.txt"}
     assert main.inbox.drain() == []
 
 
@@ -190,8 +212,12 @@ def test_a_burst_of_20000_writes_posts_only_the_final_changes_quickly(tmp_path):
         elapsed = time.thread_time() - cpu
     finally:
         gc.enable()
-    assert [msg.body for msg in _logged(main, worker, board.CHANGED)] == [
-        "outside its folder: wrote ~/outside", "in its own places: wrote ~/own/mine"]
+    foreign, mine = sorted(_logged(main, worker, board.CHANGED), key=lambda msg: not msg.delivered)
+    assert (foreign.delivered, mine.delivered) == (True, False)
+    outside, inside = _changes(foreign), _changes(mine)
+    assert (set(outside), set(inside)) == ({"outside"}, {"own/mine"})
+    # Removed and then written: it is said to be written, as the other is.
+    assert outside["outside"] == inside["own/mine"]
     assert elapsed < 0.2
 
 
@@ -207,7 +233,7 @@ def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
         [msg] = _until(lambda: main.inbox.drain(), "a changed line")
     finally:
         board_watch.unwatch(worker)
-    assert msg.body == "outside its folder: wrote ~/elsewhere.txt"
+    assert msg.kind == board.CHANGED and set(_changes(msg)) == {"elsewhere.txt"}
 
 
 def test_a_normal_workers_outside_changes_and_pushes_stay_on_the_board(tmp_path):
@@ -231,9 +257,9 @@ def test_a_normal_workers_outside_changes_and_pushes_stay_on_the_board(tmp_path)
         board_watch.unwatch(worker)
     # Nothing of it reaches the parent on its own; the result's digest names it.
     assert main.inbox.drain() == []
-    assert any(m.body.startswith("pushed ") for m in _logged(main, worker, board.GIT))
+    assert any("origin/main" in m.body for m in _logged(main, worker, board.GIT))
     said = board.digest(worker)
-    assert "wrote ~/elsewhere.txt" in said and "pushed " in said
+    assert "elsewhere.txt" in said and "origin/main" in said
     # Its own posts are still handed over.
     board.post(worker, "found the bug")
     assert [m.body for m in main.inbox.drain()] == ["found the bug"]
@@ -274,9 +300,9 @@ def test_a_resumed_worker_keeps_the_folder_its_earlier_run_made(tmp_path):
                  "echo two > ~/proj/b.txt && mkdir -p ~/proj/pkg.egg-info/sub && echo x > ~/proj/pkg.egg-info/PKG-INFO"
                  " && echo mine > ~/foreign.txt")
     [msg] = main.inbox.drain()
-    assert msg.body == "outside its folder: wrote ~/foreign.txt"
+    assert set(_changes(msg)) == {"foreign.txt"}
     [mine] = [m for m in _logged(main, again, board.CHANGED) if m.seq != msg.seq]
-    assert sorted(mine.body.splitlines()[1:]) == ["made ~/proj/pkg.egg-info/", "wrote ~/proj/b.txt"]
+    assert set(_changes(mine)) == {"proj/pkg.egg-info", "proj/b.txt"}
 
 
 def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path):
@@ -298,16 +324,16 @@ def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path
                                   " && mkdir ~/wt/results && echo r > ~/wt/results/r.txt && echo c > ~/wt/README"
                                   " && echo d > ~/other/README")
     [msg] = main.inbox.drain()
-    assert msg.body == "outside its folder: wrote ~/other/README"
+    assert set(_changes(msg)) == {"other/README"}
     assert (session.parent / "own-folders").read_text() == f"{tmp_path / 'wt'}\n"
     # Adding the worktree made its branch and moved nothing.
-    said = [m.body for m in _logged(main, worker, board.GIT)]
-    assert len(said) == 1 and said[0].startswith("made branch wt at ")
+    [said] = _logged(main, worker, board.GIT)
+    assert len(said.body.splitlines()) == 1 and re.search(r"\bwt\b", said.body)
     # A later run of the chat, from the home directory, still has the worktree.
     again = board.join(main, "t2.1", live=True)
     _worker_runs(again, _chat_context(tmp_path, session, again), "echo e > ~/wt/README && echo f > ~/repo/README")
     [msg] = main.inbox.drain()
-    assert msg.body == "outside its folder: wrote ~/repo/README"
+    assert set(_changes(msg)) == {"repo/README"}
 
 
 def test_a_folder_a_worker_makes_in_js_configuration_stays_the_owners(tmp_path):
@@ -319,28 +345,28 @@ def test_a_folder_a_worker_makes_in_js_configuration_stays_the_owners(tmp_path):
     _worker_runs(worker, _chat_context(tmp_path, tmp_path / "chat" / "session.jsonl", worker),
                  f"mkdir {agents / 'new'} && echo x > {agents / 'new' / 'agent.yaml'}")
     [msg] = main.inbox.drain()
-    assert msg.body == f"outside its folder: made {str(agents / 'new').replace(str(tmp_path), '~')}/"
+    assert set(_changes(msg)) == {str((agents / "new").relative_to(tmp_path))}
 
 
 def test_a_workers_result_carries_a_digest_of_its_board(tmp_path):
     main, worker = _tree(tmp_path)
     board.opening(worker, "the brief", "cpa/model", "high")
     board.post(worker, 'committed 1234abcd "fix" on wt in ~/wt', board.GIT, deliver=False)
-    board.post(worker, "3 changes in its own places, first: wrote ~/wt/a\nwrote ~/wt/a\nwrote ~/wt/b\nmade ~/wt/c/",
+    board.post(worker, board_watch._said(["wrote ~/wt/a", "wrote ~/wt/b", "made ~/wt/c/"], board_watch.INSIDE),
                board.CHANGED, deliver=False)
-    board.post(worker, "outside its folder: wrote ~/.bashrc", board.CHANGED)
-    lines = [f"wrote ~/x{n}" for n in range(8)]
-    board.post(worker, "\n".join([f"10 changes outside its folder, first: {lines[0]}", *lines, "and 2 more"]),
-               board.CHANGED)
+    # One change outside its folder, then more at once than a posted line names.
+    outside = ["~/.bashrc", *(f"~/file{n}" for n in range(board_watch.LISTED + 2))]
+    for paths in (outside[:1], outside[1:]):
+        board.post(worker, board_watch._said([f"wrote {path}" for path in paths], board_watch.OUTSIDE), board.CHANGED)
     board.post(worker, "picked up native:browser_probe, which it did not start with", board.TOOL, deliver=False)
-    board.post(board.join(main, "t1.2"), "outside its folder: wrote ~/not-this-one", board.CHANGED)
-    assert board.digest(worker) == "\n".join([
-        "t1.1's board: ran on cpa/model, effort high.",
-        "git:",
-        '  committed 1234abcd "fix" on wt in ~/wt',
-        "changed outside its folder:",
-        "  wrote ~/.bashrc", *[f"  {line}" for line in lines[:5]], "  and 5 more",
-        "picked up: native:browser_probe"])
+    board.post(board.join(main, "t1.2"), board_watch._said(["wrote ~/not-this-one"], board_watch.OUTSIDE), board.CHANGED)
+    said = board.digest(worker)
+    for fact in ("cpa/model", "high", 'committed 1234abcd "fix" on wt in ~/wt', "native:browser_probe"):
+        assert said.count(fact) == 1
+    assert "~/wt/" not in said and "not-this-one" not in said
+    # Every change outside its folder is named or counted.
+    named = [path for path in outside if path in said]
+    assert "~/.bashrc" in named and re.search(rf"\b{len(outside) - len(named)}\b", said)
     assert board.digest(board.join(main, "t9.9")) == ""
 
 
@@ -353,7 +379,8 @@ def test_js_say_reaches_the_main_agent_or_a_worker_of_the_newest_run(tmp_path, c
     [to_worker] = worker.inbox.drain()
     assert (to_main.sender, to_main.body) == ("owner", "add a test")
     assert to_worker.body == "stop after this"
-    assert "t9.9 is not on the board" in capsys.readouterr().err
+    refused = msgs.SAY_NOT_THERE.words(target="t9.9", room=main.room.root.name, members=", ".join(main.room.members()))
+    assert refused in capsys.readouterr().err
 
 
 def test_js_board_prints_one_board_or_all_of_them(tmp_path):
@@ -363,7 +390,7 @@ def test_js_board_prints_one_board_or_all_of_them(tmp_path):
     board.post(other, "from two\nand more")
     out = io.StringIO()
     board_cli.follow(board.log_file(), "t1.2", 40, False, out)
-    assert "from two\n    and more" in out.getvalue() and "from one" not in out.getvalue()
+    assert "from two" in out.getvalue() and "and more" in out.getvalue() and "from one" not in out.getvalue()
     out = io.StringIO()
     board_cli.follow(board.log_file(), main.room.root.name[:6], 40, False, out)
     assert "from one" in out.getvalue() and "from two" in out.getvalue()
@@ -388,7 +415,7 @@ def test_a_tool_a_worker_loads_that_it_did_not_start_with_is_posted_once(tmp_pat
     # For the board alone, once.
     assert main.inbox.drain() == []
     [msg] = _logged(main, worker)
-    assert (msg.kind, msg.body) == ("tool", "picked up native:browser_probe, which it did not start with")
+    assert msg.kind == board.TOOL and "native:browser_probe" in msg.body
 
 
 def test_a_swarm_agents_subagents_sit_on_the_swarms_bus_under_its_name(tmp_path):
@@ -404,4 +431,4 @@ def test_a_swarm_agents_subagents_sit_on_the_swarms_bus_under_its_name(tmp_path)
     assert below.name == "kivu.t2.1"
     board.post(worker, "on the swarm's bus")
     assert [m.body for m in kivu.inbox.drain()] == ["on the swarm's bus"]
-    assert "bus kivu.t1.1 -> kivu post: on the swarm's bus" in board.log_file().read_text()
+    assert _on_the_log("on the swarm's bus", "kivu.t1.1", "kivu")

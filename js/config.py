@@ -3,6 +3,8 @@ what frozen does and does not cover)."""
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import hashlib
 import os
 from collections.abc import Mapping
@@ -143,6 +145,7 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
             route.model, settings, provider_id=route.provider_id, base_url=route.base_url),
         asks=asks,
         pick=route.pick,
+        short=route.short,
         layer_role=effort if standing else {},
         layer_asked={} if standing else effort,
     )
@@ -152,7 +155,16 @@ def asked(cfg, *asks: _routing.Ask):
     """``cfg`` on the route its own asks and then ``asks`` lead to
     (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
     every = (*_routing.asks_of(cfg), *asks)
-    return apply_route(cfg, _routing.require(_routing.resolve(every)), asks=every)
+    return apply_route(cfg, _routing.require(_routing.resolve(every, fetch=True)), asks=every)
+
+
+def looked_up(cfg):
+    """``cfg`` as it is, or, on a short name that a model list not read yet
+    could change, on what it means once that is read."""
+    asks = _routing.asks_of(cfg)
+    if not _routing.resolve(asks).unread:
+        return cfg
+    return apply_route(cfg, _routing.resolve(asks, fetch=True), asks=asks)
 
 
 def on_live_entry(cfg):
@@ -222,6 +234,8 @@ class Config(_turn_settings.ConfigSettings):
     asks: tuple[_routing.Ask, ...] = ()
     # The role entry the route is on; None for a model named itself.
     pick: model_roles.Pick | None = None
+    # The short name `model` was asked for by, like `opus`.
+    short: str | None = None
     vision_enabled: bool = False
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)
@@ -236,6 +250,8 @@ class Config(_turn_settings.ConfigSettings):
     layer_jsrc: dict | None = field(default=None, compare=False)
     layer_role: dict = field(default_factory=dict, compare=False)
     layer_agent: dict = field(default_factory=dict, compare=False)
+    # None in a run that no open chat started.
+    layer_chat: dict | None = field(default=None, compare=False)
     layer_asked: dict = field(default_factory=dict, compare=False)
     layer_env: dict = field(default_factory=dict, compare=False)
     layer_flag: dict = field(default_factory=dict, compare=False)
@@ -420,16 +436,39 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
 
 
 @dataclass(frozen=True)
+class OpenChat:
+    """The chat a command was typed in, as the run that command starts has it
+    (`js.repl_child`): ``asks`` lead to its model and endpoint, ``settings``
+    are its live ones, and ``layer`` holds its login-default settings
+    (`login_defaults.chat_layer`). ``presets``, ``ignore_local_config``,
+    ``ignore_global_config`` and ``isolate`` are the options its js was started
+    with, and ``jail`` is the DIR of its jail with what `/jail add` gave it."""
+
+    asks: tuple[_routing.Ask, ...]
+    settings: dict
+    layer: dict
+    presets: tuple[str, ...] = ()
+    ignore_local_config: bool = False
+    ignore_global_config: bool = False
+    isolate: bool | None = None
+    jail: tuple[str, tuple[str, ...]] | None = None
+
+
+@dataclass(frozen=True)
 class InvocationSources:
     """What a command line adds to the settings a run loads: ``extras`` from
     --extra and the flags turned into it, ``presets`` from --preset (one name
-    each, in order), and the --no-local-config / --no-global-config switches."""
+    each, in order), and the --no-local-config / --no-global-config switches.
+    ``chat`` is the open chat a run typed in the REPL starts from: its settings
+    and its route stand under what the command line names, in place of the
+    config files'."""
 
     extras: tuple[str, ...] = ()
     presets: tuple[str, ...] = ()
     ignore_local_config: bool = False
     ignore_global_config: bool = False
     explicit_endpoint: bool = False
+    chat: OpenChat | None = None
 
 
 def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[Path]:
@@ -467,17 +506,40 @@ def set_invocation(sources: InvocationSources) -> None:
     _invocation = sources
 
 
+def invocation() -> InvocationSources:
+    return _invocation
+
+
 def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None = None,
                  held: bool = False) -> dict:
     """The settings a run started in ``cwd`` (default: here) loads: every
     config layer, the environment and the command line ``sources`` (default:
     this process's). ``held`` leaves the live /fset entries as they are."""
     sources = _invocation if sources is None else sources
-    paths = config_files((cwd or Path.cwd()).resolve(strict=False), sources)
-    if held:
-        with _fset.held():
-            return setting_layers.collect_settings(config_paths=paths, extras=sources.extras)
-    return setting_layers.collect_settings(config_paths=paths, extras=sources.extras)
+    project_dir = (cwd or Path.cwd()).resolve(strict=False)
+    with _fset.held() if held else contextlib.nullcontext():
+        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras)
+        return found if sources.chat is None else over_chat(sources, project_dir)[0]
+
+
+def over_chat(sources: InvocationSources, project_dir: Path) -> tuple[dict, tuple[_routing.Ask, ...], dict]:
+    """The settings, the asks and the login-default layer of a run started
+    from ``sources.chat``: the chat's, under what the command line names in a
+    --preset of its own, -u, --extra and the flags turned into it."""
+    chat = sources.chat
+    settings = copy.deepcopy(chat.settings)
+    # Taken out, so that what stands there afterwards is the command line's.
+    ours = {key: settings.pop(key, None) for key in (*_routing.FIELDS, *_login_defaults.KEYS)}
+    own_presets = replace(sources, presets=sources.presets[len(chat.presets):])
+    setting_layers.load_config_files(_preset_config_paths(own_presets, project_dir), settings)
+    setting_layers.apply_cli_extras(settings, sources.extras)
+    named = {key: settings[key] for key in ours if settings.get(key) is not None}
+    asks = chat.asks
+    if route := {name: named[key] for key, name in _routing.FIELDS.items() if key in named}:
+        asks += (_routing.Ask(_routing.TYPED, whole=sources.explicit_endpoint,
+                              stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"), **route),)
+    layer = chat.layer | {key: value for key, value in named.items() if key in _login_defaults.KEYS}
+    return ours | settings, asks, layer
 
 
 def config_files(project_dir: Path, sources: InvocationSources = InvocationSources()) -> list[Path]:
@@ -530,7 +592,7 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
 
 
 def agent_from_settings(settings: dict, agent_id: str | None = None) -> str:
-    """The agent a run uses: ``agent_id`` (from --agent or --commit) when
+    """The agent a run uses: ``agent_id`` (from --agent or `js commit`) when
     given, else the ``DEFAULT_AGENT`` setting from ``settings``."""
     return validate_agent_id(agent_id or _settings.knob(settings, "DEFAULT_AGENT"))
 
@@ -593,7 +655,7 @@ def from_env(
     - Unknown slashy model ids pass through unchanged.
     - `JS_PROVIDER`, `JS_BASE_URL`, and `JS_API_KEY` are the override knobs.
     - Provider-specific env vars are scanned so a fresh shell with
-      `DEEPSEEK_API_KEY` works without `js --login`.
+      `DEEPSEEK_API_KEY` works without `js auth login`.
     """
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
@@ -604,21 +666,27 @@ def from_env(
     # The layers js.login_defaults resolves the login-default settings from.
     layer_jsrc = _login_defaults.session_values(js_root_settings)
     setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras)
+    layer_chat = None
+    if sources.chat is not None:
+        js_root_settings, asks, layer_chat = over_chat(sources, project_dir)
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
 
     model_metadata.bind_settings(js_root_settings)
-    ask = configured_ask(js_root_settings, env, sources)
-    route = _routing.resolve((ask,), env)
-    if ask.source == _routing.ENV:
-        # Only a model named in the environment is refused here. A default one
-        # whose provider has no login may still give way to -m, an agent's
-        # `model:` or a /model; a run left on it is refused at its first
-        # request (model_client), one with no model at all as it opens
-        # (`run_opening`), or in the REPL at its first prompt.
+    if sources.chat is None:
+        asks = (configured_ask(js_root_settings, env, sources),)
+    route = _routing.resolve(asks, env)
+    if sources.chat is None and asks[0].source == _routing.ENV and not route.unread:
+        # Only a model named in the environment is refused here, but for a short
+        # name `looked_up` may still find. A default one whose provider has no
+        # login may still give way to -m, an agent's `model:` or a /model; a
+        # run left on it is refused at its first request (model_client), one
+        # with no model at all as it opens (`run_opening`), or in the REPL at
+        # its first prompt.
         _routing.require(route)
 
-    layer_env = _login_defaults.env_layer(env)
+    # What the environment gave the open chat is in the chat's layer.
+    layer_env = _login_defaults.env_layer(env) if sources.chat is None else {}
     layer_flag = _login_defaults.flag_layer(sources.extras)
 
     reasoning_effort = js_root_settings.get("EFFORT")
@@ -630,6 +698,7 @@ def from_env(
     # agent across directories (its latest session) is in its cache directory,
     # made when something is written there. The REPL's prompt history is one
     # file for every agent.
+    own_chat = sessions_dir is None
     sessions_dir = _session_store.project_folder(project_dir) if sessions_dir is None else Path(sessions_dir)
     state_dir = _paths.agent_cache_dir(agent_id)
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
@@ -640,7 +709,8 @@ def from_env(
         session_name = env.get("JS_SESSION")
     if session_name is not None:
         session_file = resolve_session_file(sessions_dir, session_name, create=save_session, start=project_dir)
-        if save_session:
+        # A swarm agent's chat is filed with its swarm, and --last does not open it.
+        if save_session and own_chat:
             _session_store.write_latest(state_dir, session_file)
     elif save_session:
         if chat_kind is None:
@@ -660,7 +730,7 @@ def from_env(
     if prompt_roots is None:
         prompt_roots = _paths.agent_roots(project_dir)
 
-    return _login_defaults.for_turn(apply_route(Config(
+    cfg = apply_route(Config(
         agent_id=agent_id,
         agent_dir=state_dir,
         model=route.model,
@@ -678,5 +748,10 @@ def from_env(
         layer_jsrc=layer_jsrc,
         layer_env=layer_env,
         layer_flag=layer_flag,
+        layer_chat=layer_chat,
         **_turn_settings.project(js_root_settings),
-    ), route, asks=(ask,)))
+    ), route, asks=asks)
+    if sources.chat is not None and len(asks) == len(sources.chat.asks):
+        # The effort of the chat's own role stands under the chat's effort.
+        cfg = replace(cfg, layer_role=cfg.layer_role | cfg.layer_asked, layer_asked={})
+    return _login_defaults.for_turn(cfg)

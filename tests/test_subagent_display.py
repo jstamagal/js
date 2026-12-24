@@ -199,7 +199,8 @@ def test_a_tool_row_opened_above_a_reply_finishes_where_it_stands():
         row.close("DRAWN\n")
 
     lines = [line for line in _streamed(draw).splitlines() if line]
-    assert lines[:4] == ["printed before", "DRAWN", "then a line", "● First paragraph of the reply."]
+    assert lines[:3] == ["printed before", "DRAWN", "then a line"]
+    assert lines[3].endswith("First paragraph of the reply.")
 
 
 def test_a_line_not_yet_ended_waits_for_its_end_or_the_replys():

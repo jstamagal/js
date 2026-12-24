@@ -3,14 +3,18 @@
 import asyncio
 import json
 import os
+import queue
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from test_acp_stdio import acp_provider as acp_provider
+from acp import RequestError, schema as acp
+from test_acp_stdio import acp_provider as acp_provider, model_server
 
-from js import acp_turn, headless
+from js import acp_agent, acp_turn, headless, history_record, memory
 
 
 def test_steers_during_worker_attach_arrive_once_in_order():
@@ -39,13 +43,10 @@ def test_steers_during_worker_attach_arrive_once_in_order():
                 release.set()
                 await attach
         await steers.steer("third")
-        assert received == [
-            {"steer": "first", "files": ["a.txt"]},
-            {"steer": "second", "files": ["b.txt"]},
-            {"steer": "third", "files": []},
-        ]
+        assert [(each["steer"], each["files"]) for each in received] == [
+            ("first", ["a.txt"]), ("second", ["b.txt"]), ("third", [])]
         steers._taken(2)
-        assert steers.take_waiting() == ("third", [])
+        assert steers.take_waiting()[:2] == ("third", [])
 
     asyncio.run(run())
 
@@ -140,6 +141,9 @@ def test_a_steer_joins_the_conversation_at_the_tool_boundary(tmp_path, monkeypat
     assert [message["role"] for message in messages[-2:]] == ["tool", "user"]
     assert messages[-1]["content"] == "and say it twice"
     assert not any(event["type"] == "steered" for event in output)
+    saved = Path(next(event["file"] for event in output if event["type"] == "start"))
+    steer = next(message for message in memory.load_replay_messages(saved) if message["content"] == "and say it twice")
+    assert not history_record.opens_turn(steer)
 
 
 @pytest.mark.parametrize("word", ["HALT", "LOOP"])
@@ -180,7 +184,7 @@ def test_a_startup_control_word_ends_the_turn_normally(tmp_path, monkeypatch, ac
 
 
 @pytest.mark.parametrize("stdout, diagnostic", [
-    ("garbage", "Invalid js worker JSON stream"),
+    ("garbage", None),
     ('{"type":"error","message":"model failed"}', "model failed"),
     ("", "worker stderr"),
 ])
@@ -196,9 +200,13 @@ sys.exit(2)
     async def emit(event):
         pass
 
-    with pytest.raises(acp_turn.TurnError, match=diagnostic):
+    with pytest.raises(acp_turn.TurnError) as failed:
         asyncio.run(acp_turn.run_turn(cwd=tmp_path, session_id="session", text="question",
                                      options=[], mcp_servers={}, emit=emit))
+    if diagnostic is None:  # The stream itself could not be read.
+        assert isinstance(failed.value.__cause__, ValueError)
+    else:
+        assert diagnostic in str(failed.value)
 
 
 def test_cancellation_stops_worker_and_detached_child(tmp_path, monkeypatch):
@@ -287,6 +295,59 @@ Path("approval-pipe-closed").touch()
     assert (tmp_path / "approval-pipe-closed").is_file()
 
 
+def test_an_answer_reaches_the_call_it_was_given_for(monkeypatch):
+    asked, answers = queue.Queue(), queue.Queue()
+    stream = SimpleNamespace(emit=lambda _kind, **question: asked.put(question))
+    monkeypatch.setattr(headless, "active", stream)
+    client = acp_turn._Client()
+    reader = threading.Thread(target=client.read, args=(iter(answers.get, None),), daemon=True)
+    reader.start()
+
+    def ask(*names):
+        """The calls ``names``, asked for at the same time, and what each was told."""
+        told = {}
+        calls = [threading.Thread(target=lambda name=name: told.update({name: client._ask({"name": name})}), daemon=True)
+                 for name in names]
+        for call in calls:
+            call.start()
+        return told, calls, {(each := asked.get(timeout=5))["call"]["name"]: each for _ in names}
+
+    # Which of the two waits first is chance, so more than once.
+    for order in [("run", "refuse"), ("refuse", "run")] * 20:
+        told, calls, questions = ask("run", "refuse")
+        for name in order:
+            answers.put(json.dumps({"id": questions[name].get("id"), "refusal": "no" if name == "refuse" else None}))
+        for call in calls:
+            call.join(5)
+        assert told == {"run": None, "refuse": "no"}
+
+    told, calls, _ = ask("one", "two")
+    answers.put(None)
+    for call in calls:
+        call.join(5)
+    assert set(told) == {"one", "two"}
+    assert all(told.values())
+
+
+def test_a_worker_that_dies_with_a_question_open_fails_the_turn(tmp_path, monkeypatch):
+    _replace_worker(monkeypatch, """
+import json
+print(json.dumps({"type": "approval", "id": 1, "call": {"name": "read"}}), flush=True)
+raise SystemExit(3)
+""")
+
+    async def nothing(_):
+        await asyncio.Future()
+
+    async def run():
+        async with asyncio.timeout(10):
+            await acp_turn.run_turn(cwd=tmp_path, session_id="session", text="question",
+                                    options=[], mcp_servers={}, emit=nothing, approve=nothing)
+
+    with pytest.raises(acp_turn.TurnError):
+        asyncio.run(run())
+
+
 @pytest.mark.parametrize(("incomplete", "expected"), [
     ("max_output_tokens", "max_tokens"),
     ("content_filter", "refusal"),
@@ -302,3 +363,193 @@ def test_headless_stop_reason(capsys, incomplete, expected):
     assert headless.json_run(run) == 0
     end = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert end.get("stop_reason") == expected
+
+
+def _workspace(tmp_path, monkeypatch, base_url, tools="read:eager"):
+    """A project with a note in it and a js home whose agent has ``tools``."""
+    workspace, home = tmp_path / "workspace", tmp_path / "profile"
+    workspace.mkdir()
+    agent = home / "etc" / "agents" / "defaultagent"
+    agent.mkdir(parents=True)
+    (agent / "agent.yaml").write_text(f"tools:\n  - {tools}\n")
+    (agent / "prompt.md").write_text("Read the requested file.")
+    (workspace / "workspace-note.txt").write_text("note")
+    for key in tuple(os.environ):
+        if key.startswith("JS_"):
+            monkeypatch.delenv(key)
+    for key, value in {
+        "JS_HOME": str(home), "JS_PROVIDER": "llama.cpp", "JS_BASE_URL": base_url,
+        "JS_API_KEY": "fixture", "JS_MODEL": "acp-fixture", "NO_PROXY": "127.0.0.1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    return workspace
+
+
+class _Client:
+    """The client's half of a connection: it allows every tool call, after
+    ``on_permission``, and keeps what it is told."""
+
+    def __init__(self, on_permission=None):
+        self.updates, self.on_permission = [], on_permission
+
+    async def session_update(self, session_id, update):
+        self.updates.append(update)
+
+    async def request_permission(self, **kwargs):
+        if self.on_permission is not None:
+            await self.on_permission()
+        return acp.RequestPermissionResponse(outcome=acp.AllowedOutcome(outcome="selected", option_id="allow"))
+
+
+def _said(text):
+    return [acp.TextContentBlock(type="text", text=text)]
+
+
+def test_a_cancelled_turn_starts_nothing_more_and_a_prompt_goes_on_from_it(tmp_path, monkeypatch, acp_provider):
+    base_url, requests = acp_provider
+    workspace = _workspace(tmp_path, monkeypatch, base_url)
+
+    async def run():
+        agent = acp_agent.Agent([])
+        session = (await agent.new_session(str(workspace))).session_id
+        agent.on_connect(client := _Client(lambda: agent.cancel(session)))
+        async with asyncio.timeout(30):
+            stopped = await agent.prompt(session, _said("read the note"))
+            await asyncio.sleep(1)
+            asked = len(requests)
+            client.on_permission = None
+            after = await agent.prompt(session, _said("say it twice"))
+        return stopped.stop_reason, asked, after.stop_reason
+
+    assert asyncio.run(run()) == ("cancelled", 1, "end_turn")
+    # Neither prompt is lost: the one the cancel was for, and the one after it.
+    said = [str(message["content"]) for message in requests[1][1]["messages"] if message["role"] == "user"]
+    assert [any(text in each for each in said) for text in ("read the note", "say it twice")] == [True, True]
+
+
+def _call(name, **arguments):
+    return {"tool_calls": [{"index": 0, "id": f"call_{uuid4().hex}", "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(arguments)}}]}, "tool_calls"
+
+
+def _script(*main, worker=()):
+    """The model's replies in order: ``main``'s for the user's chat, and
+    ``worker``'s for the chat of a subagent, whose task says HELPER."""
+    def reply(body, _number):
+        helper = "HELPER" in str(next(each for each in body["messages"] if each["role"] == "user"))
+        said = sum(message["role"] == "assistant" for message in body["messages"])
+        return (worker if helper else main)[said]
+    return reply
+
+
+def _drive(workspace, text, capabilities=None):
+    """The updates of a prompt that says ``text``, to a client with ``capabilities``."""
+    async def run():
+        agent = acp_agent.Agent([])
+        await agent.initialize(1, acp.ClientCapabilities.model_validate(capabilities or {}))
+        session = (await agent.new_session(str(workspace))).session_id
+        agent.on_connect(client := _Client())
+        async with asyncio.timeout(30):
+            await agent.prompt(session, _said(text))
+        return client.updates
+    return asyncio.run(run())
+
+
+def test_a_call_ends_with_the_change_it_made_and_the_code_its_command_ended_with(tmp_path, monkeypatch):
+    replies = _script(_call("patch", file_path="workspace-note.txt", old_string="note", new_string="letter"),
+                      _call("shell", command="echo said; exit 3"), ({"content": "Done."}, "stop"))
+    with model_server(replies) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "patch:eager\n  - shell:eager")
+        updates = _drive(workspace, "change it")
+    edit, command = [each for each in updates if getattr(each, "status", None) in ("completed", "failed")]
+    diff, = edit.content
+    assert (edit.status, diff.path, diff.old_text, diff.new_text) == (
+        "completed", str(workspace / "workspace-note.txt"), "note", "letter")
+    assert (command.status, command.raw_output) == ("failed", {"output": "said\n", "exitCode": 3})
+
+
+def test_a_subagent_s_calls_end_as_they_went_and_each_reply_is_a_message(tmp_path, monkeypatch):
+    replies = _script(_call("task", tasks=["HELPER, look"], agent_id="look"), ({"content": "It looks."}, "stop"),
+                      ({"content": "It looked."}, "stop"),
+                      worker=(_call("shell", command="sleep 1; echo looked"), ({"content": "Seen."}, "stop")))
+    with model_server(replies) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "task:eager")
+        updates = _drive(workspace, "have it looked at")
+    # The row of the `task` call is open until its subagent is done.
+    assert [(each.kind, each.status) for each in updates if isinstance(each, acp.ToolCallStart)] == [
+        ("other", "pending"), ("execute", "pending")]
+    task, command = [each.tool_call_id for each in updates if isinstance(each, acp.ToolCallStart)]
+    assert [(each.tool_call_id, each.status) for each in updates
+            if getattr(each, "status", None) in ("completed", "failed")] == [(command, "completed"), (task, "completed")]
+    said = {}
+    for each in updates:
+        if isinstance(each, acp.AgentMessageChunk):
+            said[each.message_id] = said.get(each.message_id, "") + each.content.text
+    assert list(said.values()) == ["It looks.", "It looked."]
+
+
+def test_a_cancel_holds_a_subagent_and_a_steer_lets_it_finish(tmp_path, monkeypatch):
+    cancelled = threading.Event()
+    script = _script(_call("task", tasks=["HELPER, work"], agent_id="do"), ({"content": "It works."}, "stop"),
+                     *[({"content": "Going on."}, "stop")] * 4,
+                     worker=(_call("shell", command="touch one; sleep 0.5"), _call("shell", command="touch two"),
+                             *[({"content": "Worked."}, "stop")] * 2))
+
+    def reply(body, number):
+        # The user's model is writing when the cancel comes.
+        if "HELPER" not in str(body["messages"][1]) and body["messages"][-1]["role"] == "tool":
+            cancelled.wait(20)
+        return script(body, number)
+
+    with model_server(reply) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "task:eager")
+        one, two = workspace / "one", workspace / "two"
+
+        async def run():
+            agent = acp_agent.Agent([])
+            agent.on_connect(_Client())
+            session = (await agent.new_session(str(workspace))).session_id
+            async with asyncio.timeout(60):
+                turn = asyncio.create_task(agent.prompt(session, _said("have it done")))
+                while not one.exists():
+                    await asyncio.sleep(0.02)
+                await agent.cancel(session)
+                cancelled.set()
+                await turn
+                await asyncio.sleep(1.2)
+                held = not two.exists(), len(requests)
+                await agent.prompt(session, _said("go on"))
+            return held
+
+        held, asked = asyncio.run(run())
+        # Its first call ended in that time, and the model was not asked for its next.
+        assert held
+        assert asked == 3
+        assert two.exists()
+
+
+def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(
+        tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="echo one; sleep 1; echo two; exit 3"),
+                      _call("task", tasks=["HELPER, look"], agent_id="look"), ({"content": "It looks."}, "stop"),
+                      ({"content": "It looked."}, "stop"), worker=(({"content": "Seen."}, "stop"),))
+    with model_server(replies) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "task:eager\n  - shell:eager")
+        updates = _drive(workspace, "look", {"subagents": {}, "_meta": {"terminal_output": True}})
+    command, task = [each for each in updates if isinstance(each, acp.ToolCallStart)]
+    terminal = command.field_meta["terminal_info"]["terminal_id"]
+    assert [each.terminal_id for each in command.content] == [terminal]
+    told = [each.field_meta for each in updates if isinstance(each, acp.ToolCallProgress) and each.field_meta]
+    assert "".join(each["terminal_output"]["data"] for each in told) == "one\ntwo\n"
+    assert told[-1]["terminal_exit"] == {"terminal_id": terminal, "exit_code": 3}
+    child, = {each.session_id for each in updates if isinstance(each, acp.SessionUpdateSubagentUpdate)}
+    done = [each for each in updates if getattr(each, "tool_call_id", None) == task.tool_call_id][-1]
+    assert [each.session_id for each in done.content if each.type == "session"] == [child]
+
+
+def test_a_failed_turn_tells_its_message_and_no_null(tmp_path, monkeypatch):
+    with model_server(lambda _body, _number: None) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+        with pytest.raises(RequestError) as failed:
+            _drive(workspace, "fail")
+    assert set(failed.value.to_error_obj()) == {"code", "message"}

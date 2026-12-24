@@ -30,9 +30,10 @@ def _output(result: str) -> str:
 
 
 @needs_bash
-def test_default_context_runs_bash_as_a_login_shell(tmp_path):
-    result = shell.shell('printf %s "${BASH_VERSION:+is-bash}"; shopt -q login_shell',
-                         context=ToolContext(cwd=tmp_path))
+def test_shell_program_bash_runs_bash_as_a_login_shell(tmp_path):
+    context = ToolContext(cwd=tmp_path, shell_program="bash")
+
+    result = shell.shell('printf %s "${BASH_VERSION:+is-bash}"; shopt -q login_shell', context=context)
 
     assert _exit_code(result) == 0
     assert "is-bash" in _output(result)
@@ -87,10 +88,11 @@ def test_missing_shell_program_is_an_error(tmp_path):
 def test_failed_command_without_filtered_reference_has_no_env_preamble(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_TEST_FILTERED", "secret")
 
-    result = shell.shell("echo nope >&2; exit 3", context=ToolContext(cwd=tmp_path, shell_program="/bin/sh"))
+    result = shell.shell("echo nope >&2; exit 3",
+                         context=ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on"))
 
     assert _exit_code(result) == 3
-    assert "environment=filtered" not in result
+    assert _output(result) == "nope\n"
 
 
 def test_paranoid_mode_off_gives_the_command_every_variable_unnamed(tmp_path, monkeypatch):
@@ -100,7 +102,7 @@ def test_paranoid_mode_off_gives_the_command_every_variable_unnamed(tmp_path, mo
     result = shell.shell('echo "value=${JS_TEST_SECRET_X:-unset}"', context=context)
 
     assert "value=reached" in result
-    assert "environment=filtered" not in result
+    assert "JS_TEST_SECRET_X" not in result
 
 
 @pytest.mark.parametrize(("env", "shown"), [(None, "value=unset"), (["JS_TEST_SECRET_X"], "value=reached")])
@@ -120,7 +122,6 @@ def test_command_referencing_filtered_variable_gets_env_preamble(tmp_path, monke
 
     result = shell.shell(f'echo "{reference}"', context=context)
 
-    assert "environment=filtered" in result
     assert "JS_TEST_FILTERED" in result
 
 
@@ -135,7 +136,8 @@ def test_allowed_or_unset_references_get_no_env_preamble(tmp_path, monkeypatch):
         context=context,
     )
 
-    assert "environment=filtered" not in result
+    for name in ("JS_TEST_PASSED", "JS_TEST_NEVER_SET", "HOME"):
+        assert name not in result
 
 
 def test_js_home_is_not_reported_as_unset(tmp_path, monkeypatch):
@@ -144,16 +146,17 @@ def test_js_home_is_not_reported_as_unset(tmp_path, monkeypatch):
     result = shell.shell('echo "$JS_HOME"; exit 1',
                          context=ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on"))
 
-    assert "environment=filtered" not in result
+    assert "JS_HOME" not in result
     assert str(tmp_path) in result
 
 
 def test_shell_own_variables_are_not_reported_as_unset(tmp_path, monkeypatch):
     monkeypatch.setenv("SHLVL", "3")
 
-    result = shell.shell('echo "$SHLVL $PWD"; exit 1', context=ToolContext(cwd=tmp_path, shell_program="/bin/sh"))
+    result = shell.shell('echo "$SHLVL $PWD"; exit 1',
+                         context=ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on"))
 
-    assert "environment=filtered" not in result
+    assert "SHLVL" not in result and "PWD" not in result
 
 
 @needs_zsh

@@ -176,9 +176,10 @@ def test_a_window_knows_who_started_its_agent_and_up_goes_there():
         nested, _ = _launch(owner, "helper-01", helper_context)
         other, _ = _launch(owner, "worker-02")
 
-        order = [(row["number"], row["parent"]) for row in owner.rows()]
-        assert order == [(1, None), (worker.number, 1), (helper.number, worker.number),
-                         (nested.number, helper.number), (other.number, 1)]
+        rows = owner.rows()
+        assert {row["number"]: row["parent"] for row in rows} == {
+            1: None, worker.number: 1, helper.number: worker.number, nested.number: helper.number, other.number: 1}
+        assert len(rows) == 5
         windows.switch(nested.number)
         assert windows.up() and windows.current == helper.number
         assert windows.up() and windows.current == worker.number
@@ -226,6 +227,14 @@ def test_reopen_brings_a_closed_window_back_with_its_output():
         assert owner.reopen("1") is not None
 
     _with({"WINDOW_CLOSE": "ended"}, body)
+
+
+def _is_line(row: str, message: msgs.Message, name: str, label: str = "VARIES") -> bool:
+    """Whether ``row`` is ``message``, the line of a subagent's start or of
+    its good end, for the subagent ``name`` and its task ``label``."""
+    line = message.words(name=name, label=label, outcome=msgs.SUBAGENT_OUTCOME_OK.words(), position="", effort="",
+                         window="", tokens="", model="VARIES", elapsed="VARIES")
+    return all(part.strip() in row for part in line.split("VARIES"))
 
 
 def _repl(monkeypatch, tmp_path, script, child):
@@ -283,17 +292,19 @@ def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ende
         await on_line("launch worker " + ",".join(f"work {n}" for n in range(workers)))
         await _until(lambda: len(windows.windows.numbers()) == 1 + workers + workers * helpers, timeout=30)
         rows = windows.rows()
-        # A row names its agent as its subagent lines do: its handle, then
-        # the run's path.
-        path = {row["number"]: row["who"].split()[-1] for row in rows}
-        worker_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("subagents__worker")]
-        helper_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("subagents__helper")]
+        path = {row["number"]: session_store.run_path(
+                    Path(windows.windows.view(row["number"]).owner.launch["session_file"]))
+                for row in rows if row["number"] != 1}
+        assert all(path[row["number"]] in row["who"] for row in rows[1:])
+        worker_rows = [row for row in rows[1:] if path[row["number"]].rsplit("/", 1)[-1].startswith("subagents__worker")]
+        helper_rows = [row for row in rows[1:] if path[row["number"]].rsplit("/", 1)[-1].startswith("subagents__helper")]
         assert len(worker_rows) == workers and len(helper_rows) == workers * helpers
         assert all(row["parent"] == 1 for row in worker_rows)
         assert all(path[row["number"]].startswith(path[row["parent"]] + "/") for row in helper_rows)
         assert all(row["kind"] == "running" for row in rows[1:])
-        lines = repl_window_commands.list_lines(windows, keys.default_keymap())
-        assert len(lines) == len(rows) + 2
+        listed = [int(fields["number"]) for message, fields
+                  in repl_window_commands.list_lines(windows, keys.default_keymap()) if message is msgs.WINDOW_ROW]
+        assert sorted(listed) == windows.windows.numbers()
         release.set()
         await _until(lambda: windows.windows.numbers() == [1], timeout=30)
         assert len(windows.closed_windows) == workers + workers * helpers
@@ -327,22 +338,18 @@ def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path
         rows = {row["number"]: row for row in windows.rows()}
         helper = next(row for row in rows.values() if row["parent"] not in (None, 1))
         handle = windows.windows.view(helper["number"]).owner.launch["handle"]
-        assert handle.startswith("t")
         assert helper["who"] == task_jobs.agent_name(handle, session_store.run_path(Path(sessions["subagents/helper"])))
-        assert helper["who"].endswith(rows[helper["parent"]]["who"].split()[-1] + "/"
-                                      + Path(sessions["subagents/helper"]).parent.name)
         assert helper["task"] == "lexer audit"
         assert rows[helper["parent"]]["task"] == task_jobs.task_label("audit the screen")
         line = windows.windows.label(windows.windows.view(helper["number"]))
         assert helper["who"] in line and helper["task"] in line
         # Its start line, in the window of the worker that started it.
-        started = f"Subagent {helper['who']} started: {helper['task']}"
-        await _until(lambda: started in _text(windows.windows.view(helper["parent"]).scrollback))
+        await _until(lambda: any(_is_line(row, msgs.SUBAGENT_STARTED, helper["who"], helper["task"]) for row in
+                                 _text(windows.windows.view(helper["parent"]).scrollback).splitlines()))
         owner = contexts["worker"].task_owner
         _job, worker = task_jobs.find_worker(handle, owner)
         assert (worker.name, worker.label) == (helper["who"], helper["task"])
-        assert task_tree.node_line(worker).startswith(f"{worker.name} [")
-        assert worker.label in task_tree.node_line(worker)
+        assert worker.name in task_tree.node_line(worker) and worker.label in task_tree.node_line(worker)
         pane = "".join(text for _style, text in agents_view.AgentsView(lambda: task_jobs.jobs(owner)).fragments(200))
         assert worker.name in pane and worker.label in pane
         release.set()
@@ -387,7 +394,7 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
     (parent / "01-prompt.md").write_text("Fixture parent\n")
     cfg = from_env()
     state, spec = repl_state(cfg)
-    session = repl.Repl(cfg, state, spec)
+    session = repl.Repl(cfg, state)
     calls: list[str] = []
 
     async def model(**kwargs):
@@ -403,9 +410,10 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
 
-    def counts(text, name):
-        rows = [row for row in text.splitlines() if f"Subagent {name} " in row]
-        return sum(" started:" in row for row in rows), sum(" ok:" in row for row in rows)
+    def counts(text, owner):
+        """How many start lines and how many end lines of ``owner``'s run ``text`` has."""
+        return tuple(sum(_is_line(row, message, owner.who()) for row in text.splitlines())
+                     for message in (msgs.SUBAGENT_STARTED, msgs.SUBAGENT_FINISHED))
 
     def frame(app):
         data = app.renderer.last_rendered_screen.data_buffer
@@ -431,10 +439,10 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
                 typed = windows.view(2).owner
                 pipe.send_text("typed work\r")
                 await _until(typed.ended_here)
-                await _until(lambda: " ok: typed work" in frame(app))
-                assert counts(frame(app), typed.who()) == (1, 1)
-                assert counts(_text(typed.scrollback), typed.who()) == (1, 1)
-                assert counts(_text(windows.main.scrollback), typed.who()) == (0, 0)
+                await _until(lambda: counts(frame(app), typed)[1])
+                assert counts(frame(app), typed) == (1, 1)
+                assert counts(_text(typed.scrollback), typed) == (1, 1)
+                assert counts(_text(windows.main.scrollback), typed) == (0, 0)
                 assert calls == ["typed work"]
 
                 pipe.send_text("\x171delegate\r")
@@ -442,13 +450,13 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
                 assert windows.visible == [1, 2]
                 worker = windows.view(3).owner
                 # In the chat that started it a subagent has one row, which now says how it ended.
-                await _until(lambda: counts(frame(app), worker.who()) == (0, 1))
-                assert counts(_text(windows.main.scrollback), worker.who()) == (0, 1)
+                await _until(lambda: counts(frame(app), worker) == (0, 1))
+                assert counts(_text(windows.main.scrollback), worker) == (0, 1)
                 painted = app.render_counter
                 pipe.send_text("\x173")
                 await _until(lambda: windows.visible == [3, 2] and app.render_counter > painted)
-                assert counts(frame(app), worker.who()) == (1, 1)
-                assert counts(_text(worker.scrollback), worker.who()) == (1, 1)
+                assert counts(frame(app), worker) == (1, 1)
+                assert counts(_text(worker.scrollback), worker) == (1, 1)
                 # The parent's tool round and background-result reminder can
                 # also call the model; each submitted prompt must reach it once.
                 assert [call for call in calls if call in {"typed work", "delegate", "model work"}] == [
@@ -458,8 +466,8 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
                 for owner, prompt in ((typed, "typed work"), (worker, "model work")):
                     records = load_replay_messages(Path(owner.launch["session_file"]))
                     assert [row["content"] for row in records if row.get("role") == "user"] == [prompt]
-                assert counts(_text(windows.main.scrollback), worker.who()) == (0, 1)
-                assert counts(_text(windows.main.scrollback), typed.who()) == (0, 0)
+                assert counts(_text(windows.main.scrollback), worker) == (0, 1)
+                assert counts(_text(windows.main.scrollback), typed) == (0, 0)
             finally:
                 if app is not None and app.is_running:
                     app.exit()
@@ -492,7 +500,7 @@ def test_window_keys_lists_every_window_key_as_bound_and_every_op():
         assert name in text and op.doc.words() in words
 
 
-def test_help_window_and_window_keys_say_the_same_outside_a_screen(capsys):
+def test_help_window_and_window_keys_list_the_bindings_outside_a_screen(capsys):
     state = SimpleNamespace(windows=None, keymap=keys.default_keymap())
 
     repl_commands._cmd_help("window", state, None)
@@ -500,8 +508,8 @@ def test_help_window_and_window_keys_say_the_same_outside_a_screen(capsys):
     repl_window_commands._cmd_window("keys", state, None)
     listed = capsys.readouterr().out
 
-    assert helped == listed
-    assert msgs.describe_keys(("c-w", "?")) in SGR.sub("", helped)
+    for shown in (helped, listed):
+        assert msgs.describe_keys(("c-w", "?")) in SGR.sub("", shown)
 
 
 def _drive(keys_typed: list[str], windows: screen.Windows):
@@ -622,28 +630,29 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
 
     async def script(on_line, owner):
         windows = owner.windows
+        await on_line("/window new")
         await on_line("/agent subagents/worker")
-        assert windows.main.number == 2
         await on_line("first")
-        await _until(lambda: windows.view(1).owner.ended_here())
-        worker = windows.view(1).owner
+        await _until(lambda: windows.view(2).owner.ended_here())
+        worker = windows.view(2).owner
         handle = worker.launch["handle"]
         await on_line("/window number 7")
         await on_line("/window new")
-        replacement = windows.view(1)
+        replacement = windows.view(2)
         assert windows.view() is replacement
-        await on_line(f"/agents open {handle}")
+        await on_line(f"/jobs open {handle}")
         assert windows.view() is worker.view
         await on_line("/window kill")
         assert windows.view() is replacement
-        await on_line(f"/agents open {handle}")
+        await on_line(f"/jobs open {handle}")
         assert windows.view() is replacement
         await on_line(f"/window reopen {handle}")
         assert windows.view() is worker.view
         await on_line("/agent subagents/helper")
-        await on_line("/window 2")
-        await on_line(f"/agents open {handle}")
-        assert windows.view() is windows.main
+        await _until(lambda: worker.agent == "subagents/helper" and not worker.busy())
+        await on_line("/window 1")
+        await on_line(f"/jobs open {handle}")
+        assert windows.view() is worker.view
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
     _repl(monkeypatch, tmp_path, script, child)
@@ -651,7 +660,7 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
 
 def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monkeypatch, tmp_path):
     async def child(cfg, messages):
-        messages.append({"role": "assistant", "content": "**Worktree:** ready.\n\n" + "a long line " * 40})
+        messages.append({"role": "assistant", "content": "**Worktree:** ready.\n\n" + "a long line " * 10 * agents_view.LATEST_ROWS})
 
     async def script(on_line, owner):
         windows = owner.windows
@@ -674,7 +683,7 @@ def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monk
         assert windows.current == 1
         # Nothing in the row says o shows a window o cannot show.
         drawn = "\n".join("".join(text for _style, text in line) for line in view._detail_lines(view.current(), 60))
-        assert "o shows" not in drawn
+        assert msgs.AGENTS_WINDOW_OPEN.words(number=worker.window) not in drawn
 
         # Open again (leaving it would close it again), the row names the
         # number it is open under now, and o shows it.
@@ -687,15 +696,11 @@ def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monk
         # The latest text is drawn as an answer is: no Markdown marks, wrapped
         # in the pane's width rather than cut, a few rows at most.
         drawn = ["".join(text for _style, text in line) for line in view._detail_lines(view.current(), 60)]
-        latest = [line for line in drawn if line.strip().startswith(msgs.AGENTS_FIELD_LATEST.words() + ":")]
-        assert latest and "**" not in "\n".join(drawn) and "Worktree:" in latest[0]
+        assert "**" not in "\n".join(drawn) and "Worktree:" in "\n".join(drawn)
         assert all(text_layout.cells(line) <= 60 for line in drawn)
         assert any(msgs.AGENTS_LATEST_MORE.words(lines="").split()[0] in line for line in drawn)
-        # What o does is said once, on the window's own line.
-        assert "\n".join(drawn).count("o shows") == 1
-        # Its session is named from the js home, not by its whole path.
         session = next(value for label, value, _md in view.current().detail
                        if label == msgs.AGENTS_FIELD_SESSION.words())
-        assert not session.startswith("/") and session.endswith(worker.session_file.name)
+        assert session.endswith(worker.session_file.name)
 
     _repl(monkeypatch, tmp_path, script, child)

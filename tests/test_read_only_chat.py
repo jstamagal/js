@@ -104,7 +104,7 @@ def _started_chat(monkeypatch, tmp_path) -> Path:
 
 
 def _copies() -> list[Path]:
-    return sorted(paths.tmp_root().glob("read-only-*/held/session.jsonl"))
+    return sorted(paths.tmp_root().glob("*/held/session.jsonl"))
 
 
 def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
@@ -193,11 +193,36 @@ def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monk
     assert msgs.RESUME_HINT.text(command="") not in shown
 
 
+def test_a_change_of_agent_in_a_read_only_chat_stays_in_its_copy(monkeypatch, tmp_path):
+    coder = paths.global_agents_dir() / "coder"
+    coder.mkdir(parents=True)
+    (coder / "01-prompt.md").write_text("CODER\n", encoding="utf-8")
+    session = _started_chat(monkeypatch, tmp_path)
+    _scripted(monkeypatch, reply(text="ok"))
+    assert js(monkeypatch, "--agent", "coder", "--session", "coders", "-p", "hello") == 0
+    latest = session_store.read_latest(paths.agent_cache_dir("coder"))
+    assert latest is not None
+    record_turns(monkeypatch)
+    other = _hold(session.parent)
+    try:
+        before = _tree(session.parent)
+        assert type_into_js(monkeypatch, ["/agent coder", "Which word?"], "--session", "held") == 0
+        assert _tree(session.parent) == before
+    finally:
+        _release(other)
+    [copy] = _copies()
+    assert session_catalog.last_agent(copy) == "coder"
+    # What `--agent coder --last` opens: the copy is thrown away.
+    assert session_store.read_latest(paths.agent_cache_dir("coder")) == latest
+
+
 def test_a_chat_no_other_process_holds_resumes_in_place(monkeypatch, tmp_path, capsys):
     session = _started_chat(monkeypatch, tmp_path)
+    capsys.readouterr()
     _scripted(monkeypatch, reply(text="again"))
     assert js(monkeypatch, "--session", "held", "-p", "Once more.") == 0
-    assert "read-only" not in capsys.readouterr().err
+    # The Continue line, which a read-only run does not show.
+    assert msgs.CONTINUE_HINT.text(command="") in capsys.readouterr().err
     assert _copies() == []
     assert [m["content"] for m in memory.load_replay_messages(session)][-1] == "again"
 

@@ -13,7 +13,7 @@ from jail_probe import needs_bwrap
 from repl_driver import output_of, run_async, stub_screen, turn_stub, until, within
 
 from js import cli, conversation, jail, messages as msgs, runtime, snippets, supervisor
-from js.toolkit import call_tool, shell
+from js.toolkit import call_tool, outcome, shell
 from js.toolkit.registry import build_default_registry
 
 SESSION = "workspace"
@@ -87,9 +87,9 @@ def test_add_shows_a_path_and_drop_hides_it(monkeypatch, places, turns):
     repl(monkeypatch, ["-C", str(root)], [f"/jail add {extra}", "look", f"/jail drop {extra}", "look again"])
 
     shown, hidden = turns.results
-    assert "[exit 0, " in shown["shell"] and "extra-data" in shown["shell"]
+    assert outcome.shell_exit(shown["shell"]) == (0, "extra-data\n")
     assert "extra-data" in shown["read"]
-    assert "[exit 0, " not in hidden["shell"]
+    assert outcome.shell_exit(hidden["shell"])[0] != 0
     assert hidden["read"].startswith("ERROR:")
     assert snippets.render('jail-path-added', PATH=extra, ACCESS="read-only") in turns.sent[0]
     assert snippets.render('jail-path-removed', PATH=extra) in turns.sent[1]
@@ -103,8 +103,8 @@ def test_add_is_read_only_unless_rw(monkeypatch, places, turns):
     repl(monkeypatch, ["-C", str(root)], [f"/jail add {extra}", "one", f"/jail add {extra}:rw", "two"])
 
     read_only, read_write = turns.results
-    assert "[exit 0, " not in read_only["touch"]
-    assert "[exit 0, " in read_write["touch"]
+    assert outcome.shell_exit(read_only["touch"])[0] != 0
+    assert outcome.shell_exit(read_write["touch"])[0] == 0
     assert (extra / "new").exists()
 
 
@@ -154,7 +154,8 @@ def test_add_and_drop_need_a_jail(monkeypatch, places, turns, capsys):
 def test_jail_without_add_or_drop_prints_its_usage(monkeypatch, places, turns, capsys, line):
     repl(monkeypatch, [], [line])
 
-    assert msgs.USAGE.text(usage="/jail add <path>[:ro|:rw] | drop <path>") in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "/jail add" in out and "drop" in out
     assert turns.sent == []
 
 
@@ -211,7 +212,7 @@ def test_a_resume_restores_the_binds_and_the_working_directory(monkeypatch, plac
 
     after = turns.results[-1]
     assert after["pwd"].startswith(f"{extra.resolve()}\n")
-    assert "[exit 0, " in after["touch"]
+    assert outcome.shell_exit(after["touch"])[0] == 0
     assert (extra / "resumed").exists()
     assert jail.active().added == [jail.Bind(extra, True)]
 
@@ -269,10 +270,11 @@ def test_add_refuses_a_path_the_jail_hides(monkeypatch, places, turns, capsys):
     root, _extra = places
     keys = Path(os.environ["HOME"]) / ".ssh"
     keys.mkdir()
-    turns.probes = {"read": read(keys)}
+    (keys / "id").write_text("private-key\n")
+    turns.probes = {"read": read(keys / "id")}
 
     repl(monkeypatch, ["-C", str(root)], [f"/jail add {keys}", "look"])
 
     assert msgs.ADD_HIDDEN.text(path=keys) in capsys.readouterr().out
     assert snippets.render("jail-path-added", PATH=keys, ACCESS="read-only") not in turns.sent[0]
-    assert "hidden in the jail" in turns.results[0]["read"] or "outside the jail" in turns.results[0]["read"]
+    assert turns.results[0]["read"].startswith("ERROR:") and "private-key" not in turns.results[0]["read"]

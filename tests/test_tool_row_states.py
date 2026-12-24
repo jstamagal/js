@@ -141,7 +141,7 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
                      ("SHELL_ANSWER_EXITS.foo.0", "x")):
         assert setcmd.apply_set(store, key, raw).error is not None, key
     table = setting_values.parse_answer_exits(store["SHELL_ANSWER_EXITS"])
-    assert table["pytest"] == {5: "no tests"} and table["rg"] == {1: "no match"}
+    assert table["pytest"] == {5: "no tests"} and table["rg"] == TABLE["rg"]
 
 
 # --- what the shell tool tells the model --------------------------------------
@@ -324,7 +324,7 @@ def test_the_shell_tools_own_refusal_is_still_an_error():
 def test_a_command_named_with_its_subcommand_answers(tmp_path):
     subprocess.run("git init -q && echo a > f && git add f && echo b > f", shell=True, cwd=tmp_path, check=True)
     result = shell.shell("git diff --quiet", context=ToolContext(cwd=tmp_path))
-    assert _outcome("git diff --quiet", result) == outcome.Outcome(outcome.NO, "files differ")
+    assert _outcome("git diff --quiet", result) == outcome.Outcome(outcome.NO, TABLE["git diff"][1])
 
 
 def test_a_description_is_not_echoed_to_the_model(tmp_path):
@@ -368,8 +368,9 @@ def test_a_file_that_reads_like_a_shell_result_is_only_a_file():
 
 
 def test_session_text_says_what_an_answer_means():
-    assert session_text._outcome("shell", _shell_result(1), "diff a b").startswith("files differ")
-    assert session_text._outcome("shell", _shell_result(2, "boom"), "diff a b").startswith("exit 2")
+    assert TABLE["diff"][1] in session_text._outcome("shell", _shell_result(1), "diff a b")
+    failed = session_text._outcome("shell", _shell_result(2, "boom"), "diff a b")
+    assert re.search(r"\b2\b", failed) and TABLE["diff"][1] not in failed
 
 
 @pytest.mark.parametrize("content", [_no(), _shell_result(2, "boom"), "file contents\n[exit 1, 0.1s]"])
@@ -380,7 +381,8 @@ def test_transcript_uses_the_call_name_to_classify_shell_results(content):
     ]})
     transcript.feed({"role": "tool", "tool_call_id": "read-call", "content": content})
     row, = transcript.entries.values()
-    assert row.outcome == f"{len(content.encode())}B"
+    # Its size and no exit.
+    assert re.findall(r"\d+", row.outcome) == [str(len(content.encode()))]
 
 
 # --- the row -----------------------------------------------------------------
@@ -390,28 +392,26 @@ def _header(rendered: str) -> str:
     return SGR.sub("", rendered).splitlines()[0].removeprefix(fset.setting_value("EXCHANGE_RAIL")).strip()
 
 
-def test_each_state_has_its_own_mark_and_red_is_only_the_error():
+def test_each_state_is_drawn_with_its_own_mark(monkeypatch):
     rows = {
         outcome.OK: _shell_result(0),
         outcome.NO: _no(),
         outcome.ERROR: _shell_result(2, "rg: /x: No such file or directory"),
     }
-    marks = {state: settings.default_value(key) for state, key in (
-        (outcome.OK, "EXCHANGE_MARK_OK"), (outcome.NO, "EXCHANGE_MARK_NO"), (outcome.ERROR, "EXCHANGE_MARK_FAILED"))}
-    assert len(set(marks.values())) == 3
-    colours = tool_display.theme()
+    marks = {outcome.OK: ("EXCHANGE_MARK_OK", "Y"), outcome.NO: ("EXCHANGE_MARK_NO", "N"),
+             outcome.ERROR: ("EXCHANGE_MARK_FAILED", "E")}
+    set_marks, read = dict(marks.values()), fset.setting_value
+    monkeypatch.setattr(fset, "setting_value", lambda name: set_marks.get(name) or read(name))
     for state, result in rows.items():
         output = tool_output("shell", result, {"command": "rg x /x"})
         assert output.state == state
         rendered = tool_display.render_exchange("shell", {"command": "rg x /x"}, result)
-        assert _header(rendered).startswith(marks[state])
-        block = tool_display._Block(80, colours, tool_display._MARK_OF[state])
-        assert (block.colour() == colours.error) == (state == outcome.ERROR)
+        assert marks[state][1] in _header(rendered).split()
 
 
-def test_an_answer_of_no_says_what_it_means_in_place_of_its_exit():
+def test_an_answer_of_no_says_what_it_means():
     shown = SGR.sub("", tool_display.render_exchange("shell", {"command": "diff a b"}, _shell_result(1)))
-    assert "files differ" in shown and not re.search(r"\bexit 1\b", shown)
+    assert TABLE["diff"][1] in shown
 
 
 def test_a_screen_result_built_with_an_exit_and_no_outcome_is_an_error():
@@ -435,17 +435,25 @@ def _traced_on_screen(calls) -> str:
     return SGR.sub("", scroll.text)
 
 
+def _counts(row: str, *kinds: str) -> list[int]:
+    """The numbers on the row of a run, smallest first, once it names each of ``kinds``."""
+    for kind in kinds:
+        assert any(noun in row for noun in tool_display.COUNTED[kind][2:]), (kind, row)
+    return sorted(int(number) for number in re.findall(r"\d+", row))
+
+
 def test_a_run_of_calls_is_one_row_and_only_what_failed_opens_under_it():
     no = _no()
     error = _shell_result(2, "one\nrg: /x: No such file or directory")
     shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("read", {"file_path": "a.py"}, "1|x")])
     rows = [row for row in shown.splitlines() if row.strip()]
-    assert len(rows) == 1 and "1 pattern" in rows[0] and "1 file" in rows[0] and "failed" not in rows[0]
+    # One search, one file, and no third number: nothing failed.
+    assert len(rows) == 1 and _counts(rows[0], "search", "read") == [1, 1]
 
     shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "cd /srv && rg two"}, error)])
     head, call, *output = [row.strip() for row in shown.splitlines() if row.strip()]
-    assert "2 patterns" in head and "1 failed" in head
-    assert call.startswith("rg two") and "2" in call and "rg one" not in shown
+    assert _counts(head, "search") == [1, 2]  # two searches, one of them failed
+    assert "rg two" in call and "2" in call and "rg one" not in shown
     assert output == ["one", "rg: /x: No such file or directory"]
 
 
@@ -460,14 +468,16 @@ def test_a_run_counts_a_kernel_cell_and_marks_the_one_that_raised():
                                malformed=False, context=context, view={"error": error} if error else None))
     scroll.flush()
     shown = SGR.sub("", scroll.text)
-    assert "2 cells" in shown and "1 failed" in shown and "KeyError: 'paper'" in shown and "PRINTED" not in shown
+    head = next(row for row in shown.splitlines() if row.strip())
+    assert _counts(head, "cell") == [1, 2]  # two cells, one of them raised
+    assert "KeyError: 'paper'" in shown and "PRINTED" not in shown
 
 
 def test_a_run_counts_the_subagents_it_started_not_the_calls_that_started_them():
     [row] = [row for row in _traced_on_screen([("task", {"tasks": ["a", "b"], "agent_id": "coder"}, "HANDLE t1 RUNNING"),
                                                ("task", {"tasks": ["c"], "agent_id": "coder"}, "HANDLE t2 RUNNING"),
                                                ("skill", {"name": "x"}, "text")]).splitlines() if row.strip()]
-    assert "3 subagents" in row and "1 skill" in row
+    assert _counts(row, "agent", "skill") == [1, 3]
 
 
 # --- what is counted ---------------------------------------------------------
@@ -476,7 +486,7 @@ def test_a_run_counts_the_subagents_it_started_not_the_calls_that_started_them()
 def test_the_json_stream_tells_an_answer_from_a_failure():
     no = tool_result_summary(_no(), "shell", RG)
     error = tool_result_summary(_shell_result(2, "boom"), "shell", RG)
-    assert (no["outcome"], no["ok"], no["answer"]) == ("no", True, "no match")
+    assert (no["outcome"], no["ok"], no["answer"]) == ("no", True, TABLE["rg"][1])
     assert (error["outcome"], error["ok"], error["answer"]) == ("error", False, None)
     assert tool_result_summary("fine", "read")["outcome"] == "ok"
 

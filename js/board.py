@@ -107,12 +107,17 @@ def open_main(context: Any, cfg: Any = None) -> swarm.Agent:
     log.parent.mkdir(parents=True, exist_ok=True)
     room.set_echo(log)
     seat = swarm.Agent(root / MAIN)
-    swarm._replace_text(root / MAIN / SEAT_FILE, json.dumps({
-        "pid": os.getpid(), "cwd": str(getattr(context, "cwd", "") or Path.cwd()), "started": time.time(),
-        "agent": getattr(cfg, "agent_id", "") if cfg is not None else ""}))
+    write_seat(seat, context, getattr(cfg, "agent_id", "") if cfg is not None else "")
     context.seat = seat
     atexit.register(close, seat)
     return seat
+
+
+def write_seat(seat: swarm.Agent, context: Any, agent: str) -> None:
+    """Say in the seat file who sits there: this process, as ``agent``."""
+    swarm._replace_text(seat.room.root / MAIN / SEAT_FILE, json.dumps({
+        "pid": os.getpid(), "cwd": str(getattr(context, "cwd", "") or Path.cwd()), "started": time.time(),
+        "agent": agent}))
 
 
 def close(seat: swarm.Agent | None) -> None:

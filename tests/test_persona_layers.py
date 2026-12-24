@@ -30,7 +30,7 @@ def test_a_nearer_agent_directory_replaces_the_lower_one_whole(layers):
     (layers[2] / "x" / "agent.yaml").write_text("model: intentional-model\n", encoding="utf-8")
     spec = _spec(layers)
     assert spec.model == "intentional-model"
-    assert spec.system == "\n"
+    assert spec.system.strip() == ""
     assert spec.tool_selectors == ()
     assert spec.exchanges == ()
 
@@ -48,7 +48,7 @@ def test_benchmark_only_layer_is_still_where_bench_reads(layers):
 
 def test_zero_benchmark_with_frontmatter_is_a_benchmark_not_a_legacy_manifest(layers):
     (layers[2] / "x" / "00-benchmark.md").write_text("---\nmax_tokens: 42\n---\nPROJECT BENCH\n", encoding="utf-8")
-    assert _spec(layers).system == "\n"
+    assert _spec(layers).system.strip() == ""
     chosen = _cfg(layers).prompts_dir
     assert [(b.prompt, b.max_tokens) for b in persona.load_benchmarks(chosen)] == [("PROJECT BENCH", 42)]
 

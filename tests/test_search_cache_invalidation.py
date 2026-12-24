@@ -99,7 +99,7 @@ def test_a_directory_root_is_not_memoized(tmp_path):
     second = fs_search("NEEDLE", path=str(tmp_path), output_mode="content", context=context)
 
     assert "NEEDLE" in first
-    assert "deduplicated" not in second
+    assert second == first  # a memoized result comes back marked as a repeat
 
 
 @requires_rg

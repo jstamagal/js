@@ -15,7 +15,7 @@ def test_backoff_uses_the_registered_curve():
     assert retry.backoff(1, budget) == 10
 
 
-def test_default_budget_retries_three_times_eight_seconds_apart(monkeypatch):
+def test_a_failure_is_raised_once_its_retries_are_spent(monkeypatch):
     attempts = 0
     waits = []
     failure = ai.ProviderStatusError(
@@ -33,8 +33,12 @@ def test_default_budget_retries_three_times_eight_seconds_apart(monkeypatch):
         assert exc is failure
 
     monkeypatch.setattr(retry, "wait", wait)
+    budget = retry.Budget.from_settings({
+        "RETRY_COUNT_MAX": 3, "RETRY_BACKOFF_START": 8, "RETRY_BACKOFF_MULTIPLIER": 1,
+        "RETRY_BACKOFF_MAX": 8, "RETRY_BACKOFF_JITTER": 0,
+    })
     with pytest.raises(ai.ProviderStatusError) as caught:
-        asyncio.run(retry.call(request, retry.Budget.from_settings(None)))
+        asyncio.run(retry.call(request, budget))
 
     assert caught.value is failure
     assert attempts == 4

@@ -5,7 +5,7 @@
 | File | Holds |
 | --- | --- |
 | `js/providers.py` | `ProviderDef`, the `_BUILTINS` registry and aliases. Also: models.dev providers (`_catalog_providers`), saved logins as providers (`_saved_login_provider_def`), `parse_model_prefix`, `qualified_model_id`, env lookups (`provider_base_url`/`provider_api_key`), and `assert_endpoint_configured` |
-| `js/model_roles.py` | `MODEL_ROLES`: the roles js knows, `lookup`, families (`model_of`), what failed in this run, `run` and `ask` |
+| `js/model_roles.py` | `MODEL_ROLES`: the roles js knows, `lookup`, the short names (`SHORT_NAMES`, `short_models`), families (`model_of`), what failed in this run, `run` and `ask` |
 | `js/routing.py` | `resolve` (the one route resolver: a list of `Ask`s to a `ModelRoute`; reads role names), `after_failure`, `require`, `Wire` / `resolve_wire` (which wire and protocol), `ProviderNotLoggedInError`, `provider_extra_params` |
 | `js/endpoint_uri.py` | the `-u` / `JS_BASE_URL` endpoint-URL grammar: `split`, `parse`, `from_env`, `WIRES`, `shown` (key masking) |
 | `js/model_client.py` | the model I/O boundary: `resolve_model` (route → `ai.Model` + protocol), the shared HTTP clients, `stream_model_async` / `_stream_async` (stream, clocks, finish/incomplete reason), `turn_headers`, and `using_model_factory` (the test seam) |
@@ -16,9 +16,11 @@
 | `js/sampling.py` | `SAMPLING_FIELDS`, the typed `Sampling`, `parse_template_kwargs` |
 | `js/login_defaults.py` | per-server and per-model inference parameters (`KEYS`), the layer order (`LAYERS`), `login_for`, `resolve`, `for_turn` |
 | `js/logins.py` | the `Login` dataclass, the `etc/auth/logins.toml` store (lock, atomic write, quarantine), the model cache, `test_login_with_metadata` |
-| `js/auth_cli.py` | `js auth login/logout/models/list` and their short names `js --login` / `--logout` / `--models-edit`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
+| `js/auth_cli.py` | `js auth login/logout/models/list`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | What the login screen and `js auth` share besides the store: the providers to log in to, a gateway's wire dialects, the test request |
-| `js/listings.py` | `--list-providers`, `--list-logins`, `--list-models`, `--list-sessions` printers |
+| `js/providers_cli.py` | `js providers`: every provider js knows and where its key comes from |
+| `js/models_cli.py` | `js models` and `js models names` |
+| `js/listings.py` | the printers of `js models`, and one JSON object as js prints it |
 | `js/model_metadata.py` | catalog lookups: `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |
 | `js/model_catalog.py` | the models.dev catalog file: status, staleness, download, `rows`; run as `python -m js.model_catalog`, the detached refresher |
@@ -35,7 +37,7 @@
 | `js/paranoid.py` | `PARANOID_MODE`, `X-JS-Scrub` header, key masking, tool process environment |
 | `js/dotenv.py` | `.env` discovery and parsing |
 | `js/model_profiles.py` | agent.yaml `models:` / `TOOL_PROFILES` per-model profiles (tools, prompt, sampling, reasoning); `coerce_reasoning_effort` |
-| `js/persona.py` | agent.yaml keys (`model`, `reasoning`, `max_tokens`, `sampling`...), `apply_agent_model` |
+| `js/persona.py` | agent.yaml keys (`model`, `reasoning`, `max_tokens`, `sampling`...), `agent_ask` |
 | `js/cli.py` | `SETTING_FLAGS` (flags → `--extra`), login dispatch before argparse, `--list-*` validation |
 | `js/command_line.py` | the argparse definition (`MODELS & LOGINS`, `SAMPLING` groups) |
 | `js/settings.py` | every setting's spec (env aliases such as `JS_MAX_OUTPUT_TOKENS`, `JS_CONTEXT_WINDOW`, `JS_REASONING`) |

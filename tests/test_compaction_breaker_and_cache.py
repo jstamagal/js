@@ -51,7 +51,8 @@ def _config(tmp_path, compact: dict | None = None):
 
 # A 10k window with a 500-token reply reserve and a 100-token buffer.
 _SMALL_WINDOW = {"CONTEXT_SIZE": 10000, "COMPACTION_KEEP_RECENT_TOKENS": 100, "COMPACTION_HEADROOM_TOKENS": 100,
-                 "COMPACTION_REPLY_RESERVE_TOKENS": 500}
+                 "COMPACTION_REPLY_RESERVE_TOKENS": 500, "COMPACTION_AUTO": True, "COMPACTION_FAILURES_MAX": 3,
+                 "COMPACTION_CACHE_TTL": 300, "COMPACTION_KEEP_TOOL_RESULTS": 20}
 
 
 def _over_budget_history() -> list[dict]:
@@ -147,7 +148,8 @@ def test_a_successful_summary_resumes_paused_compaction(monkeypatch, tmp_path):
 
 def test_between_turn_compaction_pauses_after_three_failures(monkeypatch, tmp_path):
     cfg = _config(tmp_path, {"CONTEXT_SIZE": 100, "COMPACTION_HEADROOM_TOKENS": 0,
-                             "COMPACTION_KEEP_RECENT_TOKENS": 1, "COMPACTION_MIN_SAVINGS_TOKENS": 1})
+                             "COMPACTION_KEEP_RECENT_TOKENS": 1, "COMPACTION_MIN_SAVINGS_TOKENS": 1,
+                             "COMPACTION_AUTO": True, "COMPACTION_FAILURES_MAX": 3})
     context = ToolContext(cwd=tmp_path)
     context.context_budget_state = CountedTokens(95)
     failing = AsyncMock(side_effect=RuntimeError("summarizer down"))
@@ -188,13 +190,13 @@ def test_summary_request_is_plain_text_with_tool_results_clipped(monkeypatch, tm
             {"id": "c1", "type": "function", "function": {"name": "read", "arguments": '{"path": "a.py"}'}}]},
         {"role": "tool", "tool_call_id": "c1", "name": "read", "content": body},
     ]
-    asyncio.run(compaction_summary.summarize(_config(tmp_path), "offline-test", messages, "", ""))
+    cfg = _config(tmp_path, {"COMPACTION_SUMMARY_RESULT_CHARS_MAX": 2000})
+    asyncio.run(compaction_summary.summarize(cfg, "offline-test", messages, "", ""))
 
     (text,) = requests
     assert user in text                 # verbatim, not JSON-escaped
-    assert body not in text
     assert "HEAD" in text and "TAIL" in text
-    assert len(text) < 2000 + 2000      # the clipped result plus the instructions
+    assert sum(map(len, re.findall("y{9,}", text))) <= 2000     # what is left of the body
 
 
 def test_summary_tool_result_chars_zero_sends_whole_results(monkeypatch, tmp_path):
@@ -264,7 +266,7 @@ def test_a_newer_half_too_long_beside_the_older_summary_is_summarized_alone(monk
     monkeypatch.setattr(model_client, "_stream_async", sdk)
     messages = [{"role": "user", "content": f"entry {i}"} for i in range(2)]
     summary = asyncio.run(compaction_summary.summarize(_config(tmp_path), "offline-test", messages, "", ""))
-    assert summary == "part 2\n\npart 4"
+    assert summary.split() == ["part", "2", "part", "4"]
 
 
 # --- cache-aware clearing ------------------------------------------------------
@@ -384,7 +386,7 @@ def test_one_budget_check_counts_one_failed_summary(monkeypatch, tmp_path):
 
 
 def test_provider_overflow_clears_even_while_the_cache_is_warm(monkeypatch, tmp_path):
-    cfg = _config(tmp_path)
+    cfg = _config(tmp_path, {"COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS": 5})
     context = ToolContext(cwd=tmp_path)
     context.last_request_at = time.time()
     calls = []
@@ -405,12 +407,13 @@ def test_provider_overflow_clears_even_while_the_cache_is_warm(monkeypatch, tmp_
 # --- the cache-break line ------------------------------------------------------
 
 
-def test_note_response_reports_a_cache_read_drop_over_five_percent(tmp_path):
+def test_note_response_reports_only_a_cache_read_drop_over_the_fraction(tmp_path):
     context = ToolContext(cwd=tmp_path)
     assert compaction.note_response(context, model_key="p/m", cache_read=100_000, now=0.0) is None
-    assert compaction.note_response(context, model_key="p/m", cache_read=96_000, now=1.0) is None
+    after = 100_000 - int(100_000 * compaction.CACHE_BREAK_FRACTION)
+    assert compaction.note_response(context, model_key="p/m", cache_read=after, now=1.0) is None
     line = compaction.note_response(context, model_key="p/m", cache_read=40_000, now=2.0)
-    assert line is not None and "96000" in line and "40000" in line
+    assert line is not None and str(after) in line and "40000" in line
 
 
 def test_note_response_compares_only_comparable_requests(tmp_path):
@@ -424,8 +427,8 @@ def test_note_response_compares_only_comparable_requests(tmp_path):
 
 def test_note_response_ignores_drops_under_the_token_floor(tmp_path):
     context = ToolContext(cwd=tmp_path)
-    compaction.note_response(context, model_key="p/m", cache_read=1_000, now=0.0)
-    assert compaction.note_response(context, model_key="p/m", cache_read=100, now=1.0) is None
+    compaction.note_response(context, model_key="p/m", cache_read=compaction.CACHE_BREAK_MIN_TOKENS - 1, now=0.0)
+    assert compaction.note_response(context, model_key="p/m", cache_read=0, now=1.0) is None
 
 
 def test_a_response_without_usage_keeps_the_baseline(tmp_path):

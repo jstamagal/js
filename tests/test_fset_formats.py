@@ -14,11 +14,6 @@ def _sample(entry: msgs.Message) -> dict:
     return entry.sample_fields(lambda index, _name: f"w{index} x{index}")
 
 
-def _banner(text: str) -> str:
-    """`text` as a banner entry shows it: the BANNER setting, then the text."""
-    return f"{fset.banner_text()} {text}"
-
-
 def _drawn(entry: msgs.Message, fmt: str, values: dict) -> str:
     """``entry`` drawn through format ``fmt`` with ``values``, as plain text."""
     with fset.held():
@@ -57,7 +52,7 @@ def test_every_entry_drawn_through_its_default_format_reads_as_its_text():
     for name, entry in msgs.ENTRIES.items():
         values = _sample(entry)
         drawn = _drawn(entry, entry.default_format(), values)
-        expected = _banner(entry.text(**values)) if entry.banner else entry.text(**values)
-        if drawn != expected.rstrip(" "):
-            changed[name] = (drawn, expected)
+        said = drawn.replace(fset.banner_text(), "", 1) if entry.banner else drawn
+        if said.strip() != entry.text(**values).strip():
+            changed[name] = (drawn, entry.text(**values))
     assert changed == {}

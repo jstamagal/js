@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from repl_driver import output_of, record_turns, run_async
 
+from js import messages as msgs
 from js.config import Config
 from js.memory import append_message
 
@@ -47,8 +47,13 @@ def _printed(monkeypatch, tmp_path, capsys, line: str, *, system: str = "SYSTEM"
     return printed[0]
 
 
-def test_stats_ends_with_the_message_count(tmp_path, monkeypatch, capsys):
-    # /stats prints len(state.messages) after the summary and the cost.
+def _wording(message: msgs.Message, *fields: str) -> str:
+    """The longest stretch of an entry's words that none of its fields fills."""
+    return max(message.words(**dict.fromkeys(fields, "\0")).split("\0"), key=len)
+
+
+def test_stats_gives_the_message_count(tmp_path, monkeypatch, capsys):
+    # /stats prints len(state.messages).
     cfg = make_cfg(tmp_path)
     for message in (
         {"role": "user", "content": "one"},
@@ -59,40 +64,19 @@ def test_stats_ends_with_the_message_count(tmp_path, monkeypatch, capsys):
 
     out = _printed(monkeypatch, tmp_path, capsys, "/stats")
 
-    assert re.search(r"(?<!\d)3(?!\d)", out.splitlines()[-1])
+    assert msgs.TURNS_COUNT.words(messages=msgs.plural(3, "message")) in out
 
 
 def test_agent_prompt_takes_nothing_after_it(tmp_path, monkeypatch, capsys):
     out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt now", system="YOU ARE A HELPFUL APE")
 
     assert "HELPFUL APE" not in out
-    assert "/agent [NAME | prompt]" in out
+    assert _wording(msgs.USAGE, "usage") in out and "/agent" in out
 
 
-def test_agent_prompt_prints_system_prompt(tmp_path, monkeypatch, capsys):
-    # /agent prompt prints state.system[:2048].
-    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system="YOU ARE A HELPFUL APE")
+def test_agent_prompt_prints_the_whole_system_prompt(tmp_path, monkeypatch, capsys):
+    prompt = "YOU ARE A HELPFUL APE\n" + "A" * 5000 + "\nTHE END"
 
-    # short prompt -> the prompt and nothing after it.
-    assert out == "YOU ARE A HELPFUL APE\n"
+    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=prompt)
 
-
-def test_agent_prompt_truncates_at_2048_bytes_with_note(tmp_path, monkeypatch, capsys):
-    # state.system longer than 2048 -> only first 2048 printed + a note that
-    # carries the FULL byte length.
-    full = "A" * 2048 + "TAIL_THAT_MUST_NOT_PRINT"
-
-    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=full)
-
-    assert "A" * 2048 in out
-    assert "TAIL_THAT_MUST_NOT_PRINT" not in out
-    assert str(len(full)) in out  # the note names the full length
-
-
-def test_agent_prompt_keeps_exactly_2048_without_truncation_note(tmp_path, monkeypatch, capsys):
-    # boundary: len == 2048 is not > 2048, so no note is printed.
-    full = "B" * 2048
-
-    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=full)
-
-    assert out == "B" * 2048 + "\n"
+    assert out == prompt + "\n"

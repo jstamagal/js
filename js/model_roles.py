@@ -9,9 +9,14 @@ MODEL_ROLES setting holds them; js ships it empty:
       "tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"}
     }
 
-An entry, main or fallback, is a model as `-m` takes it (`provider/model`), or
-a family with its lowest version (`gpt-luna >= 6`): the newest one that
-`js --list-models` prints from its cached lists (`model_of`).
+An entry, main or fallback, is a model as `-m` takes it (`provider/model`), a
+family with its lowest version (`gpt-luna >= 6`): the newest one that
+`js models` prints from its cached lists (`model_of`), or a short name.
+
+A short name (`opus`, `glm flash`) is the newest model of the families
+SHORT_NAMES gives it, wherever a model is written. It is no role: it borrows
+from none, nothing takes over from its model, and with no such model at any
+login the run is refused. A role of the same name in MODEL_ROLES wins.
 
 A role's name works wherever a model's does, because `routing.resolve` reads
 it: the route it gives says in `Pick` which entry of the role it is on and
@@ -27,7 +32,11 @@ to the chat in ``cfg.session_file``: None when the role names no model.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import re
+import threading
+import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -36,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from . import messages as msgs, model_matching, settings as _settings
 
 if TYPE_CHECKING:
+    from .logins import Login
     from .routing import Ask, ModelRoute
 
 SETTING = "MODEL_ROLES"
@@ -62,7 +72,7 @@ ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model", (), wired=True),
     Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
     Role("smol", "small cheap jobs: summaries", ()),
-    Role("commit", "js --commit", ("smol", DEFAULT), wired=True),
+    Role("commit", "js commit", ("smol", DEFAULT), wired=True),
     Role("vision", "sees images when the main model cannot"),
     Role("fast", "quick answers where speed beats depth"),
     Role("slow", "the hardest thinking, when time is no object"),
@@ -73,6 +83,45 @@ ROLES: tuple[Role, ...] = (
     Role("custom", "subagents whose brief is their whole prompt", (), wired=True, subagent=True),
 )
 BY_NAME: dict[str, Role] = {role.name: role for role in ROLES}
+
+# What each short name means: families as `model_matching.family_version`
+# names them, the first ahead of the next at the same version. A maker's name
+# is its flagship line, whose name can change from one generation to the next;
+# a smaller line has a name of its own here. DeepSeek numbers Pro and Flash
+# together and brings them out in turn, so its name is the newest of both.
+SHORT_NAMES: dict[str, tuple[str, ...]] = {
+    "opus": ("claude-opus",),
+    "sonnet": ("claude-sonnet",),
+    "haiku": ("claude-haiku",),
+    "fable": ("claude-fable",),
+    "astra": ("gpt-astra",),
+    "sol": ("gpt-sol",),
+    "terra": ("gpt-terra",),
+    "luna": ("gpt-luna",),
+    "gemini": ("gemini-carbon", "gemini-argon", "gemini-pro", "gemini-pro-preview"),
+    "gemini-flash": ("gemini-flash", "gemini-flash-preview"),
+    "argon": ("gemini-argon",),
+    "hydrogen": ("gemini-hydrogen",),
+    "carbon": ("gemini-carbon",),
+    "grok": ("grok",),
+    "deepseek": ("deepseek-pro", "deepseek", "deepseek-flash"),
+    "glm": ("glm",),
+    "glm-flash": ("glm-flash",),
+    "kimi": ("kimi-k-pro", "kimi-k"),
+    "minimax": ("minimax-m",),
+    "qwen": ("qwen-max",),
+}
+
+
+def short_names_line() -> str:
+    """Every short name, for a line that lists them."""
+    return ", ".join(SHORT_NAMES)
+
+
+def short_name(text: str | None) -> str | None:
+    """The short name ``text`` is, in any case and with spaces for its dashes."""
+    name = "-".join((text or "").lower().split())
+    return name if name in SHORT_NAMES else None
 
 
 @dataclass(frozen=True)
@@ -92,28 +141,44 @@ class Entry:
 @dataclass(frozen=True)
 class Pick:
     """Where a role led: the ``entry`` a route runs on as written ("": none),
-    the role's effort, and each entry before it with why it was passed over."""
+    the role's effort, and each entry before it with why it was passed over.
+    With ``short``, a short name no login has a model for: ``role`` is the
+    name, and ``passed`` the logins whose list js could not read."""
 
     role: str
     entry: str = ""
     effort: str | None = None
     passed: tuple[tuple[str, str], ...] = ()
+    short: bool = False
 
     def refusal(self) -> msgs.Said:
         """Why a pick with no entry runs nothing."""
+        from . import logins
+
+        here = bool(logins.load_logins())
+        if self.short:
+            said = (msgs.SHORT_NAME_UNREAD if self.passed else msgs.SHORT_NAME_NOWHERE if here
+                    else msgs.SHORT_NAME_NO_LOGIN)
+            return said.said(name=self.role, families=" or ".join(SHORT_NAMES[self.role]), unread=self.passed_over())
         if self.passed:
-            return msgs.ROLE_NOTHING_HERE.said(role=self.role, passed=self.passed_over())
+            return (msgs.ROLE_NOTHING_HERE if here else msgs.ROLE_NO_LOGIN).said(role=self.role, passed=self.passed_over())
         return msgs.MODEL_NOT_SET.said() if self.role == DEFAULT else msgs.ROLE_NOT_SET.said(role=self.role)
 
     def passed_over(self) -> str:
-        return "; ".join(f"{entry} {why}" for entry, why in self.passed)
+        return reasons(self.passed)
+
+
+def reasons(passed: Iterable[tuple[str, str]]) -> str:
+    """Each of ``passed`` with why, on one line."""
+    return "; ".join(f"{name} {why}" for name, why in passed)
 
 
 def table(settings: Mapping | None) -> dict[str, Any]:
-    """MODEL_ROLES from ``settings`` (the live settings store). A plain model
-    in MODEL is the main chat's, so it stands for a `default` nothing sets."""
+    """MODEL_ROLES from ``settings`` (the live settings store), a short name
+    among its keys spelled as in SHORT_NAMES. A plain model in MODEL is the
+    main chat's, so it stands for a `default` nothing sets."""
     value = _settings.knob(settings or {}, SETTING)
-    roles = dict(value) if isinstance(value, dict) else {}
+    roles = {short_name(key) or key: given for key, given in value.items()} if isinstance(value, dict) else {}
     model = str(_settings.knob(settings or {}, "MODEL") or "").strip()
     if model and not roles.get(DEFAULT) and not is_role(model, roles):
         roles[DEFAULT] = model
@@ -127,8 +192,17 @@ def with_main(entry: Entry | None, model: str) -> Entry:
     return replace(entry, model=model, fallback=tuple(one for one in entry.fallback if one != model))
 
 
+def role_name(name: str | None, roles: Mapping[str, Any] | None) -> str | None:
+    """The role ``name`` names in the `table` ``roles``, None for no role. A
+    short name is one only where MODEL_ROLES sets it."""
+    roles = roles or {}
+    if (short := short_name(name)) is not None:
+        return short if _entry(roles.get(short)) is not None else None
+    return name if name and (name in BY_NAME or name in roles) else None
+
+
 def is_role(name: str | None, roles: Mapping[str, Any] | None) -> bool:
-    return bool(name) and (name in BY_NAME or name in (roles or {}))
+    return role_name(name, roles) is not None
 
 
 def _entry(value: Any) -> Entry | None:
@@ -150,7 +224,8 @@ def check(value: dict[str, Any]) -> None:
                 or not isinstance(shape.get("fallback") or [], list) or not isinstance(shape.get("effort") or "", str)):
             raise ValueError(msgs.ROLE_SHAPE_BAD.said(role=role))
         for entry in (shape["model"], *(shape.get("fallback") or ())):
-            if not isinstance(entry, str) or not entry or re.search(r"[\s<>]", entry) and not FAMILY.fullmatch(entry):
+            if (not isinstance(entry, str) or not entry
+                    or re.search(r"[\s<>]", entry) and not FAMILY.fullmatch(entry) and not short_name(entry)):
                 raise ValueError(msgs.ROLE_CHOICE_BAD.said(role=role, choice=entry))
 
 
@@ -162,9 +237,10 @@ def own(role: str, settings: Mapping | None) -> Entry | None:
 def main_model(settings: Mapping | None) -> str | None:
     """The main chat's model as written: MODEL's, or the main one of the role it names."""
     model, roles = str(_settings.knob(settings or {}, "MODEL") or "").strip(), table(settings)
-    if model and not is_role(model, roles):
+    role = role_name(model or DEFAULT, roles)
+    if role is None:
         return model
-    entry = lookup(model or DEFAULT, roles)
+    entry = lookup(role, roles)
     return entry.model if entry is not None else None
 
 
@@ -182,7 +258,7 @@ def chain(role: str) -> tuple[str, ...]:
         name = pending.pop(0)
         if name not in seen:
             seen.append(name)
-            pending.extend(BY_NAME[name].borrows if name in BY_NAME else (DEFAULT,))
+            pending.extend(BY_NAME[name].borrows if name in BY_NAME else () if short_name(name) else (DEFAULT,))
     return tuple(seen)
 
 
@@ -195,27 +271,59 @@ def lookup(role: str, roles: Mapping[str, Any] | None) -> Entry | None:
     return None
 
 
+def entries(role: str, roles: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """The models ``role`` runs on in order, a short name among them that is a
+    role itself given as that role's own. `"opus": "opus"` is the stock one."""
+    def models(name: str, inside: tuple[str, ...]) -> list[str]:
+        found = lookup(name, roles)
+        return [model for entry in (found.models if found is not None else ())
+                for pinned in [role_name(entry, roles) if short_name(entry) else None]
+                for model in ([entry] if pinned is None or pinned in inside else models(pinned, (*inside, pinned)))]
+
+    return tuple(dict.fromkeys(models(role, (role,))))
+
+
 # --- the models here ----------------------------------------------------------
 
-def listed(provider_id: str | None = None) -> list[str]:
-    """The `provider/model` lines `js --list-models` prints for a run on
-    ``provider_id``, from the cached lists alone."""
+def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
+    """The cached model lists of the logins and of ``provider_id``."""
     from . import logins
 
-    cache = logins.load_model_cache()
-    return [f"{pid}/{model}" for pid in sorted({*logins.load_logins(), provider_id} & cache.keys()) for model in cache[pid]]
+    here = {*logins.load_logins(), provider_id}
+    return {pid: models for pid, models in sorted(logins.load_model_cache().items()) if pid in here}
 
 
-def _of_family(family: str, lowest: str, models: Sequence[str]) -> list[str]:
-    """Those of ``models`` that are ``family`` at version ``lowest`` or newer:
-    the newest first; one version by the fewest `/`, `free` routes last, then
-    by name."""
-    least = tuple(map(int, re.sub(r"(\.0+)+$", "", lowest).split(".")))
-    family = model_matching.family_version(family)[0]
-    versions = {model: version for model in models
-                for name, version in [model_matching.family_version(model)] if name == family and version >= least}
-    ranked = sorted(versions, key=lambda model: (model.count("/"), "free" in model.split("/"), model))
-    return sorted(ranked, key=versions.__getitem__, reverse=True)
+def listed(provider_id: str | None = None) -> list[str]:
+    """The `provider/model` lines `js models` prints for a run on
+    ``provider_id``, from the cached lists alone."""
+    return [f"{pid}/{model}" for pid, models in cached_lists(provider_id).items() for model in models]
+
+
+def _newest(families: Sequence[str], models: Iterable[str], least: tuple[int, ...] = ()) -> list[str]:
+    """Those of ``models`` that are of ``families`` at version ``least`` or
+    newer, the newest first. At one version: the earlier family, the plain name
+    before a dated one and a `-latest`, the later of two such by its release,
+    the fewest `/`, `free` routes last, then by name."""
+    found = [(model, family, version) for model in models
+             for family, version in [model_matching.family_version(model)] if family in families and version >= least]
+
+    from . import model_metadata
+
+    def released(model: str) -> int:
+        date = "" if model_matching.plain_name(model) else model_metadata.release_date(model)
+        return -int(re.sub(r"\D", "", date) or 0)
+
+    found.sort(key=lambda one: (released(one[0]), one[0].count("/"), "free" in one[0].split("/"), one[0].split("/")))
+    found.sort(key=lambda one: (families.index(one[1]), not model_matching.plain_name(one[0])))
+    found.sort(key=lambda one: one[2], reverse=True)
+    return [model for model, _family, _version in found]
+
+
+def can_mean(text: str | None, model: str) -> bool:
+    """Whether ``text`` is a short name that means ``model``, or did before a
+    list gained a newer one."""
+    name = short_name(text)
+    return name is not None and model_matching.family_version(model)[0] in SHORT_NAMES[name]
 
 
 def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
@@ -226,7 +334,7 @@ def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
         family, version = model_matching.family_version(model)
         if version:
             members.setdefault(family, []).append(model)
-    best = {family: _of_family(family, "0", members[family])[0] for family in sorted(members)}
+    best = {family: _newest((family,), members[family])[0] for family in sorted(members)}
     return {family: (".".join(map(str, model_matching.family_version(model)[1])), model) for family, model in best.items()}
 
 
@@ -246,27 +354,87 @@ def _billed() -> set[str]:
                 else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()}
 
 
+def _by_login(models: Sequence[str], login: str | None) -> list[list[str]]:
+    """``models`` of ``login``, the one the chat runs on, then of the other
+    logins, then of a maker's own API, which bills by the token."""
+    billed = _billed() - {login}
+    groups: list[list[str]] = [[], [], []]
+    for model in models:
+        at = model.partition("/")[0]
+        groups[0 if at == login else 2 if at in billed else 1].append(model)
+    return groups
+
+
 def model_of(entry: str, login: str | None = None) -> str | None:
-    """The model ``entry`` names here: an exact one as it is written, listed
-    or not (a cached list can lack a model its login serves), or the newest of
-    a family, None when no list has one. The family's model on ``login``, the
-    one the chat runs on, comes before those of the other logins, and one from
-    a maker's own API, which bills by the token, is taken only when the chat
-    runs there, or on nothing yet and no other login has one."""
+    """The model ``entry`` names here by the cached lists: an exact one as it
+    is written, listed or not (a list can lack a model its login serves), or
+    the newest of a family or a short name, None when no list has one.
+    ``login``'s own comes before those of the other logins (`_by_login`), and
+    a family's from a maker's own API is taken only when the chat runs there,
+    or on nothing yet and no other login has one."""
+    if short_name(entry) is not None:
+        return next(iter(short_models(entry, cached_lists(login), login)), None)
     family = FAMILY.fullmatch(entry)
     if family is None:
         return entry
-    billed = _billed()
-
-    def rank(model: str) -> int:
-        at = model.partition("/")[0]
-        return 0 if at == login else 1 if at not in billed else 2
-
-    models = listed(login)
-    for wanted in range(2 if login else 3):
-        if found := _of_family(family[1], family[2], [model for model in models if rank(model) == wanted]):
+    named = model_matching.family_version(family[1])[0]
+    least = model_matching.version_of(named, re.sub(r"(\.0+)+$", "", family[2]))
+    for models in _by_login(listed(login), login)[:2 if login else 3]:
+        if found := _newest((named,), models, least):
             return found[0]
     return None
+
+
+def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None) -> list[str]:
+    """Every `provider/model` the short ``name`` can mean in the model
+    ``lists`` of the logins, the one it means on ``login`` first. An id that
+    ``login`` itself lists as ``name`` is that model. A maker's own API comes
+    last, but unlike for a family it is there: the model was asked for."""
+    models = [f"{provider_id}/{model}" for provider_id in sorted(lists) for model in lists[provider_id]]
+    own = [f"{login}/{name}"] if name in lists.get(login or "", ()) else []
+    return own + [model for group in _by_login(models, login) for model in _newest(SHORT_NAMES[short_name(name)], group)]
+
+
+# Seconds the servers have to list their models while a short name waits.
+_FETCH_S = 5.0
+
+
+def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+    """The models the server of each login in ``asked`` lists, by provider id
+    and kept in the cached lists, and the logins it got none for, with why.
+    All are asked at once. A login with no provider id is a bare URL, whose
+    list is not kept."""
+    from . import logins
+
+    given: dict[str, tuple[list[str], dict[str, Any]] | Exception] = {}
+
+    def fetch(login: Login) -> None:
+        try:
+            given[login.provider_id] = asyncio.run(asyncio.wait_for(logins.fetch_models_with_metadata(login), _FETCH_S))
+        except Exception as exc:  # noqa: BLE001 - told to whoever asked for the name
+            given[login.provider_id] = exc
+
+    asked, end = list(asked), time.monotonic() + _FETCH_S + 0.5
+    # Threads of their own: the caller can be inside a running event loop, and
+    # a name lookup (DNS) that hangs outlasts `wait_for`.
+    threads = [threading.Thread(target=fetch, args=(login,), daemon=True) for login in asked]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, end - time.monotonic()))
+    lists: dict[str, list[str]] = {}
+    unread: list[tuple[str, str]] = []
+    for login in asked:
+        got = given.get(login.provider_id, TimeoutError())
+        if isinstance(got, Exception):
+            why = msgs.LIST_TOO_SLOW.format(seconds=_FETCH_S) if isinstance(got, TimeoutError) else _why(got)
+            unread.append((login.provider_id or login.provider_base_url or "", why))
+            continue
+        lists[login.provider_id] = got[0]
+        if login.provider_id:
+            with contextlib.suppress(OSError, RuntimeError):
+                logins.cache_models(login.provider_id, *got)
+    return lists, unread
 
 
 # --- what failed in this run --------------------------------------------------
@@ -313,8 +481,7 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     from . import settings_file
 
     current = settings_file.read(Path(settings_path)).settings if Path(settings_path).exists() else {}
-    roles = dict(current.get(SETTING) or {})
-    roles.pop(role, None)
+    roles = {key: given for key, given in (current.get(SETTING) or {}).items() if (short_name(key) or key) != role}
     if entry is not None:
         rest = {"fallback": list(entry.fallback)} if entry.fallback else {}
         rest |= {"effort": entry.effort} if entry.effort else {}
@@ -348,11 +515,11 @@ async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[
 
     asks = tuple(asks)
     while True:
-        route = routing.require(routing.resolve(asks))
+        route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
         try:
             return await request(route)
         except Exception as exc:
-            if routing.after_failure(asks, route.pick, exc) is None:
+            if await asyncio.to_thread(routing.after_failure, asks, route.pick, exc) is None:
                 raise
 
 
@@ -381,7 +548,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
             failed.append((route.model, _why(exc)))
             raise
 
-    pick = routing.resolve(asks).pick
+    pick = (await asyncio.to_thread(routing.resolve, asks, fetch=True)).pick
     if not pick.entry:
         if not pick.passed:
             return None

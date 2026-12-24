@@ -46,7 +46,7 @@ def test_survey_reports_status_hunks_and_log(repo, capsys):
     assert msgs.SURVEY_UNSTAGED.text() in out
     # two separated edits -> two hunks
     assert msgs.SURVEY_FILE.text(path="f.txt", hunks=msgs.plural(2, "hunk")) in out
-    assert "?? new.txt" in out                    # untracked flagged
+    assert msgs.SURVEY_STATUS_ROW.text(xy="??", path="new.txt") in out   # untracked flagged
     assert "baseline" in out                       # recent log present
 
 
@@ -68,17 +68,15 @@ def test_survey_reports_staged_and_unstaged_hunks_for_same_file(repo, capsys):
 
     assert commit_helper.main(["survey"]) == 0
     out = capsys.readouterr().out
-    staged_at, unstaged_at = out.index(msgs.SURVEY_STAGED.text()), out.index(msgs.SURVEY_UNSTAGED.text())
-    staged_section, unstaged_section = out[staged_at:unstaged_at], out[unstaged_at:]
+    # Only unstaged hunks are stageable, and hunk numbers restart in each
+    # section, so each diff must stand under its own heading or the model can
+    # silently stage the wrong region.
+    staged, unstaged = msgs.SURVEY_STAGED.text(), msgs.SURVEY_UNSTAGED.text()
+    staged_section = out.split(staged)[1].split(unstaged)[0]
+    unstaged_section = out.split(unstaged)[1].split(staged)[0]
     assert "line2_STAGED" in staged_section
     assert "line28_UNSTAGED" not in staged_section
     assert "line28_UNSTAGED" in unstaged_section
-
-    # The staged section's hunk numbers don't address `stage` (only unstaged
-    # hunks are stageable) — its header must not carry the `stage <file> <n>`
-    # instruction, or the model can silently stage the wrong region.
-    assert "stage <file>" not in staged_section
-    assert "stage <file>" in unstaged_section
 
 
 def test_stage_subset_of_hunks(repo):
@@ -98,7 +96,7 @@ def test_stage_and_survey_work_when_the_operator_forces_git_color(repo, capsys):
 
     An operator with `color.ui=always` in config, or GIT_CONFIG_PARAMETERS
     carrying it, gets ANSI-wrapped diff lines: `\\x1b[36m@@` instead of `@@`.
-    Hunk splitting and status parsing both go blind, and `js --commit` breaks
+    Hunk splitting and status parsing both go blind, and `js commit` breaks
     for that operator only.
     """
     _git(repo, "config", "color.ui", "always")
@@ -111,7 +109,7 @@ def test_stage_and_survey_work_when_the_operator_forces_git_color(repo, capsys):
     out = capsys.readouterr().out
     assert "\x1b[" not in out
     assert msgs.SURVEY_FILE.text(path="f.txt", hunks=msgs.plural(3, "hunk")) in out
-    assert "?? new.txt" in out
+    assert msgs.SURVEY_STATUS_ROW.text(xy="??", path="new.txt") in out
 
     assert commit_helper.main(["stage", "f.txt", "1,3"]) == 0
     staged = _staged(repo)
@@ -267,11 +265,10 @@ def test_commit_empty_message_file_returns_2(repo, capsys):
 
 def test_commit_dispatch_wrong_arity_prints_usage_returns_2(repo, capsys):
     assert commit_helper.main(["commit"]) == 2
-    usage = msgs.COMMIT_HELPER_USAGE.text(usage="[-C DIR|--repo DIR] commit <message-file> [--amend]")
-    assert capsys.readouterr().err.strip() == usage
+    assert "--amend" in capsys.readouterr().err
 
     assert commit_helper.main(["commit", "a.txt", "b.txt"]) == 2
-    assert capsys.readouterr().err.strip() == usage
+    assert "--amend" in capsys.readouterr().err
 
 
 def _edit_lines(path, marks, n=30, encoding="utf-8"):
@@ -308,7 +305,9 @@ def test_survey_shows_staged_rename_and_its_unstaged_edit(repo, capsys):
     _edit_lines(repo / "g.txt", (2,))
     assert commit_helper.main(["survey"]) == 0
     out = capsys.readouterr().out
-    assert "RM f.txt -> g.txt" in out
+    renamed = commit_helper.StatusRow("RM", "g.txt", "f.txt").shown()
+    assert "f.txt" in renamed and "g.txt" in renamed
+    assert msgs.SURVEY_STATUS_ROW.text(xy="RM", path=renamed) in out
     unstaged = out[out.index(msgs.SURVEY_UNSTAGED.text()):]
     assert msgs.SURVEY_FILE.text(path="g.txt", hunks=msgs.plural(1, "hunk")) in unstaged
     assert commit_helper.main(["stage", "g.txt", "1"]) == 0

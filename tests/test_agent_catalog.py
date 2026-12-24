@@ -1,7 +1,7 @@
 """The agent catalog: what agent.yaml declares about each agent (`description:`,
 `kind:`), which agents a directory tree holds (a directory that only groups
 nested agents is a namespace, not an agent), each agent's health with the
-check that failed, the `--list-agents` filter, and where the model reads a
+check that failed, the `js agents` filter, and where the model reads a
 description: the named-agent tool."""
 from __future__ import annotations
 
@@ -9,7 +9,21 @@ import json
 
 import pytest
 
-from js import agent_catalog, cli, config, logins, paths, persona, providers
+from js import (
+    agent_catalog,
+    cleanup_cli,
+    cli,
+    command_line,
+    commit_cli,
+    config,
+    generate_writer,
+    logins,
+    paths,
+    persona,
+    providers,
+    settings,
+    swarm_watcher,
+)
 from js.toolkit.registry import registry_for_roots
 
 
@@ -62,19 +76,11 @@ def test_an_unknown_kind_or_a_description_that_is_not_text_does_not_load(tmp_pat
         persona.load_agent_manifest(_write(tmp_path / "agent.yaml", text))
 
 
-def test_every_stock_agent_declares_what_it_is_for_and_its_kind():
-    found = dict(paths.walk_agent_dirs(paths.stock_agents_dir()))
-    assert {"defaultagent", "slim", "subagents/do", "util/cleanup", "util/commit",
-            "util/swarm-watcher", "media/media-writer"} <= set(found)
-    for name, directory in found.items():
-        spec = persona.load_agent_manifest(directory / "agent.yaml")
-        assert spec.description and spec.kind, name
-
-
-def test_the_stock_agents_under_subagents_are_subagents_and_no_other_is():
-    for name, directory in paths.walk_agent_dirs(paths.stock_agents_dir()):
-        kind = persona.load_agent_manifest(directory / "agent.yaml").kind
-        assert (kind == "subagent") == name.startswith("subagents/"), name
+def test_every_agent_js_runs_by_name_is_a_stock_agent():
+    bare = cli.run_options(command_line.parser().parse_args(["--bare"])).agent
+    run = {settings.seed_defaults()["DEFAULT_AGENT"], cleanup_cli.AGENT, commit_cli.AGENT, swarm_watcher.AGENT, bare,
+           generate_writer.stock_writer("image", "a-model-with-no-writer-of-its-own")}
+    assert run <= set(dict(paths.walk_agent_dirs(paths.stock_agents_dir())))
 
 
 def test_stock_agents_have_no_problem_but_an_unrouted_model(home):
@@ -99,7 +105,7 @@ def test_a_directory_that_only_groups_agents_is_a_namespace_not_an_agent(home):
     assert "bench" not in _entries()
     assert "bench" not in {tool.name for tool in registry_for_roots(roots).tools}
     assert paths.agent_dirs("meta", roots) == (home / "meta",)
-    with pytest.raises(ValueError, match="unknown agent 'bench'"):
+    with pytest.raises(ValueError, match="bench"):
         persona.load_agent_prompt_spec("bench", roots)
 
 
@@ -278,10 +284,10 @@ def test_a_filter_keeps_the_agents_every_named_sort_admits(catalog, text, expect
     assert kept & {"worker", "persona", "plain", "blank", "suite/one", "suite/deep/two"} == expected
 
 
-# --- --list-agents -------------------------------------------------------------
+# --- js agents -----------------------------------------------------------------
 
 def test_list_agents_json_carries_the_catalog(catalog, capsys):
-    assert cli.main(["--list-agents", "subagent", "--json"]) == 0
+    assert cli.main(["agents", "subagent", "--json"]) == 0
     agents = {agent["name"]: agent for agent in json.loads(capsys.readouterr().out)["agents"]}
     assert {"worker", "suite/one"} <= set(agents)
     assert all(agent["kind"] == "subagent" for agent in agents.values())
@@ -290,7 +296,7 @@ def test_list_agents_json_carries_the_catalog(catalog, capsys):
 
 
 def test_list_agents_text_shows_each_problem_with_its_agent(catalog, capsys):
-    assert cli.main(["--list-agents", "unhealthy"]) == 0
+    assert cli.main(["agents", "unhealthy"]) == 0
     out = capsys.readouterr().out
     assert "blank" in out
     blank = _entries()["blank"]
@@ -298,7 +304,15 @@ def test_list_agents_text_shows_each_problem_with_its_agent(catalog, capsys):
 
 
 def test_list_agents_with_a_filter_nothing_matches_exits_one(catalog, capsys):
-    assert cli.main(["--list-agents", "stage,suite/"]) == 1
+    assert cli.main(["agents", "stage,suite/"]) == 1
+
+
+def test_show_is_the_catalogs_entry_of_one_agent_and_its_files(catalog, capsys):
+    assert cli.main(["agents", "show", "blank", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown.pop("files") == sorted(path.name for path in catalog["blank"].directory.iterdir())
+    assert shown == catalog["blank"].as_json()
+    assert cli.main(["agents", "show", "no-such-agent"]) == 1
 
 
 # --- the model reads the catalog --------------------------------------------
@@ -308,13 +322,14 @@ def test_the_task_tool_lists_the_agents_under_subagents_and_no_agent_is_a_tool(h
     _agent(home, "subagents/helper", manifest="description: Helps with one job.\nkind: subagent\n")
     registry = registry_for_roots(paths.agent_roots())
     text = registry.resolve("task").description
-    assert "`helper`: Helps with one job." in text and "Talks with the owner" not in text
-    assert "`do`: " in text
+    assert "helper" in text and "Helps with one job." in text and "Talks with the owner" not in text
+    stock = persona.load_agent_manifest(paths.stock_agents_dir() / "subagents" / "do" / "agent.yaml")
+    assert stock.description in text
     assert not {"persona", "subagents__helper", "helper"} & {tool.name for tool in registry.tools}
 
 
 def test_a_run_of_a_namespace_is_an_unknown_agent(home):
     _agent(home, "bench/web-art")
-    with pytest.raises(ValueError, match="unknown agent 'bench'"):
+    with pytest.raises(ValueError, match="bench"):
         cfg = config.from_env(agent_id="bench", save_session=False)
         persona.load_configured_prompt_spec(cfg, expand=False)

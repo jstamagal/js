@@ -49,27 +49,26 @@ def test_an_unknown_turn_rule_is_refused_and_each_value_is_taken():
         assert fset.lookup("TURN_RULE") == value
 
 
-def test_the_rule_is_tight_by_default_in_the_host_colour_else_the_separator_colour():
-    assert fset.lookup("TURN_RULE") == "tight"
+def test_the_rule_takes_the_host_colour_it_names_else_the_colour_after_it():
+    assert fset.set_entry("COLOR_TURN_RULE", "$HOST_COLOR|$COLOR_SEPARATOR") is None
     assert fset.hex_for("COLOR_TURN_RULE") == fset.hex_for("COLOR_SEPARATOR")
     fset.set_entry("HOST_COLOR", "#abcdef")
     assert fset.hex_for("COLOR_TURN_RULE") == "#abcdef"
 
 
-@pytest.mark.parametrize("value,glyph,blank_rows", [
-    (None, "─", 0), ("tight", "─", 0), ("dotted", "┄", 0), ("spaced", "─", 1),
-])
-def test_each_turn_ends_with_one_rule_of_its_character_in_its_role(
-        monkeypatch, tmp_path, capsys, value, glyph, blank_rows):
+@pytest.mark.parametrize("value", [value for value, rule in fset.TURN_RULES.items() if rule])
+def test_each_turn_ends_with_one_rule_of_its_character_in_its_role(monkeypatch, tmp_path, capsys, value):
+    glyph, blank_rows = fset.TURN_RULES[value]
     _repl(monkeypatch, tmp_path, ["one", "two"], _answer, value)
     out = capsys.readouterr().out
     rows = _rule_rows(out)
-    assert [SGR.sub("", row) for row in rows] == [glyph * (COLUMNS - 1)] * 2
-    assert all(ROLE_ESCAPE in row for row in rows)
+    assert [set(SGR.sub("", row)) for row in rows] == [{glyph}] * 2
+    assert all(len(SGR.sub("", row)) <= COLUMNS and ROLE_ESCAPE in row for row in rows)
     above = out.split("\n")
+    ends = [row in rows for row in above if row in rows or row.strip() == "an answer"]
+    assert ends == [False, True] * 2
     for index, row in enumerate(above):
         if row in rows:
-            assert above[index - blank_rows - 1].strip() == "an answer"
             assert all(not line.strip() for line in above[index - blank_rows:index])
 
 

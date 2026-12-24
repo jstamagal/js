@@ -1,7 +1,7 @@
-"""Custom `js --login` providers must be first-class routing citizens.
+"""Custom `js auth login` providers must be first-class routing citizens.
 
 A custom login (a local llama.cpp box, say) is visible to /model and
---list-models and to routing. It used to be invisible to routing:
+`js models` and to routing. It used to be invisible to routing:
 `provider/model` prefixes shipped the WHOLE string to the default provider,
 and pinning `PROVIDER` resolved base_url but handed the raw js id to the SDK
 ("unknown provider id").
@@ -10,6 +10,7 @@ and pinning `PROVIDER` resolved base_url but handed the raw js id to the SDK
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from dataclasses import replace
 from pathlib import Path
@@ -68,6 +69,12 @@ def _isolate_config(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
     for name in ("JS_MODEL", "JS_PROVIDER", "JS_BASE_URL", "JS_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+
+
+def _commands(shown: str, hint: msgs.Message) -> list[str]:
+    """The js command each line of ``hint`` in ``shown`` gives."""
+    before, after = map(re.escape, hint.words(command="\0").split("\0"))
+    return re.findall(f"{before}(js .*){after}$", shown, re.MULTILINE)
 
 
 def test_get_provider_synthesizes_def_from_saved_login():
@@ -173,8 +180,7 @@ def test_openrouter_env_only_session_resumes_on_its_stamped_route(monkeypatch, t
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
     assert js(monkeypatch, "--session", "kept", "-m", f"openrouter/{model}", "-p", "first") == 0
-    _, err = capsys.readouterr()
-    [command] = [line.split("Continue: ", 1)[1] for line in err.splitlines() if "Continue: " in line]
+    [command] = _commands(capsys.readouterr().err, msgs.CONTINUE_HINT)
 
     monkeypatch.setenv("JS_PROVIDER", "deepseek")
     monkeypatch.setenv("JS_MODEL", "other-model")
@@ -222,8 +228,7 @@ def test_endpoint_beats_the_stamp_and_round_trips_through_the_resume_command(mon
         assert cli.main(args) == 0
 
     out = capsys.readouterr()
-    label = "Continue: " if headless else "Resume: "
-    [command] = [line.split(label, 1)[1] for line in (out.out + out.err).splitlines() if label in line]
+    [command] = _commands(out.out + out.err, msgs.CONTINUE_HINT if headless else msgs.RESUME_HINT)
     assert "generic-client-key" not in command
     assert js(monkeypatch, *shlex.split(command)[1:], "-p", "replay") == 0
     assert calls[-2:] == [("openai-completions", model, endpoint, "generic-client-key")] * 2
@@ -275,8 +280,7 @@ def test_continue_keeps_the_explicit_url_even_when_it_matches_a_login(monkeypatc
     capsys.readouterr()
     assert js(monkeypatch, "--session", "kept", "-u", "openai+https://model@explicit.invalid/v1",
               "-p", "override") == 0
-    [command] = [line.split("Continue: ", 1)[1] for line in capsys.readouterr().err.splitlines()
-                 if "Continue: " in line]
+    [command] = _commands(capsys.readouterr().err, msgs.CONTINUE_HINT)
     assert "generic-client-key" not in command and "login-key" not in command
     assert js(monkeypatch, *shlex.split(command)[1:], "-p", "replay") == 0
     assert calls == [default_url, explicit_url, explicit_url]
@@ -292,7 +296,7 @@ def test_a_run_whose_model_has_no_login_records_nothing(monkeypatch, tmp_path, c
     assert js(monkeypatch, "-m", "anthropic/claude-sonnet-5", *(["-p", "hi"] if headless else [])) == 2
 
     err = capsys.readouterr().err
-    assert "anthropic" in err and "Continue: " not in err
+    assert "anthropic" in err and _commands(err, msgs.CONTINUE_HINT) == []
     assert [path.read_text() for path in paths.sessions_root().rglob("session.jsonl")] == [""]
 
 
@@ -321,7 +325,7 @@ def test_openrouter_lists_models_using_its_env_key(monkeypatch, tmp_path, capsys
         return [model]
 
     monkeypatch.setattr(logins, "test_login", list_models)
-    assert js(monkeypatch, "--list-models", "openrouter", "--json") == 0
+    assert js(monkeypatch, "models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]
 
 
@@ -354,13 +358,13 @@ def test_openrouter_saved_login_uses_builtin_and_appears_once(monkeypatch, tmp_p
     assert (route.base_url, route.api_key) == (base_url, "openrouter-saved-key")
     assert providers.get_provider(route.provider_id).transport == "openai_compatible"
 
-    assert js(monkeypatch, "--list-providers", "--json") == 0
+    assert js(monkeypatch, "providers", "--json") == 0
     rows = json.loads(capsys.readouterr().out)
     [provider] = [row for row in rows if row["id"] == "openrouter"]
     assert provider["source"] == "login"
     assert [row.id for row in login_cli.provider_choices()].count("openrouter") == 1
 
-    assert js(monkeypatch, "--list-models", "openrouter", "--json") == 0
+    assert js(monkeypatch, "models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]
 
 
@@ -692,7 +696,7 @@ def test_after_a_model_switch_set_and_save_see_the_values_the_turn_uses(monkeypa
 
     assert turns[-1].cfg.model_context_window == 32768
     assert "32768" in shown
-    assert "model" in shown
+    assert msgs.SETTING_SOURCE_LOGIN_LAYER.words(provider_id="testes", source="model") in shown
 
 
 def test_save_leaves_a_models_login_defaults_out_of_the_settings_file(monkeypatch, tmp_path):

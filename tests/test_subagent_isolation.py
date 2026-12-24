@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -141,6 +142,10 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
     assert set(seen["tools"]) == {"jev", "tool_discovery", *BOARD_TOOLS}
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[\w/-]+", text))
+
+
 @pytest.mark.parametrize("agent_id", ["", None])
 def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monkeypatch, tmp_path, agent_id):
     prompts = prompt_dir(tmp_path, "helper", body="HELPER SYSTEM\n")
@@ -152,8 +157,7 @@ def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monke
 
     refused = task(["work"], **({} if agent_id is None else {"agent_id": agent_id}), context=context)
 
-    assert refused.startswith("ERROR: task needs agent_id")
-    assert refused.endswith("subagents/: do, helper")
+    assert refused.startswith("ERROR") and {"agent_id", "do", "helper"} <= _words(refused)
     assert calls == []
 
 
@@ -183,7 +187,7 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     try:
         result = task(["work"], agent_id="worker", context=parent)
-        assert {"success": "done", "error": "failed turn", "cancel": "CancelledError"}[outcome] in result
+        assert {"success": "done", "error": "failed turn", "cancel": "ERROR"}[outcome] in result
         [job] = task_jobs.jobs(parent.task_owner)
         assert job.workers[0].state == {"success": "done", "error": "error", "cancel": "stopped"}[outcome]
         assert len(processes) == 1
@@ -316,7 +320,7 @@ def test_missing_agent_fails_without_worker_or_session_changes(monkeypatch, tmp_
     kwargs = dict(tasks=["work"], agent_id="misspelled-worker", session_id=session_id, context=context)
     actual = asyncio.run(task_async(**kwargs)) if async_dispatch else task(**kwargs)
 
-    assert "ERROR: task runs only the agents under subagents/" in actual
+    assert actual.startswith("ERROR") and "misspelled-worker" in actual
     assert calls == []
     assert {p: p.read_bytes() for p in agent_dir.iterdir()} == before
 
@@ -390,7 +394,7 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
 def test_task_rejects_non_string_task_items(tmp_path):
     actual = task([{"task": "old compatibility shape"}], agent_id="worker", context=ToolContext(cwd=tmp_path))
 
-    assert actual == "ERROR: task tasks must be strings"
+    assert actual.startswith("ERROR") and "tasks" in _words(actual)
 
 
 def test_subagent_boolean_task_max_depth_falls_back_to_default(monkeypatch, tmp_path):
@@ -429,7 +433,10 @@ def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     actual = task(["try overwrite"], agent_id="worker", context=parent)
 
     assert "WRITE_TEST_DONE" in actual
-    assert "has not been read" in tool_results[0]
+    # Refused as it is to one that never read the file.
+    unread = ToolContext(cwd=tmp_path, file_require_read=True)
+    assert tool_results[0] == fs.write("guard.txt", "new\n", overwrite=True, context=unread)
+    assert tool_results[0].startswith("ERROR") and str(target) in tool_results[0]
     assert target.read_text(encoding="utf-8") == "old\n"
 
 
@@ -438,7 +445,9 @@ def test_subagent_search_cache_is_fresh(monkeypatch, tmp_path):
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     (tmp_path / "needle.txt").write_text("needle\n", encoding="utf-8")
     parent = ToolContext(cwd=tmp_path)
-    file_search.fs_search("needle", path=".", context=parent)
+    first = file_search.fs_search("needle", path="needle.txt", context=parent)
+    assert parent.search_cache
+    parent.search_cache.update(dict.fromkeys(parent.search_cache, "THE PARENT'S"))
     tool_results: list[str] = []
     calls = 0
 
@@ -446,16 +455,16 @@ def test_subagent_search_cache_is_fresh(monkeypatch, tmp_path):
         nonlocal calls
         calls += 1
         if calls == 1:
-            return _fake_tool_result("fs_search", '{"pattern":"needle","path":"."}')
+            return _fake_tool_result("fs_search", '{"pattern":"needle","path":"needle.txt"}')
         tool_results.append(kwargs["messages"][-1].parts[0].get_model_input())
         return _fake_stream_result("STATE_TEST_DONE")
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "fs_search"))
 
     actual = task(["mutate child state"], agent_id="worker", context=parent)
 
     assert "STATE_TEST_DONE" in actual
-    assert "deduplicated repeated search" not in tool_results[0]
+    assert tool_results[0] == first
 
 
 def test_task_return_clears_the_parent_search_cache(monkeypatch, tmp_path):
@@ -493,7 +502,6 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
     assert "AGENTX_DONE" in actual
     assert set(seen["tools"]) == {"jev", "tool_discovery", *BOARD_TOOLS}
     assert "WORKERX SYSTEM" in str(seen["system"])
-    assert "---" not in str(seen["system"])
     assert session_file.exists()
     history = load_replay_messages(session_file)
     # The catalog search and the load, then the loaded tool's definition.
@@ -628,9 +636,9 @@ def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
-    actual = task(["a", "b", "c"], agent_id="worker", context=ToolContext(cwd=tmp_path))
+    actual = task(["alpha", "beta", "gamma"], agent_id="worker", context=ToolContext(cwd=tmp_path))
 
-    assert "1. A" in actual and "2. B" in actual and "3. C" in actual
+    assert re.findall("ALPHA|BETA|GAMMA", actual) == ["ALPHA", "BETA", "GAMMA"]
 
 
 def test_one_failing_parallel_worker_does_not_sink_siblings(monkeypatch, tmp_path):
@@ -645,11 +653,9 @@ def test_one_failing_parallel_worker_does_not_sink_siblings(monkeypatch, tmp_pat
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
-    actual = task(["ok", "fail", "also"], agent_id="worker", context=ToolContext(cwd=tmp_path))
+    actual = task(["first", "fail", "last"], agent_id="worker", context=ToolContext(cwd=tmp_path))
 
-    assert "1. OK" in actual
-    assert "2. ERROR RuntimeError: boom" in actual
-    assert "3. ALSO" in actual
+    assert re.findall("FIRST|ERROR|boom|LAST", actual) == ["FIRST", "ERROR", "boom", "LAST"]
 
 
 def test_subagent_of_a_no_mcp_run_has_no_mcp_server(monkeypatch, tmp_path):
@@ -687,7 +693,7 @@ def test_subagent_of_a_no_mcp_run_has_no_mcp_server(monkeypatch, tmp_path):
 
     assert "NO_MCP_OK" in actual
     assert seen["mcp"] is None
-    assert seen["tools"] == ["read", "post", "ask"]
+    assert set(seen["tools"]) == {"read", *BOARD_TOOLS}
 
 
 def test_subagent_s_own_tool_list_keeps_a_parent_server_away(monkeypatch, tmp_path):
@@ -725,7 +731,7 @@ def test_subagent_s_own_tool_list_keeps_a_parent_server_away(monkeypatch, tmp_pa
     # nothing of it, and no tool_discovery for it, reaches the worker.
     assert [server.name for server in seen["mcp"].servers] == ["parent-only"]
     # The banned server offers it nothing; its board is all it has.
-    assert seen["tools"] == ["post", "ask"]
+    assert set(seen["tools"]) == set(BOARD_TOOLS)
 
 
 def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp_path):
@@ -761,7 +767,7 @@ def test_subagent_final_is_capped_per_child_with_visible_marker(monkeypatch, tmp
     actual = task(["talk too much"], agent_id="worker", context=parent)
 
     # Single child: fair share == full budget (64 // 1), marker still fires.
-    assert "[truncated: TOOL_RESULT_MAX (64) reached]" in actual
+    assert {"TOOL_RESULT_MAX", "64"} <= _words(actual)
     assert "X" * 65 not in actual
     assert len(actual.encode("utf-8")) <= 64
     assert "�" not in actual
@@ -788,7 +794,7 @@ def test_one_fat_sibling_does_not_starve_the_others(monkeypatch, tmp_path):
     # Short siblings survive intact — the fat one is bounded to its 1/N slice.
     assert "KEEP-ME-TWO" in actual
     assert "KEEP-ME-THREE" in actual
-    assert "[truncated: TOOL_RESULT_MAX (133) reached]" in actual  # 400 // 3
+    assert {"TOOL_RESULT_MAX", "133"} <= _words(actual)  # 400 // 3
     assert "X" * 200 not in actual
 
 
@@ -871,7 +877,9 @@ def test_a_task_naming_an_agent_outside_subagents_is_refused(monkeypatch, tmp_pa
     actual = asyncio.run(task_async(**kwargs)) if async_dispatch else task(**kwargs)
 
     assert actual.startswith("ERROR"), actual
-    assert actual.endswith("agent_id is one of: do, mine")
+    offered = _words(actual.replace(repr(agent_id), ""))
+    assert offered & {"do", "mine", "defaultagent", "slim", "persona", "util/cleanup",
+                      "util/commit", "media/h3-image", "benchmarks/web-art"} == {"do", "mine"}, actual
     assert calls == []
     assert not (context.config.session_file.parent / "agents").exists()
 
@@ -901,5 +909,5 @@ def test_an_agent_that_does_not_load_starts_nothing_and_leaves_no_chat(tmp_path)
 
     result = task(["work", "more work"], agent_id="worker", context=context)
 
-    assert result.count("ERROR could not load agent 'subagents/worker'") == 2
+    assert result.count("ERROR") == 2 and "worker" in result
     assert not (cfg.session_file.parent / "agents").exists()

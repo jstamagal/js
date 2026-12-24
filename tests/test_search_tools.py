@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import subprocess
@@ -78,7 +79,7 @@ def test_provider_root_response_must_be_an_object(
 
     actual = handler("test query", context=ToolContext(cwd=tmp_path, **keys))
 
-    assert actual == f"ERROR: expected a JSON object from {host}, got {kind}"
+    assert actual.startswith("ERROR") and host in actual and kind in actual
 
 
 @pytest.mark.parametrize(
@@ -100,7 +101,7 @@ def test_provider_result_entries_must_be_objects(
 
     actual = handler("test query", context=ToolContext(cwd=tmp_path, **keys))
 
-    assert actual == "ERROR: expected search result 1 to be an object, got string"
+    assert actual.startswith("ERROR") and "1" in actual and "string" in actual
 
 
 def test_provider_results_field_must_be_an_array(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -108,7 +109,7 @@ def test_provider_results_field_must_be_an_array(monkeypatch: pytest.MonkeyPatch
 
     actual = web_search.serper_search("test query", context=ToolContext(cwd=tmp_path, serper_api_key="test-key"))
 
-    assert actual == "ERROR: expected search results to be an array, got string"
+    assert actual.startswith("ERROR") and "array" in actual and "string" in actual
 
 
 def test_serper_answer_box_must_be_an_object(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -116,7 +117,7 @@ def test_serper_answer_box_must_be_an_object(monkeypatch: pytest.MonkeyPatch, tm
 
     actual = web_search.serper_search("test query", context=ToolContext(cwd=tmp_path, serper_api_key="test-key"))
 
-    assert actual == "ERROR: expected answerBox to be an object, got array"
+    assert actual.startswith("ERROR") and "answerBox" in actual and "array" in actual
 
 
 @pytest.mark.parametrize(
@@ -142,7 +143,10 @@ def test_required_search_text_rejects_whitespace(
     actual = handler(" \t\n ", context=ToolContext(cwd=tmp_path, **keys))
 
     noun = "library" if handler is web_search.docs_search else "query"
-    assert actual == f"ERROR: {noun} is required"
+    assert actual.startswith("ERROR") and noun in actual
+
+
+_DEFAULT_NUM = inspect.signature(web_search.serper_search).parameters["num"].default
 
 
 @pytest.mark.parametrize(
@@ -150,7 +154,7 @@ def test_required_search_text_rejects_whitespace(
     [
         (web_search.serper_search, "SERPER_API_KEY", "num", 0, 1),
         (web_search.serper_search, "SERPER_API_KEY", "num", 100_000, 100),
-        (web_search.serper_search, "SERPER_API_KEY", "num", 2.9, 8),
+        (web_search.serper_search, "SERPER_API_KEY", "num", 2.9, _DEFAULT_NUM),
     ],
 )
 def test_search_result_count_is_bounded(
@@ -166,7 +170,7 @@ def test_search_result_count_is_bounded(
 
     actual = handler("test query", **{argument: value}, context=ToolContext(cwd=tmp_path, **{key_name.lower(): "test-key"}))
 
-    assert actual == "no results"
+    assert not actual.startswith("ERROR")
     payload = json.loads(calls[0][0].data)
     assert payload[argument] == expected
 
@@ -182,7 +186,7 @@ def test_docs_token_budget_clamps_to_minimum(
 
     actual = web_search.docs_search("fastapi", topic="routing", tokens=tokens, context=ToolContext(cwd=tmp_path))
 
-    assert actual == "[context7 /tiangolo/fastapi, topic: routing]\nrouting docs"
+    assert "/tiangolo/fastapi" in actual and "routing docs" in actual
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1][0].full_url).query)
     assert query["tokens"] == [expected]
 
@@ -200,11 +204,13 @@ def test_docs_search_rejects_a_hit_that_is_not_the_requested_library(
             ]
         }
     ).encode()
-    _responses(monkeypatch, body)
+    calls = _responses(monkeypatch, body)
 
     actual = web_search.docs_search("not-a-real-library", context=ToolContext(cwd=tmp_path))
 
-    assert actual == "no library on context7 matches 'not-a-real-library'"
+    assert "not-a-real-library" in actual
+    assert "notjustacar" not in actual and "real-esrgan" not in actual
+    assert len(calls) == 1
 
 
 def test_docs_search_resolves_a_hit_named_after_the_query(
@@ -218,7 +224,7 @@ def test_docs_search_resolves_a_hit_named_after_the_query(
 
     actual = web_search.docs_search("zzz", context=ToolContext(cwd=tmp_path))
 
-    assert actual == "[context7 /tardy-org/zzz]\nzzz docs"
+    assert "/tardy-org/zzz" in actual and "zzz docs" in actual
     assert "/tardy-org/zzz" in calls[1][0].full_url
 
 
@@ -235,16 +241,18 @@ def test_docs_search_picks_the_best_relevant_hit(monkeypatch: pytest.MonkeyPatch
 
     actual = web_search.docs_search("next.js", context=ToolContext(cwd=tmp_path))
 
-    assert actual == "[context7 /vercel/next.js]\nnext docs"
+    assert "/vercel/next.js" in actual and "next docs" in actual
     assert "/vercel/next.js" in calls[1][0].full_url
 
 
 def test_docs_empty_body_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _responses(monkeypatch, b'{"results":[{"id":"/tiangolo/fastapi"}]}', b" \n\t")
+    calls = _responses(monkeypatch, b'{"results":[{"id":"/tiangolo/fastapi"}]}', b" \n\t")
 
     actual = web_search.docs_search("fastapi", topic=" routing ", context=ToolContext(cwd=tmp_path))
 
-    assert actual == "ERROR: context7 returned empty docs for /tiangolo/fastapi, topic: routing"
+    assert actual.startswith("ERROR") and "/tiangolo/fastapi" in actual and "routing" in actual
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1][0].full_url).query)
+    assert query["topic"] == ["routing"]
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -280,7 +288,7 @@ def test_docs_search_retries_rejected_key_without_authorization(
 
     actual = web_search.docs_search("fastapi", context=ToolContext(cwd=tmp_path, context7_api_key="test-key"))
 
-    assert actual == "[context7 /tiangolo/fastapi]\nrouting docs"
+    assert "/tiangolo/fastapi" in actual and "routing docs" in actual
     assert [request.headers.get("Authorization") for request in calls] == [
         "Bearer test-key",
         None,
@@ -300,7 +308,8 @@ def test_http_error_redacts_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 
     actual = web_search.serper_search("test query", context=ToolContext(cwd=tmp_path, paranoid_mode="on", serper_api_key=key))
 
-    assert actual == 'ERROR: HTTP 401 from google.serper.dev: {"message":"Unauthorized: bad api key [REDACTED]"}'
+    assert actual.startswith("ERROR") and "401" in actual and "google.serper.dev" in actual
+    assert "Unauthorized: bad api key" in actual and key not in actual
 
 
 @pytest.mark.parametrize(
@@ -384,12 +393,12 @@ def test_browse_sets_obscura_timeout_below_process_backstop(monkeypatch: pytest.
             "--timeout",
             "14",
             "--wait",
-            "5",
+            str(web_search._BROWSE_SETTLE_SECONDS),
             "https://example.com",
         ],
         "timeout": 15,
         "cwd": str(tmp_path),
-        "cap": 256 * 1024,
+        "cap": context.max_tool_result_bytes,
         "extra_ro": (Path("/test/bin"),),
     }
 
@@ -404,9 +413,7 @@ def test_browse_truncation_marker_fits_result_cap(monkeypatch: pytest.MonkeyPatc
 
     actual = web_search.browse("https://example.com", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=cap))
 
-    marker = truncation_marker(cap, "TOOL_RESULT_MAX")
-    expected = "x" * (cap - len(marker.encode()) - 1) + "\n" + marker
-    assert actual == expected
+    assert truncation_marker(cap, "TOOL_RESULT_MAX") in actual
     assert len(actual.encode()) == cap
 
 

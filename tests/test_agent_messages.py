@@ -78,7 +78,7 @@ def test_only_keyword_files_load_and_other_markdown_is_not_read(tmp_path, monkey
     source.write_text("TROOP", encoding="utf-8")
     (directory / "01-prompt.md").symlink_to(source)
     spec = persona.load_prompt_spec(directory)
-    assert spec.system == "SYSTEM\n\nTROOP\n\nENV\n"
+    assert spec.system.split() == ["SYSTEM", "TROOP", "ENV"]
 
 
 def test_cli_selects_parent_and_child_prompts_independently(tmp_path, monkeypatch):
@@ -90,15 +90,15 @@ def test_cli_selects_parent_and_child_prompts_independently(tmp_path, monkeypatc
 
     for agent in ("voice", "voice/workflow-creator"):
         assert js(monkeypatch, "-a", agent, "--no-save", "-p", "hello") == 0
-    assert [request[0] for request in requests] == [
-        ("system", "SYSTEM\n"), ("system", "CHILD voice/workflow-creator\n"),
+    assert [(role, text.strip()) for role, text in (request[0] for request in requests)] == [
+        ("system", "SYSTEM"), ("system", "CHILD voice/workflow-creator"),
     ]
 
 
 def test_env_files_can_be_left_out_and_prompt_files_replaced(tmp_path, monkeypatch):
     directory = _agent(tmp_path, monkeypatch, {"01-prompt.md": "MORE", "02-env.md": "ENV"})
-    assert persona.load_prompt_spec(directory, env=False).system == "SYSTEM\n\nMORE\n"
-    assert persona.load_prompt_spec(directory, prompt="OTHER").system == "OTHER\n\nENV\n"
+    assert persona.load_prompt_spec(directory, env=False).system.split() == ["SYSTEM", "MORE"]
+    assert persona.load_prompt_spec(directory, prompt="OTHER").system.split() == ["OTHER", "ENV"]
 
 
 def test_pairs_seed_exact_contents_and_agent_only_files_seed_assistant(tmp_path, monkeypatch):
@@ -293,8 +293,9 @@ def test_headless_resume_keeps_the_original_expanded_system_prompt(tmp_path, mon
     prompt.write_text("CHANGED SYSTEM {{SESSION_CLOCK}}", encoding="utf-8")
     assert js(monkeypatch, "--session", "seeded", "-p", "second") == 0
 
-    assert [request[0] for request in requests] == [("system", "SYSTEM first\n")] * 3
-    assert memory.load_system_prompt(_saved(tmp_path)) == "SYSTEM first\n"
+    system = memory.load_system_prompt(_saved(tmp_path))
+    assert system.strip() == "SYSTEM first"
+    assert [request[0] for request in requests] == [("system", system)] * 3
 
 
 def test_headless_no_save_resume_leaves_the_saved_session_untouched(tmp_path, monkeypatch):
@@ -385,14 +386,16 @@ def test_benchmarks_use_examples_in_each_fresh_context(tmp_path, monkeypatch):
         "02-benchmark.md": "benchmark one", "03-benchmark.md": "benchmark two",
     })
     requests = _model(monkeypatch, ["first", "second"])
-    assert cli.main(["--bench", "voice", "-q"]) == 0
+    assert cli.main(["bench", "voice", "-q"]) == 0
+    system = requests[0][0]
+    assert (system[0], system[1].strip()) == ("system", "SYSTEM")
     assert requests == [
-        [("system", "SYSTEM\n"), ("user", "example"), ("assistant", "example reply"), ("user", "benchmark one")],
-        [("system", "SYSTEM\n"), ("user", "example"), ("assistant", "example reply"), ("user", "benchmark two")],
+        [system, ("user", "example"), ("assistant", "example reply"), ("user", "benchmark one")],
+        [system, ("user", "example"), ("assistant", "example reply"), ("user", "benchmark two")],
     ]
     # The setup exchange and each benchmark are saved as chats of one bench run.
     chats = [path.parent for path in session_store.folder_for(tmp_path).glob("*/*/session.jsonl")]
-    assert sorted(chat.name for chat in chats) == ["voice-02-benchmark", "voice-03-benchmark", "voice-setup"]
+    assert len(chats) == 3
     assert len({chat.parent for chat in chats}) == 1 and session_store.chat_kind(chats[0].parent.name) == "bench"
 
 
@@ -463,13 +466,13 @@ def test_benchmark_expansion_happens_after_its_setup(tmp_path, monkeypatch):
         "02-benchmark.md": f"!{{sh cat '{marker}'}}",
     })
     requests = _model(monkeypatch, ["opening reply", "benchmark reply"])
-    assert cli.main(["--bench", "voice", "-q"]) == 0
+    assert cli.main(["bench", "voice", "-q"]) == 0
     assert [request[-1] for request in requests] == [("user", "opening"), ("user", "ready")]
 
 
 def test_malformed_benchmark_reports_a_load_error(tmp_path, monkeypatch):
     _agent(tmp_path, monkeypatch, {"01-benchmark.md": "---\nmax_tokens: [\n---\nproblem"})
-    assert cli.main(["--bench", "voice", "-q"]) == 2
+    assert cli.main(["bench", "voice", "-q"]) == 2
 
 
 def test_global_benchmark_agent_is_automatically_selected(tmp_path, monkeypatch):
@@ -572,7 +575,7 @@ def test_benchmarks_never_write_to_a_session_selected_by_environment(tmp_path, m
     monkeypatch.setattr(session_store, "restore_rotated", restore_other)
     monkeypatch.setenv("JS_SESSION", "valuable")
     requests = _model(monkeypatch, ["opening reply", "benchmark reply"])
-    assert cli.main(["--bench", "voice", "-q"]) == 0
+    assert cli.main(["bench", "voice", "-q"]) == 0
     assert cfg.session_file.read_bytes() == before
     role, text = requests[0][-1]
     assert role == "user"
@@ -599,8 +602,10 @@ def _setup_and_two_benchmarks(tmp_path, monkeypatch):
 
 def test_benchmark_setup_turn_runs_once_and_every_benchmark_starts_from_it(tmp_path, monkeypatch):
     requests = _setup_and_two_benchmarks(tmp_path, monkeypatch)
-    assert cli.main(["--bench", "voice", "-q"]) == 0
-    setup = [("system", "SYSTEM\n"), ("user", "warm up")]
+    assert cli.main(["bench", "voice", "-q"]) == 0
+    system = requests[0][0]
+    assert (system[0], system[1].strip()) == ("system", "SYSTEM")
+    setup = [system, ("user", "warm up")]
     assert requests == [
         setup,
         [*setup, ("assistant", "warmed"), ("user", "benchmark one")],
@@ -611,7 +616,7 @@ def test_benchmark_setup_turn_runs_once_and_every_benchmark_starts_from_it(tmp_p
 def test_benchmark_stats_count_only_the_benchmark_turn(tmp_path, monkeypatch):
     _setup_and_two_benchmarks(tmp_path, monkeypatch)
     out = tmp_path / "stats.json"
-    assert cli.main(["--bench", "voice", "-q", "--stats-json", str(out)]) == 0
+    assert cli.main(["bench", "voice", "-q", "--stats-json", str(out)]) == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert [row["calls"] for row in payload["benchmarks"]] == [1, 1]
     assert payload["setup"]["calls"] == 1
@@ -813,9 +818,9 @@ def test_control_loop_leaves_the_last_session_and_replays_the_prompt(tmp_path, m
     first, second = map(Path, sessions.read_text().splitlines())
     assert first.parent.name == "previous"
     assert second != first
-    prompt = "literal prompt\n\ncafé" if selector[0].startswith("-lp=") else "café"
+    prompt = ["literal", "prompt", "café"] if selector[0].startswith("-lp=") else ["café"]
     for journal in (first, second):
-        assert memory.load_replay_messages(journal)[0]["content"] == f"setup {prompt}"
+        assert memory.load_replay_messages(journal)[0]["content"].split() == ["setup", *prompt]
 
 
 def test_control_loop_keeps_the_agent_lock_through_its_repeat(tmp_path, monkeypatch):

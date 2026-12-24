@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 
 from tool_loading import callable_names
 from turn_driver import config, one_turn, reply, run
 
-from js import context_budget, runtime, skills as skills_mod
+from js import context_budget, microcompact, runtime, skills as skills_mod
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import ToolContext, discovery
@@ -38,13 +39,15 @@ def test_catalog_search_is_stable_and_respects_selected_policy(tmp_path, monkeyp
     assert "tool_discovery" in _names(surface)
     results = json.loads(surface.discover(kind="native"))["results"]
     ids = [item["id"] for item in results]
-    assert ids == sorted(ids)
+    assert json.loads(allowed.lazy_surface(tmp_path).discover(kind="native"))["results"] == results
     assert {"native:browser_probe", "native:terminal_session"} <= set(ids)
     assert {item["name"] for item in results} | (set(_names(surface)) - {"tool_discovery"}) == set(allowed.by_name)
     assert all(item["loadable"] for item in results)
     assert json.loads(surface.discover(source="browser"))["results"][0]["name"] == "browser_probe"
     assert json.loads(surface.discover(query="terminal session"))["results"][0]["source"] == "terminal"
-    assert surface.discover(load="native:wiki_search").startswith("ERROR: no allowed catalog entry")
+    refused = surface.discover(load="native:wiki_search")
+    assert refused.startswith("ERROR") and "native:wiki_search" in refused
+    assert surface.resolve("wiki_search") is None
 
     turn = run(tmp_path, monkeypatch, allowed, [[("probe", "browser_probe", "{}")]])
     rejected = turn.results()["probe"]
@@ -105,15 +108,15 @@ def test_skill_load_returns_instructions_and_activates_allowed_requirements(tmp_
     assert [item["id"] for item in skills_found] == ["skill:inspect"]
     assert skills_found[0]["loadable"] is True
     loaded = surface.discover(load="skill:inspect")
-    assert loaded.startswith('<skill_content name="inspect">\n')
+    assert loaded.startswith(f'{microcompact.SKILL_CONTENT_PREFIX}inspect"')
     assert "Open the page and report visual defects." in loaded
     assert "browser_probe" in loaded
     assert surface.resolve("browser_probe") is not None
 
     forbidden = build_default_registry().select(["skill:lazy"]).lazy_surface(tmp_path)
     denied = forbidden.discover(load="skill:inspect")
-    assert "\nOpen the page and report visual defects.\n" in denied
-    assert "policy-denied: browser_probe" in denied
+    assert "Open the page and report visual defects." in denied
+    assert "browser_probe" in denied and denied != loaded
     assert forbidden.resolve("browser_probe") is None
 
 
@@ -150,7 +153,7 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
         suppress_output=True,
     )
     [content] = [m["content"] for m in messages if m["role"] == "tool"]
-    assert content.startswith('<skill_content name="inspect">\n')
+    assert content.startswith(f'{microcompact.SKILL_CONTENT_PREFIX}inspect"')
     assert instructions in content
     assert len(calls) == 2
 
@@ -182,9 +185,15 @@ def test_skill_load_distinguishes_denied_and_missing_requirements(tmp_path):
 
     loaded = surface.discover(load="skill:inspect")
 
-    assert "Tools loaded for this skill" not in loaded
-    assert "policy-denied: browser_probe" in loaded
-    assert "unknown: tool_that_does_not_exist" in loaded
+    assert "browser_probe" in loaded and "tool_that_does_not_exist" in loaded
+    outcome = surface.activate_tools(["browser_probe", "tool_that_does_not_exist"])
+    assert (outcome.activated, outcome.denied, outcome.missing) == (
+        (), ("browser_probe",), ("tool_that_does_not_exist",))
+    # The model is told which it is: the same tool reads differently denied and missing.
+    skill = skills_mod.load_skill(surface._skill_catalog, "inspect", tool_registry=surface)
+    denied, missing = (replace(skill, activation=skills_mod.ToolActivationResult(**{why: ("browser_probe",)})).render()
+                       for why in ("denied", "missing"))
+    assert denied != missing
 
 
 def test_skill_catalog_is_metadata_only_and_instructions_load_from_disk(tmp_path):
@@ -195,7 +204,7 @@ def test_skill_catalog_is_metadata_only_and_instructions_load_from_disk(tmp_path
     surface = build_default_registry().select(["skill:lazy"]).lazy_surface(tmp_path)
     path.write_text("---\ndescription: Take notes\n---\nUpdated body.\n", encoding="utf-8")
     loaded = surface.discover(load="skill:notes")
-    assert "\nUpdated body.\n" in loaded, "instructions must load from disk on demand"
+    assert "Updated body." in loaded, "instructions must load from disk on demand"
 
 
 def test_explicit_skill_kind_is_not_hijacked_by_mcp_query_word(tmp_path, monkeypatch):
@@ -304,8 +313,7 @@ def test_discovery_cannot_authorize_another_call_from_same_response(monkeypatch,
 
     tool_results = [message["content"] for message in messages if message.get("role") == "tool"]
     assert json.loads(tool_results[0])["loaded"] == ["browser_probe"]
-    assert "native:browser_probe" in tool_results[1]
-    assert "same response" in tool_results[1]
+    assert tool_results[1].startswith("ERROR") and "native:browser_probe" in tool_results[1]
     assert "<retry>" not in tool_results[1]
     assert "browser_probe" not in calls[0]
     assert "browser_probe" in calls[1]
@@ -339,7 +347,7 @@ def test_runtime_ignores_configured_alias_that_uses_discovery_name(monkeypatch, 
     assert [tool.name for tool in calls[0]] == ["tool_discovery"]
     assert "read" not in [tool.name for tool in calls[0]]
     result = next(message["content"] for message in messages if message.get("role") == "tool")
-    assert json.loads(result)["results"][0]["id"] == "native:browser_probe"
+    assert "native:browser_probe" in [item["id"] for item in json.loads(result)["results"]]
 
 
 def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn(monkeypatch, tmp_path):
@@ -472,8 +480,8 @@ def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp
         assert after[0] == before[0]
         assert after[1][:len(before[1])] == before[1]
     results_by_id = {m["tool_call_id"]: m["content"] for m in messages if m.get("role") == "tool"}
-    assert results_by_id["direct"].startswith("direct-ran")
-    assert results_by_id["through"].startswith("through-ran")
+    for call_id in ("direct", "through"):
+        assert f"{call_id}-ran" in results_by_id[call_id] and not results_by_id[call_id].startswith("ERROR")
     assert "hello" in results_by_id["read"]
     # The result answers the call the model made, under the name it called.
     assert [m["name"] for m in messages if m.get("role") == "tool"][2] == "tool_discovery"
@@ -496,6 +504,7 @@ def test_a_call_through_discovery_is_held_to_the_tools_own_schema(monkeypatch, t
              tool_registry=build_default_registry().select(["shell:lazy", "read:lazy"]),
              tool_context=ToolContext(cwd=tmp_path), suppress_output=True)
     results_by_id = {m["tool_call_id"]: m["content"] for m in messages if m.get("role") == "tool"}
-    assert results_by_id["bad"].startswith("ERROR: invalid arguments for shell")
-    assert "native:read" in results_by_id["unloaded"]
-    assert "cannot call itself" in results_by_id["self"]
+    assert results_by_id["bad"].startswith("ERROR")
+    assert "shell" in results_by_id["bad"] and "nope" in results_by_id["bad"]
+    assert results_by_id["unloaded"].startswith("ERROR") and "native:read" in results_by_id["unloaded"]
+    assert results_by_id["self"].startswith("ERROR") and "tool_discovery" in results_by_id["self"]

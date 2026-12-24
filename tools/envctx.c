@@ -16,7 +16,8 @@
   js exports JS_ROOT, the directory holding its package and tools/, before
   it expands the prompt.
 
-  Rebuilds automatically when this file is newer than the cached binary.
+  Each version of this file has its own cached binary, so checkouts can share
+  the cache.
   Set CC to pick a compiler, ENVCTX_BIN to keep the binary elsewhere.  ENVCTX_HIST=n changes the shell-history count;
   ENVCTX_HIST=0 leaves shell history out entirely.
 
@@ -39,7 +40,11 @@ if [ -z "$JS_SECRET_PATTERNS" ]; then
   export JS_SECRET_PATTERNS
 fi
 _cache=$JS_HOME/var/cache
-_bin=${ENVCTX_BIN:-$_cache/envctx.bin}
+_bin=$ENVCTX_BIN
+if [ -z "$_bin" ]; then
+  _sum=$(cksum <"$_src")
+  _bin=$_cache/envctx.${_sum%% *}.bin
+fi
 case $_bin in *[/]*) ;; *) _bin=./$_bin ;; esac
 if [ ! -x "$_bin" ] || [ "$_src" -nt "$_bin" ]; then
   mkdir -p "${_bin%/*}"
@@ -455,13 +460,32 @@ static void scrub_token(const char *t, char *out, size_t cap) {
   snprintf(out, cap, "%s", t);
 }
 
+/* whether a file name goes on at p: /home/u2 and /home/u.old are not in /home/u */
+static int name_goes_on(const char *p) {
+  while (*p == '.')
+    p++;
+  return isalnum((unsigned char)*p) || (*p && strchr("_-+@~", *p)) || (*p & 0x80);
+}
+
+/* whether the path at p starts there, not in /mnt/home/u: after a space or a
+   mark that ends a word, and in file:///home/u and -I/home/u */
+static int path_starts(const char *line, const char *p) {
+  const char *w = p;
+  while (w > line && isalnum((unsigned char)w[-1]))
+    w--;
+  if (w < p)
+    return w > line && w[-1] == '-' && (w - 1 == line || isspace((unsigned char)w[-2]));
+  return p == line || isspace((unsigned char)p[-1]) || strchr("\"'`=:,;(<>|&{[@", p[-1]) ||
+         (p - line > 2 && !strncmp(p - 3, "://", 3));
+}
+
 static void scrub(const char *in, char *out, size_t cap) {
   char home_folded[LINE * 2];
   /* fold $HOME to ~ first so paths do not leak the account name */
   if (HOMELEN) {
     size_t o = 0;
     for (const char *p = in; *p && o < sizeof home_folded - 2;) {
-      if (!strncmp(p, HOMEDIR, HOMELEN)) {
+      if (!strncmp(p, HOMEDIR, HOMELEN) && !name_goes_on(p + HOMELEN) && path_starts(in, p)) {
         home_folded[o++] = '~';
         p += HOMELEN;
       } else
@@ -708,6 +732,8 @@ int main(void) {
 
   snprintf(HOMEDIR, sizeof HOMEDIR, "%s", getenv("HOME") ? getenv("HOME") : "");
   HOMELEN = strlen(HOMEDIR);
+  while (HOMELEN > 1 && HOMEDIR[HOMELEN - 1] == '/')
+    HOMEDIR[--HOMELEN] = 0;
 
   char cwd[1024];
   if (!getcwd(cwd, sizeof cwd))

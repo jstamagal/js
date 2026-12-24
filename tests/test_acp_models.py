@@ -1,11 +1,14 @@
 import asyncio
+import shutil
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from acp import RequestError
 from acp.schema import TextContentBlock
 
-from js import acp_agent, acp_turn, logins, paths
+from js import acp_agent, acp_sessions, acp_turn, command_line, logins, paths, session_store
+from js.session_catalog import record_session_start
 
 
 @pytest.fixture
@@ -67,6 +70,109 @@ def test_model_choice_survives_cold_resume_and_switches(cached_models, monkeypat
         assert calls[-1] == ["-m", "example/old"]
 
     asyncio.run(scenario())
+
+
+@pytest.fixture
+def plain_agent(cached_models):
+    agent = paths.home() / "etc/agents/plain"
+    agent.mkdir(parents=True)
+    (agent / "agent.yaml").write_text("description: plain\nkind: chat\n", encoding="utf-8")
+    (agent / "01-prompt.md").write_text("You are plain.\n", encoding="utf-8")
+    return agent
+
+
+@pytest.fixture
+def chat_on_others(cached_models, plain_agent, monkeypatch):
+    """A chat that a terminal left on an agent, a model and an effort that are
+    not the defaults: a call that opens it here, gives its options, picks
+    ``picks``, prompts, and returns the options again with the turn's own."""
+    home = paths.home()
+    (home / "etc/auth").mkdir(parents=True, exist_ok=True)
+    (home / "etc/auth/logins.toml").write_text(
+        '["llama.cpp"]\nprovider_id = "llama.cpp"\nsdk_provider_id = "openai"\n'
+        'provider_base_url = "http://127.0.0.1:9/v1"\nprovider_api_key = "x"\n', encoding="utf-8")
+    logins.cache_models("llama.cpp", ["usual", "other"])
+    (home / "settings.json").write_text('{"MODEL": "llama.cpp/usual", "EFFORT": "medium", "DEFAULT_AGENT": "slim"}', encoding="utf-8")
+
+    def values(response):
+        return {option.id: option.current_value for option in response.config_options}
+
+    async def scenario(picks):
+        turns = []
+
+        async def run_turn(**kwargs):
+            turns.append(command_line.parser().parse_args(kwargs["options"]))
+
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        server = acp_agent.Agent([])
+        server.on_connect(SimpleNamespace(session_update=AsyncMock()))
+        session = (await server.new_session(str(cached_models))).session_id
+        record = session_store.session_file_of(acp_sessions.marker(cached_models, session))
+        record_session_start(record, cwd=cached_models, agent="plain", model="other", provider="llama.cpp")
+        session_store.append(record, {"kind": "message", "message": {"role": "assistant", "content": "hi"},
+                                      "stamp": {"model": "other", "provider": "llama.cpp", "reasoning": "high"}})
+        opened = values(await server.resume_session(session, str(cached_models)))
+        shown = opened
+        for key, value in picks.items():
+            shown = values(await server.set_config_option(key, session, value))
+        await server.prompt(session, [TextContentBlock(text="Hello")])
+        return opened, shown, turns[0]
+
+    return lambda **picks: asyncio.run(scenario(picks))
+
+
+def test_the_options_of_a_chat_are_what_it_is_on(chat_on_others):
+    opened, _, _ = chat_on_others()
+    assert opened == {"agent": "plain", "model": "llama.cpp/other", "effort": "high"}
+
+
+def test_a_default_picked_back_is_what_runs(chat_on_others):
+    # The chat's own agent, model and effort go on in a turn that names none.
+    _, shown, turn = chat_on_others(agent="configured", model="configured", effort="configured")
+    assert set(shown.values()) == {"configured"}
+    assert (turn.agent, turn.model, turn.reasoning) == ("slim", "llama.cpp/usual", "medium")
+
+
+def test_an_open_chat_a_terminal_put_on_another_agent_tells_the_client(cached_models, plain_agent, monkeypatch):
+    sent = []
+
+    async def session_update(session_id, update):
+        sent.append(update)
+
+    async def run_turn(**kwargs):
+        pass
+
+    async def scenario():
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        server = acp_agent.Agent([])
+        server.on_connect(SimpleNamespace(session_update=session_update))
+        session = (await server.new_session(str(cached_models))).session_id
+        record = session_store.session_file_of(acp_sessions.marker(cached_models, session))
+        record_session_start(record, cwd=cached_models, agent="plain")
+        await server.prompt(session, [TextContentBlock(text="Hello")])
+
+    asyncio.run(scenario())
+    told = [option.current_value for update in sent for option in getattr(update, "config_options", ()) if option.id == "agent"]
+    assert told == ["plain"]
+
+
+def test_a_chat_whose_picked_agent_is_gone_still_runs(cached_models, plain_agent, monkeypatch):
+    turns = []
+
+    async def run_turn(**kwargs):
+        turns.append(kwargs["options"])
+
+    async def scenario():
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        server = acp_agent.Agent([])
+        server.on_connect(SimpleNamespace(session_update=AsyncMock()))
+        session = (await server.new_session(str(cached_models))).session_id
+        await server.set_config_option("agent", session, "plain")
+        shutil.rmtree(plain_agent)
+        await server.prompt(session, [TextContentBlock(text="Hello")])
+
+    asyncio.run(scenario())
+    assert turns == [[]]
 
 
 def test_cache_discovery_obeys_session_isolation(cached_models, monkeypatch):
@@ -132,6 +238,14 @@ def test_resumed_prompt_lock_is_held_until_cancellation_cleanup(cached_models, m
     asyncio.run(scenario())
 
 
+async def _hold(steers, emit):
+    """What a worker does at a cancel with a tool running: it stands still, and says so."""
+    while not steers.holding:
+        await asyncio.sleep(0.01)
+    await emit({"type": "held"})
+    steers.held.set()
+
+
 def _steering(cached_models, monkeypatch, run_turn):
     """Two prompts to one session with a cancel between them, as a client
     steers: the response to each, and whether the first came while the turn ran."""
@@ -161,6 +275,8 @@ def test_a_prompt_after_a_cancel_steers_the_running_turn(cached_models, monkeypa
 
     async def run_turn(*, text, steers, emit, **kwargs):
         turns.append(text)
+        await emit({"type": "text", "delta": "working "})
+        await _hold(steers, emit)
         while not steers.waiting:
             await asyncio.sleep(0.01)
             await emit({"type": "text", "delta": "working "})
@@ -179,9 +295,10 @@ def test_a_prompt_after_a_cancel_steers_the_running_turn(cached_models, monkeypa
 def test_a_steer_the_turn_did_not_take_is_the_next_turn(cached_models, monkeypatch):
     turns = []
 
-    async def run_turn(*, text, steers, **kwargs):
+    async def run_turn(*, text, steers, emit, **kwargs):
         turns.append(text)
         if text == "first":
+            await _hold(steers, emit)
             while not steers.waiting:
                 await asyncio.sleep(0.01)
 
@@ -193,8 +310,9 @@ def test_a_cancel_no_prompt_follows_ends_the_turn(cached_models, monkeypatch):
     monkeypatch.setenv("JS_ACP_STEER_TIMEOUT", "1")
     ended = []
 
-    async def run_turn(**kwargs):
+    async def run_turn(*, steers, emit, **kwargs):
         try:
+            await _hold(steers, emit)
             await asyncio.Future()
         finally:
             ended.append(True)
@@ -220,8 +338,9 @@ def test_a_cancel_whose_turn_ended_does_not_end_the_next_turn(cached_models, mon
     finish_first = asyncio.Event()
     finished = []
 
-    async def run_turn(*, text, **kwargs):
+    async def run_turn(*, text, steers, emit, **kwargs):
         if text == "first":
+            await _hold(steers, emit)
             await finish_first.wait()
         else:
             # Past the first turn's cancel timer.
@@ -251,7 +370,8 @@ def test_a_session_whose_cancelled_turn_has_ended_can_be_resumed(cached_models, 
     monkeypatch.setenv("JS_ACP_STEER_TIMEOUT", "30")
     finish = asyncio.Event()
 
-    async def run_turn(**kwargs):
+    async def run_turn(*, steers, emit, **kwargs):
+        await _hold(steers, emit)
         await finish.wait()
 
     async def scenario():
@@ -292,3 +412,36 @@ def test_an_image_in_a_prompt_is_a_file_the_turn_attaches(cached_models, monkeyp
     asyncio.run(scenario())
     assert seen == [("look", [b"image"]), ("", [b"image"])]
 
+
+def test_a_cancel_right_after_the_steer_stops_the_steer(cached_models, monkeypatch):
+    ran = []
+
+    async def run_turn(*, steers, emit, **_):
+        while not steers.holding:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        while steers.holding:
+            steers.held.set()
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        if not steers.holding:
+            ran.append("second")
+
+    async def scenario():
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        agent = acp_agent.Agent([])
+        agent.on_connect(SimpleNamespace(session_update=AsyncMock()))
+        session = (await agent.new_session(str(cached_models))).session_id
+        first = asyncio.create_task(agent.prompt(session, [TextContentBlock(text="first")]))
+        await asyncio.sleep(0.05)
+        stopping = asyncio.create_task(agent.cancel(session))
+        await asyncio.sleep(0.02)
+        second = asyncio.create_task(agent.prompt(session, [TextContentBlock(text="second")]))
+        await asyncio.sleep(0.02)
+        await agent.cancel(session)
+        await stopping
+        async with asyncio.timeout(10):
+            return (await first).stop_reason, (await second).stop_reason
+
+    assert asyncio.run(scenario()) == ("cancelled", "cancelled")
+    assert ran == []

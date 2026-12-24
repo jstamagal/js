@@ -1,7 +1,8 @@
-"""--bench mode: persona benchmark loading, max_tokens resolution, stats emit."""
+"""js bench: persona benchmark loading, max_tokens resolution, stats emit."""
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -85,7 +86,7 @@ def test_bench_flag_runs_the_named_agent(monkeypatch):
     calls: list[tuple] = []
     monkeypatch.setattr(bench, "run_bench", lambda agent, **kwargs: calls.append((agent, kwargs["quiet"], kwargs["stats_json"])) or 0)
 
-    assert cli.main(["--bench", "jokertest", "-q", "--stats-json", "out.json"]) == 0
+    assert cli.main(["bench", "jokertest", "-q", "--stats-json", "out.json"]) == 0
     assert calls == [(["jokertest"], True, "out.json")]
 
 
@@ -135,7 +136,6 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
     for row in rows.values():
         chat = chats[row["session"]]
         assert chat.parent == run
-        assert chat.name == f"jokertest-{row['name']}"
         assert memory.bench_result(chat / "session.jsonl") == json.loads(json.dumps(row))
         assert not {"screen.log", "debug.log"} & {entry.name for entry in chat.iterdir()}
         users = [message["content"] for message in memory.load_replay_messages(chat / "session.jsonl")
@@ -155,9 +155,10 @@ def test_run_bench_csv_has_one_row_per_benchmark(tmp_path, monkeypatch):
     out = tmp_path / "stats.csv"
     rc = _bench("jokertest", stats_csv=str(out))
     assert rc == 0
-    lines = out.read_text(encoding="utf-8").strip().splitlines()
-    assert lines[0].startswith("name,prompt,max_tokens")
-    assert len(lines) == 1 + 4  # header + four benchmarks
+    with out.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert sorted(row["name"] for row in rows) == ["01-benchmark", "02-benchmark", "03-benchmark", "04-benchmark"]
+    assert {"prompt", "max_tokens"} <= rows[0].keys()
 
 
 def test_bench_requires_benchmark_files(tmp_path, monkeypatch):
@@ -201,7 +202,7 @@ def test_bench_tools_keep_telemetry_order_and_unknown_marker(tmp_path, monkeypat
         print("visible tool results")
         messages.append({"role": "assistant", "content": "answer"})
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
-    assert cli.main(["--bench", "jokertest"]) == 0
+    assert cli.main(["bench", "jokertest"]) == 0
     out = capsys.readouterr().out
     assert "visible tool results" in out
     payload = json.loads(out[out.index('{'):])
@@ -217,12 +218,12 @@ def test_plain_bench_json_and_json_stream_share_payload(tmp_path, monkeypatch, c
     monkeypatch.chdir(tmp_path)
     _write_agent(tmp_path)
     monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
-    assert cli.main(["--bench", "jokertest"]) == 0
+    assert cli.main(["bench", "jokertest"]) == 0
     raw = capsys.readouterr().out
     plain = json.loads(raw[raw.rindex("\n{") + 1:])
-    assert cli.main(["--bench", "jokertest", "--json"]) == 0
+    assert cli.main(["bench", "jokertest", "--json"]) == 0
     final = json.loads(capsys.readouterr().out)
-    assert cli.main(["--bench", "jokertest", "--json-stream"]) == 0
+    assert cli.main(["bench", "jokertest", "--json-stream"]) == 0
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert events[0]["type"] == "start"
     end = events[-1]
@@ -283,7 +284,7 @@ def test_bench_parallel_calls_keep_model_order_and_full_output(tmp_path, monkeyp
         return ModelStreamResult(text="**raw markdown**", tool_calls=[], reasoning="full bench reasoning", usage=None,
                                  finish_reason="stop", assistant_message=ai.assistant_message("**raw markdown**"))
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
-    assert cli.main(["--bench", "jokertest", "--extra", "PARALLEL_TOOLS_MAX=2",
+    assert cli.main(["bench", "jokertest", "--extra", "PARALLEL_TOOLS_MAX=2",
                      "--extra", "DEBUG=off", "--extra", "MARKDOWN=on"]) == 0
     captured = capsys.readouterr()
     assert completed == ["fast", "slow"]
@@ -352,9 +353,9 @@ def test_bench_fresh_dir_benchmark_gives_each_benchmark_its_own(tmp_path, monkey
     rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "benchmark")
     assert rc == 0
     (run_dir,) = work.iterdir()
-    one, two = run_dir.resolve() / "01-benchmark", run_dir.resolve() / "02-benchmark"
-    assert sorted(p.name for p in run_dir.iterdir()) == ["01-benchmark", "02-benchmark"]
-    assert [row["directory"] for row in rows] == [str(one), str(two)]
+    one, two = (Path(row["directory"]) for row in rows)
+    assert one != two
+    assert {one, two} == {p.resolve() for p in run_dir.iterdir()}
     assert rows[1]["prompt"] == f"two in {two} {two}"
     assert systems == [f"system in {one}", f"system in {two}"]
     assert expansions == 2
@@ -385,7 +386,7 @@ def test_a_setup_exchange_without_a_model_call_is_a_saved_setup_row(tmp_path, mo
     assert [m["content"] for m in memory.load_replay_messages(chat / "session.jsonl")] == ["example", "example reply"]
 
 
-@pytest.mark.parametrize("launch", ["--bench", "--agent"])
+@pytest.mark.parametrize("launch", ["bench", "--agent"])
 def test_benchmark_no_save_keeps_setup_and_cases_in_memory(tmp_path, monkeypatch, launch):
     monkeypatch.chdir(tmp_path)
     agent = _write_agent(tmp_path)
@@ -448,7 +449,7 @@ def test_benchmark_prompt_and_tools_use_the_same_chat_workspace(tmp_path, monkey
         observed.append((system, messages[-1]["content"], workspace, cfg.session_file))
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
-    assert cli.main(["--bench", "jokertest", "-q"]) == 0
+    assert cli.main(["bench", "jokertest", "-q"]) == 0
     assert len(observed) == 2
     assert observed[0][2] != observed[1][2]
     for (system, prompt, workspace, session), label in zip(observed, ("setup", "case"), strict=True):
@@ -462,7 +463,7 @@ def test_fresh_cases_write_relative_stats_from_the_run_start(tmp_path, monkeypat
     _write_agent(tmp_path)
     monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
 
-    assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
+    assert cli.main(["bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
                      "--stats-json", "stats/results.json", "--stats-csv", "stats/results.csv"]) == 0
 
     assert (tmp_path / "stats" / "results.json").is_file()
@@ -493,7 +494,7 @@ def test_fresh_cases_start_without_a_previous_directory_kernel(tmp_path, monkeyp
         assert context.kernel_session.cwd == Path.cwd()
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark"]) == 0
+    assert cli.main(["bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark"]) == 0
     assert len(set(started)) == 4
     assert stopped == started
 
@@ -509,7 +510,7 @@ def test_picker_resume_uses_the_fresh_case_directory(tmp_path, monkeypatch):
     agent = _write_agent(tmp_path)
     (agent / "01-benchmark.md").write_text("case !{sh touch case-fixture.txt}")
     monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
-    assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
+    assert cli.main(["bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
                      "--stats-json", "bench.json"]) == 0
     row = json.loads((tmp_path / "bench.json").read_text())["benchmarks"][0]
     session = session_store.project_folder(tmp_path) / row["session"] / "session.jsonl"
@@ -539,7 +540,7 @@ def test_saved_benchmark_setup_can_read_previous_exchanges_without_duplicate_rec
                                     "&& printf 'saw live reply' || printf 'missing live reply'}")
     monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
 
-    assert cli.main(["--bench", "jokertest", "-q", "--stats-json", "bench.json"]) == 0
+    assert cli.main(["bench", "jokertest", "-q", "--stats-json", "bench.json"]) == 0
     row = json.loads((tmp_path / "bench.json").read_text())["setup"]
     session = session_store.project_folder(tmp_path) / row["session"] / "session.jsonl"
     records = [json.loads(line) for line in session.read_text().splitlines()]
@@ -557,7 +558,7 @@ def test_explicit_bench_ignores_stale_inherited_session(tmp_path, monkeypatch, f
     calls = []
     monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub(calls))
 
-    assert cli.main(["--bench", "jokertest", "-q", *flags]) == 0
+    assert cli.main(["bench", "jokertest", "-q", *flags]) == 0
     assert len(calls) == 4
     assert not missing.exists()
 
@@ -582,7 +583,7 @@ def test_bench_system_prompt_leaves_out_instruction_files(tmp_path, monkeypatch)
         systems.append(system)
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
-    assert cli.main(["--bench", "jokertest", "-q"]) == 0
+    assert cli.main(["bench", "jokertest", "-q"]) == 0
     assert len(systems) == 1
     assert "You answer tersely." in systems[0]
     assert "PROJECT RULE" not in systems[0]

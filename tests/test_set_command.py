@@ -22,22 +22,27 @@ def _out(monkeypatch, tmp_path, capsys, line: str, *argv: str) -> list[str]:
     return printed[0].splitlines()
 
 
+def _named(lines: list[str]) -> list[str]:
+    """The settings `lines` name, in alphabetical order."""
+    return sorted(word for line in lines for word in line.split() if word in settings.SPEC_BY_KEY)
+
+
 def test_set_group_lists_that_group(monkeypatch, tmp_path, capsys):
     lines = _out(monkeypatch, tmp_path, capsys, "/set compaction")
     group = [spec.key for spec in settings.in_layout_order() if spec.tab == "compaction"]
-    assert group and [line.split()[1] for line in lines] == group
+    assert group and _named(lines) == sorted(group)
 
 
 def test_set_tab_dot_section_lists_that_section(monkeypatch, tmp_path, capsys):
     lines = _out(monkeypatch, tmp_path, capsys, "/set jail.paths")
-    named = [line.split()[1] for line in lines if len(line.split()) > 1 and line.split()[1] in settings.SPEC_BY_KEY]
-    assert named == ["JAIL_BIND", "JAIL_HIDE", "JAIL_ENV"]
+    section = [spec.key for spec in settings.in_layout_order() if (spec.tab, spec.section) == ("jail", "paths")]
+    assert section and _named(lines) == sorted(section)
 
 
 def test_set_wildcard_lists_names_that_match(monkeypatch, tmp_path, capsys):
     lines = _out(monkeypatch, tmp_path, capsys, "/set *_FILE")
     files = [spec.key for spec in settings.in_layout_order() if spec.key.endswith("_FILE")]
-    assert files and [line.split()[1] for line in lines] == files
+    assert files and _named(lines) == sorted(files)
 
 
 def test_set_context_size_is_the_window_of_the_next_request(monkeypatch, tmp_path):
@@ -57,8 +62,10 @@ def test_set_model_shows_the_model_the_agent_runs(monkeypatch, tmp_path, capsys)
     (agent / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     logins.save_login(logins.Login("deepseek", provider_api_key="offline"))
 
-    line, scope = _out(monkeypatch, tmp_path, capsys, "/set model", "--agent", "reviewer")
+    out = "\n".join(_out(monkeypatch, tmp_path, capsys, "/set model", "--agent", "reviewer"))
 
-    assert "review-agent-pick" in line and "agent reviewer" in line
-    # The main chat's window runs it (`MODEL_SETTING_SCOPE`).
-    assert "deepseek/review-agent-pick" in scope
+    # The main chat's window runs it.
+    scope = msgs.MODEL_SETTING_SCOPE.words(number=1, model="deepseek/review-agent-pick")
+    assert scope in out
+    setting = out.replace(scope, "")
+    assert "review-agent-pick" in setting and "reviewer" in setting

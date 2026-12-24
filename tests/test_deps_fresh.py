@@ -99,11 +99,11 @@ def test_a_lock_untouched_past_the_limit_fails(tmp_path: Path):
     result = _run_deps_fresh(repo)
 
     assert result.returncode == 1
-    assert "30 days" in result.stderr
+    assert re.search(r"\b30\b", result.stderr)
     recipes = subprocess.run(["just", "--justfile", str(JUSTFILE), "--summary"],
                              capture_output=True, text=True, check=True).stdout.split()
     named = re.findall(r"`just ([a-z-]+)`", result.stderr)
-    assert "upgrade" in named and set(named) <= set(recipes)
+    assert "just upgrade" in result.stderr and {"upgrade", *named} <= set(recipes)
 
 
 def test_a_raised_limit_accepts_an_older_lock(tmp_path: Path):

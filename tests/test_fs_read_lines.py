@@ -1,8 +1,10 @@
 """Read pagination counts file newlines, not Unicode paragraph separators."""
 
+import re
+
 import pytest
 
-from js.toolkit import file_bytes, fs, patch
+from js.toolkit import file_bytes, fs, patch, tool_screen
 from js.toolkit.core import ToolContext
 
 
@@ -51,7 +53,8 @@ def test_read_empty_file_has_no_numbered_lines(tmp_path):
 
     result = fs.fs_read(str(target), context=context)
 
-    assert result == f"{target} is empty (hash {file_bytes.hash_bytes(b'')})"
+    assert str(target) in result and file_bytes.hash_bytes(b"") in result
+    assert "1|" not in result and not result.startswith("ERROR")
     assert not context.reads.coverage(target).ranges
 
 
@@ -62,8 +65,10 @@ def test_read_ranges_keep_physical_line_numbers(tmp_path):
 
     result = fs.fs_read(str(target), start_line=2, context=context)
 
-    assert result.startswith("2|three\u2028four\n[3 total lines;")
-    assert '"start_line": 3' in result
+    assert result.startswith("2|three\u2028four\n")
+    # The screen reads the file's line count from the paging note.
+    assert tool_screen.tool_output("read", result).read[1] == 3
+    assert re.search(r"start_line\W+3\b", result)
     assert context.reads.coverage(target).ranges == [(2, 2)]
     assert fs.fs_read(str(target), start_line=3, context=context) == "3|five"
 
@@ -73,7 +78,9 @@ def test_a_text_file_is_read_whatever_its_suffix(tmp_path):
     for name in ("mesh.obj", "list.bin", "disk.img", "rows.db"):
         (tmp_path / name).write_text("v 0 0 0\nv 1 0 0\n", encoding="utf-8")
         assert fs.fs_read(name, context=context) == "1|v 0 0 0\n2|v 1 0 0"
-        assert fs.fs_read(name, start_byte=0, end_byte=7, context=context).startswith("v 0 0 0\n[bytes 0-7 of 16;")
+        text, _, note = fs.fs_read(name, start_byte=0, end_byte=7, context=context).partition("\n")
+        assert text == "v 0 0 0"
+        assert re.search(r"start_byte\W+7\b", note) and "16" in note.replace(str(tmp_path), "")
 
 
 def test_a_file_with_nul_bytes_is_refused_whatever_its_suffix(tmp_path):
@@ -94,7 +101,7 @@ def test_a_latin_1_file_is_shown_and_says_it_is_not_utf_8(tmp_path, max_file_byt
 
     result = fs.fs_read(str(target), start_line=1, context=context)
 
-    assert result.startswith("1|caf\ufffd one\n2|TARGET\n") and "not valid UTF-8" in result
+    assert result.startswith("1|caf\ufffd one\n2|TARGET\n") and "UTF-8" in result
     assert patch.patch(str(target), old_string="TARGET", new_string="x", context=context).startswith("ERROR: ")
     assert target.read_bytes() == b"caf\xe9 one\nTARGET\n"
 

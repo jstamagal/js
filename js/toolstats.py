@@ -23,7 +23,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from . import messages as msgs, paths as _paths, session_store
+from . import messages as msgs, paths as _paths, session_catalog, session_store
 from .toolkit import outcome as _outcome
 from .toolkit.tool_screen import outcome_of
 
@@ -85,7 +85,7 @@ def summarize(path: Path) -> dict:
     args_bytes = 0
     result_bytes = 0
     first_ts = last_ts = None
-    agent = model = None
+    model = None
     final_text = ""
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
@@ -99,7 +99,6 @@ def summarize(path: Path) -> dict:
             first_ts = ts if first_ts is None else min(first_ts, ts)
             last_ts = ts if last_ts is None else max(last_ts, ts)
         if record.get("kind") == "session_metadata":
-            agent = record.get("agent", agent)
             model = record.get("model", model)
             continue
         message = record.get("message")
@@ -136,7 +135,7 @@ def summarize(path: Path) -> dict:
                 answers[name] += 1
     return {
         "session": str(path),
-        "agent": agent,
+        "agent": session_catalog.last_agent(path),
         "model": model,
         "turns": turns,
         "tool_calls": sum(calls.values()),
@@ -153,21 +152,6 @@ def summarize(path: Path) -> dict:
     }
 
 
-def _session_agent(path: Path) -> str | None:
-    """The agent a session file's last start metadata names."""
-    agent = None
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if '"session_metadata"' not in line:
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict) and record.get("kind") == "session_metadata":
-            agent = record.get("agent", agent)
-    return agent
-
-
 def latest_session(data_dir: Path, agent: str | None) -> Path | None:
     """The most recently written session under `data_dir/var/sessions`, of `agent` when given."""
     root = data_dir / "var" / "sessions"
@@ -181,7 +165,7 @@ def latest_session(data_dir: Path, agent: str | None) -> Path | None:
     candidates.sort(key=lambda candidate: candidate[0], reverse=True)
     for _, path in candidates:
         try:
-            if not agent or _session_agent(path) == agent:
+            if not agent or session_catalog.last_agent(path) == agent:
                 return path
         except OSError:
             continue

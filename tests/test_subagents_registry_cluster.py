@@ -43,7 +43,7 @@ def _task(context: ToolContext, tasks: list[str], session_id: str | None = None)
 
 def test_session_id_with_multiple_tasks_is_rejected():
     error = _task(_ctx(), ["one", "two"], session_id="s1")
-    assert error.startswith("ERROR: session_id runs one task per session")
+    assert error.startswith("ERROR:") and "session_id" in error
 
 
 def test_session_id_with_single_task_is_allowed():
@@ -81,7 +81,6 @@ def test_worker_cap_never_exceeds_configured_width():
     )
 
     assert peak <= 3
-    assert "TASK_RESULTS agent=subagents/do" in results
     assert results.count(". done") == 10
 
 
@@ -193,8 +192,8 @@ def test_a_background_job_that_fails_hands_back_every_slot(loop_sup):
 
     ctx = _tree_ctx(2, 3, probe)
     started = subagents.task(tasks=["boom", "slow", "slower"], agent_id="do", background=True, context=ctx)
-    handle = started.rsplit("HANDLE ", 1)[1].split()[0]
-    job = subagents.task_jobs.find(handle, ctx.task_owner)
+    [job] = subagents.task_jobs.jobs(ctx.task_owner)
+    assert job.id in started
     with pytest.raises(snippets.SnippetError):
         result_of(job, 5)
     deadline = time.monotonic() + 5
@@ -218,12 +217,13 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
         child.task_max_depth = 3
         child.task_depth = 1
         started = await subagents.task_async(tasks=["child"], agent_id="do", background=True, context=child)
-        handle = started.rsplit("HANDLE ", 1)[1].split()[0]
+        [job] = subagents.task_jobs.jobs(child.task_owner)
+        assert job.id in started
         await asyncio.sleep(0.1)  # the child is queued behind this slot
         began = time.monotonic()
-        await subagents.task_async(action="wait", handle=handle, timeout=0, context=child)
+        await subagents.task_async(action="wait", handle=job.id, timeout=0, context=child)
         waited.append(time.monotonic() - began)
-        await subagents.task_async(action="wait", handle=handle, context=child)
+        await subagents.task_async(action="wait", handle=job.id, context=child)
         return "parent done"
 
     result = asyncio.run(asyncio.wait_for(

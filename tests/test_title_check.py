@@ -92,9 +92,9 @@ def test_a_side_trip_keeps_the_title(chat):
     assert it.turn("my screenshot key is dead", {"verdict": "unsure", "title": "Screenshot key"}) == "Slimming js"
     # The next look is told what the last one was unsure of, and the one after a keep is not.
     assert it.turn("back to js", KEEP) == "Slimming js"
-    assert "Screenshot key" in it.asked[2].split("Latest exchanges:")[0]
+    assert "Screenshot key" in it.asked[2]
     it.turn("go on", KEEP)
-    assert "Screenshot key" not in it.asked[3].split("Latest exchanges:")[0]
+    assert "Screenshot key" not in it.asked[3]
 
 
 def test_a_new_subject_renames_the_chat_at_once_or_on_the_second_look(chat):
@@ -133,7 +133,8 @@ def test_a_title_given_while_the_model_writes_stays(chat):
     assert it.turn("plan the garden", {"verdict": "new", "title": "Garden plan"}) == "Mine"
 
 
-def test_a_check_reads_the_last_twenty_exchanges_without_tools(chat):
+def test_a_check_reads_the_last_twenty_exchanges_without_tools(chat, monkeypatch):
+    monkeypatch.setattr(chat_title, "CHECK_EXCHANGES", 20)
     it = chat(30)
     it.turn("slim js", FIRST)
     call = {"id": "c1", "type": "function", "function": {"name": "shell", "arguments": '{"command": "ls /secret"}'}}
@@ -151,4 +152,4 @@ def test_a_check_reads_the_last_twenty_exchanges_without_tools(chat):
     assert "question 9." not in prompt and "question 10." in prompt and "question 27." in prompt and "last question" in prompt
     assert "Looking first." in prompt
     assert not any(word in prompt for word in ("/secret", "tool output", "thoughts", "MIDDLE"))
-    assert len(prompt) < 20_000
+    assert len(prompt) < len(paste)

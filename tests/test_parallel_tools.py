@@ -159,7 +159,7 @@ def test_read_read_patch_read_runs_the_reads_together_and_the_patch_alone(tmp_pa
     assert most_reads == 2
     assert patch_saw == [0, 0]
     assert "BETA" not in results["r1"] and "BETA" not in results["r2"]
-    assert results["p1"].startswith("patched ")
+    assert not results["p1"].startswith("ERROR")
     assert "BETA" in results["r3"]
 
 
@@ -180,8 +180,9 @@ def test_concurrent_reads_of_one_file_leave_consistent_coverage(tmp_path):
         path = target.resolve()
         assert context.reads.coverage(path).ranges == [(1, 80)]
         assert context.reads.coverage(path).whole
-        assert patch_tool.patch(file_path=str(target), old_string="line 55\n", new_string="line 55!\n",
-                        context=context).startswith("patched ")
+        assert not patch_tool.patch(file_path=str(target), old_string="line 55\n", new_string="line 55!\n",
+                                    context=context).startswith("ERROR")
+        assert "line 55!\n" in target.read_text(encoding="utf-8")
         target.write_text("".join(f"line {n}\n" for n in range(1, 81)), encoding="utf-8")
 
 

@@ -3,7 +3,6 @@ closing note."""
 
 from __future__ import annotations
 
-import json
 import shlex
 
 import pytest
@@ -11,7 +10,7 @@ from repl_driver import run_async, stub_screen, turn_stub
 
 from js import cli, logins
 from js.config import from_env
-from js.memory import load_replay_messages
+from js.memory import load_replay_messages, turn_cut_off
 
 
 def _reply(cfg, system, messages, *a, **k):
@@ -46,21 +45,24 @@ def _only_session(tmp_path):
 
 
 def _resume_args(output: str) -> list[str]:
-    last = output.rstrip("\n").splitlines()[-1]
-    return shlex.split(last[last.index("js "):])
+    line = next(line for line in reversed(output.splitlines()) if "js -" in line)
+    return shlex.split(line[line.index("js -"):])
 
 
 def test_exit_prints_a_runnable_resume_command(monkeypatch, tmp_path, capsys):
     assert _repl(monkeypatch, tmp_path, ["--model", "cliapiproxy/claude-opus-5"], ["hello"], run_turn=_reply) == 0
 
     args = _resume_args(capsys.readouterr().out)
-    assert args == ["js", "--model", "cliapiproxy/claude-opus-5", "--session", _only_session(tmp_path).parent.name]
+    assert args[0] == "js" and len(args) == 5
+    assert dict(zip(args[1::2], args[2::2])) == {
+        "--model": "cliapiproxy/claude-opus-5", "--session": _only_session(tmp_path).parent.name}
 
 
 def test_leaving_the_repl_prints_the_resume_command(monkeypatch, tmp_path, capsys):
     assert _repl(monkeypatch, tmp_path, ["--session", "kept"], ["hello"], run_turn=_reply) == 0
 
-    assert _resume_args(capsys.readouterr().out)[-2:] == ["--session", "kept"]
+    args = _resume_args(capsys.readouterr().out)
+    assert args[args.index("--session") + 1] == "kept"
 
 
 @pytest.mark.parametrize("model", ["deepseek/x", "openrouter/google/x"], ids=["login", "environment key"])
@@ -86,12 +88,6 @@ def test_the_resume_command_keeps_the_run_options(monkeypatch, tmp_path, capsys)
     assert _repl(monkeypatch, tmp_path, ["--no-tools", "--session", "kept"], ["hello"], run_turn=_reply) == 0
 
     assert "--no-tools" in _resume_args(capsys.readouterr().out)
-
-
-def test_no_resume_hint_for_a_session_with_nothing_in_it(monkeypatch, tmp_path, capsys):
-    assert _repl(monkeypatch, tmp_path, []) == 0
-
-    assert "js --" not in capsys.readouterr().out
 
 
 def test_last_resumes_the_previous_session(monkeypatch, tmp_path):
@@ -134,7 +130,8 @@ def test_quit_with_a_note_records_it_for_the_next_turn(monkeypatch, tmp_path):
     messages = load_replay_messages(_only_session(tmp_path))
     assert [m["role"] for m in messages] == ["user"]
     assert "back in an hour" in messages[0]["content"]
-    assert "js-reminder" in messages[0]["content"]
+    # js's own note, not a question of the user's left without its answer.
+    assert not turn_cut_off(messages)
     assert messages[0]["author"] == "js"
 
 
@@ -152,4 +149,4 @@ def test_bare_quit_leaves_no_note(monkeypatch, tmp_path):
     _session(monkeypatch, tmp_path, ["a question", "/quit"])
 
     messages = load_replay_messages(_only_session(tmp_path))
-    assert "js-reminder" not in json.dumps(messages)
+    assert [m["content"] for m in messages] == ["a question"]

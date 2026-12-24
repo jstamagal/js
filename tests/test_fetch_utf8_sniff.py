@@ -47,7 +47,7 @@ def test_extensionless_file_fetch_preserves_text_classification(tmp_path, charac
     )
     assert not result.startswith("ERROR:")
     if save:
-        assert "content-type=text/plain" in result
+        assert "text/plain" in result
         assert (tmp_path / "copy").read_text() == text
     else:
         assert not result.startswith("BINARY_RESPONSE")
@@ -64,4 +64,4 @@ def test_saved_download_fallback_knows_if_sniff_window_is_truncated(tmp_path, mo
     """A download the server names no type for takes its type from its bytes."""
     monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(payload))
     result = fetch.fetch("https://example.test/item", save="download", context=ToolContext(cwd=tmp_path))
-    assert f"content-type={expected}" in result
+    assert expected in result

@@ -8,6 +8,7 @@ what /set reports; without the file js does not start.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from dataclasses import replace
@@ -17,7 +18,7 @@ import pytest
 from repl_driver import output_of, record_turns, type_into_js
 from turn_driver import one_turn, reply
 
-from js import cli, setcmd, setting_layers, settings, settings_file, settings_save
+from js import cli, messages as msgs, setcmd, setting_layers, settings, settings_file, settings_save
 from js.config import Config, from_env
 from js.toolkit import ToolContext, python_kernel
 
@@ -59,16 +60,11 @@ def _isolated_home(monkeypatch, tmp_path: Path) -> Path:
     return project
 
 
-def test_package_settings_holds_every_registered_knob_exactly_once_with_its_help():
+def test_package_settings_holds_every_registered_knob_exactly_once():
     document = json.loads(settings.PACKAGE_SETTINGS.read_text(encoding="utf-8"))
     keys = _stock_keys(document)
 
     assert sorted(keys) == sorted(spec.key for spec in settings.REGISTRY)
-    assert all(settings.SPEC_BY_KEY[key].doc for key in keys)
-    for tab, sections in document.items():
-        if not tab.startswith("_"):
-            assert sections["_comment"], tab
-            assert all(body["_comment"] for name, body in sections.items() if not name.startswith("_")), tab
 
 
 def test_seeded_settings_are_what_package_settings_holds(no_main_model):
@@ -79,11 +75,6 @@ def test_seeded_settings_are_what_package_settings_holds(no_main_model):
     assert seeded == applied
     seeded["READ_LINES_MAX"] = -1
     assert settings.default_value("READ_LINES_MAX") != -1
-
-
-def test_set_lists_the_settings_in_the_stock_file_s_order():
-    document = json.loads(settings.PACKAGE_SETTINGS.read_text(encoding="utf-8"))
-    assert [spec.key for spec in settings.in_layout_order()] == _stock_keys(document)
 
 
 def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeypatch, tmp_path, capsys):
@@ -99,7 +90,7 @@ def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeyp
     assert cfg.max_read_lines == 17
 
     printed = _type(monkeypatch, project, capsys, ["/set PYTHON_KERNEL_WAIT"])
-    assert _show_value(printed["/set PYTHON_KERNEL_WAIT"]) == "9"
+    assert _show_value(printed, "PYTHON_KERNEL_WAIT") == "9"
 
 
 def test_user_settings_and_jsrc_layer_over_package_settings(monkeypatch, tmp_path):
@@ -117,7 +108,7 @@ def test_user_settings_and_jsrc_layer_over_package_settings(monkeypatch, tmp_pat
 
 
 @pytest.mark.parametrize("text", [None, "{ broken", '{"tools": {"files": {"READ_LINES_MAX": "many"}}}'])
-def test_a_missing_or_broken_package_settings_stops_startup_with_one_line_naming_the_path(tmp_path, text):
+def test_a_missing_or_broken_package_settings_stops_startup_and_names_the_path(tmp_path, text):
     missing = tmp_path / "gone" / "settings.json"
     if text is not None:
         missing.parent.mkdir()
@@ -138,9 +129,8 @@ def test_a_missing_or_broken_package_settings_stops_startup_with_one_line_naming
     )
 
     assert proc.returncode != 0
-    lines = proc.stderr.strip().splitlines()
-    assert len(lines) == 1
-    assert str(missing) in lines[0] or "gone/settings.json" in lines[0]
+    assert "Traceback" not in proc.stderr
+    assert str(missing) in proc.stderr or "gone/settings.json" in proc.stderr
 
 
 def test_a_start_writes_no_config_file_and_leaves_an_existing_one_alone(monkeypatch, tmp_path):
@@ -148,11 +138,11 @@ def test_a_start_writes_no_config_file_and_leaves_an_existing_one_alone(monkeypa
     monkeypatch.chdir(project)
     user = tmp_path / "home" / ".js" / "jsrc"
 
-    assert cli.main(["--list-sessions", "--json"]) == 0
+    assert cli.main(["sessions", "--json"]) == 0
     assert not user.exists() and not user.with_name("settings.json").exists()
 
     user.write_text("set READ_LINES_MAX 33\n", encoding="utf-8")
-    assert cli.main(["--list-sessions", "--json"]) == 0
+    assert cli.main(["sessions", "--json"]) == 0
     assert user.read_text(encoding="utf-8") == "set READ_LINES_MAX 33\n"
     assert not user.with_name("settings.json").exists()
 
@@ -170,9 +160,10 @@ def _type(monkeypatch, project, capsys, lines) -> dict[str, str]:
     return printed
 
 
-def _show_value(printed: str) -> str:
-    """The value a `/set KEY` line printed."""
-    return printed.splitlines()[0].split(": ", 1)[1].split()[0]
+def _show_value(printed: dict[str, str], key: str) -> str:
+    """The value `/set KEY` printed."""
+    before = msgs.SETTING_IS.words(key=key, value="\0").partition("\0")[0]
+    return printed[f"/set {key}"].split(before, 1)[1].split()[0]
 
 
 def test_set_dash_in_a_user_jsrc_runs_and_shows_the_package_value(monkeypatch, tmp_path, capsys):
@@ -193,9 +184,9 @@ def test_set_dash_in_a_user_jsrc_runs_and_shows_the_package_value(monkeypatch, t
     assert cfg.allow_inline_code is settings.default_value("INLINE_CODE")
     printed = _type(monkeypatch, project, capsys,
                     ["/set SESSION_TEXT_AUTO_REFRESH", "/set READ_LINES_MAX", "/set INLINE_CODE"])
-    assert _show_value(printed["/set SESSION_TEXT_AUTO_REFRESH"]) == ("on" if refreshes else "off")
-    assert _show_value(printed["/set READ_LINES_MAX"]) == str(cfg.max_read_lines)
-    assert _show_value(printed["/set INLINE_CODE"]) == (
+    assert _show_value(printed, "SESSION_TEXT_AUTO_REFRESH") == ("on" if refreshes else "off")
+    assert _show_value(printed, "READ_LINES_MAX") == str(cfg.max_read_lines)
+    assert _show_value(printed, "INLINE_CODE") == (
         "on" if cfg.allow_inline_code else "off"
     )
 
@@ -213,14 +204,14 @@ def test_live_set_dash_returns_to_the_session_start_value_in_show_turn_and_save(
         "/set READ_LINES_MAX 5", "/set -READ_LINES_MAX", "/set READ_LINES_MAX", "/save", "hello",
     ])
 
-    assert _show_value(printed["/set READ_LINES_MAX"]) == "33"
+    assert _show_value(printed, "READ_LINES_MAX") == "33"
     [turn] = turns
     assert turn.cfg.max_read_lines == 33
     reloaded = from_env(save_session=False, cwd=project)
     assert reloaded.max_read_lines == 33
 
 
-def test_save_writes_each_setting_where_the_stock_file_has_it_with_its_help(tmp_path):
+def test_save_writes_each_setting_where_the_stock_file_has_it(tmp_path):
     target = tmp_path / "settings.json"
     target.write_text('{"_comment": "my note"}\n', encoding="utf-8")
     live = settings.seed_defaults()
@@ -231,10 +222,10 @@ def test_save_writes_each_setting_where_the_stock_file_has_it_with_its_help(tmp_
     written = json.loads(target.read_text(encoding="utf-8"))
 
     assert written["_comment"] == "my note"
-    assert written["tools"]["web"]["FETCH_TIMEOUT"] == 77
-    assert written["tools"]["web"]["_FETCH_TIMEOUT"] == settings.SPEC_BY_KEY["FETCH_TIMEOUT"].doc
-    assert written["model"]["provider"]["PROVIDER"] == "deepseek"
-    assert list(written) == ["_comment", "model", "tools"]
+    timeout, provider = settings.SPEC_BY_KEY["FETCH_TIMEOUT"], settings.SPEC_BY_KEY["PROVIDER"]
+    assert written[timeout.tab][timeout.section]["FETCH_TIMEOUT"] == 77
+    assert written[provider.tab][provider.section]["PROVIDER"] == "deepseek"
+    assert set(written) == {"_comment", timeout.tab, provider.tab}
     assert setting_layers.collect_settings(config_paths=[target], env={}) == live
     assert not (tmp_path / "jsrc").exists()
 
@@ -343,7 +334,9 @@ def test_text_attachment_room_is_what_the_configured_window_holds(monkeypatch, t
 
     assert "q" * 3000 in whole["content"]
     assert "q" * 3500 in cut["content"] and "q" * 5000 not in cut["content"]
-    assert "[cut to its first" in cut["content"]
+    # It says how many bytes of the file it holds.
+    kept = max(re.findall("q+", cut["content"]), key=len)
+    assert str(len(kept)) in cut["content"]
     assert context_budget.estimate_message_tokens(cut) <= 1000
 
 

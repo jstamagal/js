@@ -123,7 +123,11 @@ def test_successful_compaction_only_reports_the_pause(tmp_path, monkeypatch):
     messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
     outcome = _auto(cfg, state, context, messages)
     assert outcome.compacted
-    assert [notice.message for notice in outcome.notices] == [msgs.AUTO_COMPACT_PAUSED]
+    said = [notice.message for notice in outcome.notices]
+    assert said.count(msgs.AUTO_COMPACT_PAUSED) == 1
+    # Nothing tells of a compaction still to come, or of one that failed.
+    assert not any(stale in said for stale in (
+        msgs.AUTO_COMPACT_ARMED, msgs.AUTO_COMPACT_DUE, msgs.COMPACTION_FAILED))
     assert not state.notified
 
 

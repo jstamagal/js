@@ -66,6 +66,6 @@ def test_write_follows_regular_file_symlink(tmp_path):
 
     result = fs.write(str(link), content="after\n", overwrite=True, context=context)
 
-    assert result.startswith("wrote ")
+    assert not result.startswith("ERROR")
     assert target.read_bytes() == b"after\n"
     assert link.is_symlink()

@@ -29,7 +29,7 @@ def test_cli_commit_arg_dispatches_target_and_operator_context(tmp_path, monkeyp
     monkeypatch.setattr(commit_cli, "run_commit", run_commit_stub)
     monkeypatch.setattr(cli.sys, "stdin", TtyStdin())
 
-    actual = cli.main(["--commit", str(tmp_path), "--no-save", "-p", "operator note"])
+    actual = cli.main(["commit", str(tmp_path), "--no-save", "-p", "operator note"])
 
     assert actual == 0
     assert calls == [
@@ -68,10 +68,8 @@ def test_run_commit_auto_inits_non_repo_and_injects_survey(tmp_path, monkeypatch
     assert (target / ".git").is_dir()
     assert len(calls) == 1
     prompt = calls[0]["prompt"]
-    assert "Initial deterministic commit_helper survey" in prompt
-    assert "?? work.txt" in prompt
-    assert f"{sys.executable} -P -m js.commit_helper -C" in prompt
-    assert "stage <file> <hunks|all>" in prompt
+    assert msgs.SURVEY_UNTRACKED_ROW.text(path="work.txt") in prompt
+    assert f"{sys.executable} -P -m js.commit_helper -C {target.resolve(strict=False)} stage " in prompt
     assert calls[0]["kwargs"]["agent"] == "util/commit"
     assert calls[0]["kwargs"]["tool_context"].cwd == target.resolve(strict=False)
 
@@ -117,7 +115,7 @@ def test_run_commit_injects_messy_repo_snapshot_without_crashing(tmp_path, monke
     assert msgs.SURVEY_UNSTAGED.text() in prompt
     assert "line2_STAGED" in prompt
     assert "line28_UNSTAGED" in prompt
-    assert "?? new.txt" in prompt
+    assert msgs.SURVEY_UNTRACKED_ROW.text(path="new.txt") in prompt
     assert msgs.SURVEY_CLEAN.text() not in prompt
 
 
@@ -192,17 +190,17 @@ def test_run_commit_makes_no_snapshot_on_clean_tree(tmp_path, monkeypatch):
     assert _snapshots(repo) == []
 
 
-def test_run_commit_snapshot_prune_keeps_ten(tmp_path, monkeypatch):
+def test_run_commit_snapshot_prune_keeps_the_newest(tmp_path, monkeypatch):
     repo = tmp_path / "messy"
     _init_repo(repo)
-    old = [f"refs/js/snapshots/20200101T0000{i:02d}000000Z" for i in range(12)]
+    old = [f"refs/js/snapshots/20200101T0000{i:02d}000000Z" for i in range(commit_cli.SNAPSHOTS_KEPT + 2)]
     for ref in old:
         _git(repo, "update-ref", ref, "HEAD")
     (repo / "new.txt").write_text("fresh\n")
     monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: 0)
     assert commit_cli.run_commit(str(repo), save=False) == 0
     *kept, newest = _snapshots(repo)
-    assert kept == old[-9:]
+    assert kept == old[3:]
     assert _stored(repo, newest, "new.txt") == b"fresh\n"
 
 
@@ -221,10 +219,10 @@ def test_commit_snapshot_retention_is_per_repository(tmp_path, monkeypatch):
     [first_a] = _snapshots(repo_a)
     assert commit_cli.run_commit(str(repo_b), save=False) == 0
     [first_b] = _snapshots(repo_b)
-    for _ in range(10):
+    for _ in range(commit_cli.SNAPSHOTS_KEPT):
         assert commit_cli.run_commit(str(repo_b), save=False) == 0
     assert _snapshots(repo_a) == [first_a]
-    assert len(_snapshots(repo_b)) == 10 and first_b not in _snapshots(repo_b)
+    assert len(_snapshots(repo_b)) == commit_cli.SNAPSHOTS_KEPT and first_b not in _snapshots(repo_b)
     # An equivalent path is the same repository.
     assert commit_cli.run_commit(str(repo_a / ".." / "same-name"), save=False) == 0
     assert len(_snapshots(repo_a)) == 2

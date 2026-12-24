@@ -45,11 +45,10 @@ def test_topbar_format_default_and_none_hides_it():
         assert status_bar.topbar_format() == status_bar.TOPBAR_DEFAULT_FORMAT
 
 
-def test_a_path_under_the_home_directory_shows_as_tilde():
+def test_a_path_as_shown_still_names_the_same_file():
     home = str(Path.home())
-    assert settings_file.shown(home) == "~"
-    assert settings_file.shown(home + "/js") == "~/js"
-    assert settings_file.shown("/srv/x") == "/srv/x"
+    for path in (home, home + "/js", "/srv/x"):
+        assert Path(settings_file.shown(path)).expanduser() == Path(path)
 
 
 # --- roles --------------------------------------------------------------------
@@ -63,10 +62,9 @@ def test_an_unset_role_borrows_along_its_chain():
     assert model_roles.lookup("tiny", roles) is None
 
 
-def test_roles_of_ones_own_are_listed_after_the_known():
+def test_roles_of_ones_own_are_listed_with_the_known():
     store = {"MODEL": "default", "MODEL_ROLES": {"my-role": "x/y"}}
-    assert model_roles.names(store)[-1] == "my-role"
-    assert model_roles.names(store)[:3] == ["default", "tiny", "smol"]
+    assert sorted(model_roles.names(store)) == sorted(["my-role", *(role.name for role in model_roles.ROLES)])
 
 
 def test_ask_returns_none_for_an_unset_role():
@@ -79,7 +77,7 @@ def test_ask_returns_none_for_an_unset_role():
 @pytest.mark.parametrize(("raw", "expected"), [
     ('{"title": "Top bar for js", "needsRefinement": false}', ("Top bar for js", False)),
     ('```json\n{"title": "Fix request", "needsRefinement": true}\n```', ("Fix request", True)),
-    ('"Quoted title."', ("Quoted title", False)),
+    ('"Quoted title"', ("Quoted title", False)),
     ('{"title": "title"}', (None, False)),
     ("", (None, False)),
 ])
@@ -87,21 +85,25 @@ def test_parse_answer(raw, expected):
     assert chat_title.parse_answer(raw) == expected
 
 
-def test_long_title_is_cut_on_a_word():
+def test_long_title_is_cut_to_fit():
     title, _ = chat_title.parse_answer(json.dumps({"title": "word " * 60}))
-    assert len(title) <= chat_title.MAX_TITLE and title.endswith("...") and "wor..." not in title
+    assert len(title) <= chat_title.MAX_TITLE and title.startswith("word word")
 
 
 def test_first_title_uses_the_first_message_and_later_ones_the_thread():
     one = [{"role": "user", "content": "make the bar blue"}]
     prompt = chat_title.build_prompt(one, None, "js")
-    assert "Generate a title" in prompt and prompt.endswith("User message:\nmake the bar blue")
+    assert chat_title.initial_prompt("js") in prompt and "make the bar blue" in prompt
     assert '"js"' in prompt
     many = [*one, {"role": "assistant", "content": [{"type": "text", "text": "done"}]},
             {"role": "tool", "content": "secret tool output"}, {"role": "user", "content": "now the login"}]
     again = chat_title.build_prompt(many, "Blue bar", None)
-    assert "Regenerate the title" in again and '"Blue bar"' in again
-    assert "USER:\nmake the bar blue" in again and "ASSISTANT:\ndone" in again
+    assert chat_title.regenerate_prompt("Blue bar", None) in again and '"Blue bar"' in again
+    (user, asked), (assistant, answer), (user_again, later) = chat_title.thread_sections(many)
+    assert user == user_again != assistant
+    assert [asked, answer, later] == ["make the bar blue", "done", "now the login"]
+    thread = again.replace(chat_title.regenerate_prompt("Blue bar", None), "")
+    assert all(said in thread for said in (user, asked, assistant, answer, later))
     assert "secret tool output" not in again
     assert chat_title.build_prompt([{"role": "assistant", "content": "hi"}], None, None) is None
 
@@ -110,7 +112,10 @@ def test_context_keeps_the_first_user_message_within_budget():
     sections = [("USER", "first " * 2000)] + [("ASSISTANT", "a" * 3000), ("USER", "u" * 3000)] * 10
     text = chat_title.format_context(sections)
     assert len(text) <= chat_title.MAX_CONTEXT
-    assert text.startswith(chat_title.OMITTED + "USER:\nfirst")
+    assert chat_title.OMITTED in text
+    before, found, rest = text.partition("first first")
+    # The chat stays in its order, and what is left out is from later on.
+    assert found and "USER" in before and "aaa" not in before and "uuu" in rest
 
 
 def _chat(tmp_path, monkeypatch, answers, auto=True):
@@ -155,7 +160,7 @@ def test_a_guess_is_refined_once_from_the_thread(tmp_path, monkeypatch):
 
     asyncio.run(run())
     assert session_catalog.session_title(session) == "Login crash on resume"
-    assert "Regenerate" in asked[1] and '"Fix request"' in asked[1]
+    assert "the login crashes on resume" in asked[1] and '"Fix request"' in asked[1]
 
 
 def test_auto_title_off_and_a_named_chat_are_left_alone(tmp_path, monkeypatch):

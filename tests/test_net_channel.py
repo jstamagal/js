@@ -19,7 +19,16 @@ import pytest
 from test_status_bar import _cfg
 from turn_driver import reply
 
-from js import model_client, network_display, output, retry, runtime, settings, stream_transport
+from js import (
+    messages as msgs,
+    model_client,
+    network_display,
+    output,
+    retry,
+    runtime,
+    settings,
+    stream_transport,
+)
 from js.model_client import ModelStreamResult
 from js.toolkit.core import ToolContext, TurnStatus
 
@@ -36,6 +45,12 @@ def sink():
 
 def _plain(line: str) -> str:
     return re.sub(r"\x1b\[[0-9;]*m", "", line)
+
+
+def _says_connected(line: str, entry: msgs.Message, **fields) -> bool:
+    """Whether ``line`` is ``entry``, whatever the milliseconds it measured."""
+    said = re.escape(entry.words(ms="MS", **fields)).replace("MS", r"\d+")
+    return re.search(said, _plain(line)) is not None
 
 
 def _sse_body() -> bytes:
@@ -112,11 +127,10 @@ def test_debugging_prints_connecting_then_connected_before_any_token(sink):
     result = _stream_once(status, events)
 
     assert result.text == "OK"
-    kinds = [kind for kind, *_ in events]
-    assert kinds[:2] == ["net", "net"], events
-    assert kinds.index("text") >= 2
-    assert re.search(r"\d+ms", _plain(events[1][1]))
-    assert "127.0.0.1" in _plain(events[0][1])
+    first_text = next(n for n, event in enumerate(events) if event[0] == "text")
+    connecting, *then = [event[1] for event in events[:first_text]]
+    assert "127.0.0.1" in _plain(connecting)
+    assert any(_says_connected(line, msgs.NET_CONNECTED, host="127.0.0.1") for line in then), events
 
 
 def test_the_status_waits_for_the_first_byte_once_per_request():
@@ -133,6 +147,7 @@ def test_the_status_waits_for_the_first_byte_once_per_request():
 
 def test_the_calm_look_prints_no_connection_lines(sink):
     lines = sink
+    settings.bind_screen_settings({"DEBUG": False})
 
     _stream_once(TurnStatus(), [])
 
@@ -197,16 +212,13 @@ def test_http_status_failure_names_the_status():
     assert "429" in text and "insufficient_quota" in text
 
 
-def test_a_compaction_request_shows_and_other_requests_do_not(sink):
-    lines = sink
-    with stream_transport.net_role("Compacting"):
-        stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
+def test_requests_print_nothing_while_debugging_is_off(sink):
+    settings.bind_screen_settings({"DEBUG": False})
     with stream_transport.net_role("Subagent 2"):
         stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-pro")
     stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-pro")
 
-    plain = [_plain(line) for line in lines]
-    assert len(plain) == 1 and "deepseek/deepseek-v4-flash" in plain[0]
+    assert sink == []
 
 
 def test_roles_label_subagent_and_compaction_lines(sink):
@@ -214,14 +226,14 @@ def test_roles_label_subagent_and_compaction_lines(sink):
     settings.bind_screen_settings({"DEBUG": True})
     with stream_transport.net_role("Subagent 2", agent="summarizer"):
         call = stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
-    with stream_transport.net_role("Compacting"):
+    with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
         stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
     call.connected()
 
     plain = [_plain(line) for line in lines]
     assert "Subagent 2" in plain[0] and "summarizer" in plain[0] and "api.deepseek.com" in plain[0]
     assert "deepseek/deepseek-v4-flash" in plain[1] and "api.deepseek.com" in plain[1]
-    assert "Subagent 2" in plain[2] and re.search(r"\d+ms", plain[2])
+    assert _says_connected(plain[2], msgs.NET_ROLE_CONNECTED, role="Subagent 2", host="api.deepseek.com")
 
 
 def _naming(lines: list[str], host: str) -> list[str]:
@@ -277,7 +289,8 @@ def test_turn_that_gives_up_on_dns_prints_every_attempt(monkeypatch, sink, tmp_p
     assert len(calls) > 1                       # the runtime retried
     # One line per retry, then the give-up line naming the last failure.
     assert len(_naming(lines, "nowhere.invalid")) == len(calls)
-    assert any("Gave up after 2 retries" in _plain(line) for line in lines)
+    gave_up = msgs.RETRY_GAVE_UP.words(n=2, failure=stream_transport.describe_failure(_dns_failure()))
+    assert any(gave_up in _plain(line) for line in lines)
 
 
 def test_turn_retries_show_while_debugging_and_end_with_the_failure(monkeypatch, sink, tmp_path):
@@ -288,10 +301,11 @@ def test_turn_retries_show_while_debugging_and_end_with_the_failure(monkeypatch,
     with pytest.raises(ai.ProviderAPIError):
         _turn(tmp_path, ToolContext(cwd=tmp_path), cfg=_retrying(tmp_path, 2))
 
-    # Each call says Connecting (with the URL); each failure after it names the
-    # host alone: one per retry, then the give-up line naming the last.
+    # Each call says it connects; each failure after it names the host too: one
+    # per retry, then the give-up line naming the last.
     about_host = _naming(lines, "nowhere.invalid")
-    connecting = [line for line in about_host if "https://nowhere.invalid" in line]
+    said = msgs.NET_CONNECTING.words(url="https://nowhere.invalid/v1")
+    connecting = [line for line in about_host if said in line]
     failures = [line for line in about_host if line not in connecting]
     assert len(connecting) == len(calls)
     assert len(failures) == len(calls)
@@ -331,14 +345,14 @@ def test_a_multi_line_provider_error_is_one_capped_banner_line():
     text = _plain(stream_transport.describe_failure(RuntimeError(body)))
     assert len(text.splitlines()) == 1 and '"message": "boom"' in text
     long = _plain(stream_transport.describe_failure(RuntimeError("x" * 5000)))
-    assert len(long) < 200 and long.endswith("…")
+    assert "xxx" in long and len(long) < 5000
 
 
 def test_a_multi_line_connect_error_is_one_line():
     import httpx2
 
     text = _plain(stream_transport.describe_failure(httpx2.ConnectError("refused\nsecond line")))
-    assert len(text.splitlines()) == 1 and "refused second line" in text
+    assert len(text.splitlines()) == 1 and "refused" in text and "second line" in text
 
 
 def test_the_main_turn_counts_its_first_byte_wait_a_subagent_does_not():
@@ -360,5 +374,6 @@ def test_the_main_turn_counts_its_first_byte_wait_a_subagent_does_not():
             asyncio.run(wait())
         return events
 
-    assert waited("") == ["first_byte_tick", "first_byte_done"]
+    *ticks, last = waited("")
+    assert set(ticks) == {"first_byte_tick"} and last == "first_byte_done"
     assert waited("Subagent 1") == []

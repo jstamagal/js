@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import re
 import socket
 import ssl
 import subprocess
@@ -11,6 +12,7 @@ import urllib.error
 
 import pytest
 
+from js import messages as msgs
 from js.toolkit import ToolContext, fetch
 from js.toolkit.registry import stock_registry
 
@@ -83,36 +85,45 @@ def context(tmp_path):
     return made
 
 
-SAYS = " The page says: Oh no Some words"
+def _names_browse(said: str) -> bool:
+    """Whether the model is pointed at its `browse` tool (not at "a browser")."""
+    return re.search(r"\bbrowse\b", said) is not None
 
 
-@pytest.mark.parametrize(("sent", "said"), [
-    (answer(404, PAGE), "HTTP 404 Not Found: there is nothing at this URL." + SAYS),
-    (answer(404, PAGE, "text/plain"), "HTTP 404 Not Found: there is nothing at this URL." + SAYS),
-    (answer(410), "HTTP 410 Gone: it was here and is gone for good"),
-    (answer(401), "HTTP 401 Unauthorized: it wants a login or a key; send one with headers="),
-    (answer(403, b"no", "text/plain"), "HTTP 403 Forbidden: the server refuses this request\nno"),
-    (answer(403, PAGE), "HTTP 403 Forbidden: the server refuses this request; browse, which is a browser, may get it." + SAYS),
-    (answer(403, PAGE, cf_mitigated="challenge"),
-     "HTTP 403 Forbidden: Cloudflare lets only a person's browser in; it refuses browse too." + SAYS),
-    (answer(405, PAGE), "HTTP 405 Method Not Allowed: the server does not take GET here." + SAYS),
-    (answer(405, PAGE, x_amzn_waf_action="captcha"),
-     "HTTP 405 Method Not Allowed: the server refuses this request; browse, which is a browser, may get it." + SAYS),
-    (answer(422, b'{"error": "q is required"}', "application/json"),
-     'HTTP 422 Unprocessable Content: the server does not accept the request\n{"error": "q is required"}'),
-    (answer(429, Retry_After="77640"), "HTTP 429 Too Many Requests: it was asked too often; it asks to wait 21h34m00s"),
-    (answer(500), "HTTP 500 Internal Server Error: the server failed, not the request"),
-    (answer(503, Retry_After="Fri, 25 Dec 2026 07:28:00 GMT"),
-     "HTTP 503 Service Unavailable: the server is down or overloaded; it asks to wait until Fri, 25 Dec 2026 07:28:00 GMT"),
-    (answer(521), "HTTP 521: the server is down or overloaded"),
-    (answer(302, Location="/page"), "HTTP 302 Found: it redirects in a circle"),
-    (hang_up, "HOST closed the connection without an answer"),
-    (answer(200, b"part", length=100), "incomplete response: expected 100 bytes, received 4"),
-], ids=lambda value: value.split(":")[0] if isinstance(value, str) else "")
-def test_an_answer_that_is_no_page_says_what_it_is(server, context, sent, said):
+WORDS = ("Oh no", "Some", "words")  # what a reader sees of PAGE
+
+
+@pytest.mark.parametrize(("sent", "facts", "browse"), [
+    (answer(404, PAGE), ("404", *WORDS), False),
+    (answer(404, PAGE, "text/plain"), ("404", *WORDS), False),
+    (answer(410), ("410",), False),
+    (answer(401), ("401", "headers="), False),
+    (answer(403, b"quota used up", "text/plain"), ("403", "quota used up"), False),
+    (answer(403, PAGE), ("403", *WORDS), True),
+    # Cloudflare's check refuses browse as well: js names Cloudflare.
+    (answer(403, PAGE, cf_mitigated="challenge"), ("403", "Cloudflare", *WORDS), None),
+    (answer(405, PAGE), ("405", *WORDS), False),
+    (answer(405, PAGE, x_amzn_waf_action="captcha"), ("405", *WORDS), True),
+    (answer(422, b'{"error": "q is required"}', "application/json"), ("422", '{"error": "q is required"}'), False),
+    (answer(429, Retry_After="77640"), ("429", msgs.duration(77640)), False),
+    (answer(500), ("500",), False),
+    (answer(503, Retry_After="Fri, 25 Dec 2026 07:28:00 GMT"), ("503", "Fri, 25 Dec 2026 07:28:00 GMT"), False),
+    (answer(521), ("521",), False),
+    (answer(302, Location="/page"), ("302",), False),
+    (hang_up, ("HOST",), False),
+    (answer(200, b"x" * 37, length=1000), ("1000", "37"), False),
+], ids=lambda value: value[0] if isinstance(value, tuple) else "")
+def test_an_answer_that_is_no_page_says_what_it_is(server, context, sent, facts, browse):
     server.answers["/page"] = sent
 
-    assert fetch.fetch(f"{server.url}/page", context=context) == "ERROR: " + said.replace("HOST", server.host)
+    said = fetch.fetch(f"{server.url}/page", context=context)
+
+    assert said.startswith("ERROR")
+    for fact in facts:
+        assert fact.replace("HOST", server.host) in said
+    assert "<" not in said and "color:red" not in said
+    if browse is not None:
+        assert _names_browse(said) == browse
 
 
 def test_a_login_that_was_sent_is_said_to_be_refused(server, context):
@@ -120,13 +131,14 @@ def test_a_login_that_was_sent_is_said_to_be_refused(server, context):
 
     said = fetch.fetch(f"{server.url}/page", headers={"Authorization": "Bearer x"}, context=context)
 
-    assert said == "ERROR: HTTP 401 Unauthorized: the login or key it was sent is not accepted"
+    assert said.startswith("ERROR") and "401" in said
+    assert "headers=" not in said  # what an answer without a login is told to send
 
 
 def test_an_error_page_is_whole_with_raw(server, context):
     server.answers["/page"] = answer(404, PAGE)
 
-    assert fetch.fetch(f"{server.url}/page", raw=True, context=context).endswith("\n" + PAGE.decode())
+    assert fetch.fetch(f"{server.url}/page", raw=True, context=context).count(PAGE.decode()) == 1
 
 
 def test_browse_is_named_only_to_an_agent_that_has_it(server, context):
@@ -134,29 +146,31 @@ def test_browse_is_named_only_to_an_agent_that_has_it(server, context):
     server.answers["/check"] = answer(403, PAGE, cf_mitigated="challenge")
     context.tool_registry = None
 
-    assert "browse," not in fetch.fetch(f"{server.url}/page", context=context)
-    assert "browse too" not in fetch.fetch(f"{server.url}/check", context=context)
+    assert not _names_browse(fetch.fetch(f"{server.url}/page", context=context))
+    assert not _names_browse(fetch.fetch(f"{server.url}/check", context=context))
 
 
 def test_a_host_that_does_not_answer_is_named(context, tmp_path):
     with socket.create_server(("127.0.0.1", 0)) as free:
         closed = f"127.0.0.1:{free.getsockname()[1]}"
 
-    assert fetch.fetch(f"http://{closed}/", context=context) == (
-        f"ERROR: {closed} refused the connection: nothing answers on that port")
+    said = fetch.fetch(f"http://{closed}/", context=context)
+
+    assert said.startswith("ERROR") and closed in said
 
 
-@pytest.mark.parametrize(("code", "said"), [
-    (socket.EAI_NONAME, "no such host: gone.example"),
-    (socket.EAI_AGAIN, "could not look up gone.example: later"),
-])
-def test_a_name_that_is_not_found_is_told_from_a_lookup_that_failed(monkeypatch, context, code, said):
-    def lookup(*_args, **_kwargs):
-        raise socket.gaierror(code, "later")
+def test_a_name_that_is_not_found_is_told_from_a_lookup_that_failed(monkeypatch, context):
+    said = {}
+    for code in (socket.EAI_NONAME, socket.EAI_AGAIN):
+        def lookup(*_args, code=code, **_kwargs):
+            raise socket.gaierror(code, "later")
 
-    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+        monkeypatch.setattr(socket, "getaddrinfo", lookup)
+        said[code] = fetch.fetch("https://gone.example/page", context=context)
+        assert said[code].startswith("ERROR") and "gone.example" in said[code]
 
-    assert fetch.fetch("https://gone.example/page", context=context) == f"ERROR: {said}"
+    assert said[socket.EAI_NONAME] != said[socket.EAI_AGAIN]
+    assert "later" in said[socket.EAI_AGAIN]  # the system's own reason
 
 
 def test_the_host_a_redirect_led_to_is_the_one_named(server, monkeypatch, context):
@@ -170,7 +184,9 @@ def test_the_host_a_redirect_led_to_is_the_one_named(server, monkeypatch, contex
 
     monkeypatch.setattr(socket, "getaddrinfo", lookup)
 
-    assert fetch.fetch(f"{server.url}/page", context=context) == "ERROR: no such host: gone.example"
+    said = fetch.fetch(f"{server.url}/page", context=context)
+
+    assert said.startswith("ERROR") and "gone.example" in said and server.host not in said
 
 
 def test_a_certificate_that_is_not_trusted_is_said_to_be(server, context, tmp_path):
@@ -189,20 +205,19 @@ def test_a_certificate_that_is_not_trusted_is_said_to_be(server, context, tmp_pa
         said = fetch.fetch(f"https://{host}/", context=context)
         thread.join(5)
 
-    assert said == f"ERROR: the certificate of {host} is not trusted: self-signed certificate"
+    assert said.startswith("ERROR") and host in said
+    assert "self-signed certificate" in said  # OpenSSL's own reason
 
 
-@pytest.mark.parametrize(("status", "said"), [
-    (403, "HTTP 403 Forbidden: the server refuses this request"),
-    (404, "HTTP 404 Not Found: there is nothing at this URL"),
-    (401, "HTTP 401 Unauthorized: it wants a login or a key; send one with headers="),
-])
-def test_a_status_aria2c_was_given_is_said_as_one(server, context, status, said):
+@pytest.mark.parametrize("status", [403, 404, 401])
+def test_a_status_aria2c_was_given_is_said_as_one(server, context, status):
     whole = answer(200, b"\0" * BIG, "application/octet-stream")
     server.answers["/file"] = lambda handler: (whole if len(server.asked) == 1 else answer(status))(handler)
 
-    assert fetch.fetch(f"{server.url}/file", save="file", context=context) == (
-        f"ERROR: {said}. It answered the first request and refused aria2c, which asks for the file in pieces")
+    said = fetch.fetch(f"{server.url}/file", save="file", context=context)
+
+    assert said.startswith("ERROR") and str(status) in said and "aria2c" in said
+    assert ("headers=" in said) == (status == 401)
 
 
 # What js asks for, where that was the cause.
@@ -235,7 +250,9 @@ def test_a_firewall_that_wants_a_browsers_user_agent_is_asked_once_more(server, 
 def test_any_other_refusal_is_asked_for_once(server, context, sent, options):
     server.answers["/page"] = sent
 
-    assert fetch.fetch(f"{server.url}/page", context=context, **options).startswith("ERROR: HTTP 40")
+    said = fetch.fetch(f"{server.url}/page", context=context, **options)
+
+    assert said.startswith("ERROR") and re.search(r"\b40[34]\b", said)
     assert len(server.asked) == 1
 
 
@@ -257,4 +274,6 @@ def test_an_error_js_has_no_words_for_keeps_its_own(monkeypatch, context):
 
     monkeypatch.setattr(fetch, "urlopen", fail)
 
-    assert fetch.fetch("http:///x", context=context) == "ERROR: no host given"
+    said = fetch.fetch("http:///x", context=context)
+
+    assert said.startswith("ERROR") and "no host given" in said

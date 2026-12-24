@@ -115,6 +115,11 @@ def test_the_totals_add_up_from_the_records_subagent_included(tmp_path):
     assert summary.wall_s == pytest.approx(600)
 
 
+def _unpriced_rows(count: int) -> msgs.Said:
+    rows = msgs.SUMMARY_ROWS_ONE if count == 1 else msgs.SUMMARY_ROWS_MANY
+    return msgs.SUMMARY_UNPRICED.said(rows=rows.said(count=str(count)))
+
+
 def test_cost_and_cache_savings_are_js_s_own_prices(tmp_path):
     parent, _child = _chat(tmp_path)
 
@@ -129,9 +134,10 @@ def test_cost_and_cache_savings_are_js_s_own_prices(tmp_path):
     assert summary.savings == pytest.approx(0.5 * 1.125)
     text = "\n".join(fset.to_plain(line) for line in session_summary.box_runs(summary))
     total = main.tally.cost + sub.tally.cost
-    assert f"total: ${total:.2f}" in text
     without = total + summary.savings
-    assert f"cache saved: ${summary.savings:.2f} ({summary.savings / without:.0%} off ${without:.2f})" in text
+    assert msgs.SUMMARY_TOTAL.words(
+        cost=session_summary._money(total), unpriced=_unpriced_rows(1), saved=session_summary._money(0.5 * 1.125),
+        share=session_summary._percent(0.5 * 1.125, without), without=session_summary._money(without)) in text
 
 
 def test_an_unpriced_model_shows_tokens_and_no_cost_and_the_total_counts_it(tmp_path):
@@ -141,9 +147,9 @@ def test_an_unpriced_model_shows_tokens_and_no_cost_and_the_total_counts_it(tmp_
     lines = [fset.to_plain(line) for line in session_summary.box_runs(summary)]
 
     [row] = [line for line in lines if "no-such-model-xyz" in line]
-    assert " — " in row and "1 req ·" in row and "1.0M in" in row
-    [total] = [line for line in lines if "total:" in line]
-    assert "(1 row unpriced)" in total
+    assert "$" not in row and msgs.SUMMARY_NO_PRICE.words() in row
+    assert msgs.SUMMARY_REQS_ONE.words(count="1") in row and session_summary.format_tokens(1_000_000) in row
+    assert _unpriced_rows(1).words() in "\n".join(lines)
     assert summary.total.unpriced_calls == 1
 
 
@@ -164,48 +170,54 @@ def _repl(parent: Path):
     return cfg, state
 
 
-def test_stats_prints_the_box_the_exit_prints_then_the_cost_then_the_messages(tmp_path, monkeypatch, capsys):
+def test_stats_prints_the_box_the_exit_prints_and_the_live_cost_and_messages(tmp_path, monkeypatch, capsys):
     parent, _child = _chat(tmp_path)
     monkeypatch.setattr(paths, "sessions_root", lambda: tmp_path / "var" / "sessions")
     cfg, state = _repl(parent)
 
-    repl_session_commands.COMMANDS["stats"].run("", state, cfg)
+    repl_session_commands._cmd_stats("", state, cfg)
     shown = capsys.readouterr().out
     repl.print_exit_summary(cfg, state)
     at_exit = capsys.readouterr().out
 
-    assert shown.startswith(at_exit)
+    for box in (shown, at_exit):
+        assert msgs.SUMMARY_CHAT.words(chat="repl-2026-12-17-16-01") in box
+        assert msgs.SUMMARY_RESUME.words(command=repl.resume_command(cfg, state)) in box
+        assert msgs.SUMMARY_TOOLS.words(calls=msgs.SUMMARY_CALLS_MANY.said(count="2"), ok="1", failed="1",
+                                        rate=session_summary._rate(session_summary.ToolCount(2, 1))) in box
     live = usage.totals(parent)
     assert live.calls == 3
-    after = shown.removeprefix(at_exit).splitlines()
-    assert after[0] == msgs.COST_TOTAL.line(colour=False, calls="3 calls", cost=msgs.COST_PARTLY_PRICED.text(
-        cost=usage.format_dollars(live.cost), calls="1 call"))
-    assert [line.split(":")[0].strip() for line in after[2:-1]] == ["gpt-5", "no-such-model-xyz"]
-    assert after[-1] == msgs.TURNS_COUNT.line(colour=False, messages="1 message")
-    assert "chat     : repl-2026-12-17-16-01" in shown
-    assert "resume   : " + repl.resume_command(cfg, state) in shown
-    assert "tools    : 2 calls · 1 ok · 1 failed · 50.0%" in shown
+    cost = msgs.COST_PARTLY_PRICED.said(cost=usage.format_dollars(live.cost), calls=msgs.plural(1, "call"))
+    assert msgs.COST_TOTAL.line(colour=False, calls=msgs.plural(3, "call"), cost=cost) in shown
+    for model, calls, cost in (("gpt-5", 2, usage.format_dollars(live.cost)),
+                               ("no-such-model-xyz", 1, msgs.COST_UNPRICED.words())):
+        assert any(model in line and str(msgs.plural(calls, "call")) in line and cost in line
+                   for line in shown.splitlines()), model
+    assert msgs.TURNS_COUNT.line(colour=False, messages=msgs.plural(1, "message")) in shown
 
 
 def test_stats_in_a_session_that_is_not_saved_says_so_and_prints_its_totals(capsys):
     cfg, state = _repl(Path(os.devnull))
     usage.forget(cfg.session_file)  # a new process has charged nothing
 
-    repl_session_commands.COMMANDS["stats"].run("", state, cfg)
+    repl_session_commands._cmd_stats("", state, cfg)
 
-    assert capsys.readouterr().out.splitlines() == [
-        msgs.SUMMARY_NOT_SAVED.line(colour=False), msgs.COST_NONE.line(colour=False), msgs.TURNS_COUNT.line(colour=False, messages="1 message")]
+    out = capsys.readouterr().out
+    for said in (msgs.SUMMARY_NOT_SAVED.line(colour=False), msgs.COST_NONE.line(colour=False),
+                 msgs.TURNS_COUNT.line(colour=False, messages=msgs.plural(1, "message"))):
+        assert said in out
 
 
 def test_the_exit_prints_only_the_resume_line_when_the_run_made_no_call(tmp_path, monkeypatch, capsys):
     parent, _child = _chat(tmp_path)
     cfg, state = _repl(parent)
     state.started = NOW
+    assert fset.set_entry("SUMMARY_TOP", "THE_BOX") is None
 
     repl.print_exit_summary(cfg, state)
 
     out = capsys.readouterr().out
-    assert msgs.RESUME_HINT.text(command="") in out and "js session" not in out
+    assert msgs.RESUME_HINT.text(command="") in out and "THE_BOX" not in out
 
 
 def test_an_fset_format_and_a_colour_role_change_the_next_box(tmp_path, monkeypatch, capsys):
@@ -220,10 +232,9 @@ def test_an_fset_format_and_a_colour_role_change_the_next_box(tmp_path, monkeypa
     session_summary.print_box(parent, START)
     after = capsys.readouterr().out
 
-    assert "▓" in before
-    assert "\x1b[38;2;214;178;110m" in before and "\x1b[38;2;18;52;86m" not in before
-    assert "\x1b[38;2;18;52;86m" in after and "\x1b[38;2;214;178;110m" not in after
-    assert "▓" not in after and "################" in fset.plain(after)
+    full_bar = "#" * len(msgs.SUMMARY_BAR.words())
+    assert "\x1b[38;2;18;52;86m" in after and "\x1b[38;2;18;52;86m" not in before
+    assert full_bar in fset.plain(after) and full_bar not in fset.plain(before)
 
 
 def test_a_role_code_names_a_colour_entry_or_is_refused():
@@ -245,16 +256,21 @@ def _prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(session_summary.time, "time", __import__("time").time)
 
 
+def _run_lines(text: str) -> list[str]:
+    """The line of each model called once that the end of a `-p --debug` run draws."""
+    return [line for line in text.splitlines() if msgs.RUN_CALLS_ONE.words(count="1") in line]
+
+
 def test_a_prompt_run_under_debug_ends_with_the_summary_on_stderr(monkeypatch, tmp_path, capsys):
     _prompt(monkeypatch, tmp_path)
 
     assert js(monkeypatch, "--session", "done", "--debug", "-p", "Reply with DONE_OK") == 0
 
     captured = capsys.readouterr()
-    done = [line for line in captured.err.splitlines() if line.startswith("-:- done in ")]
-    assert len(done) == 1
-    assert "1 call" in captured.err
-    assert "-:-" not in captured.out and "js session" not in captured.out + captured.err
+    # One line for the one model called, so the summary came once.
+    assert len(_run_lines(captured.err)) == 1
+    assert not _run_lines(captured.out)
+    assert msgs.SUMMARY_REQS_ONE.words(count="1") not in captured.out + captured.err
 
 
 @pytest.mark.parametrize("flags", [(), ("--json", "--debug")])
@@ -264,8 +280,7 @@ def test_a_prompt_run_without_debug_or_under_json_prints_no_summary(monkeypatch,
     js(monkeypatch, "--session", "quiet", *flags, "-p", "Reply with DONE_OK")
 
     captured = capsys.readouterr()
-    assert "-:-" not in captured.out + captured.err
-    assert "done in" not in captured.out + captured.err
+    assert not _run_lines(captured.out + "\n" + captured.err)
 
 
 # --- counts read right in one and in many ----------------------------------------------
@@ -292,21 +307,26 @@ def test_a_count_of_one_reads_singular_and_more_reads_plural(tmp_path):
     summary = session_summary.collect(_one_of_each(tmp_path), START)
 
     box = "\n".join(_plain(session_summary.box_runs(summary)))
-    assert "tools    : 1 call · 1 ok" in box
-    assert "subagents: 1 run · 1 call · 1 ok" in box
-    assert "1 req · 1.0M in" in box
-    assert "(1 row unpriced)" in box
+    one_call = msgs.SUMMARY_CALLS_ONE.said(count="1")
+    all_ok = {"calls": one_call, "ok": "1", "failed": "0", "rate": session_summary._rate(summary.tools)}
+    assert summary.tools.rate == summary.subagent_tools.rate == 1
+    assert msgs.SUMMARY_TOOLS.words(**all_ok) in box
+    assert msgs.SUMMARY_SUBAGENTS.words(runs=msgs.SUMMARY_RUNS_ONE.said(count="1"), **all_ok) in box
+    assert msgs.SUMMARY_REQS_ONE.words(count="1") in box
+    assert _unpriced_rows(1).words() in box
     run = _plain(session_summary.run_runs(summary))
-    assert "· 2 tool calls, 2 ok" in run[0] and "· 1 model unpriced" in run[0]
-    assert all(line.endswith(" 1 call") for line in run[1:])
+    assert msgs.RUN_TOOL_CALLS_MANY.words(count="2") in "\n".join(run)
+    assert msgs.RUN_MODELS_ONE.words(count="1") in "\n".join(run)
+    models = [line for line in run if "gpt-5" in line or "no-such-model-xyz" in line]
+    assert len(models) == 2 and all(msgs.RUN_CALLS_ONE.words(count="1") in line for line in models)
 
     parent, _child = _chat(tmp_path / "more")
     usage.charge(parent, _call(model="other-unpriced-xyz", provider=None), ts=START + 50)
     more = session_summary.collect(parent, START)
     box = "\n".join(_plain(session_summary.box_runs(more)))
-    assert "tools    : 2 calls" in box and "(2 rows unpriced)" in box
-    run = _plain(session_summary.run_runs(more))
-    assert "· 3 tool calls," in run[0] and "· 2 models unpriced" in run[0]
+    assert msgs.SUMMARY_CALLS_MANY.words(count="2") in box and _unpriced_rows(2).words() in box
+    run = "\n".join(_plain(session_summary.run_runs(more)))
+    assert msgs.RUN_TOOL_CALLS_MANY.words(count="3") in run and msgs.RUN_MODELS_MANY.words(count="2") in run
 
 
 def test_the_counted_words_are_fset_formats(tmp_path):
@@ -315,8 +335,8 @@ def test_the_counted_words_are_fset_formats(tmp_path):
     assert fset.set_entry("SUMMARY_REQS_ONE", "$0- request") is None
     assert fset.set_entry("RUN_TOOL_CALLS_MANY", "$0- tools run") is None
 
-    assert "1 request · 1.0M in" in "\n".join(_plain(session_summary.box_runs(summary)))
-    assert "· 2 tools run, 2 ok" in _plain(session_summary.run_runs(summary))[0]
+    assert "1 request" in "\n".join(_plain(session_summary.box_runs(summary)))
+    assert "2 tools run" in "\n".join(_plain(session_summary.run_runs(summary)))
 
 
 # --- bold -----------------------------------------------------------------------------
@@ -325,26 +345,24 @@ def test_bold_is_drawn_where_a_format_asks_for_it(tmp_path, monkeypatch, capsys)
     parent, _child = _chat(tmp_path)
     monkeypatch.setattr(session_summary.msgs, "is_terminal", lambda stream: True)
     monkeypatch.delenv("NO_COLOR", raising=False)
-    bold_money = re.compile(r"\x1b\[1m\x1b\[38;2;214;178;110m\$[0-9.,]+")
-    plain_label = "\x1b[38;2;80;200;220mtotal"
+    bold = r"\x1b\[1m(?:\x1b\[[\d;]*m)*"
 
-    session_summary.print_box(parent, START)
-    before = capsys.readouterr().out
-    assert fset.set_entry("SUMMARY_TOTAL", fset.defaults()["SUMMARY_TOTAL"].replace(
-        "%{*COLOR_SUMMARY_MONEY}", "%{COLOR_SUMMARY_MONEY}")) is None
-    session_summary.print_box(parent, START)
-    after = capsys.readouterr().out
+    def drawn(total: str) -> tuple[str, list[str]]:
+        """The total's line under the format ``total``, and the other lines."""
+        assert fset.set_entry("SUMMARY_TOTAL", total) is None
+        session_summary.print_box(parent, START)
+        lines = capsys.readouterr().out.splitlines()
+        [line] = [line for line in lines if "SUM" in fset.plain(line)]
+        return line, [other for other in lines if other != line]
 
-    def total(out: str) -> str:
-        return next(line for line in out.splitlines() if "total" in fset.plain(line))
+    starred, others = drawn("%{COLOR_SUMMARY_LABEL}SUM %{*COLOR_SUMMARY_MONEY}$0")
+    unstarred, same_others = drawn("%{COLOR_SUMMARY_LABEL}SUM %{COLOR_SUMMARY_MONEY}$0")
 
-    assert bold_money.search(total(before)) and plain_label in total(before)
-    assert "\x1b[1m\x1b[38;2;80;200;220m" not in before
-    assert not bold_money.search(total(after))
-    assert re.search(r"\x1b\[38;2;214;178;110m\$[0-9.,]+", total(after))
-    # The model rows' costs keep their own format's bold.
-    assert bold_money.search(after)
-    assert fset.plain(before) == fset.plain(after)
+    assert re.search(bold + r"\$\d", starred) and not re.search(bold + "SUM", starred)
+    assert re.search(r"\$\d", unstarred) and not re.search(bold + r"\$\d", unstarred)
+    assert fset.plain(starred) == fset.plain(unstarred)
+    # The other lines keep their own formats' bold.
+    assert others == same_others
 
 
 # --- only a plain js -p --debug ------------------------------------------------------------
@@ -354,7 +372,7 @@ def test_a_run_through_prompt_run_in_a_side_mode_prints_no_summary(monkeypatch, 
 
     assert prompt_run.run("Reply with DONE_OK", debug=True, session="side") == 0
 
-    assert "-:-" not in capsys.readouterr().err
+    assert not _run_lines(capsys.readouterr().err)
 
 
 def test_js_commit_under_d_prints_no_summary(monkeypatch, tmp_path, capsys):
@@ -369,4 +387,4 @@ def test_js_commit_under_d_prints_no_summary(monkeypatch, tmp_path, capsys):
     # The commit chat made a model call: a plain -p --debug run would sum it.
     charged = [path for path in tmp_path.rglob("session.jsonl") if usage.load(path).calls]
     assert charged
-    assert "-:-" not in captured.out + captured.err and "done in" not in captured.err
+    assert not _run_lines(captured.out + "\n" + captured.err)

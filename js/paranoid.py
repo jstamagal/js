@@ -5,7 +5,7 @@ keeps them out of the processes its tools start.
   every process a tool starts (shell, terminal, kernel) gets all of js's
   environment.
 - on: login and install prompts do not echo, `/set` shows a secret setting
-  as <set>, and `js --login` views show a key's ends only. A tool's process
+  as <set>, and `js auth login` views show a key's ends only. A tool's process
   keeps only the names `SHELL_ENV_KEEP` lists (and, for the shell tool, the
   names its `env` parameter gives).
 

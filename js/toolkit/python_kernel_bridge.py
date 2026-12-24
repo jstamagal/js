@@ -279,8 +279,8 @@ class ToolBridge:
                     "ERROR: an on tool_call handler rewrote {name} to invalid arguments: {problem}")
             approval = context.tool_approval
             if refusal is None and approval is not None:
-                refusal = approval.refusal_from_thread(
-                    {"id": call_id, "name": tool.name, "arguments": json.dumps(arguments, default=str)})
+                refusal = approval.refusal_from_thread(context.asked(
+                    {"id": call_id, "name": tool.name, "arguments": json.dumps(arguments, default=str)}))
             if refusal is not None:
                 if observer is not None:
                     observer(tool.name, arguments, refusal, 0.0, None, refused=True)

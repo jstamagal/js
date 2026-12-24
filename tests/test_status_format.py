@@ -30,8 +30,8 @@ def test_an_unknown_code_shows_as_written_and_percent_is_doubled():
 def test_colour_codes_paint_text_and_codes(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     line = status_bar.status_line(60, fmt="%C04model %m%C rest", **BAR)
-    red = "\x1b[38;2;255;0;0m"
-    assert f"{red}model " in line and f"{red}claude-opus-5-5" in line
+    colour = fset.fg("PALETTE_04")
+    assert colour and f"{colour}model " in line and f"{colour}claude-opus-5-5" in line
     assert fset.plain(line).rstrip() == "model claude-opus-5-5 rest"
 
 

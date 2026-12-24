@@ -12,7 +12,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -73,9 +73,16 @@ class PromptClient:
 
     mcp_servers: dict
     approve: events.Approve | None
-    # Called at each tool boundary with the turn's config and what gives the
-    # room its message has (`context_window.attachment_room`).
-    steer: Callable[[Config, Callable[[], context_window.AttachmentRoom]], dict | None] | None = None
+    # Awaited at each tool boundary, and while the run waits for its subagents,
+    # with the turn's config and what gives the room its message has
+    # (`context_window.attachment_room`).
+    steer: Callable[[Config, Callable[[], context_window.AttachmentRoom]], Awaitable[dict | None]] | None = None
+    # Awaits a turn on the context given, and may cut it short
+    # (`acp_turn._Client.run_turn`).
+    run_turn: Callable[[Coroutine, ToolContext], Awaitable[None]] | None = None
+    # Awaits what the prompt asks for: the message for the model, or None when
+    # the prompt was a command, which has run and been answered.
+    expand: Callable[[str, ReplState, Config], Awaitable[str | None]] | None = None
 
 
 prompt_client: ContextVar[PromptClient | None] = ContextVar("prompt_client", default=None)
@@ -106,7 +113,7 @@ class PromptInputs:
     stats_json: str | None = None
     stats_csv: str | None = None
     # A plain `js -p`: under --debug it ends with the session summary's lines. A
-    # side mode that runs its turn through here (--commit) leaves it False.
+    # side mode that runs its turn through here (`js commit`) leaves it False.
     plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None
@@ -146,6 +153,11 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
             task_owner=inputs.tool_context)
     except run_assembly.RunNotSettled as exc:
         msgs.warn(msgs.FAILED, error=exc.shown)
+        return 2
+    if inputs.client is not None and (held := session_catalog.read_only(opened.config.session_file)) is not None:
+        # Its user would not know that a copy took the turn.
+        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=held.pid, path=session_store.chat_of(held.held))
+        session_catalog.close_read_only(opened.config.session_file)
         return 2
     if inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None:
         session_catalog.announce_generated_session(opened.config)
@@ -211,6 +223,8 @@ class _Run:
         self.echo_user = display_mod.echo_user if inputs.debug else None
         self.call_stats: list[dict] = []
         self.started_at = 0.0
+        # The prompt was a command, so no turn ran.
+        self.was_command = False
         # LOOP or HALT when the agent's user files ended the run on that word.
         self.control: str | None = None
         self.wakes = bool(settings.live_bool_setting(cfg.settings, ("SUBAGENT_WAKE",), True))
@@ -218,11 +232,14 @@ class _Run:
             call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks)
         if inputs.events is not None:
             self.turn_kwargs["event_sink"] = inputs.events.runtime_event
-            self.telemetry.sink = output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events))
+            self.telemetry.sink = output.followed(
+                output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events)))
+        self.steered: Callable[[], Awaitable[dict | None]] | None = None
         if inputs.client is not None:
             self.turn_kwargs["approve"] = inputs.client.approve
             if inputs.client.steer is not None:
-                self.turn_kwargs["steer"] = lambda: inputs.client.steer(cfg, self._room)
+                self.steered = lambda: inputs.client.steer(cfg, self._room)
+                self.turn_kwargs["steer"] = self._steered_or_finished
 
     @property
     def cfg(self) -> Config:
@@ -383,6 +400,12 @@ class _Run:
         prompt is not sent."""
         inputs, cfg, chat = self.inputs, self.cfg, self.chat
         prompt_spec = self.opened.settled.prompt_spec
+        if inputs.client is not None and inputs.client.expand is not None:
+            prompt = await inputs.client.expand(inputs.prompt or "", self.state, cfg)
+            if prompt is None:
+                self.was_command = True
+                return
+            inputs = self.inputs = replace(inputs, prompt=prompt)
         # When a user file carried the prompt to the model (`takes_prompt`), the
         # prompt's own turn is not sent after the exchanges. A prompt with
         # attachments still sends its turn: the attachments ride on it.
@@ -398,18 +421,24 @@ class _Run:
         sent = self.control is None and not taken and inputs.prompt is not None
         message = self._user_message() if sent else None
         if inputs.save:
-            M.record_turn_mode(cfg.session_file, "-p")
+            M.record_turn_mode(cfg.session_file, self._turn_mode)
         if message is not None:
             repl_state.emit_repl_event(self.state, self.telemetry, "input", text=inputs.prompt,
                                        attachments=[each for each in inputs.files if isinstance(each, str)])
             await self._turn(message, inputs.prompt)
+
+    @property
+    def _turn_mode(self) -> str:
+        """The mode the model is told of: a protocol client's user is there, as in the REPL."""
+        return "-p" if self.inputs.client is None else "repl"
 
     def _user_message(self) -> dict:
         """The message the prompt sends: its attachments, and the notes on a
         switch of mode or model and on what opening the run found."""
         inputs, cfg, chat, settled = self.inputs, self.cfg, self.chat, self.opened.settled
         # The settled config still names the session that a -n run reads.
-        notes = [note for note in (conversation.mode_switch_note(cfg, "-p"),
+        notes = [note for note in (conversation.mode_switch_note(cfg, self._turn_mode),
+                                   conversation.agent_switch_note(cfg, chat.messages),
                                    conversation.model_switch_note(settled.config),
                                    *self.opened.reminders) if note]
         # The notes follow the attachments, and take their room first.
@@ -435,7 +464,11 @@ class _Run:
             if self.inputs.debug:
                 console.emit_event(self.telemetry, "user_echo", text=echoed)
 
-        await self.chat.turn(message, started=started, **self.turn_kwargs)
+        turn = self.chat.turn(message, started=started, **self.turn_kwargs)
+        if self.inputs.client is None or self.inputs.client.run_turn is None:
+            await turn
+        else:
+            await self.inputs.client.run_turn(turn, self.chat.context)
 
     def _room(self) -> context_window.AttachmentRoom:
         return context_window.attachment_room(self.cfg, self.chat.system, self.chat.messages,
@@ -445,6 +478,16 @@ class _Run:
         """A background task that finished since the last tool boundary hands
         the model its result there, as does what came on the board."""
         return board.handover(self._task_notes())
+
+    async def _steered_or_finished(self) -> dict | None:
+        """What the client's user said joins the turn, with the results that
+        came in meanwhile."""
+        said = await self.steered()
+        if said is None:
+            return self._finished_tasks()
+        for note in self._task_notes():
+            said = attach.with_note(said, note)
+        return {**said, "steered": True}
 
     def _task_notes(self) -> list[str]:
         context = self.chat.context
@@ -467,6 +510,9 @@ class _Run:
             if not task_jobs.unread(owner) and not board.wake_due(seat):
                 # In short steps: an observer and the board call nobody.
                 await task_jobs.wait_any(left, 0.5)
+            if self.steered is not None and (said := await self.steered()) is not None:
+                await self._turn(said, str(said["content"]))
+                continue
             finished = task_jobs.unread(owner)
             if not finished and not board.wake_due(seat):
                 # An observer's quiet `flag: none` starts no turn.
@@ -487,6 +533,8 @@ class _Run:
         needs no answer and exits with that word's code; for a protocol client
         the word ends the turn, which exits 0."""
         inputs, cfg = self.inputs, self.cfg
+        if self.was_command:
+            return 0 if self._record_stats("") else 1
         answer = history_record.turn_answer(self.chat.messages).strip()
         stats_ok = self._record_stats(answer)
         if not answer and self.control is None:
@@ -516,7 +564,7 @@ class _Run:
         inputs, cfg, events = self.inputs, self.cfg, self.inputs.events
         if not (inputs.stats_json or inputs.stats_csv or events is not None):
             return True
-        ended = bool(answer) or self.control is not None
+        ended = bool(answer) or self.control is not None or self.was_command
         error = None if ended else msgs.NO_ANSWER.words()
         row = {"name": "prompt", "prompt": inputs.prompt or "",
                "max_tokens": cfg.max_output_tokens,

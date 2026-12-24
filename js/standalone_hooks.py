@@ -21,7 +21,7 @@ def _standalone_dispatcher(cfg: Config):
         if command is None:
             return events.EventHandlerResult(hook=hook, error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value=verb))
         with contextlib.redirect_stdout(sys.stderr):
-            return events.EventHandlerResult(hook=hook, error=command.run(arg, None, cfg))
+            return events.EventHandlerResult(hook=hook, error=command.handler()(arg, None, cfg))
 
     return dispatch
 

@@ -1,10 +1,12 @@
 """A role's entries: a family with its lowest version picks among the models
-`js --list-models` has cached, and `model_roles.ask` goes on to the next entry
+`js models` has cached, and `model_roles.ask` goes on to the next entry
 when a request fails."""
 
 from __future__ import annotations
 
 import asyncio
+import itertools
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -80,7 +82,7 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
     assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
 
 
-def test_a_title_that_keeps_failing_is_asked_for_twice_and_no_more(monkeypatch, tmp_path):
+def test_a_title_that_keeps_failing_is_not_asked_for_every_turn(monkeypatch, tmp_path):
     _serve(cpa=["claude-haiku-5-5"])
     asked = []
 
@@ -97,7 +99,7 @@ def test_a_title_that_keeps_failing_is_asked_for_twice_and_no_more(monkeypatch, 
                 await task
 
     asyncio.run(turns())
-    assert len(asked) == 2
+    assert len(asked) == chat_title.TRIES_MAX < 5
 
 
 def test_choices_go_in_order_and_one_with_nothing_here_is_passed_over():
@@ -110,10 +112,15 @@ def test_choices_go_in_order_and_one_with_nothing_here_is_passed_over():
     assert _models(LUNA) == []
 
 
-@pytest.mark.parametrize("bad", ["gpt-luna > 6", {"model": "cpa/x", "fallback": [7]}, {"model": "cpa/x >= 5"}])
-def test_a_choice_that_reads_as_neither_is_refused(bad):
-    with pytest.raises(ValueError, match="gpt-luna >= 6"):
+@pytest.mark.parametrize(("bad", "choice"), [
+    ("gpt-luna > 6", "gpt-luna > 6"),
+    ({"model": "cpa/x", "fallback": [7]}, 7),
+    ({"model": "cpa/x >= 5"}, "cpa/x >= 5"),
+])
+def test_a_choice_that_reads_as_neither_is_refused(bad, choice):
+    with pytest.raises(ValueError) as refused:
         model_roles.check({"smol": bad})
+    assert str(refused.value) == msgs.ROLE_CHOICE_BAD.text(role="smol", choice=choice)
 
 
 # --- asking ---------------------------------------------------------------
@@ -173,11 +180,13 @@ def test_a_title_no_model_wrote_shows_in_the_top_bar_until_one_arrives(monkeypat
 
     assert bar(cfg.session_file) is None
     asyncio.run(turn())
-    assert fset.plain(bar(cfg.session_file)) == msgs.TOPBAR_NO_TITLE.words(reason="gpt-6-luna and 1 more failed")
+    failed = msgs.ROLE_MORE_FAILED.format(model="gpt-6-luna", more=1)
+    assert fset.plain(bar(cfg.session_file)) == msgs.TOPBAR_NO_TITLE.words(reason=failed)
     assert capsys.readouterr() == ("", "")
     # `/name auto` is asked for, so it gets the reason.
-    with pytest.raises(model_roles.NoAnswerError, match="gpt-6-luna and 1 more failed: .*out of luck"):
+    with pytest.raises(model_roles.NoAnswerError) as refused:
         asyncio.run(chat_title.title_now(cfg, messages))
+    assert failed in str(refused.value) and "out of luck" in str(refused.value)
     answers["claude-haiku-5-5"] = '{"title": "Blue bar"}'
     asyncio.run(turn())
     assert bar(cfg.session_file) == "Blue bar"
@@ -210,12 +219,43 @@ def test_a_resumed_untitled_chat_is_titled_whatever_opens_it(monkeypatch, tmp_pa
     [prompt] = prompts
     assert "The export button was rebuilt." in prompt and "go on" in prompt and "It works." in prompt
     assert "js-reminder" not in prompt and "moved to js" not in prompt
-    assert len(prompt) < 2 * chat_title.MAX_CONTEXT
+    # A long chat is not sent whole.
+    assert sum(map(len, re.findall("x{9,}", prompt))) <= chat_title.MAX_CONTEXT
+
+
+# --- short names ------------------------------------------------------------
+
+def _route(name: str, **roles) -> routing.ModelRoute:
+    return routing.resolve([routing.Ask("config", model="cpa/main", roles=roles), routing.Ask("flag", model=name)])
+
+
+def test_a_short_name_runs_the_newest_plain_model_however_its_version_is_written():
+    _serve(cpa=["claude-opus-4-20250514", "claude-opus-5-5", "claude-opus-5.6-fast", "anthropic/claude-opus-5.6",
+                "claude-opus-5-6-20261020", "grok-4.20", "grok-4.3", "grok-5-voice", "accounts/x/models/glm-5p4",
+                "glm-5.3", "glm-5.5-flash"])
+
+    assert _route("opus").model == "anthropic/claude-opus-5.6"
+    assert _route("grok").model == _route("fast", fast="grok >= 4.20").model == "grok-4.3"
+    assert (_route("glm").model, _route("GLM flash").model) == ("accounts/x/models/glm-5p4", "glm-5.5-flash")
+
+
+def test_a_short_name_runs_the_pin_or_its_own_model_and_never_the_default_one():
+    _serve(cpa=["main", "claude-opus-5-6"])
+
+    assert _route("opus", opus="cpa/claude-opus-5-5").model == "claude-opus-5-5"
+    # A key and a name typed in another spelling are the same name.
+    for key, typed in itertools.product(("glm-flash", "glm flash", "GLM Flash"), repeat=2):
+        table = model_roles.table({"MODEL_ROLES": {key: "cpa/main"}})
+        assert routing.resolve([routing.Ask("config", roles=table), routing.Ask("flag", model=typed)]).model == "main"
+    route = _route("sol", default="cpa/main")
+    assert not route.model
+    with pytest.raises(ValueError, match="sol"):
+        routing.require(route)
 
 
 # --- the lists and --verify -------------------------------------------------
 
-def test_a_list_fetched_for_list_models_is_there_for_the_pick(monkeypatch):
+def test_a_list_js_models_fetched_is_there_for_the_pick(monkeypatch):
     logins.save_login(logins.Login("cpa-gpt", provider_base_url="http://127.0.0.1:9/v1", provider_api_key="k"))
     monkeypatch.setattr(logins, "test_login", lambda login: ["gpt-6-luna"])
     assert _models(LUNA) == []
@@ -235,8 +275,10 @@ def test_verify_names_each_entry_nothing_here_can_run(monkeypatch, tmp_path):
 
     assert errors(smol=LUNA, fast="cpa/main", slow={"model": LUNA, "effort": "high"}) == []
     named = errors(smol={"model": HAIKU, "fallback": [LUNA, "anthropic/claude-haiku-5-5", "cpa/typo"]}, look=HAIKU)
-    assert [entry for line in named for entry in (HAIKU, LUNA, "anthropic/claude-haiku-5-5", "cpa/typo") if entry in line] == [
-        HAIKU, "anthropic/claude-haiku-5-5", "cpa/typo", HAIKU]
+    entries = (HAIKU, LUNA, "anthropic/claude-haiku-5-5", "cpa/typo")
+    assert sorted(entry for line in named for entry in entries if entry in line) == sorted(
+        [HAIKU, "anthropic/claude-haiku-5-5", "cpa/typo", HAIKU])
     # A list is no role: the file is refused with the shape to write.
     [refused] = errors(smol=[HAIKU, LUNA])
-    assert settings_file.shown(paths.global_settings_file()) in refused and "fallback" in refused
+    assert settings_file.shown(paths.global_settings_file()) in refused
+    assert msgs.ROLE_SHAPE_BAD.text(role="smol") in refused

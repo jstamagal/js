@@ -15,10 +15,10 @@ from turn_driver import config
 from js import (
     cli,
     command_line,
+    endpoint_uri,
     jail,
     loop_controller,
     memory,
-    prompt_run,
     run_assembly,
     runtime,
     session_catalog,
@@ -127,7 +127,7 @@ def test_a_project_started_by_key_takes_its_jsrc_and_the_named_endpoint_each_tim
         assert json.loads(capsys.readouterr().out)["model"] == "nemochonk-nano"
         assert jails.now[0].root == root
     first, second = runs
-    assert first[:-2] == ("reel-director", "nemochonk-nano", "openai-completions", "http://box.test/v1", "sk-dummy-key",
+    assert first[:-2] == ("reel-director", "nemochonk-nano", "openai-completions", "http://box.test/v1", endpoint_uri.DUMMY_KEY,
                           "high", servers, binds)
     assert second[:-1] == first[:-1]
     assert (first[-1], second[-1]) == (["first"], ["first", "second"])
@@ -237,7 +237,7 @@ def test_loop_gives_a_fresh_run_the_jail_of_the_run_that_asked_for_it(monkeypatc
     monkeypatch.setattr(loop_controller.subprocess, "Popen", start)
     monkeypatch.setattr(loop_controller.sys, "stdin", SimpleNamespace(isatty=lambda: True))
     argv = ["--session", "jc", "-q", "--loop", "3"]
-    assert loop_controller.run(argv, "3", bench=None, prompt="go", settings={}) == 0
+    assert loop_controller.run(argv, "3", prompt="go", settings={}) == 0
     assert commands == [["--session", "jc", "-q"], [*(["-C", root] if root else []), "-q"]]
 
 
@@ -251,6 +251,7 @@ def test_a_repeat_under_a_relative_c_names_the_whole_path(jails, monkeypatch):
 def test_the_env_file_in_the_jail_does_not_configure_the_run_that_resumes_it(jails, monkeypatch):
     _resume(jails, monkeypatch, "--session-key")
     _repeats(monkeypatch)
+    monkeypatch.setenv("JS_DOTENV_WALK_UP", "on")
     (jails.root / ".env").write_text("JS_JAIL_BIND=/\n")
     (jails.root.parent / ".env").write_text("ABOVE=read\n")
     assert js(monkeypatch, "--session-key", "k") == 0
@@ -259,7 +260,7 @@ def test_the_env_file_in_the_jail_does_not_configure_the_run_that_resumes_it(jai
     monkeypatch.delenv("ABOVE")
 
 
-@pytest.mark.parametrize("options", [["--bench", "voice"], ["--list-agents"]])
+@pytest.mark.parametrize("options", [["bench", "voice"], ["--verify"]])
 def test_a_mode_that_opens_no_chat_does_not_enter_the_jail_of_js_session(jails, monkeypatch, options):
     _resume(jails, monkeypatch, "JS_SESSION")
     js(monkeypatch, *options)
@@ -274,8 +275,9 @@ def test_last_keeps_its_agent_where_the_jails_own_settings_name_another(jails, m
         (directory / ".js").mkdir()
         (directory / ".js" / "settings.json").write_text(f'{{"DEFAULT_AGENT": "{agent}"}}')
     ran = []
-    original = prompt_run.run
-    monkeypatch.setattr(prompt_run, "run", lambda *a, **kw: ran.append(kw["agent"]) or original(*a, **kw))
+    record = session_catalog.record_session_start
+    monkeypatch.setattr(session_catalog, "record_session_start",
+                        lambda *a, **kw: ran.append(kw["agent"]) or record(*a, **kw))
     assert js(monkeypatch, "--last") == 0
     assert ran == ["voice"] and [each.root for each in jails.now] == [jails.root]
 

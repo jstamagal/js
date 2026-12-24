@@ -41,7 +41,7 @@ def test_verify_reports_an_empty_higher_directory_that_replaces_the_agent(layers
     (profile / 'etc/agents/active').mkdir(parents=True)
     errors = verify(agent)
     assert len(errors) == 1
-    assert errors[0].startswith(f"{profile / 'etc/agents/active'}:")
+    assert str(profile / 'etc/agents/active') in errors[0]
 
 
 @pytest.mark.parametrize('agent', [None, 'empty'])
@@ -50,7 +50,7 @@ def test_verify_reports_an_agent_that_is_only_an_empty_directory(layers, agent):
     (profile / 'etc/agents/empty').mkdir(parents=True)
     errors = verify(agent)
     assert len(errors) == 1
-    assert errors[0].startswith(f"{profile / 'etc/agents/empty'}:")
+    assert str(profile / 'etc/agents/empty') in errors[0]
 
 
 @pytest.mark.parametrize('agent', [None, 'active'])

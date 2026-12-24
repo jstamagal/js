@@ -1,6 +1,6 @@
 """How every mode opens a run: `open_run` reads the config, settles the run
 on what its session last ran on, holds the session's chat, and reads its
-history. `-p`, the REPL, `--compact` and `--bench` call it, and show the
+history. `-p`, the REPL, `--compact` and `js bench` call it, and show the
 notices it returns their own way."""
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ from pathlib import Path
 from . import (
     config,
     conversation,
+    history_record,
+    login_defaults,
     memory as M,
     messages as msgs,
     repl_workspace_commands,
@@ -19,6 +21,7 @@ from . import (
     runtime,
     session_catalog,
     session_store,
+    session_text,
     snippets,
 )
 from .config import Config, InvocationSources
@@ -42,8 +45,9 @@ class OpenRun:
 
     def told(self) -> None:
         """The model has the ``reminders``. Until then a changed prompt stays
-        untold, so the next run of the chat tells it."""
-        if self.prompt_changed:
+        untold, so the next run of the chat tells it. A chat that went on as
+        another agent has that one's prompt."""
+        if self.prompt_changed and session_catalog.last_agent(self.config.session_file) == self.config.agent_id:
             M.record_prompt_seen(self.config.session_file, self.settled.prompt_spec.source)
             self.prompt_changed = False
 
@@ -83,14 +87,16 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
             config.on_live_entry(settled.config)
         except ValueError as exc:
             raise run_assembly.RunNotSettled(exc) from exc
-    cfg = settled.config
+    cfg, resumed = settled.config, settled.resume
     if resumed.from_stamp:
         notices.append(msgs.RESUMED_MODEL.said(model=resumed.model))
+    if agent_id is None and resumed.left != session_catalog.NO_AGENT and run_assembly.agent_gone(resumed.left):
+        notices.append(msgs.RESUME_AGENT_GONE.said(left=resumed.left, agent=cfg.agent_id))
     if resumed.unreachable is not None:
         notices.append(msgs.RESUME_MODEL_FALLBACK.said(
             stamped=resumed.unreachable, model=conversation.stamp_label(cfg.model, cfg.provider_id)))
     if save:
-        session_catalog.activate_saved_session(cfg, caller_key=caller_key)
+        session_catalog.activate_saved_session(cfg, caller_key=caller_key, handover=_handover(settled))
     opened = OpenRun(cfg, settled, M.load_replay_messages(cfg.session_file), notices=notices,
                      saved=save and read_only is None)
     if mode == run_assembly.COMPACT:
@@ -111,6 +117,10 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
         _record_prompt(opened)
     else:
         opened.config = replace(cfg, session_file=Path(os.devnull))
+        if resumed.left is not None:
+            history_record.drop_signed_reasoning(opened.messages)
+        if opened.messages and (wrote := session_text.current(cfg.session_file).replying_agent()):
+            history_record.credit_reply(opened.messages, wrote)
     return opened
 
 
@@ -139,14 +149,29 @@ def _adopt_subagents(opened: OpenRun, owner: ToolContext) -> None:
         opened.reminders.append(task_records.reminder(interrupted))
 
 
+def _handover(settled: run_assembly.SettledRun) -> list[dict]:
+    """The marks that make the chat the agent's of ``settled``, on the model
+    and effort its turns run with; none when it is that already."""
+    if settled.resume.left is None:
+        return []
+    cfg, spec = settled.config, settled.prompt_spec
+    stamp = M.config_stamp(login_defaults.for_turn(replace(
+        login_defaults.with_agent(cfg, spec), layer_resume=settled.resume.layer)))
+    if settled.effort:
+        stamp["reasoning"] = settled.effort
+    return M.agent_marks(session_catalog.agent_of(cfg), stamp, settled.system, spec.source)
+
+
 def _record_prompt(opened: OpenRun) -> None:
-    """A session sends the system prompt it was born with, byte for byte, for
-    its whole life. Rebuilding it per launch puts a fresh clock and load
-    average in front of an append-only history and breaks the shared prefix at
-    byte zero. The model is told once that the prompt files changed on disk.
+    """A session sends the system prompt its agent started with, byte for byte,
+    as long as it is that agent's. Rebuilding it per launch puts a fresh clock
+    and load average in front of an append-only history and breaks the shared
+    prefix at byte zero. The model is told once that the prompt files changed on disk.
     The change is judged on the files before directive expansion, since
     expanded output such as a clock differs on every launch."""
     file, settled = opened.config.session_file, opened.settled
+    if settled.resume.left is not None:
+        return
     seen = M.last_prompt_seen(file)
     if settled.recorded_system is None:
         M.append_system_prompt(file, settled.system)

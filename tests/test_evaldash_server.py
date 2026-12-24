@@ -179,7 +179,7 @@ def test_frame_times_play_the_run_then_hold_the_end():
 
 def test_export_refuses_a_run_that_has_not_ended(tmp_path):
     (tmp_path / "rig.jsonl").write_text(_rig_line(1, ev="run", run="r1"))
-    with pytest.raises(SystemExit, match="has not ended"):
+    with pytest.raises(SystemExit, match="--partial"):
         export.export(tmp_path, tmp_path / "out.mp4", 1.0, 30, 1.0, partial=False, progress=False)
 
 
@@ -260,7 +260,7 @@ def test_live_and_replay_attribute_late_latency_and_refresh_video(served):
             page.wait_for_selector("#actions .flag")
             assert page.locator("#trail .slow").count() == 1
             page.locator("#btn-live").click()
-            assert page.locator("#actions .flag").text_content() == "⚑1"
+            assert "".join(filter(str.isdigit, page.locator("#actions .flag").text_content())) == "1"
             assert page.locator("#video-link").is_hidden()
             (run / serve.VIDEO_FILE).write_bytes(b"offline fixture")
             page.wait_for_selector("#video-link")
@@ -370,13 +370,13 @@ def test_coalesced_polls_retain_run_end_and_latest_key(served):
             ])""")
             page.wait_for_selector("#badge.ended")
             assert page.locator(".lat-side b").first.text_content() == "b"
-            assert page.locator("#g-latency .value").text_content() == "—"
+            assert not any(ch.isdigit() for ch in page.locator("#g-latency .value").text_content())
             page.locator("#closing").click()
             page.locator("#btn-replay").click()
             page.locator("#scrub").evaluate("(el) => { el.value = 1000; el.dispatchEvent(new Event('input')); }")
             page.wait_for_selector("#closing")
             assert page.locator(".lat-side b").first.text_content() == "b"
-            assert page.locator("#g-latency .value").text_content() == "—"
+            assert not any(ch.isdigit() for ch in page.locator("#g-latency .value").text_content())
 
 
 @pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")

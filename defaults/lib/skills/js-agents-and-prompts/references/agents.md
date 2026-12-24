@@ -16,7 +16,7 @@ without `.md`):
 | stem `prompt`, or ending `-prompt` / `_prompt` (`01-prompt.md`, `prompt.md`, `10_prompt.md`; not `10prompt.md`) | system prompt text |
 | stem `env`, or ending `-env` / `_env` (`02-env.md`) | system prompt text, left out by `--no-env`, `--chat`, `--you-are`, `--system-prompt-file` |
 | `user.md` / `agent.md`, or digits then `-`/`_` then `user`/`agent` (`01-user.md`, `2_agent.md`) | startup exchanges (control-flow.md §1); `notes-user.md` is not one |
-| stem `benchmark`, or ending `-benchmark` / `_benchmark` (`01-benchmark.md`) | a `--bench` case (bench.md); makes the agent a benchmark agent |
+| stem `benchmark`, or ending `-benchmark` / `_benchmark` (`01-benchmark.md`) | a `js bench` case (bench.md); makes the agent a benchmark agent |
 | `agent.yaml` | the manifest |
 
 Every other file (`README.md`, `notes.md`, scripts, data) is ignored by the
@@ -130,8 +130,9 @@ repository each `.js/` from the start directory up to, not including,
 
 ## Names, `-a`, `foo/bar`
 
-`js -a NAME` / `--agent NAME` picks the agent; without it the
-`DEFAULT_AGENT` setting (`defaultagent`) does. Each `/`-separated part must
+`js -a NAME` / `--agent NAME` picks the agent; without it a
+saved chat keeps its own, and the `DEFAULT_AGENT` setting (`defaultagent`) picks
+a new chat's. Each `/`-separated part must
 match `[A-Za-z0-9_-]+`, and `foo/bar/baz` means the directory
 `foo/bar/baz/` under a root. Resolution (`paths.agent_dirs`):
 
@@ -151,18 +152,20 @@ match `[A-Za-z0-9_-]+`, and `foo/bar/baz` means the directory
 
 `description:` and `kind:` say what an agent is for. The `task` tool's
 description lists the agents with a `description:` for delegated work, and
-the agent catalog (`js/agent_catalog.py`) reads both for `--list-agents`
+the agent catalog (`js/agent_catalog.py`) reads both for `js agents`
 and `--verify`, with each agent's problems (no prompt, a `model:` no
-`--list-models` lists, a `tools:` entry that selects nothing, a
+`js models` lists, a `tools:` entry that selects nothing, a
 `kind: benchmark` with nothing to run, ...). An agent with benchmark files and no
 `kind:` is a benchmark by its files.
 
-`js --list-agents [FILTER]` prints the catalog as a table grouped by
+`js agents [FILTER]` prints the catalog as a table grouped by
 namespace (`fanout`, `fanout/judge`, `fanout/writer`, ...): name, kind,
 description, and each unhealthy agent's problems under it. FILTER takes
 kinds and health words (`subagent,healthy` keeps the agents written to be
 delegated to that work); one no agent matches warns and exits 1.
-`--list-agents --json` is one `{"agents": [...]}` object. Top-level
+`--json` gives one `{"agents": [...]}` object. `js agents show NAME`
+prints one agent (files, model, tools, problems, notes), `js agents new NAME`
+makes one in the home. Top-level
 directories and symlinks always list; nested ones list when they hold agent
 files.
 
@@ -182,7 +185,7 @@ files.
 | `--bare` | the `slim` agent without env context, skills or MCP |
 | `--im-a-pussy` | inline code off (`INLINE_CODE off`) |
 | `-C DIR` | run in DIR (inline code too) and jail tools to it |
-| `--bench SELECTOR` | benchmark mode: agents, globs, picks (bench.md) |
+| `js bench SELECTOR` | benchmark mode: agents, globs, picks (bench.md) |
 | `--loop N\|Nm\|Nh` | repeat fresh runs (control-flow.md §3) |
 | `--verify [AGENT]` | load and check setup without running prompts |
 | `--lock` | an exclusive lock on running this agent |
@@ -199,7 +202,7 @@ reasoning: low
 tools:
   - read:eager
 EOF
-js --list-agents | grep summarize           # it is found
+js agents show summarize                     # it is found
 js --verify summarize                       # it loads
 js -a summarize -p "Summarize README.md"    # it runs
 ```

@@ -52,12 +52,16 @@ VALUES = {
 }
 # The same for a word with no option before it: (command, its dest).
 WORDS = {
+    ("js help", "topic"): ("%commands",),
+    ("js agents", "filter"): ("+agents",),
+    ("js agents show", "name"): ("+agents",),
+    ("js bench", "bench"): ("+agents",),
+    ("js sessions show", "name"): ("+sessions",),
+    ("js sessions rename", "name"): ("+sessions",),
     ("js auth login", "target"): ("+logins", "%providers"),
     ("js auth logout", "name"): ("+logins",),
     ("js auth models", "target"): ("+logins",),
 }
-# js options that hand the rest of the line to a command (`js.cli._auth_short_name`).
-SHORT_NAMES = {"--login": "js auth login", "--logout": "js auth logout", "--models-edit": "js auth models"}
 _METAVARS = {"PATH": ("files",), "FILE": ("files",), "DIR": ("dirs",)}
 _ABOUT_MAX = 76
 
@@ -94,18 +98,17 @@ def _about(text: str) -> str:
 
 def _parsers() -> list[tuple[str, str, argparse.ArgumentParser]]:
     """Every command: its name, its help and its parser, js first."""
-    from . import auth_cli, command_line, init_cli
+    from . import command_line
 
     found = [("js", "", command_line.parser())]
-    for name, (module, about) in js_commands.COMMANDS.items():
-        made = (auth_cli.auth_parser() if name == "auth"
-                else importlib.import_module(f"{__package__}.{module}").parser())
-        found.append((f"js {name}", about.words(), made[0] if isinstance(made, tuple) else made))
-    auth = {"login": auth_cli.login_parser, "logout": auth_cli.logout_parser, "list": auth_cli.list_parser,
-            "models": lambda: auth_cli.login_parser("js auth models", models=True)}
-    named = next(action.choices for action in auth_cli.auth_parser()._actions if action.dest == "command")
-    subcommands = [*((f"js auth {name}", auth[name]()) for name in named), ("js init agent", init_cli.agent_parser())]
-    return found + [(name, parser.description or "", parser) for name, parser in subcommands]
+    for name, command in js_commands.COMMANDS.items():
+        if command.in_shell:
+            module = importlib.import_module(f"{__package__}.{command.shell}")
+            made = module.parser()
+            found.append((f"js {name}", command.doc.words(), made[0] if isinstance(made, tuple) else made))
+            found += [(f"js {name} {word}", parser.description or "", parser)
+                      for word, parser in getattr(module, "subcommands", dict)().items()]
+    return found
 
 
 def _value(command: str, action: argparse.Action, lists: dict[str, tuple[str, ...]]) -> str:
@@ -130,6 +133,7 @@ def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
 
     known = sorted({provider.id for provider in providers.login_providers()})
     lists = {
+        "commands": tuple(js_commands.COMMANDS),
         "providers": tuple(known),
         # --provider refuses the shapes, which --api takes.
         "login-providers": tuple(name for name in known if name not in logins.API_SHAPES),
@@ -158,9 +162,6 @@ def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
                 command.options[option] = about
                 if action.nargs != 0:
                     command.values[option] = _value(name, action, lists)
-    for option in SHORT_NAMES:
-        # The word after it is the first of the command it stands for.
-        del found["js"].values[option]
     return found, lists
 
 
@@ -206,9 +207,6 @@ _js_complete() {
     local -A lists=(
 @LISTS@
     )
-    local -A short_names=(
-@SHORT_NAMES@
-    )
     COMPREPLY=()
 
     # The line's words up to the cursor. bash also splits them at = and :
@@ -246,10 +244,7 @@ _js_complete() {
             flag=${word%%=*}
             if [[ $at == js && $flag =~ ^-[pf][0-9]+$ ]]; then flag=${flag:0:2}; fi
             if [[ $flag != --home ]]; then first=; fi
-            if [[ $at == js && -n ${short_names[$flag]} ]]; then
-                at=${short_names[$flag]} place=0
-                if [[ $word == *=* ]]; then place=1; fi
-            elif [[ $word == --home=* ]]; then
+            if [[ $word == --home=* ]]; then
                 home=${word#*=}
             elif [[ $word == -C?* ]]; then
                 dir=${word#-C} dir=${dir#=}
@@ -265,11 +260,7 @@ _js_complete() {
         offer=${values["$at $option"]#"$count"}
     elif [[ -z $ended && $cur == --*=* ]]; then
         flag=${cur%%=*} lead=$flag= cur=${cur#*=}
-        if [[ $at == js && -n ${short_names[$flag]} ]]; then
-            offer=${places["${short_names[$flag]} 0"]#* }
-        else
-            offer=${values["$at $flag"]#* }
-        fi
+        offer=${values["$at $flag"]#* }
     elif [[ -z $ended && $cur == -* ]]; then
         names=${options[$at]}
     else
@@ -324,7 +315,7 @@ complete -F _js_complete js
 def bash(found: dict[str, Command], lists: dict[str, tuple[str, ...]], python: str) -> str:
     values, places = _tables(found)
     rows = {
-        "VALUES": values, "PLACES": places, "SHORT_NAMES": SHORT_NAMES,
+        "VALUES": values, "PLACES": places,
         "SUBCOMMANDS": {name: " ".join(command.commands) for name, command in found.items() if command.commands},
         "OPTIONS": {name: " ".join(command.options) for name, command in found.items()},
         "LISTS": {name: " ".join(words) for name, words in lists.items()},
@@ -335,7 +326,7 @@ def bash(found: dict[str, Command], lists: dict[str, tuple[str, ...]], python: s
 
 ZSH = r'''
 _js() {
-    local -A values places lists short_names
+    local -A values places lists
     values=(
 @VALUES@
     )
@@ -344,9 +335,6 @@ _js() {
     )
     lists=(
 @LISTS@
-    )
-    short_names=(
-@SHORT_NAMES@
     )
 
     local at=js option= count= ended= home= dir= flag= word=
@@ -375,11 +363,7 @@ _js() {
             flag=${word%%=*}
             [[ $at == js && $flag == -[pf]<-> ]] && flag=${flag[1,2]}
             [[ $flag == --home ]] || first=0
-            if [[ $at == js && -n ${short_names[$flag]} ]]; then
-                at=${short_names[$flag]} place=0
-                [[ $word == *=* ]] && place=1
-                _js_names
-            elif [[ $word == --home=* ]]; then
+            if [[ $word == --home=* ]]; then
                 home=${word#*=}
             elif [[ $word == -C?* ]]; then
                 dir=${${word#-C}#=}
@@ -398,11 +382,7 @@ _js() {
     elif [[ -z $ended && $PREFIX == --*=* ]]; then
         flag=${PREFIX%%=*}
         compset -P "$flag="
-        if [[ $at == js && -n ${short_names[$flag]} ]]; then
-            offer=${places[${short_names[$flag]} 0]#* }
-        else
-            offer=${values[$at $flag]#* }
-        fi
+        offer=${values[$at $flag]#* }
     elif [[ -z $ended && $PREFIX == -* ]]; then
         _describe -O 'option' options && ret=0
     else
@@ -467,7 +447,7 @@ def zsh(found: dict[str, Command], lists: dict[str, tuple[str, ...]], python: st
         + f"            options=(\n{described(command.options)}\n            ) ;;"
         for name, command in found.items())
     return "#compdef js\n" + _head("zsh") + _fill(ZSH, {
-        "VALUES": rows(values), "PLACES": rows(places), "SHORT_NAMES": rows(SHORT_NAMES),
+        "VALUES": rows(values), "PLACES": rows(places),
         "LISTS": rows({name: " ".join(words) for name, words in lists.items()}),
         "NAMES": names, "PYTHON": shlex.quote(python)})
 
@@ -496,12 +476,6 @@ end
 function __js_options
     switch $argv[1]
 @OPTIONS@
-    end
-end
-
-function __js_short_name
-    switch $argv[1]
-@SHORT_NAMES@
     end
 end
 
@@ -542,14 +516,8 @@ function __js_complete
             set -l flag (string split -m 1 = -- $word)[1]
             test "$at" = js; and set flag (string replace -r -- '^(-[pf])[0-9]+$' '$1' $flag)
             test "$flag" = --home; or set first
-            set -l short
-            test "$at" = js; and set short (__js_short_name $flag)
             set -l value (string split ' ' -- (__js_value "$at $flag"))
-            if set -q short[1]
-                set at $short
-                set place 0
-                string match -q -- '*=*' $word; and set place 1
-            else if string match -q -- '--home=*' $word
+            if string match -q -- '--home=*' $word
                 set -a where --home (string replace -- --home= '' $word)
             else if string match -qr -- '^-C.' $word
                 set -a where -C (string replace -r -- '^-C=?' '' $word)
@@ -571,13 +539,7 @@ function __js_complete
         set -l parts (string split -m 1 = -- $cur)
         set lead $parts[1]=
         set cur $parts[2]
-        set -l short
-        test "$at" = js; and set short (__js_short_name $parts[1])
-        if set -q short[1]
-            set offer (string split ' ' -- (__js_value "$short 0"))
-        else
-            set offer (string split ' ' -- (__js_value "$at $parts[1]"))
-        end
+        set offer (string split ' ' -- (__js_value "$at $parts[1]"))
     else if not set -q ended[1]; and string match -q -- '-*' $cur
         __js_options $at
     else
@@ -632,7 +594,6 @@ def fish(found: dict[str, Command], lists: dict[str, tuple[str, ...]], python: s
         "LISTS": cases(dict(lists)),
         "SUBCOMMANDS": cases({name: command.commands for name, command in found.items() if command.commands}),
         "OPTIONS": cases({name: command.options for name, command in found.items()}),
-        "SHORT_NAMES": cases({option: (name,) for option, name in SHORT_NAMES.items()}),
         "PYTHON": _fish_quote(python)})
 
 

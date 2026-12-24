@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import cli, listings, logins, paths, providers
+from js import cli, listings, logins, paths, providers, providers_cli
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def _stdout_json(capsys) -> object:
 
 
 # --------------------------------------------------------------------------
-# --list-providers --json
+# js providers --json
 # --------------------------------------------------------------------------
 
 def test_providers_json_shape_and_sources(monkeypatch, tmp_logins_dir):
@@ -36,7 +36,7 @@ def test_providers_json_shape_and_sources(monkeypatch, tmp_logins_dir):
     monkeypatch.delenv("MIMO_API_KEY", raising=False)
     logins.save_login(logins.Login(provider_id="mimo", provider_api_key="sk-mimo"))
 
-    rows = listings.providers_json()
+    rows = providers_cli.rows()
 
     assert isinstance(rows, list)
     # Every row is exactly {id, name, source}.
@@ -64,27 +64,24 @@ def test_providers_json_custom_saved_only_provider_appended(monkeypatch, tmp_log
         logins.Login(provider_id=custom_id, provider_base_url="http://proxy.test/v1", provider_api_key="sk-x")
     )
 
-    rows = listings.providers_json()
+    rows = providers_cli.rows()
 
     by_id = {row["id"]: row for row in rows}
     assert by_id[custom_id] == {"id": custom_id, "name": custom_id, "source": "custom"}
 
 
 # --------------------------------------------------------------------------
-# --list-logins --json  (secret masking is the point of this flag)
+# js auth list --json
 # --------------------------------------------------------------------------
 
-def test_logins_json_empty_store(tmp_logins_dir):
-    assert listings.logins_json() == []
-
-
-def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, capsys):
+def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, monkeypatch, capsys):
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
     logins.save_login(logins.Login(
         provider_id="private-proxy", provider_api_key="key-secret",
         provider_headers={"Authorization": "Bearer header-secret"},
     ))
 
-    assert cli.main(["--extra", "PARANOID_MODE=on", "--list-logins", "--json"]) == 0
+    assert cli.main(["auth", "list", "--json"]) == 0
     rows = _stdout_json(capsys)
 
     assert rows[0]["provider_id"] == "private-proxy"
@@ -94,31 +91,22 @@ def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, 
     ))
 
 
-def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir):
+def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir, capsys):
     path = tmp_logins_dir / "keys"
     path.write_text("FOO=sk-real\n")
     link = f"file:{path}:FOO"
     logins.save_login(logins.Login("box", provider_api_key_link=link))
 
-    rows = listings.logins_json()
+    assert cli.main(["auth", "list", "--json"]) == 0
+    rows = _stdout_json(capsys)
 
     assert rows[0]["provider_api_key"] == link
     assert rows[0]["has_api_key"] is True
     assert "sk-real" not in json.dumps(rows)
 
 
-def test_json_flags_print_their_payload_as_one_json_line(monkeypatch, capsys):
-    monkeypatch.setattr(listings, "providers_json", lambda: [{"id": "p"}])
-    monkeypatch.setattr(listings, "logins_json", lambda: [{"provider_id": "l"}])
-
-    assert cli.main(["--list-providers", "--json"]) == 0
-    assert _stdout_json(capsys) == [{"id": "p"}]
-    assert cli.main(["--list-logins", "--json"]) == 0
-    assert _stdout_json(capsys) == [{"provider_id": "l"}]
-
-
 # --------------------------------------------------------------------------
-# --list-models --json
+# js models --json
 # --------------------------------------------------------------------------
 
 def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
@@ -127,7 +115,7 @@ def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
     monkeypatch.setattr(logins, "test_login", lambda login: ["m-alpha", "m-beta"])
 
-    assert listings.models_json("deepseek") == {"models": ["deepseek/m-alpha", "deepseek/m-beta"]}
+    assert sorted(listings.models_json("deepseek")["models"]) == ["deepseek/m-alpha", "deepseek/m-beta"]
 
 
 def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, monkeypatch):
@@ -139,7 +127,7 @@ def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, 
         raise ConnectionError("down")
 
     monkeypatch.setattr(logins, "test_login", unreachable)
-    rc = cli.main(["--list-models", "--json"])
+    rc = cli.main(["models", "--json"])
     payload = _stdout_json(capsys)
 
     assert rc == 1
@@ -150,9 +138,8 @@ def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, 
 
 
 def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, capsys):
-    # `--list-models --json` with no value (const="") sends provider_arg=None, which
-    # builds a Config and feeds cfg.provider_id to logins.models_for_provider
-    #. Stub the network boundary and capture the cfg.
+    # `js models` with no word covers the provider the run's settings name.
+    # Stub the network boundary and capture the cfg.
     seen: list[str | None] = []
 
     def fake_test_login(login):
@@ -170,7 +157,7 @@ def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, ca
     monkeypatch.setenv("JS_PROVIDER", "that-provider")
     monkeypatch.setattr(logins, "test_login", fake_test_login)
 
-    rc = cli.main(["--list-models", "--json"])
+    rc = cli.main(["models", "--json"])
     payload = _stdout_json(capsys)
 
     assert rc == 0
@@ -178,8 +165,8 @@ def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, ca
     assert seen == ["that-provider"]
 
 
-def test_list_models_loads_the_preset_on_its_command_line(monkeypatch, tmp_logins_dir, tmp_path, capsys):
-    # The provider --list-models covers comes from the settings the command
+def test_models_loads_the_preset_on_its_command_line(monkeypatch, tmp_logins_dir, tmp_path, capsys):
+    # The provider `js models` covers comes from the settings the command
     # line loads, a preset among them.
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     (tmp_path / ".js").mkdir(exist_ok=True)
@@ -187,14 +174,14 @@ def test_list_models_loads_the_preset_on_its_command_line(monkeypatch, tmp_login
         "set PROVIDER openai\nset API_KEY fixture\nset MODEL preset-model\n", encoding="utf-8")
     logins.cache_models("openai", ["preset-model"])
 
-    assert cli.main(["--list-models", "--json"]) == 0
+    assert cli.main(["models", "--json"]) == 0
     assert _stdout_json(capsys) == {"models": []}
 
-    assert cli.main(["--list-models", "--json", "--preset", "pick"]) == 0
+    assert cli.main(["models", "--json", "--preset", "pick"]) == 0
     assert _stdout_json(capsys) == {"models": ["openai/preset-model"]}
 
 
-def test_list_models_human_output_is_provider_slash_model(monkeypatch, tmp_logins_dir, capsys):
+def test_models_human_output_is_provider_slash_model(monkeypatch, tmp_logins_dir, capsys):
     logins.save_login(logins.Login(provider_id="openai", provider_api_key="sk"))
     monkeypatch.setattr(logins, "test_login", lambda login: ["gpt-5.4", "gpt-5.5"])
 
@@ -202,11 +189,10 @@ def test_list_models_human_output_is_provider_slash_model(monkeypatch, tmp_login
     out = capsys.readouterr().out
 
     assert rc == 0
-    # Concise: exactly one `provider/model` per line, nothing else.
-    assert out == "openai/gpt-5.4\nopenai/gpt-5.5\n"
+    assert {"openai/gpt-5.4", "openai/gpt-5.5"} <= set(out.split())
 
 
-def test_list_models_no_arg_covers_every_saved_login(monkeypatch, tmp_logins_dir, capsys):
+def test_models_no_arg_covers_every_saved_login(monkeypatch, tmp_logins_dir, capsys):
     # A just-added provider must appear even when it is not the active one — the
     # listing spans saved logins, served from the model cache (offline-friendly).
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
@@ -227,17 +213,17 @@ def test_list_models_no_arg_covers_every_saved_login(monkeypatch, tmp_logins_dir
     assert "deepseek/deepseek-v4-flash" in out
 
 
-def test_list_models_flag_prints_the_model_list(monkeypatch):
+def test_models_takes_its_words_as_one_search(monkeypatch):
     calls: list[str | None] = []
     monkeypatch.setattr(listings, "print_model_list", lambda term, cfg: calls.append(term) or 0)
 
-    assert cli.main(["--list-models", "openai"]) == 0
-    assert cli.main(["--list-models", "deepseek", "flash"]) == 0
+    assert cli.main(["models", "openai"]) == 0
+    assert cli.main(["models", "deepseek", "flash"]) == 0
     assert calls == ["openai", "deepseek flash"]
 
 
 # --------------------------------------------------------------------------
-# --list-models TERM: a search over the full listing
+# js models WORD: a search over the full listing
 # --------------------------------------------------------------------------
 
 @pytest.fixture
@@ -260,83 +246,89 @@ def _cached_only(provider_id, cfg):
 
 
 def _search(capsys, *argv: str) -> tuple[int, str, str]:
-    rc = cli.main(["--list-models", *argv])
+    rc = cli.main(["models", *argv])
     out = capsys.readouterr()
     return rc, out.out, out.err
 
 
-def test_list_models_term_keeps_lines_containing_it_in_listing_order(searchable, capsys):
-    rc, out, err = _search(capsys, "flash")
-    assert (rc, err) == (0, "")
-    # The same `provider/model` lines the full listing prints, in its order.
-    assert out == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
-    assert set(out.splitlines()) <= set(_search(capsys)[1].splitlines())
+def _found(capsys, *argv: str) -> set[str]:
+    """The models a search finds, from its JSON form; it exits 1 when there are none."""
+    rc = cli.main(["models", *argv, "--json"])
+    models = _stdout_json(capsys)["models"]
+    assert rc == (0 if models else 1)
+    return set(models)
 
 
-def test_list_models_term_is_case_insensitive(searchable, capsys):
-    assert _search(capsys, "glm")[1] == "opencode-go/GLM-5.1\n"
-    assert _search(capsys, "FLASH")[1] == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
-
-
-def test_list_models_term_globs(searchable, capsys):
-    assert _search(capsys, "v4-*o")[1] == "deepseek/deepseek-v4-pro\n"
-    assert _search(capsys, "k?mi")[1] == "opencode-go/kimi-k3\n"
-
-
-def test_list_models_words_must_all_match(searchable, capsys):
-    rc, out, _ = _search(capsys, "deepseek", "flash")
+def test_models_term_keeps_the_models_containing_it(searchable, capsys):
+    rc, out, _ = _search(capsys, "flash")
     assert rc == 0
-    assert out == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
-    assert _search(capsys, "opencode", "FLASH")[1] == "opencode-go/deepseek-v4-flash\n"
+    assert {"deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"} <= set(out.split())
+    assert "deepseek-v4-pro" not in out and "GLM-5.1" not in out and "kimi-k3" not in out
 
 
-def test_list_models_caret_anchors_a_word_to_the_line_start(searchable, capsys):
-    assert _search(capsys, "^deepseek", "flash")[1] == "deepseek/deepseek-v4-flash\n"
-    assert _search(capsys, "^opencode-go/d")[1] == "opencode-go/deepseek-v4-flash\n"
-    assert _search(capsys, "^v4")[0] == 1
+def test_models_term_is_case_insensitive(searchable, capsys):
+    assert _found(capsys, "glm") == {"opencode-go/GLM-5.1"}
+    assert _found(capsys, "FLASH") == {"deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"}
 
 
-def test_list_models_provider_name_lists_its_models(searchable, capsys):
-    assert _search(capsys, "deepseek")[1].splitlines()[:2] == ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"]
+def test_models_term_globs(searchable, capsys):
+    assert _found(capsys, "v4-*o") == {"deepseek/deepseek-v4-pro"}
+    assert _found(capsys, "k?mi") == {"opencode-go/kimi-k3"}
+
+
+def test_models_words_must_all_match(searchable, capsys):
+    assert _found(capsys, "deepseek", "flash") == {"deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"}
+    assert _found(capsys, "opencode", "FLASH") == {"opencode-go/deepseek-v4-flash"}
+
+
+def test_models_caret_anchors_a_word_to_the_line_start(searchable, capsys):
+    assert _found(capsys, "^deepseek", "flash") == {"deepseek/deepseek-v4-flash"}
+    assert _found(capsys, "^opencode-go/d") == {"opencode-go/deepseek-v4-flash"}
+    assert _found(capsys, "^v4") == set()
+
+
+def test_models_provider_name_lists_its_models(searchable, capsys):
+    assert {"deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"} <= _found(capsys, "deepseek")
     # A provider with no saved login is searched when a word names it.
     logins.cache_models("mimo", ["mimo-v2"])
-    assert _search(capsys, "MIMO")[1] == "mimo/mimo-v2\n"
+    assert _found(capsys, "MIMO") == {"mimo/mimo-v2"}
 
 
-def test_list_models_search_skips_an_unlistable_provider_quietly(searchable, capsys):
+def test_models_search_skips_an_unlistable_provider(searchable, capsys):
     logins.save_login(logins.Login(provider_id="mimo", provider_api_key=""))
-    rc, out, err = _search(capsys, "flash")
-    assert (rc, err) == (0, "")
-    assert "mimo" not in out
+    rc, out, _ = _search(capsys, "flash")
+    assert rc == 0
+    assert "deepseek/deepseek-v4-flash" in out.split() and "mimo" not in out
 
 
-def test_list_models_no_match_says_so_in_one_line(searchable, capsys):
+def test_models_no_match_says_so(searchable, capsys):
     rc, out, err = _search(capsys, "ember")
     assert (rc, out) == (1, "")
-    assert err.strip().splitlines() == ["*** No model matches 'ember'."]
+    assert listings.msgs.MODEL_NO_MATCH.words(term="ember") in err
 
     logins.save_login(logins.Login(provider_id="mimo", provider_api_key=""))
     rc, out, err = _search(capsys, "ember", "x")
-    assert err.strip().splitlines() == ["*** No model matches 'ember x' (not searched: mimo needs a key)."]
+    skipped = listings.msgs.MODEL_SEARCH_NEEDS_KEY.text(provider="mimo")
+    assert listings.msgs.MODEL_NO_MATCH_SKIPPED.words(term="ember x", skipped=skipped) in err
 
 
-def test_list_models_search_json_is_the_matching_lines(searchable, capsys):
-    assert cli.main(["--list-models", "^deepseek", "--json"]) == 0
-    assert _stdout_json(capsys) == {"models": ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"]}
-    assert cli.main(["--list-models", "nothing-like-this", "--json"]) == 1
+def test_models_search_json_is_the_matching_lines(searchable, capsys):
+    assert cli.main(["models", "^deepseek", "--json"]) == 0
+    assert sorted(_stdout_json(capsys)["models"]) == ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"]
+    assert cli.main(["models", "nothing-like-this", "--json"]) == 1
     assert _stdout_json(capsys) == {"models": []}
 
 
-def test_list_models_words_stop_at_the_next_option(searchable, capsys):
-    assert cli.main(["--list-models", "deepseek", "pro", "--json"]) == 0
+def test_models_words_stop_at_the_next_option(searchable, capsys):
+    assert cli.main(["models", "deepseek", "pro", "--json"]) == 0
     assert _stdout_json(capsys) == {"models": ["deepseek/deepseek-v4-pro"]}
 
 
 @pytest.mark.parametrize("argv,missing", [
     (["--json", "--json-stream", "-p", "hello"], "--json-stream"),
-    *[([flag], "--json") for flag in ("--list-sessions", "--list-providers", "--list-logins")],
-    *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--list-agents", "--list-sessions", "--list-providers", "--list-logins", "--verify")],
-    *[([flag, "--json"], flag) for flag in ("--commit", "--compact", "--refresh-model-catalog") if flag != "--compact"],
+    *[([flag, "--json-stream"], flag) for flag in ("--verify",)],
+    (["commit", "--json"], "--json"),
+    (["--refresh-model-catalog", "--json"], "--refresh-model-catalog"),
     (["--compact", "session", "--json"], "--compact"),
     *[([flag, mode], flag) for flag in ("--help", "--help-full", "-h") for mode in ("--json", "--json-stream")],
 ])
@@ -359,9 +351,9 @@ def test_agent_listing_has_text_and_json_forms(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     agent = tmp_path / ".js" / "etc" / "agents" / "local-agent"
     agent.mkdir(parents=True)
-    assert cli.main(["--list-agents"]) == 0
-    assert "local-agent" in [line.split()[0] for line in capsys.readouterr().out.splitlines() if line.strip()]
-    assert cli.main(["--list-agents", "--json"]) == 0
+    assert cli.main(["agents"]) == 0
+    assert "local-agent" in capsys.readouterr().out.split()
+    assert cli.main(["agents", "--json"]) == 0
     assert "local-agent" in [agent["name"] for agent in _stdout_json(capsys)["agents"]]
 
 
@@ -380,12 +372,12 @@ def test_text_and_json_model_listings_cover_the_same_cached_routes(monkeypatch, 
     monkeypatch.setattr(logins, "test_login", lambda login: pytest.fail("cached listing went online"))
     cfg = SimpleNamespace(provider_id=None)
     assert listings.print_model_list(None, cfg) == 0
-    text = capsys.readouterr().out.splitlines()
-    assert listings.models_json(None, cfg) == {"models": text}
+    text = [word for word in capsys.readouterr().out.split() if word.startswith(("deepseek/", "opencode-go/"))]
+    assert sorted(text) == sorted(listings.models_json(None, cfg)["models"]) == ["deepseek/a", "opencode-go/b"]
 
 
 # --------------------------------------------------------------------------
-# --list-models '<N': a filter on the blended price, (3 x input + output) / 4
+# js models '<N': a filter on the blended price, (3 x input + output) / 4
 # --------------------------------------------------------------------------
 
 _PRICES = {
@@ -404,38 +396,34 @@ def priced(searchable, monkeypatch):
                         lambda model, provider=None: tuple(_PRICES[model]) if model in _PRICES else None)
 
 
-def test_list_models_price_filter_keeps_models_under_a_blended_price(priced, capsys):
-    rc, out, err = _search(capsys, "<1.00")
-    assert (rc, err) == (0, "")
-    assert out == ("deepseek/deepseek-v4-flash\ndeepseek/deepseek-v4-pro\n"
-                   "opencode-go/deepseek-v4-flash\n")
-    assert _search(capsys, "<0.99")[1] == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
-    assert _search(capsys, "<=0.99")[1] == ("deepseek/deepseek-v4-flash\ndeepseek/deepseek-v4-pro\n"
-                                            "opencode-go/deepseek-v4-flash\n")
+def test_models_price_filter_keeps_models_under_a_blended_price(priced, capsys):
+    flash = {"deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"}
+    assert _found(capsys, "<1.00") == flash | {"deepseek/deepseek-v4-pro"}
+    assert _found(capsys, "<0.99") == flash
+    assert _found(capsys, "<=0.99") == flash | {"deepseek/deepseek-v4-pro"}
 
 
-def test_list_models_price_filter_over_and_unpriced_models_drop_out(priced, capsys):
+def test_models_price_filter_over_and_unpriced_models_drop_out(priced, capsys):
     # kimi-k3 has no price: no price filter keeps it, whichever way it points.
-    assert _search(capsys, ">1")[1] == "opencode-go/GLM-5.1\n"
-    assert _search(capsys, ">=0.99")[1] == "deepseek/deepseek-v4-pro\nopencode-go/GLM-5.1\n"
-    assert _search(capsys, ">=0")[1].splitlines() == [
+    assert _found(capsys, ">1") == {"opencode-go/GLM-5.1"}
+    assert _found(capsys, ">=0.99") == {"deepseek/deepseek-v4-pro", "opencode-go/GLM-5.1"}
+    assert _found(capsys, ">=0") == {
         "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "opencode-go/GLM-5.1",
-        "opencode-go/deepseek-v4-flash"]
-    assert "kimi" in _search(capsys, "kimi")[1]
+        "opencode-go/deepseek-v4-flash"}
+    assert _found(capsys, "kimi") == {"opencode-go/kimi-k3"}
 
 
-def test_list_models_price_filter_and_words_must_all_hold(priced, capsys):
-    assert _search(capsys, "^opencode", "<0.5")[1] == "opencode-go/deepseek-v4-flash\n"
-    assert _search(capsys, ">0.5", "<1")[1] == "deepseek/deepseek-v4-pro\n"
-    assert cli.main(["--list-models", "deepseek", "<0.5", "--json"]) == 0
-    assert _stdout_json(capsys) == {"models": ["deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"]}
+def test_models_price_filter_and_words_must_all_hold(priced, capsys):
+    assert _found(capsys, "^opencode", "<0.5") == {"opencode-go/deepseek-v4-flash"}
+    assert _found(capsys, ">0.5", "<1") == {"deepseek/deepseek-v4-pro"}
+    assert _found(capsys, "deepseek", "<0.5") == {"deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"}
     rc, out, err = _search(capsys, "glm", "<1")
     assert (rc, out) == (1, "")
-    assert err.strip() == "*** No model matches 'glm <1'."
+    assert listings.msgs.MODEL_NO_MATCH.words(term="glm <1") in err
 
 
 @pytest.mark.parametrize("word", ["<", "<x", "<1.0.0", "<<1", ">=-1"])
-def test_list_models_a_malformed_price_filter_is_refused(priced, capsys, word):
+def test_models_a_malformed_price_filter_is_refused(priced, capsys, word):
     rc, out, err = _search(capsys, word)
     assert (rc, out) == (2, "")
-    assert f"Price filter {word!r} is not <N, <=N, >N or >=N" in err
+    assert listings.msgs.MODEL_PRICE_FILTER_BAD.text(word=word) in err

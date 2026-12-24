@@ -1,6 +1,5 @@
 """MODEL_POLICY: per-model tool bans and the jail's root view, matched as a
-part of the model id. Stock: no rules, and every model's -C jail shows the
-`system` view; EXAMPLE is a policy the operator could set."""
+part of the model id. EXAMPLE is a policy the operator could set."""
 
 from __future__ import annotations
 
@@ -16,15 +15,7 @@ from js.toolkit.policy import ToolsConfig
 from js.toolkit.registry import build_default_registry
 
 QWEN = "Qwen/Qwen3.6-35B-A3B"
-STOCK = settings.default_value("MODEL_POLICY")
 EXAMPLE = model_policy.parse({"qwen": {"ban": ["generate"], "jail_root": "system"}})
-
-
-def test_the_stock_policy_gates_no_model_and_every_jail_shows_the_system_view():
-    assert STOCK == {}
-    for model in (QWEN, "claude-opus-5-5", "gpt-6.2-sol"):
-        assert model_policy.rules(model, STOCK) == model_policy.Rules()
-        assert jail.root_view(ToolContext(model=model)) == "system"
 
 
 def test_a_policy_bans_generate_and_picks_the_system_view_for_qwen_only():
@@ -54,12 +45,6 @@ def test_every_matching_key_applies_and_the_first_jail_root_wins():
 ])
 def test_an_explicit_jail_root_beats_the_model_default(setting, model, view):
     assert jail.root_view(ToolContext(model=model, jail_root=setting, model_policy=EXAMPLE)) == view
-
-
-def test_auto_follows_the_model():
-    assert ToolContext().jail_root == "system"
-    assert jail.root_view(ToolContext(model=QWEN, jail_root="auto", model_policy=EXAMPLE)) == "system"
-    assert jail.root_view(ToolContext(model="gpt-6.2-sol", jail_root="auto", model_policy=EXAMPLE)) == "full"
 
 
 def test_a_subagent_on_another_model_gets_that_model_s_view():

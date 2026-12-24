@@ -18,7 +18,7 @@ Built: `render_code_fence` (`js/rich_text.py`) draws the code with no indent, pa
 
 ## Reading back
 
-PageUp moves a whole screen, so a reply that straddles two pages cannot be put whole on one screen without typing junk lines to nudge it. Wanted, not built (instructions for it were sent to a coder and withdrawn): scroll by a line and by half a screen; a key that puts the top of the last reply at the top of the screen; new output arriving must not move the view while scrolled up.
+PageUp moves a whole screen, so a reply that straddled two pages could not be put whole on one screen. Built: branch `pending-bugs` (Alt-PageUp and Alt-PageDown half a screen, Ctrl-Up and Ctrl-Down a line, Alt-Home the top of the last reply at the top of the screen; new output does not move the view while scrolled up).
 
 ## What the owner should not see
 

@@ -21,7 +21,7 @@ from js import (
     model_roles,
     output,
     repl,
-    repl_commands,
+    repl_session_commands,
     runtime,
     session_catalog,
     session_index,
@@ -55,13 +55,12 @@ def prompts(monkeypatch):
 def slow(monkeypatch):
     """`/stats` takes until ``release`` is set; ``started`` says it runs."""
     started, release = asyncio.Event(), asyncio.Event()
-    stock = repl_commands.COMMANDS["stats"]
 
     async def run(arg, state, cfg):
         started.set()
         await release.wait()
 
-    monkeypatch.setitem(repl_commands.COMMANDS, "stats", replace(stock, run=run))
+    monkeypatch.setattr(repl_session_commands, "_cmd_stats", run)
     return started, release
 
 
@@ -287,25 +286,29 @@ def held(monkeypatch):
 
 
 @pytest.mark.parametrize(("steer_mode", "steered", "ran"), [
-    ("now", ["second\nthird"], ["first"]),
-    ("batch", [], ["first", "second\nthird"]),
+    ("now", ["second third"], ["first"]),
+    ("batch", [], ["first", "second third"]),
     ("one", [], ["first", "second", "third"]),
 ])
 def test_prompts_typed_during_a_turn_go_where_steer_mode_says(monkeypatch, cfg, held, steer_mode, steered, ran):
+    def words(taken: list[str]) -> list[str]:
+        """Each message on one line, however its prompts are set apart."""
+        return [" ".join(text.split()) for text in taken]
+
     async def script(live):
         live.session.state.settings["STEER_MODE"] = steer_mode
         live._pipe.send_text("first\r")
         await within(held.started.wait(), "the turn to start")
         live._pipe.send_text("second\rthird\r")
         # Taken while the first turn still runs: nothing has released it.
-        await until(lambda: "third" in live.scrollback.text and held.steered == steered, "the lines to be taken")
+        await until(lambda: "third" in live.scrollback.text and words(held.steered) == steered, "the lines to be taken")
         assert held.ran == ["first"]
         held.release.set()
         await live.idle()
 
     run_on_screen(monkeypatch, cfg, script)
 
-    assert (held.steered, held.ran) == (steered, ran)
+    assert (words(held.steered), words(held.ran)) == (steered, ran)
 
 
 @pytest.mark.parametrize("comes", ["wake", "idle compaction"])
@@ -477,8 +480,7 @@ def test_the_screen_goes_on_while_a_new_title_is_indexed(monkeypatch, cfg):
 
 def test_what_is_typed_while_a_reply_streams_never_splits_it(monkeypatch, cfg):
     streaming, go_on = threading.Event(), threading.Event()
-    stock = repl_commands.COMMANDS["stats"]
-    monkeypatch.setitem(repl_commands.COMMANDS, "stats", replace(stock, run=lambda *args: print("THE STATS")))
+    monkeypatch.setattr(repl_session_commands, "_cmd_stats", lambda *args: print("THE STATS"))
 
     async def turn(cfg, system, messages, telemetry, **kwargs):
         sink, stream = output.sink_of(telemetry), output.Key()
@@ -508,6 +510,8 @@ def test_what_is_typed_while_a_reply_streams_never_splits_it(monkeypatch, cfg):
 
     run_on_screen(monkeypatch, cfg, script)
 
-    places = [shown[0].index(part) for part in (
-        "a prompt", "THE STATS", "First paragraph.", "Second paragraph, to its end.", "Third paragraph.")]
+    parts = ("First paragraph.", "Second paragraph, to its end.", "Third paragraph.")
+    places = [shown[0].index(part) for part in parts]
     assert places == sorted(places)
+    reply = shown[0][places[0]:places[-1]]
+    assert "THE STATS" not in reply and "a prompt" not in reply

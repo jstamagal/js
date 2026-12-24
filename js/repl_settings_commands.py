@@ -16,6 +16,7 @@ from . import (
     login_defaults,
     logins,
     messages as msgs,
+    model_roles,
     paths as _paths,
     providers,
     repl_model_commands,
@@ -29,7 +30,7 @@ from . import (
     text_layout,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Outcome, ReplState
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -134,8 +135,10 @@ def _rc_lines(state: ReplState) -> list[str]:
 
 def _model_said(route: routing.ModelRoute | Config) -> str:
     """The model of ``route`` (a route or a Config) as MODEL takes it: its
-    role's name, else `provider/model`."""
-    return route.pick.role if route.pick is not None else providers.qualified_model_id(route.provider_id, route.model)
+    role's or its short name, else `provider/model`."""
+    if route.pick is not None:
+        return route.pick.role
+    return route.short or providers.qualified_model_id(route.provider_id, route.model)
 
 
 def mark_saved(state: ReplState, cfg: Config) -> None:
@@ -149,6 +152,17 @@ def mark_saved(state: ReplState, cfg: Config) -> None:
         "lines": _rc_lines(state),
         "model": _model_said(route),
     }
+
+
+def mark_brought(state: ReplState, cfg: Config, *, model: bool, effort: bool) -> None:
+    """A change of agent brought the model or the effort there is now: `/save`
+    compares with it, as it does with those of the agent js started on."""
+    if state.saved is None:
+        return
+    if model:
+        state.saved["model"] = _model_said(state.route(cfg))
+    if effort:
+        state.saved["settings"]["EFFORT"] = state.settings["EFFORT"]
 
 
 def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config, *,
@@ -232,7 +246,7 @@ def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None
     return result.error
 
 
-def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
+def cmd_set(arg: str, state: ReplState, cfg: Config) -> Outcome:
     parts = arg.split(maxsplit=1)
     spec = settings.spec_for(parts[0].removeprefix("-")) if parts else None
     model_scope = spec is not None and spec.key == "MODEL" and state.windows is not None
@@ -257,12 +271,24 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
     error = apply_settings_result(result, state, cfg, route=(
         functools.partial(repl_state.set_route, state, cfg, spec.key, unset=unset)
         if spec is not None and spec.key in routing.FIELDS else None))
-    if error is None:
+
+    def say() -> None:
         if model_scope:
             _say_model_scope(state, cfg)
         else:
             _say_reach(result.changed_keys)
-    return error
+
+    async def read() -> None:
+        await state.read_lists(cfg)
+        say()
+
+    if error is not None:
+        return error
+    names_model = any(key.partition(".")[0] in ("MODEL", model_roles.SETTING) for key in result.changed_keys)
+    if names_model and state.route(cfg).unread:
+        return read()
+    say()
+    return None
 
 
 def _say_model_scope(state: ReplState, cfg: Config) -> None:
@@ -312,7 +338,7 @@ def _replayed(result: setcmd.CommandResult) -> str | None:
     return result.error
 
 
-def _cmd_debug(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_debug(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/debug`: DEBUG the other way, or as ``arg`` says."""
     return cmd_set(f"DEBUG {arg.strip() or ('off' if display.debugging(state.settings) else 'on')}", state, cfg)
 
@@ -391,12 +417,3 @@ def _save_server(cfg: Config, state: ReplState) -> str | None:
     msgs.say(msgs.SAVED_SERVER, settings=login_defaults.render(values) or msgs.NONE_VALUE.said(),
              model=turn.model, provider=login.provider_id)
     return None
-
-
-COMMANDS: dict[str, Command] = {
-    "set": Command(cmd_set, "set [NAME [value] | -NAME]", msgs.CMD_SET,
-                   complete="set"),
-    "fset": Command(_cmd_fset, "fset [NAME [value] | -NAME]", msgs.CMD_FSET, complete="fset"),
-    "debug": Command(_cmd_debug, "debug [on|off]", msgs.CMD_DEBUG),
-    "save": Command(_cmd_save, "save [server]", msgs.CMD_SAVE),
-}

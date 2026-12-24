@@ -23,12 +23,15 @@ from js import (
     complete_values,
     logins,
     paths,
+    schedule_cli,
     session_store,
+    setting_choices,
     settings,
     shell_completion,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+_SHELL = {name for name, command in commands.COMMANDS.items() if command.in_shell}
 
 
 # --- nothing is listed by hand -------------------------------------------------
@@ -37,7 +40,7 @@ def _every_parser() -> dict[str, argparse.ArgumentParser]:
     """Every parser js's command modules build, found by the name of the
     function that makes it, not through js.shell_completion."""
     found = {"js.command_line.parser": command_line.parser()}
-    for module_name, _about in commands.COMMANDS.values():
+    for module_name in (command.shell for command in commands.COMMANDS.values() if command.in_shell):
         module = importlib.import_module(f"js.{module_name}")
         for name, make in vars(module).items():
             if callable(make) and (name == "parser" or name.endswith("_parser")) and not name.startswith("_"):
@@ -62,12 +65,12 @@ def test_every_option_is_under_its_own_command():
     tables = [set(command.options) for command in found.values()]
     for where, parser in _every_parser().items():
         assert {option for action in parser._actions for option in action.option_strings} in tables, where
-    assert set(found["js"].commands) == set(commands.COMMANDS)
+    assert set(found["js"].commands) == _SHELL
 
 
 @pytest.mark.parametrize("shell", shell_completion.SHELLS)
 def test_the_command_prints_the_script(shell, capsys):
-    assert commands.entry("completions")([shell]) == 0
+    assert commands.run("completions", [shell]) == 0
     assert capsys.readouterr().out == shell_completion.script(shell)
 
 
@@ -168,8 +171,9 @@ def test_commands_and_options_at_the_start_of_the_line(tab):
     found, _lists = shell_completion.commands()
     bare, auth, prefix, homed, after_option = tab(
         "js ", "js auth ", "js sche", "js --home /nowhere sche", "js -q sche")
-    assert bare == set(commands.COMMANDS) | set(found["js"].options)
-    assert auth == {"login", "logout", "list", "models", "-h", "--help"}
+    assert bare == _SHELL | set(found["js"].options)
+    assert auth == set(found["js auth"].commands) | set(found["js auth"].options)
+    assert {"login", "logout"} <= auth
     assert prefix == homed == {"schedule"}
     # A command is the first word: js reads this one as a TARGET.
     assert after_option == set()
@@ -180,9 +184,9 @@ def test_choices_settings_and_effort(tab):
         "js auth login --api ", "js auth login --api=openai-c", "js schedule ", "js --extra MODEL_R", "js -r ")
     assert shapes == set(logins.API_SHAPES)
     assert joined == {"--api=openai-completions"}
-    assert jobs == {"rotate", "cleanup", "bump-deps"}
+    assert jobs == set(schedule_cli.JOBS)
     assert setting == {f"{key}=" for key in settings.SPEC_BY_KEY if key.startswith("MODEL_R")}
-    assert effort == {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+    assert effort == set(setting_choices.for_setting("EFFORT").values)
 
 
 def test_files_directories_and_text(tab):
@@ -199,20 +203,14 @@ def test_models_and_logins_of_the_home_the_line_names(tab, tmp_path):
     _cache(paths.home(), {"cpa": ["big", "a:free"], "local": {"models": ["x"]}})
     _cache(tmp_path / "other", {"cpa": ["elsewhere"]})
     logins.save_login(logins.Login(provider_id="work-box", provider_api_key="k"))
-    models, joined, colon, other, out, short, new = tab(
+    models, joined, colon, other, out, new = tab(
         "js -m ", "js --model=lo", "js -m cpa/a:f", f"js --home {tmp_path / 'other'} -m ", "js auth logout ",
-        "js --logout ", "js --login work")
+        "js auth login work")
     assert models == {"cpa/big", "cpa/a:free", "local/x"}
     assert joined == {"--model=local/x"}
     assert colon == {"cpa/a:free"}
     assert other == {"cpa/elsewhere"}
-    assert out == short == new == {"work-box"}
-
-
-def test_the_short_auth_names_go_on_as_their_command(tab):
-    provider, option = tab("js --login deepse", "js --login deepseek --off")
-    assert "deepseek" in provider
-    assert option == {"--offline"}
+    assert out == new == {"work-box"}
 
 
 # --- the helper finds what js finds ------------------------------------------------
@@ -251,7 +249,7 @@ def test_agents_are_the_catalog_s(project, tmp_path):
     _agent(project.parent / ".js/etc/agents", "nearer")
     found = complete_values.values("agents")
     assert found == _listed_agents()
-    assert {"mine", "group/one", "group/deep/two", "project-agent", "nearer", "defaultagent"} <= set(found)
+    assert {"mine", "group/one", "group/deep/two", "project-agent", "nearer", settings.seed_defaults()["DEFAULT_AGENT"]} <= set(found)
     assert complete_values.values("agents", "group/d") == ["group/deep/two"]
 
 

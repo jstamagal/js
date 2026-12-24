@@ -5,35 +5,27 @@ import json
 import os
 import sys
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 
-@pytest.fixture
-def acp_provider():
+@contextmanager
+def model_server(reply):
+    """A model on 127.0.0.1 that answers each request with ``reply(body,
+    number)``: a delta and its finish reason, or None for an error. Yields its
+    base URL and the requests it got."""
     requests = []
-    tool_call = {
-        "index": 0,
-        "id": "call_workspace_read",
-        "type": "function",
-        "function": {"name": "read", "arguments": '{"file_path":"workspace-note.txt"}'},
-    }
-    replies = [
-        ({"tool_calls": [tool_call]}, "tool_calls"),
-        ({"content": "First reply."}, "stop"),
-        ({"content": "Second reply."}, "stop"),
-    ]
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, body))
-            if len(requests) > len(replies):
+            if (answer := reply(body, len(requests) - 1)) is None:
                 self.send_error(400, "Unexpected model request")
                 return
-            delta, finish = replies[len(requests) - 1]
+            delta, finish = answer
             frames = [
                 {"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None},
                 {"index": 0, "delta": {}, "finish_reason": finish},
@@ -69,6 +61,23 @@ def acp_provider():
             thread.join(timeout=5)
 
 
+@pytest.fixture
+def acp_provider():
+    tool_call = {
+        "index": 0,
+        "id": "call_workspace_read",
+        "type": "function",
+        "function": {"name": "read", "arguments": '{"file_path":"workspace-note.txt"}'},
+    }
+    replies = [
+        ({"tool_calls": [tool_call]}, "tool_calls"),
+        ({"content": "First reply."}, "stop"),
+        ({"content": "Second reply."}, "stop"),
+    ]
+    with model_server(lambda body, number: replies[number] if number < len(replies) else None) as server:
+        yield server
+
+
 def test_acp_stdio_t3_session(tmp_path, acp_provider):
     base_url, requests = acp_provider
     workspace = tmp_path / "workspace"
@@ -93,7 +102,7 @@ def test_acp_stdio_t3_session(tmp_path, acp_provider):
     async def running_agent():
         with stderr_path.open("ab") as stderr:
             process = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", "-m", "js", "--acp", cwd=tmp_path,
+                sys.executable, "-I", "-m", "js", "acp", cwd=tmp_path,
                 env=env, stderr=stderr, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
             )
@@ -215,7 +224,7 @@ def test_a_prompt_carrying_a_large_image_is_read(tmp_path):
     async def drive():
         with (tmp_path / "acp.stderr").open("ab") as stderr:
             process = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", "-m", "js", "--acp", cwd=tmp_path,
+                sys.executable, "-I", "-m", "js", "acp", cwd=tmp_path,
                 env=env, stderr=stderr, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024,
             )

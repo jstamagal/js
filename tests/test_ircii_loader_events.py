@@ -5,7 +5,7 @@ from pathlib import Path
 from repl_driver import record_turns, run_async
 from turn_driver import config
 
-from js import events, repl_commands, setcmd, settings
+from js import events, messages as msgs, repl_commands, setcmd, settings
 from js.config import Config
 from js.repl_state import ReplState
 
@@ -16,6 +16,12 @@ def make_cfg(tmp_path: Path) -> Config:
 
 def make_state() -> ReplState:
     return ReplState(messages=[], system="sys", settings=settings.seed_defaults(), events=events.EventHooks())
+
+
+def _names_line(error: str, path: Path, lineno: int) -> bool:
+    """Whether ``error`` says that line ``lineno`` of ``path`` failed, in js's own words for it."""
+    said = msgs.SCRIPT_LINE_FAILED.text(path=path, lineno=lineno, error="\0")
+    return all(part in error for part in said.split("\0"))
 
 
 def _type(monkeypatch, tmp_path, lines) -> tuple[ReplState, list]:
@@ -90,8 +96,8 @@ def test_script_load_stops_at_the_first_error_and_names_every_file_on_the_way(tm
 
     _, error = repl_commands.run_command(f"/load {outer}", state, make_cfg(tmp_path))
 
-    assert f"{outer}:1" in error
-    assert f"{inner}:2" in error
+    assert _names_line(error, outer, 1)
+    assert _names_line(error, inner, 2)
     assert settings.get_dotted(state.settings, ("COMPACTION_AUTO",)) is False
     assert settings.get_dotted(state.settings, ("OUTPUT_TOKENS_MAX",)) is None
 
@@ -104,7 +110,7 @@ def test_script_load_refuses_a_cycle(tmp_path):
     handled, error = repl_commands.run_command("/load loop.irc", state, make_cfg(tmp_path))
 
     assert handled is True
-    assert f"{loop}:2" in error
+    assert _names_line(error, loop, 2)
     assert settings.get_dotted(state.settings, ("COMPACTION_AUTO",)) is False
     assert state.load_stack == ()
 
@@ -246,7 +252,7 @@ def test_cli_load_partial_event_hook_output_keeps_script_order(tmp_path):
     handled, error = repl_commands.run_command(f"/load {script.name}", state, cfg)
 
     assert handled is True
-    assert f"{script}:2" in error
+    assert _names_line(error, script, 2)
     assert hooks.handlers_for("turn_start") == [
         events.EventHook(event="turn_start", handler="echo boot", suppress=False)
     ]

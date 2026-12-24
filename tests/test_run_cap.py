@@ -150,9 +150,12 @@ def test_a_token_cap_stops_a_p_run_as_c_does_and_exits_124(tmp_path, monkeypatch
     err = capsys.readouterr().err
     assert len(calls) == 3
     # A meter line after each call: 410 tokens each, of 1,000.
-    for left in ("590 tokens", "180 tokens", "0 tokens"):
-        assert msgs.CAP_LEFT.text(left=left) in err
-    assert msgs.CAP_RAN_OUT_TOKENS.text(cap="1k", spent="1,230") in err
+    meter = msgs.CAP_LEFT.text(left="|").partition("|")[0]
+    for left in (590, 180, 0):
+        assert meter + usage_mod.format_tokens(left) in err
+    # What was spent, however the number is written.
+    assert any(msgs.CAP_RAN_OUT_TOKENS.text(cap="1k", spent=spent) in err
+               for spent in ("1230", "1,230", usage_mod.format_tokens(1230)))
     assert msgs.TURN_INTERRUPTED.text() not in err
     roles = [m["role"] for m in load_replay_messages(_session(tmp_path, "kept"))]
     assert roles[:1] == ["user"] and "assistant" in roles
@@ -178,10 +181,11 @@ def test_a_time_cap_stops_a_p_run_waiting_on_the_model(tmp_path, monkeypatch, ca
     assert js(monkeypatch, "-n", "--cap", "0.5s", "-p", "look") == run_cap.EXIT
 
     assert time.monotonic() - started < 10
-    assert msgs.CAP_RAN_OUT_TIME.text(cap="0.5s", elapsed="0s") in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert any(msgs.CAP_RAN_OUT_TIME.text(cap="0.5s", elapsed=msgs.duration(s)) in err for s in range(10))
 
 
-@pytest.mark.parametrize("mode", [["--loop", "3"], ["--commit"], ["--bench", "x"]])
+@pytest.mark.parametrize("mode", [["--loop", "3"], ["--compact", "x"]])
 def test_a_cap_with_a_mode_that_is_not_the_repl_or_p_is_refused(tmp_path, monkeypatch, mode):
     _agent(tmp_path, monkeypatch, {})
     with pytest.raises(SystemExit) as exit_:

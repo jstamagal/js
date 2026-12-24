@@ -114,7 +114,7 @@ def test_model_rows_are_exactly_the_cache(tmp_path: Path):
     logins.cache_models("openai", ["codex-auto-review", "gpt-5.4", "gpt-5.6-sol"])
     try:
         rows = picker.ModelPicker(provider_id="openai").model_rows
-        assert [row.id for row in rows] == ["codex-auto-review", "gpt-5.4", "gpt-5.6-sol"]
+        assert sorted(row.id for row in rows) == ["codex-auto-review", "gpt-5.4", "gpt-5.6-sol"]
     finally:
         _reset_logins()
 
@@ -158,7 +158,8 @@ def test_picker_refresh_keeps_a_model_selected_while_the_fetch_waits(monkeypatch
         task = asyncio.create_task(state.fetch())
         await started.wait()
         state.toggle_focus()
-        state.move(1)
+        ids = [row.id for row in state.model_rows]
+        state.move(ids.index("chosen") - ids.index("initial"))
         release.set()
         await task
 
@@ -205,8 +206,9 @@ def test_picker_switching_provider_does_not_leak_prior_base_or_key(tmp_path: Pat
             provider_api_key="sk-deepseek",
             model="deepseek-v4-flash",
         )
-        # down arrow moves to the next provider, tab to the model pane.
-        assert await _drive(state, "\x1b[B", "\t", "\r") == {
+        # An arrow moves to the other provider, tab to the model pane.
+        arrow = "\x1b[B" if state.provider_rows[0].id == "deepseek" else "\x1b[A"
+        assert await _drive(state, arrow, "\t", "\r") == {
             "provider_id": "ollama",
             "provider_base_url": "http://ollama.test/v1",
             "provider_api_key": "ollama",
@@ -229,7 +231,7 @@ def test_a_route_on_no_login_is_its_own_row_and_the_one_picked(tmp_path: Path):
         for provider_id in ("openai-completions", "nobody-knows-it", None):
             state = picker.ModelPicker(provider_id=provider_id, provider_base_url="http://box:8080/v1",
                                        provider_api_key="sk-route", provider_headers={"A": "b"}, model="qwen:27b")
-            assert [row.id for row in state.provider_rows] == [provider_id or "", "deepseek"]
+            assert sorted(row.id for row in state.provider_rows) == sorted([provider_id or "", "deepseek"])
             assert await _drive(state, "\t", "\r") == {
                 "provider_id": provider_id,
                 "provider_base_url": "http://box:8080/v1",

@@ -87,8 +87,8 @@ to the same room, measured on the compacted history.
    input waits for compaction before continuing there. Offline,
    `js --compact SESSION [-p FOCUS | -p -] [-m MODEL]` forces it on an existing
    session file. The offline command builds the config without resuming the
-   session, so `same` means the configured model of `--agent`/`DEFAULT_AGENT`,
-   not the session's last model: pass `-m` (and `--agent`). `/compact auto on|off` sets
+   session, so `same` means the configured model of the chat's agent (or
+   `--agent`'s), not the session's last model: pass `-m`. `/compact auto on|off` sets
    `COMPACTION_AUTO`.
    Between-turn compaction runs after REPL turns, after a saved `-p` run that
    printed an answer, and in `Conversation.ask()` (swarm); subagent runs do not

@@ -47,7 +47,7 @@ always run.
 | A `task` call's task text | **no** | Sent verbatim (trimmed) as the worker's user message. |
 | Tool results, model output | **no** | Never. |
 | `--system-prompt TEXT`, `--append-system-prompt` | yes | With the system prompt. |
-| A resumed chat's system prompt | sent as recorded | The model always gets the system prompt recorded when the chat began. A `-p` resume does not expand the prompt files; a REPL resume expands them again (their code runs again) only to notice changes, which it reports to the model as a message. Startup exchanges never run again (the chat has messages). |
+| A resumed chat's system prompt | sent as recorded | The model always gets the system prompt recorded when the chat began, or when another agent took it over (`/agent NAME`, `--agent OTHER`), which expands that agent's prompt. A `-p` resume does not expand the prompt files; a REPL resume expands them again (their code runs again) only to notice changes, which it reports to the model as a message. Startup exchanges never run again (the chat has messages). |
 
 Expansion order inside one text is left to right, and every directive is
 resolved independently: one that fails never affects the others.

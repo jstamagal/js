@@ -51,8 +51,9 @@ def test_snippets_missing_value_is_a_hard_error(monkeypatch, tmp_path):
 def test_snippets_unreadable_file_is_a_hard_error(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "find", lambda relative: tmp_path, raising=False)
     monkeypatch.setattr(paths, "layers", lambda: (tmp_path,), raising=False)
-    with pytest.raises(snippets.SnippetError, match="searched"):
+    with pytest.raises(snippets.SnippetError) as exc:
         snippets.render("fixture")
+    assert str(paths.stock_etc_dir() / "snippets/fixture.md") in str(exc.value)
 
 
 def test_parameter_prose_is_loaded_separately_from_tool_contract(monkeypatch, tmp_path):
@@ -119,8 +120,9 @@ def test_snippets_report_invalid_utf8_as_unreadable(monkeypatch, tmp_path):
     path.write_bytes(b"\xff")
     monkeypatch.setattr(paths, "find", lambda relative: path, raising=False)
     monkeypatch.setattr(paths, "layers", lambda: (tmp_path,), raising=False)
-    with pytest.raises(snippets.SnippetError, match="searched"):
+    with pytest.raises(snippets.SnippetError) as exc:
         snippets.render("fixture")
+    assert str(paths.stock_etc_dir() / "snippets/fixture.md") in str(exc.value)
 
 
 def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_path, capsys):
@@ -139,7 +141,7 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
     target = tmp_path / "repo"
     target.mkdir()
 
-    assert cli.main(["--commit", str(target), "--no-save"]) == 2
+    assert cli.main(["commit", str(target), "--no-save"]) == 2
     error = capsys.readouterr().err
     assert "commit-task" in error
     assert str(paths.stock_etc_dir() / "snippets/commit-task.md") in error

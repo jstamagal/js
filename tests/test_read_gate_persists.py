@@ -22,7 +22,7 @@ def test_a_read_before_a_restart_lets_the_resumed_session_overwrite(tmp_path):
     resumed = _context(tmp_path, session)
     result = fs.write(file_path=str(target), content="new\n", overwrite=True, context=resumed)
 
-    assert result.startswith("wrote "), result
+    assert not result.startswith("ERROR"), result
     assert target.read_text(encoding="utf-8") == "new\n"
 
 
@@ -34,7 +34,7 @@ def test_an_overwrite_naming_the_current_hash_needs_no_read(tmp_path):
     result = fs.write(file_path=str(target), content="new\n", overwrite=True,
                       expected_hash=file_bytes.hash_bytes(b"old\n"), context=context)
 
-    assert result.startswith("wrote "), result
+    assert not result.startswith("ERROR"), result
     assert target.read_text(encoding="utf-8") == "new\n"
 
 

@@ -18,12 +18,9 @@ def shell(*args, **kwargs):
     """The shell tool's result as the model receives it (`for_model`)."""
     return for_model(_shell(*args, **kwargs))
 
-# The facts a marker carries, in order: the limit that cut the output, the
-# omitted byte range, the output's total and the file with all of it.
-MARKER_RE = re.compile(
-    r"\[truncated at (?P<knob>[\w.]+) \((?P<limit>\d+)\)[^\]]*?\b(?P<first>\d+)-(?P<stop>\d+)\b"
-    r"[^\]]*?\b(?P<total>\d+)\b[^\]]*?(?P<path>/\S+?\.log)\]"
-)
+# The line that stands for the bytes left out: it names the file with all of
+# the output, the setting that cut it and the byte numbers of the gap.
+MARKER_RE = re.compile(r"^.*?(?P<path>/\S+?\.log)\b.*$", re.MULTILINE)
 
 # 1 MB of stdout: a first line, a middle token at a known offset, ANSI color
 # codes in the middle, and a last line.
@@ -40,7 +37,24 @@ MB_OUTPUT = (
 def _marker(result: str) -> re.Match[str]:
     match = MARKER_RE.search(result)
     assert match is not None, result[-2000:]
+    assert re.search("SHELL_OUTPUT_MAX|TOOL_RESULT_INLINE_MAX", match[0])
     return match
+
+
+def _numbers(marker: re.Match[str]) -> set[int]:
+    return {int(number) for number in re.findall(r"\d+", marker[0].replace(marker["path"], ""))}
+
+
+def _shared(shown: str, whole: str) -> int:
+    """How many characters ``shown`` and ``whole`` start with in common."""
+    return next((at for at, (one, other) in enumerate(zip(shown, whole)) if one != other), min(len(shown), len(whole)))
+
+
+def _handle(result: str) -> str:
+    """The job handle ``result`` gives the model to pass back."""
+    found = re.search(r"\bhandle\W+(\w+)", result)
+    assert found is not None, result[-2000:]
+    return found[1]
 
 
 def test_a_megabyte_of_output_returns_head_and_tail_with_a_marker_naming_the_dropped_middle(tmp_path):
@@ -52,13 +66,14 @@ def test_a_megabyte_of_output_returns_head_and_tail_with_a_marker_naming_the_dro
     assert "LAST_LINE" in result
     assert "MIDDLE_TOKEN" not in result
     marker = _marker(result)
-    first, stop, total = int(marker["first"]), int(marker["stop"]), int(marker["total"])
-    assert total == len(MB_OUTPUT)
-    assert 0 < first < stop < total
     # What is shown is exactly the bytes around the named gap.
-    stdout = outcome.shell_exit(result)[1]
-    assert stdout.startswith(MB_OUTPUT[:first].decode())
-    assert stdout.endswith(MB_OUTPUT[stop:].decode())
+    head, tail = outcome.shell_exit(result)[1].split(marker[0])
+    whole = MB_OUTPUT.decode()
+    first = _shared(head, whole)
+    stop = len(whole) - len(tail.removeprefix("\n"))
+    assert head[first:].strip() == "" and whole.endswith(tail.removeprefix("\n"))
+    assert 0 < first < stop < len(whole)
+    assert {first, stop, len(whole)} <= _numbers(marker)
 
 
 def test_binary_output_still_fits_the_inline_limit(tmp_path):
@@ -109,8 +124,7 @@ def test_output_under_the_budget_is_whole_and_writes_no_file(tmp_path):
     spill_dir = paths.tool_results_dir()
     before = set(spill_dir.glob("shell-*"))
     result = shell("printf 'short\\n'", timeout=30, context=context)
-    assert "short" in result
-    assert "truncated" not in result
+    assert outcome.shell_exit(result) == (0, "short\n")
     assert set(spill_dir.glob("shell-*")) == before
 
 
@@ -133,7 +147,7 @@ def test_a_background_job_reports_head_and_tail_of_new_output_and_spills_it_whol
         timeout=1, context=context,
     )
     assert outcome.shell_exit(started) is None
-    handle = started.split("handle ", 1)[1].split(",", 1)[0]
+    handle = _handle(started)
     gate.touch()
     finished = shell(action="wait", handle=handle, timeout=60, context=context)
 
@@ -141,8 +155,8 @@ def test_a_background_job_reports_head_and_tail_of_new_output_and_spills_it_whol
     assert "FIRST_LINE" in finished and "LAST_LINE" in finished
     marker = _marker(finished)
     early = len(b"EARLY\n")
-    assert int(marker["total"]) == early + len(MB_OUTPUT)
-    assert int(marker["first"]) > early
+    shown = _shared(outcome.shell_exit(finished)[1], MB_OUTPUT.decode())
+    assert {early + shown, early + len(MB_OUTPUT)} <= _numbers(marker)
     assert Path(marker["path"]).read_bytes() == b"EARLY\n" + MB_OUTPUT
 
 
@@ -152,14 +166,14 @@ def test_a_poll_of_a_running_job_cuts_new_output_the_same_way(tmp_path):
     started = shell(
         MB_COMMAND + "; while [ ! -e gate ]; do sleep 0.01; done", timeout=1, context=context,
     )
-    handle = started.split("handle ", 1)[1].split(",", 1)[0]
+    handle = _handle(started)
     seen = started
     deadline = time.monotonic() + 30
     while "LAST_LINE" not in seen:
         assert time.monotonic() < deadline
         seen += shell(action="poll", handle=handle, context=context)
     marker = _marker(seen)
-    assert Path(marker["path"]).read_bytes().startswith(MB_OUTPUT[: int(marker["stop"])])
+    assert Path(marker["path"]).read_bytes().startswith(MB_OUTPUT[: max(_numbers(marker))])
     gate.touch()
     shell(action="kill", handle=handle, context=context)
 

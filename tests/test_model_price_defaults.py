@@ -39,10 +39,10 @@ def test_actual_usage_is_priced_with_default_and_premium_tiers(monkeypatch, prom
     assert call.cost == pytest.approx(cost)
 
 
-def test_equal_default_thresholds_keep_existing_catalog_order(monkeypatch):
+def test_equal_default_thresholds_keep_both_tiers(monkeypatch):
     absent = Cost(input=1.0, output=2.0, min_context=None)
     zero = Cost(input=3.0, output=4.0, min_context=0)
-    assert prices(monkeypatch, [absent, zero]) == (absent, zero)
+    assert sorted(prices(monkeypatch, [absent, zero]), key=lambda tier: tier.input) == [absent, zero]
 
 
 def test_absent_prices_still_have_no_invented_cost(monkeypatch):

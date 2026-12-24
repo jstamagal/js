@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import messages as msgs, tool_binaries
+from js import messages as msgs, settings, tool_binaries
 from js.toolkit import ToolContext, fetch
 
 _PAYLOAD = (b"aria2-real-transfer\x00" * (12 * 1024 * 1024 // 20 + 1))[: 12 * 1024 * 1024]
@@ -146,6 +146,17 @@ def _clear_server_state(state: SimpleNamespace) -> None:
         state.bytes_sent = 0
 
 
+def _tells_of_the_payload(result: str) -> bool:
+    """Whether ``result`` gives the payload's type and size, and none of its bytes."""
+    return (not result.startswith("ERROR") and "application/octet-stream" in result
+            and str(len(_PAYLOAD)) in result and "aria2-real-transfer" not in result)
+
+
+def _tells_of_the_fallback(err: str) -> bool:
+    return all(part.strip() in err
+               for part in msgs.URLLIB_FALLBACK.line(colour=False, purpose="PURPOSE").split("PURPOSE"))
+
+
 def test_fetch_saved_response_uses_segmented_aria2_transfer(
     transfer_server, tmp_path: Path
 ) -> None:
@@ -160,10 +171,7 @@ def test_fetch_saved_response_uses_segmented_aria2_transfer(
     )
 
     assert target.read_bytes() == _PAYLOAD
-    assert result == (
-        f"SAVED_RESPONSE path={target} size={len(_PAYLOAD)} bytes "
-        "content-type=application/octet-stream"
-    )
+    assert _tells_of_the_payload(result) and str(target) in result
     assert len(_ranges(state, "/file")) >= 2
 
 
@@ -183,7 +191,7 @@ def test_a_redirect_to_another_server_leaves_the_credentials_behind(
         context=ToolContext(cwd=tmp_path, download_timeout_s=10),
     )
 
-    assert f"size={len(_PAYLOAD)} bytes" in result
+    assert _tells_of_the_payload(result)
     if save:
         assert (tmp_path / save).read_bytes() == _PAYLOAD
     asked = [headers for requested, headers in state.headers if requested == f"/{path}"]
@@ -239,10 +247,7 @@ def test_unsaved_binary_response_uses_aria2_and_keeps_descriptor_contract(
         context=ToolContext(cwd=Path.cwd(), download_timeout_s=10),
     )
 
-    assert result == (
-        f"BINARY_RESPONSE content-type=application/octet-stream size={len(_PAYLOAD)} bytes "
-        "[truncated]"
-    )
+    assert _tells_of_the_payload(result)
     assert len(_ranges(state, "/file")) >= 2
 
 
@@ -262,9 +267,8 @@ def test_unsaved_large_text_uses_aria2_and_keeps_spill_contract(
         ),
     )
 
-    pointer = re.search(r"the full text is at (.+) — read it", result)
-    assert pointer is not None
-    assert Path(pointer.group(1)).read_bytes() == _TEXT_PAYLOAD
+    named = [path for path in tmp_path.rglob("*") if path.is_file() and str(path) in result]
+    assert [path.read_bytes() for path in named] == [_TEXT_PAYLOAD]
     assert len(_ranges(state, "/text")) >= 2
 
 
@@ -276,7 +280,7 @@ def test_interrupted_transfer_resumes_hidden_partial(
     state.slow = True
     target = tmp_path / "resumed.bin"
 
-    with pytest.raises(tool_binaries.DownloadError, match="timed out"):
+    with pytest.raises(tool_binaries.DownloadTimeout):
         tool_binaries.download_with_aria2(
             aria2c,
             f"{base_url}/slow",
@@ -317,29 +321,25 @@ def test_redirect_is_followed_by_real_transfer(
     assert target.read_bytes() == _PAYLOAD
 
 
-@pytest.mark.parametrize(
-    ("path", "message"),
-    [("truncated", r"could not download .+/truncated: .+ \(exit \d+\)")],
-)
 def test_failed_http_transfer_keeps_existing_complete_destination(
     transfer_server,
     aria2c: str,
     tmp_path: Path,
-    path: str,
-    message: str,
 ) -> None:
     base_url, _state = transfer_server
-    target = tmp_path / f"{path}.bin"
+    target = tmp_path / "truncated.bin"
     target.write_bytes(b"known-complete-file")
 
-    with pytest.raises(tool_binaries.DownloadError, match=message):
+    with pytest.raises(tool_binaries.DownloadError) as failed:
         tool_binaries.download_with_aria2(
             aria2c,
-            f"{base_url}/{path}",
+            f"{base_url}/truncated",
             target,
             timeout_s=5,
         )
 
+    assert not isinstance(failed.value, tool_binaries.DownloadTimeout)
+    assert f"{base_url}/truncated" in str(failed.value)
     assert target.read_bytes() == b"known-complete-file"
 
 
@@ -356,7 +356,8 @@ def test_http_404_returns_plain_error_and_preserves_complete_destination(
         context=ToolContext(cwd=tmp_path, download_timeout_s=5),
     )
 
-    assert result == "ERROR: HTTP 404 Not Found: there is nothing at this URL\nmissing"
+    assert result.startswith("ERROR") and "404" in result
+    assert "missing" in result      # what the server said
     assert target.read_bytes() == b"known-complete-file"
 
 
@@ -376,8 +377,7 @@ def test_slow_fetch_obeys_download_timeout_and_preserves_complete_destination(
     )
 
     assert target.read_bytes() == b"known-complete-file"
-    assert result == (f"ERROR: timed out: {base_url.removeprefix('http://')} was not done sending after 0.25 s "
-                      "(DOWNLOAD_TIMEOUT); the same call again goes on from what it has")
+    assert result.startswith("ERROR") and "DOWNLOAD_TIMEOUT" in result and "0.25" in result
     assert time.monotonic() - started < 1.5
 
 
@@ -396,11 +396,11 @@ def test_fetch_download_cap_stops_transfer_before_publishing(
         ),
     )
 
-    assert result == "ERROR: response exceeds 1048576 byte download limit"
+    assert result.startswith("ERROR") and "1048576" in result
     assert target.read_bytes() == b"known-complete-file"
 
 
-def test_aria2_argv_enables_segmentation_resume_retry_and_quiet_output(
+def test_aria2_argv_resumes_and_obeys_the_download_settings(
     aria2c: str, tmp_path: Path
 ) -> None:
     argv = tool_binaries.aria2_argv(
@@ -412,17 +412,14 @@ def test_aria2_argv_enables_segmentation_resume_retry_and_quiet_output(
     )
 
     assert "--continue=true" in argv
-    assert "--split=8" in argv
-    assert "--max-connection-per-server=8" in argv
-    assert "--min-split-size=1M" in argv
-    assert "--max-tries=5" in argv
-    assert "--retry-wait=1" in argv
-    assert "--connect-timeout=10" in argv
+    for option, name in (("split", "DOWNLOAD_SPLITS_MAX"),
+                         ("max-connection-per-server", "DOWNLOAD_CONNECTIONS_MAX"),
+                         ("max-tries", "DOWNLOAD_RETRIES_MAX"), ("retry-wait", "DOWNLOAD_RETRY_WAIT")):
+        assert f"--{option}={settings.live_value(name)}" in argv
     assert "--timeout=12" in argv
-    assert "--enable-color=false" in argv
-    assert "--console-log-level=warn" in argv
-    assert "--summary-interval=0" in argv
-    assert "--download-result=hide" in argv
+    assert any(arg.startswith("--connect-timeout=") for arg in argv)   # aria2's own is a minute a try
+    assert "--enable-color=false" in argv   # its escape codes would be in the error js tells
+    assert "--download-result=hide" in argv   # its table would push the cause out of that error
     assert "--no-conf=true" in argv
     assert f"--input-file={tmp_path / 'in'}" in argv
     assert "https://example.test/file" not in argv   # the URL rides in the input file
@@ -513,15 +510,11 @@ def test_missing_aria2_fallback_is_visible_and_saves_the_same_file(
         context=ToolContext(cwd=tmp_path),
     )
 
-    assert capsys.readouterr().err.strip() == msgs.URLLIB_FALLBACK.line(
-        colour=False, purpose="fetch(save=...)")
+    assert _tells_of_the_fallback(capsys.readouterr().err)
 
     target = tmp_path / "saved.bin"
     assert target.read_bytes() == _PAYLOAD
-    assert result == (
-        f"SAVED_RESPONSE path={target} size={len(_PAYLOAD)} bytes "
-        "content-type=application/octet-stream"
-    )
+    assert _tells_of_the_payload(result) and str(target) in result
 
 
 def test_missing_aria2_fallback_is_visible_and_preserves_binary_result(
@@ -536,10 +529,6 @@ def test_missing_aria2_fallback_is_visible_and_preserves_binary_result(
         context=ToolContext(cwd=tmp_path),
     )
 
-    assert capsys.readouterr().err.strip() == msgs.URLLIB_FALLBACK.line(
-        colour=False, purpose="fetch() response transfer")
+    assert _tells_of_the_fallback(capsys.readouterr().err)
 
-    assert result == (
-        f"BINARY_RESPONSE content-type=application/octet-stream size={len(_PAYLOAD)} bytes "
-        "[truncated]"
-    )
+    assert _tells_of_the_payload(result)

@@ -41,7 +41,15 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from . import fset, messages as msgs, model_metadata, paths, session_store, usage as usage_mod
+from . import (
+    fset,
+    messages as msgs,
+    model_metadata,
+    paths,
+    session_catalog,
+    session_store,
+    usage as usage_mod,
+)
 from .toolkit import outcome as _outcome
 from .toolkit.tool_screen import outcome_of
 from .usage_display import format_tokens
@@ -222,13 +230,6 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
     return count, tool_s
 
 
-def _agent_of(records: list[dict], fallback: str) -> str:
-    for record in records:
-        if record.get("kind") == "session_metadata" and isinstance(record.get("agent"), str):
-            return record["agent"]
-    return fallback
-
-
 def _local(provider: str | None) -> bool:
     try:
         return model_metadata.own_hardware(provider)
@@ -269,7 +270,7 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
         records = list(_records(path))
         if not any((_ts(r) or 0) >= since for r in records):
             continue
-        summary.subagent_runs[_agent_of(records, path.parent.name)] += 1
+        summary.subagent_runs[session_catalog.last_agent(path) or path.parent.name] += 1
         summary.subagent_tools.add(_tools(records, since)[0])
         if path.parent.parent == agents_dir:
             for record in _usage_records(records, since):

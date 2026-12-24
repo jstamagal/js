@@ -1,7 +1,8 @@
-"""Every js command line js writes or rewrites, word for word."""
+"""Every js command line js writes or rewrites."""
 from __future__ import annotations
 
 import argparse
+import shlex
 from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,8 +26,14 @@ from js.cli_options import RunOptions, invocation
 def _parse(argv: list[str]):
     """`argv` as js reads it; a command line js refuses fails the test."""
     parser = command_line.parser()
-    cli._refuse_glued_short_options(parser, argv)
+    command_line.refuse_glued_short_options(parser, argv)
     return parser.parse_args(argv)
+
+
+def _run(command: str):
+    """The program a shell command starts and the options js reads from it."""
+    program, *argv = shlex.split(command)
+    return program, _parse(argv)
 
 
 @pytest.mark.parametrize("argv", [
@@ -34,11 +41,9 @@ def _parse(argv: list[str]):
     ["-p", "-"], ["-p", "-4.5"], ["-p", "-v is broken"], ["-p", "-a b"], ["-p", "--model", "m"], ["-p", ""],
     ["-s", "--model", "m"], ["-s=name"], ["--session", "-5"], ["--session", "-"],
     ["-C", "-"], ["--max-out", "5"], ["--extra", "a=1", "--extra", "b=2", "-f", "x", "-f", "y"],
-    ["-qn", "--last", "-d"], ["--commit", "--", "--last"], ["--commit", "msg"], ["--you-are"],
+    ["-qn", "--last", "-d"], ["--you-are"],
     ["--you-are", "--chat"], ["--you-are", "voice"], ["--loop", "2h", "-p", "two words"], ["--loop"],
     ["--system-prompt", "--last x"], ["--extra", "x=--loop", "--loop=3"], ["--home", "/h", "--json"],
-    ["--list-models"], ["--list-models", "deepseek", "flash", "--json"], ["--list-models=^cpa"],
-    ["--list-models", "gpt", "--", "hi"],
 ])
 def test_read_takes_the_values_the_parser_takes(argv):
     js = command_line.parser()
@@ -62,10 +67,7 @@ def test_read_takes_the_values_the_parser_takes(argv):
         else:
             taken[arg.dest] = value
     assert {dest: parsed[dest] for dest in taken} == taken
-    positional = [arg.value for arg in args if arg.option is None]
-    if positional[:1] == ["--"]:
-        positional = positional[1:]
-    assert parsed["target"] == (positional[0] if positional else None)
+    assert all(arg.option is not None for arg in args)
 
 
 @pytest.mark.parametrize("prompt", ["-v is broken, fix", "--fix this", "-4", "-4.5", "-.5", "plain opener", "-", ""])
@@ -104,7 +106,6 @@ def test_options_argv_reproduces_the_options(options):
 
 @pytest.mark.parametrize(("argv", "child"), [
     (["-C", "/tmp", "--loop", "10", "-m", "sol", "--extra", "x=y"], ["-C", "/tmp", "-m", "sol", "--extra", "x=y"]),
-    (["--loop=45M", "--bench", "a"], ["--bench", "a"]),
     (["--loop"], []),
     (["--loop", "-p", "x"], ["-p", "x"]),
     (["-p", "--loop", "3"], ["-p"]),
@@ -165,11 +166,11 @@ def resume_command(monkeypatch):
     ({"tools": "read,fetch:lazy", "you_are": ""}, " --tools read,fetch:lazy --you-are ''"),
     ({"system_prompt": "A prompt", "append_system_prompt": ("one", "two words")},
      " --system-prompt 'A prompt' --append-system-prompt one --append-system-prompt 'two words'"),
-    ({"system_prompt_file": "/p f", "you_are": "voice", "tools": "read"},
-     " --tools read --you-are voice --system-prompt-file '/p f'"),
+    ({"system_prompt_file": "/p f", "tools": "read"}, " --tools read --system-prompt-file '/p f'"),
+    ({"you_are": "voice"}, " --you-are voice"),
 ])
 def test_resume_command_repeats_the_run_options(resume_command, options, words):
-    assert resume_command(options=options) == f"js --model prov/mod{words} --home '/h o' --session hint"
+    assert _run(resume_command(options=options)) == _run(f"js --model prov/mod{words} --home '/h o' --session hint")
 
 
 _LOCAL = "http://local.test/v1"
@@ -188,21 +189,22 @@ _LOCAL = "http://local.test/v1"
      "js -u openai+http://mod@local.test/v1 --home '/h o' --session hint"),
     ({}, None, {"flags": ["-r", "high", "--top-k", "37"]},
      "js --model prov/mod -r high --top-k 37 --home '/h o' --session hint"),
-    ({"agent_id": "zz"}, None, {"prefix": "js-dev --x 'a b'"},
-     "js-dev --x 'a b' --model prov/mod --home '/h o' --session hint"),
+    ({"agent_id": "zz"}, None, {"prefix": "js-dev --extra 'A=b c'"},
+     "js-dev --extra 'A=b c' --model prov/mod --home '/h o' --session hint"),
 ])
 def test_resume_command_names_the_agent_and_the_model(resume_command, route, login, asked, line):
-    assert resume_command(route, login=login, **asked) == line
+    assert _run(resume_command(route, login=login, **asked)) == _run(line)
 
 
 def test_resume_command_of_a_chat_inside_another_names_both(resume_command):
     session_file = paths.sessions_root() / "-s-dir" / "sub" / "name" / "session.jsonl"
-    assert resume_command({"session_file": session_file}) == "js --model prov/mod --home '/h o' --session sub/name"
+    command = resume_command({"session_file": session_file})
+    assert _run(command) == _run("js --model prov/mod --home '/h o' --session sub/name")
 
 
 def test_resume_command_in_the_standard_home(monkeypatch, resume_command):
     monkeypatch.setattr(paths, "custom_home", lambda: False)
-    assert resume_command() == "js --model prov/mod --session hint"
+    assert _run(resume_command()) == _run("js --model prov/mod --session hint")
 
 
 @pytest.mark.parametrize(("target", "argv"), [
@@ -216,8 +218,7 @@ def test_session_switch_command(monkeypatch, target, argv):
     monkeypatch.setattr(session_picker, "enter_session_dir", lambda _target: None)
     monkeypatch.setattr(cli.os, "execv", lambda program, words: ran.append(words))
     repl.exec_session(target)
-    assert [words[4:] for words in ran] == [argv]
-
+    assert [_parse(words[4:]) for words in ran] == [_parse(argv)]
 
 
 def test_session_metadata_omits_endpoint_credentials():

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import socket
 from dataclasses import replace
 
@@ -172,8 +173,8 @@ def test_a_cell_cannot_call_the_kernel_it_runs_in(ctx):
 def test_tools_is_not_reported_as_something_the_agent_built(ctx):
     result = cell("def helper():\n    return 1\n", ctx)
 
-    assert "tools" not in result.split("DEFINED", 1)[-1]
-    assert result.rstrip().endswith("NAMESPACE helper")
+    assert "helper" in result and not re.search(r"\btools\b", result)
+    assert set(ctx.kernel_session.namespace) == {"helper"}
 
 
 @needs_kernel

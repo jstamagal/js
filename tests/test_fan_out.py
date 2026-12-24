@@ -20,16 +20,16 @@ def _loop_in_thread() -> tuple[asyncio.AbstractEventLoop, threading.Thread]:
     return loop, t
 
 
-def _task(tasks: list[str], worker) -> list[str]:
-    """The numbered results of the task tool running ``worker(idx, item)`` as
-    each subagent, called off the loop as a tool dispatch thread calls it."""
+def _task(tasks: list[str], worker) -> str:
+    """The result of the task tool running ``worker(idx, item)`` as each
+    subagent, called off the loop as a tool dispatch thread calls it."""
     async def subagent(idx, total, item, *args, **kwargs):
         return await worker(idx, item)
 
     context = ToolContext()
     context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
     context.subagent_worker = subagent
-    return subagents.task(tasks=tasks, agent_id="do", context=context).split("\n\n")[1:]
+    return subagents.task(tasks=tasks, agent_id="do", context=context)
 
 
 def test_supervisor_ramp_runs_subagents_as_jobs_off_loop():
@@ -46,9 +46,10 @@ def test_supervisor_ramp_runs_subagents_as_jobs_off_loop():
 
         # Called from the MAIN thread — off the loop, exactly like a tool
         # dispatch worker calling task().
-        results = _task(["a", "b", "c"], work)
-        assert results == ["1. A", "2. B", "3. C"]
-        assert seen_kinds and set(seen_kinds) == {"subagent"}
+        text = _task(["alpha", "beta", "gamma"], work)
+        assert text.index("ALPHA") < text.index("BETA") < text.index("GAMMA")
+        # A job of kind "turn" would hold what is typed in the queue.
+        assert seen_kinds and "turn" not in seen_kinds
     finally:
         supervisor.set_current(None)
         loop.call_soon_threadsafe(loop.stop)
@@ -63,11 +64,10 @@ def test_supervisor_ramp_reports_per_task_errors():
         async def work(idx, item):
             if idx == 2:
                 raise RuntimeError("boom")
-            return "ok"
+            return "went well"
 
-        results = _task(["a", "b"], work)
-        assert results[0] == "1. ok"
-        assert results[1].startswith("2. ERROR RuntimeError: boom")
+        text = _task(["a", "b"], work)
+        assert text.index("went well") < text.index("ERROR") < text.index("boom")
     finally:
         supervisor.set_current(None)
         loop.call_soon_threadsafe(loop.stop)

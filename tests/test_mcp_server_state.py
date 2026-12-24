@@ -50,7 +50,7 @@ def test_a_control_says_why_a_server_does_not_start():
     async def drive():
         host = host_of(Slow, "s")
         host_control = host.tools({"mcp_resource_list"})[0]
-        with pytest.raises(ValueError, match="not initialized"):
+        with pytest.raises(ValueError, match=r"\bs\b"):
             await host_control.handler(server="s")
         await host.discover()
         host.clients["s"].failures = 1

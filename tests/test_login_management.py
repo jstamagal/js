@@ -5,7 +5,7 @@ import sys
 import pytest
 from login_screen import CLEAR_LINE, DOWN, DRAW, END, ENTER, ESC, SPACE, drive
 
-from js import cli, listings, logins
+from js import cli, listings, logins, messages as msgs
 
 
 @pytest.fixture(autouse=True)
@@ -15,11 +15,11 @@ def store(tmp_path, monkeypatch):
 
 
 def js_login(monkeypatch, keys: str, *argv: str) -> int:
-    """`js --login` (or ``argv``) at a terminal, its screen typed ``keys``."""
+    """`js auth login` (or ``argv``) at a terminal, its screen typed ``keys``."""
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     drive(monkeypatch, keys)
-    return cli.main(list(argv) or ["--login"])
+    return cli.main(list(argv) or ["auth", "login"])
 
 
 # The screen's keys: with one saved provider, Enter opens it; m opens its
@@ -140,9 +140,9 @@ def test_invalid_custom_provider_name_is_refused_on_the_form(monkeypatch):
     frames = drive(monkeypatch, "c" + DRAW + "'cpa" + DOWN * 5 + ENTER + DRAW + ESC + DRAW + "q")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    assert cli.main(["--login"]) == 0
+    assert cli.main(["auth", "login"]) == 0
     assert logins.load_logins() == {}
-    assert any("letters, digits" in frame for frame in frames)
+    assert any(msgs.LOGIN_BAD_NAME.text() in frame for frame in frames)
 
 
 def test_manager_rename_and_delete_shortcuts(monkeypatch):
@@ -156,8 +156,6 @@ def test_manager_rename_and_delete_shortcuts(monkeypatch):
 
 
 def test_manager_displays_saved_details_with_masked_credentials(monkeypatch):
-    from js import messages as msgs
-
     monkeypatch.setenv("JS_PARANOID_MODE", "on")
     logins.save_login(logins.Login("mine", provider_base_url="http://localhost:8000/v1",
                                    provider_api_key="private-key-1234567890"))
@@ -165,12 +163,11 @@ def test_manager_displays_saved_details_with_masked_credentials(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     frames = drive(monkeypatch, OPEN + LEAVE)
-    assert cli.main(["--login"]) == 0
+    assert cli.main(["auth", "login"]) == 0
     output = "\n".join(frames)
     assert "http://localhost:8000/v1" in output
     assert "private-key-1234567890" not in output
     assert re.search(r"\b37\b", output)  # displayed cache count, independent of wording
-    assert msgs.LOGIN_ADD_ENDPOINT.text() in output
 
 
 def test_manager_removes_provider_and_cache(monkeypatch):
@@ -215,7 +212,7 @@ def test_models_refetch_failure_leaves_cache_unchanged(monkeypatch):
     frames = drive(monkeypatch, OPEN + "m" + DRAW + "r" + DRAW + ESC + DRAW + LEAVE)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    assert cli.main(["--login"]) == 0
+    assert cli.main(["auth", "login"]) == 0
     assert logins.load_model_cache()["mine"] == ["old"]
     assert any("offline" in frame for frame in frames)
 
@@ -257,13 +254,14 @@ def test_model_refetch_cancel_preserves_cache_bytes(monkeypatch, tmp_path):
     assert (tmp_path / "models-cache.json").read_bytes() == before
 
 
-def test_deselect_all_keeps_list_models_empty_without_network(monkeypatch, capsys):
+def test_deselect_all_keeps_the_model_list_empty_without_network(monkeypatch, capsys):
     logins.save_login(logins.Login("mine", sdk_provider_id="openai"))
     logins.cache_models("mine", ["old"])
-    assert js_login(monkeypatch, "a" + ENTER + DRAW + LEAVE, "--models-edit", "mine") == 0
+    assert js_login(monkeypatch, "a" + ENTER + DRAW + LEAVE, "auth", "models", "mine") == 0
     capsys.readouterr()
     monkeypatch.setattr(logins, "test_login", lambda *_: pytest.fail("empty curated cache must not fetch"))
     assert listings.print_model_list(None, None) == 0
-    output = capsys.readouterr()
-    assert output.out == ""
-    assert output.err == ""
+    assert capsys.readouterr().out == ""
+    # The login is still there, and a provider that could not be listed raises.
+    assert set(logins.load_logins()) == {"mine"}
+    assert listings.models_json(None) == {"models": []}

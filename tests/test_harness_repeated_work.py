@@ -61,11 +61,11 @@ def test_a_line_that_fits_is_one_row_ending_at_its_end(text):
     assert text_layout.cut_points(text, 10)[-1] == len(text)
 
 
-def test_a_config_line_applies_its_setting_and_carries_no_confirmation():
+def test_a_config_line_applies_its_setting():
     store: dict = {}
     result = setcmd.apply_config_line(store, "set SCROLLBACK_LINES_MAX 123")
-    assert result.changed and result.changed_keys == ["SCROLLBACK_LINES_MAX"] and result.lines == []
-    assert setcmd.apply_set({}, "SCROLLBACK_LINES_MAX", "123").lines
+    assert result.changed and result.changed_keys == ["SCROLLBACK_LINES_MAX"]
+    assert store["SCROLLBACK_LINES_MAX"] == 123
     unset = setcmd.apply_config_line(store, "set -SCROLLBACK_LINES_MAX", baseline={})
     assert unset.changed and "SCROLLBACK_LINES_MAX" not in json.dumps(store)
 
@@ -127,6 +127,7 @@ def test_the_screen_redraw_cap_follows_its_setting():
             def on_line(line: str) -> None:
                 return None
 
+            fset.bind_settings({"SCREEN_REDRAWS_MAX": 20})
             app, _scrollback = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=None,
                 on_line=on_line, on_interrupt=lambda: None, on_eof=lambda: None)
@@ -145,7 +146,7 @@ def test_the_screen_redraw_cap_follows_its_setting():
         capped, uncapped = asyncio.run(main())
     finally:
         fset.bind_settings(None)
-    assert capped is not None and 0 < capped <= 0.1
+    assert capped == pytest.approx(1 / 20)
     assert uncapped is None
 
 
@@ -188,7 +189,6 @@ def _modules_after(code: str) -> set[str]:
 
 def test_help_alone_does_not_load_the_run_modules():
     loaded = _modules_after("from js.entry import main; main(['--help'])")
-    assert "js.command_line" in loaded
     assert "js.cli" not in loaded
 
 

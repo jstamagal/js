@@ -36,6 +36,7 @@ from js import (  # noqa: E402
     microcompact,
     model_client as MC,
     runtime as R,
+    snippets,
 )  # noqa: E402
 from js.config import Config  # noqa: E402
 from js.persona import PromptSpec  # noqa: E402
@@ -45,6 +46,11 @@ from js.toolkit.registry import ToolRegistry  # noqa: E402
 
 ai = MC.ai
 RESULTS = []
+
+
+def opening(name: str) -> str:
+    """How js's own prompt ``name`` begins, up to its first placeholder."""
+    return snippets.file(name).read_text(encoding="utf-8").partition("{{")[0].strip()
 
 
 def cfg_for(name, **compact):
@@ -134,7 +140,7 @@ async def type_line(cfg, messages, line, during=None):
     the session file holds, in order."""
     state = repl.live_state(cfg, PromptSpec("", ()), messages=messages, system="",
                             tool_registry=ToolRegistry(tools=(), aliases={}))
-    session = repl.Repl(cfg, state, state.prompt_spec)
+    session = repl.Repl(cfg, state)
 
     class Keyboard:
         def __init__(self, on_line, on_eof, on_interrupt):
@@ -380,10 +386,10 @@ async def run_loop(mode):
     async def provider(**kw):
         nonlocal model_calls
         payload = text_of(kw["messages"])
-        if payload.startswith("Summarize this js session"):
+        if payload.startswith(opening("compaction-summary")):
             summaries.append(payload.split("<conversation>\n", 1)[1].split("\n</conversation>", 1)[0])
             return result("condensed " + str(len(summaries)))
-        if "checkpoint of this session for context compaction" in text_of(kw["messages"][-1:]):
+        if opening("compaction-replay") in text_of(kw["messages"][-1:]):
             # The summary that reuses the cache: the conversation, then the instructions.
             replays.append(text_of(kw["messages"][:-1]))
             return result("condensed " + str(len(summaries) + len(replays)))

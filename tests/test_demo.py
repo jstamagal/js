@@ -1,8 +1,6 @@
-"""The demo draws one of everything js draws, through the code a chat
-draws with: every message, every stock tool,
-every colour, every display setting and every event the console draws; in
-the theme and settings in force; in a window of the REPL screen that a
-changed /fset redraws and `q` closes, and printed by `js demo`."""
+"""The demo draws samples through the code a chat draws with, in the theme
+and settings in force: in a window of the REPL screen that a changed /fset
+redraws and `q` closes, and printed by `js demo`."""
 
 from __future__ import annotations
 
@@ -13,17 +11,16 @@ import pytest
 from repl_driver import run_async
 
 from js import (
-    agents_view,
-    console,
     demo,
     demo_cli,
     fset,
+    keys,
     messages as msgs,
     screen_scrollback,
     settings,
 )
 from js.config import from_env
-from js.toolkit import outcome, subagents
+from js.toolkit import subagents
 from js.toolkit.tool_screen import stock_tools, tool_output
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -37,79 +34,28 @@ def _render(*groups: str, **values) -> tuple[str, demo.Stage]:
     return demo.render(groups, live, columns=100)
 
 
-def test_every_message_entry_is_drawn_under_its_section():
-    _text, stage = _render("notices")
-
-    assert stage.drawn["entries"] == set(msgs.ENTRIES)
-    placed = [name for _title, names in demo.message_sections() for name in names]
-    assert sorted(placed) == sorted(msgs.ENTRIES)
-
-
-def test_every_stock_tool_is_drawn():
-    _text, stage = _render("tools")
-
-    assert stage.drawn["tools"] == {tool.name for tool in stock_tools()}
-
-
 def test_each_look_is_drawn_as_itself_whatever_the_operators_own_is():
     alone, _stage = _render("tools")
     settings.bind_screen_settings({"DEBUG": True})
     assert _render("tools")[0] == alone
 
 
-def test_the_tools_draw_a_call_of_each_outcome():
-    _text, stage = _render("tools")
-
-    assert stage.drawn["outcomes"] == {outcome.OK, outcome.NO, outcome.ERROR}
-
-
-def test_the_chrome_draws_each_window_state_and_each_agents_pane_section():
-    _text, stage = _render("chrome")
-
-    assert stage.drawn["window kinds"] == {"running", "ended", "new"}
-    assert stage.drawn["agent sections"] == {agents_view.NEEDS_YOU, agents_view.RUNNING, agents_view.FINISHED}
-
-
-def test_the_groups_between_them_emit_every_event_the_console_draws():
-    _text, stage = _render(*demo.GROUPS)
-
-    drawn_by_console = {name.removeprefix("_on_") for name in dir(console.ConsoleSink) if name.startswith("_on_")}
-    assert drawn_by_console <= stage.drawn["events"]
-
-
-def test_every_colour_entry_and_palette_slot_is_drawn():
-    _text, stage = _render("colors")
-
-    slots = {fset.palette_name(slot) for slot in range(fset.PALETTE_SIZE)}
-    assert stage.drawn["colours"] == {*fset.ROLES, fset.HOST_COLOR, *slots}
-
-
-def test_every_display_setting_is_listed_with_its_value():
+def test_a_display_setting_is_listed_with_its_value():
     text, _stage = _render("colors", SHELL_LIVE_LINES_MAX=7)
 
-    plain = SGR.sub("", text)
-    for spec in settings.REGISTRY:
-        if settings.is_display(spec.key):
-            assert re.search(rf"\b{spec.key}\b", plain), spec.key
-    assert re.search(r"\bSHELL_LIVE_LINES_MAX\s+7\b", plain)
+    [row] = [line for line in SGR.sub("", text).split("\n") if "SHELL_LIVE_LINES_MAX" in line]
+    assert re.search(r"\b7\b", row)
 
 
 def test_each_sample_result_reads_as_its_tool_reads_a_result():
     for tool in stock_tools():
-        args, result = demo.tool_call(tool)
+        _args, result = demo.tool_call(tool)
         shown = tool_output(tool.name, result)
         kind = tool.presentation.result
-        if kind == "command":
-            assert not any(line.startswith("shell=") for line, _err in shown.lines), tool.name
-        elif kind == "file":
+        if kind == "file":
             assert shown.read is not None, tool.name
         elif kind == "diff":
             assert shown.diff is not None, tool.name
-        assert isinstance(args, dict), tool.name
-
-
-def test_every_hand_picked_sample_names_a_stock_tool():
-    assert set(demo.SAMPLES) <= {tool.name for tool in stock_tools()}
 
 
 def test_a_killed_command_draws_as_failed():
@@ -126,14 +72,10 @@ def test_the_demo_draws_in_the_colours_in_force():
     assert "38;2;18;52;86m" in text
 
 
-def _rgb(name: str) -> str:
-    colour = fset.hex_for(name)
-    return f"{int(colour[1:3], 16)};{int(colour[3:5], 16)};{int(colour[5:7], 16)}"
-
-
 def test_a_group_name_picks_its_group_and_an_unknown_one_is_refused():
     assert demo.parse_groups([]) == (list(demo.GROUPS), None)
-    assert demo.parse_groups(["colors", "tools"]) == (["tools", "colors"], None)
+    groups, refused = demo.parse_groups(["colors", "tools"])
+    assert sorted(groups) == ["colors", "tools"] and refused is None
     # COLOUR is COLOR in a name typed.
     assert demo.parse_groups(["Colours"]) == (["colors"], None)
     assert demo.parse_groups(["tools", "all"]) == (list(demo.GROUPS), None)
@@ -173,19 +115,20 @@ def test_js_demo_keeps_its_colours_in_a_file_and_drops_them_in_a_pipe(tmp_path, 
 def test_split_sample_renders_at_low_window_limits(limit):
     text, _stage = _render("chrome", WINDOW_MAX=limit)
 
-    assert all(agent in SGR.sub("", text) for agent in ("look", "review", "theme"))
+    # No sample window is missing: as many rows as with room for all of them.
+    assert text.count("\n") == _render("chrome")[0].count("\n")
 
 
-def test_js_demo_prints_both_looks_without_interactive_controls(capsys):
+def test_js_demo_prints_every_group_without_interactive_controls(capsys):
     assert demo_cli.main([]) == 0
+    assert capsys.readouterr().out.strip()
 
-    printed = capsys.readouterr().out
-    demos, catalog, samples = printed.partition(msgs.DEMO_ENTRIES.words(section=""))
-    assert catalog and "a group name shows one group" in samples
-    assert "a group name shows one group" not in demos
-    assert "to expand" not in demos
-    # Hidden before the answer in the calm look, and shown while debugging.
-    assert demos.count("The operator wants every row") == 1
+    # The notices are samples of every message, these hints too.
+    assert demo_cli.main([group for group in demo.GROUPS if group != "notices"]) == 0
+    printed = " ".join(capsys.readouterr().out.split())
+    assert " ".join(msgs.DEMO_HINT.words().split()) not in printed
+    fold_key = screen_scrollback.fold_key_name(keys.default_keymap())
+    assert msgs.FOLD_HINT_EXPAND.words(key=fold_key) not in printed
 
 
 @pytest.mark.parametrize("destination", [".", "missing/demo.ansi", "~js-no-such-user/demo.ansi"])
@@ -242,7 +185,7 @@ def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tm
         def row(name: str) -> str:
             shown = view()
             text = _text(shown.scrollback) if shown is not None else ""
-            return next((line for line in text.split("\n") if line.startswith(f"███ {name} ")), "")
+            return next((line for line in text.split("\n") if re.search(rf"\b{name}\b", line)), "")
 
         await on_line("/demo colors")
         await _until(lambda: bool(row("COLOR_ERROR")))

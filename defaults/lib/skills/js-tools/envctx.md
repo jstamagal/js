@@ -8,10 +8,10 @@
 - **The shell half:**
   1. Sets `JS_HOME` (default `~/.js`).
   2. Sets `JS_SECRET_PATTERNS` if it is unset: `$JS_HOME/etc/secret-patterns` when that exists, else `<dir of $0>/../defaults/etc/secret-patterns`.
-  3. Compiles the C half with `${CC:-cc} -O2 -x c "$0"` into `${ENVCTX_BIN:-$JS_HOME/var/cache/envctx.bin}`, atomically through a temp name and `mv`.
+  3. Compiles the C half with `${CC:-cc} -O2 -x c "$0"` into `$JS_HOME/var/cache/envctx.<checksum of envctx.c>.bin`, or into `$ENVCTX_BIN` when that is set, atomically through a temp name and `mv`.
   4. `exec`s the binary.
 - **Rebuilds happen only when** the binary is missing, or `envctx.c` is newer than it (`-nt`). A different `CC` does not trigger a rebuild.
-  - All checkouts and worktrees share one binary, so a worktree whose `envctx.c` is *older* but different runs the other checkout's build. After editing envctx in a worktree, delete `$JS_HOME/var/cache/envctx.bin`, or `touch tools/envctx.c`.
+  - Each version of `envctx.c` has its own binary, so an edit builds a new one and a checkout never runs another one's build. `ENVCTX_BIN` names one file for all of them.
   - Compiler errors are discarded. The only message is `envctx: build failed`. To see the real error, run `cc -x c tools/envctx.c -o /tmp/e`.
 - **Tool versions are cached** in `$JS_HOME/var/cache/envctx.tools.<hash>`, keyed by each tool's path, mtime and size.
 - **Cost, measured on a 32-core desktop:** about 5 ms warm, about 15 ms when the tool-version cache misses, about 0.25 s for a rebuild. Inside js, add one `sh -c` from prompt expansion.
@@ -75,10 +75,10 @@ Each line, in order:
 
 | Value | Set by | Covers |
 |---|---|---|
-| `repl` | `js/repl.py` `start_repl` | the interactive REPL |
+| `repl` | `js/repl.py` `start_repl`, `js/cli.py` `_run_headless` | the interactive REPL, an ACP client's turns |
 | `headless` | `js/cli.py` `_run_headless` | `-p`, piped stdin, `-f`, agent exchanges |
 
-- When `JS_MODE` is unset, the field is absent. That happens under ACP, `--bench`, `--commit`, or when envctx is run by hand.
+- When `JS_MODE` is unset, the field is absent. That happens under `js bench`, `js commit`, or when envctx is run by hand.
 - There is no `oneshot` or `-p` value. One-shot runs are `mode=headless`.
 - The variable is process-global and never cleared. Subagents and windows started from a REPL therefore also print `mode=repl`, even when the subagent itself runs headless work.
 - A prompt that should behave differently in one-shot runs should key on `mode=headless`.
@@ -117,11 +117,8 @@ Each line, in order:
 - phone numbers become `<phone>`
 - high-entropy tokens of 32–40 characters or more, containing a digit, become `<secret:Nb>`
 
-**Known flaw.** The `$HOME` fold in the scrubber does not check for a path boundary, so `/home/u2/x` becomes `~2/x`.
-
 ## Changing envctx
 
 - Edit `tools/envctx.c` and test it with `sh tools/envctx.c` from the checkout, setting `JS_MODE=headless` or `JS_MODE=repl` to see that field.
-- Make sure the build is fresh: delete `$JS_HOME/var/cache/envctx.bin` if the source mtime might not be newer.
 - Keep the shell half POSIX `sh`. The shell half is what lets `sh envctx.c` work.
 - The only stock callers are `defaults/etc/agents/defaultagent/02-env.md` and `defaults/etc/agents/slim/02-env.md`.

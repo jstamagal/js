@@ -2,7 +2,7 @@
 
 ## `-C DIR`
 
-`-C DIR` works in every mode (`-p`, REPL, `--commit`, `--bench`, …). js
+`-C DIR` works in every mode (`-p`, REPL, `js commit`, `js bench`, …). js
 has no plain "chdir" flag: for an unjailed start directory, `cd DIR && js`.
 
 Order in `cli._setup`: settings are read for DIR (so `-u`, `JAIL_BIND`,
@@ -140,7 +140,7 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
   `on_context` setting (JAIL_* included) is inherited.
 - **A chat started under `-C` is resumed in its jail**, however it is named:
   the picker, `--session`, `--last`, `--session-key`, `JS_SESSION` (also from a
-  `.env`) or a REPL `/session` switch. `-C` on the command line wins. The
+  `.env`) or a `/sessions search` switch. `-C` on the command line wins. The
   `Continue:` line names it too. `JAIL_BIND` is re-read from DIR's settings;
   `/jail add` binds return only under the same jail root.
 - `%%LOOP%%` and `--loop` repeats run in the jail of the run before them.
@@ -271,5 +271,5 @@ all · `--isolate` → a/b.
 - **Home mode** when cwd is the home, or holds it as `.js`, **or `--home`
   is on the command line**: missing layout dirs and an empty `jsrc`; copies
   no stock files. `-b` / `-a [DIR]` as above (refused while a chat is held).
-- `js init agent NAME` → `<home>/etc/agents/NAME/{agent.yaml,01-prompt.md}` (prompt empty unless `-p`; `-t/-m/-r/--max-tokens/--secondary-model` or `-j JSON` set agent.yaml keys)
+- `js agents new NAME` → `<home>/etc/agents/NAME/{agent.yaml,01-prompt.md}` (prompt empty unless `-p`; `-t/-m/-r/--max-tokens/--secondary-model` or `-j JSON` set agent.yaml keys)
   (`a/b` nests). Always the home.

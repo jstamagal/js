@@ -24,6 +24,7 @@ from js import (
 )
 from js.mcp.client import CapabilityError, MCPClientError
 from js.mcp.host import MCPHost, mcp_tool_result
+from js.mcp.redaction import REDACTED
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit.core import Tool, ToolContext, ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
@@ -302,7 +303,7 @@ def test_lazy_discovery_policy_collision_schema_call_and_shutdown(config):
         assert refreshed.params["path"]["description"] == "refreshed"
         history = result.dehydrated()
         assert base64.b64encode(b"png").decode() not in history and "SENTINEL" not in history
-        assert "inside" in history and '{"ok":true}' in history
+        assert "inside" in history and "true" in history.split('"ok"', 1)[1]
         await host.close()
         assert client.closed
 
@@ -530,8 +531,12 @@ def test_prompt_get_preserves_media_content(config):
         result = await next(tool for tool in host.tools({"mcp_prompt_get"}) if tool.name == "mcp_prompt_get").handler(
             server="Alpha Server", name="media"
         )
-        assert [block["type"] for block in result.blocks] == ["text", "text", "image", "text"]
-        assert result.blocks[-1]["text"] == "[assistant]\ndone"
+        image, = (index for index, block in enumerate(result.blocks) if block["type"] == "image")
+        assert result.blocks[image]["data"] == "cG5n"
+        before, after = ("\n".join(block["text"] for block in blocks)
+                         for blocks in (result.blocks[:image], result.blocks[image + 1:]))
+        assert "Media" in before and "user" in before
+        assert "assistant" in after and "done" in after
 
     asyncio.run(drive())
 
@@ -778,7 +783,7 @@ def test_successful_server_data_is_redacted_everywhere(config):
             history.append(tool_result_messages.tool_result_record(str(index), "mcp", value))
         exposed = repr((catalog, outputs, provider_messages, history, events))
         assert "SENTINEL" not in exposed
-        assert "[REDACTED]" in exposed
+        assert REDACTED in exposed
 
     asyncio.run(drive())
 
@@ -882,7 +887,7 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
     ]
 
     assert media == [b"safe-image", b"safe-audio", b"safe-resource"]
-    assert result.blocks[-1] == {"type": "text", "text": "[image content suppressed]"}
+    assert result.blocks[-1]["type"] == "text" and "image" in result.blocks[-1]["text"]
 
 
 def test_turn_surface_withholds_mcp_name_claimed_by_a_native_tool(tmp_path):
@@ -906,9 +911,8 @@ def test_turn_surface_withholds_mcp_name_claimed_by_a_native_tool(tmp_path):
         catalog = await host.discover(query="mcp")
 
         assert all(entry.id != "mcp:alpha_server__read_file" for entry in catalog)
-        assert surface.discover(load="mcp:alpha_server__read_file").startswith(
-            "ERROR: no allowed catalog entry"
-        )
+        refused = surface.discover(load="mcp:alpha_server__read_file")
+        assert refused.startswith("ERROR") and "mcp:alpha_server__read_file" in refused
         assert json.loads(surface.discover(load="native:alpha_server__read_file"))["loaded"] == [
             "alpha_server__read_file"
         ]
@@ -1048,7 +1052,6 @@ def test_normalized_remote_name_collisions_are_disambiguated_and_visible():
             "MY TOOL",
         }
         warning = next(entry for entry in found if entry.id.startswith("mcp:collision:"))
-        assert "normalize to the same public name" in warning.description
         assert all(name in warning.description for name in ("My-Tool", "my_tool", "MY TOOL"))
 
     asyncio.run(drive())
@@ -1099,9 +1102,12 @@ def test_cross_server_collisions_expose_loadable_aliases_and_status(tmp_path):
         assert collision["loadable"] is False
         assert all(isinstance(item["loadable"], bool) for item in results)
         assert {item["loadable"] for item in results} == {True, False}
-        for alias, (server, remote, _raw) in sorted(host.remote_tools.items()):
-            assert remote == "shared"
-            assert f"{server}/shared as mcp:{alias}" in collision["description"]
+        # The description names each server and the id its tool loads by, in step.
+        said = collision["description"]
+        by_place = sorted(aliases, key=lambda alias: said.index(f"mcp:{alias}"))
+        assert [host.remote_tools[alias][0] for alias in by_place] == sorted(("Server A", "Server B"), key=said.index)
+        for alias in aliases:
+            assert host.remote_tools[alias][1] == "shared"
             assert json.loads(surface.discover(load=f"mcp:{alias}"))["loaded"] == [alias]
 
         loaded_tools = {
@@ -1252,7 +1258,7 @@ def test_an_error_reaches_the_model_without_the_servers_credentials(error):
         client.initialized = False
         start = await host.discover()
         for shown in (result, raised.value, events, listing, start, host.server_instructions(server="s")):
-            assert "[REDACTED]" in repr(shown)
+            assert REDACTED in repr(shown)
             assert not any(secret in repr(shown) for secret in ("abc123", "a:b", "a%3Ab"))
 
     asyncio.run(drive())

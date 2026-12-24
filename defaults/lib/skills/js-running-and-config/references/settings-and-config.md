@@ -278,7 +278,7 @@ are read. `CLAUDE.md` is
 never read (add it to a `PROJECT_INSTRUCTION_FILES` entry to change that).
 Off with `--no-agents-md`, and also under `--chat`, `--you-are`,
 `--system-prompt-file`. A REPL session keeps the system prompt it started
-with; changed files on disk give the model a prompt-changed notice.
+with until `/agent NAME`; changed files on disk give the model a prompt-changed notice.
 
 ## Hooks
 
@@ -313,7 +313,7 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
 - any other non-zero exit, including 127 for a missing script: one
   `exec: CMD exited N` line, nothing queued, the tool call still runs.
 
-Outside the REPL (`-p`, pipe, `--commit`, swarm agents) only `on` lines
+Outside the REPL (`-p`, pipe, `js commit`, swarm agents) only `on` lines
 whose command stands alone are registered: `exec`, `name` and `stats`; output goes to stderr and queued reminders are
 dropped. Subagents answer only `tool_call` handlers.
 

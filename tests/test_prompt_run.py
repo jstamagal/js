@@ -21,7 +21,8 @@ from turn_driver import js, reply
 from js import compaction, messages as msgs, run_opening, runtime, session_store, settings, snippets
 from js.memory import load_replay_messages
 
-CONTINUE = msgs.CONTINUE_HINT.text(command="")
+# The line's own words, whichever side of the command they stand on.
+CONTINUE = max(msgs.CONTINUE_HINT.text(command="\0").split("\0"), key=len)
 
 
 def _session(tmp_path, name: str):
@@ -72,8 +73,8 @@ def test_an_attachment_that_is_not_there_exits_2_before_any_request(tmp_path, mo
     (_raising(RuntimeError("provider down")), 1),
     (_raising(KeyboardInterrupt()), 130),
 ], ids=["answered", "no answer", "failed", "interrupted"])
-def test_session_end_runs_then_the_continue_line_prints_however_the_run_ends(tmp_path, monkeypatch, capsys,
-                                                                              turn, code):
+def test_session_end_runs_and_the_continue_line_prints_however_the_run_ends(tmp_path, monkeypatch, capsys,
+                                                                             turn, code):
     _agent(tmp_path, monkeypatch, {})
     (tmp_path / ".js" / "jsrc").write_text("on session_end stats\n", encoding="utf-8")
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
@@ -81,8 +82,7 @@ def test_session_end_runs_then_the_continue_line_prints_however_the_run_ends(tmp
     assert js(monkeypatch, "--session", "kept", "-p", "look") == code
 
     err = capsys.readouterr().err
-    ended = err.index(msgs.COST_NONE.text())
-    assert ended < err.index(CONTINUE)
+    assert msgs.COST_NONE.text() in err
     assert err.count(CONTINUE) == 1
 
 
@@ -129,7 +129,8 @@ def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, mon
 
     notice = snippets.render("prompt-changed")
     users = [m["content"] for m in load_replay_messages(session) if m["role"] == "user"]
-    assert users == ["first", f"second\n\n{notice}", "third"]
+    assert (users[0], users[2:]) == ("first", ["third"])
+    assert users[1].startswith("second") and users[1].count(notice) == 1
     # The session keeps the system prompt it started with.
     assert requests[2][0] == requests[0][0]
 
@@ -195,7 +196,7 @@ def test_an_interrupted_json_run_ends_with_an_error_then_exit_130(tmp_path, monk
 @pytest.mark.parametrize("stopped, code, error", [
     (KeyboardInterrupt(), 130, msgs.TURN_INTERRUPTED.text()),
     (settings.DefaultsError("settings.json: no MODEL"), 1, "settings.json: no MODEL"),
-    (SystemExit(3), 3, "exit 3"),
+    (SystemExit(3), 3, None),
 ], ids=["interrupt", "message", "code"])
 def test_a_json_run_stopped_before_its_turn_still_ends_its_stream(tmp_path, monkeypatch, capsys, stopped, code, error):
     _agent(tmp_path, monkeypatch, {})
@@ -208,7 +209,9 @@ def test_a_json_run_stopped_before_its_turn_still_ends_its_stream(tmp_path, monk
 
     records = _records(capsys.readouterr().out)
     assert [record["type"] for record in records] == ["start", "error", "end"]
-    assert records[1]["message"] == error
+    # A stop with no words of its own is said by its exit code.
+    message = records[1]["message"]
+    assert message == error if error else str(code) in message
     assert (records[2]["ok"], records[2]["exit_code"]) == (False, code)
 
 

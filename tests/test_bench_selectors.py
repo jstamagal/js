@@ -1,16 +1,18 @@
-"""--bench SELECTOR: which benchmarks a selector names, the order repeated
---bench flags run in, and resuming a run that ended early."""
+"""js bench SELECTOR...: which benchmarks a selector names, the order several
+selectors run in, and resuming a run that ended early."""
 
 from __future__ import annotations
 
+import csv
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 
 import pytest
 
-from js import bench, cli, memory, session_store
+from js import bench, cli, memory, messages as msgs, session_store, snippets
 
 
 def _agent(name: str, numbers, *, prompt_only: bool = False) -> Path:
@@ -63,7 +65,7 @@ def _picked(selectors) -> list[tuple[str, list[str]]]:
     (["codebench:1"], [("codebench", ["01"])]),
     # Spaces around items, and an item of the same agent joining its block.
     ([" codebench3:01 , codebench3:03 "], [("codebench3", ["01", "03"])]),
-    # Several --bench flags run in the order given.
+    # Several selectors run in the order given.
     (["codebench3:02", "benchmarks/web-art:01"], [("codebench3", ["02"]), ("benchmarks/web-art", ["01"])]),
 ])
 def test_selector_names_the_benchmarks(bucket, selectors, expected):
@@ -84,17 +86,20 @@ def test_a_glob_with_no_agent_that_has_benchmarks_is_an_error(bucket):
 
 
 def test_a_named_agent_without_benchmarks_is_an_error(bucket):
-    with pytest.raises(ValueError, match="'benchmarks/notes' has no NN-benchmark.md"):
+    with pytest.raises(ValueError, match=re.escape(msgs.NO_BENCHMARKS.text(agent="benchmarks/notes"))):
         bench.select(["benchmarks/notes"])
-    with pytest.raises(ValueError, match="unknown agent 'nowhere'"):
+    # An agent that does not exist is not said to have no benchmarks.
+    with pytest.raises(ValueError, match="nowhere") as caught:
         bench.select(["nowhere"])
+    assert str(caught.value) != msgs.NO_BENCHMARKS.text(agent="nowhere")
 
 
 @pytest.mark.parametrize("pick", ["03-06", "3-6"])
 def test_a_dash_range_is_refused_with_the_dotted_form(bucket, pick):
     with pytest.raises(ValueError) as caught:
         bench.select([f"codebench:{pick}"])
-    assert pick.replace("-", "..") in str(caught.value)
+    assert str(caught.value) == msgs.BENCH_PICK_DASH.text(
+        item=f"codebench:{pick}", pick=pick, range=pick.replace("-", ".."))
 
 
 @pytest.mark.parametrize("pick", ["", "x", "03..", "..05", "03...05", "03,05"])
@@ -119,7 +124,7 @@ def test_a_pick_that_matches_no_file_names_the_agent_and_its_numbers(bucket):
     with pytest.raises(ValueError) as caught:
         bench.select(["codebench3:04..09"])
     assert "codebench3" in str(caught.value)
-    assert "01, 02, 03" in str(caught.value)
+    assert all(number in str(caught.value) for number in ("01", "02", "03"))
     with pytest.raises(ValueError, match="benchmarks/games"):
         bench.select(["benchmarks/*:03"])
 
@@ -130,7 +135,7 @@ def test_duplicate_numbers_make_a_pick_ambiguous(bucket):
     with pytest.raises(ValueError) as caught:
         bench.select(["dupes:01"])
     assert "02-case-2-benchmark" in str(caught.value) and "02-other-benchmark" in str(caught.value)
-    # Without a pick every file runs, as a plain --bench always has.
+    # Without a pick every file runs, as a plain js bench always has.
     assert len(bench.select(["dupes"])[0].benchmarks) == 3
 
 
@@ -162,8 +167,8 @@ def _record_turns(monkeypatch, *, interrupt: str | None = None, fail: str | None
 
 def test_repeated_bench_flags_run_one_after_another_in_order(bucket, monkeypatch, tmp_path):
     seen = _record_turns(monkeypatch)
-    assert cli.main(["--bench", "codebench3:02", "--bench", "benchmarks/web-art:01,codebench3:01",
-                     "--bench", "codebench3:01", "-m", "offline-test-model", "-q",
+    assert cli.main(["bench", "codebench3:02", "benchmarks/web-art:01,codebench3:01",
+                     "codebench3:01", "-m", "offline-test-model", "-q",
                      "--stats-json", "stats.json"]) == 0
     assert [call["last"] for call in seen] == [
         "codebench3 case 02", "benchmarks/web-art case 01", "codebench3 case 01", "codebench3 case 01"]
@@ -183,21 +188,23 @@ def test_repeated_bench_flags_run_one_after_another_in_order(bucket, monkeypatch
 
 def test_a_bad_selector_runs_nothing(bucket, monkeypatch, capsys):
     seen = _record_turns(monkeypatch)
-    assert cli.main(["--bench", "codebench3", "--bench", "codebench:3-6", "-q"]) == 2
+    assert cli.main(["bench", "codebench3", "codebench:3-6", "-q"]) == 2
     assert seen == []
-    assert "3..6" in capsys.readouterr().err
+    assert msgs.BENCH_PICK_DASH.text(item="codebench:3-6", pick="3-6", range="3..6") in capsys.readouterr().err
+
+
+# The line that gives the command that resumes a run, however it is worded.
+_RESUME = re.compile(re.escape(msgs.RESUME_HINT.line(colour=False, command="\0")).replace("\0", "(js .*)"))
 
 
 def _resume_command(err: str) -> list[str]:
-    (line,) = [line for line in err.splitlines() if "Resume: " in line]
-    words = shlex.split(line.split("Resume: ", 1)[1])
-    assert words[0] == "js"
-    return words[1:]
+    (command,) = _RESUME.findall(err)
+    return shlex.split(command)[1:]
 
 
 def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_path, capsys):
     seen = _record_turns(monkeypatch, interrupt="codebench case 04")
-    first = ["--bench", "codebench:02..05", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
+    first = ["bench", "codebench:02..05", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
              "--stats-json", "stats.json", "--stats-csv", "stats.csv"]
     assert cli.main(first) == 130
     assert [call["last"] for call in seen] == ["codebench case 02", "codebench case 03", "codebench case 04"]
@@ -206,7 +213,7 @@ def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_pa
     resume = _resume_command(capsys.readouterr().err)
     run = json.loads((tmp_path / "stats.json").read_text())["session"]
     assert resume[resume.index("--session") + 1] == run
-    assert resume[:2] == ["--bench", "codebench:02..05"]
+    assert resume[:2] == ["bench", "codebench:02..05"]
     assert "--stats-json" in resume and "BENCH_FRESH_DIR=benchmark" in resume
 
     seen.clear()
@@ -215,7 +222,7 @@ def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_pa
     # its own directory; 05 runs fresh.
     continued, fresh = seen
     assert continued["history"][:2] == ["codebench case 04", "half an answer"]
-    assert len(continued["history"]) == 3 and "interrupted" in continued["last"]
+    assert len(continued["history"]) == 3 and continued["last"] == snippets.render("bench-resume")
     assert continued["cwd"] == Path(interrupted["directory"])
     assert fresh["last"] == "codebench case 05" and fresh["history"] == ["codebench case 05"]
     payload = json.loads((tmp_path / "stats.json").read_text())
@@ -225,21 +232,21 @@ def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_pa
     assert all(row["ok"] for row in rows.values())
     assert [rows[n]["resumed"] for n in rows] == [False, False, True, False]
     assert rows["04"]["session"] == interrupted["session"]
-    csv_rows = (tmp_path / "stats.csv").read_text().splitlines()
-    assert csv_rows[0].endswith(",agent,resumed")
-    assert [line.rsplit(",", 1)[1] for line in csv_rows[1:]] == ["False", "False", "True", "False"]
+    csv_rows = list(csv.DictReader((tmp_path / "stats.csv").read_text().splitlines()))
+    assert [(row["agent"], row["resumed"]) for row in csv_rows] == [
+        ("codebench", "False"), ("codebench", "False"), ("codebench", "True"), ("codebench", "False")]
     # The continued chat keeps the interrupted work, then the rest of its turn.
     chat = session_store.project_folder(tmp_path) / rows["04"]["session"] / "session.jsonl"
     contents = [message["content"] for message in memory.load_replay_messages(chat)]
     assert contents[:2] == ["codebench case 04", "half an answer"]
     assert contents[-1].startswith("answer to")
     assert memory.bench_result(chat)["resumed"] is True
-    assert "Resume: " not in capsys.readouterr().err
+    assert not _RESUME.search(capsys.readouterr().err)
 
 
 def test_a_failed_benchmark_is_continued_and_the_rest_left_alone(bucket, monkeypatch, tmp_path, capsys):
     seen = _record_turns(monkeypatch, fail="codebench3 case 02")
-    assert cli.main(["--bench", "codebench3", "-q", "--stats-json", "stats.json"]) == 1
+    assert cli.main(["bench", "codebench3", "-q", "--stats-json", "stats.json"]) == 1
     # A provider error ends that benchmark, not the run.
     assert [call["last"] for call in seen] == ["codebench3 case 01", "codebench3 case 02", "codebench3 case 03"]
     resume = _resume_command(capsys.readouterr().err)
@@ -254,18 +261,20 @@ def test_a_failed_benchmark_is_continued_and_the_rest_left_alone(bucket, monkeyp
 
 def test_session_names_a_bench_run_or_is_refused(bucket, monkeypatch, capsys):
     seen = _record_turns(monkeypatch)
-    assert cli.main(["--bench", "codebench3", "-q", "--session", "bench-2020-01-01-00-00"]) == 2
-    assert cli.main(["--bench", "codebench3", "-q", "--session", "not-a-run"]) == 2
+    assert cli.main(["bench", "codebench3", "-q", "--session", "bench-2020-01-01-00-00"]) == 2
+    assert cli.main(["bench", "codebench3", "-q", "--session", "not-a-run"]) == 2
     assert seen == []
-    assert "no bench run" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert msgs.BENCH_RUN_NOT_FOUND.words(session="bench-2020-01-01-00-00") in err
+    assert msgs.BENCH_RUN_NOT_FOUND.words(session="not-a-run") in err
 
 
 def test_a_finished_run_resumed_runs_nothing_again(bucket, monkeypatch, tmp_path):
     seen = _record_turns(monkeypatch)
-    assert cli.main(["--bench", "codebench3:01..02", "-q", "--stats-json", "stats.json"]) == 0
+    assert cli.main(["bench", "codebench3:01..02", "-q", "--stats-json", "stats.json"]) == 0
     run = json.loads((tmp_path / "stats.json").read_text())["session"]
     seen.clear()
-    assert cli.main(["--bench", "codebench3", "-q", "--stats-json", "stats.json", "--session", run]) == 0
+    assert cli.main(["bench", "codebench3", "-q", "--stats-json", "stats.json", "--session", run]) == 0
     # The selector grew: only the benchmark the run has not got runs.
     assert [call["last"] for call in seen] == ["codebench3 case 03"]
     rows = json.loads((tmp_path / "stats.json").read_text())["benchmarks"]
@@ -278,6 +287,6 @@ def test_lock_takes_each_agent_a_selector_runs(bucket, monkeypatch):
     locked = []
     monkeypatch.setattr(agent_lock, "acquire", locked.append)
     _record_turns(monkeypatch)
-    assert cli.main(["--lock", "--bench", "benchmarks/web*:01", "--bench", "benchmarks/web-art:02", "-q",
+    assert cli.main(["bench", "benchmarks/web*:01", "benchmarks/web-art:02", "--lock", "-q",
                      "--stats-json", "stats.json"]) == 0
     assert locked == ["benchmarks/web-art", "benchmarks/web-teaching"]

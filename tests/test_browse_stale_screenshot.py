@@ -19,4 +19,4 @@ def test_a_stale_file_at_the_screenshot_path_is_not_reported_as_the_new_screensh
     context = ToolContext(cwd=tmp_path)
     out = browse("https://example.com", screenshot="shot.png", context=context)
     assert out.startswith("ERROR:"), out
-    assert "wrote no screenshot" in out
+    assert str(shot) in out

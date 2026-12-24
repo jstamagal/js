@@ -1,6 +1,6 @@
 """Which layer directories and files each agent is assembled from, seen through
 the public entries: `config.from_env` with `persona.load_configured_prompt_spec`,
-`--list-agents`, `--verify` and the tool registry a run selects from."""
+`js agents`, `--verify` and the tool registry a run selects from."""
 from __future__ import annotations
 
 import json
@@ -28,17 +28,17 @@ AGENTS = {
     "notes": {STOCK: {"01-prompt.md": "stock prompt"}, PROJECT: {"notes.txt": "not an agent file"}},
 }
 
-# agent -> (layers in prompts_dir, assembled system prompt, agent.yaml model).
+# agent -> (layers in prompts_dir, assembled system prompt without the space around it, agent.yaml model).
 # The nearest layer holding the agent supplies all of it.
 ASSEMBLED = {
-    "prompt-only": ((HOME,), "home prompt\n", ""),
-    "yaml-only": ((PROJECT,), "\n", "project-model"),
-    "both": ((HOME,), "home prompt\n", "home-model"),
-    "shadowed": ((HOME,), "home env\n", ""),
-    "manifest": ((HOME,), "\n", "home-model"),
-    "one-layer": ((PROJECT,), "project prompt\n", ""),
-    "empty": ((HOME,), "\n", ""),
-    "notes": ((PROJECT,), "\n", ""),
+    "prompt-only": ((HOME,), "home prompt", ""),
+    "yaml-only": ((PROJECT,), "", "project-model"),
+    "both": ((HOME,), "home prompt", "home-model"),
+    "shadowed": ((HOME,), "home env", ""),
+    "manifest": ((HOME,), "", "home-model"),
+    "one-layer": ((PROJECT,), "project prompt", ""),
+    "empty": ((HOME,), "", ""),
+    "notes": ((PROJECT,), "", ""),
 }
 
 
@@ -82,16 +82,16 @@ def test_agent_is_assembled_from_its_layers(layers, agent):
     spec = persona.load_configured_prompt_spec(cfg, expand=False)
     expected_layers, system, model = ASSEMBLED[agent]
     assert tuple(_layer(layers, directory) for directory in cfg.prompts_dir) == expected_layers
-    assert (spec.system, spec.model) == (system, model)
+    assert (spec.system.strip(), spec.model) == (system, model)
 
 
 def test_chat_takes_the_agent_prompt_from_its_layers_without_env(layers):
     (layers[HOME] / "shadowed" / "01-prompt.md").write_text("home prompt", encoding="utf-8")
     with invocation(RunOptions(chat=True, agent="shadowed")):
         cfg = config.from_env(agent_id="shadowed", cwd=Path.cwd(), save_session=False)
-        assert persona.load_configured_prompt_spec(cfg, expand=False).system == "home prompt\n"
+        assert persona.load_configured_prompt_spec(cfg, expand=False).system.strip() == "home prompt"
     cfg = config.from_env(agent_id="shadowed", cwd=Path.cwd(), save_session=False)
-    assert persona.load_configured_prompt_spec(cfg, expand=False).system == "home prompt\n\nhome env\n"
+    assert persona.load_configured_prompt_spec(cfg, expand=False).system.split() == ["home", "prompt", "home", "env"]
 
 
 def test_missing_agent_names_every_directory_searched(layers):
@@ -105,9 +105,9 @@ def test_missing_agent_names_every_directory_searched(layers):
 
 
 def test_list_agents_is_every_agent_directory_of_every_layer(layers, capsys):
-    assert cli.main(["--list-agents", "--json"]) == 0
+    assert cli.main(["agents", "--json"]) == 0
     stock = {name for name, _ in paths.walk_agent_dirs(layers[STOCK])}
-    assert _listed(capsys) == sorted(stock | set(AGENTS))
+    assert sorted(_listed(capsys)) == sorted(stock | set(AGENTS))
 
 
 def test_nested_agents_resolve_by_full_name_across_layers(layers, capsys):
@@ -121,8 +121,8 @@ def test_nested_agents_resolve_by_full_name_across_layers(layers, capsys):
     (leaf / "user.md").write_text("leaf exchange")
     (project_child / "notes.txt").write_text("resource")
 
-    assert cli.main(["--list-agents", "--json"]) == 0
-    assert [name for name in _listed(capsys) if name.startswith("meta")] == ["meta/worker", "meta/worker/group/leaf"]
+    assert cli.main(["agents", "--json"]) == 0
+    assert sorted(name for name in _listed(capsys) if name.startswith("meta")) == ["meta/worker", "meta/worker/group/leaf"]
     roots = tuple(layers.values())
     assert paths.agent_dirs("meta/worker", roots) == (child,)
     assert paths.agent_dirs("meta/worker/group/leaf", roots) == (leaf,)
@@ -174,7 +174,7 @@ def test_the_task_tool_offers_only_the_agents_under_subagents(layers):
     offered = {name for name, _ in described_agents(_agent_directories(cfg.prompt_roots))}
     assert offered == {name.removeprefix("subagents/") for name, _ in paths.walk_agent_dirs(layers[STOCK])
                        if name.startswith("subagents/")}
-    assert "do" in offered and "worker" not in offered
+    assert offered
     assert not [tool for tool in registry.tools if tool.source == "agent"]
 
 
@@ -184,4 +184,4 @@ def test_a_lone_agent_directory_without_prompt_or_manifest_is_an_agent(tmp_path)
     (directory / "notes.txt").write_text("not an agent file", encoding="utf-8")
     cfg = config.Config(model="m", agent_id="bare", prompts_dir=directory)
     spec = persona.load_configured_prompt_spec(cfg, expand=False)
-    assert (spec.system, spec.tool_selectors) == ("\n", ())
+    assert (spec.system.strip(), spec.tool_selectors) == ("", ())

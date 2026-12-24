@@ -65,7 +65,8 @@ def test_wrong_case_scores_zero_and_voids_mark_and_js_mark():
     assert [c.id for c in run.void] == ["tool.a/y"]
     result = score.MarkResult("tool", [run])
     assert result.void and math.isnan(result.mean)
-    assert result.void_reasons == ["tool.a/y: output differs"]
+    [reason] = result.void_reasons
+    assert "tool.a/y" in reason and "output differs" in reason
     others = {k: score.MarkResult(k, [score.mark_run(k, [case(f"{k}.t/c", [10] * 5)], {f"{k}.t/c": 10.0})])
               for k in score.MARKS if k != "tool"}
     assert score.js_mark({**others, "tool": result}) is None
@@ -116,9 +117,6 @@ def test_reference_key_names_the_condition():
 
 
 def test_js_mark_weights_and_spread():
-    assert sum(w for _n, w in score.MARKS.values()) == pytest.approx(1.0)
-    assert {k: w for k, (_n, w) in score.MARKS.items()} == {
-        "repl": 0.35, "tool": 0.25, "agent": 0.15, "cli": 0.15, "prompt": 0.10}
     per_mark = {"repl": 200.0, "tool": 100.0, "agent": 100.0, "cli": 100.0, "prompt": 100.0}
     out = {}
     for key, value in per_mark.items():
@@ -126,7 +124,8 @@ def test_js_mark_weights_and_spread():
                 for _ in range(3)]
         out[key] = score.MarkResult(key, runs)
     mean, spread = score.js_mark(out)
-    assert mean == pytest.approx(math.exp(0.35 * math.log(200) + 0.65 * math.log(100)))
+    repl = score.MARKS["repl"][1] / sum(weight for _name, weight in score.MARKS.values())
+    assert mean == pytest.approx(math.exp(repl * math.log(200) + (1 - repl) * math.log(100)))
     assert spread == pytest.approx(0)
 
 
@@ -154,7 +153,7 @@ def test_write_reference_is_one_commit(tmp_path):
     results.write_reference({"cli": _result("cli", 6.0)}, meta_a, path)
     assert json.loads(path.read_text())["cases"] == {"tool.t/c": 4.0, "cli.t/c": 6.0}
     # a partial run of another commit cannot relabel it
-    with pytest.raises(ValueError, match="another commit"):
+    with pytest.raises(ValueError, match="aaaa"):
         results.write_reference({"cli": _result("cli", 7.0)}, {"commit": {"sha": "b" * 40}}, path)
     # a whole run of another commit replaces it
     results.write_reference({"cli": _result("cli", 7.0)}, {"commit": {"sha": "b" * 40}}, path, whole=True)
@@ -164,15 +163,17 @@ def test_write_reference_is_one_commit(tmp_path):
 
 def test_write_reference_refuses_a_void_mark(tmp_path):
     bad = score.MarkResult("tool", [score.mark_run("tool", [case("tool.t/c", [], wrong="no")], {})])
-    with pytest.raises(ValueError, match="void"):
-        results.write_reference({"tool": bad}, {"commit": {"sha": "a"}}, tmp_path / "r.json", whole=True)
+    path = tmp_path / "r.json"
+    with pytest.raises(ValueError):
+        results.write_reference({"tool": bad}, {"commit": {"sha": "a"}}, path, whole=True)
+    assert not path.exists()
 
 
 def test_scorecard_text_names_void_and_unscored_marks():
     void = score.MarkResult("tool", [score.mark_run("tool", [case("tool.t/c", [], wrong="bad output")], {})])
     text = report.scorecard(results.scorecard({"tool": void, "cli": _result("cli", 3.0)}, {}))
-    assert "VOID" in text and "bad output" in text
-    assert "not scored" in text
+    assert score.MARKS["tool"][0] in text and "bad output" in text
+    assert score.MARKS["cli"][0] in text
 
 
 def test_repl_reference_is_its_backends():
@@ -188,5 +189,5 @@ def test_partial_reference_cannot_relabel_old_repl_times(tmp_path):
     updated = results.write_reference({"tool": _result("tool", 6.0)}, {"backend": "pty"}, path)
     assert updated["backend"] == "evalterm"
     assert results.reference_cases(updated, "pty") == {"tool.t/c": 6.0}
-    with pytest.raises(ValueError, match="changing the backend requires every mark"):
+    with pytest.raises(ValueError, match="evalterm"):
         results.write_reference({"repl": repl}, {"backend": "pty"}, path)

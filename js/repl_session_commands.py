@@ -1,5 +1,5 @@
 """The REPL's session and conversation commands: /new, /stats, /copy, /view,
-/session, /name, /compact and /quit."""
+/sessions, /name, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from . import (
     output,
     paths,
     repl_settings_commands,
+    repl_shell_commands,
     resume_view,
     runtime,
     screen,
@@ -37,7 +38,7 @@ from . import (
     usage_display,
 )
 from .config import Config
-from .repl_state import Command, Outcome, ReplState
+from .repl_state import Outcome, ReplState
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
@@ -45,7 +46,7 @@ from .toolkit import task_jobs
 
 async def _name_auto(state: ReplState, cfg: Config) -> str | None:
     try:
-        title = await chat_title.title_now(state.config_for_turn(cfg), state.messages)
+        title = await chat_title.title_now(state.config_for_turn(state.config_now(cfg)), state.messages)
     except Exception as exc:  # noqa: BLE001
         return msgs.SESSION_AUTO_TITLE_FAILED.said(error=msgs.of_error(exc))
     if title is None:
@@ -74,11 +75,23 @@ def _cmd_name(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     return None
 
 
-async def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
+def opens_picker(arg: str) -> bool:
+    """Whether /sessions' ``arg`` is `search`, which may leave this chat; the
+    rest of the command only reads and names chats."""
+    return jsrc_line.first_word(arg)[0] == "search"
+
+
+def cmd_sessions(arg: str, state: ReplState, cfg: Config) -> Outcome:
+    if opens_picker(arg):
+        return _search_sessions(jsrc_line.first_word(arg)[1], state, cfg)
+    return repl_shell_commands.run("sessions", arg, state, cfg)
+
+
+async def _search_sessions(query: str, state: ReplState, cfg: Config) -> str | None:
     """Open the session picker. A chosen session other than this one ends the
     REPL, and js starts again in that session's directory, agent and model."""
     try:
-        choice = await asyncio.to_thread(session_picker.pick_session, Path.cwd(), query=arg)
+        choice = await asyncio.to_thread(session_picker.pick_session, Path.cwd(), query=query)
     except Exception as exc:  # noqa: BLE001
         return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
     if choice is None:
@@ -222,15 +235,15 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
         turn_surface.forget_unsaved()
         msgs.say(msgs.WIPE_NOTHING)
         return None
-    left, fresh = start_new_chat(state, cfg, cfg.agent_id)
+    left, fresh = start_new_chat(state, cfg)
     session_store.write_latest(cfg.agent_dir, fresh)
     msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
     return None
 
 
-def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Path]:
+def start_new_chat(state: ReplState, cfg: Config) -> tuple[Path, Path]:
     """Leave this saved chat as it is and end the REPL, js starting again in
-    a new chat of its kind in the same project, on ``agent``, with this run's
+    a new chat of its kind in the same project, on its agent, with this run's
     options (-m, --extra, --preset, ...: `command_line.run_option_words`);
     the chat left and the new one."""
     left = Path(cfg.session_file)
@@ -238,7 +251,7 @@ def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Pat
     fresh = session_store.claim(session_store.folder_for_chat(left), kind or "repl")
     active = jail.active()
     state.switch_session = session_picker.SessionTarget(
-        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=agent,
+        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=cfg.agent_id,
         jailed=active is not None, options=tuple(command_line.run_option_words(command_line.INVOKED)))
     state.running = False
     return left, fresh
@@ -286,7 +299,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
 
 async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str, forced: bool) -> str | None:
     try:
-        compact_cfg = state.config_for_turn(cfg)
+        compact_cfg = state.config_for_turn(state.config_now(cfg))
         with output.using_sink(output.sink_of(state.telemetry)):
             await conversation.compact_and_say(compact_cfg, state.system, state.messages, model=model, focus=focus,
                                                forced=forced, **compaction.compact_hooks(state, compact_cfg))
@@ -332,16 +345,3 @@ def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
         _append_closing_note(cfg, state, reminder)
     state.running = False
     return None
-
-
-COMMANDS: dict[str, Command] = {
-    "new": Command(_cmd_new, "new", msgs.CMD_NEW, turn_state=True),
-    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS, stands_alone=True, in_window=True),
-    "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY, in_window=True),
-    "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW, in_window=True),
-    "session": Command(_cmd_session, "session [query]", msgs.CMD_SESSION, turn_state=True),
-    "name": Command(_cmd_name, "name [title]", msgs.CMD_NAME, stands_alone=True),
-    "compact": Command(_cmd_compact, "compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT,
-                       turn_state=True, in_window=True),
-    "quit": Command(_cmd_quit, "quit [note]", msgs.CMD_QUIT),
-}

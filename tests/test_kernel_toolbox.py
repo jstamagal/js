@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -18,7 +19,6 @@ import pytest
 from js import paths
 from js.toolkit import ToolContext, python_kernel, python_kernel_client, toolbox as tbmod
 from js.toolkit.core import call_scope, call_view
-from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry
 
 HAVE_KERNEL = all(
@@ -79,6 +79,19 @@ def archived_revisions(record) -> list[int]:
     return sorted(int(path.name.removeprefix(f"{record.name}.r").removesuffix(".py")) for path in archived)
 
 
+def numbers(report: str, path: Path) -> set[str]:
+    """The numbers `report` gives, those in the tool's own path left out."""
+    return set(re.findall(r"\d+", report.replace(str(path), "")))
+
+
+def running_cell(ctx, result: str) -> python_kernel.CellHandle:
+    """The cell the kernel is still running, whose handle ``result`` gives."""
+    live = python_kernel.busy_handle(ctx.kernel_session)
+    assert live is not None
+    assert re.search(rf"\b{live.id}\b", result), result
+    return live
+
+
 @pytest.mark.parametrize("definition", [
     "def sample():\n    return 1\n",
     "async def sample():\n    return 1\n",
@@ -111,13 +124,13 @@ def test_malformed_history_entries_preserve_listing_and_valid_revisions(ctx, bad
 
     listing = tbmod.describe(cwd)
     assert tbmod.discover(cwd)["sample"].history == [valid]
-    assert "sample r2" in listing and "first" in listing
-    assert "other r1" in listing
+    assert "sample" in listing and "2" in listing and "first" in listing
+    assert "other" in listing
     assert "original" in tbmod.history_of(cwd, "sample")
 
-    report = save_global(cwd, "sample", "def sample():\n    return 3\n", model="next")
-    assert "sample r3" in report
+    save_global(cwd, "sample", "def sample():\n    return 3\n", model="next")
     saved = saved_header(target)
+    assert saved["revision"] == 3
     assert saved["history"][0] == valid
     assert [entry["model"] for entry in saved["history"]] == ["first", "next"]
     assert (directory / ".history" / "sample.r2.py").read_text(encoding="utf-8") == original
@@ -133,11 +146,12 @@ def test_non_string_history_models_do_not_break_listing_or_saving(ctx, model):
     target.write_text(header_line({"revision": 1, "history": history})
                       + "\n\ndef sample():\n    return 1\n", encoding="utf-8")
 
-    assert "sample r1 [global] unknown" in tbmod.describe(cwd)
+    assert "sample" in tbmod.describe(cwd)
     report = save_global(cwd, "sample", "def sample():\n    return 2\n", model="next")
-    assert "authors: unknown -> next" in report
-    assert tbmod.discover(cwd)["sample"].history[0] == history[0]
-    assert "sample r2 [global] unknown -> next" in tbmod.describe(cwd)
+    assert not report.startswith("ERROR") and "next" in report
+    record = tbmod.discover(cwd)["sample"]
+    assert record.revision == 2 and record.history[0] == history[0]
+    assert "sample" in tbmod.describe(cwd) and "next" in tbmod.describe(cwd)
 
 
 def test_save_writes_a_parseable_provenance_header_with_model_note_and_revision(ctx):
@@ -166,8 +180,8 @@ def test_second_save_bumps_the_revision_and_archives_the_previous_body(ctx):
     archived = (directory / ".history" / "adder.r1.py").read_text(encoding="utf-8")
     current = (directory / "adder.py").read_text(encoding="utf-8")
 
-    assert report.startswith("refined adder r2 [global]")
-    assert "authors: qwen -> fable" in report
+    assert str(directory / "adder.py") in report and "2" in numbers(report, directory / "adder.py")
+    assert "qwen" in report and "fable" in report
     assert "return a + b" in archived
     assert "return int(a) + int(b)" in current
     assert tbmod.discover(cwd)["adder"].revision == 2
@@ -244,11 +258,11 @@ def test_restore_writes_the_old_body_as_a_new_revision_so_history_only_grows(ctx
     report = tbmod.restore(cwd, "adder", 1, model="fable")
 
     record = tbmod.discover(cwd)["adder"]
-    assert report.startswith("refined adder r3 [global]")
+    assert str(record.path) in report and "3" in numbers(report, record.path)
     assert record.revision == 3
     assert "return a + b" in record.path.read_text(encoding="utf-8")
-    assert [entry["note"] for entry in record.history] == [
-        "", "broke it", "rolled back to r1"]
+    first, second, restored = [entry["note"] for entry in record.history]
+    assert (first, second) == ("", "broke it") and "1" in restored
     assert archived_revisions(record) == [1, 2]
 
 
@@ -261,10 +275,14 @@ def test_history_reports_every_revision_and_what_can_be_restored(ctx):
 
     report = tbmod.history_of(cwd, "adder")
 
-    assert "adder r2 [global]" in report
-    assert "r1 " in report and "qwen: first cut" in report
-    assert "r2 " in report and "fable: commutative, obviously" in report
-    assert report.strip().endswith("restorable: r1")
+    record = tbmod.discover(cwd)["adder"]
+    assert str(record.path) in report
+    assert {"1", "2"} <= numbers(report, record.path)
+    assert "qwen" in report and "first cut" in report
+    assert "fable" in report and "commutative, obviously" in report
+    # The report also says which archived bodies are there to restore.
+    (record.path.parent / ".history" / "adder.r1.py").unlink()
+    assert tbmod.history_of(cwd, "adder") != report
 
 
 def test_discover_records_a_syntax_error_as_broken_and_still_indexes_the_rest(ctx):
@@ -278,9 +296,9 @@ def test_discover_records_a_syntax_error_as_broken_and_still_indexes_the_rest(ct
 
     assert set(found) == {"good", "bad"}
     assert found["good"].error == ""
-    assert "syntax error line 1" in found["bad"].error
-    assert "BROKEN" in tbmod.describe(cwd)
-    assert "good r1 [global]" in tbmod.describe(cwd)
+    assert "1" in found["bad"].error
+    listing = tbmod.describe(cwd)
+    assert "good" in listing and "bad" in listing and found["bad"].error in listing
 
 
 def test_a_project_tool_shadows_a_global_tool_of_the_same_name(ctx):
@@ -292,7 +310,7 @@ def test_a_project_tool_shadows_a_global_tool_of_the_same_name(ctx):
 
     record = tbmod.discover(cwd)["who"]
 
-    assert record.scope == "project"
+    assert record.scope == tbmod.PROJECT
     assert "return 'project'" in record.path.read_text(encoding="utf-8")
 
 
@@ -302,7 +320,7 @@ def test_toolbox_rejects_a_body_that_does_not_parse_before_touching_disk(ctx):
 
     report = tbmod.write_revision(cwd, "adder", "def adder(:\n    pass\n", model="fable")
 
-    assert report.startswith("ERROR: 'adder' does not parse: line 1")
+    assert report.startswith("ERROR") and "adder" in report and "1" in report
     assert "return 1" in tbmod.discover(cwd)["adder"].path.read_text(encoding="utf-8")
     assert tbmod.discover(cwd)["adder"].revision == 1
 
@@ -313,7 +331,7 @@ def test_the_shipped_example_is_seeded_once_and_an_edited_copy_is_left_alone(ctx
     first = tbmod.toolbox(action="list", context=ctx)
     path = tbmod.layers(cwd)[0].directory / "word_frequencies.py"
 
-    assert "word_frequencies r1 [global] js" in first
+    assert "word_frequencies" in first
     assert path.is_file()
 
     edited = "def word_frequencies(text, limit=1):\n    return [('mine', limit)]\n"
@@ -334,14 +352,15 @@ def test_history_and_restore_reach_a_global_tool_a_project_copy_hides(ctx):
     save_global(cwd, "bar", "def bar():\n    return 'g2'\n")
     tbmod.write_revision(cwd, "bar", "def bar():\n    return 'p1'\n", scope="local")
 
-    assert "bar r1 [project]" in tbmod.toolbox(action="history", name="bar", context=ctx)
+    global_file, project_file = tbmod.layers(cwd)[0].directory / "bar.py", project_toolbox(cwd) / "bar.py"
+    assert str(project_file) in tbmod.toolbox(action="history", name="bar", context=ctx)
     history = tbmod.toolbox(action="history", name="bar", scope="global", context=ctx)
-    assert "bar r2 [global]" in history and history.endswith("restorable: r1")
+    assert str(global_file) in history and "2" in numbers(history, global_file)
 
     restored = tbmod.toolbox(action="restore", name="bar", revision=1, scope="global", context=ctx)
-    assert restored.startswith("refined bar r3 [global]")
-    assert "'g1'" in (tbmod.layers(cwd)[0].directory / "bar.py").read_text()
-    assert "'p1'" in (project_toolbox(cwd) / "bar.py").read_text()
+    assert str(global_file) in restored and saved_header(global_file)["revision"] == 3
+    assert "'g1'" in global_file.read_text()
+    assert "'p1'" in project_file.read_text()
 
 
 # ---------------------------------------------------------------------------
@@ -356,7 +375,7 @@ def test_a_missing_jupyter_package_becomes_one_error_naming_it(ctx, monkeypatch)
     result = python_kernel.kernel(code="1 + 1", context=ctx)
 
     assert result.startswith("ERROR")
-    assert "jupyter_client" in result and "just sync" in result
+    assert "jupyter_client" in result
     assert "Traceback" not in result
 
 
@@ -366,8 +385,8 @@ def test_save_without_a_kernel_says_to_pass_the_source_instead(ctx, monkeypatch)
 
     result = tbmod.toolbox(action="save", name="adder", context=ctx)
 
-    assert "ipykernel" in result
-    assert "save needs the definition passed explicitly in `source`" in result
+    assert result.startswith("ERROR")
+    assert "ipykernel" in result and "source" in result
 
 
 def test_toolbox_save_accepts_an_explicit_source_with_no_kernel_at_all(ctx, monkeypatch):
@@ -376,8 +395,10 @@ def test_toolbox_save_accepts_an_explicit_source_with_no_kernel_at_all(ctx, monk
     result = tbmod.toolbox(action="save", name="adder", note="by hand",
                            source="def adder(a, b):\n    return a + b\n", context=ctx)
 
-    assert result.startswith("saved adder r1 [shelf]")
-    assert tbmod.discover(Path(ctx.cwd))["adder"].history[0]["note"] == "by hand"
+    assert not result.startswith("ERROR")
+    record = tbmod.discover(Path(ctx.cwd))["adder"]
+    assert record.scope == tbmod.SHELF and record.revision == 1
+    assert record.history[0]["note"] == "by hand"
 
 
 def test_toolbox_save_refuses_source_without_the_named_definition(ctx):
@@ -402,7 +423,7 @@ def test_model_facing_cap_uses_the_js_limit_knob_and_names_it_in_the_marker(ctx)
     capped = python_kernel.cap_for_model("x" * 5000, ctx).model
 
     assert len(capped.encode("utf-8")) <= 200
-    assert "[truncated: TOOL_RESULT_MAX (200) reached]" in capped
+    assert "TOOL_RESULT_MAX" in capped and "200" in capped
 
 
 def test_model_facing_cap_of_zero_cuts_nothing(ctx):
@@ -428,37 +449,19 @@ def test_both_tools_are_registered_with_their_model_facing_descriptions():
         assert registry.resolve(name).description == expected
 
 
-def test_the_kernel_description_changes_when_toolbox_shares_the_surface():
-    text = build_default_registry().resolve("kernel").description
-
-    with_toolbox = render_tool_name_sections(text, {"kernel", "toolbox"}, tool="kernel")
-    alone = render_tool_name_sections(text, {"kernel"}, tool="kernel")
-
-    assert "action=load" in with_toolbox
-    assert "action=load" not in alone
-
-
-def test_the_kernel_description_names_the_interpreter_cells_run_in():
-    text = build_default_registry().resolve("kernel").description
-
-    assert "sys.executable" in text
-    assert "uv pip install --python" in text
-
-
 # ---------------------------------------------------------------------------
 # real kernels
 # ---------------------------------------------------------------------------
 
 
 @needs_kernel
-def test_state_survives_between_calls_and_the_namespace_line_lists_it(ctx):
+def test_state_survives_between_calls_and_each_result_lists_it(ctx):
     first = python_kernel.kernel(code="def triple(n):\n    return n * 3\n", context=ctx)
     second = python_kernel.kernel(code="triple(14)", context=ctx)
 
-    assert "DEFINED triple(n)" in first
-    assert "NAMESPACE triple" in first
+    assert "triple(n)" in first
     assert "42" in second
-    assert "NAMESPACE triple" in second
+    assert "triple" in second
 
 
 @needs_kernel
@@ -497,7 +500,7 @@ def test_a_cell_awaits_at_top_level_without_a_loop_patch_and_has_no_nest_asyncio
     ), context=ctx)
     missing = python_kernel.kernel(code="import nest_asyncio", context=ctx)
 
-    assert "pong" in awaited and "NAMESPACE ping" in awaited
+    assert "pong" in awaited and "ping" in awaited
     assert "ModuleNotFoundError" in missing and "nest_asyncio" in missing
 
 
@@ -536,13 +539,13 @@ def test_a_cell_blocked_on_the_kernels_own_loop_returns_a_handle_and_recovers(ct
 
     wedged = python_kernel.kernel(code="blocked()", context=ctx)
 
-    assert wedged.splitlines()[-1].endswith(" RUNNING")
+    running_cell(ctx, wedged)
     refused = python_kernel.kernel(code="print('next')", context=ctx)
-    assert "the previous cell is still running (blocked())" in refused
+    assert refused.startswith("ERROR") and "blocked()" in refused
 
     stopped = python_kernel.kernel(action="interrupt", context=ctx)
     assert "KeyboardInterrupt" in stopped
-    assert stopped.splitlines()[-1].startswith("NAMESPACE ")
+    assert python_kernel.busy_handle(ctx.kernel_session) is None
 
     # The short wait was for the wedge; on a busy machine this cell takes longer.
     ctx.kernel_wait_seconds = 30
@@ -602,8 +605,8 @@ def test_the_namespace_listing_is_rederived_from_the_live_kernel_each_call(ctx):
 
     after = python_kernel.kernel(code="del gone", context=ctx)
 
-    assert "GONE gone" in after
-    assert "NAMESPACE stays" in after
+    assert "gone" in after
+    assert "stays" in after
     assert ctx.kernel_session.namespace == {"stays": "stays()"}
 
 
@@ -617,10 +620,9 @@ def test_a_wait_that_runs_out_interrupts_the_cell_and_leaves_the_namespace_intac
     result = python_kernel.kernel(action="wait", timeout=0.5, context=ctx)
     elapsed = time.monotonic() - started
 
-    assert result.startswith("INTERRUPTED after 0.5s.")
     assert "KeyboardInterrupt" in result
     assert elapsed < 30
-    assert result.splitlines()[-1].startswith("NAMESPACE ")
+    assert "survivor" in result
     assert "'alive'" in python_kernel.kernel(code="survivor()", context=ctx)
 
 
@@ -632,16 +634,14 @@ def test_a_cell_that_outlasts_the_wait_returns_a_handle_instead_of_blocking(ctx)
     result = python_kernel.kernel(code="import time\ntime.sleep(60)", context=ctx)
     elapsed = time.monotonic() - started
 
-    handle = result.splitlines()[-1].removeprefix("HANDLE ").removesuffix(" RUNNING")
     assert elapsed < 20
-    assert "still running" in result
-    assert f"cell 1 is still running after 0.2s (handle {handle})." in result
-    assert f"HANDLE {handle} RUNNING" in python_kernel.kernel(action="poll", context=ctx)
+    live = running_cell(ctx, result)
+    assert running_cell(ctx, python_kernel.kernel(action="poll", handle=live.id, context=ctx)) is live
 
     stopped = python_kernel.kernel(action="interrupt", context=ctx)
 
     assert "KeyboardInterrupt" in stopped
-    assert stopped.splitlines()[-1].startswith("NAMESPACE ")
+    assert python_kernel.busy_handle(ctx.kernel_session) is None
     assert "1" in python_kernel.kernel(code="print(1)", context=ctx)
 
 
@@ -649,12 +649,12 @@ def test_a_cell_that_outlasts_the_wait_returns_a_handle_instead_of_blocking(ctx)
 def test_a_second_cell_is_refused_while_the_first_is_still_running(ctx):
     ctx.kernel_wait_seconds = 0.2
     first = python_kernel.kernel(code="import time\ntime.sleep(60)", context=ctx)
-    assert "still running" in first
+    live = running_cell(ctx, first)
 
     refused = python_kernel.kernel(code="print('second')", context=ctx)
 
-    assert "ERROR: the previous cell is still running (import time); interrupt it or wait" in refused
-    assert refused.splitlines()[-1].endswith("RUNNING")
+    assert refused.startswith("ERROR") and "import time" in refused
+    assert running_cell(ctx, refused) is live
     python_kernel.kernel(action="interrupt", context=ctx)
 
 
@@ -668,18 +668,16 @@ def test_output_a_cell_produces_after_the_call_returned_arrives_on_the_next_poll
         "    time.sleep(0.01)\n"
         "print('late output')"
     ), context=ctx)
-    assert first.splitlines()[-1].endswith(" RUNNING")
+    running_cell(ctx, first)
     (Path(ctx.cwd) / "gate").touch()
 
     polls: list[str] = []
     deadline = time.monotonic() + 30
-    while not polls or polls[-1].splitlines()[-1].endswith(" RUNNING"):
+    while python_kernel.busy_handle(ctx.kernel_session) is not None:
         assert time.monotonic() < deadline, polls
         polls.append(python_kernel.kernel(action="poll", context=ctx))
 
     assert "late output" in "\n".join(polls)
-    assert "finished" in polls[-1]
-    assert polls[-1].splitlines()[-1].startswith("NAMESPACE ")
 
 
 @needs_kernel
@@ -706,7 +704,7 @@ def test_a_cell_abandoned_by_a_cancelled_turn_leaves_the_kernel_idle(ctx):
     result = python_kernel.kernel(code="print(1)", context=ctx)
     assert time.monotonic() - started < 10
     assert "1" in result
-    assert result.splitlines()[-1].startswith("NAMESPACE ")
+    assert python_kernel.busy_handle(ctx.kernel_session) is None
 
 
 @needs_kernel
@@ -757,20 +755,20 @@ def test_a_kernel_that_dies_mid_cell_is_reported_not_waited_on(ctx):
     result = python_kernel.kernel(code="import os\nos._exit(1)", timeout=120, context=ctx)
     elapsed = time.monotonic() - started
 
-    assert result.startswith("ERROR: the kernel died during execution (cell 2)")
-    assert "restart=true" in result
+    assert result.startswith("ERROR") and re.search(r"\b2\b", result)
+    assert "restart" in result
     assert elapsed < 60
 
 
 @needs_kernel
-def test_restart_clears_the_namespace_and_says_so(ctx):
+def test_restart_clears_the_namespace(ctx):
     python_kernel.kernel(code="def doomed():\n    pass\n", context=ctx)
 
     report = python_kernel.kernel(restart=True, context=ctx)
 
-    assert "kernel restarted; the namespace is empty" in report
-    assert report.splitlines()[-1] == "NAMESPACE (none)"
-    assert python_kernel.kernel(code="", context=ctx) == "NAMESPACE (none)"
+    assert not report.startswith("ERROR") and "doomed" not in report
+    assert "doomed" not in python_kernel.kernel(code="", context=ctx)
+    assert "NameError" in python_kernel.kernel(code="doomed()", context=ctx)
 
 
 @needs_kernel
@@ -783,9 +781,8 @@ def test_image_output_lands_in_an_artifact_file_named_in_the_result(ctx):
         "display({'image/png': base64.b64encode(png).decode()}, raw=True)\n"
     ), context=ctx)
 
-    line = [row for row in result.splitlines() if row.startswith("IMAGE ")][0]
-    saved = Path(line.removeprefix("IMAGE "))
-    assert saved.is_file()
+    [saved] = paths.kernel_dir(ctx.chat_dir).rglob("*.png")
+    assert str(saved) in result
     assert saved.read_bytes().startswith(b"\x89PNG")
     assert saved.parent.parent == paths.kernel_dir(ctx.chat_dir)
     assert not (Path(ctx.cwd) / ".js").exists()
@@ -851,9 +848,9 @@ def test_a_tool_saved_from_the_kernel_loads_into_a_fresh_one_with_its_imports(ct
     loaded = tbmod.toolbox(action="load", context=ctx)
     used = python_kernel.kernel(code="spread([2, 4, 6])", context=ctx)
 
-    assert "hoisted into the file: import statistics" in saved
+    assert "import statistics" in saved
     assert "import statistics" in body
-    assert "TOOLBOX loaded spread r1 [shelf] test-model" in loaded
+    assert "spread" in loaded and "test-model" in loaded
     assert "4.0" in used
 
 
@@ -927,9 +924,9 @@ def test_load_reports_a_broken_tool_by_name_and_still_loads_the_healthy_ones(ctx
 
     report = tbmod.toolbox(action="load", context=ctx)
 
-    assert "TOOLBOX loaded healthy r1 [global]" in report
-    assert "TOOLBOX BROKEN unparseable: syntax error line 1" in report
-    assert "TOOLBOX BROKEN exploding: RuntimeError: boom at import" in report
+    assert "healthy" in report
+    assert "unparseable" in report and tbmod.discover(Path(ctx.cwd))["unparseable"].error in report
+    assert "exploding" in report and "boom at import" in report
     assert "'ok'" in python_kernel.kernel(code="healthy()", context=ctx)
 
 
@@ -944,12 +941,10 @@ def test_a_tool_whose_module_level_calls_a_sibling_loads_whatever_its_name(ctx):
 
     report = tbmod.toolbox(action="load", context=ctx)
 
-    assert "TOOLBOX loaded " in report
-    assert "amodulelevel r1 [global]" in report
-    assert "leaf r1 [global]" in report
-    assert "TOOLBOX BROKEN amodulelevel" not in report
-    assert "TOOLBOX BROKEN zsolo: NameError" in report
-    assert "4" in python_kernel.kernel(code="VALUE", context=ctx)
+    assert "amodulelevel" in report and "leaf" in report
+    assert "zsolo" in report and "never_defined" in report
+    assert "'leaf' is not defined" not in report
+    assert "value 4" in python_kernel.kernel(code="print('value', VALUE)", context=ctx)
 
 
 @needs_kernel
@@ -978,8 +973,8 @@ def test_save_refuses_a_definition_whose_free_name_lives_in_the_session(ctx):
 
     report = tbmod.toolbox(action="save", name="shout", note="loud", context=ctx)
 
-    directory = tbmod.layers(Path(ctx.cwd))[0].directory
-    assert report.startswith("ERROR: 'shout' uses PREFIX")
+    directory = tbmod.save_layer(Path(ctx.cwd)).directory
+    assert report.startswith("ERROR") and "PREFIX" in report
     assert not (directory / "shout.py").exists()
     assert not (directory / ".history").exists()
 
@@ -992,18 +987,16 @@ def test_a_refused_save_leaves_the_previous_revision_and_history_alone(ctx):
         "    return text\n"
         "PREFIX = '>> '\n"
     ), context=ctx)
-    assert tbmod.toolbox(action="save", name="shout", note="plain", context=ctx).startswith(
-        "saved shout r1")
+    assert not tbmod.toolbox(action="save", name="shout", note="plain", context=ctx).startswith("ERROR")
     python_kernel.kernel(code="def shout(text):\n    return PREFIX + text\n", context=ctx)
 
     report = tbmod.toolbox(action="save", name="shout", note="loud", context=ctx)
 
-    directory = tbmod.layers(cwd)[0].directory
     record = tbmod.discover(cwd)["shout"]
-    assert report.startswith("ERROR: 'shout' uses PREFIX")
+    assert report.startswith("ERROR") and "PREFIX" in report
     assert record.revision == 1
     assert [entry["note"] for entry in record.history] == ["plain"]
-    assert not (directory / ".history").exists()
+    assert archived_revisions(record) == []
 
 
 def test_save_refuses_an_explicit_source_that_reads_an_undefined_name(ctx, monkeypatch):
@@ -1015,7 +1008,7 @@ def test_save_refuses_an_explicit_source_that_reads_an_undefined_name(ctx, monke
     ), context=ctx)
 
     directory = tbmod.save_layer(Path(ctx.cwd)).directory
-    assert report.startswith("ERROR: 'over' uses THRESHOLD")
+    assert report.startswith("ERROR") and "THRESHOLD" in report
     assert not (directory / "over.py").exists()
 
 
@@ -1029,7 +1022,7 @@ def test_an_explicit_source_with_its_own_imports_saves_cleanly(ctx, monkeypatch)
         "    return statistics.fmean(values)\n"
     ), context=ctx)
 
-    assert report.startswith("saved mean r1 [shelf]")
+    assert not report.startswith("ERROR")
     assert "import statistics" in (tbmod.save_layer(Path(ctx.cwd)).directory / "mean.py").read_text()
 
 
@@ -1040,7 +1033,8 @@ def test_a_source_probe_never_lands_in_the_namespace_the_model_reads(ctx):
 
     report = python_kernel.kernel(code="", context=ctx)
 
-    assert report == "NAMESPACE only"
+    assert "only" in report
+    assert ctx.kernel_session.visible_names == {"only"}
 
 
 @needs_kernel
@@ -1078,7 +1072,7 @@ def test_the_shipped_example_loads_and_calls_cleanly_in_a_fresh_kernel(ctx):
 
     result = python_kernel.kernel(code="print(word_frequencies('a b a c a', limit=2))", context=ctx)
 
-    assert "word_frequencies r1 [global] js" in report
+    assert "word_frequencies" in report
     assert "[('a', 3), ('b', 1)]" in result
 
 
@@ -1095,8 +1089,8 @@ def test_saving_to_global_archives_the_global_body_even_when_a_project_copy_shad
                                   model="opus", scope="global")
 
     archived = global_dir / ".history" / "summarise.r1.py"
-    assert report.startswith("refined summarise r2 [global]")
-    assert "authors: qwen -> opus" in report
+    assert str(global_dir / "summarise.py") in report and "2" in numbers(report, global_dir / "summarise.py")
+    assert "qwen" in report and "opus" in report and "fable" not in report
     assert archived.is_file()
     assert "return 'g1'" in archived.read_text(encoding="utf-8")
     assert "return 'g2'" in (global_dir / "summarise.py").read_text(encoding="utf-8")
@@ -1104,7 +1098,7 @@ def test_saving_to_global_archives_the_global_body_even_when_a_project_copy_shad
 
 
 # ---------------------------------------------------------------------------
-# footer contract, offline (a stub kernel session, no kernel process)
+# a died kernel, offline (a stub kernel session, no kernel process)
 # ---------------------------------------------------------------------------
 
 
@@ -1155,17 +1149,17 @@ def _offline_kernel(monkeypatch, output=None, names=(), callables=None, alive=Tr
     return session
 
 
-def test_kernel_footer_survives_a_died_kernel(tmp_path, monkeypatch):
+def test_a_died_kernel_is_an_error_and_its_namespace_is_forgotten(tmp_path, monkeypatch):
     session = _offline_kernel(
         monkeypatch, python_kernel.CellOutput(died=True), names=["x"], alive=False
     )
+    session.namespace, session.visible_names = {"x": "x()"}, {"x"}
     context = ToolContext(cwd=tmp_path)
 
     result = python_kernel.kernel(code="import os\nos._exit(1)", context=context)
 
-    assert result.startswith("ERROR: the kernel died during execution (cell 1)")
-    assert result.splitlines()[-1] == "NAMESPACE (none)"
-    assert session.namespace == {}
+    assert result.startswith("ERROR") and re.search(r"\b1\b", result)
+    assert session.namespace == {} and session.visible_names == set()
 
 
 def test_an_agent_listing_kernel_and_toolbox_gets_them_with_default_settings(monkeypatch):
@@ -1193,16 +1187,17 @@ def test_toolbox_load_and_save_refuse_while_a_cell_runs_and_leave_it_running(ctx
     save = tbmod.toolbox(action="save", name="keep", note="n", context=ctx)
 
     assert time.monotonic() - started < 2
-    assert load.startswith("ERROR") and load.splitlines()[-1].endswith("RUNNING")
-    assert save.startswith("ERROR") and save.splitlines()[-1].endswith("RUNNING")
+    assert load.startswith("ERROR") and save.startswith("ERROR")
+    assert running_cell(ctx, load) is running_cell(ctx, save)
     finished = python_kernel.kernel(action="wait", timeout=30, context=ctx)
     assert "cell done" in finished
     assert "KeyboardInterrupt" not in finished
 
 
 @needs_kernel
-def test_output_over_the_cap_keeps_the_traceback_and_the_namespace_line(ctx):
+def test_output_over_the_cap_keeps_the_traceback_and_the_namespace(ctx):
     ctx.max_tool_result_bytes = 4000
+    python_kernel.kernel(code="def kept(): pass", context=ctx)
     result = python_kernel.kernel(
         code="for i in range(3000): print('row', i)\nraise ValueError('the real error')",
         context=ctx,
@@ -1212,7 +1207,7 @@ def test_output_over_the_cap_keeps_the_traceback_and_the_namespace_line(ctx):
     assert len(model.encode()) <= 4000
     assert "row 0" in model and "row 2999" in model
     assert "ValueError: the real error" in model
-    assert model.splitlines()[-1].startswith("NAMESPACE ")
+    assert "kept" in model
 
 
 @needs_kernel

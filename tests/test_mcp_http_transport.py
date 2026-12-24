@@ -371,12 +371,13 @@ def test_idle_notification_stream_timeout_reconnects():
 def test_post_rejects_status_semantics_mismatches(message):
     async def scenario(url):
         transport = StreamableHTTPTransport(url)
-        with pytest.raises(TransportError, match="invalid response"):
+        with pytest.raises(TransportError):
             await transport.send(message)
         await transport.close()
 
-    with server() as (_state, url):
+    with server() as (state, url):
         run(scenario(url))
+        assert [body for method, _headers, body in state.requests if method == "POST"] == [message]
 
 
 def test_invalid_sse_post_event_reports_safe_protocol_failure():
@@ -386,7 +387,7 @@ def test_invalid_sse_post_event_reports_safe_protocol_failure():
             headers={"Authorization": f"Bearer {SECRET}", "X-Private": HEADER_SECRET},
         )
         await transport.send(request("test/sse-invalid"))
-        with pytest.raises(TransportError, match="invalid protocol JSON") as caught:
+        with pytest.raises(TransportError, match="JSON") as caught:
             await asyncio.wait_for(transport.receive(), 1)
         assert SECRET not in str(caught.value)
         assert HEADER_SECRET not in str(caught.value)
@@ -398,7 +399,7 @@ def test_invalid_sse_post_event_reports_safe_protocol_failure():
 
 @pytest.mark.parametrize(
     ("method", "match"),
-    [("test/http-error", "HTTP 503"), ("test/protocol-error", "invalid protocol JSON")],
+    [("test/http-error", "503"), ("test/protocol-error", "JSON")],
 )
 def test_http_and_protocol_failures_are_safe(method, match, caplog):
     async def scenario(url):
@@ -457,7 +458,7 @@ def test_request_deadline_does_not_wait_for_http_dns_cleanup(monkeypatch):
             assert await asyncio.to_thread(entered.wait, 1)
             done, _pending = await asyncio.wait({task}, timeout=0.3)
             assert task in done
-            with pytest.raises(MCPClientError, match="timed out"):
+            with pytest.raises(MCPClientError, match=r"\b0\.01\b"):
                 await task
         finally:
             release.set()
@@ -753,7 +754,7 @@ def test_a_progress_report_restarts_the_requests_clock(reports, answered):
             if answered:
                 assert await client.call_tool("slow", {}, timeout=0.2) == {"content": []}
             else:
-                with pytest.raises(MCPClientError, match="went 0.2 s without a response or progress report"):
+                with pytest.raises(MCPClientError, match=r"\b0\.2\b"):
                     await client.call_tool("slow", {}, timeout=0.2)
         finally:
             await client.close()

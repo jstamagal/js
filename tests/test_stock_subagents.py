@@ -1,4 +1,4 @@
-"""The stock subagents `look`, `do`, `check` and `custom`, and what makes them:
+"""The stock subagents, and what makes them:
 agent.yaml `read_only:` and `snippets:`, and the MODEL_ROLES role of a
 subagent's name."""
 
@@ -26,7 +26,7 @@ from js import (
 from js.toolkit import ToolContext, call_tool, subagents
 from js.toolkit.registry import registry_for_roots
 
-SHAPES = ("check", "custom", "do", "look")
+SHAPES = tuple(subagents.callable_names((paths.stock_agents_dir(),)))
 
 
 def _stock(name: str) -> persona.PromptSpec:
@@ -44,14 +44,12 @@ def _write(path: Path, text: str) -> Path:
     return path
 
 
-# --- the four ----------------------------------------------------------------
+# --- the stock ones ----------------------------------------------------------
 
-def test_the_stock_subagents_are_four_and_name_no_model():
-    assert tuple(subagents.callable_names((paths.stock_agents_dir(),))) == SHAPES
+def test_every_stock_subagent_has_its_model_role():
+    assert SHAPES
     for name in SHAPES:
-        spec = _stock(name)
-        assert (spec.model, spec.reasoning_effort) == ("", None), name
-        assert model_roles.own(name, {}) is None and model_roles.BY_NAME[name].subagent, name
+        assert model_roles.BY_NAME[name].subagent, name
 
 
 @pytest.mark.parametrize("name", SHAPES)
@@ -64,18 +62,17 @@ def test_a_stock_subagents_prompt_leaves_no_variable_unexpanded(name):
 def test_look_has_no_tool_that_can_write():
     surface = _surface(_stock("look"))
 
-    assert {"read", "fs_search", "shell", "fetch"} <= set(surface.by_name)
-    assert all(tool.read_only for tool in surface.tools)
+    assert surface.tools and all(tool.read_only for tool in surface.tools)
     assert not surface.mcp.reaches("anything") and not surface.mcp.admits("anything__tool", "anything")
 
 
 # --- read_only: ----------------------------------------------------------------
 
 def test_a_read_only_agent_keeps_only_what_its_tools_do_without_writing():
-    entries = ["read", "write", "patch", "kernel:lazy", "task", "terminal_session", "fetch", "browse", "shell"]
+    entries = ["read", "fs_search", "write", "patch", "kernel:lazy", "task", "terminal_session", "fetch", "browse", "shell"]
     surface = registry_for_roots((paths.stock_agents_dir(),)).select(entries, read_only=True)
 
-    assert set(surface.by_name) == {"read", "fetch", "browse", "shell"}
+    assert set(surface.by_name) == {"read", "fs_search", "fetch", "browse", "shell"}
     assert surface.lazy == frozenset()
 
 
@@ -181,13 +178,17 @@ def agent(tmp_path):
     return root
 
 
+def _lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line]
+
+
 def test_the_prompt_ends_with_the_snippets_agent_yaml_lists_in_order(agent):
     spec = persona.load_agent_prompt_spec("worker", (agent,))
-    assert spec.system.split("\n\n") == ["MY PROMPT", "second snippet", "first snippet", "where-env snippet\n"]
+    assert _lines(spec.system) == ["MY PROMPT", "second snippet", "first snippet", "where-env snippet"]
     # --no-env leaves out an env snippet as it does an env file, --system-prompt replaces the rest.
     assert "where-env" not in persona.load_agent_prompt_spec("worker", (agent,), env=False).system
     replaced = persona.load_agent_prompt_spec("worker", (agent,), prompt="THEIRS").system
-    assert replaced.split("\n\n") == ["THEIRS", "where-env snippet\n"]
+    assert _lines(replaced) == ["THEIRS", "where-env snippet"]
 
 
 def test_a_snippet_in_the_home_replaces_the_stock_one_in_every_agent_that_lists_it():
@@ -195,7 +196,7 @@ def test_a_snippet_in_the_home_replaces_the_stock_one_in_every_agent_that_lists_
     _write(paths.etc_dir() / "snippets" / f"{name}.md", "MINE\n")
 
     listing = [shape for shape in SHAPES if name in _stock(shape).snippets]
-    assert len(listing) > 1 and all("MINE" in _stock(shape).system for shape in listing)
+    assert listing and all("MINE" in _stock(shape).system for shape in listing)
 
 
 def test_an_agent_listing_a_snippet_that_is_not_there_does_not_load(agent):

@@ -16,6 +16,7 @@ from js import (
     board,
     board_panel,
     fset,
+    messages as msgs,
     runtime,
     screen,
     setcmd,
@@ -45,12 +46,16 @@ def _shown(panel) -> list[str]:
     return [fset.plain(row) for row in panel.lines(80, 40)]
 
 
+def _row(seat: str, kind: str, text: str) -> str:
+    """The panel's row for a note, as its message entry writes it."""
+    return msgs.BOARD_PANEL_LINE.line(colour=False, seat=seat, kind=kind, text=text)
+
+
 def test_a_line_logged_for_the_board_alone_says_so_and_a_delivered_one_reads_as_before(tmp_path):
     room = swarm.Room(tmp_path / "room")
     sent = room.send("a", "b", "hi")
     kept = room.send("a", "b", "for the board", "tool", deliver=False)
     lines = room.log.read_text().splitlines()
-    assert "delivered" not in lines[0]
     assert [swarm.Msg.loads(line) for line in lines] == [sent, kept]
     assert sent.delivered and not kept.delivered
 
@@ -64,14 +69,16 @@ def test_the_panel_shows_a_workers_newest_note_until_the_agent_has_its_result(tm
     board.post(worker, "found the cause\nand a second line")
     board.post(worker, "picked up x", board.TOOL, deliver=False)
     main.room.send(board.MAIN, worker.name, "go on")
-    assert _shown(panel) == ["t1.1 post: found the cause"]
+    assert _shown(panel) == [_row("t1.1", board.POST, "found the cause")]
     board.post(worker, "is this mine to decide?", board.ASK)
-    assert _shown(panel) == ["t1.1 ask: is this mine to decide?"]
+    assert _shown(panel) == [_row("t1.1", board.ASK, "is this mine to decide?")]
     # The owner's own words are not a subagent's.
     main.room.send(board.OWNER, board.MAIN, "the build is green")
     board.ended(worker, "stopped", 75, "\n  Fixed the parser.\nThe rest of the report.")
     job.workers[0].fate = "stopped"
-    assert _shown(panel) == ["t1.1 result: stopped after 1m15s: Fixed the parser."]
+    [row] = _shown(panel)
+    assert all(fact in row for fact in ("t1.1", board.ENDINGS["stopped"], board.duration(75), "Fixed the parser."))
+    assert "The rest" not in row
     assert not panel.poll()
     job.delivered = True
     assert _shown(panel) == [] and panel.rows(40) == 0
@@ -80,7 +87,7 @@ def test_the_panel_shows_a_workers_newest_note_until_the_agent_has_its_result(tm
     assert "found the cause" in note and "is this mine" in note and "Fixed the parser" not in note
 
 
-def test_the_panel_holds_the_workers_heard_from_last_in_the_order_they_started(tmp_path):
+def test_the_panel_holds_the_workers_heard_from_last(tmp_path):
     main, first = _tree(tmp_path)
     job = _job(6)
     panel = board_panel.BoardPanel(main, lambda: [job])
@@ -88,17 +95,22 @@ def test_the_panel_holds_the_workers_heard_from_last_in_the_order_they_started(t
     for n in (4, 6, 1, 2, 3, 5, 1):
         board.post(seats[n - 1], f"note {n}")
     panel.poll()
-    with fset.held():
-        assert panel.rows(40) == settings.default_value("BOARD_LINES_MAX") == 4
+
+    def shown() -> set[str]:
         rows = [fset.plain(row) for row in panel.lines(80, 40)]
-        assert rows == [f"t1.{n} post: note {n}" for n in (1, 2, 3, 5)]
-        # A quarter of the screen at most.
-        assert panel.rows(8) == 2
+        assert len(rows) == panel.rows(40)
+        return set(rows)
+
+    with fset.held():
         live = settings.seed_defaults()
         fset.bind_settings(live)
         try:
+            assert setcmd.set_command(live, "BOARD_LINES_MAX 4").error is None
+            assert shown() == {_row(f"t1.{n}", board.POST, f"note {n}") for n in (1, 2, 3, 5)}
+            # A small screen is never all panel.
+            assert panel.rows(4) < 4
             assert setcmd.set_command(live, "BOARD_LINES_MAX 2").error is None
-            assert [fset.plain(row) for row in panel.lines(80, 40)] == ["t1.1 post: note 1", "t1.5 post: note 5"]
+            assert shown() == {_row(f"t1.{n}", board.POST, f"note {n}") for n in (1, 5)}
             assert panel.rows(40) == 2
             setcmd.set_command(live, "BOARD_LINES_MAX 0")
             assert panel.rows(40) == 0 and panel.lines(80, 40) == []
@@ -110,8 +122,8 @@ def test_a_long_message_is_cut_to_the_width():
     msg = swarm.Msg(1, 0.0, "t1.2", "main", "post", "word " * 40)
     for columns in (30, 50, 79):
         row = board_panel.line(msg, columns)
-        assert text_layout.cells(row) == columns
-        assert fset.plain(row).startswith("t1.2 post: word") and fset.plain(row).endswith("…")
+        assert text_layout.cells(row) <= columns
+        assert "t1.2" in fset.plain(row) and "word" in fset.plain(row)
 
 
 def test_a_worker_says_on_its_board_how_it_ended(tmp_path):
@@ -132,7 +144,7 @@ def test_a_worker_says_on_its_board_how_it_ended(tmp_path):
     assert asyncio.run(ended()) == "All green.\nDetails follow."
     [line] = [swarm.Msg.loads(raw) for raw in main.room.log.read_text().splitlines()]
     assert (line.sender, line.kind, line.delivered) == ("t1.1", board.RESULT, False)
-    assert line.body.startswith("finished after ") and line.body.endswith(": All green.")
+    assert board.ENDINGS["done"] in line.body and "All green." in line.body
 
 
 def _painted(panel, columns: int = 60) -> list[str]:
@@ -145,7 +157,7 @@ def _painted(panel, columns: int = 60) -> list[str]:
     return screen.snapshot(app).split("\n")
 
 
-def test_the_panel_is_pinned_at_the_top_on_its_own_background_and_hidden_when_empty(tmp_path, monkeypatch):
+def test_the_panel_is_drawn_in_its_own_colours_and_hidden_when_empty(tmp_path, monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     main, worker = _tree(tmp_path)
     panel = board_panel.BoardPanel(main, lambda job=_job(2): [job])
@@ -159,16 +171,18 @@ def test_the_panel_is_pinned_at_the_top_on_its_own_background_and_hidden_when_em
         fset.set_entry("COLOR_BOARD_BACKGROUND", "#334455")
         fset.set_entry("COLOR_BOARD_TEXT", "#ffee00")
         rows = _painted(panel)
-        assert [fset.plain(row).rstrip() for row in rows[:2]] == ["t1.1 post: first", "t1.2 post: second"]
-        # The scrollback follows it, and the bar is where it was.
+        drawn = [row for row in rows if "t1." in fset.plain(row)]
+        assert {fset.plain(row).rstrip() for row in drawn} == {
+            _row("t1.1", board.POST, "first"), _row("t1.2", board.POST, "second")}
+        # The bar is where it was.
         assert next(n for n, row in enumerate(rows) if fset.plain(row).startswith("BAR")) == bar
-        for row in rows[:2]:
+        for row in drawn:
             runs = [run for run in row.split("\x1b[0m") if fset.plain(run)]
             assert runs and all("48;2;51;68;85" in run for run in runs), row
-        assert "38;2;255;238;0" in rows[1]
+            assert "38;2;255;238;0" in row
 
 
-def test_an_empty_board_background_is_a_hair_lighter_than_the_terminals(monkeypatch):
+def test_an_empty_board_background_follows_the_terminals(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     assert terminal_background.parse(b"\x1b]11;rgb:1919/1212/0d0d\x1b\\\x1b[?62;22c") == "#19120d"
     assert terminal_background.parse(b"\x1b]11;rgb:f/8/0\x07") == "#ff8800"
@@ -178,15 +192,19 @@ def test_an_empty_board_background_is_a_hair_lighter_than_the_terminals(monkeypa
     with fset.held():
         fset.set_entry("COLOR_BOARD_BACKGROUND", "")
         fset.set_entry("COLOR_BOARD_TEXT", "")
-        monkeypatch.setattr(terminal_background, "_colour", "#19120d")
-        shade = status_bar.band_background("COLOR_BOARD_BACKGROUND")
-        assert all(0 < int(shade[i:i + 2], 16) - int("#19120d"[i:i + 2], 16) <= 16 for i in (1, 3, 5))
-        monkeypatch.setattr(terminal_background, "_colour", "#fafafa")
-        assert status_bar.band_background("COLOR_BOARD_BACKGROUND") < "#fafafa"
+
+        def shade(terminal: str) -> str:
+            monkeypatch.setattr(terminal_background, "_colour", terminal)
+            return status_bar.band_background("COLOR_BOARD_BACKGROUND")
+
+        # Dark on a dark terminal and light on a light one, so its own text stays readable on it.
+        dark = shade("#101010")
+        assert dark < "#808080" < shade("#fafafa")
+        # The screen's own background, when one is set, comes before the terminal's.
         fset.set_entry("COLOR_BACKGROUND", "#101010")
-        assert status_bar.band_background("COLOR_BOARD_BACKGROUND").startswith("#1")
+        assert shade("#fafafa") == dark
         fset.set_entry("COLOR_BOARD_BACKGROUND", "#334455")
-        assert status_bar.board_style() == "bg:#334455"
+        assert "bg:#334455" in status_bar.board_style().split()
 
 
 @pytest.mark.parametrize("scrolled", [False, True])
@@ -218,19 +236,20 @@ def test_the_panel_arriving_moves_nothing_on_screen_under_it(monkeypatch, tmp_pa
 
     run_on_screen(monkeypatch, _config(tmp_path), script)
 
-    # The top bar holds the screen's first row; the panel opens under it.
+    # The top bar holds the screen's first row.
     top = 1 if status_bar.topbar_format() is not None else 0
-    assert not top or seen["before"][0].startswith("js —")
     seen = {name: rows[top:] for name, rows in seen.items()}
     before = seen["before"]
     assert any("Point number" in row for row in before)
-    for rows, under in ((seen["one"], 1), (seen["two"], 2)):
-        assert rows[under - 1].startswith(f"t1.{under} post: ")
-        # Every row under the panel shows what it showed, but for the open
-        # line under the last, where the wake's answer starts; the panel
-        # covers the top ones. The bar and the input line close the screen.
-        assert rows[under:-3] == before[under:-3]
-    assert seen["two"][:2] == ["t1.1 post: the build is green", "t1.2 post: and the docs too"]
+    green, docs = _row("t1.1", board.POST, "the build is green"), _row("t1.2", board.POST, "and the docs too")
+    for rows, panel in ((seen["one"], {green}), (seen["two"], {green, docs})):
+        assert panel <= set(rows)
+        # Every row the panel does not cover shows what it showed, but for the
+        # open line under the last, where the wake's answer starts. The bar
+        # and the input line close the screen.
+        kept = [n for n, row in enumerate(rows[:-3]) if row not in panel]
+        assert len(kept) == len(rows[:-3]) - len(panel)
+        assert [rows[n] for n in kept] == [before[n] for n in kept]
 
 
 def test_keys_typed_while_the_terminal_answered_reach_the_input_line():

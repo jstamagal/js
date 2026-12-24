@@ -7,8 +7,8 @@ import sys
 import pytest
 from jail_probe import needs_bwrap
 
-from js import jail, paths
-from js.toolkit import ToolContext, shell
+from js import jail, paths, settings
+from js.toolkit import ToolContext, outcome, shell
 
 
 @pytest.mark.parametrize('source', ['environment', 'default'])
@@ -24,11 +24,12 @@ def test_fresh_cli_selects_home_before_reading_tool_setup(tmp_path, source):
     if source == 'environment':
         env['JS_HOME'] = str(losing)
     result = subprocess.run([sys.executable, '-m', 'js', '--home', str(selected),
-                             '--list-agents', '--json'], env=env,
+                             'agents', '--json'], env=env,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert selected.is_dir()
-    assert 'defaultagent' in [agent['name'] for agent in json.loads(result.stdout)['agents']]
+    listed = [agent['name'] for agent in json.loads(result.stdout)['agents']]
+    assert settings.default_value('DEFAULT_AGENT') in listed
 
 
 def test_malformed_selected_tool_setup_exits_two(tmp_path):
@@ -96,6 +97,7 @@ def test_shell_and_file_tools_share_selected_private_tmp(tmp_path, monkeypatch, 
     result = shell.shell('printf roundtrip > "$JS_HOME/tmp/check"; '
                                'cat "$JS_HOME/tmp/check"; test ! -e "$JS_HOME/etc/auth/sentinel"',
                                context=context)
-    assert '[exit 0, ' in result, result
+    finished = outcome.shell_exit(result)
+    assert finished is not None and finished[0] == 0, result
     assert jail.active().confine(selected / 'tmp/check').read_text() == 'roundtrip'
     assert not (user / '.js').exists()

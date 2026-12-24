@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import re
 import threading
 import types
 
@@ -36,14 +37,17 @@ from js import (
     screen,
     screen_scrollback,
     settings_watch,
+    snippets,
     stream_transport,
 )
+from js.control_sequences import SGR
 from js.screen import capture_stdio
 from js.toolkit import subagents
 
 # A long answer: several screens of it at 200 columns by 50 rows.
 ANSWER = "\n\n".join(f"{n}. Point number {n} of the answer, a line of prose." for n in range(1, 151))
-WAKES = ("came for you on the board", "Background work you started")
+# The snippets that start the turns js starts itself.
+WAKES = ("board-wake", "background-task-wake")
 NOTED = "Noted, " + ANSWER
 
 
@@ -62,10 +66,10 @@ def _model(monkeypatch, *, wake=None) -> list[list[dict]]:
 
     async def stream(**kwargs):
         calls.append(list(kwargs["messages"]))
-        last = str(calls[-1][-1])
+        last = "".join(getattr(part, "text", "") for part in calls[-1][-1].parts)
         if kwargs.get("on_reasoning") is not None:
             kwargs["on_reasoning"]("Thinking it over.")
-        woken = any(words in last for words in WAKES)
+        woken = any(snippets.render(name).strip() in last for name in WAKES)
         if woken and wake is not None:
             return await wake(kwargs["on_text"])
         text = NOTED if woken else ANSWER
@@ -245,6 +249,47 @@ def test_a_fold_in_the_middle_of_an_answer_keeps_its_row_until_more_of_it_comes(
     run_on_screen(monkeypatch, _config(tmp_path, BOARD_LINES_MAX=0), script)
 
 
+def test_the_top_of_an_answer_stays_on_screen_when_the_answer_ends(monkeypatch, tmp_path):
+    begun, more = asyncio.Event(), asyncio.Event()
+
+    async def wake(on_text):
+        on_text(NOTED)
+        begun.set()
+        await more.wait()
+        on_text("\n\nThe end.")
+        return reply(text=NOTED + "\n\nThe end.")
+
+    _model(monkeypatch, wake=wake)
+
+    async def script(screen):
+        await screen.enter("tell me")
+        _say()
+        await within(begun.wait(), "the wake's turn")
+        await until(lambda: "Noted" in screen.scrollback.text, "the answer to begin")
+        # A draft of a few rows, erased once the view is there: the window is taller than when the key moved it.
+        screen._pipe.send_text("and " * 200)
+        await until(lambda: len(screen.app.current_buffer.text) == 800, "the draft")
+        screen.paint()
+        screen.press("scroll_reply")
+        screen._pipe.send_text("\x15")
+        await until(lambda: not screen.app.current_buffer.text, "the draft to go")
+        screen.paint()
+        held = screen.shown(), screen.rows()[1:]
+        assert "Noted" in screen.rows()[0]
+        more.set()
+        await screen.idle()
+        screen.paint()
+        assert (screen.shown(), screen.rows()[1:]) == held
+
+        # The key finds the answer under its thinking too.
+        screen.press("fold_toggle")
+        assert "Thinking it over." in screen.scrollback.text
+        screen.press("scroll_reply")
+        assert "Noted" in screen.rows()[0]
+
+    run_on_screen(monkeypatch, _config(tmp_path, BOARD_LINES_MAX=0), script)
+
+
 def test_a_running_commands_clock_does_not_end_a_folds_hold(monkeypatch, tmp_path):
     _model(monkeypatch)
 
@@ -311,7 +356,9 @@ def test_what_js_does_by_itself_prints_nothing_in_the_chat(monkeypatch, tmp_path
         assert screen.scrollback.text == answered
         await _task_result(screen, calls, worker)
         after = screen.scrollback.text.removeprefix(answered).split("Noted, ")[0]
-        assert "***" not in after and "task" not in after.lower()
+        # Between the two answers stands no word of js's own, only what marks the first answer too.
+        words, marked = (set(re.findall(r"\w+", SGR.sub("", text))) for text in (after, answered.split("Point")[0]))
+        assert words <= marked
 
     run_on_screen(monkeypatch, _config(tmp_path, AUTO_TITLE=True), script)
 
@@ -347,10 +394,10 @@ def test_the_run_line_while_debugging_shows_once_until_what_it_runs_on_changes(m
 
     run_on_screen(monkeypatch, _config(tmp_path, DEBUG=True), script)
 
-    run = msgs.RUN_LINE.text(fields="").strip()
+    run = max(msgs.RUN_LINE.text(fields="\0").split("\0"), key=len).strip()
     assert seen["three turns"].count(run) == 1
     assert seen["after effort"].count(run) == 2
-    assert "effort=high" in seen["after effort"].rpartition(run)[2]
+    assert "high" in seen["after effort"].rpartition(run)[2]
 
 
 class _Convo:

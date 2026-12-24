@@ -1,6 +1,6 @@
 """The session picker: the js-sessions binary on a real terminal, and how js
 opens it and acts on its choice, from a bare `js --session` and from
-`/session` in the REPL. Every test runs in the tmp HOME the conftest
+`/sessions search` in the REPL. Every test runs in the tmp HOME the conftest
 installs; the terminal tests run the binary and js on a pty."""
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from js import (
     session_picker,
     session_store,
     session_text,
+    settings,
 )
 from js.session_catalog import first_metadata, record_session_start
 
@@ -44,6 +45,8 @@ ROOT = Path(__file__).resolve().parents[1]
 _ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[=>()][0-9A-Za-z]?")
 STAMP = M.stamp_for("claude-sonnet-5-5", "anthropic", None)
 FRAME_END = "\x1b[?2026l"
+# The REPL asks for bracketed paste as it takes the terminal.
+REPL_UP = "\x1b[?2004h"
 
 
 def _write_session(cwd: Path, agent: str = "defaultagent", words: str = "hello") -> Path:
@@ -53,6 +56,12 @@ def _write_session(cwd: Path, agent: str = "defaultagent", words: str = "hello")
     M.append_message(path, {"role": "user", "content": words})
     M.append_message(path, {"role": "assistant", "content": "a long enough reply " * 80}, STAMP)
     return path
+
+
+def _make_agent(name: str) -> None:
+    directory = paths.global_agents_dir() / name
+    directory.mkdir(parents=True)
+    (directory / "01-prompt.md").write_text(name, encoding="utf-8")
 
 
 def _starts(path: Path) -> list[dict]:
@@ -109,7 +118,9 @@ class _Pty:
 
 @pytest.fixture
 def home(tmp_path):
-    """Two chats in two directories: `zebra` the older, `mother` the newer."""
+    """Two chats in two directories: `zebra` the older, `mother` the newer.
+    The picker lists the last written first."""
+    settings.bind_live_settings({"SESSION_SORT": "last"})
     zebra = _write_session(tmp_path / "proj" / "zebra", words="the zebra crossing")
     time.sleep(0.01)
     mother = _write_session(tmp_path / "proj" / "mother", agent="research", words="the motherboard died")
@@ -122,7 +133,7 @@ def _pick(*keys: bytes, query: str = "") -> dict:
     drawn, and return the JSON line it printed."""
     terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd(), query)],
                     stdout=subprocess.PIPE)
-    terminal.wait_for("SESSIONS")
+    terminal.wait_for(FRAME_END, raw=True)
     for key in keys[:-1]:
         # Each key's frame ends with the end of a synchronized update.
         terminal.wait_for(FRAME_END, start=terminal.press(key), raw=True)
@@ -163,13 +174,11 @@ def _js_env(tmp_path: Path) -> dict[str, str]:
 def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
     terminal = _Pty([sys.executable, "-m", "js", "-m", "claude-sonnet-5-5", "--session"],
                     env=_js_env(tmp_path), cwd=tmp_path)
-    terminal.wait_for("SESSIONS")
-    for key in b"/zeb":
-        terminal.press(bytes([key]))
-    terminal.wait_for("words zeb")
-    terminal.press(b"\r")
+    terminal.wait_for(FRAME_END, raw=True)
+    for key in b"/zeb\r":
+        terminal.wait_for(FRAME_END, start=terminal.press(bytes([key])), raw=True)
     start = terminal.press(b"\r")
-    terminal.wait_for("❯", start=start)
+    terminal.wait_for(REPL_UP, start=start, raw=True)
     terminal.press(b"\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
@@ -179,14 +188,13 @@ def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
 
 def test_slash_session_in_the_repl_hands_over_the_terminal_and_switches(home, tmp_path):
     terminal = _Pty([sys.executable, "-m", "js", "-m", "claude-sonnet-5-5"], env=_js_env(tmp_path), cwd=tmp_path)
-    terminal.wait_for("❯")
-    start = terminal.press(b"/session zebra\r")
-    terminal.wait_for("words zebra", start=start)
+    terminal.wait_for(REPL_UP, raw=True)
+    start = terminal.press(b"/sessions search zebra\r")
+    terminal.wait_for(FRAME_END, start=start, raw=True)
     start = terminal.press(b"\r")
-    # js starts again in the chosen session: it says so, then its prompt.
-    said = msgs.RESUMED.text(messages="").split(":")[0]
+    # js starts again in the chosen session, and its screen says so.
+    said = max(msgs.RESUMED.text(messages="\0").split("\0"), key=len).strip()
     terminal.wait_for(said, start=start)
-    terminal.wait_for("❯", start=terminal.drawn.find(said.encode(), start))
     terminal.press(b"\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
@@ -213,13 +221,11 @@ def _repl_cfg(tmp_path, monkeypatch):
 
 
 def test_the_picker_is_given_the_settings_and_the_theme(monkeypatch):
-    from js import settings
-
     settings.bind_live_settings({"SESSION_SORT": "turns", "SESSION_HIDDEN_KINDS": ["empty"]})
     args = session_picker.picker_args("/work", "niri")
     given = json.loads(args[args.index("--settings") + 1])
     assert (given["SESSION_SORT"], given["SESSION_HIDDEN_KINDS"]) == ("turns", ["empty"])
-    assert set(json.loads(args[args.index("--theme") + 1])) == {"accent", "ok", "dim", "warn"}
+    assert set(json.loads(args[args.index("--theme") + 1])) >= {"accent", "ok", "dim", "warn"}
     assert args[args.index("--query") + 1] == "niri" and args[args.index("--home") + 1] == str(paths.home())
 
 
@@ -231,6 +237,7 @@ def test_a_missing_binary_is_an_error_that_names_the_build_command(monkeypatch, 
 
 
 def test_slash_session_opens_the_picker_and_a_chosen_session_ends_the_repl_to_switch(tmp_path, monkeypatch):
+    _make_agent("research")
     other = _write_session(tmp_path / "other", agent="research")
     opened = {}
 
@@ -242,7 +249,7 @@ def test_slash_session_opens_the_picker_and_a_chosen_session_ends_the_repl_to_sw
     cfg = _repl_cfg(tmp_path, monkeypatch)
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, cfg, ["/session niri", "typed after"], wait=True)
+    state = run_async(monkeypatch, cfg, ["/sessions search niri", "typed after"], wait=True)
 
     assert opened["query"] == "niri"
     assert turns == []  # the REPL closed: the line after it never ran
@@ -258,7 +265,7 @@ def test_slash_session_on_the_current_session_or_closed_keeps_the_repl(tmp_path,
     monkeypatch.setattr(session_picker, "pick_session", lambda cwd, query="": next(picks))
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, cfg, ["/session", "/session", "typed after"], wait=True)
+    state = run_async(monkeypatch, cfg, ["/sessions search", "/sessions search", "typed after"], wait=True)
 
     assert len(turns) == 1 and state.switch_session is None
 
@@ -272,7 +279,7 @@ def test_a_branch_choice_creates_the_branch_in_the_parents_folder(tmp_path):
     start = first_metadata(target.path)
     assert start["branched_from"] == {"session": session_store.link_name(parent.resolve()), "message": first.id}
     assert [m["role"] for m in M.load_replay_messages(target.path)] == ["user"]
-    assert session_text.parse(target.path).text().splitlines()[3].endswith("#0001")
+    assert [row.number for row in session_text.parse(target.path).rows()] == [1]
 
 
 def test_the_switch_reexecs_js_in_the_sessions_dir_with_its_agent(tmp_path, monkeypatch):
@@ -325,6 +332,7 @@ def test_bare_session_closed_with_no_choice_exits_cleanly(monkeypatch):
 
 
 def test_bare_session_resumes_the_choice_with_its_own_agent_and_dir(tmp_path, monkeypatch):
+    _make_agent("research")
     session_dir = tmp_path / "proj"
     path = _write_session(session_dir, agent="research")
     monkeypatch.setattr(sys, "stdin", _Terminal())
@@ -371,7 +379,7 @@ def test_session_stays_when_the_jail_of_the_chosen_chat_is_gone(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/session", "still here"])
+    state = run_async(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/sessions search", "still here"])
 
     assert state.switch_session is None
     assert msgs.SESSIONS_JAIL_GONE.words(dir=session_dir) in capsys.readouterr().out
