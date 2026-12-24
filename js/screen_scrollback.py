@@ -532,7 +532,10 @@ class Scrollback:
         screen's again (`mark_on_screen`)."""
         self.moved()
         base = self.cursor_row() if top is None or bottom is None else (top if rows < 0 else bottom)
-        self._place(base + rows)
+        if base + rows >= self._newlines or not self._blocks:
+            self._follow()
+        else:
+            self._anchor = self.line_anchor(max(0, base + rows))
 
     def moved(self) -> None:
         """The owner moved the view: it stays there, and the mark is the screen's again."""
@@ -557,13 +560,6 @@ class Scrollback:
             block = block.became
         start = self.first_line(block)
         return 0 if start is None else start + min(offset, block.rows)
-
-    def _place(self, row: int) -> None:
-        """Put the cursor on line ``row``; at the last line it follows the tail."""
-        if row >= self._newlines or not self._blocks:
-            self._follow()
-        else:
-            self._anchor = self.line_anchor(max(0, row))
 
     def hold(self, row: int | None) -> None:
         """Keep the cursor on line ``row``, or follow the tail with None:

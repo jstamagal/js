@@ -127,9 +127,6 @@ class Stage:
         _settle(self)
         self.say(msgs.DEMO_ITEM, label=message.words(**fields))
 
-    def setting(self, key: str) -> Any:
-        return _settings.knob(self.settings, key)
-
 
 class _Recorder:
     """A sink that names each event it hands on in ``seen``."""
@@ -666,7 +663,7 @@ def draw_chrome(stage: Stage) -> None:
         painted = screen.snapshot(_repl_screen(stage, width, 3, functools.partial(_bar, **shown))).split("\n")
         stage.write("\n".join(painted[1:]))
     stage.section(msgs.DEMO_SPINNER)
-    frames = str(stage.setting("SPINNER_FRAMES") or "")
+    frames = str(_settings.knob(stage.settings, "SPINNER_FRAMES") or "")
     stage.write("  ".join(msgs.STATUS_SPINNER.line(spinner=frame) for frame in frames) + "\n")
     stage.section(msgs.DEMO_SPLIT)
     split, rows = _split(stage)

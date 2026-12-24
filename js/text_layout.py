@@ -103,7 +103,7 @@ def char_width(char: str) -> int:
 def cells(text: str) -> int:
     """Terminal columns ``text`` takes on one line from column 0: colour
     escapes not counted, a tab out to the next stop, a wide character two.
-    Every measure in js goes through here."""
+    Every measure of js's own screen goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
     text = fset.plain(text).expandtabs(TAB)
@@ -134,8 +134,8 @@ def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = 
     each row, the last one ``len(plain)``. The first row holds ``room``
     columns, the rest ``rest`` (``room`` by default). With ``words`` a row
     ends after its last space that fits, else at the column; a row always
-    holds at least one character.
-    Every wrapping in js goes through here."""
+    holds at least one character. An answer's Markdown breaks its rows by
+    `pieces.word_breaks`."""
     # The columns used up to the end of each character.
     if plain.isascii() and plain.isprintable():
         used = range(1, len(plain) + 1)

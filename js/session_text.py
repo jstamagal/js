@@ -516,7 +516,7 @@ class _Transcript:
 
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
-        return sum(row.typed for row in list(self.entries.values()))
+        return sum(row.typed for row in self.rows())
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no
@@ -524,7 +524,7 @@ class _Transcript:
         what it wrote beside tool calls, answered or not."""
         said: dict[int, tuple[str, list[str]]] = {}
         # A copy: the chat is read here while a thread takes in its next records.
-        for row in list(self.entries.values()):
+        for row in self.rows():
             if row.typed:
                 said[row.number] = "user", _operator_lines(row.lines)
             elif row.role == "assistant":
