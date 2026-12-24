@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from js import toolstats
+from js import session_catalog, toolstats
 
 
 def session(data_dir, name, modified, agent="worker"):
@@ -41,15 +41,14 @@ def test_disappearing_agent_read_skips_to_next_or_none(tmp_path, monkeypatch, ke
     newest = session(tmp_path, "newest", 3)
     older = session(tmp_path, "older", 1) if keep_older else None
     session(tmp_path, "wrong-agent", 2, "different")
-    real_read = Path.read_text
+    real_last_agent = session_catalog.last_agent
 
-    def read(path, *args, **kwargs):
+    def last_agent(path):
         if path == newest:
             newest.unlink()
-            raise FileNotFoundError(errno.ENOENT, "gone", str(path))
-        return real_read(path, *args, **kwargs)
+        return real_last_agent(path)
 
-    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(session_catalog, "last_agent", last_agent)
     assert toolstats.latest_session(tmp_path, "worker") == older
 
 

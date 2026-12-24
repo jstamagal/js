@@ -235,18 +235,13 @@ def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegate
     return f"{place}\n\n{snippets.render('subagent-board', PARENT=who).strip()}"
 
 
-def kept_system_prompt(cfg: Any, system: str, source: str, left: str | None) -> str:
-    """The system prompt the chat of ``cfg`` sends: the one its first launch
-    recorded, so a resumed chat's cached prefix holds though its
-    place note and ENV block are new; ``system`` is recorded when none is,
-    or when the chat was the agent's ``left`` until now (`agent_left`).
+def kept_system_prompt(session_file: Path, system: str, source: str) -> str:
+    """The system prompt the chat at ``session_file`` sends: the one its
+    first launch recorded, so a resumed chat's cached prefix holds though its
+    place note and ENV block are new; ``system`` is recorded when none is.
     When the agent's prompt files (``source``) changed since the last launch,
     the chat gets the one note the REPL gives for it. For a subagent and a
     swarm agent, whose prompts are assembled at each launch."""
-    session_file = Path(cfg.session_file)
-    if left is not None:
-        memory.record_agent(session_file, cfg.agent_id, memory.config_stamp(cfg), system, source)
-        return system
     recorded = memory.load_system_prompt(session_file)
     changed = memory.record_prompt_seen(session_file, source)
     if recorded is None:
@@ -455,8 +450,8 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     worker = context.task_worker
     note = _place_note(1, parent, subagent_budget.held(worker, subagent_budget.tree_cap(parent)), _starts_subagents(registry))
     system = f"{note}\n\n{prompt_spec.system}"
-    history_record.drop_signed_reasoning(chat.messages)
-    memory.record_agent(Path(cfg.session_file), agent, memory.config_stamp(cfg), system, prompt_spec.source)
+    memory.hand_over(Path(cfg.session_file), chat.messages, worker.agent,
+                     memory.agent_marks(agent, memory.config_stamp(cfg), system, prompt_spec.source))
     chat.cfg = context.config = cfg
     chat.registry = context.tool_registry = registry
     chat.system, context.agent_id, worker.agent = system, agent, agent
@@ -464,12 +459,12 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     worker.model, worker.effort = _route(cfg.model, cfg.provider_id), cfg.reasoning_effort or ""
 
 
-def _noted(cfg: Any, text: str) -> dict:
-    """The message ``text`` sends, which says so when the chat is another
-    agent's than its last reply."""
+def _noted(chat: Any, text: str) -> dict:
+    """The message ``text`` sends to ``chat``, which says so when the chat is
+    another agent's than its last reply."""
     from .. import conversation
 
-    note = conversation.agent_switch_note(cfg)
+    note = conversation.agent_switch_note(chat.cfg, chat.messages)
     return conversation.noted({"role": "user", "content": text}, [note] if note else [])
 
 
@@ -555,14 +550,15 @@ async def _run_one_task_async(
         why = {"depth": context.task_depth, "model_from": settled.model_from, "effort_from": settled.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if saved:
-            left = agent_left(cfg)
+            handover = ([] if agent_left(session_file, agent_id) is None
+                        else memory.agent_marks(agent_id, memory.config_stamp(cfg), system, prompt_spec.source))
             # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(session_file, cwd=context.cwd, agent=agent_id, model=cfg.model,
                                  provider=cfg.provider_id, mode="subagent", parent=str(parent_cfg.session_file),
                                  job_id=worker.handle,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
-                                           "effort": cfg.reasoning_effort})
-            system = kept_system_prompt(cfg, system, prompt_spec.source, left)
+                                           "effort": cfg.reasoning_effort}, handover=handover)
+            system = kept_system_prompt(session_file, system, prompt_spec.source)
         telemetry = Telemetry(session_file=session_file)
         chat = Conversation(cfg, system, registry=registry, context=context, telemetry=telemetry)
         launch = _launch_fields(idx, total, agent_id, cfg, len(registry.tools), worker, why)
@@ -635,7 +631,7 @@ async def _run_one_task_async(
                 await worker.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=context, checkpoint=chat.save, **turn_kwargs)
-                await chat.turn(_noted(chat.cfg, prompt), call_stats=call_stats, **turn_kwargs)
+                await chat.turn(_noted(chat, prompt), call_stats=call_stats, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
                 while (came := await _next_message(worker, context)) is not None:
@@ -669,7 +665,7 @@ async def _run_one_task_async(
                         chat.catch_up()
                         worker.messages = chat.messages
                         try:
-                            await chat.turn(_noted(chat.cfg, text), **kwargs)
+                            await chat.turn(_noted(chat, text), **kwargs)
                         finally:
                             close_child_tools(context)
 

@@ -263,7 +263,6 @@ def stamp_model(stamp: Any) -> str | None:
 class _Transcript:
     # Where the last line taken in ends in the session file.
     offset: int = 0
-    agent: str | None = None
     last_agent: str | None = None
     cwd: str | None = None
     mode: str | None = None
@@ -296,8 +295,9 @@ class _Transcript:
     entries: dict[int, Row] = field(default_factory=dict)
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
-    # reply's stamp, `_agent` the agent that wrote it. Marks rewrite it through `memory.rewrite_history`, and
-    # the entries that takes out are superseded. Runs the old writer appended
+    # reply's stamp, `_agent` the agent that wrote it. Marks rewrite it
+    # through `memory.rewrite_history`, and the entries that takes out are
+    # superseded. Runs the old writer appended
     # twice stay in it: replay undoes those (`memory._Reappends`) over the
     # whole file.
     replay: list[dict] = field(default_factory=list)
@@ -370,7 +370,7 @@ class _Transcript:
             self.last_stamp = dict(stamp)
 
     def _agent(self, mark: dict) -> None:
-        """The chat goes on as another agent (`memory.record_agent`)."""
+        """The chat goes on as another agent (`memory.agent_marks`)."""
         if isinstance(mark.get("agent"), str):
             self.last_agent = mark["agent"]
             if self.start is not None:
@@ -385,8 +385,6 @@ class _Transcript:
             self.started_ts = _timestamp(record.get("ts"))
         if isinstance(record.get("agent"), str):
             self.last_agent = record["agent"]
-            if self.agent is None:
-                self.agent = record["agent"]
         if self.cwd is None and isinstance(record.get("cwd"), str):
             self.cwd = record["cwd"]
         if self.mode is None and isinstance(record.get("mode"), str):
@@ -537,7 +535,7 @@ class _Transcript:
             models = self.first_model or "-"
         started = self.started_ts if self.started_ts is not None else self.first_ts
         return [
-            f"agent: {self.agent or '-'}   dir: {self.cwd or '-'}   mode: {self.mode or '-'}",
+            f"agent: {self.last_agent or '-'}   dir: {self.cwd or '-'}   mode: {self.mode or '-'}",
             f"models: {models}",
             f"started: {_day(started)}   last: {_day(self.last_ts)}   turns: {self.turns()}",
             f"branched-from: {self._branched() or '-'}",
@@ -555,7 +553,7 @@ class _Transcript:
         parent = self._branch_point()
         models = [model for model, _ in self.models] or ([self.first_model] if self.first_model else [])
         return {
-            "agent": self.last_agent or self.agent,
+            "agent": self.last_agent,
             "cwd": self.cwd,
             "mode": self.mode,
             "command": self.command,

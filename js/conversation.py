@@ -34,6 +34,7 @@ from . import (
     messages as msgs,
     output,
     runtime,
+    session_catalog,
     session_text,
     snippets,
     stream_transport,
@@ -231,22 +232,26 @@ def model_switch_note(cfg: Config) -> str | None:
     )
 
 
-def agent_switch_note(cfg: Config) -> str | None:
-    """The reminder that the chat goes on as another agent than the one its
-    newest reply came from; None when it does not. Without it a model keeps
-    to who its earlier replies say it is."""
+def agent_switch_note(cfg: Config, messages: list[dict]) -> str | None:
+    """The reminder that the chat of ``messages`` goes on as another agent
+    than the one its newest reply came from; None when it does not, or when
+    one of them is no agent (`session_catalog.NO_AGENT`). Without it a model
+    keeps to who its earlier replies say it is."""
     if cfg.session_file == Path(os.devnull):
-        return None
-    transcript = session_text.current(cfg.session_file)
-    previous, now = transcript.replying_agent(), transcript.last_agent
-    if previous is None or previous == now:
+        reply = history_record.newest_reply(messages)
+        previous, now = None if reply is None else history_record.author(messages[reply]), session_catalog.agent_of(cfg)
+    else:
+        transcript = session_text.current(cfg.session_file)
+        previous, now = transcript.replying_agent(), transcript.last_agent
+    if previous in (None, now) or session_catalog.NO_AGENT in (previous, now):
         return None
     return snippets.render("agent-changed", PREVIOUS=previous, CURRENT=now)
 
 
-def switch_notes(cfg: Config) -> list[str]:
-    """What a turn on ``cfg`` tells the model of a change since its newest reply."""
-    return [note for note in (agent_switch_note(cfg), model_switch_note(cfg)) if note]
+def switch_notes(cfg: Config, messages: list[dict]) -> list[str]:
+    """What a turn on ``cfg`` tells the model of a change since the newest
+    reply in ``messages``, the chat's history."""
+    return [note for note in (agent_switch_note(cfg, messages), model_switch_note(cfg)) if note]
 
 
 def noted(message: dict, notes: list[str]) -> dict:

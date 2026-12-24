@@ -159,7 +159,7 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
     model would pick."""
     if cfg.session_file == Path(os.devnull):
         return Resume(model=model)
-    left = session_catalog.agent_left(cfg)
+    left = session_catalog.agent_left(cfg.session_file, session_catalog.agent_of(cfg))
     stamp = last_stamp(cfg.session_file)
     if stamp is None:
         return Resume(model=model, left=left)

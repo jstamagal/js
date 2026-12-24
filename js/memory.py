@@ -426,13 +426,13 @@ def _compaction_keep_from(data: dict) -> int | None:
 def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
     """Rewrite ``history`` in place as the mark ``marker`` rewrites a session's history.
 
-    A session_reset empties it. An agent mark (`record_agent`) keeps every
+    A session_reset empties it. An agent mark (`agent_marks`) keeps every
     message without its signed reasoning, which was produced with another
     system prompt and other tools in front of it. ``rollback_to:N`` keeps the
-    first N messages and a compaction replaces it with the summary, the reattached files when
-    the mark carries them, and the tail from ``keep_from`` on with its signed
-    reasoning dropped: that reasoning was produced with the summarized prefix
-    in front of it. Both indexes count in the healed history
+    first N messages and a compaction replaces it with the summary, the
+    reattached files when the mark carries them, and the tail from
+    ``keep_from`` on with its signed reasoning dropped: that reasoning was
+    produced with the summarized prefix in front of it. Both indexes count in the healed history
     (`balance_orphaned_tool_calls`), the list the writer held, so the history
     is healed before it is cut.
 
@@ -684,13 +684,24 @@ def append_system_prompt(memory_file: Path, system: str) -> None:
     append_mark(memory_file, _system_marker(system), sync=False)
 
 
-def record_agent(memory_file: Path, agent: str, stamp: dict, system: str, source: str) -> None:
-    """Record that the chat goes on as ``agent`` on the model of ``stamp``
-    (`stamp_for`), sending ``system``, made of the prompt files ``source``.
-    In one write, so no resume sends one agent's prompt as another."""
-    _append(memory_file, [_mark_record(marker) for marker in (
+def agent_marks(agent: str, stamp: dict, system: str, source: str) -> list[dict]:
+    """The records that say a chat goes on as ``agent`` on the model of
+    ``stamp`` (`stamp_for`), sending ``system``, made of the prompt files
+    ``source``. Appended in one write with whatever else names the new agent,
+    so no resume sends one agent's prompt as another."""
+    return [_mark_record(marker) for marker in (
         _AGENT_MARK + json.dumps({"agent": agent, "stamp": stamp}, separators=(",", ":")),
-        _system_marker(system), _PROMPT_SEEN_MARK + prompt_fingerprint(source))])
+        _system_marker(system), _PROMPT_SEEN_MARK + prompt_fingerprint(source))]
+
+
+def hand_over(memory_file: Path, messages: list[dict], left: str, marks: list[dict]) -> None:
+    """The chat of the live history ``messages`` goes on as another agent than
+    ``left``: its file gets ``marks`` (`agent_marks`), and the signed
+    reasoning of ``left``'s turns is not sent again (`rewrite_history`)."""
+    history_record.drop_signed_reasoning(messages)
+    _append(memory_file, marks)
+    if memory_file == Path(os.devnull):
+        history_record.credit_reply(messages, left)
     session_text.refresh_soon(memory_file)
 
 

@@ -21,6 +21,7 @@ from . import (
     runtime,
     session_catalog,
     session_store,
+    session_text,
     snippets,
 )
 from .config import Config, InvocationSources
@@ -95,15 +96,9 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
         notices.append(msgs.RESUME_MODEL_FALLBACK.said(
             stamped=resumed.unreachable, model=conversation.stamp_label(cfg.model, cfg.provider_id)))
     if save:
-        session_catalog.activate_saved_session(cfg, caller_key=caller_key)
+        session_catalog.activate_saved_session(cfg, caller_key=caller_key, handover=_handover(settled))
     opened = OpenRun(cfg, settled, M.load_replay_messages(cfg.session_file), notices=notices,
                      saved=save and read_only is None)
-    if resumed.left is not None:
-        stamp = M.config_stamp(login_defaults.for_turn(replace(
-            login_defaults.with_agent(cfg, settled.prompt_spec), layer_resume=resumed.layer)))
-        if settled.effort:
-            stamp["reasoning"] = settled.effort
-        go_on_as(settled, opened.messages, cfg.session_file if save else Path(os.devnull), stamp)
     if mode == run_assembly.COMPACT:
         return opened
     if M.turn_cut_off(opened.messages):
@@ -122,6 +117,10 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
         _record_prompt(opened)
     else:
         opened.config = replace(cfg, session_file=Path(os.devnull))
+        if resumed.left is not None:
+            history_record.drop_signed_reasoning(opened.messages)
+        if opened.messages and (wrote := session_text.current(cfg.session_file).replying_agent()):
+            history_record.credit_reply(opened.messages, wrote)
     return opened
 
 
@@ -150,13 +149,17 @@ def _adopt_subagents(opened: OpenRun, owner: ToolContext) -> None:
         opened.reminders.append(task_records.reminder(interrupted))
 
 
-def go_on_as(settled: run_assembly.SettledRun, messages: list[dict], session_file: Path, stamp: dict) -> None:
-    """The chat of ``messages``, kept in ``session_file``, is the agent's of
-    ``settled`` from here on: the file says so, with the model of ``stamp``
-    and the system prompt that is sent now, and the signed reasoning of
-    another agent's turns is not sent again (`memory.rewrite_history`)."""
-    history_record.drop_signed_reasoning(messages)
-    M.record_agent(session_file, settled.config.agent_id, stamp, settled.system, settled.prompt_spec.source)
+def _handover(settled: run_assembly.SettledRun) -> list[dict]:
+    """The marks that make the chat the agent's of ``settled``, on the model
+    and effort its turns run with; none when it is that already."""
+    if settled.resume.left is None:
+        return []
+    cfg, spec = settled.config, settled.prompt_spec
+    stamp = M.config_stamp(login_defaults.for_turn(replace(
+        login_defaults.with_agent(cfg, spec), layer_resume=settled.resume.layer)))
+    if settled.effort:
+        stamp["reasoning"] = settled.effort
+    return M.agent_marks(session_catalog.agent_of(cfg), stamp, settled.system, spec.source)
 
 
 def _record_prompt(opened: OpenRun) -> None:

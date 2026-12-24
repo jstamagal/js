@@ -223,16 +223,14 @@ def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monke
 
     repl_session_commands._cmd_new("", state, cfg)
     repl.exec_session(state.switch_session)
-    repl_session_commands.start_new_chat(state, cfg, "coder")
-    repl.exec_session(state.switch_session)
 
-    for argv, agent in zip(ran, ("agent", "coder"), strict=True):
-        assert argv[argv.index("-a") + 1] == agent and argv.count("-a") == 1
-        assert argv.count("--session") == 1 and "-s" not in argv and "old-chat" not in argv
-        assert argv[argv.index("--session") + 1] != str(chat)
-        assert argv[argv.index("-m") + 1] == "prov/model"
-        assert argv[argv.index("--extra") + 1] == "A=1" and argv[argv.index("--preset") + 1] == "fast"
-        assert argv[argv.index("-r") + 1] == "high"
+    [argv] = ran
+    assert argv[argv.index("-a") + 1] == "agent" and argv.count("-a") == 1
+    assert argv.count("--session") == 1 and "-s" not in argv and "old-chat" not in argv
+    assert argv[argv.index("--session") + 1] != str(chat)
+    assert argv[argv.index("-m") + 1] == "prov/model"
+    assert argv[argv.index("--extra") + 1] == "A=1" and argv[argv.index("--preset") + 1] == "fast"
+    assert argv[argv.index("-r") + 1] == "high"
 
 
 def test_bare_is_carried_as_what_it_stands_for_besides_its_agent():

@@ -222,15 +222,15 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
         turn_surface.forget_unsaved()
         msgs.say(msgs.WIPE_NOTHING)
         return None
-    left, fresh = start_new_chat(state, cfg, cfg.agent_id)
+    left, fresh = start_new_chat(state, cfg)
     session_store.write_latest(cfg.agent_dir, fresh)
     msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
     return None
 
 
-def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Path]:
+def start_new_chat(state: ReplState, cfg: Config) -> tuple[Path, Path]:
     """Leave this saved chat as it is and end the REPL, js starting again in
-    a new chat of its kind in the same project, on ``agent``, with this run's
+    a new chat of its kind in the same project, on its agent, with this run's
     options (-m, --extra, --preset, ...: `command_line.run_option_words`);
     the chat left and the new one."""
     left = Path(cfg.session_file)
@@ -238,7 +238,7 @@ def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Pat
     fresh = session_store.claim(session_store.folder_for_chat(left), kind or "repl")
     active = jail.active()
     state.switch_session = session_picker.SessionTarget(
-        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=agent,
+        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=cfg.agent_id,
         jailed=active is not None, options=tuple(command_line.run_option_words(command_line.INVOKED)))
     state.running = False
     return left, fresh

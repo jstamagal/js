@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -191,6 +192,7 @@ def record_session_start(
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
     terminal: bool | None = None,
+    handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
 
@@ -204,7 +206,9 @@ def record_session_start(
     whether stdin was a terminal when js started: a person typing at a console. *subagent* is a subagent
     run's place and why it runs as it does: its depth, the agent that started
     it, its effort, where its model and effort came from (`model_from`,
-    `effort_from`) and its tree's starts so far and cap."""
+    `effort_from`) and its tree's starts so far and cap. *handover* are the
+    marks of a session that goes on as another agent (`memory.agent_marks`),
+    in the same write."""
     record = {
         "kind": _METADATA_KIND,
         "version": _METADATA_VERSION,
@@ -232,7 +236,7 @@ def record_session_start(
         record["branched_from"] = branched_from
     if subagent is not None:
         record["subagent"] = dict(subagent)
-    session_store.append(session_file, record, sync=False)
+    session_store.append_all(session_file, [record, *handover], sync=False)
     session_text.refresh(session_file, index=False)
 
 
@@ -264,7 +268,7 @@ def first_metadata(session_file: Path) -> dict[str, Any] | None:
 
 def last_agent(session_file: Path) -> str | None:
     """The agent the session is with: the one of its last start, or the one
-    it went on as since (`memory.record_agent`). None when none is recorded."""
+    it went on as since (`memory.agent_marks`). None when none is recorded."""
     return session_text.current(session_file).last_agent
 
 
@@ -272,16 +276,17 @@ def last_agent(session_file: Path) -> str | None:
 NO_AGENT = "none"
 
 
-def _agent_of(cfg: Config) -> str:
+def agent_of(cfg: Config) -> str:
     """The agent a run on ``cfg`` is recorded with."""
     options = current()
     return NO_AGENT if options.chat and options.agent is None else cfg.agent_id
 
 
-def agent_left(cfg: Config) -> str | None:
-    """The agent ``cfg``'s session is with, when a run on ``cfg`` is another."""
-    last = last_agent(cfg.session_file)
-    return last if last != _agent_of(cfg) else None
+def agent_left(session_file: Path, agent: str) -> str | None:
+    """The agent the session is with, when that is not ``agent``, whose run
+    goes on with it."""
+    last = last_agent(session_file)
+    return last if last != agent else None
 
 
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
@@ -395,9 +400,11 @@ def activate_saved_session(
     cfg: Config,
     *,
     caller_key: str | None = None,
+    handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Hold the chat of ``cfg``'s settled run until the process ends, and
-    record its start."""
+    record its start, with the ``handover`` to its agent when the chat was
+    another's (`record_session_start`)."""
     if cfg.session_file == Path(os.devnull):
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
@@ -409,13 +416,14 @@ def activate_saved_session(
         cfg.session_file,
         cwd=Path.cwd(),
         caller_key=effective_key,
-        agent=_agent_of(cfg),
+        agent=agent_of(cfg),
         model=cfg.model,
         provider=cfg.provider_id,
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
         terminal=start.get("terminal"),
+        handover=handover,
     )
 
 

@@ -692,7 +692,7 @@ class Turns:
             if typed:
                 # The notes that will follow the attachments take their room first.
                 notes = [note for note in (conversation.mode_switch_note(cfg, "repl"),
-                                           *conversation.switch_notes(turn_cfg), *state.pending_notes) if note]
+                                           *conversation.switch_notes(turn_cfg, state.messages), *state.pending_notes) if note]
                 before = [*state.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else state.messages
                 user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
@@ -710,7 +710,7 @@ class Turns:
             msgs.say(msgs.FAILED, error=e)
             return
         user_message = conversation.note_mode_switch(cfg, user_message, "repl")
-        user_message = conversation.noted(user_message, conversation.switch_notes(turn_cfg))
+        user_message = conversation.noted(user_message, conversation.switch_notes(turn_cfg, state.messages))
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = _with_notes(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)

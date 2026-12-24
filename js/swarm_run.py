@@ -71,6 +71,7 @@ from . import (
     board,
     compaction,
     headless,
+    memory,
     messages as msgs,
     model_client,
     paths,
@@ -561,7 +562,11 @@ class Runner:
 
             if Path(cfg.session_file) != Path(os.devnull):
                 # A runner that resumes the agent's chat sends the prompt it started with.
-                system = subagents.kept_system_prompt(cfg, system, settled.prompt_spec.source, agent_left(cfg))
+                file, source = Path(cfg.session_file), settled.prompt_spec.source
+                if (left := agent_left(file, cfg.agent_id)) is not None:
+                    memory.hand_over(file, [], left, memory.agent_marks(
+                        cfg.agent_id, memory.config_stamp(cfg), system, source))
+                system = subagents.kept_system_prompt(file, system, source)
             chat = Conversation(cfg, system, registry=settled.registry, context=context, telemetry=telemetry,
                                 on_notice=lambda _notice: None, run_turn=gated)
             if not chat.messages and Path(cfg.session_file) != Path(os.devnull):

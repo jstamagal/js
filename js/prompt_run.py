@@ -410,7 +410,8 @@ class _Run:
         inputs, cfg, chat, settled = self.inputs, self.cfg, self.chat, self.opened.settled
         # The settled config still names the session that a -n run reads.
         notes = [note for note in (conversation.mode_switch_note(cfg, "-p"),
-                                   *conversation.switch_notes(settled.config),
+                                   conversation.agent_switch_note(cfg, chat.messages),
+                                   conversation.model_switch_note(settled.config),
                                    *self.opened.reminders) if note]
         # The notes follow the attachments, and take their room first.
         before = [*chat.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else chat.messages

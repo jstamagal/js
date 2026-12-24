@@ -7,8 +7,9 @@ record may carry ``reasoning_content``; signed reasoning as
 reply it came in; Claude's ``reasoning_blocks``; ``reasoning_from``, the
 provider and model its signed reasoning came from; the reply's
 ``provider_metadata``; and an ``incomplete_reason``. A user record the user
-did not write names its ``author`` (`js_message`); one may be ``steered`` or a
-``resume_nudge``, and a user or tool record may list media (`media.MEDIA_KEY`).
+did not write names its ``author`` (`js_message`), and so may a reply
+(`credit_reply`); a user record may be ``steered`` or a ``resume_nudge``, and a
+user or tool record may list media (`media.MEDIA_KEY`).
 
 `assistant_record` writes the record of a model reply, `history_to_ai_messages`
 turns records into the SDK messages every request sends, and
@@ -419,9 +420,22 @@ def js_message(content: str, *, author: str = "js", **flags: bool) -> dict:
     return {"role": "user", "content": content, "author": author, **flags}
 
 
+def newest_reply(messages: list[dict]) -> int | None:
+    """Where the newest reply in ``messages`` is."""
+    return next((at for at in reversed(range(len(messages))) if messages[at].get("role") == "assistant"), None)
+
+
+def credit_reply(messages: list[dict], agent: str) -> None:
+    """Name ``agent`` the author of the newest reply, unless it has one: in a
+    chat kept in no file, no record says who wrote it."""
+    at = newest_reply(messages)
+    if at is not None and author(messages[at]) is None:
+        messages[at] = {**messages[at], "author": agent}
+
+
 def author(message: dict) -> str | None:
-    """Who wrote a user message, None for the user. A ``resume_nudge`` from
-    before the field is js's."""
+    """Who wrote a message, None for the user and for a reply no one is
+    credited with. A ``resume_nudge`` from before the field is js's."""
     return message.get("author") or ("js" if message.get("resume_nudge") else None)
 
 
