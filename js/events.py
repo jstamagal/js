@@ -298,6 +298,16 @@ class EventHooks:
         return {event: list(hooks) for event, hooks in self._hooks.items() if hooks}
 
 
+def emit_recorded(hooks: EventHooks, telemetry: Any, event: str, payload: dict) -> EventEmission:
+    """Raise ``event`` to ``hooks``; each handler that failed is noted in ``telemetry``."""
+    emission = hooks.emit(event, **payload)
+    for result in emission.results:
+        if result.error:
+            telemetry.event("event_handler_error", event=emission.event, handler=result.hook.handler,
+                            error=result.error)
+    return emission
+
+
 class RefusableOnly:
     """The part of an `on` table a subagent's turn answers to: the handlers of
     the refusable events, so a tool_call guard vets a subagent's calls as it
