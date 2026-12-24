@@ -290,6 +290,7 @@ recorded under `full`.
 | `results.py` | the results directory, the reference file, baselines, the scorecard as data |
 | `report.py` | the scorecard and the comparison as text |
 | `cases.py` | a case and how the child samples it |
+| `counters.py`, `../counts.py` | the instruction counter, and what its files say |
 | `child.py` | one run of Tool, Prompt or Agent Mark inside the js under test |
 | `marks/*.py` | each mark: its cases, its listing (what js can do) and its `gaps()` |
 | `complete.py` | Tool Mark's completeness rules |
@@ -374,6 +375,32 @@ windows with rows of output for the split ops, and scrollback for paging. A
 checked in `/window list`. Every window case ends with the main conversation
 alone on screen, and `/window agent` runs in a window of its own, since it sets
 the current window's agent.
+
+### Counting instructions
+
+    just jsmark --counts before.jsonl                       # every mark
+    just jsmark --mark tool --counts after.jsonl            # one mark, test or case
+    uv run python bench/jsmark/counts.py before.jsonl after.jsonl
+
+A time depends on what else the machine does; the instructions a case takes
+hardly do. `--counts FILE` writes one JSON line for every sample, `{"id", "ms",
+"ins", "cyc"}`: the user-mode instructions and cycles of js, its threads and
+the programs it starts, without the bench, the scripted model and the terminal
+reader (`counters.py`, `perf_event_open`). The file's first line names the
+commit. Each case has two samples, the marks and REPL Mark's conditions run
+side by side, and nothing is scored.
+
+Tool, Prompt and Agent Mark count in the js under test around each sample, so
+the case's own check is in the number. CLI Mark counts each process from its
+first instruction. REPL Mark counts from the key a case times to the next key
+after it, or to js at rest: what js does after the frame is in the number.
+Hammered, the workers' work is in it too. REPL Mark counts two cases more, in
+no score: `repl.counting/start-to-prompt`, and `repl.counting/idle-10s`, js left
+alone for ten seconds in each condition.
+
+`counts.py` takes each case's cheaper sample and prints, for one file, what the
+tests and marks cost, and for two the second over the first, with the cases that
+got dearer.
 
 ### Scoring and the reference
 

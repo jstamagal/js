@@ -15,6 +15,7 @@ the cores. Each case runs CASE_SAMPLES times a run.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -28,10 +29,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import chat, data, homes, model as model_mod, profiles, score
+from .. import cases as case_mod, chat, counters, data, homes, model as model_mod, profiles, score
 from ..cases import matches, slug
 
 CLI_SLOTS = 8
+COUNTED_SLOTS = 4          # in a run that counts instructions, beside the other marks
 CASE_SAMPLES = 3
 TRACEBACK = "Traceback (most recent call last)"
 
@@ -56,6 +58,7 @@ class Slot:
     root: Path
     proc: subprocess.Popen | None = None
     n: int = 0
+    cost: tuple[int, int] = (0, 0)      # what the last sample cost js, in a run that counts
 
     def fresh(self, name: str) -> Path:
         self.n += 1
@@ -780,11 +783,14 @@ def _sample(s: Setup, case: CliCase, slot: Slot) -> tuple[float, str]:
     env = {**_env(s, slot, home), **case.env}
     if case.pty:
         return _sample_pty(s, case, argv, env, cwd, slot)
-    started = time.monotonic_ns()
-    done = subprocess.run(s.bench.scoped(argv), env=env, cwd=str(cwd), input=case.stdin, capture_output=True,
-                          text=True, timeout=case.timeout, check=False,
-                          stdin=None if case.stdin is not None else subprocess.DEVNULL)
-    ended = time.monotonic_ns()
+    with counters.Counter(started=True) if s.bench.counting else contextlib.nullcontext() as counter:
+        started = time.monotonic_ns()
+        done = subprocess.run(s.bench.scoped(argv), env=env, cwd=str(cwd), input=case.stdin, capture_output=True,
+                              text=True, timeout=case.timeout, check=False,
+                              stdin=None if case.stdin is not None else subprocess.DEVNULL)
+        ended = time.monotonic_ns()
+        if counter:
+            slot.cost = counter.read()
     model_ns = model_mod.union_ns(model_mod.model_intervals(slot.log, started, ended))
     ms = (ended - started - model_ns) / 1e6
     both = done.stdout + done.stderr
@@ -805,7 +811,7 @@ def _sample(s: Setup, case: CliCase, slot: Slot) -> tuple[float, str]:
 def _sample_pty(s: Setup, case: CliCase, argv: list[str], env: dict, cwd: Path, slot: Slot) -> tuple[float, str]:
     from ..terminal import PtyTerminal
 
-    term = PtyTerminal()
+    term = PtyTerminal(counting=s.bench.counting)
     profile = s.bench.profile
     started = term.start(s.bench.scoped(argv), env=env, cwd=cwd, cols=profile.cols, rows=profile.rows)
     try:
@@ -813,6 +819,8 @@ def _sample_pty(s: Setup, case: CliCase, argv: list[str], env: dict, cwd: Path, 
                          since=started, timeout=case.timeout)
         if seen.effect is None:
             return 0.0, "no first prompt: " + term.screen.text()[-300:]
+        if term.counter:
+            slot.cost = term.counter.settled(term.quiet)
         model_ns = model_mod.union_ns(model_mod.model_intervals(slot.log, started, seen.effect))
         return (seen.effect - started - model_ns) / 1e6, ""
     finally:
@@ -840,7 +848,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
     root = bench.work_root / "cli"
     setup = prepare(bench, root / "prepared") if "cli_setup" not in bench.services else bench.services["cli_setup"]
     bench.services["cli_setup"] = setup
-    width = 1 if profiles.limits(bench.profile) else CLI_SLOTS
+    width = 1 if profiles.limits(bench.profile) else COUNTED_SLOTS if bench.counting else CLI_SLOTS
     slots = start_models(width, root / f"run{run_index}", bench.profile)
     free = list(slots)
     lock = threading.Lock()
@@ -851,7 +859,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
             slot = free.pop()
         try:
             samples, wrong = [], ""
-            for _ in range(case.samples):
+            for _ in range(case_mod.COUNTED_SAMPLES if bench.counting else case.samples):
                 try:
                     ms, wrong = _sample(setup, case, slot)
                 except subprocess.TimeoutExpired:
@@ -859,6 +867,8 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
                 if wrong:
                     break
                 samples.append(ms)
+                if bench.counting:
+                    bench.counts.append(counters.row(case.id, ms, (0, 0), slot.cost))
             bench.log.event("result", cell="cli", action=case.id, run=run_index, n=len(samples),
                             time_ms=score.case_time(samples) if samples else None, wrong=wrong)
             return score.CaseRun(case.id, f"cli.{case.test}", samples, wrong)

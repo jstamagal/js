@@ -20,14 +20,18 @@ each js process gets a home the benchmark builds.
 from __future__ import annotations
 
 import argparse
+import compileall
 import datetime as _dt
 import json
 import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
+import textwrap
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +40,7 @@ sys.path.insert(0, str(HERE))
 
 from jsmark import (  # noqa: E402
     cases as case_mod,  # noqa: E402
+    counters,
     data,
     homes,
     profiles,
@@ -62,6 +67,8 @@ class Bench:
     backend: str = "pty"
     services: dict = field(default_factory=dict)
     conditions: tuple[str, ...] = score.CONDITIONS
+    counting: bool = False                              # `--counts`: two samples a case, and what each cost js
+    counts: list[dict] = field(default_factory=list)
 
     @property
     def work_root(self) -> Path:
@@ -160,6 +167,8 @@ def run_child(bench: Bench, mark: str, run: int, *, listing: bool = False) -> li
     argv += [f"--test={t}" for t in bench.tests]
     if listing:
         argv.append("--list")
+    if bench.counting:
+        argv.append("--counts")
     extra = {"JSMARK_HTTP_PORT": str(bench.services["http_port"])} if "http_port" in bench.services else {}
     if "model_log" in bench.services:
         extra["JSMARK_MODEL_LOG"] = str(bench.services["model_log"])
@@ -187,6 +196,7 @@ def one_run(bench: Bench, mark: str, run: int) -> list[score.CaseRun]:
         out = []
         for row in rows:
             if "id" in row:
+                bench.counts += row["counts"]
                 out.append(score.CaseRun(row["id"], row["id"].split("/", 1)[0], row["samples"], row["wrong"]))
                 bench.log.event("result", cell=mark, action=row["id"], run=run, n=len(row["samples"]),
                                 time_ms=score.case_time(row["samples"]) if row["samples"] else None,
@@ -221,6 +231,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
                     help="REPL Mark's terminal (the reference's backend, or pty until a reference is recorded)")
     ap.add_argument("--condition", action="append", default=[], choices=list(score.CONDITIONS),
                     help="REPL Mark under this condition only (repeatable); a REPL test's score needs all three")
+    ap.add_argument("--counts", metavar="FILE",
+                    help="write what each sample cost js, in user-mode instructions and cycles, as JSON lines (compare "
+                         "two with counts.py); two samples a case, the marks side by side, no score")
     ap.add_argument("--list", action="store_true", help="each mark's tests and how many cases each has")
     ap.add_argument("--gaps", action="store_true",
                     help="what js can do that no case fires, per mark; exit 1 when there is any")
@@ -240,6 +253,8 @@ def selected_marks(args: argparse.Namespace) -> list[str]:
 
 def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     marks = selected_marks(args)
+    if args.counts:
+        args.runs = 1
     profile = profiles.PROFILES[args.profile]
     commit = commit_info(root)
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -248,7 +263,7 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     run_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=results.RESULTS))
     log = results.RunLog(run_dir)
     bench = Bench(root, sys.executable, profile, run_dir, log, args.test, args.backend,
-                  conditions=tuple(args.condition) or score.CONDITIONS)
+                  conditions=tuple(args.condition) or score.CONDITIONS, counting=bool(args.counts))
     reference = results.load_reference()
     scored_against = results.reference_cases(reference, args.backend)
     meta = {"commit": commit, "machine": results.machine(),
@@ -277,6 +292,8 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     finally:
         for proc in procs:
             proc.terminate()
+    if args.counts:
+        write_counts(Path(args.counts), commit, bench.counts)
     meta["seconds"] = timings
     card = results.scorecard(out, meta)
     log.event("score", overall=(card.get("js_mark") or {}).get("score"), unit="JS Mark",
@@ -298,6 +315,51 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     else:
         shutil.rmtree(bench.work_root, ignore_errors=True)
     return full, run_dir
+
+
+# ------------------------------------------------------------------ counting
+
+COUNTED_AT_ONCE = 3
+
+
+def write_counts(path: Path, commit: dict, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = {"commit": commit["sha"], "dirty": commit["dirty"], "subject": commit["subject"]}
+    path.write_text("".join(json.dumps(row) + "\n" for row in [head, *rows]), encoding="utf-8")
+
+
+def counted_parts(args: argparse.Namespace) -> list[list[str]]:
+    """What `--counts` runs side by side: each mark, REPL Mark by condition."""
+    parts = []
+    for mark in selected_marks(args):
+        tests = [f"--test={t}" for t in args.test]
+        if mark == "repl":
+            parts += [[f"--mark={mark}", f"--condition={c}", *tests] for c in args.condition or score.CONDITIONS]
+        else:
+            parts.append([f"--mark={mark}", *tests])
+    return parts
+
+
+def count(args: argparse.Namespace, root: Path) -> int:
+    """Every part counted in a process of its own; one file of them all."""
+    commit = commit_info(root)
+    with tempfile.TemporaryDirectory(prefix="jsmark-counts-") as tmp:
+        def one(part: tuple[int, list[str]]) -> tuple[list[dict], int]:
+            n, argv = part
+            out, started = Path(tmp) / f"{n}.jsonl", time.monotonic()
+            done = subprocess.run([sys.executable, str(HERE / "run.py"), "--js-root", str(root), "--counts", str(out),
+                                   *argv], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+            rows = [json.loads(line) for line in out.read_text().splitlines()[1:]] if out.exists() else []
+            print(f"  {' '.join(argv)}: {len(rows)} samples, {time.monotonic() - started:.0f}s", file=sys.stderr, flush=True)
+            if done.returncode:
+                print(textwrap.indent((done.stdout + done.stderr[-2000:]).strip(), "    "), file=sys.stderr, flush=True)
+            return rows, done.returncode
+
+        with ThreadPoolExecutor(COUNTED_AT_ONCE) as pool:
+            got = list(pool.map(one, enumerate(counted_parts(args))))
+    write_counts(Path(args.counts), commit, [row for rows, _ in got for row in rows])
+    print(f"counts of {commit['short']}{' with uncommitted changes' if commit['dirty'] else ''}: {args.counts}")
+    return max(code for _, code in got)
 
 
 def target_met(card: dict, args: argparse.Namespace) -> bool:
@@ -427,6 +489,8 @@ def reference_refusal(args: argparse.Namespace, root: Path) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
+    if args.counts and args.backend == "evalterm":
+        raise SystemExit("jsmark: --counts is for the pty: on the eval terminal it would count foot too")
     if args.probe:
         for dial, state in profiles.probe(results.RESULTS if results.RESULTS.exists() else HERE).items():
             print(f"{dial:<14} {state}")
@@ -441,11 +505,25 @@ def run(args: argparse.Namespace, home: Path) -> int:
     if args.record_reference and (why := reference_refusal(args, root)):
         print(f"jsmark: not recording the reference: {why}", file=sys.stderr)
         return 2
+    if args.counts and (why := counters.unavailable()):
+        print(f"jsmark: nothing is counted: {why}", file=sys.stderr)
+        args.counts = None
+    if args.counts:
+        # the same hashes and no compiling in the count, whichever checkout it is
+        os.environ["PYTHONHASHSEED"] = "0"
+        for path in (root / "js", HERE / "jsmark", sysconfig.get_path("purelib")):
+            compileall.compile_dir(path, quiet=2, workers=COUNTED_AT_ONCE)
+        if len(counted_parts(args)) > 1:
+            return count(args, root)
     import_js_under_test(root, home)
     if args.list or args.gaps:
         return list_marks(args, root)
     before = run_against(args) if args.against else None
     card, run_dir = measure(args, root)
+    if args.counts:
+        wrong = [f"{m['name']}: {why}" for m in card["marks"].values() for why in m["void_reasons"]]
+        print("\n".join([*wrong, f"counts: {args.counts}"]))
+        return 1 if wrong else 0
     if args.json:
         print(json.dumps(card, indent=1))
     else:
