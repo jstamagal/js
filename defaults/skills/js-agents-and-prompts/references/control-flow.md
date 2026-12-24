@@ -32,14 +32,14 @@ fresh (`persona._load_exchanges`, `agent_messages.initialize`):
   `-p`, no stdin, no session: the exchanges *are* the prompt; js prints the
   last answer and exits), the REPL's first turn, every `task` worker before
   its task text, and `--bench` setup (once, before the cases).
-- With `-p` and no user file naming `%%PROMPT%%`, the `-p` text is sent as
-  one more turn after the last exchange. When any user file names
-  `%%PROMPT%%` (not right after a backslash or a backtick), the text goes
-  there and no extra turn is sent, unless the run attaches files (`-f`,
-  `@path`), which ride on a final turn of their own. The check reads the
-  file as written: a command that is given `%%PROMPT%%` takes the text whether
-  or not it prints it. In a code span, or in a file that ends in a control
-  word, it does not count.
+- The `-p` text is sent as one more turn after the last exchange, unless a
+  user file that was sent carried it (`agent_messages.takes_prompt`):
+  `%%PROMPT%%` stands in the file's prose, or in its inline code and what the
+  code printed holds the text, not as a piece of a longer word. A command that
+  only tests, counts or reformats the text does not take it, so it is sent
+  after. A run that attaches files (`-f`, `@path`) always sends the last turn:
+  they ride on it. Behind a backslash, in a code span, or in a file that ends
+  in a control word, `%%PROMPT%%` does not count.
 
 Fabricated pairs are the strongest way to set an output format or a persona's
 voice: the model sees itself having answered that way already (example 2).
@@ -100,7 +100,8 @@ Because the word must be the last line, any prose in that file (including
   process; it opens a new chat unless the command names one (`--loop` keeps
   `--session`; LOOP repeats drop it). `JS_LOOP_CHILD` tells a child a
   controller is watching, and it hands 75/76 back instead of looping on its
-  own.
+  own. A repeat runs in the jail of the run that asked for it, also when that
+  one had it from the chat it resumed.
 - The controller prints `=== js loop attempt N, completed C/LIMIT ===` on
   stdout, even when children use `--json`.
 

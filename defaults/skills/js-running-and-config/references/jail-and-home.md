@@ -136,10 +136,12 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
 
 - Subagents run in-process: same jail, same binds, the parent's cwd; every
   `on_context` setting (JAIL_* included) is inherited.
-- **Resume re-jails only through the picker** (bare `js --session`, or a
-  REPL `/session` switch). `--session NAME`, `--last` and the printed
-  `Continue:` line carry no `-C`: add `-C DIR` again. `JAIL_BIND` is re-read
-  from DIR's settings; `/jail add` binds return only under the same jail root.
+- **A chat started under `-C` is resumed in its jail**, however it is named:
+  the picker, `--session`, `--last`, `--session-key`, `JS_SESSION` (also from a
+  `.env`) or a REPL `/session` switch. `-C` on the command line wins. The
+  `Continue:` line names it too. `JAIL_BIND` is re-read from DIR's settings;
+  `/jail add` binds return only under the same jail root.
+- `%%LOOP%%` and `--loop` repeats run in the jail of the run before them.
 - Sessions are filed under DIR's project: `var/sessions/<slug of DIR's root>/`.
 - The jail tests (`tests/test_jail.py`) cannot run inside a jail: nested
   bwrap is skipped.

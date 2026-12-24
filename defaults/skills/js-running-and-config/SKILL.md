@@ -121,7 +121,7 @@ js -C ~/benchmarks/pelican/qwen3-27b -n -p "Draw a pelican on a bicycle as pelic
   *launched*, not DIR.
 - `-C` under the js home (`~/.js`, or the `--home` dir) is refused (it is
   hidden). bwrap must be installed.
-- The `Continue:` line has **no `-C`**. When resuming, add `-C DIR` again.
+- A chat started under `-C` is resumed in its jail; the `Continue:` line names it.
 - Separate runs need separate DIRs (and `-n` or distinct `--session`
   names). Runs that share a DIR read each other's output.
 

@@ -606,6 +606,8 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
 # --json-stream; and the modes that refuse both.
 _LISTINGS = ("list_sessions", "list_providers", "list_logins", "list_agents", "list_models", "verify")
 _PLAIN_MODES = ("commit", "compact", "login", "logout", "refresh_model_catalog")
+# The modes that resume no chat --last, --session-key or JS_SESSION names.
+_NO_CHAT = (*_LISTINGS, "compact", "login", "logout", "models_edit", "refresh_model_catalog", "bench")
 
 
 def _validate_output_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -648,6 +650,44 @@ def _recorded_command(argv: list[str]) -> list[str]:
     return command
 
 
+def _restore_unnamed_jail(args: argparse.Namespace, sources: InvocationSources) -> bool:
+    """`_restore_jail` for the chat that --last, --session-key or JS_SESSION
+    names, when one does and `_settle_session` takes the options."""
+    if not args.last and args.session_key is None:
+        return _restore_jail(args, os.environ.get("JS_SESSION"))
+    if args.last and args.session_key is not None:
+        return False
+    try:
+        agent = _invocation_agent(args, sources)
+    except ValueError:
+        return False
+    if not _restore_jail(args, _latest_session_name(agent) if args.last
+                         else derive_session_name(agent, Path.cwd(), args.session_key)):
+        return False
+    # ``args`` name the chat now, and the settings in its directory might name
+    # another agent.
+    args.last = False
+    if not args.commit:
+        args.agent = agent
+    return True
+
+
+def _restore_jail(args: argparse.Namespace, session: str | None) -> bool:
+    """Whether the chat ``session`` was started under -C. ``args`` then
+    resume it by its path, under -C with the same directory."""
+    if not session:
+        return False
+    try:
+        path = resolve_session_file(session_store.project_folder(Path.cwd()), session)
+    except ValueError:
+        return False  # A new session or an invalid name is settled later.
+    start = session_catalog.first_metadata(path) or {}
+    if not start.get("cwd") or all(arg.dest != "cd" for arg in command_line.read(start.get("command") or [])):
+        return False
+    args.cd, args.session = start["cwd"], str(path)
+    return True
+
+
 def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     """Before any mode: the setting sources with the setting flags in them,
     the session a bare --session picks, .env, the -C jail, and -u. An exit
@@ -685,18 +725,18 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         if target.jailed and target.cwd and not args.cd:
             args.cd = target.cwd
     elif args.session and not args.cd:
-        try:
-            path = resolve_session_file(session_store.project_folder(Path.cwd()), args.session)
-        except ValueError:
-            pass  # A new session or an invalid name is settled later.
-        else:
-            start = session_catalog.first_metadata(path) or {}
-            command = start.get("command") or []
-            if start.get("cwd") and any(arg.dest == "cd" for arg in command_line.read(command)):
-                args.cd = start["cwd"]
-                args.session = str(path)
+        _restore_jail(args, args.session)
+    launched = set(os.environ)
     if (code := enter_run_directory(args.cd)) is not None:
         return code
+    if (not args.cd and args.session is None and _first_given(args, _NO_CHAT) is None
+            and _restore_unnamed_jail(args, sources)):
+        # This is a `js -C DIR` run after all: what the .env files here filled
+        # goes, as one inside DIR may not configure it (`dotenv.load`).
+        for name in os.environ.keys() - launched:
+            del os.environ[name]
+        if (code := enter_run_directory(args.cd)) is not None:
+            return code
     # The environment has the names .env fills now.
     if args.url:
         # Prepended, not appended, so an explicit --extra on the same command

@@ -124,13 +124,14 @@ lines: `reference/record-format.md`.
   `--session-key KEY`: a stable `derived-<sha256>` name per agent + cwd + key.
 - No `--continue`, `--resume`, `--new` or `--fork` flags exist. No lookup by hash.
 - `-p` prints `Continue: js … --session NAME` on stderr at exit (it carries
-  agent, model, effort, sampling, run options; **not** `-C`, `--extra`, `-f`).
+  agent, model, effort, sampling, run options, `-C`; **not** `--extra`, `-f`).
   It omits `--agent` when the agent is the stock `defaultagent`, so where jsrc
   sets another `DEFAULT_AGENT`, add `--agent defaultagent` yourself.
 - A resume continues on **the model it last ran on** (the last stamp or
   `/model` switch), its effort, its recorded system prompt byte for byte, and its
-  `/cd`/`/jail add` workspace. `--session NAME` does **not** restore the agent or `-C`:
-  pass `--agent` and `-C` yourself (the picker restores both). `/set` changes are
+  `/cd`/`/jail add` workspace. `-C` comes back from the chat's own record, however it is named.
+  `--session NAME` does **not** restore the agent: pass `--agent` yourself (the
+  picker restores it). `/set` changes are
   not restored (`/save` writes them to settings.json), except `/set MODEL`, which records
   a `model_switch` like `/model`.
 - `-n`/`--no-save` skips saving a resumable chat. With `--session` it reads
