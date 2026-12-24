@@ -74,7 +74,7 @@ def test_default_hide_protects_selected_profile_beneath_project(tmp_path, monkey
     key = selected / 'logins/sentinel.json'
     key.parent.mkdir()
     key.write_text('sentinel')
-    assert selected in jail._Layout(current).hides
+    assert str(selected) in jail._Layout(current).hides
     with pytest.raises(jail.JailError):
         current.confine(key)
     assert current.confine(key, hide=[]).read_text() == 'sentinel'
