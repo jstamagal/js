@@ -13,3 +13,6 @@ including a response that continues to trickle bytes.
 Use `browse` for pages that only render with JavaScript; this tool does not run
 scripts.
 {{/if}}
+{{#if read_only}}
+Here it only reads: GET and HEAD, without `save`.
+{{/if}}

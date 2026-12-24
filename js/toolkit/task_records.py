@@ -49,7 +49,7 @@ class Interrupted:
     """One subagent a dead process left mid-turn."""
 
     handle: str                 # tN.K, as that process named it
-    agent: str                  # its full agent id (subagents/coder)
+    agent: str                  # its full agent id (subagents/do)
     label: str
     task: str                   # what it was asked
     started: float              # when the call that started it was made

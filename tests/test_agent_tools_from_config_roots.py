@@ -66,11 +66,11 @@ def test_a_subagent_in_a_config_root_is_in_the_task_list_and_no_agent_is_a_tool(
 def test_locked_subagent_model_still_sees_config_agents(tmp_path):
     """The locked branch already passed prompt_roots; it must keep doing so."""
     root = tmp_path / "agents"
-    _agent_dir(root, "subagents/coder")
+    _agent_dir(root, "subagents/do")
 
     registry = run_assembly.registry_for(_cfg((root,), lock=True))
 
-    assert "`coder`" in _task_text(registry)
+    assert "`do`" in _task_text(registry)
     assert "model" not in registry.resolve("task").params
 
 
@@ -454,7 +454,7 @@ def test_an_unlistable_symlinked_agent_target_stays_found_silently(tmp_path, mon
 def _subagents_root(tmp_path: Path) -> Path:
     root = tmp_path / "agents"
     _described(root, "reviewer", "Reviews a change.")
-    _described(root, "subagents/coder", "Writes code.")
+    _described(root, "subagents/do", "Writes code.")
     _agent_dir(root, "subagents/triage")
     _agent_dir(root, "subagents/worker")
     _agent_dir(root, "subagents/research/deep")
@@ -465,7 +465,7 @@ def test_the_task_list_is_every_agent_under_subagents_by_its_name_there(tmp_path
     root = _subagents_root(tmp_path)
 
     assert described_agents(_agent_directories(root)) == (
-        ("coder", "Writes code."), ("research/deep", ""), ("triage", ""), ("worker", ""))
+        ("do", "Writes code."), ("research/deep", ""), ("triage", ""), ("worker", ""))
 
 
 def _task_agent(root: Path, **args) -> str:
@@ -482,11 +482,11 @@ def _task_agent(root: Path, **args) -> str:
 def test_a_task_agent_id_is_a_name_under_subagents_or_its_full_id(tmp_path):
     root = _subagents_root(tmp_path)
 
-    assert _task_agent(root, agent_id="coder") == "subagents/coder"
-    assert _task_agent(root, agent_id="subagents/coder") == "subagents/coder"
+    assert _task_agent(root, agent_id="do") == "subagents/do"
+    assert _task_agent(root, agent_id="subagents/do") == "subagents/do"
     assert _task_agent(root, agent_id="research/deep") == "subagents/research/deep"
     refused = _task_agent(root)
     assert refused.startswith("ERROR: task needs agent_id")
-    assert "coder, research/deep, triage, worker" in refused
-    for outside in ("reviewer", "subagents", "research", "coder:specific"):
+    assert "do, research/deep, triage, worker" in refused
+    for outside in ("reviewer", "subagents", "research", "do:specific"):
         assert _task_agent(root, agent_id=outside).startswith("ERROR"), outside

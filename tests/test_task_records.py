@@ -46,25 +46,25 @@ def _worker_chat(session_file: Path, name: str, *starts: tuple[float, str | None
     folder = session_file.parent / paths.AGENTS_DIR / name
     folder.mkdir(parents=True)
     (folder / "session.jsonl").write_text("".join(
-        _start(ts, agent="subagents/coder", mode="subagent", job_id=job) for ts, job in starts))
+        _start(ts, agent="subagents/do", mode="subagent", job_id=job) for ts, job in starts))
     return folder
 
 
-STARTED = "task t1 started: 1 subagent of agent `subagents/coder` (t1.1), running while you work.\nHANDLE t1 RUNNING"
+STARTED = "task t1 started: 1 subagent of agent `subagents/do` (t1.1), running while you work.\nHANDLE t1 RUNNING"
 
 
 def _left_running(tmp_path: Path, *after: str) -> Path:
     return _chat(tmp_path, _start(100.0),
-                 _task_call("c1", 110.0, agent_id="coder", tasks=["build the world"], labels=["world"]),
+                 _task_call("c1", 110.0, agent_id="do", tasks=["build the world"], labels=["world"]),
                  _task_result("c1", 110.5, STARTED), *after)
 
 
 def test_a_started_subagent_with_no_result_is_interrupted_with_its_chat(tmp_path):
     session = _left_running(tmp_path)
-    folder = _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    folder = _worker_chat(session, "subagents__do-01", (110.2, "t1.1"))
     [found] = task_records.interrupted(session)
     assert (found.handle, found.agent, found.label, found.folder, found.began, found.ran) == (
-        "t1.1", "subagents/coder", "world", folder, True, False)
+        "t1.1", "subagents/do", "world", folder, True, False)
     # Once its chat holds messages of that run, a restart continues them.
     with open(folder / "session.jsonl", "a") as stream:
         stream.write(json.dumps({"kind": "message", "ts": 110.3, "message": {"role": "user", "content": "go"}},
@@ -73,32 +73,32 @@ def test_a_started_subagent_with_no_result_is_interrupted_with_its_chat(tmp_path
 
 
 def test_a_result_reminder_settles_it(tmp_path):
-    note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/coder`, 1 task) finished after 3s."}
+    note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/do`, 1 task) finished after 3s."}
     session = _left_running(tmp_path, _start(200.0), _line({"kind": "message", "ts": 120.0, "message": note}))
-    _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    _worker_chat(session, "subagents__do-01", (110.2, "t1.1"))
     assert task_records.interrupted(session) == []
 
 
 def test_a_handle_reused_by_a_later_process_does_not_settle_it(tmp_path):
-    later = _task_call("c2", 210.0, agent_id="coder", tasks=["other"])
-    note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/coder`, 1 task) finished after 3s."}
+    later = _task_call("c2", 210.0, agent_id="do", tasks=["other"])
+    note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/do`, 1 task) finished after 3s."}
     session = _left_running(tmp_path, _start(200.0), later, _task_result("c2", 210.5, STARTED),
                             _line({"kind": "message", "ts": 220.0, "message": note}))
-    _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
-    _worker_chat(session, "subagents__coder-02", (210.2, "t1.1"))
+    _worker_chat(session, "subagents__do-01", (110.2, "t1.1"))
+    _worker_chat(session, "subagents__do-02", (210.2, "t1.1"))
     [found] = task_records.interrupted(session)
-    assert (found.run, found.folder.name) == (1, "subagents__coder-01")
+    assert (found.run, found.folder.name) == (1, "subagents__do-01")
 
 
 def test_a_chat_run_again_since_is_not_interrupted(tmp_path):
     session = _left_running(tmp_path)
-    _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"), (300.0, "t2.1"))
+    _worker_chat(session, "subagents__do-01", (110.2, "t1.1"), (300.0, "t2.1"))
     assert task_records.interrupted(session) == []
 
 
 def test_resume_restarts_it_in_its_chat_and_kill_drops_it(tmp_path, monkeypatch):
     session = _left_running(tmp_path)
-    folder = _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    folder = _worker_chat(session, "subagents__do-01", (110.2, "t1.1"))
     context = ToolContext()
     [worker] = task_records.adopt(session, context)
     assert "[interrupted]" in task_jobs.list_text(context.task_owner)

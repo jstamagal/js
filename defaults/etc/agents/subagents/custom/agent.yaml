@@ -1,4 +1,4 @@
-description: "Blank slate: no prompt of its own. The brief is its whole prompt, so the brief carries the role, the rules and the job."
+description: "For a role the others do not have: its brief is its whole prompt, so the brief gives the role, the rules and the job."
 kind: subagent
 tools:
   - jev:eager
@@ -9,4 +9,5 @@ tools:
   - read:eager
   - browse:eager
   - task:eager
-subagents: [reader, historian, research]
+subagents: [look]
+snippets: [subagent-report, subagent-finish, subagent-unclear, subagent-verified, subagent-scratch]

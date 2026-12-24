@@ -8,6 +8,7 @@
    - `input_schema`: a whole schema, which overrides `params`
    - `read_only`: True when the tool writes nothing. This defines `tag:read_only`, and it lets the tool run in parallel.
    - `read_only_when(args)`: for tools that write only under some arguments (fetch with `save`, for example)
+   - `read_only_handler`: what a tool that no arguments tell apart runs for an agent with `read_only: true` (`shell`: a read-only sandbox). `Tool.reading` gives such an agent its form of a tool, or none
    - `prepare_args(args)`: maps sloppy arguments to the schema before validation
    - `presentation`: how the screen shows the call (`js/toolkit/presentation.py`)
    - `source`, the suite label, which the registry sets
@@ -115,5 +116,5 @@ In `registry.py`, add `line_count` to the imports and put `line_count.tools()` i
 
 - **Kernel and toolbox:** write a Python function in the kernel, then `toolbox action=save`. It persists per project, and later sessions `load` it. See kernel-toolbox.md.
 - **MCP:** expose the tool from an MCP server and add the server to `MCP_SERVERS`. See mcp.md.
-- **An agent as a tool:** every agent directory becomes a tool named after it. `etc/agents/reviewer/` gives a `reviewer` tool, with `tasks`, `model`, `reasoning` and `background` parameters.
+- **An agent:** one under `etc/agents/subagents/` is started with the `task` tool by its name. No agent is a tool.
 - **A shell script on PATH**, called through `shell`. Agents' own helpers belong in the agent's workspace (`$JS_WORK`), or in the project.

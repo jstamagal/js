@@ -1,0 +1,21 @@
+description: "Try out or judge something that exists: use a program as its user would, review a change for defects, grade or rank outputs, find out why something fails. Runs it, says what is wrong, fixes nothing."
+kind: subagent
+tools:
+  - shell:eager
+  - read:eager
+  - kernel:eager
+  - toolbox:eager
+  - terminal_session:eager
+  - terminal_snapshot:eager
+  - browser_probe:eager
+  - jev:eager
+  - task:eager
+  - fs_search:lazy
+  - docs_search:lazy
+  - fetch:lazy
+  - browse:lazy
+  - serper_search:lazy
+  - grok_search:lazy
+  - skill:lazy
+subagents: [look]
+snippets: [subagent-report, subagent-finish, subagent-unclear, subagent-verified, subagent-noticed, subagent-scratch, subagent-env]

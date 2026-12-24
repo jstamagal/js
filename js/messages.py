@@ -553,7 +553,7 @@ WINDOW_KEYS_HEADING = Message("Window keys, as the keymap binds them now:", bann
 WINDOW_KEY_ROW = Message("  {keys}  {doc}", banner=False)
 WINDOW_KEY_RANGE = Message("{first} to {last}", banner=False)
 WINDOW_KEY_DIGITS = Message("Show window N.", banner=False)
-WINDOW_OPS_HEADING = Message("/window ops, run in order, as in /window new agent coder name rv:", banner=False)
+WINDOW_OPS_HEADING = Message("/window ops, run in order, as in /window new agent do name rv:", banner=False)
 WINDOW_OP_ROW = Message("  {usage}  {doc}", banner=False)
 WINDOW_OP_BARE = Message("N or NAME", banner=False)
 WINDOW_PLACEHOLDER_WINDOW = Message("N", banner=False)
@@ -1449,7 +1449,7 @@ FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
 STEERED = Message("Steered.")
 
 # A subagent's run, from launch to end. `handle` is its run's path from the
-# chat (`defaultagent-02/coder-01`: coder-01, started by defaultagent-02), or
+# chat (`defaultagent-02/do-01`: do-01, started by defaultagent-02), or
 # its agent when it is not saved; `position` is "" or SUBAGENT_POSITION's
 # words; `label` says what it is for; `effort` is "" or SUBAGENT_EFFORT's
 # words; `tokens` is "" or SUBAGENT_TOKENS's; `window` is "",
@@ -1888,6 +1888,7 @@ LOGIN_ROLES_COL_ROLE = Message("ROLE", banner=False)
 LOGIN_ROLES_COL_MODEL = Message("MODEL · EFFORT", banner=False)
 LOGIN_ROLES_COL_USE = Message("FOR", banner=False)
 LOGIN_ROLE_AUTO = Message("auto → {model}", banner=False)
+LOGIN_ROLE_AUTO_MAIN = Message("auto → the main agent's model", banner=False)
 LOGIN_ROLE_CHOICES = Message("({count} choices)", banner=False)
 LOGIN_ROLE_CHOSEN = Message("Choices, in order: {choices}", banner=False)
 LOGIN_ROLE_UNSET = Message("—", banner=False)
@@ -1899,12 +1900,12 @@ LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
 LOGIN_ROLE_DEFAULT_HELP = Message("The model js uses when you don't pass -m.", banner=False)
 LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs, like naming chats. Pick cheap models.", banner=False)
 LOGIN_ROLE_ABOUT_VISION = Message("Looks at pictures when the main model can't.", banner=False)
-LOGIN_ROLE_ABOUT_FAST = Message("Quick answers. smol and task-fast use it when they're empty.", banner=False)
-LOGIN_ROLE_ABOUT_SLOW = Message(
-    "The hardest thinking, when time and cost are no object. task-high falls back to it.", banner=False)
-LOGIN_ROLE_ABOUT_TASK_FAST = Message("Subagent work that wants speed more than depth.", banner=False)
-LOGIN_ROLE_ABOUT_TASK_MEDIUM = Message("Everyday subagent work.", banner=False)
-LOGIN_ROLE_ABOUT_TASK_HIGH = Message("Subagent work that needs the best model you have.", banner=False)
+LOGIN_ROLE_ABOUT_FAST = Message("Quick answers. smol uses it when it's empty.", banner=False)
+LOGIN_ROLE_ABOUT_SLOW = Message("The hardest thinking, when time and cost are no object.", banner=False)
+LOGIN_ROLE_ABOUT_LOOK = Message("Subagents that read and report.", banner=False)
+LOGIN_ROLE_ABOUT_DO = Message("Subagents that build and change things.", banner=False)
+LOGIN_ROLE_ABOUT_CHECK = Message("Subagents that judge someone else's work.", banner=False)
+LOGIN_ROLE_ABOUT_CUSTOM = Message("Subagents that get only their brief.", banner=False)
 LOGIN_ROLE_ABOUT_VISUAL_DESIGN = Message("UI and design work. Uses vision when it's empty.", banner=False)
 LOGIN_ROLE_CUSTOM_HELP = Message("{role} is a role of your own; d removes it.", banner=False)
 LOGIN_ROLE_FALLS_BACK = Message("Left empty it runs on: {chain}", banner=False)
@@ -1955,6 +1956,7 @@ LOGIN_EFFORT_STOCK_HELP = Message(
     "No effort of your own: js's stock EFFORT applies, {effort}.", banner=False)
 LOGIN_EFFORT_NONE = Message("none", banner=False)
 LOGIN_EFFORT_MEANS_INHERIT = Message("Leave it to the provider.", banner=False)
+LOGIN_EFFORT_MEANS_MAIN = Message("The main agent's effort.", banner=False)
 LOGIN_EFFORT_MEANS_OFF = Message("No thinking: the fastest and cheapest answers.", banner=False)
 LOGIN_EFFORT_MEANS_MINIMAL = Message("The least thinking that still thinks.", banner=False)
 LOGIN_EFFORT_MEANS_LOW = Message("A little thinking: quick answers to plain questions.", banner=False)
@@ -3146,6 +3148,10 @@ CATALOG_SUMMARY = Message(
 CATALOG_NO_MATCH = Message("No agent matches {filter!r}.")
 
 AGENT_MANIFEST_DESCRIPTION_MUST_BE_TEXT = "description in {path} must be text"
+
+AGENT_MANIFEST_SNIPPETS_MUST_BE_A_LIST = "snippets in {path} must be a list of names, the files of etc/snippets/ without .md"
+
+AGENT_MANIFEST_READ_ONLY_MUST_BE_A_BOOLEAN = "read_only in {path} must be true or false"
 
 AGENT_MANIFEST_UNKNOWN_KIND = "kind {kind!r} in {path} is not one of: {kinds}"
 

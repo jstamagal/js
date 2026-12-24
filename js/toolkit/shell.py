@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import os
 import re
 import secrets
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import board, paranoid as _paranoid, paths, session_store, settings as _settings
+from .. import board, jail, paranoid as _paranoid, paths, session_store, settings as _settings
 from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
@@ -329,6 +330,8 @@ def shell(
     action: str = "run",
     handle: str | None = None,
     context: ToolContext | None = None,
+    *,
+    read_only: bool = False,
 ) -> str:
     assert context is not None
     action = (text_or_default(action, "run") or "run").strip().lower()
@@ -353,10 +356,13 @@ def shell(
     job_id = _next_job_id()
     try:
         path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""
+        argv, extra_ro = _shell_argv(shell_path, command, path_first), (Path(shell_path),)
+        if read_only:
+            argv = jail.wrap(argv, context, cwd=str(workdir), env=safe_env, extra_ro=extra_ro, read_only=True)
         process = start_capped(
-            _shell_argv(shell_path, command, path_first),
-            context,
-            extra_ro=(Path(shell_path),),
+            argv,
+            None if read_only else context,
+            extra_ro=extra_ro,
             cwd=str(workdir),
             env=safe_env,
             cap=cap,
@@ -368,6 +374,11 @@ def shell(
     job = _ShellJob(job_id, command, process, keep_ansi, cap, context.task_owner, allowed, safe_env)
     _register_job(job)
     return _wait(job, wait_s, context, process.send_kill, since_last=False)
+
+
+@functools.wraps(shell)
+def _read_only_shell(**args: Any) -> str:
+    return shell(**{**args, "read_only": True})
 
 
 def _shell_job_action(action: str, handle: str | None, timeout: int | None,
@@ -414,6 +425,7 @@ def tools() -> tuple[Tool, ...]:
                 "description": {"type": "string"},
             },
             required=(),
+            read_only_handler=_read_only_shell,
             presentation=Presentation(key=("command",), body="command", lexer="bash", unlisted=("description",),
                                       kind="command", quiet_when=looks_around, result="command",
                                       fold_noun="look", fold_by_program=True, live=True),

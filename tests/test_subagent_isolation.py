@@ -145,7 +145,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
 @pytest.mark.parametrize("agent_id", ["", None])
 def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monkeypatch, tmp_path, agent_id):
     prompts = prompt_dir(tmp_path, "helper", body="HELPER SYSTEM\n")
-    prompt_dir(tmp_path, "coder", body="CODER SYSTEM\n")
+    prompt_dir(tmp_path, "do", body="DO SYSTEM\n")
     context = ToolContext(cwd=tmp_path)
     context.config = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     calls = []
@@ -154,7 +154,7 @@ def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monke
     refused = task(["work"], **({} if agent_id is None else {"agent_id": agent_id}), context=context)
 
     assert refused.startswith("ERROR: task needs agent_id")
-    assert refused.endswith("subagents/: coder, helper")
+    assert refused.endswith("subagents/: do, helper")
     assert calls == []
 
 
@@ -846,7 +846,7 @@ def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:
     """A stock-like root and a home-like root, each with agents in and out of subagents/."""
     stock, home = tmp_path / "stock", tmp_path / "home" / ".js" / "etc" / "agents"
     for root, names in ((stock, ("defaultagent", "slim", "util/cleanup", "util/commit", "media-agents/h3-image",
-                                 "subagents/coder")),
+                                 "subagents/do")),
                         (home, ("persona", "benchmarks/web-art", "subagents/mine"))):
         for name in names:
             directory = root / name
@@ -872,12 +872,12 @@ def test_a_task_naming_an_agent_outside_subagents_is_refused(monkeypatch, tmp_pa
     actual = asyncio.run(task_async(**kwargs)) if async_dispatch else task(**kwargs)
 
     assert actual.startswith("ERROR"), actual
-    assert actual.endswith("agent_id is one of: coder, mine")
+    assert actual.endswith("agent_id is one of: do, mine")
     assert calls == []
     assert not (context.config.session_file.parent / "agents").exists()
 
 
-@pytest.mark.parametrize(("agent_id", "system"), [("coder", "SUBAGENTS/CODER"), ("subagents/coder", "SUBAGENTS/CODER"),
+@pytest.mark.parametrize(("agent_id", "system"), [("do", "SUBAGENTS/DO"), ("subagents/do", "SUBAGENTS/DO"),
                                                   ("mine", "SUBAGENTS/MINE")])
 def test_a_task_runs_an_agent_under_subagents_by_its_name_or_its_full_id(monkeypatch, tmp_path, agent_id, system):
     stock, home = _layered_roots(tmp_path)

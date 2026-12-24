@@ -131,7 +131,7 @@ def chat_label(session_file: Path) -> str:
 def run_path(session_file: Path) -> str:
     """A subagent run's path from the chat that started the tree: the run
     directories down to it, without their `agents/`, as
-    `defaultagent-02/coder-01`; a chat that is no subagent run's, its name."""
+    `defaultagent-02/do-01`; a chat that is no subagent run's, its name."""
     chat = chat_of(session_file)
     names = [chat.name]
     while chat.parent.name == paths.AGENTS_DIR and chat.parent.parent.parent.name == paths.AGENTS_DIR:

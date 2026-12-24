@@ -128,9 +128,10 @@ message with the facts already in it.
     `subagents/`; there is no default agent.
     Model, strongest first: the call's `model` (only the main agent's call
     may set it or `reasoning`; elsewhere the call is refused), then the
+    role in `MODEL_ROLES` named as the worker is, then the
     worker's `model:` unless `SUBAGENT_INHERIT_MODEL` is on, then the
-    parent's. Effort, strongest first: the call's `reasoning`, `/set
-    EFFORT`, `-r`, `JS_EFFORT`, the worker's `reasoning:`, else the
+    parent's. Effort, strongest first: the call's `reasoning`, that role's,
+    the worker's `reasoning:`, `/set EFFORT`, `-r`, `JS_EFFORT`, else the
     parent's effort.
 12. **Whether `task` waits depends on the caller.** The REPL main agent and
     `-p` with `SUBAGENT_WAKE` on (default) always get handles and later

@@ -256,13 +256,13 @@ def test_worker_snippet_failures_are_not_tool_results(mode):
         if mode == "supervised":
             supervisor.set_current(supervisor.Supervisor(asyncio.get_running_loop()))
         try:
-            await subagents.task_async(tasks=["work"], agent_id="coder", context=context)
+            await subagents.task_async(tasks=["work"], agent_id="do", context=context)
         finally:
             supervisor.set_current(previous)
 
     with pytest.raises(snippets.SnippetError, match="worker instruction"):
         if mode == "sync":
-            subagents.task(tasks=["work"], agent_id="coder", context=context)
+            subagents.task(tasks=["work"], agent_id="do", context=context)
         else:
             asyncio.run(drive())
 
@@ -292,7 +292,7 @@ def test_background_worker_preserves_snippet_error(tmp_path):
     context = ToolContext(cwd=tmp_path)
 
     async def run():
-        job = task_jobs.start(context, [(1, "item")], worker, lambda results: "", agent_id="coder")
+        job = task_jobs.start(context, [(1, "item")], worker, lambda results: "", agent_id="do")
         await task_jobs.wait_async(job, 5)
         return job
 

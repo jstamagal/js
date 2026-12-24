@@ -499,7 +499,7 @@ whole word, in any case. A bare number or name makes that window current. With n
 tree of who started whom, with the original conversation at the root
 and each agent under the conversation that started it. Each row has its window number, `*` the current one and
 `+` one with unseen output, the agent by its run's path
-(`defaultagent-02/coder-01`), its state and how long it has run, what it
+(`defaultagent-02/do-01`), its state and how long it has run, what it
 does now (its tool, or the tokens it has written) and its label, the same
 path and label its launch and end lines give; a window drawn away from the
 agent that started it, because that agent's window has closed, names that
@@ -668,7 +668,7 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   own work is one row of its own, what it did and how it came out, its result
   behind Ctrl-O: the `task` tool's actions (`task  list  2 tasks, 3 subagents:
   1 running, 2 done`), a `task` call that started subagents (`task  run t3
-  2 × coder: t3.1, t3.2`), `tasks`, `who`, `tool_discovery`, `skill`,
+  2 × do: t3.1, t3.2`), `tasks`, `who`, `tool_discovery`, `skill`,
   `subscribe` and `wake_me`. Any other shell command shows the last lines of its
   output while it runs, once it has run for a second, and becomes one row with
   its last line when it ends. A `patch` shows its diff, a `send` the message
@@ -798,7 +798,7 @@ A row is its state mark (● running, ◐ waiting on its own subagents, ○
 queued for a slot under SUBAGENT_WORKERS_MAX, ‖ paused, ✓ done, ✗ failed,
 ■ stopped), the label its task was given, what it is doing now or the last
 thing it wrote, and on the right its name (its handle and run's path, as
-its subagent lines and its window name it: `t2.1 defaultagent-02/coder-01`),
+its subagent lines and its window name it: `t2.1 defaultagent-02/do-01`),
 model, tokens (its own and everything beneath it) and age. A finished agent with nothing running
 beneath it folds to one row.
 

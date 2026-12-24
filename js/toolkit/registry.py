@@ -157,6 +157,7 @@ class ToolRegistry:
         # commit hands straight to the model), so it is leak-proof: a
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
+        # `read_only` is on for a tool that writes nothing on this surface.
         present = frozenset(self.by_name)
         jailed = jail.active()
         if jailed is not None:
@@ -164,7 +165,8 @@ class ToolRegistry:
         specs = []
         for tool in self.tools:
             spec = tool.openai_spec()
-            description = _rendered_description(tool.description, present, tool.name)
+            description = _rendered_description(
+                tool.description, present | {"read_only"} if tool.read_only else present, tool.name)
             if jailed is not None:
                 description = description.replace("{{JAIL_DIR}}", str(jailed.root))
             spec["function"]["description"] = description
@@ -180,11 +182,13 @@ class ToolRegistry:
         warn: bool = True,
         tool_aliases: Mapping[str, str] | None = None,
         subagents: tuple[str, ...] | None = None,
+        read_only: bool = False,
     ) -> ToolRegistry:
         """The agent's surface: the tools its `noun:modifier` chain makes
         eager or lazy, with tools.yaml's tags and argument bans applied.
         `subagents` (agent.yaml `subagents:`) limits the task tool to the
-        agents it names.
+        agents it names. `read_only` (agent.yaml `read_only:`) keeps what the
+        tools can do without writing (`Tool.reading`), and no MCP tool.
         `warn` prints the one-line notice for entries that match no tool.
         A selected pi tool takes pi's own name (`pi_bash` is `bash`) when the
         native tool it stands in for is not selected, unless `tool_aliases`
@@ -195,11 +199,13 @@ class ToolRegistry:
         selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
                          else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy
                          and not (subagents == () and subagents_module.is_fan_out_handler(tool.handler)))
+        if read_only:
+            selected = tuple(reading for tool in selected if (reading := tool.reading()) is not None)
         known_names = self.known_names or frozenset(self.by_name)
         return replace(
             _registry_from_tools(selected, known_names=known_names),
-            lazy=chosen.lazy,
-            mcp=chosen.mcp,
+            lazy=chosen.lazy & {tool.name for tool in selected},
+            mcp=policy.McpReach() if read_only else chosen.mcp,
             unavailable_errors=dict(self.unavailable_errors),
             arg_bans=dict(config.bans),
         ).with_public_aliases(tool_aliases or {}, strict=True).with_public_aliases(

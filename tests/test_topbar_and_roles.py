@@ -72,9 +72,9 @@ def test_role_falls_back_along_its_chain_to_model():
     # Default is MODEL and EFFORT; a role that falls back to it borrows the
     # model, not the main chat's effort.
     assert model_roles.resolve("default", store) == model_roles.Assignment("cpa/opus", "high", "default")
-    assert model_roles.resolve("task-high", store) == model_roles.Assignment("cpa/opus", None, "default")
+    assert model_roles.resolve("slow", store) == model_roles.Assignment("cpa/opus", None, "default")
     assert model_roles.resolve("smol", store) == model_roles.Assignment("local/qwen", None, "fast")
-    assert model_roles.resolve("task-high", store).source == "default"
+    assert model_roles.resolve("slow", store).source == "default"
     assert model_roles.resolve("smol", store, fallback=False) is None
 
 

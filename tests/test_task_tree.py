@@ -53,12 +53,12 @@ class Model:
         if prompt == "lead":
             tool_context.turn_status.tool_begin(["task"])
             inner = await subagents.task_async(tasks=["dig a", "dig b"], labels=["dig at a", "dig at b"],
-                                               agent_id="coder", context=tool_context)
+                                               agent_id="do", context=tool_context)
             tool_context.turn_status.tool_end()
             messages.append({"role": "assistant", "content": f"lead saw {inner}"})
             return
         if prompt == "spawner":
-            await subagents.task_async(tasks=["orphan"], agent_id="coder", background=True, context=tool_context)
+            await subagents.task_async(tasks=["orphan"], agent_id="do", background=True, context=tool_context)
             messages.append({"role": "assistant", "content": "spawned"})
             return
         if prompt == "asker":
@@ -68,7 +68,7 @@ class Model:
         if prompt == "boss":
             # Its wait on the asker is cut short by the question; it answers
             # it, then waits for the asker's result.
-            told = await subagents.task_async(tasks=["asker"], agent_id="coder", context=tool_context)
+            told = await subagents.task_async(tasks=["asker"], agent_id="do", context=tool_context)
             self.heard.append(f"boss: {told}")
             asked = await steer()
             self.heard.append(f"boss: {asked['content']}")
@@ -126,7 +126,7 @@ def main(monkeypatch, tmp_path):
 
 def _start(loop, context, tasks, **kwargs) -> task_jobs.TaskJob:
     started = asyncio.run_coroutine_threadsafe(
-        subagents.task_async(tasks=tasks, agent_id="coder", context=context, **kwargs), loop).result(timeout=10)
+        subagents.task_async(tasks=tasks, agent_id="do", context=context, **kwargs), loop).result(timeout=10)
     job = task_jobs.find(_handle(started), context.task_owner)
     assert job is not None
     return job
@@ -142,7 +142,7 @@ def _by_title(job: task_jobs.TaskJob) -> dict[str, task_jobs.Worker]:
 
 def _open(owner, *, parent=None, depth=0, background=False):
     owner.task_depth, owner.task_worker = depth, parent
-    return task_jobs.open_job(owner, [(1, "synthetic worker")], agent_id="coder", background=background)
+    return task_jobs.open_job(owner, [(1, "synthetic worker")], agent_id="do", background=background)
 
 
 def _complete(owner, **kwargs):
@@ -215,10 +215,10 @@ def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
 
         owner = ToolContext(cwd=main.cwd)
         owner_id = owner.task_owner
-        tree = task_jobs.start(owner, [(1, "tree")], quick, lambda results: results[0], agent_id="coder")
+        tree = task_jobs.start(owner, [(1, "tree")], quick, lambda results: results[0], agent_id="do")
         await task_jobs.wait_async(tree, 5)
         child = ToolContext(cwd=main.cwd, task_depth=1, task_worker=tree.workers[0])
-        descendant = task_jobs.start(child, [(1, "below")], slow, lambda results: results[0], agent_id="coder")
+        descendant = task_jobs.start(child, [(1, "below")], slow, lambda results: results[0], agent_id="do")
         owner_ref, tree_id, descendant_id = weakref.ref(owner), tree.id, descendant.id
         refs = [weakref.ref(tree), weakref.ref(descendant)]
         del owner, tree, child, descendant
@@ -443,7 +443,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
             return prompt
 
         context = ToolContext(cwd=tmp_path)
-        job = task_jobs.start(context, [(1, "stop"), (2, "keep")], run, str, agent_id="coder")
+        job = task_jobs.start(context, [(1, "stop"), (2, "keep")], run, str, agent_id="do")
         stopped, sibling = job.workers
         kill = task_jobs.kill_tree(stopped)
         await task_jobs.wait_async(job, 2)
@@ -470,7 +470,7 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
             return prompt
 
         context = ToolContext(cwd=tmp_path)
-        job = task_jobs.start(context, [(1, "one"), (2, "two")], run, str, agent_id="coder")
+        job = task_jobs.start(context, [(1, "one"), (2, "two")], run, str, agent_id="do")
         if cancel_at == "supervisor":
             assert sup.cancel_kind("subagent") == 1
         elif cancel_at == "before_workers":
@@ -527,7 +527,7 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
         else:
             monkeypatch.setattr(sup, "spawn", spawn_cancelled)
 
-        run = subagents.task_async(tasks=["one", "two"], agent_id="coder", background=False, context=main)
+        run = subagents.task_async(tasks=["one", "two"], agent_id="do", background=False, context=main)
         if cancel_parent:
             with pytest.raises(asyncio.CancelledError):
                 await run
@@ -600,7 +600,7 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, repl_loop, monkey
         slot = subagent_gate.Slot(1)
         token = subagent_gate.SLOT.set(slot)
         try:
-            started = await _dispatch_task(main, tasks=["child"], agent_id="coder", background=True)
+            started = await _dispatch_task(main, tasks=["child"], agent_id="do", background=True)
             job = task_jobs.find(_handle(started), main.task_owner)
             child = job.workers[0]
             immediate = await _dispatch_task(main, action="wait", handle=child.handle, timeout=0)

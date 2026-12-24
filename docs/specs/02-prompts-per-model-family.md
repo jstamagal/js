@@ -4,7 +4,7 @@
 
 ## Why
 
-Subagents should get a prompt written to each vendor's own guidance (Anthropic's for Opus and Fable, OpenAI's for GPT 6.x), because the parent picks the model at launch: the same `coder` ran on Opus for some helpers and on `gpt-6.2-sol` for others today. Separate agents (`coder-claude`, `coder-gpt`) would push the choice onto every parent. So: one agent name, and js chooses the text by the model that actually runs.
+Subagents should get a prompt written to each vendor's own guidance (Anthropic's for Opus and Fable, OpenAI's for GPT 6.x), because the parent picks the model at launch: the same `do` ran on Opus for some helpers and on `gpt-6.2-sol` for others today. Separate agents (`coder-claude`, `coder-gpt`) would push the choice onto every parent. So: one agent name, and js chooses the text by the model that actually runs.
 
 The owner wants this universal in js, not a subagent special case, and preferably based on the filesystem.
 
@@ -34,7 +34,7 @@ families/gpt         gpt, sol, astra, terra
 A family's version of anything is a directory named after it beside the plain files, and it is one more layer with js's existing layer rule (same name replaces, new name adds, empty file removes):
 
 ```
-coder/
+do/
   01-prompt.md             any model with no family match
   02-env.md                shared
   @claude/01-prompt.md     replaces slot 01 for the claude family

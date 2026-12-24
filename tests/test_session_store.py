@@ -138,11 +138,11 @@ def test_a_subagent_run_is_filed_under_its_parent_session(monkeypatch, tmp_path)
     context.config = parent
     _replies(monkeypatch, reply(text="child done"))
 
-    assert "child done" in task(["do the thing"], agent_id="coder", context=context)
+    assert "child done" in task(["do the thing"], agent_id="do", context=context)
 
     children = sorted((session_store.chat_of(parent.session_file) / "agents").glob("*/session.jsonl"))
     assert len(children) == 1
-    assert children[0].parent.name == "subagents__coder-01"
+    assert children[0].parent.name == "subagents__do-01"
     assert session_store.text_path(children[0]).is_file()
     metadata = first_metadata(children[0])
     assert metadata["mode"] == "subagent"

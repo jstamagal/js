@@ -793,7 +793,8 @@ class Jail:
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
              setting: object = (), extra_ro: tuple[Path, ...] = (),
              extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-             tty: bool = False, gpu: bool = False, hide: object = None, view: str = "full") -> list[str]:
+             tty: bool = False, gpu: bool = False, hide: object = None, view: str = "full",
+             read_only: bool = False) -> list[str]:
         """``argv`` wrapped to run in the jail, whose / is ``view``
         (`JAIL_ROOT`: `full` or `system`, `_root_rows`).
 
@@ -805,7 +806,9 @@ class Jail:
         runs under `_SOCKET_GUARD`, on js's own interpreter. With ``tty`` it
         runs on a terminal: ^C and ^\\ are the command's, not the jail's
         (`_TTY_SIGNALS_TO_COMMAND`). With ``gpu`` it may draw on the host's
-        GPU: /dev/dri, and read-only the /sys its driver finds it in."""
+        GPU: /dev/dri, and read-only the /sys its driver finds it in. With
+        ``read_only`` it changes nothing: DIR and every bind are read-only,
+        and the rest is as `_read_only` has it."""
         layout = _Layout(self, setting, hide)
         hidden, network, js_tmp = layout.hidden_roots, layout.network, layout.js_tmp
         js_tmp.mkdir(parents=True, exist_ok=True)
@@ -861,6 +864,10 @@ class Jail:
         # top of DIR, the binds and the blanks.
         rows += [*plan, *private]
         rows += _read_only_covers(rows, [*_network_parents(network, masked), *placeholders])
+        if read_only:
+            # Mounted writable first: bwrap makes the mount points inside them.
+            rows += [("--remount-ro", at) for option, source, at in (row for row in rows if len(row) == 3)
+                     if option in ("--bind", "--bind-try") and os.path.lexists(source)]
         out = [self.bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
                *itertools.chain.from_iterable(rows)]
         # A read-only bind over /tmp (`"/tmp"` in JAIL_BIND, to read files the
@@ -872,10 +879,12 @@ class Jail:
             out += ["--setenv", "TMPDIR", str(self.tmp)]
         if view == "system" or not _binds_whole_root(network):
             out += ["--remount-ro", "/"]
+        if read_only:
+            out += _SEALED
         if cwd is not None:
             out += ["--chdir", str(cwd)]
         prefix = _IGNORE_SIGINT if ignore_sigint else _TTY_SIGNALS_TO_COMMAND if tty else []
-        deny, allow = self._socket_paths(layout, extra_rw)
+        deny, allow = ([], []) if read_only else self._socket_paths(layout, extra_rw)
         guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *(["--tty"] if tty else []),
                  *deny, "--allow", *allow]
         return [*prefix, *out, "--", *guard, "--", *argv]
@@ -1179,11 +1188,28 @@ def scratch_dir() -> Path:
     return paths.tmp_dir()
 
 
+# What a command that changes nothing has beside read-only mounts: no network,
+# no other process to signal, and its own empty /dev/shm for its temp files.
+_SEALED = ["--unshare-net", "--unshare-pid", "--unshare-ipc", "--setenv", "TMPDIR", "/dev/shm"]
+
+
+def _read_only(argv: list[str]) -> list[str]:
+    """``argv`` where it can read all this user can and change nothing: every
+    mount read-only, `_SEALED`, and no unix socket made outside to connect
+    to, a daemon's or a terminal's (`_SOCKET_GUARD` with nothing granted)."""
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        raise JailError("a read-only shell needs bwrap (bubblewrap), which is not on PATH")
+    return [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", *_SEALED, "--",
+            sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, "--allow", "--", *argv]
+
+
 def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          env: dict[str, str] | None = None, extra_ro: tuple[Path, ...] = (),
          extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-         tty: bool = False, gpu: bool = False, map_env: bool = True) -> list[str]:
-    """``argv`` to run in the jail when there is one, else ``argv`` itself.
+         tty: bool = False, gpu: bool = False, map_env: bool = True, read_only: bool = False) -> list[str]:
+    """``argv`` to run in the jail when there is one, else ``argv`` itself,
+    or with ``read_only`` a command that can change nothing (`_read_only`).
     ``env`` is the environment the command gets; its PATH decides which PATH
     directories are bound back, and under a jail it is given the context's
     `JAIL_ENV` variables. ``context`` is the ToolContext whose `JAIL_BIND`,
@@ -1193,7 +1219,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     ``tty=True``, a browser ``gpu=True`` (`Jail.argv`)."""
     jail = active()
     if jail is None:
-        return list(argv)
+        return _read_only(argv) if read_only else list(argv)
     jail.guard(getattr(context, "cwd", None))
     if env is not None and map_env:
         apply_environment_map(env, context)
@@ -1203,7 +1229,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
                      extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty, gpu=gpu,
-                     hide=getattr(context, "jail_hide", None), view=root_view(context))
+                     hide=getattr(context, "jail_hide", None), view=root_view(context), read_only=read_only)
 
 
 @contextlib.contextmanager

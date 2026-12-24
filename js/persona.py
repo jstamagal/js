@@ -63,6 +63,9 @@ class PromptSpec:
     # agent.yaml `subagents:`, the agents its task tool may start, by name
     # within subagents/ or glob; None when unset, which allows every one.
     subagents: tuple[str, ...] | None = None
+    # agent.yaml `snippets:`, the files of etc/snippets/ its prompt ends with, in order.
+    snippets: tuple[str, ...] = ()
+    read_only: bool = False  # agent.yaml `read_only:`: its tools can change nothing (`ToolRegistry.select`)
     # The pieces `source` was joined from, in order, each as it stands in it.
     parts: tuple[PromptPart, ...] = ()
 
@@ -144,7 +147,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
 
 
 _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
-                  "models", "aliases", "subagents")
+                  "models", "aliases", "subagents", "snippets", "read_only")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -234,14 +237,26 @@ def coerce_kind(path: Path, raw: Any) -> str:
 
 
 def coerce_subagents(path: Path, raw: Any) -> tuple[str, ...] | None:
-    """agent.yaml `subagents:` as agent names or globs (`reader`, `research*`),
+    """agent.yaml `subagents:` as agent names or globs (`look`, `check*`),
     from a list or one line separated by commas or spaces; None when unset."""
     if raw is None:
         return None
     items = re.split(r"[,\s]+", raw) if isinstance(raw, str) else raw
     if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
-        raise ValueError(f"{path}: subagents must be a list of agent names, e.g. [reader, historian]")
+        raise ValueError(f"{path}: subagents must be a list of agent names, e.g. [look, check]")
     return tuple(item.strip().removeprefix("subagents/") for item in items if item.strip())
+
+
+def _coerce_snippets(path: Path, raw: Any) -> tuple[str, ...]:
+    if raw is not None and (not isinstance(raw, list) or not all(isinstance(name, str) for name in raw)):
+        raise ValueError(msgs.AGENT_MANIFEST_SNIPPETS_MUST_BE_A_LIST.format(path=path))
+    return tuple(raw or ())
+
+
+def _coerce_read_only(path: Path, raw: Any) -> bool:
+    if raw is not None and not isinstance(raw, bool):
+        raise ValueError(msgs.AGENT_MANIFEST_READ_ONLY_MUST_BE_A_BOOLEAN.format(path=path))
+    return bool(raw)
 
 
 def _coerce_model(raw: Any) -> str:
@@ -336,6 +351,8 @@ def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
         description=coerce_description(manifest_path, manifest.get("description")),
         kind=coerce_kind(manifest_path, manifest.get("kind")),
         subagents=coerce_subagents(manifest_path, manifest.get("subagents")),
+        snippets=_coerce_snippets(manifest_path, manifest.get("snippets")),
+        read_only=_coerce_read_only(manifest_path, manifest.get("read_only")),
         tool_selectors=policy.parse_entries(manifest.get("tools"), str(manifest_path)),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),
@@ -352,7 +369,8 @@ def load_prompt_spec(
     env: bool = True, prompt: str | None = None, agent_id: str | None = None,
 ) -> PromptSpec:
     """Load assembled files or directories, with each higher filename replacing
-    its lower copy. ``env=False`` skips env files; ``prompt`` replaces prompt files."""
+    its lower copy, then the snippets agent.yaml lists. ``env=False`` skips env
+    files; ``prompt`` replaces prompt files."""
     sources = (prompts_dir,) if isinstance(prompts_dir, Path) else tuple(prompts_dir)
     if not any(source.is_dir() or source.is_file() for source in sources):
         name = agent_id or sources[0].name
@@ -367,8 +385,8 @@ def load_prompt_spec(
     spec = load_agent_manifest(manifest_path) if manifest_path is not None else PromptSpec(system="", tool_selectors=())
     parts: list[PromptPart] = []
     prompt_placed = False
-    for path in md_files:
-        kind = agent_files.system_kind(path)
+    pieces = [(path, agent_files.system_kind(path) or agent_files.PROMPT_KIND) for path in map(snippets.file, spec.snippets)]
+    for path, kind in [*((path, agent_files.system_kind(path)) for path in md_files), *pieces]:
         if kind == agent_files.ENV_KIND and not env:
             continue
         if kind == agent_files.PROMPT_KIND and prompt is not None:
@@ -421,7 +439,7 @@ def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:
         base = load_agent_prompt_spec(cfg.agent_id, getattr(cfg, "prompt_roots", ()) or paths.agent_roots(), env=False)
         system = options.prompt_text()
         spec = PromptSpec(system=system, tool_selectors=base.tool_selectors, models=base.models,
-                          tool_aliases=base.tool_aliases, subagents=base.subagents,
+                          tool_aliases=base.tool_aliases, subagents=base.subagents, read_only=base.read_only,
                           parts=(PromptPart(_prompt_option(options), system),))
         return _finish_configured_spec(_with_model_profile(spec, cfg, None), cfg, expand)
     env = not options.skips_env

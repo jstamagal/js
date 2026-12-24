@@ -165,6 +165,12 @@ some arguments (`fetch` with `save` or a POST,
 match it, but dispatch runs its read-only calls in parallel (see Dispatch
 Semantics).
 
+An agent with `read_only: true` in its agent.yaml gets, of the tools its chain
+selects, those that can run without writing (`Tool.reading`): the `read_only`
+ones, `fetch` and `browse` held to `read_only_when`, and `shell` in a sandbox
+that can change nothing (`Tool.read_only_handler`, `jail._read_only`). It has no
+MCP tool.
+
 Resolution: the first entry that names a tool (its exact name or an intrinsic
 tag it carries) decides it. Only when nothing names the tool does the first
 matching glob decide. So `"*:ban"` is deny-by-default and a name allows past

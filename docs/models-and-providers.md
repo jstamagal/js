@@ -208,9 +208,10 @@ this session:
 `MODEL_ROLES` maps a role name to the models that may do it, so a job can ask
 for "the small model" or "the vision model" instead of naming one.
 `js/model_roles.py` lists the roles js knows: `default` is `MODEL` with `EFFORT`
-as its effort; `smol` is for small cheap jobs; then `vision`, `fast`, `slow`,
-`task-fast`, `task-medium`, `task-high` and `visual-design`. Any other name in
-the map is a role too. A role is one choice or a list of them, the one you want
+as its effort; `smol` is for small cheap jobs; `look`, `do`, `check` and `custom`
+are the subagents of those names; then `vision`, `fast`, `slow` and
+`visual-design`. Any other name in the map is a role too, and the one of a
+subagent of that name. A role is one choice or a list of them, the one you want
 most first:
 
 ```json
@@ -229,9 +230,11 @@ fewest `/` in its name, `free` routes last, then by name.
 
 js runs the first choice that is here and goes on to the next model when one
 fails or answers nothing. When none is left it says so, and never turns to the
-main model unasked: add a choice for that. Only a role with no entry falls back,
-along its chain: `smol` to `fast` to `default`, `task-high` to `slow`,
-`visual-design` to `vision`, everything else to `default`. A role that falls
+main model unasked: add a choice for that. A subagent stays on the first choice
+that is here, whatever happens to its requests, and does not start when none is.
+Only a role with no entry falls back, along its chain: `smol` to `fast` to
+`default`, `visual-design` to `vision`, a subagent's to the model of the agent that
+starts it, everything else to `default`. A role that falls
 back to `default` runs its model at the model's own effort: `EFFORT` is the main
 chat's.
 `js --login`'s Roles tab edits the map, and `MODEL` and `EFFORT` for `default`,
@@ -240,8 +243,9 @@ in `~/.js/settings.json`; `js --verify` names a role nothing here can run.
 In code: `model_roles.resolve(role, settings)` gives the model, effort and the
 role that supplied it, `candidates` every model in order.
 `await model_roles.ask(role, prompt, cfg)` makes one plain text request, on each
-candidate until one answers, and charges it to the chat. Only `smol` is used so
-far: `js/chat_title.py` names untitled chats with it (`AUTO_TITLE`).
+candidate until one answers, and charges it to the chat: `js/chat_title.py` names
+untitled chats with `smol` so (`AUTO_TITLE`). A subagent's role is looked up as it
+starts (`subagents.choose_model`, [Subagents](subagents.md)).
 
 ## Model Override
 

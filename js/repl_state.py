@@ -245,11 +245,11 @@ def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> Exce
     that no longer resolves, or a tool description that cannot be read,
     keeps the current registry and prints one line."""
     selectors = state.tool_selectors
-    aliases = state.prompt_spec.tool_aliases if state.prompt_spec is not None else {}
-    starts = state.prompt_spec.subagents if state.prompt_spec is not None else None
+    spec = state.prompt_spec
+    aliases, starts, read_only = (spec.tool_aliases, spec.subagents, spec.read_only) if spec is not None else ({}, None, False)
     try:
         state.tool_registry = run_assembly.registry_for(state.config_for_turn(cfg)).select(
-            selectors, warn=False, tool_aliases=aliases, subagents=starts,
+            selectors, warn=False, tool_aliases=aliases, subagents=starts, read_only=read_only,
         )
     except (tool_policy.ToolPolicyError, ValueError, OSError) as exc:
         msgs.say(msgs.TOOL_SURFACE_KEPT, error=exc)

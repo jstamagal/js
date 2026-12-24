@@ -113,7 +113,7 @@ def test_every_stock_subagent_is_described_and_starts_only_leaves():
     # past two levels by its own lists.
     root = paths.stock_agents_dir()
     names = subagents.callable_names((root,))
-    assert "coder" in names and "worker" not in names
+    assert "do" in names and "worker" not in names
 
     def surface(name):
         spec = persona.load_agent_prompt_spec(f"subagents/{name}", (root,))
@@ -337,14 +337,14 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
         if child.task_depth == 1:
             roots.append(child.task_worker.job.root())
             for width in (3, 2, 1):
-                await subagents.task_async(tasks=["help"] * width, agent_id="coder", context=child)
+                await subagents.task_async(tasks=["help"] * width, agent_id="do", context=child)
             helpers.append(len(child.task_worker.descendants()))
         return "done"
 
     main = _context(0)
     main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
     main.subagent_worker = worker
-    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="coder", context=main))
+    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="do", context=main))
 
     assert len(helpers) == 5
     assert 5 + sum(helpers) == 12
@@ -387,13 +387,13 @@ def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup):
         child.subagent_worker = context.subagent_worker
         child.config = context.config
         if child.task_depth == 1:
-            await subagents.task_async(tasks=["help", "help"], agent_id="coder", context=child)
+            await subagents.task_async(tasks=["help", "help"], agent_id="do", context=child)
         return "done"
 
     main = _context(0)
     main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
     main.subagent_worker = worker
-    started = subagents.task(tasks=["job"], agent_id="coder", background=True, context=main)
+    started = subagents.task(tasks=["job"], agent_id="do", background=True, context=main)
     job = task_jobs.find(started.rsplit("HANDLE ", 1)[1].split()[0], main.task_owner)
     result_of(job)
 

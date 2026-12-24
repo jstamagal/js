@@ -76,8 +76,8 @@ def _until(check, what: str) -> None:
 
 def test_each_task_action_is_one_row_naming_its_handle_with_its_result_folded(workers):
     ctx = _context()
-    first = subagents.task(tasks=["alpha", LABEL], agent_id="coder", context=ctx)
-    second = subagents.task(tasks=["gamma"], agent_id="reader", context=ctx)
+    first = subagents.task(tasks=["alpha", LABEL], agent_id="do", context=ctx)
+    second = subagents.task(tasks=["gamma"], agent_id="look", context=ctx)
     job, other = _launched_handle(first), _launched_handle(second)
     workers.gate("gamma").set()
     _until(lambda: not task_jobs.find(other, ctx.task_owner).running(), "the second task to finish")
@@ -113,17 +113,17 @@ def test_a_running_bookkeeping_call_is_one_row():
 
 def test_a_task_call_that_started_subagents_is_one_row_of_its_handles(workers):
     ctx = _context()
-    for name, args in (("task", {"tasks": ["alpha", "beta"], "agent_id": "coder"}),
-                       ("coder", {"tasks": ["alpha", "beta"]})):
-        started = subagents.task(context=ctx, agent_id="coder", tasks=args["tasks"])
+    for name, args in (("task", {"tasks": ["alpha", "beta"], "agent_id": "do"}),
+                       ("do", {"tasks": ["alpha", "beta"]})):
+        started = subagents.task(context=ctx, agent_id="do", tasks=args["tasks"])
         job = _launched_handle(started)
         [row] = _rows(name, args, started)
-        assert job in row and f"{job}.1" in row and f"{job}.2" in row and "coder" in row
+        assert job in row and f"{job}.1" in row and f"{job}.2" in row and "do" in row
 
 
 def test_a_task_call_that_waited_still_shows_what_its_subagents_answered(workers):
     workers.gate("alpha").set()
-    args = {"tasks": ["alpha"], "agent_id": "coder"}
+    args = {"tasks": ["alpha"], "agent_id": "do"}
     result = subagents.task(context=_context(main=False), **args)
     assert result == "result of alpha"
     assert any("result of alpha" in row for row in _rows("task", args, result))
@@ -131,7 +131,7 @@ def test_a_task_call_that_waited_still_shows_what_its_subagents_answered(workers
 
 def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch):
     name = "task"
-    receipt = subagents.task(tasks=["alpha"], agent_id="coder", context=_context())
+    receipt = subagents.task(tasks=["alpha"], agent_id="do", context=_context())
     answer = f"{receipt.splitlines()[0]}\nThe nested worker confirmed the fix."
 
     async def quote_receipt(*args, **kwargs):
@@ -140,7 +140,7 @@ def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch):
     monkeypatch.setattr(subagents, "_run_one_task_async", quote_receipt)
     args = {"tasks": ["report"]}
     ctx = _context(main=False)
-    args["agent_id"] = "coder"
+    args["agent_id"] = "do"
     result = subagents.task(context=ctx, **args)
     assert result == answer
     assert any("The nested worker confirmed the fix." in row for row in _rows(name, args, result))
@@ -150,7 +150,7 @@ def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch):
 def test_stdout_trace_keeps_completed_task_results(workers, capsys, action):
     ctx = _context(main=False)
     ctx.config.settings = {"TOOLS_DISPLAY": 1}
-    job = _launched_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx))
+    job = _launched_handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=ctx))
     workers.gate("alpha").set()
     _until(lambda: not task_jobs.find(job, ctx.task_owner).running(), "the task to finish")
     args = {"action": action, "handle": job}
@@ -241,7 +241,7 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     async def script(on_line):
         ctx = runtime.T.STOCK_CONTEXT
         for item in ("alpha", "beta", LABEL):
-            receipt = await subagents.task_async(tasks=[item], agent_id="coder", context=ctx)
+            receipt = await subagents.task_async(tasks=[item], agent_id="do", context=ctx)
             assert not receipt.startswith("ERROR"), receipt
         await on_line("what is running")
         while len(calls) < 2:

@@ -11,7 +11,54 @@ Agents are created using prompt directories under `defaults/etc/agents/` (for bu
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
 declaring `tools:` (`NAME:modifier` entries, see
 [tool-system.md](tool-system.md)) and optional `description:`, `model:`,
-`reasoning:` and `max_tokens:`.
+`reasoning:`, `max_tokens:`, `snippets:` and `read_only:`.
+
+## The stock four
+
+| agent | for | tools |
+|---|---|---|
+| `look` | finding something out: code, git and chat history, the web, numbers in a file | only what cannot write |
+| `do` | getting something done: code, a machine, a document, a prompt, a benchmark | everything it takes |
+| `check` | judging what exists: a change, a program, outputs to grade, a failure without a known cause | what it takes to run it |
+| `custom` | a role none of these has: the brief is the prompt | the everyday ones |
+
+`do`, `check` and `custom` may start `look`, and `look` starts none. There is no
+planner: the main agent plans.
+
+**Their model** is the role of the same name in `MODEL_ROLES`, so it is set in one
+place: `js --login`'s Roles tab, or
+
+```json
+"MODEL_ROLES": {
+  "look": "cpa/gpt-6.1-terra",
+  "do": {"model": "cpa/claude-opus-5-6", "effort": "high"}
+}
+```
+
+An unset role runs on the model of the agent that starts it. The same holds for a
+subagent of your own: `subagents/NAME` takes the role `NAME`.
+
+**Their prompt** is their own `01-prompt.md` and the snippets their `agent.yaml`
+lists, in that order:
+
+```yaml
+snippets: [subagent-report, subagent-finish, subagent-verified]
+```
+
+Each is a file of a line or two, `defaults/etc/snippets/NAME.md`, shared by the
+agents it fits. As every stock file, one is replaced for all of them by a file of
+the same name in `~/.js/etc/snippets/`. One whose name ends in `-env` is
+left out where `*-env.md` files are.
+
+**`look` changes nothing** because of `read_only: true` in its `agent.yaml`, not
+because its prompt says so (`ToolRegistry.select`, `Tool.reading`). Such an agent
+gets, of the tools on its list, those that write nothing; `fetch` and `browse`
+refuse a call that would save, POST or take a screenshot; `kernel`, `patch`, `task` and
+the like are left out, and so is every MCP tool. Its `shell` runs under bubblewrap (`jail._read_only`) with every
+file read-only but its own `$TMPDIR`, no network, no process it could signal and
+no unix socket of a service or terminal. Without `bwrap`, or on a kernel older
+than Landlock ABI 9, a command of it is refused. Its web is `fetch`, `browse`
+and the search tools; a job on another machine, over ssh, is for `do` or `check`.
 
 ## Who may call which agent
 
@@ -24,7 +71,7 @@ An agent's place decides who runs it:
   ERROR. The `task` tool's description lists each of them by its name within
   `subagents/` with its `description:` (`registry.described_agents`).
 - An agent.yaml `subagents:` list narrows that further for the agent that
-  carries it: `subagents: [reader, historian, research]` (names within
+  carries it: `subagents: [look]` (names within
   `subagents/`, globs allowed) and its `task` tool lists and starts only
   those; any other name is refused with an ERROR. Without the key, every
   agent under `subagents/` is open; without `task` on its tool list, none is.
@@ -46,7 +93,7 @@ Schema:
 ```json
 {
   "tasks": ["inspect the runtime loop", "inspect the registry"],
-  "agent_id": "coder",
+  "agent_id": "look",
   "session_id": "optional-session"
 }
 ```
@@ -54,7 +101,7 @@ Schema:
 Rules:
 
 - `agent_id` is required to run tasks: an agent under `subagents/`, by its
-  name there (`coder`, `group/leaf`) or whole (`subagents/coder`). There is
+  name there (`look`, `group/leaf`) or whole (`subagents/look`). There is
   no default agent. A call without it, or naming any other agent, is refused
   with an ERROR that lists the agents under `subagents/`. The other actions
   ignore it.
@@ -131,17 +178,17 @@ Each child says when it starts and when it ends, one line each, on stderr in
 `-p` and in the REPL's scrollback, whatever `TOOLS_DISPLAY` is:
 
 ```
-*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-6 effort medium  window 4
-*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
+*** Subagent t2.1 defaultagent-02/do-01 (1 of 2) started: audit the read tool  claude-opus-5-6 effort medium  window 4
+*** Subagent t2.1 defaultagent-02/do-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
 ```
 
 After `Subagent` comes its name, the same everywhere a subagent shows (its
 lines, its window, the task tree, the agents pane; `task_jobs.agent_name`):
 its handle in the task tree, `t2.1`, which the task tool and `/agents` take,
 then the run's path from the chat, its `agents/` directories left out:
-`subagents__planner-02/subagents__coder-01` is `subagents__coder-01`, started
-by `subagents__planner-02`, which the main conversation started, and its session
-is `<chat>/agents/subagents__planner-02/agents/subagents__coder-01/`. An unsaved run shows its
+`subagents__do-02/subagents__look-01` is `subagents__look-01`, started
+by `subagents__do-02`, which the main conversation started, and its session
+is `<chat>/agents/subagents__do-02/agents/subagents__look-01/`. An unsaved run shows its
 agent instead. `(1 of 2)` is its place in a task call of more than one. The
 label is what the caller's `labels` gave that task, else the task's first
 line, cut to 48 columns. Model and effort are the child's own, after its
@@ -205,8 +252,8 @@ Child contexts do not inherit:
 
 ## Predefined Subagent Types
 
-There are no typed worker classes like `research`, `commit`, or
-`reviewer` baked into the runtime.
+No worker type is built into the runtime: `look`, `do`, `check` and `custom`
+are prompt directories like any other.
 
 What exists today:
 
@@ -244,7 +291,7 @@ once. They receive results automatically and the tool rejects
 `background=true`:
 
 ```text
-task t1 started: 2 subagents of agent `subagents/research` (t1.1, t1.2), running while you work.
+task t1 started: 2 subagents of agent `subagents/look` (t1.1, t1.2), running while you work.
 ...
 HANDLE t1 RUNNING
 ```
@@ -384,13 +431,16 @@ Not implemented:
 A subagent's model is the first of (`subagents.choose_model`):
 
 1. the `task` call's `model` (`model_from` "task");
-2. its `agent.yaml` `model:` ("agent.yaml"), unless `SUBAGENT_INHERIT_MODEL`
+2. the first choice that is here of the role in `MODEL_ROLES` named as it is
+   within `subagents/` ("role");
+3. its `agent.yaml` `model:` ("agent.yaml"), unless `SUBAGENT_INHERIT_MODEL`
    is on;
-3. the model the parent's turn runs on ("parent"), also when `model:
+4. the model the parent's turn runs on ("parent"), also when `model:
    inherit`: the main agent's live model after a `/model` switch, or a
    subagent's own, whatever chose it.
 
-Its effort is the first of: the task call's `reasoning` ("task"); its
+Its effort is the first of: the task call's `reasoning` ("task"); its role's,
+when the role gives it its model ("role"); its
 `agent.yaml` `reasoning:` or its matching model profile's ("agent.yaml");
 `EFFORT` from env, a flag or `/set` ("env", "flag", "set"); the effort the
 parent's turn runs with ("parent"). The parent's effort is the child's
@@ -399,11 +449,12 @@ agent-layer `EFFORT`, which its `agent.yaml` replaces.
 Only the main agent's `task` tool offers `model` and `reasoning`,
 and only with `SUBAGENT_MODEL_LOCK` off; elsewhere a call that passes one is
 refused. So a tree under one call runs on the model and effort that call
-chose, or the main agent's own, except where an `agent.yaml` names its own.
+chose, or the main agent's own, except where a role or an `agent.yaml` names one.
 The model is routed before the child's chat is claimed: a model that does not
 route starts nothing.
 
-Put agent defaults in the prompt directory's `agent.yaml`:
+An agent of your own can carry its defaults in its `agent.yaml`; a role of its
+name beats them:
 
 ```yaml
 # Optional: pin this agent's default model and reasoning effort.
@@ -422,7 +473,7 @@ explicitly disables reasoning; omitting it inherits the parent's effort.
 means the same as leaving the key out.
 A child's `reasoning:` beats the effort it would inherit (the parent agent's,
 or a resumed session's) and any EFFORT the operator gave by env, flag or
-`/set`; only the task call's `reasoning` beats it.
+`/set`; the role's effort and the task call's `reasoning` beat it.
 Invalid values fail agent loading rather than being silently ignored.
 
 Top-level `js --agent <id>` also applies that agent's manifest through the same
@@ -435,7 +486,7 @@ manifest model unused.
 
 `SUBAGENT_MODEL_LOCK = true` (`Config.lock_subagent_model`) removes the
 `model` and `reasoning` parameters of the `task` tool from both the
-model-facing description and the JSON schema. The child can still use its own
+model-facing description and the JSON schema. The child can still use its role or its own
 manifest `model:`; the parent model just cannot override it through a tool
 call.
 

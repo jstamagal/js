@@ -504,7 +504,7 @@ Parameters:
 
 - `tasks`: list of strings; required to start workers
 - `agent_id`: required to run tasks; an agent under `subagents/`, by its
-  name there (`coder`) or whole (`subagents/coder`). The description lists
+  name there (`look`) or whole (`subagents/look`). The description lists
   every agent under `subagents/` with its `description:`. A missing name, or
   any other agent, is refused with an ERROR that lists them
 - `session_id`: optional child session id

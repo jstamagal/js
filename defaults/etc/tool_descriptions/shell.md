@@ -13,6 +13,11 @@ and action="poll" for new output, "wait" to block up to `timeout` more, or
 Commands run jailed: only {{JAIL_DIR}} (and bound paths) is writable, /tmp is
 private, the rest of the system is read-only, the network is on.
 {{/if}}
+{{#if read_only}}
+
+Your commands can only read: no file is writable but in `$TMPDIR`, there is no
+network, and no service, container or other process can be reached.
+{{/if}}
 
 <!--parameters-->
 

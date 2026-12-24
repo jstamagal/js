@@ -36,7 +36,7 @@ formats; they fail the load with a line pointing at `agent.yaml`. Frontmatter in
 
 Optional; without it the agent has no tools, no model pin and no effort.
 Exactly these keys (anything else fails:
-`unknown key(s) X in <path>; allowed: description, kind, model, secondary_model, reasoning, max_tokens, sampling, tools, skills, models, aliases`):
+`unknown key(s) X (allowed: description, kind, model, secondary_model, reasoning, max_tokens, sampling, tools, models, aliases, subagents, snippets, read_only) in <path>`):
 
 ```yaml
 description: Summarize one file in five lines.   # one line on what it is for
@@ -55,6 +55,9 @@ tools:                        # noun:eager | noun:lazy | noun:ban | tag:NAME
   - "web_*:lazy"              # globs: quote entries that start with * in YAML
 aliases:                      # canonical tool name -> name the model sees
   shell: bash
+subagents: [look]             # the agents its task tool may start; unset = all under subagents/
+snippets: [subagent-report, subagent-verified]   # files of etc/snippets/ whose text ends the prompt
+read_only: true               # keeps only what its tools do without writing; no MCP tool
 models:                       # per-model profiles: words matched in the model or provider id,
   - match: [luna, flash]      # first match wins, else the TOOL_PROFILES setting
     tools: [read:eager]       # mode: replace (default; keeps tag:core, else skill:eager, unless core: false) or prepend
@@ -84,9 +87,15 @@ Notes that matter:
   from one `tools.yaml`: the nearest project `.js/tools.yaml`, else the
   home's `tools.yaml` (js ships none). `tag:read_only` is built in. The
   js-tools skill covers the tool system in depth.
-- No agent is a tool: an entry like `coder:eager` "matches no tool". Another
+- `snippets:` is how agents share a line of prompt: each name is
+  `etc/snippets/NAME.md`, the home's file before the stock one, appended in the
+  order given; one ending in `-env` is left out with the `*-env.md` files.
+- `read_only: true` is what makes the stock `look` unable to change anything:
+  `shell` runs in a read-only sandbox with no network, `fetch` and `browse`
+  refuse what would write, and `kernel`, `patch`, `write`, `task` and MCP are left out.
+- No agent is a tool: an entry like `look:eager` "matches no tool". Another
   agent reaches an agent with `task`, and only the agents under
-  `subagents/` (`task` with `agent_id` `coder` runs `subagents/coder`).
+  `subagents/` (`task` with `agent_id` `look` runs `subagents/look`).
 
 ## Where agents live, and which one wins
 
@@ -102,7 +111,7 @@ Agent roots, lowest priority first (`paths.agent_roots`):
 The **nearest root that has the agent wins whole**: a home
 `etc/agents/defaultagent/` replaces the stock one entirely; files are not
 merged across layers. To change one file of a stock agent, copy the whole
-directory. (Stock agents also embed optional per-user sections with
+directory; to change one of its snippets, only the snippet. (Stock agents also embed optional per-user sections with
 `!{file %%JS_HOME%%/etc/custom/<section>.md}`, empty when the file is
 missing: customizing through those files needs no copy.)
 

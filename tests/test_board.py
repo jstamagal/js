@@ -254,7 +254,7 @@ def _chat_context(cwd: Path, session: Path, seat) -> ToolContext:
     from types import SimpleNamespace
 
     context = ToolContext(cwd=cwd)
-    context.config = SimpleNamespace(session_file=str(session), agent_id="subagents/coder")
+    context.config = SimpleNamespace(session_file=str(session), agent_id="subagents/do")
     context.seat = seat
     return context
 

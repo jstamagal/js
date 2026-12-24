@@ -7,7 +7,7 @@ Herdr plugin `js.launcher`: open js in a new pane beside the focused one.
 
 The pane takes the focused pane's directory and splits right when the pane is
 wide, down when it is tall. The command is `js` unless the first line of
-`command` in the plugin's config directory says otherwise (`js --agent coder`,
+`command` in the plugin's config directory says otherwise (`js --agent slim`,
 say); `herdr plugin config-dir js.launcher` prints that directory.
 
 Install: `herdr plugin link ~/js/extras/herdr-plugin`. Bind keys in Herdr's

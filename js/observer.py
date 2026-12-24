@@ -1,6 +1,6 @@
 """The observer: when a task worker finishes, js audits its chat.
 
-A worker of an agent `OBSERVER_AGENTS` names (default: coder), at any depth,
+A worker of an agent `OBSERVER_AGENTS` names (default: do), at any depth,
 that ends with an answer is read once more, in the background, by a turn
 that continues its own last request: the same system prompt, the same tool
 list, its whole chat, and the stock snippet `observer` (a home's
@@ -53,7 +53,7 @@ _pending: dict[str, int] = {}
 
 def wanted(cfg: Any, agent: str) -> bool:
     """OBSERVER is on and OBSERVER_AGENTS names ``agent``, a task's agent by
-    its name within `subagents/` (`coder`)."""
+    its name within `subagents/` (`do`)."""
     store = getattr(cfg, "settings", None) or {}
     if _settings.knob(store, "OBSERVER") is not True:
         return False
