@@ -32,8 +32,12 @@ class LazyImports:
     AT_ONCE = ("ai.providers", "ai.telemetry")
 
     @staticmethod
+    def covers(name: str) -> bool:
+        return name.partition(".")[0] in ("ai", "openai", "anthropic", "js") and name not in LazyImports.AT_ONCE
+
+    @staticmethod
     def find_spec(name, path, target=None):
-        if name.partition(".")[0] not in ("ai", "openai", "anthropic", "js") or name in LazyImports.AT_ONCE:
+        if not LazyImports.covers(name):
             return None
         spec = PathFinder.find_spec(name, path, target)
         if spec is not None and spec.loader is not None:
@@ -48,7 +52,8 @@ def dataclass_methods(builder) -> None:
     methods from source text, compile each at its first call. All six of a
     frozen class take three million instructions, and most are never called:
     a run compares, hashes and prints objects of few of its classes. Two
-    threads at a method's first call both compile it, to the same end."""
+    threads at a method's first call both compile it, to the same end. Until
+    that call `inspect.signature` of the class reads (*args, **kwargs)."""
     compile_methods = builder.add_fns_to_class
 
     def add_fns_to_class(self, cls):
@@ -80,12 +85,16 @@ def dataclass_methods(builder) -> None:
 
 def dataclass_annotations(type_of) -> None:
     """Has ``type_of``, with which `dataclasses` looks up the name a field's
-    annotation starts with, leave alone every one that cannot be one of the
-    three it looks for: the look would load a lazy module for its type."""
+    annotation starts with, leave alone, in the modules with lazy imports,
+    every one that does not say one of the three it looks for: the look would
+    load a lazy module for its type. Any other module may know the three by
+    names of its own, and is looked up."""
     marks = ("ClassVar", "InitVar", "KW_ONLY")
 
     def _get_type_from_annotation(annotation, cls):
-        return type_of(annotation, cls) if any(mark in annotation for mark in marks) else None
+        if LazyImports.covers(cls.__module__) and not any(mark in annotation for mark in marks):
+            return None
+        return type_of(annotation, cls)
 
     dataclasses._get_type_from_annotation = _get_type_from_annotation
 
