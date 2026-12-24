@@ -407,7 +407,7 @@ class ConsoleSink:
     def emit(self, event: output.OutputEvent) -> None:
         handler = getattr(self, f"_on_{event.name}", None)
         if handler is not None:
-            handler(**dict(event.fields))
+            handler(**event.fields)
 
     # Tool exchanges
 

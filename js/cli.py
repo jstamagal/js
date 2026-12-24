@@ -243,23 +243,30 @@ def _setting_flag_extras(args: argparse.Namespace) -> tuple[list[str], int | Non
 def _run_compact_offline(session: str, *, agent: str | None = None, focus: str = "",
                          sources: InvocationSources = InvocationSources(),
                          model: str | None = None) -> int:
+    """Compact the chat as its own run would, on the model it last ran on;
+    ``model`` is the one that writes the summary."""
+    from . import run_opening
+
     try:
-        cfg = run_assembly.from_env(session, save_session=False, sources=sources, agent_id=agent)
-        if not cfg.session_file.is_file():
-            raise ValueError(msgs.CONFIG_SESSION_MUST_IDENTIFY_AN_EXISTING_JSONL_FILE.format(session=session))
-        prompt_spec = P.load_configured_prompt_spec(cfg)
-        messages = M.load_replay_messages(cfg.session_file)
+        opened = run_opening.open_run(session, sources, run_assembly.COMPACT, save=False, agent_id=agent)
+        for notice in opened.notices:
+            if notice.message is not msgs.RESUMED_MODEL:
+                msgs.say_said(notice, file=sys.stderr, flush=True)
         emit, skipped = compaction.track_compact_skips(compaction.printing())
-        result = compaction.compact_now_sync(cfg, prompt_spec.system, messages, focus=focus, forced=True,
-                                             model=model, emit=emit)
+        result = compaction.compact_now_sync(opened.config, opened.settled.system, opened.messages, focus=focus,
+                                             forced=True, model=model, emit=emit)
     except snippets.SnippetError:
         raise
+    except run_assembly.RunNotSettled as exc:
+        msgs.warn(msgs.FAILED, error=exc.shown)
+        return 1
     except Exception as e:  # noqa: BLE001
         msgs.warn(msgs.FAILED, error=network_display.error_text(e))
         return 1
     if result not in skipped:
         msgs.say(msgs.COMPACTION_DONE, result=result)
     return 0
+
 
 def _compact(args: argparse.Namespace, setup: Setup) -> int:
     """`js --compact SESSION`: -p TEXT is the focus, `-p -` reads it from stdin."""
@@ -282,8 +289,7 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
 
     return commit_cli.run_commit(args.target, model=args.model, debug=args.debug, debug_file=args.debug_file,
                        session=args.session, save=not args.no_save,
-                       reasoning=args.reasoning, maxout=args.max_out,
-                       extra_context=extra_context, sources=setup.sources)
+                       reasoning=args.reasoning, extra_context=extra_context, sources=setup.sources)
 
 
 def _agent_bench(args: argparse.Namespace, setup: Setup) -> int | None:
@@ -937,7 +943,7 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     result = prompt_run.run(prompt, model=args.model, debug=args.debug, debug_file=args.debug_file,
                             agent=args.agent, session=args.session, save=not args.no_save,
                             caller_key=args.session_key,
-                            reasoning=args.reasoning, maxout=args.max_out,
+                            reasoning=args.reasoning,
                             show_continue=not args.quiet,
                             sources=setup.sources,
                             files=files,

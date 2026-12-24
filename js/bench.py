@@ -38,7 +38,6 @@ from pathlib import Path
 from . import (
     agent_messages,
     command_line,
-    config,
     headless,
     jail,
     memory,
@@ -48,6 +47,7 @@ from . import (
     paths,
     persona as P,
     run_assembly,
+    run_opening,
     runtime,
     session_catalog,
     session_store,
@@ -441,34 +441,18 @@ class _Run:
         save_session, maxout = self.save_session, self.maxout
         os.chdir(place.start)
         try:
-            if prepared is None:
-                cfg = config.from_env(save_session=False, inherit_session=False, sources=self.sources,
-                                      agent_id=agent_id)
-            else:
-                cfg = replace(prepared, session_file=Path(os.devnull), project_dir=place.start)
-        except ValueError as e:
-            msgs.warn(msgs.FAILED, error=e)
+            settled = run_opening.open_run(
+                None, self.sources, run_assembly.BENCH, save=False, agent_id=agent_id, model=self.model,
+                reasoning=self.reasoning, prepared=None if prepared is None else replace(
+                    prepared, session_file=Path(os.devnull), project_dir=place.start)).settled
+        except run_assembly.RunNotSettled as e:
+            msgs.warn(msgs.FAILED, error=e.shown)
             self.unfinished = True
             return 2
-        # A benchmark measures the agent as its own files define it: the
-        # operator's JS.md and a repo's AGENTS.md are not part of the case.
-        cfg = replace(cfg, agents_files=())
-        fresh = str(settings.knob(getattr(cfg, "settings", None), "BENCH_FRESH_DIR") or "off").strip().lower()
+        fresh = str(settings.knob(settled.config.settings, "BENCH_FRESH_DIR") or "off").strip().lower()
         if fresh not in FRESH_DIR_MODES:
             msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
             return 2
-        try:
-            settled = run_assembly.settle(cfg, model=self.model, reasoning=self.reasoning, config_pins=True,
-                                          expand_prompt=False)
-        except run_assembly.RunNotSettled as e:
-            msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, e.cause) if e.loading else e.cause)
-            self.unfinished = True
-            return 2
-        except (FileNotFoundError, ValueError) as e:
-            msgs.warn(msgs.FAILED, error=e)
-            self.unfinished = True
-            return 2
-
         cfg = replace(settled.config, settings={**settled.config.settings, "REASONING_DISPLAY": 3,
                                                 "TOOLS_DISPLAY": 3, "TOOLS_QUIET": [], "SHELL_QUIET": [],
                                                 "MARKDOWN": False})

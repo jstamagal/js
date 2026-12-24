@@ -25,7 +25,7 @@ from js import (
 )
 from js.config import from_env
 from js.memory import load_replay_messages
-from js.session_catalog import last_stamp
+from js.session_catalog import first_metadata, last_stamp
 
 
 @pytest.fixture(autouse=True)
@@ -354,3 +354,64 @@ def test_an_async_repl_note_survives_a_turn_that_was_discarded(monkeypatch, tmp_
 
     note = snippets.render('working-directory', PATH=target.resolve())
     assert users == [f"one\n\n{note}", f"two\n\n{note}"]
+
+
+# --- what every mode does when it opens a session ---------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["-p", "repl"])
+def test_a_changed_agent_prompt_is_told_once_in_the_next_message(monkeypatch, mode):
+    """One user message carries the note: a strict-alternation template
+    refuses two user messages in a row."""
+    path = _session("kept", [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}])
+    M.append_system_prompt(path, "THE PROMPT IT BEGAN WITH")
+    M.record_prompt_seen(path, "an older prompt")
+    run = {"-p": lambda text: _prompt(monkeypatch, ["--session", "kept", "-p", text]),
+           "repl": lambda text: _repl(monkeypatch, ["--session", "kept"], [text])}[mode]
+
+    assert run("two").users == [f"two\n\n{snippets.render('prompt-changed')}"]
+    assert run("three").users == ["three"]
+    roles = [message["role"] for message in load_replay_messages(path)]
+    assert not any(a == b == "user" for a, b in zip(roles, roles[1:], strict=False))
+
+
+def test_a_changed_agent_prompt_waits_for_a_repl_that_sent_nothing(monkeypatch):
+    path = _session("kept", [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}])
+    M.append_system_prompt(path, "THE PROMPT IT BEGAN WITH")
+    M.record_prompt_seen(path, "an older prompt")
+
+    assert _repl(monkeypatch, ["--session", "kept"], []).users == []
+    assert _prompt(monkeypatch, ["--session", "kept", "-p", "two"]).users == [
+        f"two\n\n{snippets.render('prompt-changed')}"]
+
+
+@pytest.mark.parametrize("mode", ["-p", "repl"])
+def test_a_start_records_the_model_the_run_settled_on(monkeypatch, mode):
+    """The agent's own model, not the configured default: a run killed before
+    its first reply comes back on it."""
+    directory = Path.cwd() / ".js" / "etc" / "agents" / "own"
+    directory.mkdir(parents=True)
+    (directory / "01-prompt.md").write_text("SYSTEM", encoding="utf-8")
+    (directory / "agent.yaml").write_text("model: agent-model\ntools: []\n", encoding="utf-8")
+
+    if mode == "-p":
+        _prompt(monkeypatch, ["-a", "own", "--session", "s", "-p", "one"])
+    else:
+        _repl(monkeypatch, ["-a", "own", "--session", "s"], [])
+
+    path = session_store.folder_for(Path.cwd()) / "s" / "session.jsonl"
+    assert first_metadata(path)["model"] == "agent-model"
+
+
+@pytest.mark.parametrize("mode", ["-p", "repl"])
+def test_an_unsaved_run_reads_the_session_and_writes_nothing(monkeypatch, mode):
+    path = _session("cut", CUT_OFF_ENDINGS["incomplete answer"], stamp=M.stamp_for("model-x", None, None))
+    before = path.read_bytes()
+
+    if mode == "-p":
+        turns = _prompt(monkeypatch, ["-n", "--session", "cut", "-p", "go on"])
+    else:
+        turns = _repl(monkeypatch, ["-n", "--session", "cut"], ["go on"])
+
+    assert (turns.models, turns.users) == (["model-x"], [f"go on\n\n{snippets.render('turn-cut-off')}"])
+    assert path.read_bytes() == before

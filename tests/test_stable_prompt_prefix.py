@@ -81,7 +81,7 @@ def test_a_resumed_session_sends_the_prompt_it_started_with(monkeypatch, tmp_pat
 def _notices(session_file):
     return [
         m for m in load_replay_messages(session_file)
-        if m.get("role") == "user" and str(m.get("content", "")).startswith("<js-reminder>")
+        if m.get("role") == "user" and snippets.render("prompt-changed") in str(m.get("content", ""))
     ]
 
 
@@ -93,10 +93,10 @@ def test_prompt_drift_is_reported_as_a_message_not_a_new_prefix(monkeypatch, tmp
     assert _notices(session_file) == []
 
     _agent_prompt(tmp_path, "REBUILT PROMPT\n")
-    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name])
+    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name], lines=["two"])
     assert len(_notices(session_file)) == 1
 
-    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name])
+    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name], lines=["three"])
     assert len(_notices(session_file)) == 1
 
 

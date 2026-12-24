@@ -15,14 +15,13 @@ import errno
 import functools
 import json
 import os
-import shlex
 import sys
 import threading
 import time
 import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,11 +67,11 @@ from . import (
     repl_session_commands,
     repl_settings_commands,
     repl_state,
-    repl_workspace_commands,
     replcomplete,
     resume_view,
     run_assembly,
     run_cap,
+    run_opening,
     runtime,
     screen,
     session_catalog,
@@ -99,42 +98,26 @@ from . import (
 )
 from .config import Config, InvocationSources, config_files
 from .repl_state import ReplState
-from .toolkit import subagents, task_jobs, task_records
+from .toolkit import subagents, task_jobs
 
 
-def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
+def print_resume_hint(cfg: Config, state: ReplState) -> None:
     """Print the command that reopens this session.
 
     Without it the name is only recoverable by hunting through the sessions
     directory, and the session is effectively lost the moment the screen scrolls."""
-    if (command := resume_command(cfg, state, explicit_endpoint=explicit_endpoint)) is not None:
+    if (command := resume_command(cfg, state)) is not None:
         msgs.say(msgs.RESUME_HINT, command=command)
 
 
-def resume_command(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> str | None:
-    """The command that reopens this session, None when there is none to
-    reopen. The model is folded in so the resume comes back on the one in use.
-    A read-only run is in no chat it could be resumed from."""
+def resume_command(cfg: Config, state: ReplState) -> str | None:
+    """The command that reopens this session on the model in use, None when
+    there is none to reopen. A read-only run is in no chat it could be resumed
+    from."""
     if (cfg.session_file == Path(os.devnull) or not state.messages
             or session_catalog.read_only(cfg.session_file) is not None):
         return None
-    # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the hint names the
-    # agent unless both this run and that setting are on the stock default.
-    stock = settings.default_value("DEFAULT_AGENT")
-    named = cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock
-    model = state.model
-    route = command_line.argv(("--model", model if isinstance(model, str) and model else None))
-    if explicit_endpoint:
-        turn_cfg = state.config_for_turn(cfg)
-        if turn_cfg.provider_base_url:
-            route = ["-u", run_assembly.endpoint_resume_url(turn_cfg)]
-    elif getattr(cfg, "literal_model", False) and model == cfg.model and state.provider_id == cfg.provider_id:
-        route = []
-    resume = [*command_line.argv(("--agent", cfg.agent_id if named else None)), *route,
-              *command_line.argv(("--home", str(_paths.home()) if _paths.custom_home() else None),
-                                 *command_line.isolate_argv(),
-                                 ("--session", session_store.session_hint_arg(cfg)))]
-    return shlex.join(["js", *resume])
+    return run_assembly.resume_command(state.config_for_route(cfg), explicit_endpoint=state.explicit_endpoint)
 
 
 def herdr_tokens(cfg: Config, state: ReplState) -> dict[str, str | None]:
@@ -149,15 +132,15 @@ def herdr_chat(cfg: Config) -> tuple[str, str] | None:
     return cfg.session_file.parent.name, str(cfg.session_file)
 
 
-def print_exit_summary(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
+def print_exit_summary(cfg: Config, state: ReplState) -> None:
     """What the REPL leaves in the scrollback when it ends: the session
     summary box, resume command included, when this run made a model or tool
     call; else, and when it ends to switch chats, just the resume command."""
     if state.switch_session is None and session_summary.print_box(
             cfg.session_file, state.started, only_if_used=True,
-            resume=resume_command(cfg, state, explicit_endpoint=explicit_endpoint)):
+            resume=resume_command(cfg, state)):
         return
-    print_resume_hint(cfg, state, explicit_endpoint=explicit_endpoint)
+    print_resume_hint(cfg, state)
 
 
 def _sync_provider_delta_from_live_settings(
@@ -1435,7 +1418,7 @@ class Repl:
                     threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
                     herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
                                  chat=lambda: herdr_chat(cfg),
-                                 resume=lambda: resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))
+                                 resume=lambda: resume_command(cfg, state))
                     repl_state.emit_session_event(state, telemetry, cfg, "session_start")
                     _show_resume(state, telemetry, screen.ScreenLive(loop, scrollback, app).width())
                     asked.started()
@@ -1500,88 +1483,26 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     os.environ["JS_MODE"] = "repl"
     session_catalog.session_leases.start["mode"] = "repl"
     try:
-        cfg = run_assembly.from_env(args.session, save_session=not args.no_save, sources=sources,
-                        agent_id=agent)
-    except ValueError as e:
-        msgs.warn(msgs.FAILED, error=e)
+        opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
+                                      model=args.model, reasoning=args.reasoning, caller_key=args.session_key)
+    except run_assembly.RunNotSettled as e:
+        msgs.warn(msgs.FAILED, error=e.shown)
         return 2
-
-    # Startup notices go out with the banner, which the screen shows before
-    # its prompt.
-    notices: list[str] = []
-    read_only = session_catalog.read_only(cfg.session_file)
-    if read_only is not None:
-        notices.append(msgs.line_for(msgs.CHAT_READ_ONLY, pid=read_only.pid,
-                                     path=session_store.chat_of(read_only.held)))
-    # Resuming with no --model comes back on the model of the session's last
-    # stamp, not the config default; with no --reasoning, on its reasoning
-    # level. An explicit flag still wins. A stamp that matches what config
-    # already resolved is left alone: applying it as an explicit override would
-    # put an otherwise fine launch through the login gate for a model it was
-    # going to use anyway.
-    resumed = run_assembly.resume(cfg, args.model, args.reasoning, explicit_endpoint=sources.explicit_endpoint)
+    cfg, settled, resumed, prompt_spec = opened.config, opened.settled, opened.settled.resume, opened.settled.prompt_spec
+    M.append_mark(cfg.session_file, "session_start")
+    # They go out with the banner, which the screen shows before its prompt.
+    notices = [msgs.line_for(notice.message, **notice.fields) for notice in opened.notices]
     if resumed.from_stamp:
         args.model = resumed.model
-        notices.append(msgs.line_for(msgs.RESUMED_MODEL, model=resumed.model))
-    # A session sends the system prompt it was born with, byte for byte, for its
-    # whole life. Rebuilding it per launch puts a fresh clock and load average in
-    # front of an append-only history and breaks the shared prefix at byte zero.
-    # A change to the prompt files on disk is reported to the model as a message
-    # at the end instead. The change is judged on the files before directive
-    # expansion, since expanded output such as a clock differs on every launch.
-    # The live state resolves the agent and login layers every turn.
-    try:
-        settled = run_assembly.settle_for(run_assembly.REPL, cfg, resumed=resumed)
-    except run_assembly.RunNotSettled as e:
-        msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, e.cause) if e.loading else e.cause)
-        return 2
-    cfg, prompt_spec, system = settled.config, settled.prompt_spec, settled.system
-    recorded_system = settled.recorded_system
-    # Compared with what the resumed model and agent resolve to, not the
-    # startup model.
+    # The live state resolves the agent and login layers every turn. Compared
+    # with what the resumed model and agent resolve to, not the startup model.
     resumed_reasoning = resumed.layer.get("EFFORT")
     if resumed_reasoning is not None and resumed_reasoning == login_defaults.for_turn(
             login_defaults.with_agent(cfg, prompt_spec)).reasoning_effort:
         resumed_reasoning = None
-    if resumed.unreachable is not None:
-        msgs.say(msgs.RESUME_MODEL_FALLBACK, stamped=resumed.unreachable,
-                 model=conversation.stamp_label(cfg.model, cfg.provider_id))
-
     keymap, key_errors = keys_mod.load(keys_mod.keys_file(cfg.settings))
-    history = _repl_history(cfg)
-
-    messages = M.load_replay_messages(cfg.session_file)
-    cut_off = M.turn_cut_off(messages)
-    repl_workspace_commands.restore_workspace(cfg)
-    if messages:
-        notices.append(msgs.line_for(msgs.RESUMED, messages=msgs.plural(len(messages), "prior message")))
-    elif args.session is not None:
-        # Asked for a specific session and got nothing. Silence here reads as a
-        # successful resume, so an empty one has to say so.
-        notices.append(msgs.line_for(msgs.EMPTY_SESSION, path=cfg.session_file))
-    if args.no_save:
-        # -n with --session reads the named session and writes nothing back.
-        cfg = replace(cfg, session_file=Path(os.devnull))
-    session_catalog.activate_saved_session(cfg, caller_key=args.session_key, model=args.model)
-    # Held alone now: subagents its records leave unfinished were cut off. The
-    # subagents of a chat another process holds may still be running there.
-    interrupted = (task_records.adopt(cfg.session_file, runtime.T.STOCK_CONTEXT.task_owner)
-                   if messages and read_only is None else [])
-    if interrupted:
-        notices.extend(task_records.owner_lines(interrupted))
-        notices.append(msgs.line_for(msgs.SUBAGENTS_INTERRUPTED_HINT))
-    M.append_mark(cfg.session_file, "session_start")
-    prompt_changed = M.record_prompt_seen(cfg.session_file, prompt_spec.source)
-    if recorded_system is None:
-        M.append_system_prompt(cfg.session_file, system)
-    elif prompt_changed:
-        # The prompt on disk differs from the one the previous launch saw. The
-        # recorded one is still what gets sent; the model is told once, at the
-        # launch that first sees the change.
-        notice = {"role": "user", "content": snippets.render('prompt-changed')}
-        messages.append(notice)
-        conversation.append_turn(cfg, notice)
-        notices.append(msgs.line_for(msgs.PROMPT_CHANGED))
+    # The settled config still names the session that a -n run reads.
+    history = _repl_history(settled.config)
 
     live_settings = copy.deepcopy(cfg.settings) if isinstance(cfg.settings, dict) else {}
     if args.reasoning is not None:
@@ -1597,8 +1518,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         settings.set_dotted(live_settings, ("OUTPUT_TOKENS_MAX",), prompt_spec.max_output_tokens)
     state = live_state(
         cfg, prompt_spec,
-        messages=messages,
-        system=system,
+        messages=opened.messages,
+        system=settled.system,
         model=None if cfg.literal_model and resumed.from_stamp else args.model,
         live_settings=live_settings,
         tool_registry=settled.registry,
@@ -1608,10 +1529,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.debug_file = Path(args.debug_file).expanduser() if args.debug_file else None
     # A resumed session's reasoning is this session's own choice.
     state.live_resume = resumed.layer
-    if cut_off:
-        repl_state.queue_note(state, snippets.render('turn-cut-off'))
-    if interrupted:
-        repl_state.queue_note(state, task_records.reminder(interrupted))
+    state.pending_notes += opened.reminders
     files = config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources)
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
     repl_settings_commands.mark_saved(state)
@@ -1626,12 +1544,14 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     finally:
         if session.telemetry.trace_sink is not None:
             session.telemetry.trace_sink.close()
+        if not any(reminder in state.pending_notes for reminder in opened.reminders):
+            opened.told()
     code = 0
     if (cap := run_cap.active()) is not None and cap.ran_out is not None:
         message, fields = cap.ran_out_line()
         msgs.warn(message, **fields)
         code = run_cap.EXIT
-    print_exit_summary(cfg, state, explicit_endpoint=sources.explicit_endpoint)
+    print_exit_summary(cfg, state)
     if code == 0:
         # A run its cap ended starts no other in its place.
         _queue_switch(state)

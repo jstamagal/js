@@ -2,7 +2,7 @@
 
 ## From stream event to terminal
 
-`js/output.py` defines the single output shape, `OutputEvent(name, source, args, fields, text)`. Only `fields` is filled in practice: `source` is `""` and `args` is empty. The module docstring lists every event name and its fields. `sink_of(telemetry)` gives the telemetry's own `sink`, else a `Fanout` holding one `ConsoleSink`.
+`js/output.py` defines the single output shape, `OutputEvent(name, fields)`. The module docstring lists every event name and its fields. `sink_of(telemetry)` gives the telemetry's own `sink`, else a `Fanout` holding one `ConsoleSink`.
 
 | What happens | Who emits it | Event |
 |---|---|---|
@@ -44,7 +44,7 @@
 ### REPL vs `-p`
 
 - **REPL.** `Repl.run` installs three factories: `ScreenLive`, `ScreenReasoningDisplay` and `ScreenExchange` (see `screen-and-windows.md`). The answer width is the terminal's columns − 1, and at least 20.
-- **`-p` without `-d`** (`prompt_run._turns_captured`): stdout is captured.
+- **`-p` without `-d`** (`prompt_run`): stdout is captured.
   - With `TRACE` on, tool exchanges and stats go to stderr.
   - Reasoning goes to stderr through `StderrReasoning`.
   - At the end, `display.print_answer` prints the answer once. On a tty it renders through `TtyLive`, which redraws by moving the cursor up and erasing below.

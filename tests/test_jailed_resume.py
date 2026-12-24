@@ -1,6 +1,7 @@
 """Named resumes and printed recipes retain the session's jail."""
 
 import os
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 from jail_probe import needs_bwrap
 from test_agent_messages import _agent, _model, _repeat_cli, _repeats, js
 from test_continue_recipe import _command, _requests
+from turn_driver import config
 
 from js import (
     cli,
@@ -16,6 +18,7 @@ from js import (
     loop_controller,
     memory,
     prompt_run,
+    run_assembly,
     runtime,
     session_catalog,
     session_picker,
@@ -42,15 +45,14 @@ def test_named_session_restores_recorded_jail(tmp_path, monkeypatch, named, jail
     assert entered == [str(other) if override else str(root) if jailed else None]
 
 
-def test_continue_uses_jail_root_not_current_directory(tmp_path, monkeypatch, capsys):
+def test_continue_uses_jail_root_not_current_directory(tmp_path, monkeypatch):
     root = tmp_path / "jail root"
     root.mkdir()
     nested = root / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(root=root))
-    prompt_run.say_continue(runtime.Telemetry(None), "session", resume_prefix=None, agent=None, model=None)
-    recipe = _command(capsys.readouterr().err)
+    recipe = shlex.split(run_assembly.resume_command(config(tmp_path)))
     assert recipe[recipe.index("-C") + 1] == str(root)
 
 
@@ -91,10 +93,9 @@ def test_jailed_prompt_and_named_resume_reuse_the_same_session(tmp_path, monkeyp
     assert users == ["first", "second", "third"]
 
 
-def test_continue_of_unjailed_run_has_no_c(monkeypatch, capsys):
+def test_continue_of_unjailed_run_has_no_c(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "active", lambda: None)
-    prompt_run.say_continue(runtime.Telemetry(None), "session", resume_prefix=None, agent=None, model=None)
-    assert "-C" not in _command(capsys.readouterr().err)
+    assert "-C" not in shlex.split(run_assembly.resume_command(config(tmp_path)))
 
 
 @pytest.fixture

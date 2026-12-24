@@ -6,8 +6,8 @@ Code: `js/command_line.py` (flags), `js/config.py` (`locate_session_file`),
 (SQLite index), `rust/sessions/` (the `js-sessions` binary: the picker, its
 search grammar and kinds, `--list-sessions`; its README is the contract),
 `js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
-commands), `js/run_assembly.py` (what a resume restores), `js/prompt_run.py`
-(Continue line), `js/prompt_history.py`.
+commands), `js/run_assembly.py` (what a resume restores; `resume_command`, the
+Continue line of `-p` and the REPL's Resume line), `js/prompt_history.py`.
 
 ## Flags that do not exist
 
