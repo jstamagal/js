@@ -371,18 +371,23 @@ async def _event_data(body: AsyncIterator[bytes]) -> AsyncGenerator[str]:
     """The `data` of each server-sent event in ``body``. js reads no other field."""
     part: list[bytes] = []  # a line whose end has not come yet
     data: list[str] = []
+    halved = False  # the last line ended in \r, which may be half of a \r\n
     async for received in body:
+        if halved and received:
+            halved = False
+            received = received.removeprefix(b"\n")
         part.append(received)
         if b"\n" not in received and b"\r" not in received:
             continue
         # bytes.splitlines, unlike str's, ends a line only where the format does.
-        lines = b"".join(part).splitlines(keepends=True)
-        # A last \r may be half of a \r\n.
-        part = [] if lines[-1].endswith(b"\n") else [lines.pop()]
+        whole = b"".join(part)
+        lines = whole.splitlines()
+        halved = whole.endswith(b"\r")
+        part = [] if halved or whole.endswith(b"\n") else [lines.pop()]
         for line in lines:
             if line.startswith(b"data:"):
-                data.append(line[5:].rstrip(b"\r\n").removeprefix(b" ").decode())
-            elif data and not line.rstrip(b"\r\n"):
+                data.append(line[5:].removeprefix(b" ").decode())
+            elif data and not line:
                 yield "\n".join(data)
                 data = []
 

@@ -880,14 +880,17 @@ def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
     assert result.reasoning_blocks == [{"type": "thinking", "thinking": "x", "signature": "s"}]
 
 
+@pytest.mark.parametrize("ends", [None, b"\r", b"\r\n"])
 @pytest.mark.parametrize("size", [1, 7, 10_000])
-def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size):
-    """Line ends of either kind, a comment, a line separator inside the JSON
+def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size, ends):
+    """Line ends of every kind, a comment, a line separator inside the JSON
     and a character split between two reads."""
     import asyncio
 
     body = (": ping\r\n\r\ndata: {\"a\": \"h\u00e9\u2028\u0085\"}\r\n\r\n"
             "event: x\ndata: 1\ndata: 2\n\ndata:[DONE]\n\n").encode()
+    if ends is not None:
+        body = body.replace(b"\r\n", b"\n").replace(b"\n", ends)
 
     async def received():
         for start in range(0, len(body), size):
