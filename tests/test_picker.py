@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 from pathlib import Path
 
 import pytest
 from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.input import DummyInput, create_pipe_input
 from prompt_toolkit.layout import BufferControl, Layout, Window
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
 
 from js import logins, paths, picker, providers
@@ -243,6 +245,27 @@ def test_a_route_on_no_login_is_its_own_row_and_the_one_picked(tmp_path: Path):
     try:
         asyncio.run(smoke())
     finally:
+        _reset_logins()
+
+
+def test_model_picker_draws_on_a_narrow_terminal(tmp_path: Path):
+    # 40 columns leave the models' pane less than none: drawing it never ended.
+    logins.set_config_dir(tmp_path)
+
+    def hung(*_args) -> None:
+        raise TimeoutError("the picker is still drawing")
+
+    before = signal.signal(signal.SIGALRM, hung)
+    signal.alarm(10)
+    try:
+        app = picker.ModelPicker().application(input=DummyInput(), output=DummyOutput())
+        for columns in (1, 20, 39, 40, 41, 80):
+            with set_app(app):
+                app.layout.container.write_to_screen(
+                    Screen(), None, WritePosition(0, 0, columns, 5), "", False, None)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
         _reset_logins()
 
 
