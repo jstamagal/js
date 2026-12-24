@@ -84,7 +84,8 @@ def load_yaml(text: str) -> Any:
 
 
 def tools_config_path() -> Path:
-    return paths.find("tools.yaml") or (paths.layers()[-1] / "tools.yaml")
+    files = [layer / "tools.yaml" for layer in paths.layers()]
+    return next((path for path in reversed(files) if path.is_file()), files[-1])
 
 
 @dataclass(frozen=True)
@@ -322,19 +323,22 @@ def names_nothing(rule: Rule, tools: Sequence[Tool], servers: Iterable[str]) -> 
                 or any(fnmatchcase(name, rule.entry.noun) for name in mcp_config.CONTROL_TOOLS))
 
 
+def _literal_head(pattern: str) -> str:
+    """What glob ``pattern`` says before its first wildcard."""
+    return re.split(r"[*?\[]", pattern, maxsplit=1)[0]
+
+
 def _may_match(pattern: str, heads: Sequence[str]) -> bool:
     """Whether glob ``pattern`` can match a tool name starting with one of
     ``heads``: the pattern up to its first wildcard and the head have to
     agree as far as both go."""
-    head = pattern[:min(pattern.find(ch) for ch in _GLOB_CHARS if ch in pattern)]
-    return any(head.startswith(start) or start.startswith(head) for start in heads)
+    return _confined(pattern, heads) or any(start.startswith(_literal_head(pattern)) for start in heads)
 
 
 def _confined(pattern: str, heads: Sequence[str]) -> bool:
     """Whether glob ``pattern`` can match only tool names starting with one
     of ``heads``: what comes before its first wildcard starts with one."""
-    head = pattern[:min(pattern.find(ch) for ch in _GLOB_CHARS if ch in pattern)]
-    return any(head.startswith(start) for start in heads)
+    return _literal_head(pattern).startswith(tuple(heads))
 
 
 def _covers(pattern: str, heads: Sequence[str]) -> bool:

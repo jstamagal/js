@@ -152,11 +152,11 @@ def test_unloaded_tool_error_names_the_load_call_that_fixes_it(tmp_path, monkeyp
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)
     registry = build_default_registry().select(['shell:lazy'])
     if called == 'Run':
-        registry = registry.aliased({'shell': 'Run'})
+        registry = registry.with_public_aliases({'shell': 'Run'})
     one_turn(config(tmp_path), 'system', messages, runtime.Telemetry(None),
                      tool_registry=registry, tool_context=ToolContext(cwd=tmp_path))
     results = {m['tool_call_id']: m['content'] for m in messages if m.get('role') == 'tool'}
     assert json.loads(results['load'])['id'] == 'native:shell'
     assert 'hi' in results['again']
-    assert 'shell' not in seen_tools[0]
-    assert 'shell' in seen_tools[2]
+    assert called not in seen_tools[0]
+    assert called in seen_tools[2]

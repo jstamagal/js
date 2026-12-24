@@ -575,6 +575,23 @@ def test_split_repl_attachments_apostrophe_keeps_escaped_and_plain_paths(tmp_pat
     assert prompt == "don't  or "
 
 
+@pytest.mark.parametrize("line, prompt", [
+    ("it's @a.png and isn't it", "it's  and isn't it"),
+    ("don't read @a.png it isn't done", "don't read  it isn't done"),
+    ('say "look at @a.png now" twice', 'say "look at  now" twice'),
+    ("@'a b.png', then", ", then"),
+    ('see @"a b.png".', "see ."),
+    ('see "@a b.png" too', "see  too"),
+])
+def test_split_repl_attachments_takes_other_quotes_for_prose(tmp_path, monkeypatch, line, prompt):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.png").write_text("x")
+    (tmp_path / "a b.png").write_text("x")
+    kept, attachments = attach.split_repl_attachments(line)
+    assert kept == prompt
+    assert attachments == ["a b.png" if "b.png" in line else "a.png"]
+
+
 def test_split_repl_attachments_open_quote_in_at_token_is_literal(tmp_path, monkeypatch):
     """An @token whose own quote never closes stays literal text, not a run to EOL."""
     monkeypatch.chdir(tmp_path)

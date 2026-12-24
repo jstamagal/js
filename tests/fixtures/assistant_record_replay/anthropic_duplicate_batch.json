@@ -36,17 +36,7 @@
    },
    "role": "assistant",
    "turn_id": null,
-   "usage": {
-    "cache_read_tokens": null,
-    "cache_write_tokens": null,
-    "input_tokens": 5,
-    "output_tokens": 5,
-    "raw": {
-     "input_tokens": 5,
-     "output_tokens": 5
-    },
-    "reasoning_tokens": null
-   }
+   "usage": null
   }
  ],
  "live_body": [
@@ -114,7 +104,6 @@
       "name": "no_such_tool"
      },
      "id": "toolu_1",
-     "text_before": 1,
      "type": "function"
     }
    ]

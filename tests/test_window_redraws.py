@@ -167,6 +167,7 @@ class _Live:
         self.on_screen = False
         self.updates: list[str] = []
         self.commits: list[str] = []
+        self.live = ""
 
     def width(self) -> int:
         return 60
@@ -176,27 +177,71 @@ class _Live:
 
     def update(self, rendered: str) -> None:
         self.updates.append(rendered)
+        self.live = rendered
 
     def commit(self, rendered: str) -> None:
         self.commits.append(rendered)
+        self.live = ""
 
 
-def test_a_hidden_answer_renders_its_open_block_once_its_window_is_shown():
-    async def main() -> _Live:
-        live = _Live()
-        sink = display.Display(lambda _text: None, live=live, refresh_s=0.01)
-        for word in "first paragraph done\n\nthe second one is still open".split(" "):
-            sink.chunk("text", word + " ")
+def _words(live: _Live) -> list[str]:
+    """What the surface shows, word by word: the finished text, then the live part."""
+    return SGR.sub("", "".join(live.commits) + live.live).split()
+
+
+def _stream_to(live: _Live, *steps: tuple[bool, str], finish: bool = False) -> None:
+    """Stream each step's text, a word a time, with the window on screen or not."""
+    async def main() -> None:
+        sink = display.Display(lambda _text: None, live=live, refresh_s=0.005)
+        for live.on_screen, text in steps:
+            for word in text.split(" "):
+                sink.chunk(word + " ")
+                await asyncio.sleep(0.006)
             await asyncio.sleep(0.02)
-        assert live.updates == []
-        assert any("first paragraph" in SGR.sub("", text) for text in live.commits)
-        live.on_screen = True
-        await asyncio.sleep(0.05)
-        return live
+        if finish:
+            sink.end()
 
-    live = asyncio.run(main())
+    asyncio.run(main())
 
-    assert "still open" in SGR.sub("", live.updates[-1])
+
+ONE, TWO, THREE = "one a b\n\none c d\n\n", "two a b\n\ntwo c d\n\n", "three a b\n\nthree c d\n\n"
+
+
+def test_an_answer_in_a_hidden_window_is_drawn_once_until_the_window_is_shown():
+    live = _Live()
+    _stream_to(live, (False, ONE + TWO))
+    # The one redraw marks the window as having something new.
+    assert len(live.updates) == 1 and live.commits == []
+
+    _stream_to(live := _Live(), (True, ONE), (False, TWO), (False, THREE))
+    assert "three" not in _words(live)
+
+
+def test_a_window_shown_in_the_middle_of_an_answer_shows_all_of_it_in_order():
+    live = _Live()
+    _stream_to(live, (False, ONE + TWO), (True, ""))
+    assert _words(live) == (ONE + TWO).split()
+
+    _stream_to(live := _Live(), (True, ONE), (False, TWO), (True, THREE))
+    assert _words(live) == (ONE + TWO + THREE).split()
+
+
+def test_an_answer_that_ends_in_a_hidden_window_leaves_what_a_shown_one_does():
+    text = "# Title\n\n" + ONE + "- item\n- item two\n\n```\ncode\n```\n\n" + TWO
+    hidden, shown = _Live(), _Live()
+    _stream_to(hidden, (False, text), finish=True)
+    _stream_to(shown, (True, text), finish=True)
+    assert "".join(hidden.commits) == "".join(shown.commits)
+    assert _words(hidden) and hidden.live == ""
+
+
+def test_a_long_answer_in_a_hidden_window_is_not_all_held(monkeypatch):
+    monkeypatch.setattr(display, "HIDDEN_TEXT_MAX", 40)
+    live, words = _Live(), ((ONE + TWO + THREE) * 3).split()
+    _stream_to(live, (False, (ONE + TWO + THREE) * 3))
+    drawn = SGR.sub("", "".join(live.commits)).split()
+    assert drawn == words[:len(drawn)]
+    assert len(" ".join(words[len(drawn):])) < 60
 
 
 def test_writes_to_the_window_on_screen_between_two_frames_are_drawn_by_one():

@@ -127,13 +127,13 @@ def palette_name(slot: int) -> str:
 # The three layers
 # ---------------------------------------------------------------------------
 
-_defaults: dict[str, str] | None = None
-_defaults_path: Path | None = None
-# The home and directory the defaults file was last looked up from, and when.
-_looked: tuple[tuple[Path, str], float] | None = None
-# How long a lookup of the defaults file stands, in seconds.
+# The entries of each fset file read, by its path.
+_files: dict[Path, dict[str, str]] = {}
+# The last `_layers`: the home, directory and THEME they were found for, when,
+# and the two layers.
+_looked: tuple[tuple[Path, str, str | None], float, tuple[dict[str, str], dict[str, str]]] | None = None
+# How long a lookup of the files stands, in seconds.
 LOOKUP_S = 1.0
-_themes: dict[Path, dict[str, str]] = {}
 _overrides: dict[str, str] = {}
 _settings: dict | None = None
 
@@ -163,22 +163,17 @@ def read_file(path: Path) -> dict[str, str]:
     return entries
 
 
+def _entries(path: Path) -> dict[str, str]:
+    """`read_file` of ``path``, read once."""
+    if path not in _files:
+        _files[path] = read_file(path)
+    return _files[path]
+
+
 def defaults() -> dict[str, str]:
     """The entries `defaults/fset` sets: the palette, THEME and the formats that are
     not their message's own text."""
-    global _defaults, _defaults_path, _looked
-    # Every string drawn asks for several entries, and looking the file up
-    # asks the disk about each directory above this one.
-    where = (paths.home(), os.getcwd())
-    now = monotonic()
-    if _defaults is not None and _looked is not None and _looked[0] == where and now - _looked[1] < LOOKUP_S:
-        return _defaults
-    path = paths.find("fset") or PACKAGE_FSET
-    _looked = (where, now)
-    if _defaults is None or _defaults_path != path:
-        _defaults = read_file(path)
-        _defaults_path = path
-    return _defaults
+    return _entries(paths.find("fset") or PACKAGE_FSET)
 
 
 def themes() -> list[str]:
@@ -204,17 +199,15 @@ def theme_entries(name: str) -> dict[str, str]:
     path = theme_path(name)
     if path is None:
         raise ValueError(theme_error(name))
-    if path not in _themes:
-        _themes[path] = read_file(path)
-    return _themes[path]
-
+    return _entries(path)
 
 
 def theme_error(name: str) -> str | None:
     """Why ``name`` cannot be THEME, or None: no such theme, or a theme
     file with an entry that is neither a palette slot's colour nor its
-    CODE_STYLE (the Pygments style that reads on the theme's background)."""
-
+    CODE_STYLE (the Pygments style that reads on the theme's background).
+    The file is read again."""
+    global _looked
     if not name:
         return None
     path = theme_path(name)
@@ -223,7 +216,8 @@ def theme_error(name: str) -> str | None:
 
         return _msgs.FSET_NO_THEME.said(error=setting_choices.for_fset(THEME).refusal(name),
                                         searched=paths.searched("themes"))
-    _themes.pop(path, None)
+    _files.pop(path, None)
+    _looked = None
     for entry, value in theme_entries(name).items():
         if entry == CODE_STYLE:
             continue
@@ -238,9 +232,23 @@ def theme_name() -> str:
 
 
 def _layers() -> tuple[dict[str, str], dict[str, str]]:
-    """The theme's entries and the defaults, as they are now."""
-    stock = defaults()
-    return theme_entries(_overrides.get(THEME) or stock.get(THEME, "")), stock
+    """The theme's entries and the defaults. Every string drawn asks for
+    several entries, and finding the two files asks the disk about each
+    directory above this one: what was found stands for `LOOKUP_S`, and for
+    as long as this directory is gone."""
+    global _looked
+    chosen, last = _overrides.get(THEME), _looked
+    try:
+        where = (paths.home(), os.getcwd(), chosen)
+    except FileNotFoundError:
+        if last is None:
+            raise
+        return last[2]
+    now = monotonic()
+    if last is None or last[0] != where or now - last[1] >= LOOKUP_S:
+        stock = defaults()
+        _looked = last = (where, now, (theme_entries(chosen or stock.get(THEME, "")), stock))
+    return last[2]
 
 
 def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
@@ -324,10 +332,6 @@ def banner_text() -> str:
 # Names and values
 # ---------------------------------------------------------------------------
 
-def format_names() -> list[str]:
-    return sorted(_msgs.ENTRIES)
-
-
 def _is_colour(name: str) -> bool:
     return name in ROLES or name == HOST_COLOR or _PALETTE_NAME.fullmatch(name) is not None and \
         int(name[-2:]) < PALETTE_SIZE
@@ -363,12 +367,6 @@ def is_colour_name(name: str) -> bool:
     return found is not None and _is_colour(found)
 
 
-def is_name(name: str) -> bool:
-    """``name``, in any case and spelling, is an fset entry this module holds."""
-
-    return name_for(name) is not None
-
-
 def held_value(name: str, value: str) -> str:
     """``value`` as entry ``name`` holds it: for a colour, each `$NAME` it
     names in the entry's own spelling (`name_for`), any other value as it is."""
@@ -381,15 +379,15 @@ def held_value(name: str, value: str) -> str:
 def names() -> list[str]:
     """Every entry this module holds, in the order `/fset` lists them."""
     return [*FIXED, *ROLES, *(palette_name(n) for n in range(PALETTE_SIZE)),
-            *format_names()]
+            *sorted(_msgs.ENTRIES)]
 
 
 def check(name: str, value: str) -> str | None:
     """Why ``value`` cannot be entry ``name``'s, or None."""
-
-    if not is_name(name):
+    named = name_for(name)
+    if named is None:
         return _msgs.FSET_UNKNOWN.said(name=name)
-    name = name_for(name) or name
+    name = named
     if name == THEME:
         return theme_error(value)
     if name in (CODE_STYLE, TURN_RULE):
@@ -466,11 +464,6 @@ def _rgb(colour: str) -> str:
     return f"{int(colour[1:3], 16)};{int(colour[3:5], 16)};{int(colour[5:7], 16)}"
 
 
-def no_color() -> bool:
-    """NO_COLOR is set (no-color.org)."""
-    return bool(os.environ.get("NO_COLOR"))
-
-
 def fg(name: str) -> str:
     """The escape that paints text in colour entry ``name``; "" for none, or
     under NO_COLOR."""
@@ -478,15 +471,6 @@ def fg(name: str) -> str:
         return ""
     colour = hex_for(name)
     return f"\x1b[38;2;{_rgb(colour)}m" if colour else ""
-
-
-def bg(name: str) -> str:
-    """The escape that paints the background in colour entry ``name``; "" for
-    none, or under NO_COLOR."""
-    if not colour_on():
-        return ""
-    colour = hex_for(name)
-    return f"\x1b[48;2;{_rgb(colour)}m" if colour else ""
 
 
 def tint(name: str, text: str) -> str:
@@ -512,10 +496,11 @@ def paint(name: str, text: str) -> str:
 
 def code_style() -> str:
     """The Pygments style code is highlighted in."""
-    from pygments.styles import get_all_styles
+    from pygments.styles import STYLE_MAP, get_all_styles
 
     style = lookup(CODE_STYLE) or ""
-    return style if style in set(get_all_styles()) else "default"
+    # Looking for styles installed beside pygments' own reads every package's metadata.
+    return style if style in STYLE_MAP or style in get_all_styles() else "default"
 
 
 def plain(text: str) -> str:
@@ -664,7 +649,7 @@ def runs(fmt: str, line: list[Word]) -> list[Run]:
 
 # ---------------------------------------------------------------------------
 # Output targets. Each turns runs into what one target draws; NO_COLOR is
-# applied here and in `fg`/`bg`, through `colour_on`, and nowhere else.
+# applied here and in `fg`, through `colour_on`, and nowhere else.
 # ---------------------------------------------------------------------------
 
 def mark_gap() -> int:
@@ -682,7 +667,7 @@ def turn_rule() -> tuple[str, int] | None:
 
 def colour_on() -> bool:
     """Whether js draws colour at all: not under NO_COLOR (no-color.org)."""
-    return not no_color()
+    return not os.environ.get("NO_COLOR")
 
 
 def split_lines(parts: list[Run]) -> list[list[Run]]:
@@ -731,8 +716,3 @@ def to_rich(parts: list[Run], style: str = "") -> Any:
     return text
 
 
-def render(fmt: str, fields: list[Word], *, colour: bool = True) -> str:
-    """`runs` of ``fields`` (`words`) as `to_ansi`, or `to_plain` when
-    ``colour`` is False."""
-    parts = runs(fmt, words(fields))
-    return to_ansi(parts) if colour else to_plain(parts)

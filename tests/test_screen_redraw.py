@@ -178,7 +178,7 @@ async def _stream_to_terminal(pieces: list[str], rows: int, cols: int) -> tuple[
         live = screen.ScreenLive(_Loop(), scrollback, app)
         sink = display.Display(lambda _text: None, live=live, refresh_s=0)
         for piece in pieces:
-            sink.chunk("text", piece)
+            sink.chunk(piece)
             paint()
         sink.finish()
         paint()

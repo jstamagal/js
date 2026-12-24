@@ -122,19 +122,30 @@ def listed_names(settings: Any, key: str) -> frozenset[str]:
     return frozenset(str(item) for item in value) if isinstance(value, (list, tuple)) else frozenset()
 
 
+# The arguments that make a command that looks around change something.
+_CHANGES = {
+    "find": re.compile(r"-(?:delete|exec|ok|fprint|fls)"),
+    "fd": re.compile(r"-[a-z]*[xX]|--exec"),
+    "sort": re.compile(r"-[a-zA-Z]*o|--output"),
+    "tree": re.compile(r"-o"),
+    "git branch": re.compile(r"-[a-z]*[dDmMcCfu]|--(?:delete|move|copy|force|set-|unset-|edit-)|[^-]"),
+}
 _SHELL_JOIN = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
 
 
 def looks_around(args: dict, settings: Any) -> bool:
     """A call whose shell command is made only of SHELL_QUIET commands,
-    writing nowhere."""
+    writing nowhere and running nothing else."""
     command = args.get("command")
-    if not isinstance(command, str) or not command.strip() or "\n" in command.strip() or ">" in command:
+    if not isinstance(command, str) or not command.strip() or re.search(r"[\n>`]|\$\(|<\(|(?<!&)&(?!&)", command.strip()):
         return False
     quiet = listed_names(settings, "SHELL_QUIET")
     for part in _SHELL_JOIN.split(command.strip()):
         words = part.split()
         if not words or (words[0] not in quiet and " ".join(words[:2]) not in quiet):
+            return False
+        changes = _CHANGES.get(words[0]) or _CHANGES.get(" ".join(words[:2]))
+        if changes and any(map(changes.match, words[2 if words[0] == "git" else 1:])):
             return False
     return True
 

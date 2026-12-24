@@ -67,7 +67,7 @@ def test_an_agent_directory_is_no_catalog_entry(tmp_path):
 
 def test_discovery_name_cannot_be_taken_by_an_alias(tmp_path):
     allowed = build_default_registry().select(["read:lazy", "browser_probe:lazy"])
-    surface = allowed.aliased({"read": "tool_discovery"}).lazy_surface(tmp_path)
+    surface = allowed.with_public_aliases({"read": "tool_discovery"}).lazy_surface(tmp_path)
 
     assert _spec_names(surface.openai_specs()) == _spec_names(allowed.lazy_surface(tmp_path).openai_specs())
     assert surface.resolve("tool_discovery").name == "tool_discovery"
@@ -387,7 +387,7 @@ def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn
 
 def test_context_budget_tool_tokens_track_the_emitted_schema_set(monkeypatch, tmp_path):
     emitted: list[list] = []
-    estimates: list[int] = []
+    schemas: list[list] = []
     results = iter(
         [
             reply(("discover", "tool_discovery", '{"load":"native:browser_probe"}')),
@@ -398,7 +398,7 @@ def test_context_budget_tool_tokens_track_the_emitted_schema_set(monkeypatch, tm
     def stream_stub(**kwargs):
         tools = kwargs["tools"] or []
         emitted.append(tools)
-        estimates.append(context_budget.estimate_tools_tokens(tools))
+        schemas.append([(tool.name, tool.spec.description) for tool in tools])
         return next(results)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
@@ -414,15 +414,17 @@ def test_context_budget_tool_tokens_track_the_emitted_schema_set(monkeypatch, tm
 
     # A load leaves the tool list as it was sent: the loaded tool's
     # definition is in the messages, counted with them.
-    assert estimates[1] == estimates[0]
-    assert context.context_budget_state.anchor.tool_tokens == estimates[1]
+    assert schemas[1] == schemas[0]
+    assert context.context_budget_state.anchor.overhead_tokens == (
+        context_budget.estimate_system_tokens("system")
+        + context_budget.estimate_tools_tokens(context.tool_registry.openai_specs()))
 
 
 def test_persisted_call_names_canonicalize_even_for_unloaded_lazy_tools(tmp_path):
     from js.tool_calls import canonical_tool_call_name
 
     allowed = build_default_registry().select(["read:lazy", "browser_probe:lazy"])
-    surface = allowed.aliased({"browser_probe": "Probe"}).lazy_surface(tmp_path)
+    surface = allowed.with_public_aliases({"browser_probe": "Probe"}).lazy_surface(tmp_path)
     batch = surface.dispatch_registry()
     # browser_probe is lazy and unloaded: no Tool object in this batch,
     # but history must still record the canonical name for its alias.

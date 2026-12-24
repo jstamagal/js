@@ -12,7 +12,15 @@ import pytest
 from test_cli_prompt_mode import _auto_compact, _auto_state
 from turn_driver import config, recorded_events, reply
 
-from js import compaction, compaction_summary, context_window, endpoint_uri, memory, runtime
+from js import (
+    compaction,
+    compaction_summary,
+    context_window,
+    endpoint_uri,
+    memory,
+    model_client,
+    runtime,
+)
 
 
 def _cfg(tmp_path, **settings):
@@ -70,7 +78,7 @@ def test_a_refused_summary_reply_is_recorded(monkeypatch, tmp_path):
     async def stream(**kwargs):
         return replace(reply(text="half a summ"), finish_reason="length", incomplete_reason="max_output_tokens")
 
-    monkeypatch.setattr(compaction.model_client, "stream_model_async", stream)
+    monkeypatch.setattr(model_client, "stream_model_async", stream)
     with pytest.raises(Exception):
         asyncio.run(compaction.compact_now(cfg, "system", messages, forced=True))
     [record] = recorded_events(cfg.session_file)

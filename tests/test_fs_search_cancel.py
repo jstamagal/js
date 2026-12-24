@@ -19,6 +19,13 @@ from js.toolkit.core import Tool, ToolContext
 from js.toolkit.registry import _registry_from_tools
 
 
+def _saying(ready: Path, pid: str) -> str:
+    """Python that writes ``pid`` to ``ready``, which is there only once it
+    holds the whole number: a kill can land between creating and writing it."""
+    return (f"pathlib.Path({f'{ready}.part'!r}).write_text(str({pid})); "
+            f"os.replace({f'{ready}.part'!r}, {str(ready)!r})")
+
+
 @pytest.mark.parametrize("cancel_first", [False, True], ids=["running", "about to start"])
 def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path, cancel_first):
     ready = tmp_path / "ready"
@@ -27,7 +34,7 @@ def test_dispatch_cancellation_stops_fs_search(monkeypatch, tmp_path, cancel_fir
     binary.write_text(
         f"#!{sys.executable}\n"
         "import os, pathlib, time\n"
-        f"pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))\n"
+        f"{_saying(ready, 'os.getpid()')}\n"
         "time.sleep(60)\n"
     )
     binary.chmod(0o755)
@@ -76,7 +83,7 @@ def test_search_interrupt_is_scoped_and_reaps_descendants(tmp_path):
     script = (
         "import os, pathlib, subprocess, sys, time; "
         "child=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-        f"pathlib.Path({str(ready)!r}).write_text(str(child.pid)); "
+        f"{_saying(ready, 'child.pid')}; "
         "time.sleep(60)"
     )
     with ThreadPoolExecutor(max_workers=1) as executor:
