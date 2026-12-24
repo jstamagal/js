@@ -52,6 +52,7 @@ VALUES = {
 }
 # The same for a word with no option before it: (command, its dest).
 WORDS = {
+    ("js help", "topic"): ("%commands",),
     ("js agents", "filter"): ("+agents",),
     ("js agents show", "name"): ("+agents",),
     ("js bench", "bench"): ("+agents",),
@@ -132,6 +133,7 @@ def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
 
     known = sorted({provider.id for provider in providers.login_providers()})
     lists = {
+        "commands": tuple(js_commands.COMMANDS),
         "providers": tuple(known),
         # --provider refuses the shapes, which --api takes.
         "login-providers": tuple(name for name in known if name not in logins.API_SHAPES),

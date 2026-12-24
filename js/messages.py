@@ -1235,7 +1235,7 @@ ACP_DESCRIPTION = Message(
 # `js sessions`.
 SESSIONS_USAGE = Message("js sessions [WORD...] [--json]", banner=False)
 SESSIONS_DESCRIPTION = Message(
-    "List the saved chats, the newest first. Words keep the chats that hold them, best match first.\n"
+    "List the saved chats, the newest first. Words search every chat, best match first.\n"
     "\n"
     "commands:\n"
     "  search [WORD...]    open the picker, which continues the chat you choose\n"
@@ -1269,7 +1269,8 @@ SESSIONS_HEAD_MODE = Message("mode", banner=False)
 SESSIONS_HEAD_FILE = Message("file", banner=False)
 SESSIONS_HEAD_TRANSCRIPT = Message("transcript", banner=False)
 SESSIONS_MORE = Message("{count} more. Words narrow the list; --json prints every chat.", banner=False)
-SESSIONS_NONE = Message("No saved chats to list. --json prints every one, empty and very short chats and subagent runs included.")
+SESSIONS_LEFT_OUT = Message("Left out: {counts}. To see them: {commands}", banner=False)
+SESSIONS_NONE = Message("No saved chats to list.")
 SESSIONS_NONE_MATCH = Message("No chat matches {query!r}.")
 SESSIONS_OPEN_NOW = Message("Open in a running js.", banner=False)
 SESSIONS_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
@@ -1748,7 +1749,7 @@ LOGIN_TEST_FAILED = Message("Test call to {model} failed: {error}")
 LOGIN_TEST_ANSWER = Message("[assistant] {answer}")
 LOGIN_PLACEHOLDER_KEY = Message("No key given. Storing placeholder '{key}'; local endpoints ignore it.")
 # js auth login's screen: Providers, Keys, Roles and Settings.
-LOGIN_SCREEN_TITLE = Message("login", banner=False)
+LOGIN_SCREEN_TITLE = Message("auth login", banner=False)
 LOGIN_TAB_PROVIDERS = Message("Providers", banner=False)
 LOGIN_TAB_KEYS = Message("Keys", banner=False)
 LOGIN_TAB_ROLES = Message("Roles", banner=False)

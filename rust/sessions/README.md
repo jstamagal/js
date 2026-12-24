@@ -37,7 +37,7 @@ Modes:
 |---|---|
 | `stale` | `{"stale": [path], "gone": [path]}`: each `session.jsonl` (its live path) whose size or mtime differ from its index entry or that has none, and each index entry whose file is gone. js parses and stores the stale ones and drops the gone ones (`session_index.catch_up`), then runs the other modes. Without an index every file is stale. |
 | `list` | `js sessions --json`: an array, newest file first, of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}`. `agent`, `cwd`, `caller_key`, `job_id`, `model`, `mode` are the last start record's; `user_turns` counts the user message records; `in_flight` is whether a process holds the chat's directory (`flock`). |
-| `query` | `js sessions WORD...`: the list the picker would show for `--query` (and `--all`, `--sort`, `--now`), without a terminal: `[{path, kind, score?}]` in order. `tests/test_session_query.py` holds what it must list. |
+| `query` | `js sessions [WORD...]`: the list the picker would show for `--query` (and `--all`, `--sort`, `--now`), without a terminal: `[{path, kind, score?}]` in order. `tests/test_session_query.py` holds what it must list. |
 | `pick` | the picker, on `/dev/tty` (raw mode, the alternate screen), then one JSON line on stdout: `{"action": "resume", "path", "cwd", "agent", "jailed"}`, `{"action": "branch", "path", "cwd", "agent", "jailed", "message", "message_id"}` (branch at that message: js makes the branch), or `{"action": "cancel"}`. |
 
 js runs `pick` with stdout to a pipe and the terminal left to the binary.

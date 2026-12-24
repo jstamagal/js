@@ -10,6 +10,7 @@ import argparse
 import json
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import (
@@ -95,18 +96,30 @@ def _catalog() -> str:
     return session_binary.run_text(["list", "--home", str(paths.home())])
 
 
-def _picked(query: str) -> list[dict]:
-    """The rows of the chats the picker lists for ``query``, in its order."""
+def _picked(query: str) -> tuple[list[dict], Counter[str]]:
+    """The rows of the chats a picker lists, in its order, and how many of
+    each hidden kind it leaves out. A ``query`` looks at every chat."""
     rows = {row["path"]: row for row in json.loads(_catalog())}
-    found = session_binary.run_json(["query", *session_picker.query_args(Path.cwd(), query)])
-    return [rows[each["path"]] for each in found if each["path"] in rows]
+    args = ["query", *session_picker.query_args(Path.cwd(), query)]
+    every = session_binary.run_json([*args, "--all"])
+    shown = every if query else session_binary.run_json(args)
+    left_out = Counter(each["kind"] for each in every) - Counter(each["kind"] for each in shown)
+    return [rows[each["path"]] for each in shown if each["path"] in rows], left_out
 
 
 def _list(query: str, *, as_json: bool) -> int:
     if as_json:
-        sys.stdout.write(_catalog() if not query else json.dumps(_picked(query)) + "\n")
+        sys.stdout.write(_catalog() if not query else json.dumps(_picked(query)[0]) + "\n")
         return 0
-    rows = _picked(query)
+    rows, left_out = _picked(query)
+    code = _print_table(rows, query)
+    if left_out:
+        msgs.say(msgs.SESSIONS_LEFT_OUT, counts=", ".join(f"{count} {kind}" for kind, count in left_out.items()),
+                 commands=", ".join(f"js sessions mode:{kind}" for kind in left_out))
+    return code
+
+
+def _print_table(rows: list[dict], query: str) -> int:
     if not rows:
         msgs.warn(msgs.SESSIONS_NONE_MATCH if query else msgs.SESSIONS_NONE, query=query)
         return 1 if query else 0

@@ -52,6 +52,7 @@ an option takes.
 | `-a`, `--verify` | agents: stock, the home's, the project's |
 | `-m` | `provider/model`, from the logins' cached model lists |
 | `-s`, `--compact` | this project's chats |
+| `js help` | the commands |
 | `js auth login` | saved logins and every provider js knows |
 | `js auth logout`, `js auth models` | saved logins |
 | `--preset`, `--extra`, `-r` | presets, `KEY=` of every setting, effort words |
@@ -1805,7 +1806,9 @@ Saved sessions are filed by the project js started in:
 `<project>` is the project root (the nearest `.git`), else the start
 directory, as an absolute path with `/` and `_` replaced by `-`. Use
 `--session NAME` to continue a saved session from any directory, and `/name
-<text>` to title one. A bare `js --session`, or `js sessions search`, opens
+<text>` to title one. `js sessions` lists your chats and says how many empty,
+very short, subagent and script ones it left out; `js sessions WORD...` looks
+at every chat. A bare `js --session`, or `js sessions search`, opens
 the session picker: every session, the one last written to first, with search. See [configuration-and-sessions.md](configuration-and-sessions.md).
 
 The memory layer is append-only JSONL plus control marks:
