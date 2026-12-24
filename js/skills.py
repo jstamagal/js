@@ -430,15 +430,13 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 def _manifest(yaml_text: str) -> dict[str, Any]:
     """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
     then loaded, and both read it."""
+    # Installed skills use plain descriptions with colons and unquoted path
+    # globs. The second text has those scalar values quoted.
+    quoted = _quote_plain_description(_quote_path_globs(yaml_text))
     try:
-        manifest = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
+        manifest = policy.load_yaml(yaml_text, quoted) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
-        # Installed skills use plain descriptions with colons and unquoted
-        # path globs. Quote those scalar values before retrying YAML.
-        try:
-            manifest = policy.load_yaml(_quote_plain_description(_quote_path_globs(yaml_text)))
-        except yaml.YAMLError:
-            raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
+        raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
     if manifest is None:
         manifest = {}
     if not isinstance(manifest, dict):
