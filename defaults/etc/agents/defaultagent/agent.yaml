@@ -5,7 +5,7 @@ tools:
   - kernel:eager
   - toolbox:eager
   - grok_search:eager
-  - jev:eager
-  - generate:eager
+  - jev:lazy
+  - generate:lazy
   - skill:eager
   - task:eager

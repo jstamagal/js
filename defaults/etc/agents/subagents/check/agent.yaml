@@ -8,7 +8,7 @@ tools:
   - terminal_session:eager
   - terminal_snapshot:eager
   - browser_probe:eager
-  - jev:eager
+  - jev:lazy
   - task:eager
   - fs_search:lazy
   - docs_search:lazy

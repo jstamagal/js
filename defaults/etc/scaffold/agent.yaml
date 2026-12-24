@@ -7,7 +7,7 @@ description: ${description}
 kind: ${kind}
 tools:
   - shell:eager
-  - jev:eager
+  - jev:lazy
   - kernel:eager
   - toolbox:eager
   - patch:eager

@@ -7,7 +7,7 @@ tools:
   - terminal_session:eager
   - terminal_snapshot:eager
   - docs_search:eager
-  - jev:eager
+  - jev:lazy
   - task:eager
   - read:lazy
   - patch:lazy

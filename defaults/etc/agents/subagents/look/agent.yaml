@@ -8,7 +8,7 @@ tools:
   - fetch:eager
   - serper_search:eager
   - docs_search:eager
-  - jev:eager
+  - jev:lazy
   - grok_search:lazy
   - skill:lazy
   - browse:lazy
