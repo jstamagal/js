@@ -173,11 +173,17 @@ def _up(directory: Path) -> list[str]:
     return ["/".join(parts[:count]) for count in range(len(parts), 0, -1)]
 
 
+def _is_there(path: str) -> bool:
+    """`os.path.exists`, for a walk up the tree, where nearly every answer is
+    no: without an exception made and caught for each."""
+    return os.access(path, os.F_OK)
+
+
 def _git_root(current: Path) -> Path | None:
     found: Path | None = None
     for directory in _up(current):
         marker = directory + "/.git"
-        if os.path.exists(marker):
+        if _is_there(marker):
             if found is None:
                 found = Path(directory or "/")
             if not (os.path.isfile(marker) and _submodule_marker(Path(marker))):
@@ -206,9 +212,15 @@ def worktree_repository(directory: Path) -> Path | None:
 
 
 def _here(cwd: Path | None) -> Path:
-    """``cwd`` resolved; the working directory, which the kernel gives
-    resolved, when it is None."""
-    return Path.cwd() if cwd is None else cwd.resolve(strict=False)
+    """``cwd`` resolved, or the working directory when it is None, which the
+    kernel gives resolved."""
+    if cwd is None:
+        return Path.cwd()
+    try:
+        resolved = str(cwd) == os.getcwd()
+    except FileNotFoundError:
+        resolved = False
+    return cwd if resolved else cwd.resolve(strict=False)
 
 
 def project_root(cwd: Path | None = None) -> Path | None:
@@ -312,7 +324,7 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
     and its parents below `$HOME`, or every parent outside `$HOME`. The home
     profile and a directory whose `.js/` is the home are left out, since only
     stock is under the home."""
-    found = [Path(directory or "/") for directory in _up(current) for name in names if os.path.exists(f"{directory}/{name}")]
+    found = [Path(directory or "/") for directory in _up(current) for name in names if _is_there(f"{directory}/{name}")]
     if not found:
         return found
     user, homes = user_home().resolve(strict=False), _home_layers()
