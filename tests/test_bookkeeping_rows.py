@@ -264,4 +264,4 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     rows = [row for row in seen["folded"].split("\n") if "task" in row and "list" in row]
     assert len(rows) == 1
     assert LABEL not in seen["folded"] and seen["folded again"] == seen["folded"]
-    assert seen["unfolded"].count(LABEL) == 1
+    assert seen["unfolded"].count(LABEL) == 1, seen["unfolded"]
