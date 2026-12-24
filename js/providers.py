@@ -14,7 +14,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import modelsdotdev
-from ai.providers.base import _PROVIDER_REGISTRY
 
 from . import logins as _logins, messages as msgs, paths
 
@@ -28,6 +27,13 @@ _MODELSDEV_TRANSPORTS: dict[str, Transport] = {
     "@ai-sdk/gateway": "gateway",
     "vercel": "gateway",
 }
+# The ids and packages of models.dev the SDK has a provider for, as its own
+# registry (`ai.providers.base._PROVIDER_REGISTRY`) names them; to read it is to
+# load every provider and its HTTP client.
+_SDK_PROVIDERS = frozenset({
+    "vercel", "@ai-sdk/gateway", "anthropic", "@ai-sdk/anthropic", "openai", "@ai-sdk/openai",
+    "@ai-sdk/openai-compatible", "typesafe", "xai", "@ai-sdk/xai",
+})
 
 
 @dataclass(frozen=True)
@@ -440,7 +446,7 @@ for _provider in _BUILTINS:
 
 
 def _modelsdev_provider_supported(provider: modelsdotdev.Provider) -> bool:
-    return provider.id in _PROVIDER_REGISTRY or provider.npm in _PROVIDER_REGISTRY
+    return provider.id in _SDK_PROVIDERS or provider.npm in _SDK_PROVIDERS
 
 
 def _modelsdev_transport(provider: modelsdotdev.Provider) -> Transport:

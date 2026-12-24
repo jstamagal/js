@@ -189,3 +189,12 @@ def test_the_derivations_disagree_only_where_known(saved_logins):
         if disagreement is not None:
             found[name] = disagreement
     assert set(found) == set(KNOWN_DISAGREEMENTS), found
+
+
+def test_js_names_the_providers_the_sdk_has():
+    """js names them without loading them; one the SDK gains or loses would
+    otherwise be missing from the listings, or fail only when it is called."""
+    import ai.providers  # noqa: F401 - fills the registry
+    from ai.providers.base import _PROVIDER_REGISTRY
+
+    assert providers._SDK_PROVIDERS == _PROVIDER_REGISTRY.keys()
