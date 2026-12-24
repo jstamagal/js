@@ -181,13 +181,14 @@ async def run_turn(
     steers: TurnInput | None = None,
     files: list[str] | None = None,
     typed: str | None = None,
+    subagents: bool = False,
 ) -> None:
     """Emit js JSON-stream records for a saved session. Cancel the task to stop.
     ``files`` are attached to the prompt, and ``typed`` is what of ``text`` the
     user typed, None for all of it. ``steers`` reaches the worker for as long
-    as it runs."""
+    as it runs. With ``subagents`` the words of each subagent are emitted too."""
     payload = _json_line({"prompt": text, "typed": text if typed is None else typed, "mcp_servers": mcp_servers,
-                          "approval": approve is not None, "server": os.getpid()})
+                          "approval": approve is not None, "subagents": subagents, "server": os.getpid()})
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         sys.executable, "-I", "-m", "js.acp_turn",
         *options, *(f"--file={path}" for path in files or ()),
@@ -283,7 +284,9 @@ class _Client:
     are a steer or a hold at any time and an answer to each approval asked
     for, by the number it was asked with."""
 
-    def __init__(self) -> None:
+    def __init__(self, subagents: bool = False) -> None:
+        # Whether the client is told what each subagent says.
+        self.subagents = subagents
         self._answers: dict[int, queue.SimpleQueue[dict]] = {}
         self._asked = 0
         self._closed = False
@@ -553,7 +556,7 @@ class _Follower:
         """What a subagent says: the public stream has the main agent's words."""
         from .toolkit.task_jobs import CURRENT_WORKER
 
-        if text and (worker := CURRENT_WORKER.get()) is not None:
+        if self.server.subagents and text and (worker := CURRENT_WORKER.get()) is not None:
             self.server._emit(kind, delta=text, worker=worker.handle)
 
     def _on_answer(self, *, text, **_) -> None:
@@ -589,14 +592,15 @@ class _Follower:
 
 
 def _worker() -> int:
-    from . import cli, output, prompt_run
+    from . import cli, loading, output, prompt_run
 
+    loading.start()
     lines = _input_lines(os.dup(0))
     with open(os.devnull, "rb") as null:
         os.dup2(null.fileno(), 0)
         request = json.loads(next(lines))
         sys.stdin = io.TextIOWrapper(io.BytesIO(request["prompt"].encode("utf-8", "replace")), encoding="utf-8")
-        server = _Client()
+        server = _Client(request["subagents"])
 
         def serve() -> None:
             server.read(lines)

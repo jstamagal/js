@@ -152,7 +152,7 @@ def test_an_open_chat_a_terminal_put_on_another_agent_tells_the_client(cached_mo
         await server.prompt(session, [TextContentBlock(text="Hello")])
 
     asyncio.run(scenario())
-    told = [option.current_value for update in sent for option in getattr(update, "config_options", ()) if option.id == "agent"]
+    told = [option["currentValue"] for update in sent for option in update.get("configOptions", ()) if option["id"] == "agent"]
     assert told == ["plain"]
 
 
@@ -288,8 +288,8 @@ def test_a_prompt_after_a_cancel_steers_the_running_turn(cached_models, monkeypa
     assert (cancelled, running, second) == ("cancelled", True, "end_turn")
     assert turns == ["first", ["second"]]
     # What the turn said between the two requests reaches the client with the second.
-    assert sent[-1].content.text == "steered"
-    assert {update.content.text for update in sent[:-1]} == {"working "}
+    assert sent[-1]["content"]["text"] == "steered"
+    assert {update["content"]["text"] for update in sent[:-1]} == {"working "}
 
 
 def test_a_steer_the_turn_did_not_take_is_the_next_turn(cached_models, monkeypatch):
@@ -403,7 +403,7 @@ def test_an_image_in_a_prompt_is_a_file_the_turn_attaches(cached_models, monkeyp
         monkeypatch.setattr(acp_turn, "run_turn", run_turn)
         agent = acp_agent.Agent([])
         agent.on_connect(SimpleNamespace())
-        assert (await agent.initialize(1)).agent_capabilities.prompt_capabilities.image
+        assert (await agent.initialize(1))["agentCapabilities"]["promptCapabilities"]["image"]
         session_id = (await agent.new_session(str(cached_models))).session_id
         image = ImageContentBlock(type="image", data="aW1hZ2U=", mime_type="image/png")
         await agent.prompt(session_id, [TextContentBlock(text="look"), image])
