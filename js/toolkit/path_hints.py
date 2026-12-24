@@ -54,15 +54,15 @@ def _same_tail_paths(context: ToolContext, target: Path) -> list[Path]:
                     scanned += 1
                     if scanned > _PATH_HINT_SCAN_MAX:
                         break
-                    path = Path(entry.path)
                     if entry.name == tail[-1]:
+                        path = Path(entry.path)
                         shared = 1
                         while (shared < len(tail) and shared < len(path.parts) - 1
                                and path.parts[-shared - 1] == tail[-shared - 1]):
                             shared += 1
                         found.append((shared, len(found), path))
                     if entry.name not in _PATH_HINT_SKIP_DIRS and entry.is_dir(follow_symlinks=False):
-                        queue.append(path)
+                        queue.append(Path(entry.path))
         except OSError:
             continue
     found.sort(key=lambda item: (-item[0], item[1]))
