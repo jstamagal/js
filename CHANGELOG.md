@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The kernel namespace stays current when an annotation names nothing.** From Python 3.14 on, one `def f(x: Foo)` with no `Foo` kept every later definition out of what the model is told.
+
 - **A run that ends no longer announces retries that never come.** Workers still waiting on their model were told "Retry 1/3 ... Connection error" on the way out, though nothing had failed.
 
 - **A SIGINT sent to `jswarm` alone ends the run.** It stopped only on a ^C typed in its terminal, which reaches its runner too; after `kill -INT` the agents worked on.

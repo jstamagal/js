@@ -605,11 +605,14 @@ def test_a_saved_async_tool_that_closes_its_client_leaves_no_unclosed_warning(ct
 def test_the_namespace_listing_is_rederived_from_the_live_kernel_each_call(ctx):
     python_kernel.kernel(code="def gone():\n    pass\ndef stays():\n    pass\n", context=ctx)
 
-    after = python_kernel.kernel(code="del gone", context=ctx)
+    # Before Python 3.14 the annotation raises here, after it when it is read.
+    after = python_kernel.kernel(code="del gone\ntry:\n    def odd(x: Missing): pass\n"
+                                      "except NameError:\n    odd = None", context=ctx)
 
     assert "gone" in after
     assert "stays" in after
-    assert ctx.kernel_session.namespace == {"stays": "stays()"}
+    assert ctx.kernel_session.visible_names == {"odd", "stays"}
+    assert ctx.kernel_session.namespace["stays"] == "stays()"
 
 
 @needs_kernel
