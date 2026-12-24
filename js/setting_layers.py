@@ -41,6 +41,7 @@ from .settings import (
     SettingSpec,
     child_key,
     env_names_for,
+    knob,
     package_settings,
     seed_defaults,
     set_dotted,
@@ -259,22 +260,26 @@ def _one_layer(settings: dict) -> Iterator[None]:
     """The body lays one layer over ``settings``. A key belongs to the endpoint
     it was set with, so a layer that names another provider than the layers
     below it does not take their URL or key, and one that names another URL
-    does not take their key. A key set with neither is the general one and
-    stays."""
+    gets ENDPOINT_DEFAULT_KEY in place of their key, as a -u URL without a key
+    does: no login's or environment's key follows it there. A key set with
+    neither is the general one and stays."""
     provider, url = settings.get("PROVIDER"), settings.get("BASE_URL")
     settings.update({key: _Below(settings[key]) for key in ("BASE_URL", "API_KEY") if settings.get(key)})
     try:
         yield
     finally:
-        left = bool(provider) and settings.get("PROVIDER") != provider
-        for key in ("BASE_URL", "API_KEY"):
-            value = settings.get(key)
-            if isinstance(value, _Below):
-                if left:
-                    del settings[key]
-                else:
-                    settings[key] = str(value)
-            left = left or bool(url) and settings.get("BASE_URL") != url
+        below = [key for key in ("BASE_URL", "API_KEY") if isinstance(settings.get(key), _Below)]
+        moved = bool(provider) and settings.get("PROVIDER") != provider
+        for key in below:
+            if moved:
+                del settings[key]
+            else:
+                settings[key] = str(settings[key])
+        if not moved and "API_KEY" in below and url and settings.get("BASE_URL") != url:
+            if settings.get("BASE_URL"):
+                settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
+            else:
+                del settings["API_KEY"]
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:

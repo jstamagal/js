@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import logins as _logins, messages as msgs, providers
+from . import endpoint_uri, logins as _logins, messages as msgs, providers
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,8 @@ class Ask:
     with another provider's name goes to it whole. ``here``: the same without
     a pin, for a model named while a route is in use; ``strict``: not even
     with one. ``beside``: a request beside the chat's own (a role's, the
-    compaction summary's), which gets the login's key, not the general one."""
+    compaction summary's), which gets the login's key, not the general one.
+    ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY)."""
 
     source: str
     model: str | None = None
@@ -70,6 +71,7 @@ class Ask:
     here: bool = False
     strict: bool = False
     beside: bool = False
+    stand_in: str | None = None
 
 
 @dataclass(frozen=True)
@@ -218,6 +220,7 @@ class _Point:
     pinned: bool = False
     general: bool = False
     exact: bool = False
+    stand_in: str = endpoint_uri.DUMMY_KEY
     unlogged: str | None = None
 
 
@@ -227,9 +230,12 @@ def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
                           "chosen": False, "pinned": False, "general": False, **changes})
 
 
-def _step(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
-    """``at`` with ``ask`` applied: its provider, then its URL and key, then
-    its model, whose prefix can name another provider still."""
+def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
+    """``at``, which ``sources`` led to, with ``ask`` applied: its provider,
+    then its URL and key, then its model, whose prefix can name another
+    provider still."""
+    if ask.stand_in:
+        at = replace(at, stand_in=ask.stand_in)
     provider_id = providers.normalize_provider_id(ask.provider_id)
     if provider_id is not None:
         if provider_id != at.provider_id:
@@ -238,9 +244,12 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
         at = replace(at, model=bare if named == provider_id else at.model, unlogged=None,
                      chosen=True, pinned=at.pinned or ask.pins, general=False)
     if ask.base_url:
-        # A key asked for together with another URL is that endpoint's.
-        api_key = at.api_key if at.base_url in (None, ask.base_url) else None
-        at = replace(at, base_url=ask.base_url, api_key=api_key)
+        # A key asked for together with another URL is that endpoint's, and no
+        # login's or environment's key takes its place. A key typed before the
+        # first URL typed is that URL's.
+        paired = sources.get("API_KEY") == ask.source != sources.get("BASE_URL")
+        stays = not at.api_key or at.base_url in (None, ask.base_url) or paired
+        at = replace(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in)
     if ask.api_key:
         at = replace(at, api_key=ask.api_key, general=not at.chosen)
     if ask.headers:
@@ -270,7 +279,8 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
     before it lead.
 
     - An ask for another provider leaves the URL, key and headers behind; an
-      ask for another URL leaves the key behind that went with the old one.
+      ask for another URL leaves the key behind that went with the old one,
+      and gets `Ask.stand_in` in its place.
     - A `provider/model` id moves to that provider when it has a login, when
       a general key is there for it, or, with no PROVIDER set, when its own
       environment key may route it. An environment key alone authorises
@@ -285,10 +295,10 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
     at = _Point()
     sources: dict[str, str] = {}
     for ask in asks:
-        before, at = at, _step(at, ask, source)
+        before, at = at, _step(at, ask, source, sources)
         for key, name in FIELDS.items():
             value = getattr(at, name)
-            if not value:
+            if not value or (key == "API_KEY" and not ask.api_key and value != before.api_key):
                 sources.pop(key, None)
             elif getattr(ask, name) or value != getattr(before, name):
                 sources[key] = ask.source

@@ -149,6 +149,33 @@ def test_a_key_set_with_a_url_does_not_follow_another_url(home):
     assert chat.route[3] != "one-key"
 
 
+@pytest.mark.parametrize("held", [{"PROVIDER": "openai-completions"}, {"PROVIDER": "alpha"}])
+def test_no_other_key_takes_the_place_of_one_that_stayed_behind(home, tmp_path, monkeypatch, held):
+    """Not the login's, and not the OPENAI_API_KEY of the shell."""
+    monkeypatch.setenv("OPENAI_API_KEY", "shell-key")
+    configure(home, MODEL="m", BASE_URL="http://one.test/v1", API_KEY="one-key", ENDPOINT_DEFAULT_KEY="stand-in", **held)
+    assert Chat(start()).set("BASE_URL http://two.test/v1").route[2:] == ("http://two.test/v1", "stand-in")
+    assert route(start("BASE_URL=http://two.test/v1"))[2:] == ("http://two.test/v1", "stand-in")
+    monkeypatch.setenv("JS_BASE_URL", "http://two.test/v1")
+    assert route(start())[2:] == ("http://two.test/v1", "stand-in")
+    monkeypatch.delenv("JS_BASE_URL")
+    (tmp_path / ".js").mkdir()
+    (tmp_path / ".js" / "jsrc").write_text("set BASE_URL http://two.test/v1\n", encoding="utf-8")
+    assert route(start())[2:] == ("http://two.test/v1", "stand-in")
+
+
+def test_a_typed_key_and_a_typed_url_go_together_in_either_order(home):
+    configure(home, MODEL="m", PROVIDER="alpha", BASE_URL="http://one.test/v1", API_KEY="one-key")
+    lines = ["API_KEY typed-key", "BASE_URL http://two.test/v1"]
+    for order in (lines, lines[::-1]):
+        chat = Chat(start())
+        for line in order:
+            chat.set(line)
+        assert chat.route[2:] == ("http://two.test/v1", "typed-key")
+        assert chat.set("BASE_URL http://three.test/v1").route[2] == "http://three.test/v1"
+        assert chat.route[3] not in ("typed-key", "one-key", ALPHA[1])
+
+
 @pytest.mark.parametrize("change", [{"PROVIDER": "beta"}, {"BASE_URL": "https://two.test/v1"}])
 def test_a_layer_that_names_another_endpoint_leaves_the_key_below(home, tmp_path, change):
     configure(home, MODEL="m", PROVIDER="alpha", BASE_URL="https://one.test/v1", API_KEY="one-key")

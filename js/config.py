@@ -517,6 +517,7 @@ def configured_ask(settings: dict, env: Mapping[str, str], sources: InvocationSo
     return _routing.Ask(
         source, model=model or _settings.default_value("MODEL"),
         provider_id=settings.get("PROVIDER"), base_url=settings.get("BASE_URL"), api_key=settings.get("API_KEY"),
+        stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"),
         # A -u URL, on the command line or in JS_BASE_URL, names the endpoint's own id.
         whole=sources.explicit_endpoint or (source == _routing.ENV and url_model is not None))
 
