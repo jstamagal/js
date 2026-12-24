@@ -1,4 +1,4 @@
-"""Naming a chat by itself: the smol role writes a title after the first
+"""Naming a chat by itself: the tiny role writes a title after the first
 exchange, the way `/name` would.
 
 The prompts are T3 Code's thread-title prompts (pingdotgg/t3code,
@@ -40,7 +40,7 @@ from . import (
     settings as _settings,
 )
 
-ROLE = "smol"
+ROLE = "tiny"
 MAX_TITLE = 120
 MAX_CONTEXT = 8_000
 MAX_MESSAGE = 2_000
@@ -319,7 +319,7 @@ def project_name(cwd: Path | None = None) -> str | None:
 
 
 async def make_title(cfg: Any, messages: list[dict], *, regenerate: bool = False) -> tuple[str | None, bool]:
-    """Ask the smol role for a title of ``messages``: (title, needsRefinement).
+    """Ask the tiny role for a title of ``messages``: (title, needsRefinement).
     (None, False) when the role is unset or the chat has nothing to name."""
     session_file = getattr(cfg, "session_file", None)
     previous = session_catalog.session_title(session_file) if session_file else None
@@ -327,7 +327,7 @@ async def make_title(cfg: Any, messages: list[dict], *, regenerate: bool = False
     if prompt is None:
         return None, False
     # No output cap and no effort forced: the model thinks as it would, and
-    # MODEL_ROLES sets an effort for smol when the owner wants one. A small
+    # MODEL_ROLES sets an effort for tiny when the owner wants one. A small
     # cap once starved a thinking model, whose thinking counts against it.
     answer = await model_roles.ask(ROLE, prompt, cfg)
     if answer is None:
@@ -452,5 +452,5 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
 async def title_now(cfg: Any, messages: list[dict]) -> str | None:
     """Name the chat now from its whole contents (`/name auto`), which hands a
     title of the user's own back to js. Returns the title, or None when the
-    smol role is unset or the chat has no user text yet. Provider errors raise."""
+    tiny role is unset or the chat has no user text yet. Provider errors raise."""
     return await _title(cfg, list(messages), True, asked=True)

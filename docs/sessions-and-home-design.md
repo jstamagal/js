@@ -107,7 +107,7 @@ branched-from: -
   rollback rewrites the replayed list. The `.txt` shows that message's
   `#NNNN`; ids are not in the `.txt`.
 - `/name <text>` appends a pinned title record. An untitled chat gets one
-  from the `smol` role after a turn (`AUTO_TITLE`, `js/chat_title.py`).
+  from the `tiny` role after a turn (`AUTO_TITLE`, `js/chat_title.py`).
 
 **`--session`:**
 

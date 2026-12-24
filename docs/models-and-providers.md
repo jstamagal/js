@@ -208,15 +208,15 @@ this session:
 `MODEL_ROLES` maps a role name to the models that may do it, so a job can ask
 for "the small model" or "the vision model" instead of naming one.
 `js/model_roles.py` lists the roles js knows: `default` is `MODEL` with `EFFORT`
-as its effort; `smol` is for small cheap jobs; `look`, `do`, `check` and `custom`
-are the subagents of those names; then `vision`, `fast`, `slow` and
+as its effort; `tiny` titles chats; `look`, `do`, `check` and `custom`
+are the subagents of those names; then `smol`, `vision`, `fast`, `slow` and
 `visual-design`. Any other name in the map is a role too, and the one of a
 subagent of that name. A role is one choice or a list of them, the one you want
 most first:
 
 ```json
 "MODEL_ROLES": {
-  "smol": ["claude-sonnet >= 5.6", "gpt-terra >= 6.1", "gpt-luna >= 6", "claude-haiku >= 5.5"],
+  "tiny": ["gpt-luna >= 6", "claude-haiku >= 5.5"],
   "look": {"model": "gpt-astra >= 6.3", "effort": "low"},
   "slow": {"model": "cpa/claude-opus-5-6", "effort": "high"}
 }
@@ -226,30 +226,33 @@ A choice is `provider/model`, or a family with its lowest version. A family is
 the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It picks among the models
 `js --list-models` prints, read from the cached lists: nothing is fetched for it.
-The newest version goes first; the same version on several logins goes by the
-fewest `/` in its name, `free` routes last, then by name.
+The models of the login your chat runs on go first, then those of your other
+logins; js never turns to a maker's own API (api.anthropic.com, api.openai.com)
+by itself unless your chat runs on it. Within a login the newest version goes
+first, then the fewest `/` in its name, `free` routes last, then by name.
 
 js runs the first choice that is here and goes on to the next model when one
 fails or answers nothing. When none is left it says so (for a title, in the top bar), and never turns to the
 main model unasked: add a choice for that. Only a role with no entry falls back,
-along its chain: `smol` to `fast` to `default`, `visual-design` to `vision`,
+along its chain: `tiny` to `smol` to `fast` to `default`, `visual-design` to `vision`,
 everything else to `default`. A subagent is the exception: it stays on the first
 choice that is here, whatever happens to its requests, and with none here, or no
 entry, it runs on the model of the agent that starts it. A role that falls
 back to `default` runs its model at the model's own effort: `EFFORT` is the main
 chat's.
-`js --login`'s Roles tab edits the map, and `MODEL` and `EFFORT` for `default`,
+`js --login`'s Roles tab edits the map (`f` or Enter on a role: its models in
+order, as many as you like), and `MODEL` and `EFFORT` for `default`,
 in `~/.js/settings.json`; `js --verify` names a role nothing here can run.
 
 In code: `model_roles.resolve(role, settings)` gives the model, effort and the
 role that supplied it, `candidates` every model in order.
 `await model_roles.ask(role, prompt, cfg)` makes one plain text request, on each
 candidate until one answers, and charges it to the chat: `js/chat_title.py` names
-untitled chats with `smol` so (`AUTO_TITLE`). A subagent's role is looked up as it
+untitled chats with `tiny` so (`AUTO_TITLE`). A subagent's role is looked up as it
 starts (`subagents.choose_model`, [Subagents](subagents.md)).
 
 `AUTO_TITLE_CHECK` is for chats that change direction: after that many messages
-of yours `smol` gets the title and your last 20 messages with the agent's
+of yours `tiny` gets the title and your last 20 messages with the agent's
 answers (no tools, no reasoning, nothing js wrote; one huge paste is cut in the
 middle) and says whether the title still fits. It renames the chat when another
 subject has clearly taken over; when it is unsure, the next check is told what

@@ -233,22 +233,22 @@
     },
     "MODEL_ROLES": {
       "label": "Job-Specific Models",
-      "help": "smol titles chats; look, do, check and custom are the subagents.",
-      "example": "{\"smol\": [\"claude-sonnet >= 5.6\", \"cpa/claude-haiku-5-5\"]}",
-      "details": "Hands particular jobs to a different model, by role name. smol names your chats; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name; vision, fast, slow and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so, and a subagent runs on the model of the agent that started it. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
+      "help": "tiny titles chats; look, do, check and custom are the subagents.",
+      "example": "{\"tiny\": [\"gpt-luna >= 6\", \"claude-haiku >= 5.5\"]}",
+      "details": "Hands particular jobs to a different model, by role name. tiny names your chats; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name; smol, vision, fast, slow and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so, and a subagent runs on the model of the agent that started it. An unset tiny falls back to smol, then fast, then the main model. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
       "label": "Name Chats Automatically",
-      "help": "Uses the smol model.",
-      "details": "After the first exchange in an unnamed chat, the smol model gives it a short title the way /name does, and tries once more after the next turn if the first title was only a guess. The name shows in the top bar and the session picker. Off: chats keep only the names you give them with /name.",
+      "help": "Uses the tiny model.",
+      "details": "After the first exchange in an unnamed chat, the tiny model gives it a short title the way /name does, and tries once more after the next turn if the first title was only a guess. The name shows in the top bar and the session picker. Off: chats keep only the names you give them with /name.",
       "when": "next_turn"
     },
     "AUTO_TITLE_CHECK": {
       "label": "Messages Between Title Checks",
       "help": "Your messages, not the agent's. 0 titles a chat once.",
       "example": "3",
-      "details": "For chats that change direction. After this many of your messages the smol model reads the title and your last 20 messages with the agent's answers, without tools, and writes a new title when another subject has clearly taken over. A side trip keeps the title. A title you typed with /name is never replaced, and /name auto hands it back.",
+      "details": "For chats that change direction. After this many of your messages the tiny model reads the title and your last 20 messages with the agent's answers, without tools, and writes a new title when another subject has clearly taken over. A side trip keeps the title. A title you typed with /name is never replaced, and /name auto hands it back.",
       "when": "next_turn"
     },
     "OUTPUT_TOKENS_MAX": {

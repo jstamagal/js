@@ -104,7 +104,7 @@ _KEY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 # What each stock role is for, as its description says it.
 _ROLE_ABOUT = {
-    "smol": msgs.LOGIN_ROLE_ABOUT_SMOL, "vision": msgs.LOGIN_ROLE_ABOUT_VISION, "fast": msgs.LOGIN_ROLE_ABOUT_FAST,
+    "tiny": msgs.LOGIN_ROLE_ABOUT_TINY, "smol": msgs.LOGIN_ROLE_ABOUT_SMOL, "vision": msgs.LOGIN_ROLE_ABOUT_VISION, "fast": msgs.LOGIN_ROLE_ABOUT_FAST,
     "slow": msgs.LOGIN_ROLE_ABOUT_SLOW, "visual-design": msgs.LOGIN_ROLE_ABOUT_VISUAL_DESIGN,
     "look": msgs.LOGIN_ROLE_ABOUT_LOOK, "do": msgs.LOGIN_ROLE_ABOUT_DO,
     "check": msgs.LOGIN_ROLE_ABOUT_CHECK, "custom": msgs.LOGIN_ROLE_ABOUT_CUSTOM,
@@ -406,7 +406,7 @@ class RolesView(ListView):
             self.ask_new()
         elif row is None:
             return False
-        elif key == "enter":
+        elif key in ("enter", "f"):
             self.open(row.name)
         elif key == "e" and row.own is None:
             self.app.say(msgs.LOGIN_ROLE_NEEDS_MODEL.text(role=row.name), "bad")

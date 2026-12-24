@@ -1,11 +1,11 @@
 """Model roles: a model per kind of job, picked by name.
 
-A role is a name (`smol`, `vision`, `look`, ...) that stands for a
+A role is a name (`tiny`, `vision`, `look`, ...) that stands for a
 model. The MODEL_ROLES setting maps role names to a choice or a list of them,
 the first one wanted most, or to an object with an effort too:
 
     "MODEL_ROLES": {
-      "smol": ["claude-sonnet >= 5.6", "cpa/claude-haiku-5-5"],
+      "tiny": ["gpt-luna >= 6", "claude-haiku >= 5.5"],
       "slow": {"model": "cpa/claude-opus-5-6", "effort": "high"}
     }
 
@@ -15,14 +15,14 @@ prints from its cached lists, in the order `_of_family` gives. `candidates`
 lists what a role can run on here, and `ask` goes on to the next when one fails.
 
 `js --login`'s Roles tab edits it. A role with no model of its own falls back
-along `Role.fallback` (smol -> fast -> default). `default` is js's main model
+along `Role.fallback` (tiny -> smol): with neither set there is no title. `default` is js's main model
 and effort, the MODEL and EFFORT settings; a role that falls back to it runs
 its model at the model's own effort, since EFFORT is the main chat's. Any
 other name in MODEL_ROLES is a role too, with no fallback but default.
 
 Using one from code is one call:
 
-    text = await model_roles.ask("smol", prompt, cfg)    # None: role unset
+    text = await model_roles.ask("tiny", prompt, cfg)    # None: role unset
     found = model_roles.resolve("vision", settings)      # Assignment or None
 
 `ask` makes one plain text request (no tools) on the role's model and charges
@@ -53,21 +53,23 @@ class Role:
     use: str
     fallback: tuple[str, ...] = (DEFAULT,)
     wired: bool = False
+    subagent: bool = False
 
 
 ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model; the same as MODEL", (), wired=True),
-    Role("smol", "small cheap jobs: chat titles, summaries, commit messages", ("fast", DEFAULT), wired=True),
+    Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
+    Role("smol", "small cheap jobs: summaries, commit messages", ()),
     Role("vision", "sees images when the main model cannot", (DEFAULT,)),
     Role("fast", "quick answers where speed beats depth", (DEFAULT,)),
     Role("slow", "the hardest thinking, when time is no object", (DEFAULT,)),
     Role("visual-design", "UI, layout, CSS and image-aware design work", ("vision", DEFAULT)),
     # The subagents of these names; without a model, one runs on that of the
     # agent that starts it (`subagents.choose_model`).
-    Role("look", "subagents that find something out and change nothing", (), wired=True),
-    Role("do", "subagents that build, change or run something", (), wired=True),
-    Role("check", "subagents that judge something that exists", (), wired=True),
-    Role("custom", "subagents whose brief is their whole prompt", (), wired=True),
+    Role("look", "subagents that find something out and change nothing", (), wired=True, subagent=True),
+    Role("do", "subagents that build, change or run something", (), wired=True, subagent=True),
+    Role("check", "subagents that judge something that exists", (), wired=True, subagent=True),
+    Role("custom", "subagents whose brief is their whole prompt", (), wired=True, subagent=True),
 )
 BY_NAME: dict[str, Role] = {role.name: role for role in ROLES}
 
@@ -189,7 +191,7 @@ def chain(role: str) -> tuple[str, ...]:
 def of_subagent(role: str) -> bool:
     """Whether ``role`` is a stock subagent's: with nothing here to run on, it
     runs on the model and effort of the agent that starts it."""
-    return role != DEFAULT and chain(role) == (role,)
+    return role in BY_NAME and BY_NAME[role].subagent
 
 
 # Where Anthropic and OpenAI bill by the token.
