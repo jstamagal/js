@@ -5,7 +5,7 @@ a kind, and a label. The REPL owns the loop; `spawn` schedules a coroutine as a
 tracked task, and `cancel` / `cancel_kind` stop jobs by id or category. This is the thing that makes "fire 10 subagents while a turn
 runs and still type" real: every agent is an addressable job in one place.
 
-Leaf module — no imports from cli/runtime. See docs/nonblocking-windows.md.
+Leaf module — no imports from cli/runtime.
 """
 
 from __future__ import annotations

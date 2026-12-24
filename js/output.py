@@ -6,7 +6,6 @@ them. `Telemetry.sink` is the sink a turn emits to; without one, `sink_of`
 gives js's own, the console
 (`js/console.py`). Library callers can scope a sink with ``using_sink``;
 ``emit`` sends it an event, or uses the console by default.
-See docs/nonblocking-windows.md.
 
 The loop's events, and their fields:
 

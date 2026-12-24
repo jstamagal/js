@@ -245,9 +245,6 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 - **Testing from `/tmp` without the conftest.** `tests/conftest.py` isolates
   HOME. A test outside `tests/` needs `-p conftest` and `PYTHONPATH=tests`, or it
   writes into the real `~/.js` (see `references/testing.md`).
-- **Trusting `docs/nonblocking-windows.md`.** It is a design note. `set_row`
-  events, event `source`/`args`, an irciipy default script and `/window close`
-  do not exist. The op is `/window kill`.
 
 ## Quick test recipe
 
