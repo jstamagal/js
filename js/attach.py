@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clipimage, context_budget, context_window, imagefit, media, messages as msgs
+from . import context_budget, context_window, imagefit, media, messages as msgs, pastes
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -59,12 +59,12 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     ``@pytest.mark.parametrize(``, a mistyped path) stays in the text as it
     was typed; the operator is told when it had a path's shape.
 
-    Each pasted-image placeholder (`[image #N]`, see `js.clipimage`) in the line
-    is an attachment too, after the @path ones; the placeholder stays in the
-    text so the model can tell which image the words refer to.
+    Each pasted image in the line (`js.pastes`) is an attachment too, after
+    the @path ones; its label, `[image #N]`, takes its place in the text so
+    the model can tell which image the words refer to.
     """
     if not prefix:
-        return line, clipimage.placeholders(line)
+        return pastes.shown(line), _images(line)
     attachments: list[str] = []
 
     def attached(match: re.Match[str]) -> str:
@@ -86,7 +86,12 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     at = re.escape(prefix)
     token = rf"""(?<!\S)(?:(?:{at}(["'])|(["']){at})(?P<quoted>.+?)(?:\1|\2)|{at}(?P<bare>(?:\\.|\S)+))"""
     prompt = re.sub(token, attached, line)
-    return prompt, attachments + clipimage.placeholders(prompt)
+    return pastes.shown(prompt), attachments + _images(prompt)
+
+
+def _images(line: str) -> list[str]:
+    """The pasted images in ``line``, in order, each once."""
+    return list(dict.fromkeys(part for part in pastes.parts(line) if isinstance(part, pastes.Image)))
 
 
 def _names_file(raw: str) -> bool:
@@ -217,9 +222,8 @@ def _prepare_attachment(
         if stdin_attachment is None:
             raise AttachmentError(msgs.STDIN_ATTACHMENT_NOT_PIPED.said())
         return _prepare_bytes(STDIN_ATTACHMENT_NAME, Path(STDIN_ATTACHMENT_NAME), stdin_attachment, cfg, room=room)
-    pasted = clipimage.lookup(raw_path)
-    if pasted is not None:
-        return _prepare_bytes(raw_path, Path(raw_path), pasted, cfg, room=room)
+    if isinstance(raw_path, pastes.Image):
+        return _prepare_bytes(raw_path, Path(raw_path), raw_path.content, cfg, room=room)
 
     path = _resolve_path(raw_path, cwd or Path.cwd())
     try:
