@@ -34,15 +34,6 @@ from . import setting_choices, setting_values, settings as _settings
 INVALID: Any = object()
 
 
-def number(raw: Any) -> Any:
-    if raw is None or isinstance(raw, bool):
-        return INVALID
-    try:
-        return float(raw)
-    except (TypeError, ValueError, OverflowError):
-        return INVALID
-
-
 def integer(raw: Any) -> Any:
     if raw is None or isinstance(raw, bool):
         return INVALID
@@ -164,25 +155,8 @@ class TurnSetting:
 
 
 TURN_SETTINGS: tuple[TurnSetting, ...] = (
-    TurnSetting("tool_argument_strict", "TOOL_ARGUMENT_STRICT", flag),
-    TurnSetting("jail_clean_private_dirs", "JAIL_CLEAN_PRIVATE_DIRS", flag, on_context=True),
-    TurnSetting("jail_hide_network_filesystems", "JAIL_HIDE_NETWORK_FILESYSTEMS", flag, on_context=True),
-    TurnSetting("jail_hide_operator_home", "JAIL_HIDE_OPERATOR_HOME", flag, on_context=True),
-    TurnSetting("jail_base_hidden_dirs", "JAIL_BASE_HIDDEN_DIRS", paths, on_context=True),
     TurnSetting("jail_root", "JAIL_ROOT", choice("JAIL_ROOT"), on_context=True),
-    TurnSetting("jail_system_dirs", "JAIL_SYSTEM_DIRS", paths, on_context=True),
     TurnSetting("model_policy", "MODEL_POLICY", model_policy, on_context=True),
-    TurnSetting("hook_shell_program", "HOOK_SHELL_PROGRAM", text),
-    TurnSetting("swarm_spawn_max", "SWARM_SPAWN_MAX", integer),
-    TurnSetting("session_text_auto_refresh", "SESSION_TEXT_AUTO_REFRESH", flag),
-    TurnSetting("download_retry_wait", "DOWNLOAD_RETRY_WAIT", integer),
-    TurnSetting("download_retries_max", "DOWNLOAD_RETRIES_MAX", integer),
-    TurnSetting("download_connections_max", "DOWNLOAD_CONNECTIONS_MAX", integer),
-    TurnSetting("download_splits_max", "DOWNLOAD_SPLITS_MAX", integer),
-    TurnSetting("tool_binary_path_fallback", "TOOL_BINARY_PATH_FALLBACK", flag),
-    TurnSetting("model_context_probe", "MODEL_CONTEXT_PROBE", flag),
-    TurnSetting("model_catalog_age_max", "MODEL_CATALOG_AGE_MAX", number),
-    TurnSetting("model_catalog_auto_refresh", "MODEL_CATALOG_AUTO_REFRESH", flag),
     TurnSetting("toolbox_require_bound_names", "TOOLBOX_REQUIRE_BOUND_NAMES", flag, on_context=True),
     TurnSetting("toolbox_seed_examples", "TOOLBOX_SEED_EXAMPLES", flag, on_context=True),
     TurnSetting("typesafe_api_key", "TYPESAFE_API_KEY", text, on_context=True),
@@ -198,7 +172,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("grok_search_timeout", "GROK_SEARCH_TIMEOUT", integer, on_context=True),
     TurnSetting("shell_kill_unfinished", "SHELL_KILL_UNFINISHED", flag, on_context=True),
     TurnSetting("shell_managed_path", "SHELL_MANAGED_PATH", flag, on_context=True),
-    TurnSetting("shell_answer_exits", "SHELL_ANSWER_EXITS", answer_exits, on_context=True),
     TurnSetting("search_one_file_system", "SEARCH_ONE_FILE_SYSTEM", flag, on_context=True),
     TurnSetting("search_deduplicate", "SEARCH_DEDUPLICATE", flag, on_context=True),
     TurnSetting("read_deduplicate", "READ_DEDUPLICATE", flag, on_context=True),
@@ -208,25 +181,8 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("held_write_min", "HELD_WRITE_MIN", integer, on_context=True),
     TurnSetting("held_ttl", "HELD_TTL", integer, on_context=True),
     TurnSetting("file_require_read", "FILE_REQUIRE_READ", flag, on_context=True),
-    TurnSetting("tool_errors_max", "TOOL_ERRORS_MAX", integer),
-    TurnSetting("anthropic_required_effort", "ANTHROPIC_REQUIRED_EFFORT", choice("ANTHROPIC_REQUIRED_EFFORT")),
-    TurnSetting("anthropic_thinking_display", "ANTHROPIC_THINKING_DISPLAY", choice("ANTHROPIC_THINKING_DISPLAY")),
-    TurnSetting("anthropic_prompt_cache", "ANTHROPIC_PROMPT_CACHE", flag),
-    TurnSetting("claude_proxy_include_reasoning", "CLAUDE_PROXY_INCLUDE_REASONING", flag),
-    TurnSetting("deepseek_reasoning_tokens_max", "DEEPSEEK_REASONING_TOKENS_MAX", integer),
-    TurnSetting("anthropic_output_tokens_max", "ANTHROPIC_OUTPUT_TOKENS_MAX", integer),
     TurnSetting("template_kwargs", "TEMPLATE_KWARGS", optional_text),
     TurnSetting("attachment_inline_max", "ATTACHMENT_INLINE_MAX", integer),
-    TurnSetting("compaction_consecutive_max", "COMPACTION_CONSECUTIVE_MAX", integer),
-    TurnSetting("compaction_summary_request_tokens_max", "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX", integer),
-    TurnSetting("compaction_hint_timeout", "COMPACTION_HINT_TIMEOUT", integer),
-    TurnSetting("compaction_hint_shell_program", "COMPACTION_HINT_SHELL_PROGRAM", text),
-    TurnSetting("compaction_overflow_keep_tool_results", "COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS", integer),
-    TurnSetting("compaction_overflow_rounds_max", "COMPACTION_OVERFLOW_ROUNDS_MAX", integer),
-    TurnSetting("retry_backoff_jitter", "RETRY_BACKOFF_JITTER", number),
-    TurnSetting("retry_backoff_max", "RETRY_BACKOFF_MAX", number),
-    TurnSetting("retry_backoff_multiplier", "RETRY_BACKOFF_MULTIPLIER", number),
-    TurnSetting("retry_backoff_start", "RETRY_BACKOFF_START", number),
     # --- on the ToolContext ---
     TurnSetting("max_read_lines", "READ_LINES_MAX", integer, on_context=True),
     TurnSetting("max_file_bytes", "FILE_BYTES_MAX", integer, on_context=True),
@@ -296,7 +252,7 @@ def project(settings: dict | None, fallback: object | None = None) -> dict[str, 
     store = settings if isinstance(settings, dict) else {}
     values: dict[str, Any] = {}
     for row in TURN_SETTINGS:
-        raw = _settings.get_dotted(store, tuple(row.key.split(".")), _MISSING)
+        raw = store.get(row.key, _MISSING)
         value = INVALID if raw is _MISSING else _in_range(row, row.read(raw))
         if value is INVALID:
             value = getattr(fallback, row.attr, _MISSING) if fallback is not None else _MISSING
@@ -327,9 +283,12 @@ def _fields(rows) -> list[tuple[str, Any, Any]]:
     return [(row.attr, Any, field(default_factory=row.default)) for row in rows]
 
 
+# Bases only: `Config` and `ToolContext` write the methods over all their fields.
 ConfigSettings = make_dataclass(
     "ConfigSettings", _fields(TURN_SETTINGS), frozen=True, kw_only=True, module=__name__,
+    init=False, repr=False, eq=False,
 )
 ContextSettings = make_dataclass(
     "ContextSettings", _fields(row for row in TURN_SETTINGS if row.on_context), kw_only=True, module=__name__,
+    init=False, repr=False, eq=False,
 )

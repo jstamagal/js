@@ -222,8 +222,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   until it returns. The REPL refuses `turn_state` commands (`/new`, `/session`,
   `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
   it targets: the main chat or the worker in the focused window.
-- **Expecting a per-turn `TOOL_ARGUMENT_STRICT`.** It has a TurnSetting row,
-  but `tool_args` reads it with `_settings.live_value`, so a subagent's or a
+- **Expecting a per-turn `TOOL_ARGUMENT_STRICT`.** It has no TurnSetting row:
+  `tool_args` reads it with `_settings.live_value`, so a subagent's or a
   replaced cfg's value does not change it.
 - **Forgetting that approval is serial.** `approve` is awaited one call at a
   time before the batch starts, so a slow approver holds up the whole batch.

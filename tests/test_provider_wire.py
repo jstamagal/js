@@ -195,7 +195,7 @@ def test_saved_proxy_auth_is_scoped_to_its_login(monkeypatch, saved_key):
     logins.save_login(logins.Login(provider_id="test-proxy", sdk_provider_id="openai",
                                    provider_base_url="https://offline-proxy.test/v1",
                                    provider_api_key=saved_key))
-    route = routing.resolve_model_route("test-proxy/test")
+    route = routing.require(routing.resolve([routing.Ask("stock", model='test-proxy/test')]))
     requests = []
 
     def respond(request):

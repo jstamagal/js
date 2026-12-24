@@ -16,7 +16,16 @@ from pathlib import Path
 
 import pytest
 
-from js import jail, logins, model_metadata, observer, opencode_go_prices, paths, supervisor
+from js import (
+    jail,
+    logins,
+    model_catalog,
+    model_metadata,
+    observer,
+    opencode_go_prices,
+    paths,
+    supervisor,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -117,7 +126,7 @@ def fresh_model_catalog(tmp_path_factory):
     refreshed catalog carries, so the table is added empty."""
     root = tmp_path_factory.mktemp("modelsdotdev")
     db = root / "modelsdotdev.sqlite"
-    shutil.copyfile(model_metadata.bundled_db_path(), db)
+    shutil.copyfile(model_catalog.bundled_db_path(), db)
     with closing(sqlite3.connect(db)) as connection:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS model_release_dates "
@@ -206,17 +215,17 @@ def local_model_catalog(monkeypatch, fresh_model_catalog):
     catalog path the models.dev package reads is reset per test, since
     model_metadata activates a database by writing it to the environment."""
     db, status_path, refreshed_at = fresh_model_catalog
-    monkeypatch.setattr(model_metadata, "_custom_db_path", lambda: db)
-    monkeypatch.setattr(model_metadata, "_status_file_path", lambda: status_path)
-    monkeypatch.setenv(model_metadata.modelsdotdev_data.DATABASE_PATH_ENV, str(db))
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: db)
+    monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
+    monkeypatch.setenv(model_catalog.modelsdotdev_data.DATABASE_PATH_ENV, str(db))
     if not status_path.exists():
-        model_metadata.record_refreshed(db, refreshed_at=refreshed_at)
+        model_catalog.record_refreshed(db, refreshed_at=refreshed_at)
 
     def no_download(source):
         raise RuntimeError(f"offline test suite: not downloading {source}")
 
-    monkeypatch.setattr(model_metadata.modelsdotdev_sync, "_load_providers", no_download)
-    monkeypatch.setattr(model_metadata, "_start_refresher", lambda age_max: None)
+    monkeypatch.setattr(model_catalog.modelsdotdev_sync, "_load_providers", no_download)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda age_max: None)
     monkeypatch.setattr(model_metadata, "_seen_db", [])
     # No settings bound by an earlier test's run (`config.from_env` binds
     # its MODEL_CATALOG_* on the module's ContextVar, which outlives the test).
@@ -249,19 +258,23 @@ def no_model_server(request, monkeypatch):
     monkeypatch.setattr(model_metadata, "_request_json", unreachable)
 
 
+_HOME_CATALOG = {name: getattr(paths, name) for name in ("model_catalog_db_path", "model_catalog_status_path")}
+
+
 @pytest.fixture
 def home_model_catalog(fresh_model_catalog):
     """Put the session's catalog where a js process started in this test's
     HOME looks for it, so that process does not download models.dev either."""
     db, _status_path, refreshed_at = fresh_model_catalog
-    target = paths.model_catalog_db_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.symlink_to(db)
-    # local_model_catalog points this process's status file at the session's;
-    # the home's is the one a js process started here reads.
+    # local_model_catalog points this process's catalog and status file at
+    # the session's; the home's are the ones a js process started here reads.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(model_metadata, "_status_file_path", paths.model_catalog_status_path)
-        model_metadata.record_refreshed(target, refreshed_at=refreshed_at)
+        for name, path in _HOME_CATALOG.items():
+            patch.setattr(paths, name, path)
+        target = paths.model_catalog_db_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(db)
+        model_catalog.record_refreshed(target, refreshed_at=refreshed_at)
     return target
 
 

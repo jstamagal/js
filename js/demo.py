@@ -128,10 +128,7 @@ class Stage:
 
     def at(self, **values: Any) -> dict:
         """The live settings with ``values`` set over them."""
-        changed = copy.deepcopy(self.settings)
-        for key, value in values.items():
-            _settings.set_dotted(changed, _settings.SPEC_BY_KEY[key].path, value)
-        return changed
+        return {**copy.deepcopy(self.settings), **values}
 
     def context(self, **values: Any) -> SimpleNamespace:
         """A tool call's context as the console reads it, on the live

@@ -41,10 +41,9 @@ EMPTY_UNSET = "unset"    # param deliberately not sent; provider default wins ("
 
 @dataclass(frozen=True)
 class SettingSpec:
-    """One setting. ``key`` is its name, UPPER_SNAKE (`MODEL`). The key is
-    the storage path in the settings dict, split on dots, and the name its
-    `set` takes. Its env var is ``JS_<KEY>``
-    (`canonical_env_name`)."""
+    """One setting. ``key`` is its name, UPPER_SNAKE (`MODEL`): what the
+    settings dict holds it under and the name its `set` takes. Its env var is
+    ``JS_<KEY>`` (`canonical_env_name`)."""
 
     key: str
     type: str            # "str" | "int" | "float" | "bool" | "json" | "map"
@@ -53,10 +52,6 @@ class SettingSpec:
     live: bool = True           # settable live in the REPL
     secret: bool = False        # mask the value `/set` shows
     aliases: tuple[str, ...] = ()  # jsrc verbs that set ``key``: `model X` is `set MODEL X`
-
-    @property
-    def path(self) -> tuple[str, ...]:
-        return tuple(self.key.split("."))
 
     @property
     def default(self) -> Any:
@@ -463,7 +458,7 @@ def env_names_for(spec: SettingSpec) -> tuple[str, ...]:
 
 
 # ---------------------------------------------------------------------------
-# Dotted-path helpers
+# An entry of a map setting, by path: ("EXTRA_PARAMS", "organization")
 # ---------------------------------------------------------------------------
 
 def set_dotted(target: dict, path: tuple[str, ...], value: Any) -> None:
@@ -539,7 +534,7 @@ def _stock() -> _Stock:
     as tabs of sections of settings, or a registered setting is not in it."""
     global _stock_cache
     path = PACKAGE_SETTINGS
-    if _stock_cache is not None and _stock_cache.path == path:
+    if _stock_cache is not None and _stock_cache.path is path:
         return _stock_cache
     import json
 
@@ -647,19 +642,13 @@ def seed_defaults() -> dict:
 def default_value(key: str) -> Any:
     """Registered setting ``key``'s value in `defaults/settings.json`; None when that file leaves
     it unset."""
-    spec = spec_for(key)
-    path = spec.path if spec is not None else tuple(key.split("."))
-    return copy.deepcopy(get_dotted(package_settings(), path))
+    return copy.deepcopy(package_settings().get(key))
 
 
 def knob(settings: dict | None, key: str) -> Any:
     """Setting ``key`` from a settings store, or its `defaults/settings.json` value when the
     store does not hold it."""
-    spec = spec_for(key)
-    path = spec.path if spec is not None else tuple(key.split("."))
-    missing = object()
-    value = get_dotted(settings or {}, path, missing)
-    return default_value(key) if value is missing else value
+    return settings[key] if settings and key in settings else default_value(key)
 
 
 def knob_attr(obj: Any, attr: str, key: str) -> Any:
@@ -729,12 +718,7 @@ def display_value(settings: dict | None, key: str) -> Any:
     draws next. Any other setting, or one that store does not hold, is read
     from ``settings``, the store of the agent drawing; its `defaults/settings.json`
     value when that does not hold it either."""
-    if _screen_settings is not None and is_display(key):
-        missing = object()
-        value = get_dotted(_screen_settings, spec_for(key).path, missing)
-        if value is not missing:
-            return value
-    return knob(settings, key)
+    return knob(_screen_settings if _screen_settings and key in _screen_settings and is_display(key) else settings, key)
 
 
 _live_settings: ContextVar[dict | None] = ContextVar("js_live_settings", default=None)
@@ -777,16 +761,6 @@ def live_value(key: str, settings: dict | None = None) -> Any:
     if store is None:
         store = _startup_policy()
     return knob(store, key)
-
-
-def live_optional_str_setting(live_settings: dict, path: tuple[str, str], default: str | None) -> str | None:
-    missing = object()
-    raw = get_dotted(live_settings, path, missing)
-    if raw is missing:
-        return default
-    if raw is None or isinstance(raw, str):
-        return raw
-    return default
 
 
 def live_bool_setting(live_settings: dict, path: tuple[str, ...], default: bool) -> bool:

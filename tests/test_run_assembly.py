@@ -7,8 +7,9 @@ import pytest
 
 from js import logins, memory as M, run_assembly, tool_calls
 from js.cli_options import RunOptions, invocation
-from js.config import from_env
+from js.config import asked, from_env
 from js.logins import Login
+from js.routing import Ask
 from js.toolkit import policy
 from js.toolkit.registry import stock_registry
 
@@ -226,11 +227,9 @@ def test_a_literal_config_still_parses_another_models_provider_prefix(tmp_path):
     """A resumed session's config is literal for its own model. A subagent's
     agent.yaml `model:` routed on that config keeps its provider prefix parsed,
     not sent whole to the endpoint."""
-    from dataclasses import replace
-
     _agent(tmp_path, "seat", "tools: []\n")
     cfg = run_assembly.settle(_cfg(tmp_path, save_session=False), model="testes/vendor/own").config
-    literal = replace(cfg, literal_model=True)
+    literal = asked(cfg, Ask("resume", model="vendor/own", whole=True))
     assert (literal.provider_id, literal.model) == ("testes", "vendor/own")
 
     other = run_assembly.route(literal, "testes/b")

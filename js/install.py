@@ -24,6 +24,7 @@ from typing import Any
 
 from . import (
     auth_cli,
+    config,
     dotenv,
     logins,
     messages as msgs,
@@ -81,23 +82,14 @@ def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
     under the environment), and whether it routes to a provider."""
     settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ))
 
-    def knob(key: str) -> Any:
-        return settings_mod.knob(settings, key)
-
-    model_id = knob("MODEL")
-    if not model_id:
+    if not settings_mod.knob(settings, "MODEL"):
         return None, False
+    ask = config.configured_ask(settings, environ, config.InvocationSources())
     try:
-        route = routing.resolve_model_route(
-            str(model_id),
-            configured_provider_id=knob("PROVIDER"),
-            configured_base_url=knob("BASE_URL"),
-            configured_api_key=knob("API_KEY"),
-            env=environ,
-        )
-    except ValueError:
-        return str(model_id), False
-    return str(model_id), bool(route.provider_id or route.base_url)
+        route = routing.resolve([ask], environ)
+    except ValueError:  # `@cf/model`: no provider can have that name
+        return ask.model, False
+    return ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
 
 
 def _say_unrouted(model_id: str | None) -> None:

@@ -1,36 +1,77 @@
-"""Provider/model route resolution.
+"""The route a model request takes: model id, provider, base URL, key, headers.
 
-ONE place turns a requested model id plus configured/env provider hints into a
-fully-resolved route: the model id, the js provider id, base URL, api key,
-headers, and the provider's transport/wire. This replaces the prefix/provider
-parsing that used to be copy-pasted across ``config.from_env``,
-the REPL's per-turn route (``ReplState.config_for_turn``), subagent selection, and compaction.
+A run's route is never edited. Each source that has a say (the configuration,
+an agent.yaml, a session's stamp, -m, a typed /set or /model) adds one `Ask`
+to a list, and `resolve` folds the list into a `ModelRoute` whenever the route
+is needed. Taking an ask back out gives the route there was without it. The
+login's and the provider's own URL, key and headers fill in last and are
+never stored among the asks, so they cannot follow the run to another provider.
 
 ``model_client.resolve_model`` stays the final ``ai`` provider factory and
-nothing more — all routing decisions live here.
+nothing more: all routing decisions live here.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any
 
-from . import logins as _logins, messages as msgs, providers
+from . import endpoint_uri, logins as _logins, messages as msgs, providers
 
 
 @dataclass(frozen=True)
 class ModelRoute:
-    """A fully-resolved model route. ``transport`` is the provider's wire shape
-    (``ProviderDef.transport``) or ``None`` when the id routes through the SDK's
-    default gateway with no explicit provider."""
+    """A resolved route. ``unlogged`` names the provider the model id starts
+    with when that provider has no login and nothing else to go by: the route
+    then has no provider, and `require` refuses it by name. ``sources`` says
+    which `Ask.source` decided MODEL, PROVIDER, BASE_URL and API_KEY; one the
+    login or the provider filled in is not in it."""
 
     model: str
     provider_id: str | None
     base_url: str | None
     api_key: str | None
     headers: dict[str, str] = field(default_factory=dict)
-    transport: str | None = None
+    unlogged: str | None = field(default=None, compare=False)
+    sources: dict[str, str] = field(default_factory=dict, compare=False)
+
+
+# `Ask.source` of what a run's settings files, environment and --extra flags
+# ask, by where MODEL came from: the stock value, a file, a JS_* variable, a flag.
+STOCK, CONFIG, ENV, FLAG = "stock", "config", "env", "flag"
+# A typed /set, a resumed session's last stamp, a row of the /model picker.
+SET, RESUME, PICK = "set", "resume", "/model picker"
+# The settings that make up a route, and the `Ask` field of each.
+FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "API_KEY": "api_key"}
+
+
+@dataclass(frozen=True)
+class Ask:
+    """What one source asks of the route; None is no say.
+
+    ``whole``: ``model`` is the endpoint's own id (a -u URL's, a stamp's, a
+    picked row's) and is never read as `provider/model`. ``pins``:
+    ``provider_id`` is the PROVIDER setting, so a gateway's id that starts
+    with another provider's name goes to it whole. ``here``: the same without
+    a pin, for a model named while a route is in use; ``strict``: not even
+    with one. ``beside``: a request beside the chat's own (a role's, the
+    compaction summary's), which gets the login's key, not the general one.
+    ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY)."""
+
+    source: str
+    model: str | None = None
+    provider_id: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    headers: dict[str, str] | None = None
+    whole: bool = False
+    pins: bool = True
+    here: bool = False
+    strict: bool = False
+    beside: bool = False
+    stand_in: str | None = None
 
 
 @dataclass(frozen=True)
@@ -143,11 +184,10 @@ def _saved_login(provider_id: str | None):
     (``logins.load_logins``), so it means no login-driven override or
     credential fill.
     """
-    normalized = providers.normalize_provider_id(provider_id)
-    if not normalized:
+    if not provider_id:
         return None
-
-    return _logins.load_logins().get(normalized)
+    logins = _logins.load_logins()
+    return logins.get(provider_id) or logins.get(providers.normalize_provider_id(provider_id))
 
 
 def provider_extra_params(cfg) -> dict | None:
@@ -162,126 +202,147 @@ def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str,
             and providers.first_env(provider.api_key_env, env) is not None)
 
 
-def resolve_model_route(
-    requested_model: str,
-    *,
-    configured_provider_id: str | None = None,
-    configured_base_url: str | None = None,
-    configured_api_key: str | None = None,
-    unscoped_api_key: str | None = None,
-    configured_headers: Mapping[str, str] | None = None,
-    env: Mapping[str, str] | None = None,
-    explicit_model: bool = False,
-    prefix_overrides_provider: bool = False,
-    use_saved_login: bool = True,
-    parse_prefix: bool = True,
-) -> ModelRoute:
-    """Resolve ``requested_model`` into a full route.
+@dataclass(frozen=True)
+class _Point:
+    """Where the asks read so far lead, before the login fills in. ``chosen``:
+    an ask so far named a URL, or a provider itself and not in front of a
+    model id; ``pinned``: the PROVIDER setting did.
+    ``general``: the key asked for before anything was chosen, which goes to
+    whichever provider a model id names. ``exact``: ``model`` was said
+    with its provider, or as the endpoint's own id."""
 
-    A ``provider/model`` prefix routes ONLY when the operator has authorized that
-    provider:
+    model: str = ""
+    provider_id: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    chosen: bool = False
+    pinned: bool = False
+    general: str | None = None
+    exact: bool = False
+    stand_in: str = endpoint_uri.DUMMY_KEY
+    unlogged: str | None = None
 
-    - ``prefix_login``: a saved ``js --login`` exists for the prefixed provider.
-      This is authoritative: it overrides a pinned ``PROVIDER`` and carries the
-      login's endpoint and supplies any missing credentials.
-    - the prefix names the explicitly pinned ``configured_provider_id``.
-    - an explicit model prefix identifies the provider for ``unscoped_api_key``,
-      the generic API_KEY supplied without a configured provider or base URL.
-      This key can also accompany a model chosen after the default route resolves.
-    - a provider that opts into env-key routing has its dedicated key set and
-      no explicit provider pin takes precedence.
-    - ``prefix_overrides_provider`` (invocation-explicit ``-m``/``JS_MODEL`` and
-      agent/subagent ``model:`` choices) makes a known prefix authoritative: a
-      prefix with credentials can route past a stale pin. A different known
-      provider that has not authorized prefix routing raises.
 
-    A known prefix that cannot route raises :class:`ProviderNotLoggedInError`
-    when no provider is pinned or the invocation gives the prefix precedence.
-    Otherwise, the entire model id is sent to the pinned provider. An unknown
-    first segment leaves the slashy id whole (OpenRouter / Hugging Face style
-    model names).
+def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
+    """``at`` on another provider: the URL, key and headers stay behind."""
+    return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {},
+                          **changes})
 
-    - ``use_saved_login``: fill base/key/headers from a saved login when the
-      caller has not supplied them.
-    - ``explicit_model``: when False and no prefix routed, the provider's default
-      model may fill in.
+
+def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
+    """``at``, which ``sources`` led to, with ``ask`` applied: its provider,
+    then its URL and key, then its model, whose prefix can name another
+    provider still."""
+    if ask.stand_in:
+        at = replace(at, stand_in=ask.stand_in)
+    provider_id = providers.normalize_provider_id(ask.provider_id)
+    if provider_id is not None:
+        if provider_id != at.provider_id:
+            at = _moved(at, provider_id)
+        named, bare = providers.parse_model_prefix(at.model)
+        at = replace(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
+        if ask.source != RESUME:  # a stamp says where the chat was, as a model id would
+            at = replace(at, chosen=True, general=None)
+    if ask.base_url:
+        # A key asked for together with another URL is that endpoint's, and no
+        # login's or environment's key takes its place. A key typed before the
+        # first URL typed is that URL's.
+        paired = sources.get("API_KEY") == ask.source != sources.get("BASE_URL")
+        stays = not at.api_key or at.base_url in (None, ask.base_url) or paired
+        at = replace(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in, chosen=True)
+    if ask.api_key:
+        at = replace(at, api_key=ask.api_key, general=None if at.chosen else ask.api_key)
+    if ask.headers:
+        at = replace(at, headers=dict(ask.headers))
+    if at.base_url:
+        at = replace(at, general=None)
+    if not ask.model:
+        return at
+    named, bare = (None, None) if ask.whole else providers.parse_model_prefix(ask.model)
+    at = replace(at, model=ask.model, exact=ask.whole or named is not None, unlogged=None)
+    if named is None:
+        return at
+    if named == at.provider_id:
+        return replace(at, model=bare)
+    general = None if ask.beside else at.general
+    if (_saved_login(named) is not None or (general and ask.source != STOCK)
+            or ((ask.strict or not at.pinned) and has_prefix_env_key(providers.get_provider(named), env))):
+        return _moved(at, named, model=bare, api_key=general)
+    if not ask.strict and (at.pinned or ask.here) and (at.provider_id or at.base_url):
+        return at
+    return replace(at, unlogged=named)
+
+
+def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelRoute:
+    """The route ``asks`` lead to, read in order, each from where the ones
+    before it lead.
+
+    - An ask for another provider leaves the URL, key and headers behind; an
+      ask for another URL leaves the key behind that went with the old one,
+      and gets `Ask.stand_in` in its place.
+    - A `provider/model` id moves to that provider when it has a login, when
+      a general key is there for it, or, with no PROVIDER set, when its own
+      environment key may route it. An environment key alone authorises
+      nothing else.
+    - Otherwise, with PROVIDER set, such an id goes whole to the provider in
+      use, as a gateway's own id, unless the ask says otherwise (`Ask.here`,
+      `strict`); or the route is `ModelRoute.unlogged`.
+    - The provider's login, then its environment and defaults, fill in the
+      URL, key and headers nobody asked for.
     """
     source = os.environ if env is None else env
-    configured_provider_id = providers.normalize_provider_id(configured_provider_id)
-
-    parsed_provider_id, parsed_model = (
-        providers.parse_model_prefix(str(requested_model)) if parse_prefix else (None, requested_model)
-    )
-    prefix_login = _saved_login(parsed_provider_id) if parsed_provider_id is not None else None
-    prefix_provider = providers.get_provider(parsed_provider_id)
-    bind_unscoped_key = explicit_model and bool(unscoped_api_key)
-    routes_by_prefix = parsed_provider_id is not None and (
-        prefix_login is not None
-        or parsed_provider_id == configured_provider_id
-        or bind_unscoped_key
-        or (
-            (configured_provider_id is None or prefix_overrides_provider)
-            and has_prefix_env_key(prefix_provider, source)
-        )
-    )
-    if routes_by_prefix:
-        model = parsed_model or str(requested_model)
-        provider_id = parsed_provider_id
-    else:
-        if (
-            prefix_overrides_provider
-            and parsed_provider_id is not None
-            and parsed_provider_id != configured_provider_id
-        ):
-            raise ProviderNotLoggedInError(not_logged_in_message(parsed_provider_id))
-        # A known-provider prefix that carries no login and does not name the
-        # pinned provider is legitimate only as a gateway id UNDER an explicit pin
-        # (`anthropic/claude-...` on a pinned `omp` yields to omp). With nothing
-        # pinned it is simply a provider the operator never logged into.
-        if parsed_provider_id is not None and configured_provider_id is None:
-            raise ProviderNotLoggedInError(not_logged_in_message(parsed_provider_id))
-        model = str(requested_model)
-        provider_id = configured_provider_id
-
-    # Endpoint settings belong to the configured route. A key supplied on its
-    # own belongs to the explicitly named provider.
-    switched = routes_by_prefix and parsed_provider_id != configured_provider_id
-    base_url = None if switched else configured_base_url
-    api_key = None if switched else configured_api_key
-    if bind_unscoped_key:
-        api_key = unscoped_api_key
-    headers: dict[str, str] = {} if switched else dict(configured_headers or {})
-
-    # Fill missing base/key/headers from a saved login. Normally gated by
-    # ``use_saved_login``, but a prefix that ROUTED because of its saved login
-    # must also carry that login's credentials even when the caller (the live
-    # REPL state path) otherwise opts out — the route only exists because of it.
-    saved = None
-    if provider_id is not None:
-        if use_saved_login:
-            saved = _saved_login(provider_id)
-        elif prefix_login is not None and provider_id == parsed_provider_id:
-            # Pinned, switched or unpinned alike: the login is why this routed.
-            saved = prefix_login
-    if saved is not None:
+    at = _Point()
+    sources: dict[str, str] = {}
+    for ask in asks:
+        before, at = at, _step(at, ask, source, sources)
+        for key, name in FIELDS.items():
+            value = getattr(at, name)
+            if not value or (key == "API_KEY" and not ask.api_key and value != before.api_key):
+                sources.pop(key, None)
+            elif getattr(ask, name) or value != getattr(before, name):
+                sources[key] = ask.source
+    if at.unlogged is not None:
+        # The model id goes on as it was asked for, with no provider.
+        return ModelRoute(at.model, None, at.base_url, at.api_key, at.headers, unlogged=at.unlogged, sources=sources)
+    model, base_url, api_key, headers = at.model, at.base_url, at.api_key, at.headers
+    stock = sources.get("MODEL") == STOCK
+    if stock and at.general and at.provider_id:
+        # js's own default model does not claim the general key.
+        api_key = None
+    if (saved := _saved_login(at.provider_id)) is not None:
         base_url = base_url or saved.provider_base_url
         api_key = api_key or saved.provider_api_key
-        if not headers:
-            headers = dict(saved.provider_headers)
+        headers = headers or dict(saved.provider_headers)
+    if (provider := providers.get_provider(at.provider_id)) is not None:
+        base_url = providers.provider_base_url(provider, base_url, source)
+        api_key = providers.provider_api_key(provider, api_key, source)
+        if stock and not at.exact:
+            model = providers.provider_model(provider, None, source) or model
+    return ModelRoute(model, at.provider_id, base_url, api_key, headers, sources=sources)
 
-    provider_def = prefix_provider if routes_by_prefix else providers.get_provider(provider_id)
-    transport = provider_def.transport if provider_def is not None else None
-    if provider_def is not None:
-        base_url = providers.provider_base_url(provider_def, base_url, source)
-        api_key = providers.provider_api_key(provider_def, api_key, source)
-        if not explicit_model and parsed_provider_id is None:
-            model = providers.provider_model(provider_def, None, source) or model
 
-    return ModelRoute(
-        model=model,
-        provider_id=provider_id,
-        base_url=base_url,
-        api_key=api_key,
-        headers=headers,
-        transport=transport,
-    )
+def require(route: ModelRoute) -> ModelRoute:
+    """``route``, or `ProviderNotLoggedInError` naming the provider it lacks a login for."""
+    if route.unlogged is not None:
+        raise ProviderNotLoggedInError(not_logged_in_message(route.unlogged))
+    return route
+
+
+def asks_of(cfg: Any) -> tuple[Ask, ...]:
+    """The asks ``cfg``'s route came from; for a Config put on a settled route,
+    that route as one ask."""
+    asks = getattr(cfg, "asks", ())
+    if asks:
+        return asks
+    headers = getattr(cfg, "provider_headers", None)
+    return (Ask(STOCK, model=cfg.model, provider_id=getattr(cfg, "provider_id", None),
+                base_url=getattr(cfg, "provider_base_url", None), api_key=getattr(cfg, "provider_api_key", None),
+                headers=dict(headers) if headers else None, whole=True, pins=False),)
+
+
+def whole_model(cfg: Any) -> bool:
+    """Whether ``cfg.model`` was given as its endpoint's own id (`Ask.whole`):
+    by a -u URL, a resumed session or the picker."""
+    named = [ask for ask in getattr(cfg, "asks", ()) if ask.model]
+    return bool(named) and named[-1].whole

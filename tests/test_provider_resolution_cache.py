@@ -33,30 +33,34 @@ def _count_calls(monkeypatch, module, name):
 def test_catalog_is_read_once_while_unchanged(monkeypatch):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
-    first = providers._dynamic_login_providers()
-    assert providers._dynamic_login_providers() is first
+    first = providers._catalog_providers()
+    assert providers._catalog_providers() is first
     assert providers.normalize_provider_id("groq") == "groq"
     assert len(reads) == 1
 
 
-def test_catalog_is_read_again_when_its_files_change(monkeypatch):
+def test_catalog_is_read_again_when_a_refresh_replaces_it(monkeypatch, tmp_path):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
-    providers._dynamic_login_providers()
-    status = model_metadata._status_file_path()
-    stamp = os.stat(status)
-    os.utime(status, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000))
-    providers._dynamic_login_providers()
-    assert len(reads) == 2
+    providers._catalog_providers()
+    refreshed = tmp_path / "refreshed.sqlite"
+    refreshed.write_bytes(paths.model_catalog_db_path().read_bytes())
+    monkeypatch.setattr(paths, "model_catalog_db_path", lambda: refreshed)
+    providers._catalog_providers()
+    newer = tmp_path / "newer.sqlite"
+    newer.write_bytes(refreshed.read_bytes())
+    os.replace(newer, refreshed)
+    providers._catalog_providers()
+    assert len(reads) == 3
 
 
 def test_catalog_is_rechecked_after_the_recheck_interval(monkeypatch):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
-    providers._dynamic_login_providers()
+    providers._catalog_providers()
     later = time.monotonic() + 3600
     monkeypatch.setattr(providers.time, "monotonic", lambda: later)
-    providers._dynamic_login_providers()
+    providers._catalog_providers()
     assert len(reads) == 2
 
 
@@ -120,10 +124,10 @@ def test_catalog_failure_degrades_to_no_dynamic_providers_and_retries(monkeypatc
         raise RuntimeError("catalog refresh failed: offline")
 
     monkeypatch.setattr(model_metadata, "ensure_fresh_catalog", offline)
-    assert providers._dynamic_login_providers() == ()
+    assert providers._catalog_providers() == {}
     assert providers.normalize_provider_id("mylocal") in (None, "mylocal")
     assert providers.get_provider("anthropic") is not None
-    providers._dynamic_login_providers()
+    providers._catalog_providers()
     assert len(calls) >= 2
     monkeypatch.undo()
 
@@ -132,5 +136,5 @@ def test_catalog_alias_rows_are_not_listed_twice(monkeypatch):
     """models.dev `xiaomi` is the builtin mimo's alias; it must not appear as a
     second login row that silently becomes mimo."""
     monkeypatch.setattr(providers, "_dynamic", None)
-    ids = {provider.id.lower() for provider in providers._dynamic_login_providers()}
+    ids = {provider.id.lower() for provider in providers._catalog_providers().values()}
     assert not ids & set(providers._ALIAS)

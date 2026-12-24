@@ -180,11 +180,6 @@ class _Run:
         self.state = ReplState(
             system=settled.system,
             messages=opened.messages,
-            model=cfg.model,
-            provider_id=cfg.provider_id,
-            provider_base_url=cfg.provider_base_url,
-            provider_api_key=cfg.provider_api_key,
-            provider_headers=dict(cfg.provider_headers),
             settings=cfg.settings,
             events=standalone_hooks.table(cfg, config_files(cfg.project_dir or Path.cwd(), inputs.sources)),
         )

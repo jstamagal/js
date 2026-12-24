@@ -117,12 +117,12 @@ def resume_command(cfg: Config, state: ReplState) -> str | None:
     if (cfg.session_file == Path(os.devnull) or not state.messages
             or session_catalog.read_only(cfg.session_file) is not None):
         return None
-    return run_assembly.resume_command(state.config_for_route(cfg), explicit_endpoint=state.explicit_endpoint)
+    return run_assembly.resume_command(state.config_for_turn(cfg), explicit_endpoint=state.explicit_endpoint)
 
 
 def herdr_tokens(cfg: Config, state: ReplState) -> dict[str, str | None]:
     """What a Herdr agent row can show of this run as `$model` and `$agent`."""
-    return {"model": state.model if isinstance(state.model, str) else None, "agent": cfg.agent_id}
+    return {"model": state.route(cfg).model, "agent": cfg.agent_id}
 
 
 def herdr_chat(cfg: Config) -> tuple[str, str] | None:
@@ -141,17 +141,6 @@ def print_exit_summary(cfg: Config, state: ReplState) -> None:
             resume=resume_command(cfg, state)):
         return
     print_resume_hint(cfg, state)
-
-
-def _sync_provider_delta_from_live_settings(
-    state: ReplState,
-    before: tuple[str | None, str | None, str | None],
-    after: tuple[str | None, str | None, str | None],
-) -> None:
-    changed_keys = [key for key, was, now in zip(("PROVIDER", "BASE_URL", "API_KEY"), before, after, strict=True)
-                    if was != now]
-    if changed_keys:
-        repl_state.sync_provider_from_live_settings(state, changed_keys)
 
 
 # The session `/session` chose, run once the REPL has closed: {"target"}.
@@ -232,7 +221,7 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
         *([motd.lines_for_scrollback(text.rstrip("\r\n")) + motd.RESET] if text else []),
         msgs.STARTUP_TITLE.line(),
         msgs.STARTUP_AGENT.line(agent=cfg.agent_id),
-        msgs.STARTUP_MODEL.line(model=state.model),
+        msgs.STARTUP_MODEL.line(model=state.route(cfg).model),
         msgs.STARTUP_PROMPT.line(prompt=", ".join(map(str, cfg.prompts_dir)) if isinstance(cfg.prompts_dir, tuple) else cfg.prompts_dir),
         msgs.STARTUP_MEMORY.line(memory=cfg.session_file),
         *_isolation_lines(),
@@ -254,13 +243,11 @@ def _prompt_origin(cfg: Config) -> prompt_history.Origin:
 
 
 def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
-                system: str | None = None, model: str | None = None,
-                live_settings: dict | None = None, tool_registry=None) -> ReplState:
+                system: str | None = None, live_settings: dict | None = None, tool_registry=None) -> ReplState:
     """The REPL's live state for one session.
 
-    ``model`` is a --model flag value; without one the session runs on
-    ``cfg.model``. Unset arguments come from ``cfg`` and ``prompt_spec``: the
-    session file's replayed messages, the agent's system prompt, a copy of the
+    It runs on ``cfg``'s route. Unset arguments come from ``cfg`` and
+    ``prompt_spec``: the session file's replayed messages, the agent's system prompt, a copy of the
     configured settings, and the configured registry narrowed to the agent's
     tool selectors. The state's event hooks dispatch into this state."""
     if messages is None:
@@ -280,17 +267,6 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     state = ReplState(
         messages=messages,
         system=system,
-        model=model if model is not None else cfg.model,
-        # A --model flag never lands in the settings store, so /set annotates
-        # `MODEL = ... (live: --model flag)` from here; agent.yaml's `model:`
-        # is recorded the same way.
-        model_source="--model flag" if model is not None else (
-            f"agent {cfg.agent_id}" if P.agent_model_applies(cfg, prompt_spec, None) else None),
-        provider_id=cfg.provider_id,
-        provider_base_url=cfg.provider_base_url,
-        provider_api_key=cfg.provider_api_key,
-        has_unscoped_api_key=getattr(cfg, "has_unscoped_api_key", False),
-        provider_headers=dict(getattr(cfg, "provider_headers", {}) or {}),
         settings=live_settings,
         prompt_spec=prompt_spec,
         events=event_hooks,
@@ -505,8 +481,6 @@ async def _do_turn(cfg, state, telemetry, user_message, turn_cfg, steer=None, no
     """
     prior_request = runtime.T.STOCK_CONTEXT.cached_request
     try:
-        before_turn_model = repl_state.model_from_live_settings(state.settings)
-        before_turn_provider = repl_state.provider_from_live_settings(state.settings)
         before_turn_lock = settings.live_bool_setting(
             state.settings, ("SUBAGENT_MODEL_LOCK",), cfg.lock_subagent_model
         )
@@ -527,11 +501,6 @@ async def _do_turn(cfg, state, telemetry, user_message, turn_cfg, steer=None, no
             steer=steer,
             checkpoint=lambda: _persist_turn_messages(turn_cfg, state.messages),
         )
-        after_turn_model = repl_state.model_from_live_settings(state.settings)
-        if after_turn_model != before_turn_model:
-            repl_state.sync_model_from_live_settings(state)
-        after_turn_provider = repl_state.provider_from_live_settings(state.settings)
-        _sync_provider_delta_from_live_settings(state, before_turn_provider, after_turn_provider)
         after_turn_lock = settings.live_bool_setting(
             state.settings, ("SUBAGENT_MODEL_LOCK",), cfg.lock_subagent_model
         )
@@ -865,8 +834,8 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
     In a subagent's window it is that subagent's: its model, agent, session
     and turn."""
     context = runtime.T.STOCK_CONTEXT
-    provider = state.provider_id or cfg.provider_id
-    model = state.model or cfg.model
+    route = state.route(cfg)
+    provider, model = route.provider_id, route.model
     agent_id, session_file = cfg.agent_id, cfg.session_file
     effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
     windows = state.windows
@@ -1512,7 +1481,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         cfg, prompt_spec,
         messages=opened.messages,
         system=settled.system,
-        model=None if cfg.literal_model and resumed.from_stamp else args.model,
         live_settings=live_settings,
         tool_registry=settled.registry,
     )
@@ -1524,7 +1492,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.pending_notes += opened.reminders
     files = config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources)
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
-    repl_settings_commands.mark_saved(state)
+    repl_settings_commands.mark_saved(state, cfg)
     state.settings_watch = settings_watch.SettingsWatch(files)
     session = Repl(cfg, state, prompt_spec, history,
                    _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources,

@@ -166,12 +166,12 @@ class Collected:
     def value(self, entry: Entry) -> Any:
         if entry.fset:
             return self.fset.get(entry.name, "")
-        return _s.get_dotted(self.settings, entry.spec.path, None)
+        return self.settings.get(entry.spec.key)
 
 
 def _values(settings: dict) -> dict[str, Any]:
     """Every setting and /fset entry as it is now, by name."""
-    values = {spec.key: _s.get_dotted(settings, spec.path, REMOVE) for spec in _s.REGISTRY}
+    values = {spec.key: settings.get(spec.key, REMOVE) for spec in _s.REGISTRY}
     # A layer changes a map in place.
     values = {key: copy.deepcopy(value) if isinstance(value, dict) else value for key, value in values.items()}
     set_here = fset.overrides()
@@ -201,7 +201,7 @@ def collect(cwd: Path | None = None) -> Collected:
     for spec in _s.REGISTRY:
         value = setting_layers.env_value(spec, os.environ, REMOVE)
         if value is not REMOVE:
-            _s.set_dotted(settings, spec.path, value)
+            settings[spec.key] = value
             sources[spec.key] = "env"
     shown = {name: fset.lookup(name) or "" for name in fset.FIXED}
     return Collected(settings, shown, sources, warnings)

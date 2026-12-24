@@ -26,15 +26,8 @@ def saved(monkeypatch):
 
 
 @pytest.mark.parametrize("configured", [None, "anthropic", "openai"])
-@pytest.mark.parametrize("use_saved_login", [False, True])
-@pytest.mark.parametrize("prefix_overrides", [False, True])
-def test_registered_prefix_keeps_complete_authority_tuple(saved, configured, use_saved_login, prefix_overrides):
-    route = routing.resolve_model_route(
-        "openai/gpt-5", configured_provider_id=configured,
-        configured_base_url=OLD[0], configured_api_key=OLD[1], configured_headers=OLD[2],
-        env={}, use_saved_login=use_saved_login,
-        prefix_overrides_provider=prefix_overrides,
-    )
+def test_registered_prefix_keeps_complete_authority_tuple(saved, configured):
+    route = routing.require(routing.resolve([routing.Ask("flag", model='openai/gpt-5', provider_id=configured, base_url=OLD[0], api_key=OLD[1], headers=OLD[2])], env={}))
     assert route.model == "gpt-5"
     assert route.provider_id == "openai"
     expected = OLD if configured == "openai" else (
@@ -44,11 +37,7 @@ def test_registered_prefix_keeps_complete_authority_tuple(saved, configured, use
 
 @pytest.mark.parametrize("configured", [None, "openai"])
 def test_unrecognized_slashy_gateway_model_does_not_change_authority(saved, configured):
-    route = routing.resolve_model_route(
-        "unregistered-organization/weights", configured_provider_id=configured,
-        configured_base_url=OLD[0], configured_api_key=OLD[1], configured_headers=OLD[2],
-        env={}, explicit_model=True, prefix_overrides_provider=True,
-    )
+    route = routing.require(routing.resolve([routing.Ask("flag", model='unregistered-organization/weights', provider_id=configured, base_url=OLD[0], api_key=OLD[1], headers=OLD[2])], env={}))
     assert route.model == "unregistered-organization/weights"
     assert route.provider_id == configured
     assert (route.base_url, route.api_key, route.headers) == OLD
@@ -67,18 +56,12 @@ def test_a_run_routed_by_prefix_off_an_anonymous_endpoint_carries_the_login(monk
 @pytest.mark.parametrize("login_lookup", [lookup, lambda _: None])
 def test_key_only_configuration_routes_the_named_provider(monkeypatch, login_lookup):
     monkeypatch.setattr(routing, "_saved_login", login_lookup)
-    route = routing.resolve_model_route(
-        "openai/gpt-5", unscoped_api_key="per-run-key",
-        explicit_model=True, prefix_overrides_provider=True, env={},
-    )
+    route = routing.require(routing.resolve([routing.Ask("flag", model='openai/gpt-5', api_key='per-run-key')], env={}))
     assert (route.provider_id, route.model, route.api_key) == ("openai", "gpt-5", "per-run-key")
 
 
 def test_switching_away_from_a_provider_drops_its_key_even_without_a_base_url(saved):
-    route = routing.resolve_model_route(
-        "openai/gpt-5", configured_provider_id="anthropic", configured_api_key="old-key",
-        explicit_model=True, prefix_overrides_provider=True, env={},
-    )
+    route = routing.require(routing.resolve([routing.Ask("flag", model='openai/gpt-5', provider_id='anthropic', api_key='old-key')], env={}))
     assert route.api_key == LOGIN.provider_api_key
 
 
@@ -94,9 +77,7 @@ def test_invocation_api_key_overrides_saved_key(monkeypatch, tmp_path):
 
 
 def test_implicit_model_does_not_claim_an_unbound_key(saved):
-    route = routing.resolve_model_route(
-        "openai/gpt-5", unscoped_api_key="unbound-key", env={},
-    )
+    route = routing.require(routing.resolve([routing.Ask("stock", model='openai/gpt-5', api_key='unbound-key')], env={}))
     assert route.api_key == LOGIN.provider_api_key
 
 @pytest.mark.parametrize("model_source", ["env", "extra", "flag"])
@@ -270,12 +251,11 @@ def test_model_picker_preserves_credential_scope(monkeypatch, tmp_path, switch_p
     monkeypatch.setenv("JS_API_KEY", "synthetic-shared")
     cfg = from_env(save_session=False, cwd=tmp_path)
     state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
-    selected = {"provider_id": "openai" if switch_provider else state.provider_id,
-                "provider_base_url": LOGIN.provider_base_url if switch_provider else state.provider_base_url,
-                "provider_api_key": LOGIN.provider_api_key if switch_provider else state.provider_api_key,
+    selected = {"provider_id": "openai" if switch_provider else cfg.provider_id,
+                "provider_base_url": LOGIN.provider_base_url if switch_provider else cfg.provider_base_url,
+                "provider_api_key": LOGIN.provider_api_key if switch_provider else cfg.provider_api_key,
                 "model": "pick"}
     monkeypatch.setattr(repl_model_commands.picker, "pick_model", lambda **kwargs: selected)
     repl_model_commands.COMMANDS["model"].run("", state, cfg)
     repl_model_commands.COMMANDS["model"].run("next", state, cfg)
     assert state.config_for_turn(cfg).provider_api_key == selected["provider_api_key"]
-    assert state.has_unscoped_api_key is (not switch_provider)

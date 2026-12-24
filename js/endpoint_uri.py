@@ -18,7 +18,8 @@ the last colon is the key when the shared secret detector
 (``js/secret_patterns.py``) calls it a secret or it is a UUID, which some
 servers hand out as keys; otherwise it is part of the
 model, so ``:free``, ``:27b`` and ``:Q4_K_M`` stay in the model id. With no
-key, the key is ``JS_API_KEY`` when set, else ``ENDPOINT_DEFAULT_KEY``. With
+key, the key is ``JS_API_KEY`` when set, else the configured ``API_KEY`` when it
+goes with no provider or URL, else ``ENDPOINT_DEFAULT_KEY``. With
 no ``@``, the model is ``JS_MODEL``.
 """
 
@@ -153,6 +154,14 @@ def _env(env: Mapping[str, str], key: str) -> str | None:
     return None
 
 
+def _general_key(settings: dict | None) -> str:
+    """The key for an endpoint named without one: ``settings``' API_KEY when
+    it was set for no provider or URL, else ENDPOINT_DEFAULT_KEY."""
+    held = settings or {}
+    general = None if held.get("PROVIDER") or held.get("BASE_URL") else held.get("API_KEY")
+    return general or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
+
+
 def parse(spec: str, *, settings: dict | None = None, env: Mapping[str, str] | None = None) -> EndpointSpec:
     """The ``-u`` spec as the four settings it sets. The flag beats
     ``JS_MODEL`` and ``JS_API_KEY``; each fills only what the URL leaves out."""
@@ -161,10 +170,7 @@ def parse(spec: str, *, settings: dict | None = None, env: Mapping[str, str] | N
     model = url.model or _env(env, "MODEL")
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL.format(spec=shown(spec.strip())))
-    generic_key = None
-    if settings and not (settings.get("PROVIDER") or settings.get("BASE_URL")):
-        generic_key = settings.get("API_KEY")
-    api_key = url.api_key or _env(env, "API_KEY") or generic_key or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
+    api_key = url.api_key or _env(env, "API_KEY") or _general_key(settings)
     return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=url.provider_id)
 
 
@@ -189,7 +195,7 @@ def from_env(env: Mapping[str, str], *, settings: dict | None = None) -> Endpoin
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_ENV_NO_MODEL.format())
     provider = url.provider_id if url.wire or not env_provider else env_provider
-    api_key = url.api_key or env_key or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
+    api_key = url.api_key or env_key or _general_key(settings)
     return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=provider)
 
 

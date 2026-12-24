@@ -4,6 +4,7 @@ the provider's models and `refresh` of the model catalog."""
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from . import (
@@ -15,10 +16,9 @@ from . import (
     picker,
     providers,
     routing,
-    settings,
 )
 from .config import Config
-from .repl_state import Command, ReplState
+from .repl_state import Command, ReplState, ask_route
 from .session_catalog import record_model_switch
 
 
@@ -29,71 +29,39 @@ def live_stamp(cfg: Config, state: ReplState) -> dict:
     return M.stamp_for(turn.model, turn.provider_id, turn.reasoning_effort)
 
 
-def _set_model_via_route(state: ReplState, model_value: str) -> None:
-    """A saved login or unscoped API_KEY authorizes a prefixed model switch.
-    Without either, a prefixed id stays on the current route."""
-    unscoped_key = state.settings.get("API_KEY") if state.has_unscoped_api_key else None
-    parsed_provider_id, _parsed_model = providers.parse_model_prefix(model_value)
-    prefix_login = routing._saved_login(parsed_provider_id) if parsed_provider_id is not None else None
-    state.model_source = "/model command"
-    if parsed_provider_id is not None and prefix_login is None and not unscoped_key:
-        state.model = model_value
-        return
-
-    route = routing.resolve_model_route(
-        model_value,
-        configured_provider_id=state.provider_id,
-        configured_base_url=state.provider_base_url,
-        configured_api_key=state.provider_api_key,
-        unscoped_api_key=unscoped_key,
-        configured_headers=state.provider_headers,
-        env=os.environ,
-        explicit_model=True,
-        prefix_overrides_provider=parsed_provider_id is not None,
-        use_saved_login=parsed_provider_id is not None,
-    )
-    if (state.provider_id, state.provider_base_url) != (route.provider_id, route.base_url):
-        state.route_overrides.clear()
-    state.model = route.model
-    state.provider_id = route.provider_id
-    state.provider_base_url = route.base_url
-    state.provider_api_key = route.api_key
-    state.provider_headers = dict(route.headers)
+def switch(state: ReplState, cfg: Config, change: Callable[[], None]) -> dict:
+    """Run ``change``, which may move the chat to another model, provider or
+    effort. The chat records a move, so a resume comes back on it before any
+    turn ran there. Returns the stamp of a turn that would start now."""
+    previous = live_stamp(cfg, state)
+    change()
+    stamp = live_stamp(cfg, state)
+    if stamp != previous and cfg.session_file != Path(os.devnull):
+        record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
+    return stamp
 
 
-def _pick_model_into_state(state: ReplState) -> bool:
+def asked_model(arg: str, route: routing.ModelRoute) -> routing.Ask | None:
+    """What `/model ARG` asks of a chat on ``route``; with no argument, the
+    row chosen in the picker, None when it is left without one."""
+    if arg:
+        return routing.Ask("/model command", model=arg, here=True)
     selected = picker.pick_model(
-        provider_id=state.provider_id,
-        provider_base_url=state.provider_base_url,
-        provider_api_key=state.provider_api_key,
-        provider_headers=state.provider_headers,
-        model=state.model,
+        provider_id=route.provider_id,
+        provider_base_url=route.base_url,
+        provider_api_key=route.api_key,
+        provider_headers=route.headers,
+        model=route.model,
     )
     if not selected:
-        return False
-    if state.provider_id != selected["provider_id"]:
-        state.route_overrides = {"PROVIDER"}
-        state.has_unscoped_api_key = False
-    state.provider_id = selected["provider_id"]
-    state.provider_base_url = selected.get("provider_base_url")
-    state.provider_api_key = selected.get("provider_api_key")
-    state.provider_headers = dict(selected.get("provider_headers") or {})
-    state.model = selected["model"]
-    chosen = providers.qualified_model_id(selected.get("provider_id"), selected["model"])
-    settings.set_dotted(state.settings, ("MODEL",), chosen)
-    state.model_source = None  # the store now holds the pick; /save writes it
-    return True
+        return None
+    return routing.Ask(
+        routing.PICK, model=selected["model"], whole=True, pins=False, provider_id=selected["provider_id"],
+        base_url=selected.get("provider_base_url"), api_key=selected.get("provider_api_key"),
+        headers=dict(selected.get("provider_headers") or {}))
 
 
-def select_model(arg: str, state: ReplState) -> bool:
-    """Select a model on this chat's route, or open its picker for an empty argument."""
-    if not arg:
-        return _pick_model_into_state(state)
-    _set_model_via_route(state, arg)
-    return True
-
-
-def _list_models(arg: str, state: ReplState) -> str | None:
+def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
     """`/model list [N]`: the provider's models, the first 50 or N."""
     max_models = 50
     if arg:
@@ -101,13 +69,10 @@ def _list_models(arg: str, state: ReplState) -> str | None:
         if not word.isdecimal() or int(word) < 1:
             return msgs.MODELS_LIMIT_NOT_A_NUMBER.said(value=word)
         max_models = int(word)
-    provider_id = state.provider_id
-    provider_base_url = state.provider_base_url
-    provider_api_key = state.provider_api_key
-    if not provider_id:
+    if not route.provider_id:
         return msgs.NO_PROVIDER.said()
     try:
-        model_ids = logins.models_for_provider(provider_id, provider_base_url, provider_api_key)
+        model_ids = logins.models_for_provider(route.provider_id, route.base_url, route.api_key)
     except Exception as e:  # noqa: BLE001
         return msgs.MODELS_NOT_LISTED.said(error=f"{type(e).__name__}: {e}")
     for mid in model_ids[:max_models]:
@@ -136,7 +101,7 @@ def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
 
     if names_no_model(arg):
         verb, rest = jsrc_line.first_word(arg)
-        return _list_models(rest, state) if verb == "list" else _refresh_model_catalog(rest)
+        return _list_models(rest, state.route(cfg)) if verb == "list" else _refresh_model_catalog(rest)
     if state.windows is not None:
         return window_model(arg, state, cfg, state.windows.windows.main, pick=not arg)
     return main_model(arg, state, cfg)
@@ -144,14 +109,15 @@ def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
                pick: bool = True) -> None:
-    previous = live_stamp(cfg, state)
-    changing = bool(arg) or pick
-    if changing and not select_model(arg, state):
-        return
-    stamp = live_stamp(cfg, state) if changing else previous
-    if stamp != previous and cfg.session_file != Path(os.devnull):
-        # A resume comes back on the switched-to model before any turn ran on it.
-        record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
+    if arg or pick:
+        if (ask := asked_model(arg, state.route(cfg))) is None:
+            return
+        if ask.source == routing.PICK:
+            # The store holds a pick, so /save writes it.
+            state.settings["MODEL"] = providers.qualified_model_id(ask.provider_id, ask.model)
+        stamp = switch(state, cfg, lambda: ask_route(state, cfg, (*state.typed, ask)))
+    else:
+        stamp = live_stamp(cfg, state)
     model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
     if number is None:
         msgs.say(msgs.MODEL_SET, model=model)

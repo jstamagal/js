@@ -61,14 +61,9 @@ class SettingsWatch:
         return {path: _stamp(path) for path in self.watched}
 
     def _collect(self) -> tuple[dict, dict[str, str]]:
-        """What the files give now, the live /fset entries and banner left as they are."""
-        banner = msgs.BANNER
-        try:
-            with fset.held():
-                found = setting_layers.collect_again(self.paths)
-                return found, fset.overrides()
-        finally:
-            msgs.set_banner(banner)
+        """What the files give now."""
+        with setting_layers.aside():
+            return setting_layers.collect_again(self.paths), fset.overrides()
 
     def saw_own_write(self) -> None:
         """js wrote a settings file itself (`/save`): what is in the files now
@@ -93,7 +88,7 @@ class SettingsWatch:
         except (FileNotFoundError, ValueError) as exc:
             return Reload(paths=changed, error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
         keys = [spec.key for spec in _s.REGISTRY
-                if _s.get_dotted(found, spec.path, _MISSING) != _s.get_dotted(self._settings, spec.path, _MISSING)]
+                if found.get(spec.key, _MISSING) != self._settings.get(spec.key, _MISSING)]
         names = {name: entries.get(name) for name in set(entries) | set(self._entries)
                  if entries.get(name) != self._entries.get(name)}
         self._settings, self._entries = found, entries

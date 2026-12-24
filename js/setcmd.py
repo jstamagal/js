@@ -55,23 +55,7 @@ def _empty_display(spec: _s.SettingSpec) -> str:
 def masks_secrets(settings: dict | None) -> bool:
     """True when ``settings``' PARANOID_MODE hides secret values."""
 
-    return paranoid.masks(paranoid.read(_s.get_dotted(settings or {}, ("PARANOID_MODE",))))
-
-
-def masked_store(settings: dict, *, masked: bool) -> dict:
-    """A copy of ``settings`` for printing or a snapshot: each secret
-    setting's value rendered as `render_value` shows it when ``masked``."""
-    out = copy.deepcopy(settings)
-    if not masked:
-        return out
-    for spec in _s.REGISTRY:
-        if not spec.secret:
-            continue
-        missing = object()
-        value = _s.get_dotted(out, spec.path, missing)
-        if value is not missing:
-            _s.set_dotted(out, spec.path, render_value(spec, value, masked=True))
-    return out
+    return paranoid.masks(paranoid.read((settings or {}).get("PARANOID_MODE")))
 
 
 def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
@@ -219,10 +203,10 @@ def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
         value, error = setting_values.coerce_value(spec, raw)
         if error is not None:
             return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=spec.key, error=error))
-        if _events.current_call() is not None and _s.get_dotted(settings, spec.path, _UNSET) == value:
+        if _events.current_call() is not None and settings.get(spec.key, _UNSET) == value:
             # An `on` handler that sets what is already set says nothing.
             return CommandResult(handled=True)
-        _s.set_dotted(settings, spec.path, value)
+        settings[spec.key] = value
         if spec.key == "BANNER":
             # The confirmation already speaks under the new banner.
             msgs.set_banner(str(value))
@@ -254,20 +238,6 @@ def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
     )
 
 
-def _delete_dotted(settings: dict, path: tuple[str, ...]) -> bool:
-    """Remove ``path`` from ``settings`` if present. Returns True if it existed."""
-    cursor = settings
-    for part in path[:-1]:
-        nxt = cursor.get(part) if isinstance(cursor, dict) else None
-        if not isinstance(nxt, dict):
-            return False
-        cursor = nxt
-    if isinstance(cursor, dict) and path and path[-1] in cursor:
-        del cursor[path[-1]]
-        return True
-    return False
-
-
 def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, columns: int | None = None,
                 said: bool = True) -> CommandResult:
     """`set -<key>` — clear a setting. With ``baseline`` (the layers below this
@@ -275,7 +245,7 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, colum
     hold is removed from ``settings``."""
     spec = _s.spec_for(key)
     if spec is not None:
-        key, path = spec.key, spec.path
+        key, path = spec.key, (spec.key,)
     else:
         # Besides a setting, only an entry of a map setting can be unset.
         key = _s.child_key(key)
@@ -285,9 +255,10 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, colum
         path = tuple(key.split("."))
     before = _s.get_dotted(settings, path, _UNSET)
     after = _s.get_dotted(baseline or {}, path, _UNSET)
-    _delete_dotted(settings, path)
     if after is not _UNSET:
         _s.set_dotted(settings, path, copy.deepcopy(after))
+    elif before is not _UNSET:
+        del _s.get_dotted(settings, path[:-1])[path[-1]]
     if key == "BANNER":
         msgs.set_banner(str(_s.knob(settings, "BANNER")))
     changed = before != after
