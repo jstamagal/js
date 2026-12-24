@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A turn does not wait for the disk.** The chat is written at once and synced in the background; a sync that failed is reported at the next save.
+
 - **A prompt over 100k tokens is charged at its long-prompt price** where the model has one. The price list has them under a new key, which js did not read.
 
 - **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.

@@ -901,10 +901,11 @@ newest title is the session's name in `--list-sessions --json`.
 - unknown kinds
 - messages whose role is not `user`, `assistant`, `tool`, or `system`
 
-The writer uses `fcntl` locks and `fsync`. Bookkeeping records (usage, the
-prompt seen, the turn mode, the tool list) and all but the last message of a
-save are written without an fsync of their own: the next message's covers the
-whole file.
+The writer uses `fcntl` locks and `fsync`. The fsync follows on a thread of
+its own, so a turn does not wait for the disk; one that failed is raised by
+the file's next save. Bookkeeping records (usage, the prompt seen, the turn
+mode, the tool list) and all but the last message of a save are written
+without an fsync of their own: the next message's covers the whole file.
 
 ## Control Marks
 

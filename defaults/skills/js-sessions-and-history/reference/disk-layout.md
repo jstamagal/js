@@ -58,7 +58,7 @@ and makes a fresh one (`-a` also tars it).
 
 | entry | what it holds | written by |
 |---|---|---|
-| `session.jsonl` | the record: append-only JSONL, never rewritten. See `record-format.md` | `session_store.append` (exclusive flock + fsync); start records from `session_catalog`, messages and marks from `memory`, usage from `usage.charge` |
+| `session.jsonl` | the record: append-only JSONL, never rewritten. See `record-format.md` | `session_store.append` (exclusive flock, fsync on a thread of its own); start records from `session_catalog`, messages and marks from `memory`, usage from `usage.charge` |
 | `session.txt` | readable transcript: 4 header lines, a blank, then one `#NNNN HH:MM speaker text` row per message. Derived; never holds tool output | `session_text.refresh` after each write (while `SESSION_TEXT_AUTO_REFRESH` is on), atomic temp + `os.replace` |
 | `reads.json` | the read ledger behind read-before-write; also what compaction re-attaches | `toolkit/reads` |
 | `images/<sha256>` | hard links of `var/cache/images/<sha256>` (a copy across filesystems). Linked **before** the record naming it is appended | `media.link_into` |

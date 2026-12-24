@@ -4,9 +4,11 @@ not done, and no agent waits for another's disk or drawing."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import threading
 from types import SimpleNamespace
 
+import pytest
 from repl_driver import pane_on
 
 from js import (
@@ -129,7 +131,7 @@ def test_a_window_draws_while_another_holds_its_output():
         loop.close()
 
 
-def test_a_save_does_not_wait_for_another_chats_disk_sync(tmp_path, monkeypatch):
+def test_a_save_does_not_wait_for_the_disk(tmp_path, monkeypatch):
     syncing, release = threading.Event(), threading.Event()
 
     def slow_sync(_fd: int) -> None:
@@ -137,18 +139,33 @@ def test_a_save_does_not_wait_for_another_chats_disk_sync(tmp_path, monkeypatch)
         assert release.wait(10)
 
     monkeypatch.setattr(session_store.os, "fsync", slow_sync)
-    slow = threading.Thread(target=session_store.append, args=(tmp_path / "a" / "session.jsonl", {"role": "user"}))
-    slow.start()
+    chat = tmp_path / "a" / "session.jsonl"
+    session_store.append(chat, {"role": "user"})
     try:
         assert syncing.wait(5)
-        saved = threading.Thread(target=session_store.append, args=(tmp_path / "b" / "session.jsonl", {"role": "user"}),
-                                 kwargs={"sync": False})
+        saved = threading.Thread(target=session_store.append, args=(chat, {"role": "assistant"}))
         saved.start()
         saved.join(5)
         assert not saved.is_alive()
+        assert len(chat.read_text().splitlines()) == 2
     finally:
         release.set()
-        slow.join(10)
+        session_store._disk.submit(lambda: None).result(10)
+
+
+def test_a_failed_disk_sync_is_raised_by_the_next_save(tmp_path, monkeypatch):
+    def broken(_fd: int) -> None:
+        raise OSError(errno.EIO, "disk gone")
+
+    chat = tmp_path / "a" / "session.jsonl"
+    with monkeypatch.context() as patched:
+        patched.setattr(session_store.os, "fsync", broken)
+        session_store.append(chat, {"role": "user"})
+        session_store._disk.submit(lambda: None).result(10)
+    with pytest.raises(OSError, match="disk gone"):
+        session_store.append(chat, {"role": "assistant"})
+    session_store.append(chat, {"role": "assistant"})
+    assert len(chat.read_text().splitlines()) == 2
 
 
 def test_a_waiting_message_is_read_from_disk_once_and_handed_over_once(tmp_path, monkeypatch):

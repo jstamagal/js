@@ -47,6 +47,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -658,6 +659,22 @@ def _write(stream: IO[bytes], data: bytes) -> None:
         stream.seek(0, os.SEEK_END)
 
 
+# The thread that puts saved records on the disk, so a turn sends its next
+# request meanwhile, and what went wrong there, by `file_key`.
+_disk = ThreadPoolExecutor(1, "js-disk")
+_disk_errors: dict[str, OSError] = {}
+
+
+def _sync(session_file: Path, key: str) -> None:
+    try:
+        with open(session_file, "rb") as stream:
+            os.fsync(stream.fileno())
+    except FileNotFoundError:
+        pass    # deleted, or moved to the archive, which syncs its own copy
+    except OSError as error:
+        _disk_errors[key] = error
+
+
 def append(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> dict[str, Any]:
     """Append `record` to `session_file` (`append_all`); returns it as written."""
     return append_all(session_file, [record], sync=sync)[0]
@@ -665,13 +682,14 @@ def append(session_file: Path, record: dict[str, Any], *, sync: bool = True) -> 
 
 def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool = True) -> list[dict[str, Any]]:
     """Append `records` to `session_file` under its lock in one write, each
-    with a fresh id and its parent, and fsync, once the images they name are
-    linked into the chat's `images/` (`js.media`; OSError when one cannot
-    be). All of them are written or, when the write fails, none. Returns the
-    records as written. Records for os.devnull, the file of a session that is
-    not saved, are discarded. ``sync=False`` leaves the fsync to the next
-    append that has one, which covers the whole file: for bookkeeping a
-    message always follows."""
+    with a fresh id and its parent, once the images they name are linked into
+    the chat's `images/` (`js.media`; OSError when one cannot be). All of
+    them are written or, when the write fails, none. Returns the records as
+    written. Records for os.devnull, the file of a session that is not saved,
+    are discarded. The fsync follows on a thread of its own; one that failed
+    is raised by the file's next append, which writes nothing. ``sync=False``
+    leaves it to the next append that has one, which covers the whole file:
+    for bookkeeping a message always follows."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
         return [dict(record) for record in records]
@@ -681,7 +699,10 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
         # The images first: a record must never be durable while its image is not.
         media.link_into(chat_of(session_file), parts)
     with journal(session_file, create=True) as stream:
-        chain, size = _chain(file_key(str(session_file)), stream)
+        key = file_key(str(session_file))
+        if key in _disk_errors:
+            raise _disk_errors.pop(key)
+        chain, size = _chain(key, stream)
         written, leaf = [], chain.leaf
         for record in records:
             record_id = new_id(chain.taken)
@@ -697,8 +718,6 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
                          for record in written)
         try:
             _write(stream, data)
-            if sync:
-                os.fsync(stream.fileno())
         except OSError:
             # Half a save must not stand: a rollback mark without the messages
             # that follow it would drop them on the next load.
@@ -707,6 +726,11 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
             raise
         chain.leaf = leaf
         chain.offset = size + len(data)
+    if sync:
+        try:
+            _disk.submit(_sync, session_file, key)
+        except RuntimeError:    # the interpreter is ending: its threads take no more work
+            _sync(session_file, key)
     return written
 
 
