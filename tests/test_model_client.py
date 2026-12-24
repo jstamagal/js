@@ -365,6 +365,20 @@ def test_stream_model_collects_text_reasoning_tool_calls_and_usage(monkeypatch):
     assert _pview(factory.kwargs["params"]) == {"max_tokens": 100}
 
 
+@pytest.mark.parametrize("first", [
+    ai.types.events.TextDelta(chunk="DONE", block_id="text"),
+    ai.types.events.ReasoningDelta(chunk="thinking", block_id="reasoning"),
+    ai.types.events.ToolDelta(chunk='{"q":"x"}', tool_call_id="tc1"),
+])
+def test_the_first_token_of_any_kind_starts_the_clock(monkeypatch, first):
+    _use_fake_stream(monkeypatch, [ai.types.events.StreamStart(), first, ai.types.events.StreamEnd()])
+    result = model_client.stream_model(
+        model_id="test", provider_id="openai", provider_base_url="http://localhost:11434/v1", provider_api_key="x",
+        messages=[ai.user_message("hi")], tools=None, max_output_tokens=100, reasoning_effort=None,
+        on_text=lambda _chunk: None)
+    assert result.first_token_s is not None and result.first_token_s <= result.elapsed_s
+
+
 def test_stream_model_passes_reasoning_effort(monkeypatch):
     factory = _use_fake_stream(monkeypatch, _text_events("ok"))
     model_client.stream_model(

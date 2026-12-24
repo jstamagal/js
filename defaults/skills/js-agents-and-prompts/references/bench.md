@@ -152,7 +152,7 @@ separates files between cases; it is not a sandbox.
   `max_tokens`, `ok`, `error`, `tools` (names in call order), `resumed`,
   `session` (`bench-.../<chat>`), `calls`, `ttft_s`, `wall_s`,
   `stream_s`, `output_tokens`, `prompt_tokens`, `cached_tokens`,
-  `tok_per_s`, `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
+  `tok_per_s` (from the first token to the last), `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
   `setup` has `name: "setup"`, `agent`, `ok`, `tools`, `session` and the same
   metrics; a run that set up several agents has a `setups` list instead.
 - `--stats-csv PATH`: case rows only, columns

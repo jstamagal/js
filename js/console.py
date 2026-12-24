@@ -21,6 +21,7 @@ from . import (
     network_display,
     output,
     screen_scrollback,
+    stats,
     text_layout,
     tool_display,
     toolkit as T,
@@ -343,7 +344,7 @@ def run_line_rows(fields: list[str]) -> list[str]:
 
 
 def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
-                      first_token_s: float | None, prompt_tokens: int, cached_tokens: int,
+                      first_token_s: float | None, generation_s: float, prompt_tokens: int, cached_tokens: int,
                       trace: bool | None = None, suppressed: bool = False) -> dict | None:
     """CALL_STATS's holes from a call_stats event's fields; None when js's
     views do not show this call's statistics."""
@@ -353,7 +354,8 @@ def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: 
             return None
     return {
         "label": f"{label}: " if label else "", "ms": int(elapsed_s * 1000), "finish": finish,
-        "tool_calls": tool_calls, "tokens": tokens, "tps": (tokens / elapsed_s) if elapsed_s > 0 else 0.0,
+        "tool_calls": tool_calls, "tokens": tokens,
+        "speed": f"  {tps:.0f} tok/s" if (tps := stats.rate(tokens, generation_s)) else "",
         "ttft": f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else "",
         "cache": (f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
                   if prompt_tokens > 0 and cached_tokens > 0 else ""),

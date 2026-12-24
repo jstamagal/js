@@ -120,9 +120,9 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
     assert captured[0] == 256 and captured[1] == 512 and captured[3] == 4096
     assert captured[2] is None
 
-    # Stats math: 20 tok over 0.5s stream = 40 tok/s; ttft surfaced.
+    # Stats math: 20 tok in the 0.45 s after the first one; ttft surfaced.
     assert rows["02-benchmark"]["output_tokens"] == 20
-    assert rows["02-benchmark"]["tok_per_s"] == 40.0
+    assert rows["02-benchmark"]["tok_per_s"] == pytest.approx(20 / 0.45, abs=0.001)
     assert rows["02-benchmark"]["ttft_s"] == 0.05
     assert rows["02-benchmark"]["ok"] is True
     # Each benchmark is a chat of its own in the run's directory, kind bench,

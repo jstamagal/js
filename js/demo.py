@@ -619,7 +619,7 @@ def draw_notices(stage: Stage) -> None:
 
 def _call_stats(stage: Stage, label: str) -> None:
     stage.emit("call_stats", label=label, elapsed_s=8.42, finish="tool_calls", tool_calls=3, tokens=1210,
-               first_token_s=0.81, prompt_tokens=48213, cached_tokens=41002, trace=None, suppressed=False)
+               first_token_s=0.81, generation_s=2.4, prompt_tokens=48213, cached_tokens=41002, trace=None, suppressed=False)
 
 
 _SECTION = re.compile(r"^# --- (.+?) -+$")

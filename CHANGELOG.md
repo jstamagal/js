@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Tokens per second count the time the model wrote**, from its first token to its last, reasoning and tool calls included. The wait for the first token was in it, so a slow start read as a slow model.
+
 - **A turn does not wait for the disk.** The chat is written at once and synced in the background; a sync that failed is reported at the next save.
 
 - **A prompt over 100k tokens is charged at its long-prompt price** where the model has one. The price list has them under a new key, which js did not read.

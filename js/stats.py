@@ -42,15 +42,20 @@ def _round(value: float | None) -> float | None:
     return round(value, 4) if isinstance(value, (int, float)) else None
 
 
+def rate(tokens: int, generation_s: float) -> float:
+    """Tokens a second while the model wrote: ``generation_s`` runs from its
+    first token to its last, so waiting for the first is not in it. 0.0 for
+    a reply that came in one piece, which says nothing about speed."""
+    return tokens / generation_s if generation_s >= 0.05 else 0.0
+
+
 def summarize_calls(call_stats: list[dict], *, wall_s: float | None = None) -> dict[str, Any]:
     """Fold a turn's per-call records into one summary row.
 
-    ttft is the first call that produced a visible-text token (a tool-first turn
-    streams no text on call 1, so we fall to the first call that did). All token
+    ttft is the first call's that produced a token. All token
     counts are cumulative across the turn's calls — prompt_tokens, cached_tokens,
     and output_tokens share one denominator so their ratios stay meaningful.
-    stream_s sums stream time; tok_per_s is total output over total stream time
-    (generation throughput, tool gaps excluded).
+    stream_s sums stream time; tok_per_s is `rate` over the turn's calls.
     """
     stream_s = sum((c.get("stream_s") or 0.0) for c in call_stats)
     output_tokens = sum(int(c.get("output_tokens") or 0) for c in call_stats)
@@ -65,7 +70,7 @@ def summarize_calls(call_stats: list[dict], *, wall_s: float | None = None) -> d
         "output_tokens": output_tokens,
         "prompt_tokens": prompt_tokens,
         "cached_tokens": cached_tokens,
-        "tok_per_s": _round(output_tokens / stream_s) if stream_s > 0 else 0.0,
+        "tok_per_s": _round(rate(output_tokens, sum((c.get("generation_s") or 0.0) for c in call_stats))),
         "finish_reason": call_stats[-1].get("finish_reason") if call_stats else None,
     }
 

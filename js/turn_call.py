@@ -37,6 +37,7 @@ from . import (
     provider_errors,
     retry,
     settings as _settings,
+    stats,
     stream_transport,
     tool_args,
     usage as usage_mod,
@@ -428,23 +429,24 @@ class ModelCaller:
             out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
         context.last_output_tokens = out_tokens
         self._status.settle(out_tokens)
+        generation_s = result.elapsed_s - (result.first_token_s or result.elapsed_s)
         if self._call_stats is not None:
             # Stream-isolated numbers (model_client clocks `ai.stream` itself,
             # free of run_turn's setup/bookkeeping) for honest tok/s and TTFT.
-            stream_s = result.elapsed_s or (time.time() - t0)
             self._call_stats.append({
                 "ttft_s": result.first_token_s,
                 "stream_s": result.elapsed_s,
+                "generation_s": generation_s,
                 "output_tokens": out_tokens,
                 "prompt_tokens": context.last_prompt_tokens,
                 "cached_tokens": context.last_cached_tokens,
-                "tok_per_s": (out_tokens / stream_s) if stream_s > 0 else 0.0,
+                "tok_per_s": stats.rate(out_tokens, generation_s),
                 "finish_reason": result.finish_reason,
                 "n_tool_calls": n_calls,
             })
         output.sink_of(self._telemetry).emit(output.event(
             "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=result.finish_reason, tool_calls=n_calls,
-            tokens=out_tokens, first_token_s=result.first_token_s,
+            tokens=out_tokens, first_token_s=result.first_token_s, generation_s=generation_s,
             prompt_tokens=context.last_prompt_tokens, cached_tokens=context.last_cached_tokens,
             trace=self._trace, suppressed=self._suppress))
         # Charged after its stats line, so a -p run's --cap meter follows it.

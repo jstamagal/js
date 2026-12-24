@@ -63,10 +63,9 @@ class ModelStreamResult:
     finish_reason: str  # "tool_calls" when tool_calls is non-empty, otherwise "stop"; incomplete streams use "incomplete:<reason>".
     assistant_message: ai.messages.Message
     # Wall-clock measured around `ai.stream` itself (isolated from run_turn's
-    # bookkeeping). first_token_s is time-to-first-*text*-token: js collects
-    # reasoning separately from on_text, and a tool-only turn streams no text,
-    # so it is None when the model emitted no visible text. elapsed_s is the full
-    # stream duration. Both default to 0/None so older constructors stay valid.
+    # bookkeeping). first_token_s is when the first token of any kind came,
+    # text, reasoning or a tool call, None when none did; elapsed_s is the
+    # full stream duration.
     first_token_s: float | None = None
     elapsed_s: float = 0.0
     provider_metadata: dict[str, Any] | None = None
@@ -417,6 +416,8 @@ async def _stream_async(
                     output_event = isinstance(event, _OUTPUT_EVENTS)
                     if not sees_request or (output_event and not first_byte):
                         alive()
+                    if output_event and first_token_s is None:
+                        first_token_s = time.perf_counter() - start
                     if output_event and call is not None:
                         # For a transport that cannot report its handshake.
                         call.connected()
@@ -424,8 +425,6 @@ async def _stream_async(
                     if isinstance(event_metadata, dict):
                         stream_provider_metadata = event_metadata
                     if isinstance(event, ai.events.TextDelta):
-                        if first_token_s is None:
-                            first_token_s = time.perf_counter() - start
                         on_text(event.chunk)
                     elif isinstance(event, ai.events.ReasoningDelta) and on_reasoning is not None:
                         on_reasoning(event.chunk)
