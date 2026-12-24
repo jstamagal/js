@@ -777,6 +777,10 @@ class Handler:
     eager: FilterOrBool = False
 
 
+# An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
+_esc_alone = Condition(lambda: not get_app().key_processor.input_queue)
+
+
 def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handler]) -> None:
     """Add each key sequence ``keymap`` gives an action to ``kb``, running that
     action's handler. Every action in ``keymap`` has one in ``handlers``."""
@@ -1001,8 +1005,7 @@ def build_app(
         "cancel_turn": Handler(
             _cancel_turn,
             has_focus(input_buffer) & ~is_searching & ~vi_insert_mode & (Condition(turn_active) | ~vi_mode),
-            # An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
-            eager=Condition(lambda: not get_app().key_processor.input_queue),
+            eager=_esc_alone,
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
@@ -1358,7 +1361,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     for _label, bindings in table:
         for keys_of, act in bindings:
             for sequence in keys_of:
-                kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: _press(act))
+                kb.add(*sequence, eager=_esc_alone if sequence == ("escape",) else False)(lambda event, act=act: _press(act))
     panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown,
                           agents.move))
 

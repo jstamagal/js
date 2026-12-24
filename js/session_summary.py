@@ -203,17 +203,15 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
         message = record.get("message")
         if not isinstance(message, dict):
             continue
-        ts = _ts(record)
         role = message.get("role")
-        if role == "assistant" and message.get("tool_calls") and ts is not None and ts >= since:
+        if role == "assistant" and message.get("tool_calls") and (ts := _ts(record)) is not None and ts >= since:
             batch = [ts, None]
             batches.append(batch)
             for call in message.get("tool_calls") or []:
                 if not isinstance(call, dict):
                     continue
                 function = call.get("function") or {}
-                pending[str(call.get("id"))] = (str(function.get("name") or "?"),
-                                                _arguments(function.get("arguments")), batch)
+                pending[str(call.get("id"))] = str(function.get("name") or "?"), function.get("arguments"), batch
         elif role == "tool":
             entry = pending.pop(str(message.get("tool_call_id")), None)
             if entry is None:
@@ -223,11 +221,13 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             count.calls += 1
             try:
-                failed = outcome_of(name, text, args).state == _outcome.ERROR
+                # What a call was asked matters only to one that failed, whose exit may be an answer.
+                failed = (outcome_of(name, text).state == _outcome.ERROR
+                          and outcome_of(name, text, _arguments(args)).state == _outcome.ERROR)
             except Exception:  # noqa: BLE001 - an unreadable result counts as come back
                 failed = False
             count.failed += failed
-            if ts is not None:
+            if (ts := _ts(record)) is not None:
                 batch[1] = ts if batch[1] is None else max(batch[1], ts)
     tool_s = sum(max(0.0, end - start) for start, end in batches if end is not None)
     return count, tool_s

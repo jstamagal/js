@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`/agent prompt` prints the prompt of the window it is typed in.** In a subagent's window it printed the main agent's; in a window with no chat yet it says so.
+
+- **Alt with a scroll key scrolls while the agents pane has the focus.** It acted as Esc and left the pane.
+
+- **The kernel namespace stays current when an annotation names nothing.** From Python 3.14 on, one `def f(x: Foo)` with no `Foo` kept every later definition out of what the model is told.
+
+- **A run that ends no longer announces retries that never come.** Workers still waiting on their model were told "Retry 1/3 ... Connection error" on the way out, though nothing had failed.
+
+- **A SIGINT sent to `jswarm` alone ends the run.** It stopped only on a ^C typed in its terminal, which reaches its runner too; after `kill -INT` the agents worked on.
+
+- **`js -p` stops what it started when its terminal closes.** Its commands ran on and its room on the board stayed; it ends as on ^C now, chat saved. `nohup js -p` runs on.
+
+- **What `/exec` started ends with js.** It went on after the terminal had closed or its window was killed, and `/quit` waited for it, up to `EXEC_TIMEOUT`. A terminal that closes now ends the REPL as `/quit` does, so a running tool's command stops too. At its timeout a command is killed with what moved to a process group of its own (`timeout`).
+
+- **Tab after `/agent ` and `/model ` offers names.** The agents of this directory, and provider/model from the model lists your logins have; `js -a` and `js -m` completed them in the shell already.
+
 - **The input line stays when many windows share the screen.** With the board panel or the agents pane showing, enough `/window new` left no room for the input line and the status bar, and both disappeared.
 
 - **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.

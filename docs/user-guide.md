@@ -367,7 +367,8 @@ window only `^tool_call` counts, as only `tool_call` handlers run there.
 
 `exec CMD` runs `CMD` under `$SHELL -c` in the session's working directory and
 queues its stdout, if any, as one `<js-reminder>` on the next user message.
-Typed at the prompt it also shows the output. As a handler, `on EVENT exec
+Typed at the prompt it also shows the output, and is killed when js quits, its
+terminal closes or the window it was typed in is killed. As a handler, `on EVENT exec
 CMD`, the command reads the event on stdin as one JSON object (`{"event":
 "tool_call", "id": ..., "name": ..., "arguments": ...}`), and `JS_EVENT`
 names it:
@@ -389,7 +390,7 @@ tool sees the rewrite. A later handler reads the call as the one before it
 left it. Subagents'
 tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
 `tool_call` handlers; a subagent's turn fires no other event. Any other status, or running past `EXEC_TIMEOUT`
-seconds (30, 0 for no limit; the process group is killed), prints one `exec:`
+seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
 until the shell exits; what it starts in the background (`cmd &`) keeps
 running, and its output is read for a moment after the shell exits and then

@@ -392,7 +392,7 @@ def activate_saved_session(
     """Hold the chat of ``cfg``'s settled run until the process ends, and
     record its start, with the ``handover`` to its agent when the chat was
     another's (`record_session_start`)."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
     start = getattr(session_leases, "start", None) or {}
