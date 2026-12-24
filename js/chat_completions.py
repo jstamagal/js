@@ -190,8 +190,9 @@ class ChatProvider:
         if self.api_key is None and "Authorization" not in headers:
             # As the SDK says it; `provider_errors` knows the words.
             raise TypeError("Could not resolve authentication method")
+        base, mark, query = self.base_url.partition("?")
         request = self.http_client.build_request(
-            "POST", self.base_url.rstrip("/") + "/chat/completions", headers=headers.multi_items(), timeout=_TIMEOUT,
+            "POST", f"{base.rstrip('/')}/chat/completions{mark}{query}", headers=headers.multi_items(), timeout=_TIMEOUT,
             content=body)
         if self.headers:
             # Each name goes out once, the login's value over the SDK's and the key over both.
