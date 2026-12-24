@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **js has one HTTP library.** `js generate`, the local-server probes and the price list use `httpx2`, as model calls and MCP servers already did, and `httpx`, `httpcore` and `certifi` are no longer dependencies. They now trust the certificates your system trusts (or `SSL_CERT_FILE` / `SSL_CERT_DIR`), not a bundled list.
+
 - **Nothing is drawn in the middle of an answer any more.** While a reply streams, a command's output, the line you send, "Queued. 1 ahead." and a subagent's lines are drawn above it, not between its paragraphs. A view that is scrolled up stands still when lines above it change or are dropped.
 
 - **An idle REPL computes no frames, and a window keeps a quarter of the memory.** The screen is redrawn when a line on it reads otherwise, not on every tick of the clock; a frame for a typed key takes a quarter of the work it did; and only the rows on screen are kept laid out (`docs/performance.md`).

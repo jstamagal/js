@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 
 from js import context_window, model_metadata
@@ -96,8 +96,8 @@ def test_llamacpp_props_payload_context_window(monkeypatch):
 @pytest.mark.parametrize(
     "failure",
     [
-        httpx.TimeoutException("timed out"),
-        httpx.ConnectError("connection failed"),
+        httpx2.TimeoutException("timed out"),
+        httpx2.ConnectError("connection failed"),
         "garbage-json",
     ],
 )

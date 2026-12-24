@@ -5,7 +5,7 @@ import base64
 import io
 import json
 
-import httpx
+import httpx2
 import pytest
 from PIL import Image
 
@@ -22,8 +22,8 @@ def png():
 
 
 def stub_http(monkeypatch, handler):
-    client = httpx.Client
-    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+    client = httpx2.Client
+    monkeypatch.setattr(httpx2, "Client", lambda **kw: client(transport=httpx2.MockTransport(handler), **kw))
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ def test_a_call_writes_the_file_in_its_directory_and_reports_path_and_cost(tool,
 
     def endpoint(request):
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png()).decode()}],
+        return httpx2.Response(200, json={"data": [{"b64_json": base64.b64encode(png()).decode()}],
                                          "usage": {"cost_in_usd_ticks": 37756000}})
 
     stub_http(monkeypatch, endpoint)
@@ -121,7 +121,7 @@ def jailed_project(tmp_path, monkeypatch):
 
 def test_a_jailed_call_writes_beside_a_read_only_project_js(tool, jailed_project, monkeypatch):
     def endpoint(request):
-        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png()).decode()}]})
+        return httpx2.Response(200, json={"data": [{"b64_json": base64.b64encode(png()).decode()}]})
 
     stub_http(monkeypatch, endpoint)
     context = ToolContext(cwd=jailed_project)
@@ -132,7 +132,7 @@ def test_a_jailed_call_writes_beside_a_read_only_project_js(tool, jailed_project
 
 
 def test_a_jailed_call_may_not_write_into_the_read_only_project_js(tool, jailed_project, monkeypatch):
-    stub_http(monkeypatch, lambda request: httpx.Response(500))
+    stub_http(monkeypatch, lambda request: httpx2.Response(500))
     for output in (".js/out.png", ".js/jsrc.png"):
         text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "output": output,
                                 "url": "http://grok-imagine-image@paint.test/v1"}, ToolContext(cwd=jailed_project))

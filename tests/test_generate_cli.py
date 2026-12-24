@@ -5,7 +5,7 @@ import socket
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from PIL import Image
 
@@ -26,8 +26,8 @@ def video_bytes():
 
 
 def mock_http(monkeypatch, handler):
-    client = httpx.Client
-    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+    client = httpx2.Client
+    monkeypatch.setattr(httpx2, "Client", lambda **kw: client(transport=httpx2.MockTransport(handler), **kw))
 
 
 def mock_dns(monkeypatch, hosts):
@@ -88,7 +88,7 @@ def test_diffusion_edit_sends_sampling_as_multipart_fields(monkeypatch, tmp_path
         body = req.content
         assert b'name="num_inference_steps"\r\n\r\n12\r\n' in body
         assert b'name="loras"\r\n\r\n[{"name": "ink", "weight": 1.0}]\r\n' in body
-        return httpx.Response(200, json={"data": [{"b64_json": image}]})
+        return httpx2.Response(200, json={"data": [{"b64_json": image}]})
     mock_http(monkeypatch, handler)
     assert run("--i2i", "-u", "http://noct@paint.test/v1", "--image", "a.png", "-p", "go",
                "--steps", "12", "--lora", "ink") == 0
@@ -103,7 +103,7 @@ def test_image_count_refs_and_conversion(monkeypatch, tmp_path):
         assert req.url.path == "/v1/images/edits"
         assert req.content.index(b'filename="a.png"') < req.content.index(b'filename="b.png"')
         assert req.content.count(b'name="image[]"') == 2
-        return httpx.Response(200, json={"data": [{"b64_json": image}] * 2})
+        return httpx2.Response(200, json={"data": [{"b64_json": image}] * 2})
     mock_http(monkeypatch, handler)
     args = ("--i2i", "-u", "http://m@paint.test/v1", "--image", "a.png", "--ref", "b.png", "-n", "2", "-p", "go")
     assert run(*args) == 0
@@ -132,9 +132,9 @@ def test_native_image_download_validated_before_replacing_output(monkeypatch, tm
 
     def handler(req):
         if req.method == "POST":
-            return httpx.Response(200, json={"data": [{"url": "/artifact"}]})
+            return httpx2.Response(200, json={"data": [{"url": "/artifact"}]})
         assert req.url.path == "/artifact"
-        return httpx.Response(200, content=payload)
+        return httpx2.Response(200, content=payload)
 
     mock_http(monkeypatch, handler)
     status = run("--t2i", "-u", "https://m@paint.test/v1", "-p", "go", "-o", str(output))
@@ -163,7 +163,7 @@ def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
     def handler(req):
         assert json.loads(req.content) == {"model": "tts", "response_format": "mp3", "input": script,
                                           "instructions": "Speak quietly.", "voice": "coral"}
-        return httpx.Response(200, content=b"speech")
+        return httpx2.Response(200, content=b"speech")
     mock_http(monkeypatch, handler)
     assert run("--tts", "-u", "http://tts@media.test/v1", "-a", "media/narrator", "--voice", "coral",
                "--enhance-url", "http://per-run@writer.test/v1", "-p", script) == 0
@@ -179,22 +179,22 @@ def test_video_submit_resume_and_cross_origin_download(monkeypatch, tmp_path, ca
         seen.append((req.method, req.url.path))
         if req.method == "POST":
             assert json.loads(req.content)["generate_audio"] is False
-            return httpx.Response(200, json={"request_id": "job1"})
+            return httpx2.Response(200, json={"request_id": "job1"})
         if req.url.host == "render.local.test":
             stream = SimpleNamespace(get_extra_info=lambda key: ("127.0.0.1", 80))
-            return httpx.Response(200, json={"status": "done", "video": {
+            return httpx2.Response(200, json={"status": "done", "video": {
                 "url": "http://192.168.0.5/clip.mp4"}}, extensions={"network_stream": stream})
         if req.url.host == "192.168.0.5":
             assert "authorization" not in req.headers
-            return httpx.Response(200, content=video_bytes())
+            return httpx2.Response(200, content=video_bytes())
         if req.url.host == "render":
             assert req.headers["authorization"] == "Bearer private"
-            return httpx.Response(200, json={"status": "done", "video": {"url": "https://cdn/clip.mp4"}})
+            return httpx2.Response(200, json={"status": "done", "video": {"url": "https://cdn/clip.mp4"}})
         assert "authorization" not in req.headers
         assert req.headers["host"] == "cdn"
         assert req.url.host == "192.0.0.9"
         assert req.extensions["sni_hostname"] == "cdn"
-        return httpx.Response(200, content=video_bytes())
+        return httpx2.Response(200, content=video_bytes())
     mock_http(monkeypatch, handler)
     route = ("-u", "http://video@render/v1")
     assert run(*route, "--t2v", "-p", "hello", "--no-audio", "--submit-only") == 0
@@ -214,15 +214,15 @@ def test_music3_uses_the_wav_not_its_duplicate_player_preview(monkeypatch, tmp_p
 
     def handler(req):
         if req.url.host == "huggingface.co":
-            return httpx.Response(200, json={"host": "https://demo.hf.space"})
+            return httpx2.Response(200, json={"host": "https://demo.hf.space"})
         if req.headers["host"] == "cdn":
             assert req.url.path == "/track.wav"
-            return httpx.Response(200, content=b"RIFFmusic")
+            return httpx2.Response(200, content=b"RIFFmusic")
         if req.method == "POST":
             assert req.url.path.endswith("/call/v2/studio_generate")
             posts.append(json.loads(req.content))
-            return httpx.Response(200, json={"event_id": "abc"})
-        return httpx.Response(200, text='event: complete\ndata: [{"url":"https://cdn/player"},"done",{"url":"https://cdn/track.wav"},7]\n\n')
+            return httpx2.Response(200, json={"event_id": "abc"})
+        return httpx2.Response(200, text='event: complete\ndata: [{"url":"https://cdn/player"},"done",{"url":"https://cdn/track.wav"},7]\n\n')
 
     mock_http(monkeypatch, handler)
     args = ["--space", "MiniMaxAI/MiniMax-Music3", "--music"]
@@ -244,19 +244,19 @@ def test_space_submission_upload_resume_and_token(monkeypatch, tmp_path):
         methods.append(req.method)
         if req.headers["host"] == "cdn":
             assert "authorization" not in req.headers
-            return httpx.Response(200, content=video_bytes())
+            return httpx2.Response(200, content=video_bytes())
         assert req.headers["authorization"] == "Bearer hf_test"
         if req.url.host == "huggingface.co":
-            return httpx.Response(200, json={"host": "https://owner-demo.hf.space"})
+            return httpx2.Response(200, json={"host": "https://owner-demo.hf.space"})
         if req.url.path.endswith("/upload"):
-            return httpx.Response(200, json=["/tmp/gradio/upload"])
+            return httpx2.Response(200, json=["/tmp/gradio/upload"])
         if req.method == "POST":
             assert req.url.path == "/gradio_api/call/v2/generate"
             assert json.loads(req.content) == {"prompt": "snow", "steps": 12, "image_path": {
                 "path": "/tmp/gradio/upload", "meta": {"_type": "gradio.FileData"}}}
-            return httpx.Response(200, json={"event_id": "abc"})
+            return httpx2.Response(200, json={"event_id": "abc"})
         assert req.url.path.endswith("/generate/abc")
-        return httpx.Response(200, text='event: complete\ndata: [{"video":{"url":"https://cdn/v"}},42,"info"]\n\n')
+        return httpx2.Response(200, text='event: complete\ndata: [{"video":{"url":"https://cdn/v"}},42,"info"]\n\n')
     mock_http(monkeypatch, handler)
     assert run("--i2v", "--space", "owner/demo", "--first-frame", str(source), "-p", "snow", "--param-json",
                "steps=12", "--submit-only") == 0
@@ -277,10 +277,10 @@ def test_music_lyrics_and_segment_transcript(monkeypatch, tmp_path):
             assert section["lines"] == ["One!", "Two."]
             assert section["duration_ms"] == 12000
             assert "prompt" not in body
-            return httpx.Response(200, content=b"audio")
+            return httpx2.Response(200, content=b"audio")
         assert req.url.path == "/v1/audio/transcriptions"
         assert b'name="diarize"' in req.content and b'segment' in req.content
-        return httpx.Response(200, json={"text": "One!", "segments": [{"speaker_id": "one"}]})
+        return httpx2.Response(200, json={"text": "One!", "segments": [{"speaker_id": "one"}]})
     mock_http(monkeypatch, handler)
     assert run("--music", "-m", "elevenlabs/music_v1", "-p", "folk", "--lyrics", "One!\nTwo.", "--duration", "12") == 0
     assert run("--stt", "-u", "http://voxtral@stt/v1", "--audio-file", "out.mp3", "--diarize", "-o", "out.json") == 0
@@ -298,7 +298,7 @@ def test_native_gemini_edit_roundtrip(monkeypatch, tmp_path):
         assert image["inlineData"]["mimeType"] == "image/png"
         assert prompt == {"text": "Make it snow"}
         assert body["generationConfig"]["imageConfig"] == {"aspectRatio": "16:9", "imageSize": "2K"}
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [image]}}]})
+        return httpx2.Response(200, json={"candidates": [{"content": {"parts": [image]}}]})
     mock_http(monkeypatch, handler)
     assert run("--i2i", "--ref", "ref.png", "--aspect-ratio", "16:9", "--resolution", "2K",
                "-p", "Make it snow", "-u", "http://gemini-3.1-flash-image@proxy/v1beta") == 0
@@ -310,7 +310,7 @@ def test_failed_resume_preserves_output_and_never_posts(monkeypatch, tmp_path):
     Path("out.mp4").write_bytes(b"original")
     def handler(req):
         assert req.method == "GET"
-        return httpx.Response(200, json={"status": "expired"})
+        return httpx2.Response(200, json={"status": "expired"})
     mock_http(monkeypatch, handler)
     assert run("--resume", "old", "-u", "http://m@localhost/v1") == 1
     assert Path("out.mp4").read_bytes() == b"original"
@@ -362,7 +362,7 @@ def test_writer_brief_carries_switches_and_family_writer(monkeypatch, tmp_path):
         briefs.append((kw["messages"][0].text, json.loads(kw["messages"][1].text)))
         return SimpleNamespace(text="Steady rain.", finish_reason="stop")
     monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
-    mock_http(monkeypatch, lambda req: httpx.Response(200, content=b"sound"))
+    mock_http(monkeypatch, lambda req: httpx2.Response(200, content=b"sound"))
     assert run("--sfx", "-m", "elevenlabs/eleven_text_to_sound_v2", "--loop", "--duration", "5",
                "--enhance-url", "http://w@writer.test/v1", "-p", "rain") == 0
     system, brief = briefs[0]
@@ -394,10 +394,10 @@ def test_artifact_download_blocks_nonpublic_address(monkeypatch, tmp_path, capsy
 
     def handler(req):
         if req.headers["host"] == "render.test":
-            return httpx.Response(200, json={"status": "done", "video": {
+            return httpx2.Response(200, json={"status": "done", "video": {
                 "url": artifact if redirect else forbidden}})
         if req.headers["host"] == "artifact.test":
-            return httpx.Response(302, headers={"location": forbidden})
+            return httpx2.Response(302, headers={"location": forbidden})
         pytest.fail("nonpublic destination reached the mock transport")
 
     mock_http(monkeypatch, handler)
@@ -417,8 +417,8 @@ def test_video_download_rejects_nonvideo_and_preserves_output(monkeypatch, tmp_p
 
     def handler(req):
         if req.url.path.endswith("/job"):
-            return httpx.Response(200, json={"status": "done", "video": {"url": "/clip.mp4"}})
-        return httpx.Response(200, headers={"content-type": "video/mp4"}, content=payload)
+            return httpx2.Response(200, json={"status": "done", "video": {"url": "/clip.mp4"}})
+        return httpx2.Response(200, headers={"content-type": "video/mp4"}, content=payload)
 
     mock_http(monkeypatch, handler)
     assert run("--resume", "job", "-u", "https://m@render.test/v1") == 1
@@ -434,13 +434,13 @@ def test_space_resume_saves_explicit_image_count(monkeypatch, tmp_path):
     def handler(req):
         assert req.method == "GET"
         if req.url.host == "huggingface.co":
-            return httpx.Response(200, json={"host": "https://owner-demo.hf.space"})
+            return httpx2.Response(200, json={"host": "https://owner-demo.hf.space"})
         if req.url.path.endswith("/job"):
             data = json.dumps([[{"image": {"url": f"/image/{i}"}} for i in range(len(images))]])
-            return httpx.Response(200, text=f"event: complete\ndata: {data}\n\n")
+            return httpx2.Response(200, text=f"event: complete\ndata: {data}\n\n")
         index = int(req.url.path.rsplit("/", 1)[1])
         downloaded.append(index)
-        return httpx.Response(200, content=images[index])
+        return httpx2.Response(200, content=images[index])
 
     mock_http(monkeypatch, handler)
     assert run("--t2i", "--space", "owner/demo", "--resume", "job", "--count", "2") == 0
@@ -491,7 +491,7 @@ def test_writer_is_sent_the_input_pictures_when_its_model_takes_images(monkeypat
     def handler(req):
         assert req.method == "POST"
         assert json.loads(req.content)["images"][2]["url"] == remote
-        return httpx.Response(200, json={"data": [{"b64_json": image}]})
+        return httpx2.Response(200, json={"data": [{"b64_json": image}]})
 
     mock_http(monkeypatch, handler)
     assert run("--i2i", "-u", "http://grok-image@paint.test/v1", "--image", "a.png", "--ref", "b.png",
@@ -523,7 +523,7 @@ def test_writer_picture_numbers_match_submitted_keyframes(monkeypatch, tmp_path)
         assert submitted == [(1, frames["z.png"]), (1, frames["a.png"]), (2, frames["late.png"])]
         assert numbered == [(1, frames["start.png"])] + [
             (n, blob) for n, (_, blob) in enumerate(submitted, 2)]
-        return httpx.Response(200, json={"request_id": "job"})
+        return httpx2.Response(200, json={"request_id": "job"})
 
     monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
     mock_http(monkeypatch, handler)
@@ -541,10 +541,10 @@ def grok_video(monkeypatch, poll):
 
     def handler(req):
         if req.method == "POST":
-            return httpx.Response(200, json={"request_id": "job"})
+            return httpx2.Response(200, json={"request_id": "job"})
         if req.url.path == "/v1/videos/job":
             return poll()
-        return httpx.Response(200, content=video_bytes())
+        return httpx2.Response(200, content=video_bytes())
 
     mock_http(monkeypatch, handler)
 
@@ -555,7 +555,7 @@ def test_video_cost_reported_on_final_poll_is_printed(monkeypatch, tmp_path, cap
     done = {"status": "done", "video": {"url": "https://api.x.ai/clip.mp4"}}
     if usage:
         done["usage"] = usage
-    grok_video(monkeypatch, lambda: httpx.Response(200, json=done))
+    grok_video(monkeypatch, lambda: httpx2.Response(200, json=done))
     assert run("--t2v", "-u", "https://grok-imagine-video@api.x.ai/v1", "-p", "snow", "-o", "-") == 0
     out = capsysbinary.readouterr()
     assert out.out == video_bytes()
@@ -566,7 +566,7 @@ def test_video_cost_reported_on_final_poll_is_printed(monkeypatch, tmp_path, cap
 def test_image_cost_is_printed_in_dollars(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     image = base64.b64encode(encoded()).decode()
-    mock_http(monkeypatch, lambda req: httpx.Response(200, json={
+    mock_http(monkeypatch, lambda req: httpx2.Response(200, json={
         "data": [{"b64_json": image}], "usage": {"cost_in_usd_ticks": 37756000}}))
     assert run("--t2i", "-u", "http://grok-imagine-image@paint.test/v1", "-p", "owl") == 0
     out = capsys.readouterr()
@@ -576,7 +576,7 @@ def test_image_cost_is_printed_in_dollars(monkeypatch, tmp_path, capsys):
 
 def test_cost_reported_before_a_failed_download_is_still_printed(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
-    grok_video(monkeypatch, lambda: httpx.Response(200, json={
+    grok_video(monkeypatch, lambda: httpx2.Response(200, json={
         "status": "done", "video": {"url": "https://api.x.ai/clip.mp4"}, "usage": {"cost_in_usd_ticks": 10**10}}))
     monkeypatch.setattr("js.generate_files.check_video", lambda data: (_ for _ in ()).throw(ValueError("bad")))
     assert run("--resume", "job", "-u", "https://m@api.x.ai/v1") == 1
@@ -590,8 +590,8 @@ def test_moderated_refusal_reports_charge_and_fails(monkeypatch, tmp_path, capsy
 
     def handler(req):
         if req.method == "POST" and stage == "poll":
-            return httpx.Response(200, json={"request_id": "job"})
-        return httpx.Response(400, json=MODERATED)
+            return httpx2.Response(200, json={"request_id": "job"})
+        return httpx2.Response(400, json=MODERATED)
 
     mock_http(monkeypatch, handler)
     assert run("--t2v", "-u", "https://grok-imagine-video@api.x.ai/v1", "-p", "snow") == 1
@@ -604,7 +604,7 @@ def test_moderated_refusal_reports_charge_and_fails(monkeypatch, tmp_path, capsy
 
 def test_failed_video_job_with_cost_reports_charge(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
-    grok_video(monkeypatch, lambda: httpx.Response(200, json={
+    grok_video(monkeypatch, lambda: httpx2.Response(200, json={
         "status": "failed", "error": {"code": "invalid_argument", "message": "content blocked by moderation"},
         "usage": {"cost_in_usd_ticks": 6400000000}}))
     assert run("--resume", "job", "-u", "https://m@api.x.ai/v1") == 1
@@ -615,7 +615,7 @@ def test_failed_video_job_with_cost_reports_charge(monkeypatch, tmp_path, capsys
 def test_refusal_without_usage_mentions_no_charge(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     body = {key: value for key, value in MODERATED.items() if key != "usage"}
-    mock_http(monkeypatch, lambda req: httpx.Response(400, json=body))
+    mock_http(monkeypatch, lambda req: httpx2.Response(400, json=body))
     assert run("--t2v", "-u", "http://grok-imagine-video@render.test/v1", "-p", "snow") == 1
     err = capsys.readouterr().err
     assert "$" not in err
@@ -628,7 +628,7 @@ def test_done_poll_withheld_by_moderation_fails_and_reports_any_charge(monkeypat
     done = {"status": "done", "video": {"respect_moderation": False}}
     if usage:
         done["usage"] = usage
-    grok_video(monkeypatch, lambda: httpx.Response(200, json=done))
+    grok_video(monkeypatch, lambda: httpx2.Response(200, json=done))
     assert run("--resume", "job", "-u", "https://m@api.x.ai/v1") == 1
     err = capsys.readouterr().err
     assert "respect_moderation" in err
@@ -640,7 +640,7 @@ def test_done_poll_withheld_by_moderation_fails_and_reports_any_charge(monkeypat
 @pytest.mark.parametrize("usage", [{"cost_in_usd_ticks": 6400000000}, None])
 def test_done_poll_withheld_by_moderation_preserves_provider_error(monkeypatch, tmp_path, capsys, usage):
     monkeypatch.chdir(tmp_path)
-    grok_video(monkeypatch, lambda: httpx.Response(200, json={
+    grok_video(monkeypatch, lambda: httpx2.Response(200, json={
         "status": "done", "video": {"respect_moderation": False},
         "error": {"code": "policy_violation", "message": "The generated scene was withheld."},
         "usage": usage,
@@ -655,7 +655,7 @@ def test_done_poll_withheld_by_moderation_preserves_provider_error(monkeypatch, 
 
 def test_charged_error_of_unfamiliar_shape_keeps_the_body(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
-    mock_http(monkeypatch, lambda req: httpx.Response(500, json={
+    mock_http(monkeypatch, lambda req: httpx2.Response(500, json={
         "detail": "upstream-exploded", "usage": {"cost_in_usd_ticks": 6400000000}}))
     assert run("--t2i", "-u", "http://grok-imagine-image@paint.test/v1", "-p", "owl") == 1
     err = capsys.readouterr().err

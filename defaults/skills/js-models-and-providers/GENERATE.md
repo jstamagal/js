@@ -2,7 +2,7 @@
 
 `js generate` is a command in the `js/commands.py` table, with its own
 parser (`js/generate_cli.py`, `allow_abbrev=False`). It calls media endpoints
-directly over httpx, **not** through the `ai` SDK. `js generate --help` is
+directly over httpx2, **not** through the `ai` SDK. `js generate --help` is
 the full flag list.
 
 ```

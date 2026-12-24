@@ -35,7 +35,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
+import httpx2
 
 from . import (
     console,
@@ -583,7 +583,7 @@ def draw_notices(stage: Stage) -> None:
         for line in lines:
             stage.emit("network", level=level, line=line, fallback=False)
     stage.item(msgs.DEMO_RETRIES)
-    timeout = httpx.ReadTimeout("read timed out", request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    timeout = httpx2.ReadTimeout("read timed out", request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
     stage.emit("retry_wait", n=1, attempts=5, delay=2.0, error=timeout, label="")
     stage.emit("retry_tick", left=1.0)
     stage.emit("retry_done")

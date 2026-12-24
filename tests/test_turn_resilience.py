@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
 import ai
-import httpx
+import httpx2
 import pytest
 from repl_driver import pane_on
 from turn_driver import config, reply
@@ -209,7 +209,7 @@ def test_429_waits_what_retry_after_asks_then_retries(tmp_path, header, value, w
 
 
 def _rate_limited(headers: dict[str, str]) -> ai.ProviderAPIError:
-    response = httpx.Response(429, headers=headers)
+    response = httpx2.Response(429, headers=headers)
     return ai.ProviderRateLimitError(
         "slow down", http_context=ai.errors.HTTPErrorContext(status_code=429, response=response))
 

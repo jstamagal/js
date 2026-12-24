@@ -563,7 +563,7 @@ Provider request retry:
   `retry.call` under the same budget.
 - Three clocks bound a request (`retry.StreamLimits`, 0 is no limit for
   each). `CONNECT_TIMEOUT` (default 15) is the TCP and TLS handshake, laid
-  on each request's httpx timeout by `stream_transport.own_responses`, which
+  on each request's httpx2 timeout by `stream_transport.own_responses`, which
   also clears the transport's read timeout. `_stream_async` runs the request
   under one `asyncio.timeout`: from the request being sent to the first
   response body byte it is `FIRST_BYTE_TIMEOUT` (default 0), the prefill;

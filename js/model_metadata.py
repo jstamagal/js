@@ -31,7 +31,7 @@ from threading import RLock
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
-import httpx
+import httpx2
 import modelsdotdev
 from modelsdotdev._internal import data as modelsdotdev_data, sync as modelsdotdev_sync
 
@@ -362,7 +362,7 @@ def _server_root_url(base_url: str) -> str:
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
     timeout = min(float(_settings.default_value("FETCH_TIMEOUT")), _LOCAL_PROBE_MAX_S)
-    with httpx.Client(timeout=timeout) as client:
+    with httpx2.Client(timeout=timeout, verify=url.startswith("https:")) as client:
         response = client.request(method, url, json=json_body)
         response.raise_for_status()
         return response.json()
