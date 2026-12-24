@@ -261,12 +261,6 @@ def first_metadata(session_file: Path) -> dict[str, Any] | None:
     return session_text.current(session_file).first_start
 
 
-def has_messages(session_file: Path) -> bool:
-    """Whether anything was said in a session, not only that it was opened."""
-    return any(record.get("kind") == "message" or "role" in record
-               for _, record in _records(session_file, holding='"role"'))
-
-
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
     """The newest model record of a session: an assistant message's stamp, a
     `/model` switch's stamp, or a start's model, whichever was written last.

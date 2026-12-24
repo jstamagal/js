@@ -41,6 +41,7 @@ from . import (
     sampling as sampling_mod,
     session_catalog,
     session_store,
+    session_text,
     setting_values,
     settings,
     snippets,
@@ -68,10 +69,10 @@ def _latest_session_name(agent_id: str) -> str | None:
     A recorded session that no longer exists is treated as absent rather
     than resurrected, so --last never creates an empty session."""
     latest = session_store.read_latest(_paths.agent_cache_dir(agent_id))
-    if latest is None or session_catalog.has_messages(latest):
+    if latest is None or session_text.current(latest).count:
         return latest and str(latest)
     chats = sorted(_paths.sessions_root().glob("*/*/session.jsonl"), key=lambda chat: chat.stat().st_mtime, reverse=True)
-    return next((str(chat) for chat in chats if session_catalog.has_messages(chat)
+    return next((str(chat) for chat in chats if session_text.current(chat).count
                  and (session_catalog.first_metadata(chat) or {}).get("agent") == agent_id), str(latest))
 
 
