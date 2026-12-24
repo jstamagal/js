@@ -71,7 +71,7 @@ def test_package_settings_holds_every_registered_knob_exactly_once_with_its_help
             assert all(body["_comment"] for name, body in sections.items() if not name.startswith("_")), tab
 
 
-def test_seeded_settings_are_what_package_settings_holds():
+def test_seeded_settings_are_what_package_settings_holds(no_main_model):
     seeded = settings.seed_defaults()
     layer = settings_file.read(settings.PACKAGE_SETTINGS)
     applied = {key: value for key, value in layer.settings.items() if value is not None}

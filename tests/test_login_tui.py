@@ -22,6 +22,7 @@ from js import (
     settings,
     settings_file,
 )
+from js.model_roles import Entry
 
 
 @pytest.fixture(autouse=True)
@@ -83,22 +84,23 @@ def test_key_rows_say_where_each_key_comes_from():
 
 
 def test_role_rows_show_own_models_fallbacks_and_custom_roles():
+    logins.save_login(logins.Login("cpa", provider_base_url="http://127.0.0.1:9/v1", provider_api_key="k"))
     live = settings.seed_defaults()
     settings.set_dotted(live, ("MODEL",), "cpa/main")
     settings.set_dotted(live, ("EFFORT",), "high")
-    settings.set_dotted(live, ("MODEL_ROLES",), {"vision": {"model": "cpa/eyes", "effort": "low"},
+    settings.set_dotted(live, ("MODEL_ROLES",), {"vision": {"model": "cpa/eyes", "fallback": ["cpa/other", "x/y"], "effort": "low"},
                                                   "review": "cpa/critic"})
 
     rows = {row.name: row for row in login_tui.role_rows(live)}
 
     assert list(rows)[: len(model_roles.ROLES)] == [role.name for role in model_roles.ROLES]
-    # Default is js's main model and its effort.
-    assert rows["default"].own == ("cpa/main", "high")
-    assert rows["vision"].own == ("cpa/eyes", "low")
-    assert rows["visual-design"].own is None
-    assert rows["visual-design"].auto == model_roles.Assignment("cpa/eyes", "low", "vision")
-    assert rows["smol"].auto == model_roles.Assignment("cpa/main", None, "default")
-    assert rows["review"].own == ("cpa/critic", None) and rows["review"].use == ""
+    # Default is the plain MODEL while nothing sets the role.
+    assert rows["default"].own == Entry("cpa/main")
+    assert rows["vision"].own == Entry("cpa/eyes", ("cpa/other", "x/y"), "low")
+    assert "".join(text for _style, text in login_tui.role_cell(rows["vision"])) == "cpa/eyes · low +2 fallbacks"
+    assert rows["visual-design"].own is None and rows["visual-design"].here.model == "eyes"
+    assert rows["smol"].own is None and not rows["smol"].here.model
+    assert rows["review"].own == Entry("cpa/critic") and rows["review"].use == ""
 
 
 def test_model_choices_and_filter():
@@ -172,9 +174,9 @@ def test_every_line_fits_the_screen():
 def test_the_roles_tab_gives_vision_a_model_and_an_effort(monkeypatch):
     logins.save_login(logins.Login("cpa", provider_api_key="k"))
     logins.cache_models("cpa", ["gpt-5", "gemini-3-flash", "gemini-3-pro"])
-    # 3 opens Roles; vision is its third row. Typing filters the picker;
+    # 3 opens Roles; vision is its fifth row. Typing filters the picker;
     # Enter takes the first match, then three rows down is low.
-    frames = drive(monkeypatch, "3" + DOWN + DOWN + ENTER + DRAW + "gem pro" + DRAW + ENTER
+    frames = drive(monkeypatch, "3" + DOWN * 4 + ENTER + DRAW + "gem pro" + DRAW + ENTER
                    + DRAW + DOWN * 3 + ENTER + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
@@ -183,57 +185,67 @@ def test_the_roles_tab_gives_vision_a_model_and_an_effort(monkeypatch):
 
 
 def test_d_takes_a_role_back_to_auto(monkeypatch):
-    model_roles.set_role(paths.global_settings_file(), "vision", "cpa/eyes")
-    drive(monkeypatch, "3" + DOWN + DOWN + "d" + DRAW + "y" + DRAW + "q")
+    model_roles.set_role(paths.global_settings_file(), "vision", Entry("cpa/eyes"))
+    drive(monkeypatch, "3" + DOWN * 4 + "d" + DRAW + "y" + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert "vision" not in _roles()
 
 
-def test_a_roles_choices_are_reordered_added_and_removed(monkeypatch):
+def test_a_roles_fallbacks_are_reordered_added_and_removed(monkeypatch):
     logins.save_login(logins.Login("cpa-ant", provider_api_key="k"))
     logins.save_login(logins.Login("cpa-gpt", provider_api_key="k"))
     logins.cache_models("cpa-ant", ["claude-haiku-5-5", "claude-sonnet-5-6"])
     logins.cache_models("cpa-gpt", ["gpt-6-luna", "gpt-6.1-terra"])
-    model_roles.set_role(paths.global_settings_file(), "smol", ["claude-opus >= 9", "claude-sonnet >= 5.6"], "low")
-    # Enter on smol, the second row, opens its choices; J moves the first
+    model_roles.set_role(paths.global_settings_file(), "default",
+                         Entry("cpa-ant/claude-haiku-5-5", ("claude-opus >= 9", "claude-sonnet >= 5.6"), "low"))
+    # f on default, the first row, opens its fallbacks; J moves the first
     # down, then d removes it. f adds a family, its newest version offered and
     # typed over; m adds a model of the list and K moves it up.
-    frames = drive(monkeypatch, "3" + DOWN + ENTER + DRAW + "J" + DRAW + "dy" + DRAW + "fluna" + DRAW + ENTER + DRAW
+    frames = drive(monkeypatch, "3f" + DRAW + "J" + DRAW + "dy" + DRAW + "fluna" + DRAW + ENTER + DRAW
                    + CLEAR_LINE + "5.9" + ENTER + DRAW + "mterra" + DRAW + ENTER + DRAW + "K" + DRAW + ESC + "q")
 
     assert cli.main(["--login"]) == 0
-    # The effort stays the role's through every change of its choices.
-    assert _roles()["smol"] == {"model": ["claude-sonnet >= 5.6", "cpa-gpt/gpt-6.1-terra", "gpt-luna >= 5.9"],
-                                "effort": "low"}
-    now = [line for frame in frames for line in frame.splitlines() if "runs now" in line]
-    assert now and all("claude-sonnet >= 5.6" in line and "cpa-ant/claude-sonnet-5-6" in line for line in now)
+    # The main model and the effort stay through every change of the list.
+    assert _roles()["default"] == {"model": "cpa-ant/claude-haiku-5-5", "effort": "low", "fallback": [
+        "claude-sonnet >= 5.6", "cpa-gpt/gpt-6.1-terra", "gpt-luna >= 5.9"]}
+    assert any("claude-sonnet >= 5.6" in line and "cpa-ant/claude-sonnet-5-6" in line
+               for frame in frames for line in frame.splitlines())
 
 
-def test_a_choice_in_place_is_changed_and_the_last_one_taken_out_clears_the_role(monkeypatch):
+def test_a_fallback_in_place_is_changed_and_the_last_one_taken_out_leaves_the_main_model(monkeypatch):
     logins.save_login(logins.Login("cpa-gpt", provider_api_key="k"))
     logins.cache_models("cpa-gpt", ["gpt-6-luna"])
-    model_roles.set_role(paths.global_settings_file(), "smol", "gpt-luna >= 6")
-    drive(monkeypatch, "3" + DOWN + ENTER + DRAW + ENTER + DRAW + CLEAR_LINE + "6.5" + ENTER + DRAW + ESC + "q",
-          "3" + DOWN + ENTER + DRAW + "dy" + DRAW + ESC + "q")
+    model_roles.set_role(paths.global_settings_file(), "tiny", Entry("cpa-gpt/x", ("gpt-luna >= 6",)))
+    drive(monkeypatch, "3" + DOWN + "f" + DRAW + ENTER + DRAW + CLEAR_LINE + "6.5" + ENTER + DRAW + ESC + "q",
+          "3" + DOWN + "f" + DRAW + "dy" + DRAW + ESC + "q")
 
     assert cli.main(["--login"]) == 0
-    assert _roles()["smol"] == "gpt-luna >= 6.5"
+    assert _roles()["tiny"] == {"model": "cpa-gpt/x", "fallback": ["gpt-luna >= 6.5"]}
     assert cli.main(["--login"]) == 0
-    assert "smol" not in _roles()
+    assert _roles()["tiny"] == "cpa-gpt/x"
 
 
 def test_a_new_role_and_the_default_model_each_get_an_effort(monkeypatch):
     # A typed id nothing cached holds is the picker's only row. The new role
     # keeps auto (no effort of its own); default, the first row, takes high,
-    # five rows below stock, into EFFORT.
+    # five rows below auto.
     drive(monkeypatch, "3" + END + ENTER + DRAW + "review" + ENTER + DRAW + "box/critic" + ENTER
           + DRAW + ENTER + DRAW + HOME + ENTER + DRAW + "box/main" + ENTER + DRAW + DOWN * 5 + ENTER + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
-    assert _roles()["review"] == "box/critic"
-    assert settings.knob(_layer(), "MODEL") == "box/main"
-    assert settings.knob(_layer(), "EFFORT") == "high"
+    assert _roles() == {"review": "box/critic", "default": {"model": "box/main", "effort": "high"}}
+
+
+def test_the_first_login_saved_offers_to_fill_default(monkeypatch, no_main_model):
+    _fetch(monkeypatch, ["alpha", "beta"])
+    # c opens a custom endpoint; Fetch, Enter keeps both models, and the picker
+    # for default is there: beta, at auto.
+    drive(monkeypatch, "c" + DRAW + "box" + DOWN + DOWN + "http://box:8000/v1" + DOWN + "k" + DOWN + DOWN
+          + ENTER + DRAW + ENTER + DRAW + "beta" + ENTER + DRAW + ENTER + DRAW + "q")
+
+    assert cli.main(["--login"]) == 0
+    assert _roles() == {"default": "box/beta"}
 
 
 def test_the_keys_tab_edits_adds_and_clears_keys_in_the_env_file(monkeypatch):

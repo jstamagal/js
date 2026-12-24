@@ -543,13 +543,15 @@ def _swap_paths(message: dict, old: str, new: str) -> dict:
 def config_stamp(cfg: Any) -> dict:
     """The `stamp_for` of the model a turn on ``cfg`` runs, for the assistant
     messages it writes."""
+    pick = getattr(cfg, "pick", None)
     return stamp_for(getattr(cfg, "model", None), getattr(cfg, "provider_id", None),
-                     getattr(cfg, "reasoning_effort", None))
+                     getattr(cfg, "reasoning_effort", None), pick.role if pick is not None else None)
 
 
-def stamp_for(model: str | None, provider: str | None, reasoning: str | None) -> dict:
-    """The stamp an assistant message is written under."""
-    return {"model": model, "provider": provider, "reasoning": reasoning}
+def stamp_for(model: str | None, provider: str | None, reasoning: str | None, role: str | None = None) -> dict:
+    """The stamp an assistant message is written under. ``role`` is the model
+    role it ran for, so a resumed chat has that role's fallbacks."""
+    return {"model": model, "provider": provider, "reasoning": reasoning, **({"role": role} if role else {})}
 
 
 def _message_record(message: dict, stamp: dict | None) -> dict:

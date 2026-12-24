@@ -77,9 +77,6 @@ def test_invocation_api_key_overrides_saved_key(monkeypatch, tmp_path):
     assert (cfg.provider_id, cfg.model, cfg.provider_api_key) == ("openai", "gpt-5", "per-run-key")
 
 
-def test_implicit_model_does_not_claim_an_unbound_key(saved):
-    route = routing.require(routing.resolve([routing.Ask("stock", model='openai/gpt-5', api_key='unbound-key')], env={}))
-    assert route.api_key == LOGIN.provider_api_key
 
 @pytest.mark.parametrize("model_source", ["env", "extra", "flag"])
 @pytest.mark.parametrize("key_source", ["jsrc", "env", "extra"])

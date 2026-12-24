@@ -49,6 +49,16 @@ from .turn_budget import TurnBudget, TurnConvo
 from .turn_stream import StreamSink, TurnEvents
 
 
+class ModelMovedError(Exception):
+    """The turn's model failed for good and its role has another: the turn
+    goes on with ``cfg``. ``events`` are the turn's."""
+
+    def __init__(self, cfg: Any, events: TurnEvents) -> None:
+        super().__init__(cfg.model)
+        self.cfg = cfg
+        self.events = events
+
+
 def dangling_arguments(arguments: Iterable[str]) -> bool:
     """Some tool call's arguments are not a whole JSON object."""
     return any(not tool_args.is_json_object(raw) for raw in arguments)
@@ -167,14 +177,17 @@ class ModelReply:
 class ModelCaller:
     """Makes the model calls of one turn. ``registry`` lists the tool specs
     and ``alias`` renames them as the request sends them; ``on_first_specs``
-    gets the specs the turn's first request sends. Overflow rounds and
+    gets the specs the turn's first request sends. ``after_failure`` gets an
+    error that ends the call and gives the Config the turn can go on with, or
+    None: the call then raises `ModelMovedError`. Overflow rounds and
     the one escalated resend are counted across the turn's calls."""
 
     def __init__(self, request: ModelRequest, limits: CallLimits, *, convo: TurnConvo, budget: TurnBudget,
                  sink: StreamSink, events: TurnEvents, telemetry: Any, context: Any, turn_status: Any,
                  registry: Any, alias: Callable[[list[dict]], list[dict]], mcp_host: Any = None,
                  call_stats: list[dict] | None = None, trace: bool = False, suppress_output: bool = False,
-                 on_first_specs: Callable[[list[dict]], None] | None = None):
+                 on_first_specs: Callable[[list[dict]], None] | None = None,
+                 after_failure: Callable[[Exception], Any] | None = None):
         self._request = request
         self._limits = limits
         self._convo = convo
@@ -194,6 +207,7 @@ class ModelCaller:
         self._overflow_rounds = 0
         self._escalated = False
         self._on_first_specs = on_first_specs
+        self._after_failure = after_failure
         # What a refused request can be changed into, tried in this order.
         # Each takes the error and returns whether the next request differs.
         self._recoveries = (self._shed_history, self._drop_signed_reasoning, self._drop_images)
@@ -276,7 +290,7 @@ class ModelCaller:
                     if e.is_retryable and limits.retry.too_long(asked):
                         telemetry.event("retry_after_too_long", model=model,
                                         retry_after=asked, limit=limits.retry.max_wait)
-                    self._fail(e)
+                    self._fail(e, partial_shown)
                     raise
                 if partial_shown:
                     # Printed text cannot be taken back: say that the cut
@@ -286,9 +300,10 @@ class ModelCaller:
                 transport_retries += 1
                 await retry.wait(transport_retries, limits.retry, delay, e)
             except (ai.ConfigurationError, ai.InstallationError, ai.UnsupportedProviderError, ValueError) as e:
+                partial_shown = self._sink.shown
                 self._sink.close()
                 telemetry.event("fatal_error", model=model, error=f"{type(e).__name__}: {e}")
-                self._fail(e)
+                self._fail(e, partial_shown)
                 raise
 
     async def _prepare(self, phase: str | None) -> list[dict]:
@@ -485,7 +500,12 @@ class ModelCaller:
             self._convo.append(message_times.note_time(history_record.js_message(note, steered=True)))
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
-    def _fail(self, error: Exception) -> None:
+    def _fail(self, error: Exception, partial_shown: bool) -> None:
+        """End the turn on ``error``, or move it to its role's next model."""
+        if self._after_failure is not None and (cfg := self._after_failure(error)) is not None:
+            if partial_shown:
+                stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
+            raise ModelMovedError(cfg, self._events) from error
         self._events.emit("error", error=f"{type(error).__name__}: {error}",
                           retryable=getattr(error, "is_retryable", False))
         self._events.end("error")

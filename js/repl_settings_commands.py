@@ -60,7 +60,8 @@ def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> di
         if key == "MODEL":
             if providers.parse_model_prefix(stored or "") == (route.provider_id, value):
                 continue
-            source = route.sources.get(key, session)
+            source = (msgs.SETTING_SOURCE_ROLE.words(role=route.pick.role) if route.pick is not None
+                      else route.sources.get(key, session))
         elif login is not None and value == getattr(login, name if key == "PROVIDER" else f"provider_{name}"):
             source = msgs.SETTING_SOURCE_LOGIN.words(provider_id=route.provider_id)
         elif key == "BASE_URL" and provider is not None and value == providers.provider_base_url(provider, None, os.environ):
@@ -120,6 +121,7 @@ def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
         if source in (None, "jsrc") and values.get(key) == settings.get_dotted(state.settings, (key,)):
             continue
         label = (msgs.SETTING_SOURCE_LOGIN_LAYER.words(provider_id=login.provider_id, source=source) if source in ("server", "model") and login is not None
+                 else msgs.SETTING_SOURCE_ROLE.words(role=turn_cfg.pick.role) if source in ("role", "asked")
                  else source or msgs.SETTING_SOURCE_UNSET.words())
         overlay[key] = live(key, values.get(key), label)
     return overlay
@@ -128,6 +130,12 @@ def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
 def _rc_lines(state: ReplState) -> list[str]:
     """The session's `on` and `alias` lines, as a jsrc writes them."""
     return setcmd.event_lines(state.events) + [f"alias {name} {body}" for name, body in state.aliases.items()]
+
+
+def _model_said(route: routing.ModelRoute | Config) -> str:
+    """The model of ``route`` (a route or a Config) as MODEL takes it: its
+    role's name, else `provider/model`."""
+    return route.pick.role if route.pick is not None else providers.qualified_model_id(route.provider_id, route.model)
 
 
 def mark_saved(state: ReplState, cfg: Config) -> None:
@@ -139,7 +147,7 @@ def mark_saved(state: ReplState, cfg: Config) -> None:
         "settings": copy.deepcopy(state.settings),
         "fset": fset.overrides(),
         "lines": _rc_lines(state),
-        "model": (route.provider_id, route.model),
+        "model": _model_said(route),
     }
 
 
@@ -327,13 +335,13 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
         return msgs.USAGE.said(usage="/save [server]")
     saved = state.saved or {
         "settings": cfg.settings if isinstance(cfg.settings, dict) else {},
-        "fset": {}, "lines": [], "model": (cfg.provider_id, cfg.model),
+        "fset": {}, "lines": [], "model": _model_said(cfg),
     }
     live = copy.deepcopy(state.settings)
     keys = settings_save.changed_keys(saved["settings"], live)
     route = state.route(cfg)
-    if (route.provider_id, route.model) != saved["model"] and "MODEL" not in keys:
-        live["MODEL"] = providers.qualified_model_id(route.provider_id, route.model)
+    if _model_said(route) != saved["model"] and "MODEL" not in keys:
+        live["MODEL"] = _model_said(route)
         keys.append("MODEL")
     fset_names = settings_save.changed_fset_names(saved["fset"])
     extra = [line for line in _rc_lines(state) if line not in saved["lines"]]

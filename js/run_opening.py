@@ -77,6 +77,12 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     # Read before this start records its own.
     resumed = run_assembly.resume(cfg, model, reasoning, explicit_endpoint=sources.explicit_endpoint)
     settled = run_assembly.settle_for(mode, cfg, resumed=resumed, reasoning=reasoning)
+    if mode != run_assembly.REPL:
+        # The REPL's first prompt says it; until then /model can give it one.
+        try:
+            config.on_live_entry(settled.config)
+        except ValueError as exc:
+            raise run_assembly.RunNotSettled(exc) from exc
     cfg = settled.config
     if resumed.from_stamp:
         notices.append(msgs.RESUMED_MODEL.said(model=resumed.model))

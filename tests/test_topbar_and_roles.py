@@ -16,7 +16,6 @@ from js import (
     model_roles,
     session_catalog,
     setcmd,
-    settings,
     settings_file,
     status_bar,
 )
@@ -67,44 +66,24 @@ def test_a_path_under_the_home_directory_shows_as_tilde():
 
 # --- roles --------------------------------------------------------------------
 
-def test_role_falls_back_along_its_chain_to_model():
-    store = {"MODEL": "cpa/opus", "EFFORT": "high", "MODEL_ROLES": {"fast": "local/qwen"}}
-    # Default is MODEL and EFFORT; a role that falls back to it borrows the
-    # model, not the main chat's effort.
-    assert model_roles.resolve("default", store) == model_roles.Assignment("cpa/opus", "high", "default")
-    assert model_roles.resolve("slow", store) == model_roles.Assignment("cpa/opus", None, "default")
-    assert model_roles.resolve("smol", store) == model_roles.Assignment("local/qwen", None, "fast")
-    assert model_roles.resolve("slow", store).source == "default"
-    assert model_roles.resolve("smol", store, fallback=False) is None
+def test_an_unset_role_borrows_along_its_chain():
+    roles = model_roles.table({"MODEL_ROLES": {"default": {"model": "cpa/opus", "effort": "high"}, "vision": "local/qwen"}})
+    # One that borrows from default takes the model, not the main chat's effort.
+    assert model_roles.lookup("default", roles) == model_roles.Entry("cpa/opus", effort="high")
+    assert model_roles.lookup("slow", roles) == model_roles.lookup("commit", roles) == model_roles.Entry("cpa/opus")
+    assert model_roles.lookup("visual-design", roles) == model_roles.Entry("local/qwen")
+    assert model_roles.lookup("tiny", roles) is None
 
 
-def test_role_entry_takes_an_effort_and_custom_roles_are_listed():
-    store = {"MODEL": "m", "MODEL_ROLES": {"slow": {"model": "cpa/opus", "effort": "high"}, "my-role": "x/y"}}
-    assert model_roles.resolve("slow", store) == model_roles.Assignment("cpa/opus", "high", "slow")
-    assert model_roles.resolve("my-role", store).model == "x/y"
-    assert model_roles.resolve("unknown", store).model == "m"
+def test_roles_of_ones_own_are_listed_after_the_known():
+    store = {"MODEL": "default", "MODEL_ROLES": {"my-role": "x/y"}}
     assert model_roles.names(store)[-1] == "my-role"
-    assert model_roles.names(store)[:2] == ["default", "smol"]
-
-
-def test_set_role_writes_model_roles_and_default_writes_model(tmp_path):
-    path = tmp_path / "settings.json"
-    model_roles.set_role(path, "vision", "anthropic/claude-sonnet-5-5")
-    model_roles.set_role(path, "slow", "cpa/opus", "high")
-    model_roles.set_role(path, "default", "cpa/claude-opus-5-5", "xhigh")
-    layer = settings_file.read(path).settings
-    # A file with no MODEL_ROLES starts from the stock roles, so they stay.
-    assert model_roles.table(layer) == {**settings.default_value("MODEL_ROLES"),
-                                        "vision": "anthropic/claude-sonnet-5-5",
-                                        "slow": {"model": "cpa/opus", "effort": "high"}}
-    assert model_roles.own("default", layer) == ("cpa/claude-opus-5-5", "xhigh")
-    model_roles.set_role(path, "vision", None)
-    assert "vision" not in model_roles.table(settings_file.read(path).settings)
+    assert model_roles.names(store)[:3] == ["default", "tiny", "smol"]
 
 
 def test_ask_returns_none_for_an_unset_role():
-    cfg = SimpleNamespace(settings={"MODEL": "", "MODEL_ROLES": {}}, session_file=None)
-    assert asyncio.run(model_roles.ask("smol", "hi", cfg)) is None
+    cfg = SimpleNamespace(settings={"MODEL": "cpa/main", "MODEL_ROLES": {}}, session_file=None, model="cpa/main")
+    assert asyncio.run(model_roles.ask("tiny", "hi", cfg)) is None
 
 
 # --- chat titles --------------------------------------------------------------

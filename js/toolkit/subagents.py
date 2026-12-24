@@ -32,6 +32,8 @@ from .. import (
     output,
     owning_loop,
     paths,
+    providers,
+    routing,
     session_store,
     settings as _settings,
     snippets,
@@ -41,7 +43,7 @@ from .. import (
 )
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
-from ..session_catalog import record_session_start
+from ..session_catalog import last_stamp, record_session_start
 from ..setting_values import parse_bool
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
@@ -151,12 +153,11 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
     }
 
 
-def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "",
-                 role: model_roles.Assignment | None = None) -> tuple[str, str]:
+def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "", role: str = "") -> tuple[str, str]:
     """The model a subagent runs on and where it came from, the first of:
 
     1. ``model``, the main agent's task call ("task");
-    2. ``role``, what MODEL_ROLES gives its name ("role", `_role_of`);
+    2. ``role``, the role of its name ("role", `role_of`);
     3. its agent.yaml `model:` ("agent.yaml"); neither under SUBAGENT_INHERIT_MODEL;
     4. the model the parent's turn runs on ("parent"): its /model switch or
        the model its own start chose included.
@@ -166,8 +167,8 @@ def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "",
     unless a role or an agent.yaml names its own."""
     if model:
         return model, "task"
-    if role is not None:
-        return role.model, "role"
+    if role:
+        return role, "role"
     agent_model = getattr(prompt_spec, "model", "") or ""
     if agent_model and not getattr(parent_cfg, "prefer_inherit", False):
         return agent_model, "agent.yaml"
@@ -175,17 +176,17 @@ def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "",
 
 
 # Where a resolved EFFORT came from, by `login_defaults` layer.
-_EFFORT_LAYER_SOURCE = {"agent default": "agent.yaml", "server": "login", "model": "login"}
+_EFFORT_LAYER_SOURCE = {"agent default": "agent.yaml", "server": "login", "model": "login", "asked": "role"}
 
 
 def _effort_from(cfg: Any, prompt_spec: Any, reasoning: str) -> str:
     """Where a subagent's effort came from: "task", "env", "flag", "set",
-    "agent.yaml", "parent", or below those "jsrc", "login" or "default"."""
+    "role", "agent.yaml", "parent", or below those "jsrc", "login" or "default"."""
     if reasoning:
         return "task"
     own = getattr(prompt_spec, "reasoning_effort", None) is not None
     if getattr(cfg, "layer_jsrc", None) is None:
-        return "agent.yaml" if own else "parent"
+        return "role" if cfg.layer_asked or cfg.layer_role and not own else "agent.yaml" if own else "parent"
     source = login_defaults.sources_of(cfg).get("EFFORT")
     if source == "agent":
         return "agent.yaml" if own else "parent"
@@ -328,19 +329,28 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
     return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
-def _role_of(agent: str, parent_cfg: Any) -> model_roles.Assignment | None:
-    """What MODEL_ROLES gives the subagent ``agent`` by its name within
-    `subagents/`: its first choice that is here, None when none is."""
+def role_of(agent: str, parent_cfg: Any) -> str:
+    """The role the subagent ``agent`` runs on: its name within `subagents/`,
+    when MODEL_ROLES sets that role and something here runs it; else ""."""
     name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
-    if name == agent or getattr(parent_cfg, "prefer_inherit", False):
+    if (name == agent or getattr(parent_cfg, "prefer_inherit", False)
+            or model_roles.own(name, getattr(parent_cfg, "settings", None)) is None):
+        return ""
+    pick = routing.resolve((*routing.asks_of(parent_cfg), routing.Ask("role", model=name))).pick
+    return name if pick is not None and pick.entry else ""
+
+
+def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
+    """The role the finished subagent of chat ``session_id`` ran for."""
+    if not session_id or Path(parent_cfg.session_file) == Path(os.devnull):
         return None
-    login = getattr(parent_cfg, "provider_id", None)
-    return model_roles.resolve(name, getattr(parent_cfg, "settings", None), fallback=False,
-                               known=model_roles.listed(login), login=login)
+    chat = session_store.chat_of(Path(parent_cfg.session_file)) / paths.AGENTS_DIR / Path(session_id)
+    role = (last_stamp(session_store.session_file_of(chat)) or {}).get("role")
+    return role if isinstance(role, str) else None
 
 
 def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, agent: str, model: str,
-            reasoning: str, model_route: ModelRoute | None) -> _Settled:
+            reasoning: str, model_route: ModelRoute | None, session_id: str | None = None) -> _Settled:
     """Settle the subagents of one task call: the agent, the model it routes
     to, its effort and its tools, selected from ``full_registry``. An agent
     that does not load, or a model that does not route, is `_NotSettled`."""
@@ -351,18 +361,24 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.load_spec(prompt_cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
-    role = None if model or model_route is not None else _role_of(agent, parent_cfg)
+    role = "" if model or model_route is not None else role_of(agent, parent_cfg)
     chosen, model_from = choose_model(parent_cfg, prompt_spec, model, role)
     resumed = _CALL.get().resumed and bool(model)
     if resumed:
         model_from = "resumed"
     routed = parent_cfg
     if model_route is not None:
-        routed = config.apply_route(parent_cfg, model_route)
+        routed = config.apply_route(parent_cfg, model_route, asks=model_route.asks)
         model_from = "window"
-    elif chosen and chosen != parent_cfg.model:
+    elif model_from != "parent":
         try:
-            routed = run_assembly.route(parent_cfg, chosen)
+            if resumed and (stamped := _stamped_role(parent_cfg, session_id)):
+                provider, bare = providers.parse_model_prefix(chosen)
+                routed = config.asked(parent_cfg, routing.Ask(routing.RESUME, model=bare, provider_id=provider,
+                                                              whole=True, pins=False, role=stamped))
+            else:
+                routed = run_assembly.route(parent_cfg, chosen,
+                                            f"{routing.AGENT} {agent}" if model_from == "agent.yaml" else "task")
         except Exception as exc:  # noqa: BLE001 - a model that does not route is the call's error
             raise _NotSettled(f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}") from exc
     # The per-agent data dir holds that agent's latest.json and input history.
@@ -386,28 +402,29 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         prompt_spec = run_assembly.for_model(prompt_spec, cfg)
     except run_assembly.RunNotSettled as exc:
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
-    if role is not None and role.effort:
-        prompt_spec = replace(prompt_spec, reasoning_effort=role.effort)
+    if model_from == "parent":
+        # The effort the parent runs at is passed on below, under the agent's own.
+        cfg = replace(cfg, layer_role={}, layer_asked={})
     # Effort, the first of: the main agent's task call `reasoning` (the turn
-    # is told it too); the role's; the child's agent.yaml `reasoning:`; EFFORT from
-    # env, a flag or /set; the effort the parent's turn runs with. The
+    # is told it too); the role's, below the agent.yaml's when that names the
+    # role; the child's agent.yaml `reasoning:`; EFFORT from env, a flag or
+    # /set; the effort the parent's turn runs with. The
     # parent's effort is the child's agent-layer EFFORT, which its agent.yaml
     # replaces; `for_child` moves a resumed parent's stamp out of the resume
     # layer so it cannot beat agent.yaml.
     cfg = login_defaults.for_child(cfg)
-    if parent_cfg.reasoning_effort is not None:
-        cfg = replace(cfg, layer_agent={**(cfg.layer_agent or {}), "EFFORT": parent_cfg.reasoning_effort})
+    inherited = {} if cfg.layer_role else {"EFFORT": parent_cfg.reasoning_effort}
+    cfg = replace(cfg, layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
     cfg = login_defaults.with_agent(cfg, prompt_spec, inherit=True)
-    if prompt_spec.reasoning_effort is not None:
-        # An agent.yaml that names its effort beats the operator's: the
-        # layers above the agent layer lose EFFORT, for every turn it runs.
-        cfg = replace(cfg, **{name: {k: v for k, v in (getattr(cfg, name) or {}).items() if k != "EFFORT"}
-                              for name in ("layer_env", "layer_flag", "layer_resume", "layer_set")})
+    if prompt_spec.reasoning_effort is not None or cfg.layer_asked or cfg.layer_role:
+        # An agent.yaml or a role that names its effort beats the operator's,
+        # for every turn it runs.
+        cfg = login_defaults.with_own_effort(cfg)
     cfg = login_defaults.for_turn(cfg)
     if cfg.layer_jsrc is None:
         # A Config with no layers resolves nothing: agent.yaml's reasoning is
         # its effort, and its max_tokens its cap when it has none.
-        if prompt_spec.reasoning_effort is not None:
+        if prompt_spec.reasoning_effort is not None and not cfg.layer_asked:
             cfg = replace(cfg, reasoning_effort=prompt_spec.reasoning_effort)
         if prompt_spec.max_output_tokens is not None and cfg.max_output_tokens is None:
             cfg = replace(cfg, max_output_tokens=prompt_spec.max_output_tokens)
@@ -419,9 +436,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
         registry = _without_fan_out(registry)
     return _Settled(cfg, prompt_spec, bus_tools.with_board_tools(registry), model_from,
-                    "resumed" if resumed and reasoning else
-                    "role" if role is not None and role.effort and not reasoning else
-                    _effort_from(cfg, prompt_spec, reasoning))
+                    "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
 
 class _NotSettled(Exception):
@@ -469,7 +484,7 @@ async def _run_one_task_async(
     async with _one_at_a_time():
         try:
             settled = call.settled = call.settled or _settle(
-                parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route)
+                parent_context, parent_cfg, full_registry, agent_id, model, reasoning, model_route, global_session_id)
         except _NotSettled as exc:
             return task_jobs.WorkerFailure(str(exc))
         cfg = _child_cfg(settled.cfg, Path(parent_cfg.session_file), agent_id, global_session_id)

@@ -16,7 +16,7 @@ from typing import Any
 
 from prompt_toolkit.utils import get_cwidth
 
-from . import messages as msgs, model_metadata, reasoning
+from . import messages as msgs, model_metadata, model_roles, reasoning
 from .login_tui_kit import (
     Body,
     Line,
@@ -33,8 +33,7 @@ from .login_tui_kit import (
 )
 from .text_layout import elide
 
-# What the effort row offers: None leaves the effort to the model (or, for
-# the default role, to the stock EFFORT).
+# What the effort row offers: None leaves the effort to the EFFORT setting.
 EFFORTS: tuple[str | None, ...] = (None, "off", *reasoning.EFFORT_LADDER[1:])
 EFFORT_MEANINGS: dict[str | None, msgs.Message] = {
     None: msgs.LOGIN_EFFORT_MEANS_INHERIT, "off": msgs.LOGIN_EFFORT_MEANS_OFF,
@@ -149,7 +148,8 @@ class ModelPicker(SearchList):
         self.pool = [c for c in self.all if self.provider is None or c.startswith(self.provider + "/")]
         rows = [c for c in self.pool if matches(c, query)] if query else self.pool
         # A model id no login listed goes under what matched it.
-        return [*rows, query] if query and " " not in query and query not in rows else rows
+        typed = query and query not in rows and (" " not in query or model_roles.FAMILY.fullmatch(query))
+        return [*rows, query] if typed else rows
 
     def _pills(self, room: int) -> Line:
         out: Line = [("quiet", msgs.LOGIN_PICK_PROVIDER_PILLS.text() + " ")]

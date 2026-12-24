@@ -25,8 +25,9 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .. import logins as _logins, settings as _settings
+from .. import logins as _logins, model_roles, routing, settings as _settings
 from ..capped_process import CappedProcessResult, run_capped
+from ..routing import ModelRoute
 from ..tool_binaries import resolve_binary
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
@@ -231,7 +232,7 @@ def missing_api_key(tool_name: str, context: ToolContext) -> str | None:
     """The API key setting ``tool_name`` needs and ``context`` and the
     environment leave unset, or None."""
     if tool_name == "grok_search":
-        return _grok_route(context)[2] or None
+        return _grok_route(context)[1] or None
     setting = API_KEY_SETTINGS.get(tool_name)
     if setting is None or _key(setting, context) is not None:
         return None
@@ -307,14 +308,15 @@ def serper_search(
 GROK_SEARCH_LOGIN = "cpa"
 
 
-def _grok_route(context: ToolContext) -> tuple[str, str, str]:
-    """grok_search's base URL and key, and "" -- or "", "" and what is
-    missing. Both come from the saved `cpa` login (a CLIProxyAPI logged in
-    to xAI)."""
-    login = _logins.load_logins().get(GROK_SEARCH_LOGIN)
-    if login is None:
-        return "", "", f"the {GROK_SEARCH_LOGIN} login"
-    return (login.provider_base_url or "").strip(), (login.provider_api_key or "").strip(), ""
+def _grok_route(context: ToolContext) -> tuple[ModelRoute | None, str]:
+    """The route GROK_SEARCH_MODEL leads to from the saved `cpa` login (a
+    CLIProxyAPI logged in to xAI), and "" -- or None and what is missing."""
+    if GROK_SEARCH_LOGIN not in _logins.load_logins():
+        return None, f"the {GROK_SEARCH_LOGIN} login"
+    route = routing.resolve([routing.Ask(
+        routing.CONFIG, model=context.grok_search_model or None, provider_id=GROK_SEARCH_LOGIN,
+        roles=model_roles.table(getattr(context.config, "settings", None)))])
+    return (route, "") if route.provider_id and route.model else (None, "GROK_SEARCH_MODEL")
 
 
 def _grok_domains(raw: Any, name: str) -> list[str] | str:
@@ -340,8 +342,8 @@ def grok_search(
     question = text_or_default(question).strip()
     if not question:
         return "ERROR: question is required"
-    base_url, key, missing = _grok_route(context)
-    if missing:
+    route, missing = _grok_route(context)
+    if route is None:
         return f"ERROR: {missing} is not set; add it with js --login"
     web_tool: dict[str, Any] = {"type": "web_search"}
     filters: dict[str, list[str]] = {}
@@ -356,13 +358,13 @@ def grok_search(
     search_tools: list[dict[str, Any]] = [web_tool]
     if x_search is not False:
         search_tools.append({"type": "x_search"})
-    base_url = base_url.rstrip("/")
+    base_url, key = (route.base_url or "").strip().rstrip("/"), (route.api_key or "").strip()
     root = base_url if base_url.endswith("/v1") else base_url + "/v1"
     reply = _http_json(
         root + "/responses",
         method="POST",
         headers={"Authorization": f"Bearer {key}"},
-        payload={"model": context.grok_search_model, "input": question, "tools": search_tools},
+        payload={"model": route.model, "input": question, "tools": search_tools},
         secrets=(key,),
         timeout=context.grok_search_timeout,
         context=context,

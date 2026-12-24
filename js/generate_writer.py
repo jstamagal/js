@@ -8,7 +8,18 @@ from pathlib import Path
 
 import ai
 
-from . import config, generate_route, imagefit, model_client, paths, persona, retry, turn_settings
+from . import (
+    config,
+    generate_route,
+    imagefit,
+    messages as msgs,
+    model_client,
+    paths,
+    persona,
+    retry,
+    routing,
+    turn_settings,
+)
 from .cli_options import RunOptions, invocation
 from .generate_request import keyframes
 
@@ -100,6 +111,18 @@ def describe(a, values, target):
 
 
 def enhance(a, target, values):
+    while True:
+        route = setup(a, values, target)[2]
+        try:
+            return _enhance(a, target, values)
+        except Exception as exc:
+            if routing.after_failure(route.asks, route.pick, exc) is None:
+                raise
+            now = setup(a, values, target)[2]
+            msgs.warn(msgs.ROLE_MOVED, role=now.pick.role, passed=now.pick.passed_over(), model=now.model)
+
+
+def _enhance(a, target, values):
     name, spec, route = setup(a, values, target)
     options = RunOptions(agent=name, no_env=True, no_agents_md=True, no_tools=True)
     with invocation(options):
@@ -133,7 +156,7 @@ def enhance(a, target, values):
         messages=[ai.system_message(system + "\n\n" + contract),
                   ai.user_message(json.dumps(brief, ensure_ascii=False), *parts)],
         tools=None, max_output_tokens=spec.max_output_tokens or values.get("OUTPUT_TOKENS_MAX"),
-        reasoning_effort=spec.reasoning_effort or values.get("EFFORT"), on_text=lambda _: None,
+        reasoning_effort=spec.reasoning_effort or route.pick and route.pick.effort or values.get("EFFORT"), on_text=lambda _: None,
         retry_budget=retry.Budget.from_settings(values), stream_limits=retry.StreamLimits.from_settings(values),
         settings=values)
     if result.finish_reason != "stop" or not result.text.strip():

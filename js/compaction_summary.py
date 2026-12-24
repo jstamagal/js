@@ -25,6 +25,7 @@ from . import (
     messages as msgs,
     model_client,
     model_metadata,
+    model_roles,
     provider_errors,
     retry,
     routing,
@@ -295,7 +296,13 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
     ``history``, the summary request replays it."""
 
     ask = routing.Ask("compaction", model=model, whole=model == cfg.model, here=True, beside=True)
-    route = routing.require(routing.resolve((*routing.asks_of(cfg), ask)))
+    return await model_roles.run((*routing.asks_of(cfg), ask), lambda route: _summarize_on(
+        route, cfg, messages, focus, guidance, cached=cached, history=history))
+
+
+async def _summarize_on(route: routing.ModelRoute, cfg: Config, messages: list[dict], focus: str, guidance: str, *,
+                        cached: CachedRequest | None, history: Sequence[dict]) -> str:
+    """`summarize` on one route."""
     extra = ""
     if focus:
         extra += f'\nFocus: {focus.strip()}\n'
@@ -324,7 +331,7 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
                 messages=[ai.user_message(prompt)],
                 tools=None,
                 max_output_tokens=_max_output(cfg, route.model, route.provider_id),
-                reasoning_effort=None,
+                reasoning_effort=route.pick.effort if route.pick is not None else None,
                 on_text=lambda text: None,
                 provider_headers=model_client.turn_headers(route.headers, cfg),
                 provider_extra=routing.provider_extra_params(cfg),

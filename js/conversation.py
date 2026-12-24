@@ -155,11 +155,18 @@ class Conversation:
 
     def save(self) -> None:
         """Append what the session file does not have yet."""
+        self._follow()
         memory.persist_messages(self.cfg.session_file, self.messages, stamp=self.stamp)
+
+    def _follow(self) -> None:
+        """Go on with the model the turn moved to when its role's failed."""
+        if self.context.moved_to is not None:
+            self.cfg, self.context.moved_to = self.context.moved_to, None
 
     def checkpoint(self) -> None:
         """`save` in the middle of a turn: the session's `.txt` and index
         catch up when the turn ends."""
+        self._follow()
         memory.persist_messages(self.cfg.session_file, self.messages, stamp=self.stamp, refresh_text=False)
 
 

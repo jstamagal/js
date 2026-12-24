@@ -1,6 +1,6 @@
-"""A role's choices (`model_roles.candidates`): a family with its lowest
-version picks among the models `js --list-models` has cached, and `ask` goes
-on to the next model when one fails."""
+"""A role's entries: a family with its lowest version picks among the models
+`js --list-models` has cached, and `model_roles.ask` goes on to the next entry
+when a request fails."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ from js import (
     model_roles,
     paths,
     repl,
+    routing,
     session_catalog,
-    settings,
     settings_file,
     verify,
 )
@@ -39,26 +39,34 @@ def _serve(**lists: list[str]) -> None:
 
 
 def _models(*choices, **settings_) -> list[str]:
-    store = {"MODEL": "cpa/main", "MODEL_ROLES": {"smol": list(choices)}, **settings_}
-    return [found.model for found in model_roles.candidates("smol", store, model_roles.listed())]
+    """What the role `smol` runs on with ``choices``, main first, as each before it fails."""
+    main, *fallback = choices
+    store = {"MODEL": "cpa/main", "MODEL_ROLES": {"smol": {"model": main, "fallback": fallback}}, **settings_}
+    asks = [routing.Ask("config", model=store["MODEL"], roles=model_roles.table(store)), routing.Ask("smol", model="smol")]
+    found, route = [], routing.resolve(asks)
+    while route is not None and route.model:
+        found.append(f"{route.provider_id}/{route.model}")
+        route = routing.after_failure(asks, route.pick, RuntimeError("no"))
+    return found
 
 
-def test_a_family_takes_its_version_or_newer_from_the_cached_lists():
+def test_a_family_takes_its_newest_version_from_the_cached_lists():
     _serve(cpa_gpt=["exp/free/gpt-6-luna", "free/gpt-6-luna", "opencode-go/gpt-5.6-luna", "opencode-go/gpt-6-luna",
                     "gpt-6-luna-mini", "gpt-6.1-terra"])
 
     # The fewest `/`, `free` last, then by name; 5.6 is too old and -mini another family.
-    assert _models(LUNA) == ["cpa-gpt/opencode-go/gpt-6-luna", "cpa-gpt/free/gpt-6-luna", "cpa-gpt/exp/free/gpt-6-luna"]
-    assert _models("gpt-luna >= 5.6")[-1] == "cpa-gpt/opencode-go/gpt-5.6-luna"
+    assert _models(LUNA) == ["cpa-gpt/opencode-go/gpt-6-luna"]
+    assert _models("gpt-luna >= 7") == []
     assert _models("GPT-luna>=6.0") == _models(LUNA)
 
 
 def test_the_chats_login_comes_first_then_the_newest_version():
-    _serve(cpa=["opencode-go/claude-haiku-5-5"], cpa_ant=["claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-haiku-5-5-20260301"],
+    _serve(cpa=["opencode-go/claude-haiku-5-5"], cpa_ant=["claude-haiku-4-5-20251001", "claude-haiku-5-5"],
            zeta=["opencode-go/claude-haiku-6"])
 
-    assert _models(HAIKU) == ["cpa/opencode-go/claude-haiku-5-5", "zeta/opencode-go/claude-haiku-6", "cpa-ant/claude-haiku-5-5",
-                              "cpa-ant/claude-haiku-5-5-20260301"]
+    assert _models(HAIKU) == ["cpa/opencode-go/claude-haiku-5-5"]
+    assert _models(HAIKU, MODEL="cpa-ant/x") == ["cpa-ant/claude-haiku-5-5"]
+    assert _models(HAIKU, MODEL="cpa-gpt/x") == ["zeta/opencode-go/claude-haiku-6"]
 
 
 def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
@@ -68,8 +76,7 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
         logins.cache_models(name, ["claude-haiku-5-5", "claude-haiku-6"])
 
     assert _models(HAIKU) == ["cpa/claude-haiku-5-5"]
-    assert _models(HAIKU, MODEL="anthropic/claude-opus-5-6") == ["anthropic/claude-haiku-6", "anthropic/claude-haiku-5-5",
-                                                                  "cpa/claude-haiku-5-5"]
+    assert _models(HAIKU, MODEL="anthropic/claude-opus-5-6") == ["anthropic/claude-haiku-6"]
     assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
 
 
@@ -97,32 +104,13 @@ def test_choices_go_in_order_and_one_with_nothing_here_is_passed_over():
     _serve(cpa_ant=["claude-haiku-5-5", "claude-sonnet-5-5"])
 
     assert _models("claude-sonnet >= 5.6", LUNA, HAIKU) == ["cpa-ant/claude-haiku-5-5"]
-    assert _models("anthropic/claude-haiku-5-5", "cpa-ant/unlisted", HAIKU) == ["cpa-ant/unlisted", "cpa-ant/claude-haiku-5-5"]
-    # With nothing of its own here it does not turn to the main model; a lone
-    # exact model stays, to say what it lacks.
+    assert _models("anthropic/claude-haiku-5-5", "gone/x", "cpa-ant/unlisted", HAIKU) == [
+        "cpa-ant/unlisted", "cpa-ant/claude-haiku-5-5"]
+    # With nothing of its own here it does not turn to the main model.
     assert _models(LUNA) == []
-    assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]
 
 
-def test_the_stock_smol_prefers_sonnet_and_ends_at_haiku():
-    _serve(cpa_ant=["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-6"],
-           cpa_gpt=["gpt-6.1-terra", "opencode-go/gpt-6-luna"])
-
-    found = model_roles.candidates("smol", settings.seed_defaults(), model_roles.listed())
-    assert [one.model for one in found] == ["cpa-ant/claude-sonnet-5-6", "cpa-gpt/gpt-6.1-terra",
-                                            "cpa-gpt/opencode-go/gpt-6-luna", "cpa-ant/claude-haiku-5-5"]
-
-
-def test_the_older_ways_to_write_a_role_and_an_effort_for_a_list():
-    _serve(cpa_gpt=["gpt-6-luna"])
-    for written, expected in (("x/y", ("x/y", None)), ({"model": "x/y", "effort": "low"}, ("x/y", "low")),
-                              (LUNA, ("cpa-gpt/gpt-6-luna", None)),
-                              ({"model": [HAIKU, LUNA], "effort": "low"}, ("cpa-gpt/gpt-6-luna", "low"))):
-        found = model_roles.resolve("smol", {"MODEL": "m", "MODEL_ROLES": {"smol": written}})
-        assert (found.model, found.effort) == expected
-
-
-@pytest.mark.parametrize("bad", ["gpt-luna > 6", ["gpt-luna >= six"], [7], {"model": ["cpa/x >= 5"]}])
+@pytest.mark.parametrize("bad", ["gpt-luna > 6", {"model": "cpa/x", "fallback": [7]}, {"model": "cpa/x >= 5"}])
 def test_a_choice_that_reads_as_neither_is_refused(bad):
     with pytest.raises(ValueError, match="gpt-luna >= 6"):
         model_roles.check({"smol": bad})
@@ -148,16 +136,21 @@ def _answers(monkeypatch, answers: dict[str, object]) -> list[str]:
 def _cfg(tmp_path) -> SimpleNamespace:
     session = tmp_path / "session.jsonl"
     session.write_text("")
-    return SimpleNamespace(settings={"MODEL": "cpa/main", "MODEL_ROLES": {"smol": [LUNA, HAIKU]}, "AUTO_TITLE": True},
+    return SimpleNamespace(settings={"MODEL": "cpa/main", "MODEL_ROLES": {"smol": {"model": LUNA, "fallback": [HAIKU]}}, "AUTO_TITLE": True},
                            session_file=session, provider_id=None, model="cpa/main")
 
 
 def test_a_model_that_fails_or_answers_nothing_gives_way_to_the_next(monkeypatch, tmp_path):
-    _serve(cpa_gpt=["free/gpt-6-luna", "gpt-6-luna"], cpa_ant=["claude-haiku-5-5"])
-    asked = _answers(monkeypatch, {"gpt-6-luna": RuntimeError("no"), "free/gpt-6-luna": " ", "claude-haiku-5-5": "yes"})
+    _serve(cpa=["empty"], cpa_gpt=["gpt-6-luna"], cpa_ant=["claude-haiku-5-5"])
+    asked = _answers(monkeypatch, {"gpt-6-luna": RuntimeError("no"), "empty": " ", "claude-haiku-5-5": "yes"})
+    cfg = _cfg(tmp_path)
+    cfg.settings["MODEL_ROLES"]["smol"]["fallback"].insert(0, "cpa/empty")
 
-    assert asyncio.run(model_roles.ask("smol", "hi", _cfg(tmp_path))) == "yes"
-    assert asked == ["gpt-6-luna", "free/gpt-6-luna", "claude-haiku-5-5"]
+    assert asyncio.run(model_roles.ask("smol", "hi", cfg)) == "yes"
+    assert asked == ["gpt-6-luna", "empty", "claude-haiku-5-5"]
+    # The next title starts where this one ended.
+    assert asyncio.run(model_roles.ask("smol", "hi", cfg)) == "yes"
+    assert asked[3:] == ["claude-haiku-5-5"]
 
 
 def test_a_role_with_nothing_here_says_so_and_asks_no_other_model(monkeypatch, tmp_path):
@@ -183,7 +176,7 @@ def test_a_title_no_model_wrote_shows_in_the_top_bar_until_one_arrives(monkeypat
     assert fset.plain(bar(cfg.session_file)) == msgs.TOPBAR_NO_TITLE.words(reason="gpt-6-luna and 1 more failed")
     assert capsys.readouterr() == ("", "")
     # `/name auto` is asked for, so it gets the reason.
-    with pytest.raises(model_roles.NoAnswerError, match="cpa-gpt/gpt-6-luna and 1 more failed: .*out of luck"):
+    with pytest.raises(model_roles.NoAnswerError, match="gpt-6-luna and 1 more failed: .*out of luck"):
         asyncio.run(chat_title.title_now(cfg, messages))
     answers["claude-haiku-5-5"] = '{"title": "Blue bar"}'
     asyncio.run(turn())
@@ -232,7 +225,7 @@ def test_a_list_fetched_for_list_models_is_there_for_the_pick(monkeypatch):
     assert _models(LUNA) == ["cpa-gpt/gpt-6-luna"]
 
 
-def test_verify_names_a_role_nothing_here_can_run(monkeypatch, tmp_path):
+def test_verify_names_each_entry_nothing_here_can_run(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _serve(cpa=["main"], cpa_gpt=["gpt-6-luna"])
 
@@ -240,8 +233,10 @@ def test_verify_names_a_role_nothing_here_can_run(monkeypatch, tmp_path):
         settings_file.update(paths.global_settings_file(), {"MODEL_ROLES": roles})
         return [error for error in verify.verify() if "MODEL_ROLES" in error]
 
-    assert errors(smol=[HAIKU, LUNA], fast="cpa/main", slow={"model": LUNA, "effort": "high"}) == []
-    [named] = errors(smol=[HAIKU, "anthropic/claude-haiku-5-5", "cpa/typo"], fast=LUNA)
-    assert "smol" in named and HAIKU in named
-    [refused] = errors(smol="gpt-luna > 6")
-    assert settings_file.shown(paths.global_settings_file()) in refused
+    assert errors(smol=LUNA, fast="cpa/main", slow={"model": LUNA, "effort": "high"}) == []
+    named = errors(smol={"model": HAIKU, "fallback": [LUNA, "anthropic/claude-haiku-5-5", "cpa/typo"]}, look=HAIKU)
+    assert [entry for line in named for entry in (HAIKU, LUNA, "anthropic/claude-haiku-5-5", "cpa/typo") if entry in line] == [
+        HAIKU, "anthropic/claude-haiku-5-5", "cpa/typo", HAIKU]
+    # A list is no role: the file is refused with the shape to write.
+    [refused] = errors(smol=[HAIKU, LUNA])
+    assert settings_file.shown(paths.global_settings_file()) in refused and "fallback" in refused

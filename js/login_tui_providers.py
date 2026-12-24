@@ -31,6 +31,7 @@ from . import (
     login_defaults,
     logins,
     messages as msgs,
+    model_roles,
     paths,
     providers,
     settings_file,
@@ -224,7 +225,7 @@ def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
         lines.append([("money", elide(msgs.LOGIN_NO_MODELS_CACHED.text(), room))])
     elif status == "bad":
         lines.append([("bad", elide(msgs.LOGIN_NEEDS_KEY.text(), room))])
-    model = str(app.collected.settings.get("MODEL") or "")
+    model = model_roles.main_model(app.collected.settings) or ""
     if model.startswith(pid + "/"):
         lines.append([("good", elide(msgs.LOGIN_MAIN_MODEL_HERE.text(model=model), room))])
     return lines
@@ -1114,6 +1115,8 @@ class ModelChecklist(ListView):
         self.app.say(said.text(provider=self.pid, models=models))
         if self.problem:
             self.app.say(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=self.problem), "bad")
+        elif keep:
+            self.app.offer_default()
 
 
 # ---------------------------------------------------------------------------
@@ -1125,7 +1128,7 @@ def open_test(app: Any, login: logins.Login) -> None:
     if not cached:
         app.say(msgs.LOGIN_TEST_NEEDS_MODEL.text(provider=login.provider_id), "bad")
         return
-    model = str(app.collected.settings.get("MODEL") or "")
+    model = model_roles.main_model(app.collected.settings) or ""
     pid, _slash, bare = model.partition("/")
     chosen = bare if pid == login.provider_id and bare in cached else cached[0]
     app.push(TestView(app, login, chosen, choices=cached))

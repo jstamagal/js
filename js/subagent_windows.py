@@ -238,17 +238,17 @@ class SubagentWindow(_Launched):
     def initial_model_config(self, parent: Config) -> Config:
         """The route this window's first prompt would launch."""
         if self.first_route is not None:
-            return apply_route(parent, self.first_route)
+            return apply_route(parent, self.first_route, asks=self.first_route.asks)
         spec = run_assembly.load_spec(subagents.agent_prompt_config(parent, self.agent))
-        model, _ = subagents.choose_model(parent, spec)
-        return run_assembly.route(parent, model) if model != parent.model else parent
+        model, source = subagents.choose_model(parent, spec, role=subagents.role_of(self.agent, parent))
+        return parent if source == "parent" else run_assembly.route(parent, model)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
         chat = self._chat
         if chat is None:
             self.first_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
-                                          cfg.provider_api_key, cfg.provider_headers)
+                                          cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, asks=cfg.asks)
         else:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg

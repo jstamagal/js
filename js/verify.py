@@ -35,23 +35,22 @@ def run_verify(args: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
-def _idle_roles(live: dict, provider: str | None) -> list[str]:
-    """A line for each role with choices of its own that nothing here can run.
-    A subagent's that names families alone has the main agent's model to run on."""
-    known, models = model_roles.listed(provider), agent_catalog._Models(provider)
+def _idle_entries(live: dict, provider: str | None) -> list[str]:
+    """A line for each entry of a role, main or fallback, that nothing here can run."""
+    models = agent_catalog._Models(provider)
 
-    def runs(choice: str) -> bool:
-        return bool(model_roles.models_of(choice, known)) and (
-            model_roles.FAMILY.fullmatch(choice) is not None or models.check(choice)[0] is None)
+    def runs(entry: str) -> bool:
+        if model_roles.FAMILY.fullmatch(entry):
+            return model_roles.model_of(entry, provider) is not None
+        return models.check(entry)[0] is None
 
-    return [msgs.ROLE_RUNS_NOWHERE.format(role=role, choices=", ".join(wanted)) for role in model_roles.table(live)
-            if (own := model_roles.own(role, live)) and not any(map(runs, wanted := model_roles.choices(own[0])))
-            and not (model_roles.of_subagent(role) and all(map(model_roles.FAMILY.fullmatch, wanted)))]
+    return [msgs.ROLE_RUNS_NOWHERE.format(role=role, entry=entry) for role in settings.knob(live, model_roles.SETTING)
+            if (own := model_roles.own(role, live)) for entry in own.models if not runs(entry)]
 
 
 def verify(agent: str | None = None) -> list[str]:
     """Every error of the configuration: the config layers (settings files
-    and jsrc files), the model roles nothing here can run, tools.yaml, each
+    and jsrc files), each entry of a model role that nothing here can run, tools.yaml, each
     agent's problems as the agent catalog finds them (`js.agent_catalog`), the
     --tools entries, and the reachable skills. ``agent`` checks that one agent
     and skips the config layers and the roles."""
@@ -99,8 +98,8 @@ def verify(agent: str | None = None) -> list[str]:
             errors.append(str(exc))
         live = cfg.settings
     if live and not agent:
-        errors.extend(_idle_roles(live, provider))
-    for entry in agent_catalog.entries(roots, names=agent_ids, provider=provider):
+        errors.extend(_idle_entries(live, provider))
+    for entry in agent_catalog.entries(roots, names=agent_ids, provider=provider, settings=live):
         errors.extend(f'{entry.directory}: {problem.detail}' for problem in entry.problems)
 
     global_skills = (paths.global_skills_dir(),) if paths.uses_home(project) else ()

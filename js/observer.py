@@ -40,7 +40,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import board, output, owning_loop, session_catalog, settings as _settings, snippets
+from . import (
+    board,
+    login_defaults,
+    output,
+    owning_loop,
+    session_catalog,
+    settings as _settings,
+    snippets,
+)
 
 # The one tool the observer's turn may call; every other is refused.
 TOOL = "jev"
@@ -191,6 +199,9 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
         cfg = replace(chat.cfg, session_file=held)
         if model:
             cfg = run_assembly.route(cfg, model)
+            if cfg.layer_asked:
+                cfg = login_defaults.with_own_effort(cfg)
+                kept = {key: value for key, value in kept.items() if key != "reasoning_effort_override"}
         kwargs: dict[str, Any] = {**kept, "trace": False, "suppress_output": True,
                                   "approve": lambda call: None if call.get("name") == TOOL else REFUSED}
         if model:

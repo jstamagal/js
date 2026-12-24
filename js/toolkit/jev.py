@@ -109,7 +109,7 @@ def jev(
     try:
         from typesafe_sdk import TypeSafeClient
 
-        with TypeSafeClient(model=context.jev_model or "jev-latest", api_key=configured_key) as client:
+        with TypeSafeClient(model=context.jev_model or None, api_key=configured_key) as client:
             response = client.system_one(_state(state), asked)
     except ImportError:
         return 'ERROR: typesafe-sdk is not installed; run `just sync`'

@@ -170,6 +170,26 @@ def stop_signals_stay_as_they_were():
 
 
 @pytest.fixture(autouse=True)
+def main_model(monkeypatch):
+    """js ships no model, and a run with none is refused before its first
+    request, which most tests answer themselves. Each test therefore finds a
+    main model in the stock settings; `no_main_model` takes it out. No role
+    entry an earlier test's request failed on is passed over."""
+    from js import model_roles, settings
+
+    model_roles._failed.clear()
+    monkeypatch.setitem(settings.package_settings(), "MODEL", "cpa/claude-opus-5-6")
+
+
+@pytest.fixture
+def no_main_model(main_model, monkeypatch):
+    """The stock settings as they ship: MODEL is the role `default`, unset."""
+    from js import settings
+
+    monkeypatch.setitem(settings.package_settings(), "MODEL", "default")
+
+
+@pytest.fixture(autouse=True)
 def no_unsaved_surface():
     """Each test starts as a new process does: no unsaved (-n) session's tool
     surface or tool list held from an earlier test."""

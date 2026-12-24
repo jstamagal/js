@@ -13,7 +13,7 @@ not run as written, with the code that names the check.
     unreadable  the directory cannot be listed
     load        the prompt files or agent.yaml do not load
     kind        `kind: benchmark` with no benchmark to run
-    model       the pinned `model:` is not one `js --list-models` lists
+    model       the pinned `model:` is no role and not one `js --list-models` lists
     tool        a `tools:` entry selects no tool, or names an unknown tag
 
 An agent with no `kind:` and benchmark files is a benchmark by its files
@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import agent_files, logins, messages as msgs, paths, persona, routing
+from . import agent_files, logins, messages as msgs, model_roles, paths, persona, routing
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
@@ -137,11 +137,17 @@ class _Models:
     """What `js --list-models` would list, from the saved logins and the
     cached model lists, for the provider the run is configured with."""
 
-    def __init__(self, provider: str | None) -> None:
+    def __init__(self, provider: str | None, settings: dict | None = None) -> None:
         self.provider = provider
+        self.roles = model_roles.table(settings)
         self.cache = logins.load_model_cache()
 
     def check(self, model: str) -> tuple[Problem | None, str | None]:
+        if model_roles.is_role(model, self.roles):
+            # `js --verify` names the role's own entries that nothing runs.
+            pick = routing.resolve([routing.Ask(routing.CONFIG, provider_id=self.provider, roles=self.roles),
+                                    routing.Ask("agent", model=model)]).pick
+            return None, None if pick is None or pick.entry else pick.refusal().words()
         try:
             route = routing.require(routing.resolve(
                 [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)]))
@@ -241,11 +247,12 @@ def _check_load(entry: Entry, sources: tuple[Path, ...], models: _Models, tools,
 
 
 def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None = None,
-            provider: str | None = None) -> list[Entry]:
+            provider: str | None = None, settings: dict | None = None) -> list[Entry]:
     """The catalog of ``roots`` (default `paths.agent_roots()`), sorted by name.
     ``names`` limits it to those agents; a name no layer has is an entry with
     the load problem a run of it meets. ``provider`` is the provider the run
-    is configured with, for pinned models without a provider prefix."""
+    is configured with, for pinned models without a provider prefix, and
+    ``settings`` its settings, for an agent whose model is a role."""
     roots = tuple(paths.agent_roots() if roots is None else roots)
     found = _found(roots)
     wanted = sorted(found) if names is None else list(dict.fromkeys(names))
@@ -263,7 +270,7 @@ def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None 
             searched[name] = paths.agent_dirs(name, roots)
         except ValueError as exc:
             entry.problems.append(Problem("load", str(exc)))
-    models = _Models(provider)
+    models = _Models(provider, settings)
     try:
         tools = registry_for_roots(roots).tools
     except (OSError, ValueError):

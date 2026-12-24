@@ -7,6 +7,10 @@ is needed. Taking an ask back out gives the route there was without it. The
 login's and the provider's own URL, key and headers fill in last and are
 never stored among the asks, so they cannot follow the run to another provider.
 
+A model id that is a role's name (`js.model_roles`) is read here and nowhere
+else: the route is that of the role's first entry that is here and has not
+failed in this run, and says so in `ModelRoute.pick`.
+
 ``model_client.resolve_model`` stays the final ``ai`` provider factory and
 nothing more: all routing decisions live here.
 """
@@ -14,11 +18,11 @@ nothing more: all routing decisions live here.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import endpoint_uri, logins as _logins, messages as msgs, providers
+from . import endpoint_uri, logins as _logins, messages as msgs, model_roles, providers
 
 
 @dataclass(frozen=True)
@@ -27,7 +31,10 @@ class ModelRoute:
     with when that provider has no login and nothing else to go by: the route
     then has no provider, and `require` refuses it by name. ``sources`` says
     which `Ask.source` decided MODEL, PROVIDER, BASE_URL and API_KEY; one the
-    login or the provider filled in is not in it."""
+    login or the provider filled in is not in it. ``pick`` is the role the
+    model was asked for by, None for a model named itself; a role with no
+    entry to run on has no ``model``, and `require` refuses it too. ``asks`` are
+    what it was resolved from."""
 
     model: str
     provider_id: str | None
@@ -36,11 +43,16 @@ class ModelRoute:
     headers: dict[str, str] = field(default_factory=dict)
     unlogged: str | None = field(default=None, compare=False)
     sources: dict[str, str] = field(default_factory=dict, compare=False)
+    pick: model_roles.Pick | None = field(default=None, compare=False)
+    asks: tuple[Ask, ...] = field(default=(), compare=False, repr=False)
 
 
 # `Ask.source` of what a run's settings files, environment and --extra flags
-# ask, by where MODEL came from: the stock value, a file, a JS_* variable, a flag.
-STOCK, CONFIG, ENV, FLAG = "stock", "config", "env", "flag"
+# ask, by where MODEL came from: a file or the stock value, a JS_* variable, a flag.
+CONFIG, ENV, FLAG = "config", "env", "flag"
+# How an agent.yaml's `model:` starts (`agent NAME`), and the route a Config
+# built in code was given.
+AGENT, GIVEN = "agent", "given"
 # A typed /set, a resumed session's last stamp, a row of the /model picker.
 SET, RESUME, PICK = "set", "resume", "/model picker"
 # The settings that make up a route, and the `Ask` field of each.
@@ -58,7 +70,10 @@ class Ask:
     a pin, for a model named while a route is in use; ``strict``: not even
     with one. ``beside``: a request beside the chat's own (a role's, the
     compaction summary's), which gets the login's key, not the general one.
-    ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY)."""
+    ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY).
+    ``roles`` is the MODEL_ROLES table (`model_roles.table`) this ask and the
+    ones after it name roles of. ``role`` is the role a stamp's ``model`` was
+    running for: its other entries take over from that model."""
 
     source: str
     model: str | None = None
@@ -72,6 +87,8 @@ class Ask:
     strict: bool = False
     beside: bool = False
     stand_in: str | None = None
+    roles: Mapping[str, Any] | None = None
+    role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -208,8 +225,7 @@ class _Point:
     an ask so far named a URL, or a provider itself and not in front of a
     model id; ``pinned``: the PROVIDER setting did.
     ``general``: the key asked for before anything was chosen, which goes to
-    whichever provider a model id names. ``exact``: ``model`` was said
-    with its provider, or as the endpoint's own id."""
+    whichever provider a model id names."""
 
     model: str = ""
     provider_id: str | None = None
@@ -219,9 +235,10 @@ class _Point:
     chosen: bool = False
     pinned: bool = False
     general: str | None = None
-    exact: bool = False
     stand_in: str = endpoint_uri.DUMMY_KEY
     unlogged: str | None = None
+    roles: Mapping[str, Any] | None = None
+    pick: model_roles.Pick | None = None
 
 
 def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
@@ -231,9 +248,63 @@ def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
 
 
 def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
-    """``at``, which ``sources`` led to, with ``ask`` applied: its provider,
-    then its URL and key, then its model, whose prefix can name another
-    provider still."""
+    """``at``, which ``sources`` led to, with ``ask`` applied, a role by its
+    first entry that leads to a provider here and has not failed."""
+    if ask.roles is not None:
+        at = replace(at, roles=ask.roles)
+    role = ask.role or (ask.model if not ask.whole and model_roles.is_role(ask.model, at.roles) else None)
+    if role is None:
+        return _named(at, ask, env, sources)
+    written = model_roles.lookup(role, at.roles)
+    models = written.models if written is not None else ()
+    login = providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models)
+    # Each way to go on: the entry as written, the model it is here (None:
+    # no login lists one), and what is asked for it.
+    ways: list[tuple[str, str | None, Ask]] = []
+    if ask.role:
+        lead = providers.qualified_model_id(ask.provider_id, ask.model)
+        ways.append((lead, lead, ask))
+        ask = replace(ask, provider_id=None, whole=False)
+    found = [(entry, model_roles.model_of(entry, login)) for entry in models]
+    # `here` would send a provider/model with no login to the provider in use.
+    ways += [(entry, model, replace(ask, model=model, here=False)) for entry, model in found
+             if not ways or model != ways[0][0]]
+    effort, passed = written.effort if written is not None else None, []
+    for entry, model, asked in ways:
+        why = model_roles.why_failed(role, entry) or (msgs.ROLE_ENTRY_UNLISTED if model is None else None)
+        if why is None:
+            to = _named(at, asked, env, sources)
+            if to.unlogged is None and (asked.role or not _stray(at, model, sources)) and (to.provider_id or to.base_url):
+                return replace(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
+            why = msgs.ROLE_ENTRY_NO_LOGIN
+        passed.append((entry, why))
+    at = _named(at, replace(ask, model=None), env, sources)
+    if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
+        # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
+        model = providers.first_env(provider.model_env, env)
+        if model:
+            return replace(at, model=model, unlogged=None, pick=None)
+    return replace(at, model="", unlogged=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
+
+
+def _stray(at: _Point, model: str, sources: Mapping[str, str]) -> bool:
+    """Whether a role's entry ``model`` starts with the name of a login that
+    is not here. With PROVIDER or BASE_URL set it is that server's own id."""
+    return ("/" in model and providers.parse_model_prefix(model)[0] is None and not at.pinned
+            and sources.get("BASE_URL") not in (CONFIG, ENV, FLAG, SET))
+
+
+def _first_login(models: Sequence[str]) -> str | None:
+    """The provider the first of ``models`` that names one names."""
+    for model in models:
+        if not model_roles.FAMILY.fullmatch(model) and (named := providers.parse_model_prefix(model)[0]):
+            return named
+    return None
+
+
+def _named(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
+    """`_step` for an ask that names a model, or none: its provider, then its
+    URL and key, then its model, whose prefix can name another provider still."""
     if ask.stand_in:
         at = replace(at, stand_in=ask.stand_in)
     provider_id = providers.normalize_provider_id(ask.provider_id)
@@ -260,13 +331,13 @@ def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, st
     if not ask.model:
         return at
     named, bare = (None, None) if ask.whole else providers.parse_model_prefix(ask.model)
-    at = replace(at, model=ask.model, exact=ask.whole or named is not None, unlogged=None)
+    at = replace(at, model=ask.model, unlogged=None, pick=None)
     if named is None:
         return at
     if named == at.provider_id:
         return replace(at, model=bare)
     general = None if ask.beside else at.general
-    if (_saved_login(named) is not None or (general and ask.source != STOCK)
+    if (_saved_login(named) is not None or general
             or ((ask.strict or not at.pinned) and has_prefix_env_key(providers.get_provider(named), env))):
         return _moved(at, named, model=bare, api_key=general)
     if not ask.strict and (at.pinned or ask.here) and (at.provider_id or at.base_url):
@@ -288,10 +359,13 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
     - Otherwise, with PROVIDER set, such an id goes whole to the provider in
       use, as a gateway's own id, unless the ask says otherwise (`Ask.here`,
       `strict`); or the route is `ModelRoute.unlogged`.
+    - A role goes through its entries in order (`_step`), each read as a model
+      id asked for there, and stops at the first that is not `unlogged`.
     - The provider's login, then its environment and defaults, fill in the
       URL, key and headers nobody asked for.
     """
     source = os.environ if env is None else env
+    asks = tuple(asks)
     at = _Point()
     sources: dict[str, str] = {}
     for ask in asks:
@@ -302,14 +376,11 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
                 sources.pop(key, None)
             elif getattr(ask, name) or value != getattr(before, name):
                 sources[key] = ask.source
-    if at.unlogged is not None:
+    if at.unlogged is not None or (at.pick is not None and not at.pick.entry):
         # The model id goes on as it was asked for, with no provider.
-        return ModelRoute(at.model, None, at.base_url, at.api_key, at.headers, unlogged=at.unlogged, sources=sources)
-    model, base_url, api_key, headers = at.model, at.base_url, at.api_key, at.headers
-    stock = sources.get("MODEL") == STOCK
-    if stock and at.general and at.provider_id:
-        # js's own default model does not claim the general key.
-        api_key = None
+        return ModelRoute(at.model, None, at.base_url, at.api_key, at.headers, unlogged=at.unlogged, sources=sources,
+                          pick=at.pick, asks=asks)
+    base_url, api_key, headers = at.base_url, at.api_key, at.headers
     if (saved := _saved_login(at.provider_id)) is not None:
         base_url = base_url or saved.provider_base_url
         api_key = api_key or saved.provider_api_key
@@ -317,28 +388,45 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
     if (provider := providers.get_provider(at.provider_id)) is not None:
         base_url = providers.provider_base_url(provider, base_url, source)
         api_key = providers.provider_api_key(provider, api_key, source)
-        if stock and not at.exact:
-            model = providers.provider_model(provider, None, source) or model
-    return ModelRoute(model, at.provider_id, base_url, api_key, headers, sources=sources)
+    return ModelRoute(at.model, at.provider_id, base_url, api_key, headers, sources=sources, pick=at.pick, asks=asks)
 
 
 def require(route: ModelRoute) -> ModelRoute:
-    """``route``, or `ProviderNotLoggedInError` naming the provider it lacks a login for."""
+    """``route``, or `ProviderNotLoggedInError` naming the provider it lacks a
+    login for, or saying why its role has no model."""
     if route.unlogged is not None:
         raise ProviderNotLoggedInError(not_logged_in_message(route.unlogged))
+    if route.pick is not None and not route.pick.entry:
+        raise ProviderNotLoggedInError(route.pick.refusal())
     return route
 
 
+def after_failure(asks: Iterable[Ask], pick: model_roles.Pick | None, error: BaseException) -> ModelRoute | None:
+    """The route ``asks`` lead to once the entry ``pick`` runs on failed for
+    good with ``error``. None when the model was named itself, or its role has
+    no entry left; the role then starts at its main model again."""
+    if pick is None or not pick.entry:
+        return None
+    model_roles.fail(pick, error)
+    route = resolve(asks)
+    if route.pick is not None and route.pick.entry:
+        return route
+    model_roles.forget(pick.role)
+    return None
+
+
 def asks_of(cfg: Any) -> tuple[Ask, ...]:
-    """The asks ``cfg``'s route came from; for a Config put on a settled route,
-    that route as one ask."""
+    """The asks ``cfg``'s route came from, with the roles its settings have
+    now; for a Config put on a settled route, that route as one ask."""
+    roles = model_roles.table(getattr(cfg, "settings", None))
     asks = getattr(cfg, "asks", ())
     if asks:
-        return asks
+        return (replace(asks[0], roles=roles), *asks[1:])
     headers = getattr(cfg, "provider_headers", None)
-    return (Ask(STOCK, model=cfg.model, provider_id=getattr(cfg, "provider_id", None),
+    return (Ask(GIVEN, model=cfg.model, provider_id=getattr(cfg, "provider_id", None),
                 base_url=getattr(cfg, "provider_base_url", None), api_key=getattr(cfg, "provider_api_key", None),
-                headers=dict(headers) if headers else None, whole=True, pins=False),)
+                headers=dict(headers) if headers else None, whole=True, pins=False,
+                roles=roles),)
 
 
 def whole_model(cfg: Any) -> bool:

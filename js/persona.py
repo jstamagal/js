@@ -411,11 +411,15 @@ def load_prompt_spec(
 def apply_agent_model(cfg, prompt_spec, model: str | None, *, config_pins: bool = True):
     """``cfg`` routed to the agent's agent.yaml `model:`, unless this run names
     ``model`` or the operator pinned one. A JS_* env var and --extra always
-    pin; a jsrc `MODEL` pins only when ``config_pins``."""
-    pins = (routing.ENV, routing.FLAG, *((routing.CONFIG,) if config_pins else ()))
-    if model is not None or not prompt_spec.model or routing.asks_of(cfg)[0].source in pins:
+    pin; a `MODEL` in the settings files other than the stock one
+    pins only when ``config_pins``."""
+    first = routing.asks_of(cfg)[0]
+    pinned = (first.source in (routing.ENV, routing.FLAG)
+              or config_pins and first.source == routing.CONFIG
+              and first.model != settings.default_value("MODEL"))
+    if model is not None or not prompt_spec.model or pinned:
         return cfg
-    return asked(cfg, routing.Ask(f"agent {cfg.agent_id}", model=prompt_spec.model))
+    return asked(cfg, routing.Ask(f"{routing.AGENT} {cfg.agent_id}", model=prompt_spec.model))
 
 
 def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:

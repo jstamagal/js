@@ -750,9 +750,16 @@ RUN_MODELS_MANY = Message("{count} models", banner=False)
 SESSION_TITLED = Message("Session titled: {title}")
 SESSION_TITLE = Message("{title}")
 SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one; /name auto has the tiny role write one.")
-SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no model (MODEL_ROLES), or the chat has nothing to name yet.")
+SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no model (js --login, Roles), or the chat has nothing to name yet.")
 SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js --login, Roles, changes tiny.")
 ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a family and its lowest version, like gpt-luna >= 6")
+ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
+# A chat's model role (js/model_roles.py): the turn's move past an entry, and
+# why a role runs nothing.
+ROLE_MOVED = Message("{role}: {passed}; running on {model}")
+ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
+ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
+MODEL_NOT_SET = Message("model: none is set; run js --login")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -841,7 +848,7 @@ ON_KEEPS_BACK = {
 CMD_ALIAS = Message("Bare, list the aliases; /alias name shows one and /alias name command defines one. $* in "
                     "the command is what you type after the alias; without $*, that goes on the end. "
                     "/alias -name removes one. A command's own name cannot be an alias.")
-CMD_MODEL = Message("Switch the focused chat's model. Bare, open the picker. provider/name changes provider too "
+CMD_MODEL = Message("Switch the focused chat's model, or to a model role by its name. Bare, open the picker. provider/name changes provider too "
                     "when it has a saved login or API_KEY is set. /model list [N] lists the provider's models, "
                     "the first 50 or N. /model refresh refreshes the models.dev catalog now, and opencode-go's "
                     "prices with an opencode-go login. In main, /save keeps the change.")
@@ -1088,7 +1095,7 @@ OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the
 OPT_AGENT = Message(
     "Select an agent by name. Use '/' between nested directory names, e.g. -a meta/workflow-creator. "
     "Chats live in ~/.js/var/sessions/<project>/<chat>, definitions in ~/.js/etc/agents.")
-OPT_MODEL = Message("Override the configured or env model for this session or prompt.")
+OPT_MODEL = Message("The model for this session or prompt: provider/model, or a role of MODEL_ROLES, like tiny.")
 OPT_URL = Message(
     "Reach an endpoint with no saved login in one string: [wire+]scheme://model[:key]@host/path. "
     "Wire is openai+, responses+ or anthropic+; with none, a path ending in /v1 is OpenAI "
@@ -1646,12 +1653,11 @@ AUTH_AND_MORE = Message("{models} and {count} more", banner=False)
 AUTH_DEFAULT_SET = Message("Default model is now {model}, was {previous}. Saved in {path}.")
 AUTH_DEFAULT_PICKED = Message("Default model is now {model}, picked as {why}; was {previous}. Saved in {path}.")
 AUTH_PICK_CURRENT = Message("the current default, a model of this login", banner=False)
-AUTH_PICK_PROVIDER = Message("{provider}'s own default model", banner=False)
 AUTH_PICK_FIRST_CHAT = Message("the first chat model cached for {name}", banner=False)
 AUTH_PICK_FIRST = Message("the first model cached for {name}", banner=False)
 AUTH_DEFAULT_SAME = Message("Default model stays {model}.")
 AUTH_DEFAULT_KEPT = Message("Default model stays {model}, picked as {why}.")
-AUTH_DEFAULT_NONE = Message("No default model picked: {name} has no models cached.")
+AUTH_DEFAULT_NONE = Message("model: none is set; give one with --default-model ID, or run js --login")
 AUTH_DEFAULT_NOT_SET = Message("Could not set the default model to {model}: {error}")
 AUTH_DEFAULT_OVERRIDDEN = Message("Here MODEL is still {model}: a project setting, a jsrc or JS_MODEL sets it "
                                   "over the home settings.")
@@ -1899,25 +1905,29 @@ LOGIN_KEY_UNCHANGED = Message("{name} unchanged", banner=False)
 
 # Roles
 LOGIN_FRAME_ROLES = Message("roles", banner=False)
-LOGIN_HINT_ROLES = Message("f fallbacks · e effort · n new role · d clear", banner=False)
+LOGIN_HINT_ROLES = Message("⏎ main model · f fallbacks · e effort · n new role · d clear", banner=False)
 LOGIN_ROLES_COL_ROLE = Message("ROLE", banner=False)
 LOGIN_ROLES_COL_MODEL = Message("MODEL · EFFORT", banner=False)
 LOGIN_ROLES_COL_USE = Message("FOR", banner=False)
 LOGIN_ROLE_AUTO = Message("auto → {model}", banner=False)
 LOGIN_ROLE_AUTO_MAIN = Message("auto → the main agent's model", banner=False)
-LOGIN_ROLE_CHOICES = Message("({count} choices)", banner=False)
-LOGIN_ROLE_CHOSEN = Message("Choices, in order: {choices}", banner=False)
+LOGIN_ROLE_FALLBACK = Message("+{count} fallback", banner=False)
+LOGIN_ROLE_FALLBACKS = Message("+{count} fallbacks", banner=False)
+LOGIN_ROLE_HERE = Message("Here it runs on {model}", banner=False)
+LOGIN_ROLE_THEN = Message("Then, in order: {models}", banner=False)
 LOGIN_ROLE_UNSET = Message("—", banner=False)
 LOGIN_ROLE_CUSTOM = Message("a role of your own", banner=False)
+LOGIN_OFFER_DEFAULT = Message("saved. Now the model js runs on: ⏎ takes one, esc skips", banner=False)
 LOGIN_NEW_ROLE = Message("+ New role…", banner=False)
 LOGIN_NEW_ROLE_HELP = Message("Name for a new role: lowercase letters, digits and -, e.g. review.", banner=False)
 LOGIN_FRAME_NEW_ROLE = Message("new role", banner=False)
 LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
-LOGIN_ROLE_DEFAULT_HELP = Message("The model js uses when you don't pass -m.", banner=False)
+LOGIN_ROLE_DEFAULT_HELP = Message("What the main chat runs on when you don't pass -m.", banner=False)
 LOGIN_ROLE_ABOUT_TINY = Message("Names your chats. Pick the smallest models.", banner=False)
 LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs. tiny uses it when it's empty.", banner=False)
+LOGIN_ROLE_ABOUT_COMMIT = Message("js --commit.", banner=False)
 LOGIN_ROLE_ABOUT_VISION = Message("Looks at pictures when the main model can't.", banner=False)
-LOGIN_ROLE_ABOUT_FAST = Message("Quick answers. smol uses it when it's empty.", banner=False)
+LOGIN_ROLE_ABOUT_FAST = Message("Quick answers.", banner=False)
 LOGIN_ROLE_ABOUT_SLOW = Message("The hardest thinking, when time and cost are no object.", banner=False)
 LOGIN_ROLE_ABOUT_LOOK = Message("Subagents that read and report.", banner=False)
 LOGIN_ROLE_ABOUT_DO = Message("Subagents that build and change things.", banner=False)
@@ -1928,21 +1938,16 @@ LOGIN_ROLE_CUSTOM_HELP = Message("{role} is a role of your own; d removes it.", 
 LOGIN_ROLE_FALLS_BACK = Message("Left empty it runs on: {chain}", banner=False)
 LOGIN_ROLE_NOT_WIRED = Message("Nothing in js asks for this role yet: setting it is ready for when something does.",
                                banner=False)
-LOGIN_ROLE_DEFAULT_FROM = Message("{setting} here comes from {path}, which beats your home settings file.",
-                                  banner=False)
+LOGIN_ROLE_DEFAULT_ASIDE = Message("The main chat runs on {model} instead: MODEL in {path}.", banner=False)
 LOGIN_ROLE_NEEDS_MODEL = Message("{role} has no model of its own: ⏎ to give it one", banner=False)
-LOGIN_FRAME_CHOICES = Message("choices for {role}", banner=False)
-LOGIN_HINT_CHOICES = Message(
-    "⏎ change · f add family · m add model · K move up · J move down · d remove · e effort · esc back", banner=False)
-LOGIN_CHOICES_HELP = Message("js runs the first choice that is here, and goes on to the next when one fails.", banner=False)
-LOGIN_CHOICE_ORDER = Message("In this order: {models}", banner=False)
-LOGIN_CHOICE_ONE = Message("{model}", banner=False)
-LOGIN_CHOICE_MORE = Message("{model} +{more}", banner=False)
+LOGIN_FRAME_FALLBACKS = Message("fallbacks for {role}", banner=False)
+LOGIN_HINT_FALLBACKS = Message("⏎ change · f add family · m add model · K move up · J move down · d remove · esc back", banner=False)
+LOGIN_FALLBACKS_MAIN = Message("main", banner=False)
+LOGIN_FALLBACKS_HELP = Message("js goes on to the next of these when the one before has no login here or its request fails.", banner=False)
 LOGIN_CHOICE_HERE = Message("here", banner=False)
 LOGIN_CHOICE_UNLISTED = Message("its login does not list it", banner=False)
 LOGIN_CHOICE_NO_LOGIN = Message("no login for it", banner=False)
 LOGIN_CHOICE_NOTHING = Message("no model here", banner=False)
-LOGIN_CHOICE_RUNS = Message("runs now", banner=False)
 LOGIN_ADD_FAMILY = Message("+ Add a family, from a version up…", banner=False)
 LOGIN_ADD_MODEL = Message("+ Add one model…", banner=False)
 LOGIN_FRAME_FAMILY = Message("family for {role}", banner=False)
@@ -1968,11 +1973,9 @@ LOGIN_HINT_MODEL_PICK = Message("type to search · ⇥ provider · ↑↓ move �
 LOGIN_FRAME_EFFORT = Message("effort for {role}", banner=False)
 LOGIN_HINT_EFFORT = Message("↑↓ effort · ⏎ save · esc back", banner=False)
 LOGIN_EFFORT_AUTO = Message("auto", banner=False)
-LOGIN_EFFORT_STOCK = Message("stock", banner=False)
-LOGIN_EFFORT_STOCK_HELP = Message(
-    "No effort of your own: js's stock EFFORT applies, {effort}.", banner=False)
 LOGIN_EFFORT_NONE = Message("none", banner=False)
 LOGIN_EFFORT_MEANS_INHERIT = Message("Leave it to the provider.", banner=False)
+LOGIN_EFFORT_MEANS_SETTING = Message("None of its own: the EFFORT setting applies, {effort}.", banner=False)
 LOGIN_EFFORT_MEANS_MAIN = Message("The main agent's effort.", banner=False)
 LOGIN_EFFORT_MEANS_OFF = Message("No thinking: the fastest and cheapest answers.", banner=False)
 LOGIN_EFFORT_MEANS_MINIMAL = Message("The least thinking that still thinks.", banner=False)
@@ -1995,7 +1998,7 @@ LOGIN_ROLE_STILL = Message("{role} still runs {model}: another settings file set
 LOGIN_ROLE_NOT_SET = Message("{role} has no model of its own", banner=False)
 LOGIN_CONFIRM_CLEAR_ROLE = Message("Take {role} back to auto?", banner=False)
 LOGIN_CONFIRM_REMOVE_ROLE = Message("Remove the role {role}?", banner=False)
-LOGIN_CONFIRM_CLEAR_DEFAULT = Message("Take {role} back to js's stock model and effort?", banner=False)
+LOGIN_CONFIRM_CLEAR_DEFAULT = Message("Clear {role}? js then has no main model.", banner=False)
 
 # Settings
 LOGIN_FRAME_SETTINGS = Message("settings", banner=False)
@@ -2790,6 +2793,8 @@ SETTING_SOURCE_AGENT_SAMPLING = Message("agent sampling", banner=False)
 
 SETTING_SOURCE_LOGIN_LAYER = Message("login {provider_id} {source}", banner=False)
 
+SETTING_SOURCE_ROLE = Message("role {role}", banner=False)
+
 SETTING_SOURCE_UNSET = Message("unset", banner=False)
 
 LOOP_LOOP_EXPECTS_A_POSITIVE_TURN_COUNT_MINUTES = "--loop expects a positive turn count, minutes (M), or hours (H)"
@@ -3100,15 +3105,19 @@ CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
+ROLE_ENTRY_FAILED = "failed ({error})"
+
+ROLE_ENTRY_NO_LOGIN = "has no login"
+
+ROLE_ENTRY_UNLISTED = "is on no login's list"
+
 ROLE_NOTHING_HERE_BRIEF = "no model here for {role}"
 
 ROLE_FAILED = "{model} failed"
 
 ROLE_MORE_FAILED = "{model} and {more} more failed"
 
-ROLE_NOTHING_HERE = "no login here lists {choices}"
-
-ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {choices}; `js --list-models` lists what your logins serve"
+ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {entry}; `js --list-models` lists what your logins serve"
 
 CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
 

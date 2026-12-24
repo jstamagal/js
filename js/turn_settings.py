@@ -166,7 +166,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("browse_stealth", "BROWSE_STEALTH", flag, on_context=True),
     TurnSetting("context7_api_key", "CONTEXT7_API_KEY", text, on_context=True),
     TurnSetting("serper_api_key", "SERPER_API_KEY", text, on_context=True),
-    TurnSetting("grok_search_model", "GROK_SEARCH_MODEL", text, on_context=True),
+    TurnSetting("grok_search_model", "GROK_SEARCH_MODEL", optional_text, on_context=True),
     TurnSetting("grok_search_timeout", "GROK_SEARCH_TIMEOUT", integer, on_context=True),
     TurnSetting("shell_kill_unfinished", "SHELL_KILL_UNFINISHED", flag, on_context=True),
     TurnSetting("shell_managed_path", "SHELL_MANAGED_PATH", flag, on_context=True),
@@ -208,7 +208,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("jail_hide", "JAIL_HIDE", paths, on_context=True),
     TurnSetting("jail_env", "JAIL_ENV", variable_map, on_context=True),
     TurnSetting("notebook_output_lines", "NOTEBOOK_OUTPUT_LINES_MAX", integer, on_context=True),
-    TurnSetting("jev_model", "JEV_MODEL", text, on_context=True),
+    TurnSetting("jev_model", "JEV_MODEL", optional_text, on_context=True),
     TurnSetting("paranoid_mode", "PARANOID_MODE", choice("PARANOID_MODE"), on_context=True),
     TurnSetting("skills_disabled", "SKILLS_DISABLED", names, on_context=True),
     # --- on the Config only ---

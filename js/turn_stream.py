@@ -53,6 +53,10 @@ class TurnEvents:
     def start(self, message_count: int) -> None:
         self.emit("turn_start", model=self._model, provider_id=self._provider_id, message_count=message_count)
 
+    def moved(self, model: str, provider_id: str | None) -> None:
+        """The turn goes on with another model."""
+        self._model, self._provider_id = model, provider_id
+
     def end(self, reason: str, **extra: Any) -> None:
         """Raise turn_end; the event sink also gets the turn's usage totals."""
         self.ended = True

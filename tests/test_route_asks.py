@@ -11,7 +11,7 @@ import pytest
 
 from js import (
     memory as M,
-    model_roles,
+    messages as msgs,
     persona,
     repl_model_commands,
     repl_settings_commands,
@@ -329,10 +329,12 @@ def test_a_role_needs_its_own_providers_login(home, held):
     """A title is not asked of the chat's endpoint under another vendor's
     model id, nor is the chat's key sent to that vendor."""
     configure(home, MODEL="alpha/m", MODEL_ROLES={"title": "anthropic/small"}, **held)
-    with pytest.raises(ProviderNotLoggedInError, match="anthropic"):
-        model_roles.route("title", start())
+    def target():
+        return resolve((*start().asks, Ask("title", model="title", strict=True, beside=True)))
+
+    assert target().pick.passed == (("anthropic/small", msgs.ROLE_ENTRY_NO_LOGIN),)
     configure(home, MODEL="alpha/m", MODEL_ROLES={"title": "beta/small"}, **held)
-    target, _ = model_roles.route("title", start())
+    target = target()
     assert (target.model, target.provider_id, target.base_url, target.api_key) == ("small", "beta", *BETA)
 
 

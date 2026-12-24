@@ -14,6 +14,7 @@ from . import (
     events,
     login_defaults,
     messages as msgs,
+    model_roles,
     routing,
     run_assembly,
     runtime,
@@ -117,8 +118,10 @@ class ReplState:
         ))
 
     def asks(self, cfg: Config) -> tuple[routing.Ask, ...]:
-        """Everything the route of a turn started now is resolved from."""
-        return (*self.loaded(cfg), *self.typed)
+        """Everything the route of a turn started now is resolved from, the
+        roles as the live settings have them."""
+        first, *rest = (*self.loaded(cfg), *self.typed)
+        return (replace(first, roles=model_roles.table(self.settings)), *rest)
 
     def loaded(self, cfg: Config) -> tuple[routing.Ask, ...]:
         """The asks the run started with, first what its settings ask."""
@@ -185,16 +188,22 @@ def _without(asks: Iterable[routing.Ask], *names: str) -> list[routing.Ask]:
 def ask_route(state: ReplState, cfg: Config, typed: Iterable[routing.Ask]) -> None:
     """Make ``typed`` what was asked of the route since the start. A URL or
     key /set before the route moved to another provider or URL is forgotten,
-    in the settings store too: it belongs to the endpoint it was set with."""
-    before = _typed(state.typed)
+    in the settings store too: it belongs to the endpoint it was set with. So
+    is an effort when the chat moves to a role that brings its own."""
+    before, was = _typed(state.typed), state.route(cfg).pick
     state.typed = tuple(typed)
-    sources = state.route(cfg).sources
+    route = state.route(cfg)
+    sources, pick = route.sources, route.pick
     state.typed = tuple(_without(state.typed, *(
         routing.FIELDS[key] for key in ("BASE_URL", "API_KEY") if sources.get(key) != routing.SET)))
     baseline = cfg.settings if isinstance(cfg.settings, dict) else {}
     for key, name in routing.FIELDS.items():
         if name in before - _typed(state.typed):
             state.settings[key] = baseline.get(key)
+    if pick is not None and pick.effort and (was is None or was.role != pick.role):
+        state.live_set, state.live_resume = ({key: value for key, value in layer.items() if key != "EFFORT"}
+                                             for layer in (state.live_set, state.live_resume))
+        state.settings["EFFORT"] = baseline.get("EFFORT")
 
 
 def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:

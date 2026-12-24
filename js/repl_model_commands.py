@@ -14,6 +14,7 @@ from . import (
     memory as M,
     messages as msgs,
     model_metadata,
+    model_roles,
     picker,
     providers,
     routing,
@@ -27,7 +28,7 @@ def live_stamp(cfg: Config, state: ReplState) -> dict:
     """The stamp a turn started now would write: its model and the effort that
     model resolves to."""
     turn = state.config_for_turn(cfg)
-    return M.stamp_for(turn.model, turn.provider_id, turn.reasoning_effort)
+    return M.config_stamp(turn)
 
 
 def switch(state: ReplState, cfg: Config, change: Callable[[], None]) -> dict:
@@ -66,6 +67,8 @@ def with_asked_model(arg: str, route: routing.ModelRoute, use: Callable[[routing
     argument that is the row chosen in the picker, and nothing follows a
     picker left without one."""
     if arg:
+        # A role named again starts at its main model.
+        model_roles.forget(arg)
         use(routing.Ask("/model command", model=arg, here=True))
         return None
 

@@ -220,28 +220,28 @@
   "settings": {
     "MODEL": {
       "label": "Chat Model",
-      "help": "Used when you don't pass -m, as login/model.",
+      "help": "A role, or login/model. Used when you don't pass -m.",
       "example": "deepseek/deepseek-flash",
-      "details": "The model that answers you when you don't pick one with -m, written login/model, like cpa/claude-opus-5-6. The part before the slash is a login you made with js --login or a provider js knows. A name with no slash goes to Default Provider, or with none set, to Server Address as an OpenAI-compatible server.",
+      "details": "What answers you when you don't pick a model with -m. default means the default role on the Roles tab, which has a main model and fallbacks. Any other role works by its name, and so does a plain model written login/model, like cpa/claude-opus-5-6, which has no fallback. The part before the slash is a login you made with js --login or a provider js knows. A name with no slash goes to Default Provider, or with none set, to Server Address as an OpenAI-compatible server.",
       "when": "new_agents"
     },
     "EFFORT": {
       "label": "Thinking Effort",
       "help": "off, minimal, low, medium, high, xhigh or max. Empty uses the provider's default.",
-      "details": "How hard the model thinks before answering: off, minimal, low, medium, high, xhigh, max, or any word your server takes. For models js knows, the level moves to the nearest one they support; other models get the word as typed and may refuse one they don't know. Empty leaves it to the provider's default, and higher is slower, pricier and more careful.",
+      "details": "How hard the model thinks before answering: off, minimal, low, medium, high, xhigh, max, or any word your server takes. A role with an effort of its own uses that instead. For models js knows, the level moves to the nearest one they support; other models get the word as typed and may refuse one they don't know. Empty leaves it to the provider's default, and higher is slower, pricier and more careful.",
       "when": "new_agents"
     },
     "MODEL_ROLES": {
       "label": "Job-Specific Models",
       "help": "tiny titles chats; look, do, check and custom are the subagents.",
-      "example": "{\"tiny\": [\"gpt-luna >= 6\", \"claude-haiku >= 5.5\"]}",
-      "details": "Hands particular jobs to a different model, by role name. tiny names your chats; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name; smol, vision, fast, slow and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so, and a subagent runs on the model of the agent that started it. An unset tiny falls back to smol, then fast, then the main model. js --login's Roles tab edits this.",
+      "example": "{\"tiny\": {\"model\": \"cpa/gpt-6-luna\", \"fallback\": [\"claude-haiku >= 5.5\"], \"effort\": \"low\"}}",
+      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js --commit; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset subagent role runs on the model of the agent that started it. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
       "label": "Name Chats Automatically",
       "help": "Uses the tiny model.",
-      "details": "After the first exchange in an unnamed chat, the tiny model gives it a short title the way /name does, and tries once more after the next turn if the first title was only a guess. The name shows in the top bar and the session picker. Off: chats keep only the names you give them with /name.",
+      "details": "After the first exchange in an unnamed chat, the tiny model gives it a short title the way /name does, and tries once more after the next turn if the first title was only a guess. The name shows in the top bar and the session picker. With no model set for tiny or smol there are no titles. Off: chats keep only the names you give them with /name.",
       "when": "next_turn"
     },
     "AUTO_TITLE_CHECK": {
@@ -1484,9 +1484,9 @@
     },
     "GROK_SEARCH_MODEL": {
       "label": "Grok Search Model",
-      "help": "Needs a cpa login.",
+      "help": "Needs a cpa login. Empty turns grok_search off.",
       "example": "grok-4.7",
-      "details": "Which xAI Grok model the grok_search tool asks. Grok searches the web and X itself, then answers with its sources. Requests go through your saved cpa login (a CLIProxyAPI signed in to xAI, set up with js --login). Without that login the tool is hidden.",
+      "details": "Which xAI Grok model the grok_search tool asks. Grok searches the web and X itself, then answers with its sources. Requests go through your saved cpa login (a CLIProxyAPI signed in to xAI, set up with js --login). Without that login, or with no model here, the tool is hidden.",
       "when": "new_agents"
     },
     "GROK_SEARCH_TIMEOUT": {
@@ -1504,9 +1504,9 @@
     },
     "JEV_MODEL": {
       "label": "Jev Model",
-      "help": "",
+      "help": "Empty uses TypeSafe's own default.",
       "example": "jev-latest",
-      "details": "Which TypeSafe model the jev tool asks for its judgments. Leave it at jev-latest unless TypeSafe gives you a specific model name to pin. It needs the TypeSafe API key.",
+      "details": "Which TypeSafe model the jev tool asks for its judgments. Leave it empty unless TypeSafe gives you a specific model name to pin. It needs the TypeSafe API key.",
       "when": "new_agents"
     },
     "TERMINAL_COLUMNS": {

@@ -557,17 +557,14 @@ def is_chat_model(model_id: str) -> bool:
     return not any(word in _NOT_CHAT for word in words)
 
 
-def pick_default(name: str, cached: list[str], provider: Any, current: str | None) -> tuple[str, msgs.Said] | None:
-    """The default model --non-interactive picks from ``cached``, and why:
-    the current default when it is a cached model of this login, else the
-    provider's own default model when cached, else the first cached chat
-    model, else the first cached model. None with nothing cached."""
+def pick_default(name: str, cached: list[str], current: str | None) -> tuple[str, msgs.Said] | None:
+    """The default model offered from ``cached``, and why: the current default
+    when it is a cached model of this login, else the first cached chat model,
+    else the first cached model. None with nothing cached."""
     if not cached:
         return None
     if current and current.startswith(name + "/") and current[len(name) + 1:] in cached:
         return current, msgs.AUTH_PICK_CURRENT.said()
-    if provider is not None and provider.default_model in cached:
-        return f"{name}/{provider.default_model}", msgs.AUTH_PICK_PROVIDER.said(provider=provider.id)
     chat = [model for model in cached if is_chat_model(model)]
     if chat:
         return f"{name}/{chat[0]}", msgs.AUTH_PICK_FIRST_CHAT.said(name=name)
@@ -592,8 +589,8 @@ def resolve_default(raw: str, name: str) -> tuple[str, str | None]:
 
 
 def _home_model() -> str | None:
-    """MODEL as the home's settings.json sets it, or None."""
-    from . import settings_file
+    """The default role's main model as the home's settings.json sets it, or None."""
+    from . import model_roles, settings_file
 
     path = paths.global_settings_file()
     if not path.exists():
@@ -602,17 +599,18 @@ def _home_model() -> str | None:
         layer = settings_file.read(path)
     except (OSError, ValueError):
         return None
-    value = layer.settings.get("MODEL")
-    return value if isinstance(value, str) and value else None
+    entry = model_roles.own(model_roles.DEFAULT, layer.settings)
+    return entry.model if entry is not None else None
 
 
 def _effective_model() -> str | None:
-    from . import config, settings
+    from . import config, model_roles
 
     try:
-        return settings.knob(config.run_settings(), "MODEL")
+        live = config.run_settings()
     except ValueError:
         return None
+    return model_roles.main_model(live)
 
 
 def _fetch(login: Any, provider: Any, args: argparse.Namespace, out: _Out,
@@ -675,22 +673,18 @@ def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: li
     return [model for model in models if model not in removed], how
 
 
-def _choose_default(args: argparse.Namespace, ask: _Asker, out: _Out, name: str, provider: Any,
+def _choose_default(args: argparse.Namespace, ask: _Asker, out: _Out, name: str,
                     to_cache: list[str] | None, current: str | None) -> tuple[str | None, msgs.Said | None, list[str] | None]:
     """The default model to set (None leaves it), why js picked it (None when
     the operator named it), and the models to cache with it among them."""
     if args.default_model:
         default, own = resolve_default(args.default_model, name)
         return default, None, _with_model(to_cache, own)
-    if args.non_interactive:
-        found = pick_default(name, to_cache or [], provider, current)
-        if found is None:
-            out.warn(msgs.AUTH_DEFAULT_NONE, name=name)
-            return None, None, to_cache
-        return *found, to_cache
     if not (ask.enabled and to_cache):
+        if current is None:
+            out.say(msgs.AUTH_DEFAULT_NONE)
         return None, None, to_cache
-    found = pick_default(name, to_cache, provider, current)
+    found = pick_default(name, to_cache, current)
     answer = ask.ask(msgs.AUTH_ASK_DEFAULT.words(current=current or msgs.NONE_VALUE.words(), pick=found[0]))
     if not answer:
         return None, None, to_cache
@@ -711,7 +705,7 @@ def _own_model(default: str | None, name: str) -> str | None:
     return default[len(name) + 1:] if default and default.startswith(name + "/") else None
 
 
-def _run_test(login: Any, provider: Any, default: str | None, candidates: list[str], out: _Out,
+def _run_test(login: Any, default: str | None, candidates: list[str], out: _Out,
               failures: list[msgs.Said]) -> None:
     """--test: one request with the login's endpoint, key and headers to the
     default model when it is the login's own, else to the one js would pick."""
@@ -720,7 +714,7 @@ def _run_test(login: Any, provider: Any, default: str | None, candidates: list[s
     name = login.provider_id
     model_id = _own_model(default, name)
     if model_id is None:
-        found = pick_default(name, candidates, provider, None)
+        found = pick_default(name, candidates, None)
         if found is None:
             raise _Usage(msgs.AUTH_TEST_NEEDS_MODEL.said(name=name))
         model_id = _own_model(found[0], name)
@@ -765,11 +759,14 @@ def _say_models(name: str, cached: list[str], kept: bool, out: _Out) -> None:
 
 
 def _set_default(model: str, picked: msgs.Said | None, current: str | None, out: _Out) -> None:
-    """MODEL set to ``model`` in the home's settings.json, and what changed said."""
-    from . import model_roles
+    """The default role's main model set to ``model`` in the home's
+    settings.json, and what changed said."""
+    from . import model_roles, settings_file
 
+    path = paths.global_settings_file()
     try:
-        model_roles.set_role(paths.global_settings_file(), model_roles.DEFAULT, model)
+        held = model_roles.own(model_roles.DEFAULT, settings_file.read(path).settings) if path.exists() else None
+        model_roles.set_role(path, model_roles.DEFAULT, model_roles.with_main(held, model))
     except (OSError, ValueError) as exc:
         raise _Failed(msgs.AUTH_DEFAULT_NOT_SET.said(model=model, error=exc)) from exc
     out.result["default_model"] = {"model": model, "previous": current, "changed": model != current,
@@ -811,15 +808,14 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     fetched, metadata = _fetch(login, provider, args, out, failures)
     to_cache, how = _choose_models(args, ask, name, fetched, previous)
     current = _home_model()
-    default, picked, to_cache = _choose_default(args, ask, out, name, provider if target.provider else None,
-                                                to_cache, current)
+    default, picked, to_cache = _choose_default(args, ask, out, name, to_cache, current)
     if fetched is not None and to_cache is not None:
         unlisted = [model for model in to_cache if model not in fetched]
         if unlisted:
             out.warn(msgs.AUTH_NOT_LISTED, url=login.provider_base_url or name, models=", ".join(unlisted))
     cached = to_cache if to_cache is not None else (previous or [])
     if args.test:
-        _run_test(login, provider, default, cached, out, failures)
+        _run_test(login, default, cached, out, failures)
 
     _save(login, to_cache, metadata, out)
     out.result["models"] = {"cached": cached, "count": len(cached), "chosen": how,

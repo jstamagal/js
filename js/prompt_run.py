@@ -191,7 +191,7 @@ class _Run:
 
     def __init__(self, inputs: PromptInputs, opened: run_opening.OpenRun) -> None:
         cfg, settled = opened.config, opened.settled
-        self.inputs, self.opened, self.cfg = inputs, opened, cfg
+        self.inputs, self.opened = inputs, opened
         self.effort = settled.effort if settled.effort is not None else cfg.reasoning_effort
         self.telemetry = runtime.Telemetry(session_file=cfg.session_file if inputs.save else None)
         self.chat = Conversation(cfg, settled.system, registry=settled.registry, context=inputs.tool_context,
@@ -224,13 +224,18 @@ class _Run:
             if inputs.client.steer is not None:
                 self.turn_kwargs["steer"] = lambda: inputs.client.steer(cfg, self._room)
 
+    @property
+    def cfg(self) -> Config:
+        """What the chat runs on: a turn can move it to its role's next model."""
+        return self.chat.cfg
+
     def add_client_servers(self) -> None:
         """The MCP servers a protocol client's session names, beside the
         run's own. ValueError when one of them is malformed."""
         client = self.inputs.client
         if client is not None and client.mcp_servers and self.cfg.mcp is not None:
             servers = {**(self.cfg.settings.get("MCP_SERVERS") or {}), **client.mcp_servers}
-            self.cfg = self.chat.cfg = replace(
+            self.chat.cfg = replace(
                 self.cfg, mcp=mcp_config.resolve({**self.cfg.settings, "MCP_SERVERS": servers}))
 
     def say_continue(self) -> None:

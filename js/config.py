@@ -17,6 +17,7 @@ from . import (
     mcp_config,
     messages as msgs,
     model_metadata,
+    model_roles,
     paths as _paths,
     routing as _routing,
     session_store as _session_store,
@@ -120,9 +121,17 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
     """``cfg`` on ``route``: its model, provider id, base URL, API key and
     headers, and ``vision_enabled`` for the route's model under ``settings``
     (``cfg.settings`` when not given). ``asks`` are the asks it came from;
-    without them a later ask starts from the route itself."""
+    without them a later ask starts from the route itself. The effort of the
+    role it runs on is the "role" layer where the settings or an agent.yaml
+    named the role, and the "asked" layer where the run or the chat did
+    (`login_defaults.LAYERS`)."""
     if settings is _CFG_SETTINGS:
         settings = getattr(cfg, "settings", None)
+    effort = {"EFFORT": route.pick.effort} if route.pick is not None and route.pick.effort else {}
+    source = route.sources.get("MODEL", "")
+    standing = source == _routing.CONFIG or source.startswith(_routing.AGENT)
+    if effort and cfg.layer_jsrc is None:
+        cfg = replace(cfg, reasoning_effort=route.pick.effort)
     return replace(
         cfg,
         model=route.model,
@@ -133,6 +142,9 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
         vision_enabled=vision_enabled_for_model(
             route.model, settings, provider_id=route.provider_id, base_url=route.base_url),
         asks=asks,
+        pick=route.pick,
+        layer_role=effort if standing else {},
+        layer_asked={} if standing else effort,
     )
 
 
@@ -141,6 +153,32 @@ def asked(cfg, *asks: _routing.Ask):
     (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
     every = (*_routing.asks_of(cfg), *asks)
     return apply_route(cfg, _routing.require(_routing.resolve(every)), asks=every)
+
+
+def on_live_entry(cfg):
+    """``cfg`` on the entry its role runs on now: itself, unless a request to
+    its entry has failed for good since it was made. Raises
+    `routing.ProviderNotLoggedInError` for a role with no model to run on."""
+    pick = getattr(cfg, "pick", None)
+    if pick is None or (pick.entry and model_roles.why_failed(pick.role, pick.entry) is None):
+        return cfg
+    return _moved(cfg, _routing.require(_routing.resolve(_routing.asks_of(cfg))))
+
+
+def after_failure(cfg, error: BaseException):
+    """``cfg`` on the next entry of its role, after a request to the one it is
+    on failed for good with ``error``; None when there is none."""
+    pick = getattr(cfg, "pick", None)
+    if pick is None or (route := _routing.after_failure(_routing.asks_of(cfg), pick, error)) is None:
+        return None
+    return _moved(cfg, route)
+
+
+def _moved(cfg, route: _routing.ModelRoute):
+    """``cfg`` on another entry of its role, at the effort it had."""
+    return _login_defaults.for_turn(replace(
+        apply_route(cfg, route, asks=cfg.asks),
+        reasoning_effort=cfg.reasoning_effort, layer_role=cfg.layer_role, layer_asked=cfg.layer_asked))
 
 
 def _require_model() -> str:
@@ -182,6 +220,8 @@ class Config(_turn_settings.ConfigSettings):
     provider_headers: dict[str, str] = field(default_factory=dict)
     # What the route fields above were resolved from (`routing.resolve`), in order.
     asks: tuple[_routing.Ask, ...] = ()
+    # The role entry the route is on; None for a model named itself.
+    pick: model_roles.Pick | None = None
     vision_enabled: bool = False
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)
@@ -194,7 +234,9 @@ class Config(_turn_settings.ConfigSettings):
     layer_agent_default: dict = field(default_factory=dict, compare=False)
     # None: a Config not built by from_env, which has no layers to resolve.
     layer_jsrc: dict | None = field(default=None, compare=False)
+    layer_role: dict = field(default_factory=dict, compare=False)
     layer_agent: dict = field(default_factory=dict, compare=False)
+    layer_asked: dict = field(default_factory=dict, compare=False)
     layer_env: dict = field(default_factory=dict, compare=False)
     layer_flag: dict = field(default_factory=dict, compare=False)
     layer_set: dict = field(default_factory=dict, compare=False)
@@ -513,11 +555,11 @@ def configured_ask(settings: dict, env: Mapping[str, str], sources: InvocationSo
     elif url_model or any(env.get(name) for name in _settings.env_names_for(_settings.SPEC_BY_KEY["MODEL"])):
         source = _routing.ENV
     else:
-        source = _routing.CONFIG if model and model != _settings.default_value("MODEL") else _routing.STOCK
+        source = _routing.CONFIG
     return _routing.Ask(
         source, model=model or _settings.default_value("MODEL"),
         provider_id=settings.get("PROVIDER"), base_url=settings.get("BASE_URL"), api_key=settings.get("API_KEY"),
-        stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"),
+        stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"), roles=model_roles.table(settings),
         # A -u URL, on the command line or in JS_BASE_URL, names the endpoint's own id.
         whole=sources.explicit_endpoint or (source == _routing.ENV and url_model is not None))
 
@@ -571,8 +613,8 @@ def from_env(
     if ask.source == _routing.ENV:
         # Only a model named in the environment is refused here. A default one
         # whose provider has no login may still give way to -m, an agent's
-        # `model:` or a /model; a run left on it is refused at its first
-        # request (model_client).
+        # `model:` or a /model; a run left on it is refused as it settles, the
+        # REPL's at its first request.
         _routing.require(route)
 
     layer_env = _login_defaults.env_layer(env)
@@ -617,22 +659,15 @@ def from_env(
     if prompt_roots is None:
         prompt_roots = _paths.agent_roots(project_dir)
 
-    return _login_defaults.for_turn(Config(
+    return _login_defaults.for_turn(apply_route(Config(
         agent_id=agent_id,
         agent_dir=state_dir,
         model=route.model,
-        provider_id=route.provider_id,
-        provider_base_url=route.base_url,
-        provider_api_key=route.api_key,
-        provider_headers=route.headers,
-        asks=(ask,),
         reasoning_effort=_norm_effort(reasoning_effort),
         jsrc_warnings=tuple(jsrc_warnings),
         sessions_dir=sessions_dir,
         session_file=session_file,
         history_file=history_file,
-        vision_enabled=vision_enabled_for_model(
-            route.model, js_root_settings, provider_id=route.provider_id, base_url=route.base_url),
         settings=js_root_settings,
         prompt_roots=prompt_roots,
         prompts_dir=prompts_dir,
@@ -643,4 +678,4 @@ def from_env(
         layer_env=layer_env,
         layer_flag=layer_flag,
         **_turn_settings.project(js_root_settings),
-    ))
+    ), route, asks=(ask,)))

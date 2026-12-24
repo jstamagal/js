@@ -13,11 +13,13 @@ Where a `KEYS` value comes from is never stored: each source is a layer, a
 dict of only the keys it sets, kept on the Config (`Config.layer_*`) or read
 from the login, and `resolve` merges them every time a value is needed:
 
-    agent default < jsrc < server < model < agent < env < flag < resume < /set
+    agent default < jsrc < server < model < role < agent < asked < env < flag < resume < /set
 
 The agent default is agent.yaml's `max_tokens`, which applies only when
 nothing else sets OUTPUT_TOKENS_MAX; agent.yaml's reasoning and sampling are
-the agent layer. The resume layer is a resumed session's stamped effort; a
+the agent layer. A model role's effort (`js.model_roles`) is the role layer
+when the settings or an agent.yaml named the role, and the asked layer, above
+the agent's, when the run or `/model` did. The resume layer is a resumed session's stamped effort; a
 typed `/set` of the key replaces it. A subagent takes its parent's resume
 layer as agent-level effort (`for_child`), so the child's agent.yaml beats it. A model switch changes only which login and model the
 server and model layers come from. `for_turn` is the one place a Config gets
@@ -135,7 +137,8 @@ def login_for(provider_id: str | None, base_url: str | None) -> Any:
 
 
 # The layers `resolve` merges, lowest first.
-LAYERS: tuple[str, ...] = ("agent default", "jsrc", "server", "model", "agent", "env", "flag", "resume", "set")
+LAYERS: tuple[str, ...] = ("agent default", "jsrc", "server", "model", "role", "agent", "asked", "env", "flag",
+                           "resume", "set")
 # The layers `/save server` writes: the rest belong to this run, the agent or
 # the server, not the model.
 _MODEL_LAYERS = frozenset({"jsrc", "model", "set"})
@@ -230,6 +233,16 @@ def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: b
         default = {**_layer(cfg, "agent default"), **default}
         agent = {**_layer(cfg, "agent"), **agent}
     return replace(cfg, layer_agent_default=default, layer_agent=agent)
+
+
+def with_own_effort(cfg: Any) -> Any:
+    """``cfg`` with EFFORT taken out of the layers above the agent's and the
+    asked role's, for a run whose agent or role names its effort against what
+    the operator set for the chat that starts it."""
+    if getattr(cfg, "layer_jsrc", None) is None:
+        return cfg
+    return replace(cfg, **{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
+                           for name in ("env", "flag", "resume", "set")})
 
 
 def for_child(cfg: Any) -> Any:

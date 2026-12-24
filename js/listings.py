@@ -55,14 +55,13 @@ def run_list_agents(args: argparse.Namespace, config: Callable[[], Config] | Non
     it, or with --json one {agents: [...]} object. `config()`, the run's
     Config, names the provider a pinned model without a prefix goes to. A
     FILTER no agent matches warns and exits 1."""
-    provider = None
+    provider = settings = None
     if config is not None:
-        try:
-            provider = config().provider_id
-        except Exception:  # noqa: BLE001 - a listing with no settled provider still lists
-            provider = None
+        with contextlib.suppress(Exception):  # a listing with no settled provider still lists
+            cfg = config()
+            provider, settings = cfg.provider_id, cfg.settings
     terms = agent_catalog.parse_filter(args.list_agents)
-    entries = [entry for entry in agent_catalog.entries(provider=provider) if agent_catalog.matches(entry, terms)]
+    entries = [entry for entry in agent_catalog.entries(provider=provider, settings=settings) if agent_catalog.matches(entry, terms)]
     if args.json:
         print_json({"agents": [entry.as_json() for entry in entries]})
     elif entries:

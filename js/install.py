@@ -32,7 +32,6 @@ from . import (
     paths,
     routing,
     setting_layers,
-    settings as settings_mod,
 )
 
 # The keys js reads from the environment, and what each one is for.
@@ -78,18 +77,18 @@ def ask_keys(environ: Mapping[str, str], env_file: Path, ask: Ask) -> list[str]:
 
 
 def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
-    """The `MODEL` js starts with outside a project (the home's config files
-    under the environment), and whether it routes to a provider."""
+    """The model js starts with outside a project (`MODEL`, or the entry the
+    role it names is on, by the home's config files under the environment;
+    None when nothing sets one), and whether it routes to a provider."""
     settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ))
-
-    if not settings_mod.knob(settings, "MODEL"):
-        return None, False
     ask = config.configured_ask(settings, environ, config.InvocationSources())
     try:
         route = routing.resolve([ask], environ)
     except ValueError:  # `@cf/model`: no provider can have that name
         return ask.model, False
-    return ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
+    if (pick := route.pick) is not None:
+        return pick.entry or (pick.passed[0][0] if pick.passed else None), bool(pick.entry)
+    return route.model and ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
 
 
 def _say_unrouted(model_id: str | None) -> None:

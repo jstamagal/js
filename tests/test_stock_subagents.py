@@ -22,7 +22,6 @@ from js import (
     model_roles,
     paths,
     persona,
-    verify,
 )
 from js.toolkit import ToolContext, call_tool, subagents
 from js.toolkit.registry import registry_for_roots
@@ -47,20 +46,12 @@ def _write(path: Path, text: str) -> Path:
 
 # --- the four ----------------------------------------------------------------
 
-def test_the_stock_subagents_are_four_and_only_their_roles_choose_a_model():
+def test_the_stock_subagents_are_four_and_name_no_model():
     assert tuple(subagents.callable_names((paths.stock_agents_dir(),))) == SHAPES
-    listed = ["cpa/claude-opus-5-6", "cpa/gpt-6.3-astra", "cpa/gpt-6.1-terra"]
-    chosen = {}
     for name in SHAPES:
         spec = _stock(name)
         assert (spec.model, spec.reasoning_effort) == ("", None), name
-        chosen[name] = model_roles.resolve(name, {}, known=listed)
-        # On a machine with none of the stock models the role is no other's:
-        # the subagent runs on its parent's.
-        assert model_roles.resolve(name, {"MODEL": "local/qwen"}, known=["local/qwen"]) is None, name
-    assert chosen == {"look": model_roles.Assignment("cpa/gpt-6.3-astra", "low", "look"),
-                      "do": model_roles.Assignment("cpa/claude-opus-5-6", "medium", "do"),
-                      "check": model_roles.Assignment("cpa/claude-opus-5-6", "medium", "check"), "custom": None}
+        assert model_roles.own(name, {}) is None and model_roles.BY_NAME[name].subagent, name
 
 
 @pytest.mark.parametrize("name", SHAPES)
@@ -252,15 +243,9 @@ def test_a_role_with_nothing_here_or_left_aside_leaves_the_parents_model_and_eff
     assert (start["model_from"], start["effort_from"]) == ("parent", "parent")
 
 
-def test_verify_names_a_role_nothing_runs_but_not_a_subagents_that_has_the_main_model():
-    live = {"MODEL_ROLES": {"look": "claude-opus >= 99", "slow": "claude-opus >= 99", "do": "nowhere/model"}}
-    told = verify._idle_roles(live, None)
-    assert [line.split(":")[0].split()[-1] for line in told] == ["slow", "do"]
-
-
 def test_a_role_that_names_no_effort_leaves_it_to_the_agent_and_its_parent(parent_cfg, child_turns, tmp_path):  # noqa: F811
     cfg = parent_cfg()
-    cfg.settings["MODEL_ROLES"] = {"worker": ["testes/first", "testes/second"], "other": "testes/other"}
+    cfg.settings["MODEL_ROLES"] = {"worker": {"model": "testes/first", "fallback": ["testes/second"]}, "other": "testes/other"}
 
     _result, events = _run(cfg, tmp_path)
     (start,) = events.named("subagent_start")

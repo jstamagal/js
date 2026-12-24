@@ -552,7 +552,8 @@ def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: b
 
         def use(ask: routing.Ask) -> None:
             asked = (*asks, ask)
-            now = login_defaults.for_turn(config_mod.apply_route(active, routing.resolve(asked), asks=asked))
+            now = config_mod.apply_route(active, routing.resolve(asked), asks=asked)
+            now = login_defaults.for_turn(login_defaults.with_own_effort(now) if now.layer_asked else now)
             owner.set_model_config(now)
             say_model(now)
 

@@ -5,7 +5,7 @@ import os
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from . import endpoint_uri, logins, routing, setting_values
+from . import endpoint_uri, logins, model_roles, routing, setting_values
 
 
 def resolve(*, url, explicit_model, default_model, values, missing, media=False):
@@ -31,7 +31,7 @@ def resolve(*, url, explicit_model, default_model, values, missing, media=False)
     provider_id, base_url, api_key = (values.get(name) for name in ("PROVIDER", "BASE_URL", "API_KEY"))
     route = routing.require(routing.resolve([routing.Ask(
         routing.FLAG, model=model, provider_id=provider_id, base_url=base_url, api_key=api_key,
-        strict=True)]))
+        strict=True, roles=model_roles.table(values))]))
     if route.base_url and endpoint_uri.is_endpoint_form(route.base_url):
         endpoint = endpoint_uri.split(route.base_url)
         route = replace(route, base_url=endpoint.base_url, api_key=endpoint.api_key or route.api_key,

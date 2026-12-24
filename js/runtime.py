@@ -21,6 +21,7 @@ import ai
 
 from . import (
     board,
+    config,
     console,
     context_budget,
     context_window,
@@ -35,6 +36,7 @@ from . import (
     model_client,
     model_metadata,
     output,
+    providers,
     request_params,
     result_caps,
     retry,
@@ -61,6 +63,7 @@ from .turn_budget import TurnBudget, TurnConvo, last_user_message_index as _last
 from .turn_call import (
     CallLimits,
     ModelCaller,
+    ModelMovedError,
     ModelReply,
     ModelRequest,
     cut_off_by_cap,
@@ -578,8 +581,50 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
 
     ``reasoning_effort_override`` and ``max_output_override`` win over what
     ``cfg`` and the model's saved login defaults give; the model and its route
-    are ``cfg``'s.
+    are ``cfg``'s. When they are a role's (`Config.pick`) and the model fails
+    for good, the turn says so and goes on with the role's next entry from
+    where it stands; ``tool_context.moved_to`` is then the Config to go on with.
     """
+    context = tool_context or T.STOCK_CONTEXT
+    events, tried = None, set()
+    now = config.on_live_entry(cfg)
+    while True:
+        if now is not cfg:
+            # Its role is on another entry than the caller's: the caller goes on with it.
+            sampling, context.moved_to = None, now
+            if (worker := context.task_worker) is not None:
+                worker.model = providers.qualified_model_id(now.provider_id, now.model)
+        try:
+            return await _run_turn(
+                now, system, messages, telemetry, trace=trace, reasoning_effort_override=reasoning_effort_override,
+                max_output_override=max_output_override, tool_registry=tool_registry, tool_context=context,
+                suppress_output=suppress_output, sampling=sampling, call_stats=call_stats, event_hooks=event_hooks,
+                mcp_host=mcp_host, steer=steer, event_sink=event_sink, approve=approve, skill_catalog=skill_catalog,
+                checkpoint=checkpoint, begun=events, tried=tried)
+        except ModelMovedError as moved:
+            now, events = moved.cfg, moved.events
+
+
+def _tell_passed(cfg: Config, context: ToolContext) -> None:
+    """Say which entries of its role ``cfg`` was moved past, and why, once a chat."""
+    pick = getattr(cfg, "pick", None)
+    passed = set(pick.passed) if pick is not None else set()
+    if passed - context.passed_told:
+        stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
+            role=pick.role, passed=pick.passed_over(), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
+    context.passed_told = passed
+
+
+async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: Telemetry, *, trace: bool,
+                    reasoning_effort_override: Any, max_output_override: Any, tool_registry: ToolRegistry | None,
+                    tool_context: ToolContext, suppress_output: bool, sampling: Sampling | None,
+                    call_stats: list[dict] | None, event_hooks: Any, mcp_host: Any, steer: Any, event_sink: Any,
+                    approve: Any, skill_catalog: skills.SkillCatalog | None, checkpoint: Callable[[], None] | None,
+                    begun: TurnEvents | None, tried: set[str]) -> None:
+    """`run_turn_async` on one model. ``begun`` are the events of a turn that
+    another entry of the role began, and ``tried`` the entries it was on.
+    Raises `ModelMovedError` when the model fails for good and its role has
+    another."""
     if sampling is None:
         # The sampling of the model this turn runs, resolved like every other.
         sampling = login_defaults.sampling(cfg)
@@ -602,7 +647,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
                       vision=vision_enabled_for_model(model, getattr(cfg, "settings", None),
                                                       provider_id=provider_id, base_url=request.base_url),
                       tool_aliases=alias_map)
-    active_context = tool_context or T.STOCK_CONTEXT
+    active_context = tool_context
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):
         from .mcp.host import MCPHost  # only a run with servers pays for the client
@@ -632,14 +677,24 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         turn_approval = active_context.tool_approval
         turn_status = active_context.turn_status
 
-        events = TurnEvents(event_hooks, event_sink, telemetry, model=model, provider_id=provider_id)
+        events = begun or TurnEvents(event_hooks, event_sink, telemetry, model=model, provider_id=provider_id)
         telemetry.hooks = event_hooks
         if mcp_host is not None:
             mcp_host.telemetry = telemetry
             mcp_host.event_sink = events.emit
             # Its servers start under this turn's jail settings.
             mcp_host.tool_context = active_context
-        events.start(len(messages))
+        if begun is None:
+            events.start(len(messages))
+        else:
+            events.moved(model, provider_id)
+
+        def after_failure(error: Exception) -> Config | None:
+            if isinstance(error, snippets.SnippetError) or getattr(cfg, "pick", None) is None:
+                return None
+            tried.add(cfg.pick.entry)
+            following = config.after_failure(cfg, error)
+            return None if following is None or following.pick.entry in tried else following
 
         resolve_window = functools.partial(context_window.resolve_context_window, model, provider_id, request.base_url)
 
@@ -661,6 +716,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             # surface after the session's loads and `/tools` change.
             on_first_specs=(functools.partial(_trace_banner, telemetry, request, active_context, resolve_window)
                             if trace else None),
+            after_failure=after_failure,
         )
         error_tracker = tool_errors.ToolErrorTracker.from_settings(getattr(cfg, "settings", None))
         repeats = tool_calls.RepeatedCalls()
@@ -687,6 +743,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             await mcp_host.close()
         raise
     try:
+        _tell_passed(cfg, active_context)
         # The eager MCP servers' tools are on the surface from the first call.
         for server, error in await active_registry.connect_eager():
             _notice(telemetry, msgs.MCP_EAGER_SERVER_DOWN, server=server, error=" ".join(error.split())[:240])
@@ -733,6 +790,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
                 _steer_off_repeated_errors(due, convo=convo, telemetry=telemetry)
             if steer is not None:
                 await _take_steer(steer, convo, telemetry, suppress_output)
+    except ModelMovedError:
+        raise
     except BaseException as _turn_exc:  # noqa: BLE001
         if turn_approval is not None:
             turn_approval.cancel()

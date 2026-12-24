@@ -152,8 +152,9 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
 def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpoint: bool = False) -> Resume:
     """What ``cfg``'s session resumes for a run that names ``model`` and
     ``reasoning``: the stamp's model when the run names none, and the stamp's
-    effort as the resume layer when it names no effort. The effort is the
-    session's own choice, kept even when it equals what the model would pick."""
+    effort as the resume layer when it names no effort, itself or by a role.
+    The effort is the session's own choice, kept even when it equals what the
+    model would pick."""
     stamp = last_stamp(cfg.session_file) if cfg.session_file != Path(os.devnull) else None
     if stamp is None:
         return Resume(model=model)
@@ -166,20 +167,26 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
         from_stamp = model is not None
         stamped, provider = stamp.get("model"), stamp.get("provider")
         if unreachable is None and isinstance(stamped, str) and stamped:
+            role = stamp.get("role")
             ask = routing.Ask(routing.RESUME, model=stamped, whole=True, pins=False,
+                              role=role if isinstance(role, str) else None,
                               provider_id=provider if isinstance(provider, str) else None)
     effort = stamped_effort(stamp) if reasoning is None else None
+    if effort and model is not None and not from_stamp:
+        pick = routing.resolve((*routing.asks_of(cfg), routing.Ask("--model flag", model=model))).pick
+        if pick is not None and pick.effort:
+            effort = None
     return Resume(stamp=stamp, model=model, from_stamp=from_stamp, ask=ask, unreachable=unreachable,
                   layer={"EFFORT": effort} if effort else {})
 
 
-def route(cfg: Any, model: str | None) -> Any:
+def route(cfg: Any, model: str | None, source: str = "--model flag") -> Any:
     """``cfg`` on the model this run names (-m, a task's or an agent's model).
     The id ``cfg`` was given as its endpoint's own is not read as
     `provider/model` when it is named again."""
     if model is None:
         return cfg
-    return config.asked(cfg, routing.Ask("--model flag", model=model,
+    return config.asked(cfg, routing.Ask(source, model=model,
                                          whole=model == cfg.model and routing.whole_model(cfg)))
 
 
@@ -219,7 +226,9 @@ def _model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
     """The flag that puts a resumed run back on ``cfg``'s model: its endpoint
     without credentials when the run was given one, or when no provider or
     login has that URL; none when --model would route it elsewhere, which
-    leaves it to the session's stamp."""
+    leaves it to the session's stamp, as a role does, which the stamp names."""
+    if getattr(cfg, "pick", None) is not None:
+        return []
     provider = providers.get_provider(cfg.provider_id)
     url = cfg.provider_base_url
     login = login_defaults.login_for(cfg.provider_id, url)

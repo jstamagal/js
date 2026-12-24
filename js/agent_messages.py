@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import memory, messages as msgs, persona, promptexpand, runtime
+from . import config, memory, messages as msgs, persona, promptexpand, runtime
 
 # The control words of a user file. One of them as the last line of the file's
 # expanded text makes the file a control step: nothing of it is sent.
@@ -84,9 +84,11 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     """
     if messages:
         return Initialization()
-    # Stamp what the turn runs with, as runtime._turn_request has it.
-    stamp = memory.stamp_for(cfg.model, cfg.provider_id,
-                             turn_kwargs.get("reasoning_effort_override", cfg.reasoning_effort))
+    def stamp() -> dict:
+        """What a turn runs with, as runtime._turn_request has it."""
+        now = memory.config_stamp(config.on_live_entry(cfg))
+        return {**now, "reasoning": turn_kwargs.get("reasoning_effort_override", now["reasoning"])}
+
     took_prompt = False
     prompt_in_history = False
     for exchange in spec.exchanges:
@@ -109,7 +111,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
             message = {"role": "assistant", "content": text}
             messages.append(message)
             if save:
-                memory.append_message(cfg.session_file, message, stamp=stamp)
+                memory.append_message(cfg.session_file, message, stamp=stamp())
         elif user_text is not None:
             took_prompt = prompt_in_history
             if echo_user is not None:
@@ -120,5 +122,5 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
                 )
             finally:
                 if save:
-                    memory.persist_messages(cfg.session_file, messages, stamp=stamp)
+                    memory.persist_messages(cfg.session_file, messages, stamp=stamp())
     return Initialization(took_prompt=took_prompt)

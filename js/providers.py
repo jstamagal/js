@@ -38,7 +38,6 @@ class ProviderDef:
     sdk_provider_id: str | None = None
     default_base_url: str | None = None
     default_api_key: str | None = None
-    default_model: str | None = None
     api_key_env: tuple[str, ...] = ()
     base_url_env: tuple[str, ...] = ()
     model_env: tuple[str, ...] = ()
@@ -76,7 +75,6 @@ def _p(
     sdk: str | None = None,
     base: str | None = None,
     key: str | None = None,
-    model: str | None = None,
     key_env: tuple[str, ...] = (),
     base_env: tuple[str, ...] = (),
     model_env: tuple[str, ...] = (),
@@ -94,7 +92,6 @@ def _p(
         sdk_provider_id=sdk,
         default_base_url=base,
         default_api_key=key,
-        default_model=model,
         api_key_env=key_env,
         base_url_env=base_env,
         model_env=model_env,
@@ -115,7 +112,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         "deepseek",
         sdk="deepseek",
         base="https://api.deepseek.com",
-        model="deepseek-flash",
         key_env=("DEEPSEEK_API_KEY",),
         base_env=("DEEPSEEK_BASE_URL",),
         model_env=("DEEPSEEK_MODEL",),
@@ -316,7 +312,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         "anthropic",
         sdk="anthropic",
         base=_OPENCODE_GO_ANTHROPIC_BASE_URL,
-        model="qwen3.7-plus",
         key_env=("OPENCODE_GO_API_KEY",),
         base_env=("OPENCODE_GO_ANTHROPIC_BASE_URL",),
         model_env=("OPENCODE_GO_ANTHROPIC_MODEL",),
@@ -328,7 +323,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         "openai_compatible",
         sdk="openai",
         base="https://api.xiaomimimo.com/v1",
-        model="mimo-v2.5-pro",
         key_env=("XIAOMI_API_KEY", "MIMO_API_KEY"),
         base_env=("XIAOMI_API_BASE_URL", "MIMO_API_BASE_URL"),
         model_env=("XIAOMI_API_MODEL", "MIMO_API_MODEL"),
@@ -340,7 +334,6 @@ _BUILTINS: tuple[ProviderDef, ...] = (
         "openai_compatible",
         sdk="openai",
         base="https://token-plan-sgp.xiaomimimo.com/v1",
-        model="mimo-v2.5",
         key_env=("XIAOMI_TP_KEY", "MIMO_TP_KEY"),
         base_env=("XIAOMI_TP_BASE_URL", "MIMO_TP_BASE_URL"),
         model_env=("XIAOMI_TP_MODEL", "MIMO_TP_MODEL"),
@@ -566,7 +559,6 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
             sdk_provider_id=sdk,
             default_base_url=login.provider_base_url or shape.default_base_url,
             default_api_key=login.provider_api_key,
-            default_model=None,
             api_key_env=(),
             base_url_env=(),
             model_env=(),
@@ -718,12 +710,6 @@ def provider_api_key(provider: ProviderDef, explicit: str | None, env: Mapping[s
     if explicit:
         return explicit
     return first_env(provider.api_key_env, env) or provider.default_api_key
-
-
-def provider_model(provider: ProviderDef, explicit: str | None, env: Mapping[str, str] | None = None) -> str | None:
-    if explicit:
-        return explicit
-    return first_env(provider.model_env, env) or provider.default_model
 
 
 def assert_endpoint_configured(provider: ProviderDef, base_url: str | None) -> None:
