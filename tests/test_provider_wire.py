@@ -8,7 +8,7 @@ import ai
 import httpx2
 import pytest
 
-from js import history_record, model_client, providers, usage
+from js import chat_completions, history_record, model_client, providers, usage
 
 
 def _anthropic_reply():
@@ -314,3 +314,15 @@ def test_an_anthropic_stream_without_message_start_still_completes(monkeypatch):
     result = _stream(monkeypatch, "anthropic-custom", respond, [ai.user_message("ping")])
     assert result.text == "🦍 ok"
     assert result.usage.output_tokens == 3
+
+
+def test_tool_lists_python_calls_equal_each_go_out_as_they_are():
+    sent = []
+    for schema in ({"default": 1, "type": "integer"}, {"default": True, "type": "integer"},
+                   {"default": 1.0, "type": "integer"}, {"type": "integer", "default": 1}):
+        tools = [{"type": "function", "function": {"name": "t", "parameters": {"n": schema}}}]
+        provider = chat_completions.ChatProvider(base_url="http://x/v1", api_key="k", headers={}, http_client=object())
+        body = asyncio.run(provider._body("m", [ai.user_message("q")], model_client.tool_specs_to_ai_tools(tools), None))
+        sent.append(json.dumps(json.loads(body)["tools"][0]["function"]["parameters"]["n"]))
+    assert sent == ['{"default": 1, "type": "integer"}', '{"default": true, "type": "integer"}',
+                    '{"default": 1.0, "type": "integer"}', '{"type": "integer", "default": 1}']
