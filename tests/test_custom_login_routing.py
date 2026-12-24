@@ -121,6 +121,13 @@ def test_malformed_provider_prefix_does_not_fall_back_to_default():
         require(resolve([Ask("flag", model="'cpa/gpt-6.1-sol", provider_id='deepseek')], env={}))
 
 
+def test_a_model_id_no_provider_could_have_as_its_name_keeps_its_route():
+    _save_custom_login("testes")
+    route = require(resolve([Ask("flag", model="testes/@cf/meta/llama-4")], env={}))
+    assert route.model == "@cf/meta/llama-4"
+    assert providers.qualified_model_id(route.provider_id, route.model) == "testes/@cf/meta/llama-4"
+
+
 def test_unknown_prefix_still_passes_through_whole():
     assert providers.parse_model_prefix("nope/some-model") == (None, "nope/some-model")
 
