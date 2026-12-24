@@ -58,7 +58,6 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from time import monotonic
-from typing import Any
 
 from . import (
     jsrc_line,
@@ -465,6 +464,12 @@ def _rgb(colour: str) -> str:
     return f"{int(colour[1:3], 16)};{int(colour[3:5], 16)};{int(colour[5:7], 16)}"
 
 
+def codes(colour: str | None, ground: int = 38) -> str:
+    """The codes of an escape that paints text in ``colour`` (`#rrggbb`; the
+    terminal's own for None), or what is behind it with ``ground`` 48."""
+    return f"{ground};2;{_rgb(colour)}" if colour else str(ground + 1)
+
+
 def fg(name: str) -> str:
     """The escape that paints text in colour entry ``name``; "" for none, or
     under NO_COLOR."""
@@ -703,17 +708,3 @@ def _ansi_run(colour: str, text: str) -> str:
     colour = colour.removeprefix(BOLD_STYLE).strip()
     code = (BOLD if bold else "") + (f"\x1b[38;2;{_rgb(colour)}m" if colour else "")
     return f"{code}{text}{RESET}"
-
-
-def to_rich(parts: list[Run], style: str = "") -> Any:
-    """Runs as a rich `Text` on ``style``, for tool exchanges and the kernel
-    panel; a run's own colour wins over ``style``'s."""
-    from rich.text import Text
-
-    text = Text(style=style)
-    on = colour_on()
-    for colour, piece in parts:
-        text.append(piece, colour if on and colour else None)
-    return text
-
-

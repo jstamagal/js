@@ -17,9 +17,8 @@ class ReasoningDisplay(Protocol):
 
 
 def grey(text: str) -> str:
-    """Reasoning text in COLOR_REASONING, control sequences removed, its
-    marks (`js.copy_rows`) as they go to the screen."""
-    text = clean(text)
+    """Reasoning text, cleaned, in COLOR_REASONING, its marks (`js.copy_rows`)
+    as they go to the screen."""
     code = fset.fg("COLOR_REASONING")
     rendered = "\n".join(f"{code}{line}{fset.RESET}" if line else line for line in text.split("\n"))
     return marked(rendered)

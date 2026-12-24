@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+import re
 import shutil
 from bisect import bisect_right
 
@@ -18,7 +19,7 @@ from . import fset
 FIELD_BREAK = "\x00"
 
 
-def _slice_runs(parts: list[fset.Run], start: int, end: int) -> list[fset.Run]:
+def slice_runs(parts: list[fset.Run], start: int, end: int) -> list[fset.Run]:
     """The runs covering characters ``start``..``end`` of their plain text."""
     out: list[fset.Run] = []
     position = 0
@@ -45,7 +46,7 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
         spans.append((position, position + len(piece)))
         position += len(piece) + len(FIELD_BREAK)
     if len(pieces) == 1:
-        return [_slice_runs(parts, low, high) for low, high in word_rows(plain, width)]
+        return [slice_runs(parts, low, high) for low, high in word_rows(plain, width)]
     head_low, head_high = spans[0]
     head = plain[head_low:head_high]
     rows: list[list[fset.Run]] = []
@@ -53,7 +54,7 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
     head_cuts = cut_points(head, width) if head else [0]
     for end in head_cuts:
         # The text before the first field wraps like any line.
-        rows.append(_slice_runs(parts, head_low + start, head_low + end))
+        rows.append(slice_runs(parts, head_low + start, head_low + end))
         start = end
     used = cells(head[head_cuts[-2]:] if len(head_cuts) > 1 else head)
     lead = used if used < width // 2 else 0
@@ -68,7 +69,7 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
         if gap:
             rows[-1].append(("", " " * gap))
         if size <= room:
-            rows[-1] += _slice_runs(parts, low, high)
+            rows[-1] += slice_runs(parts, low, high)
             used += gap + size
             continue
         # Wider than what is left of the row: it breaks at the column.
@@ -77,7 +78,7 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
         for number, end in enumerate(cuts):
             if number:
                 rows.append([("", " " * lead)] if lead else [])
-            rows[-1] += _slice_runs(parts, low + start, low + end)
+            rows[-1] += slice_runs(parts, low + start, low + end)
             start = end
         used = (lead if len(cuts) > 1 else used + gap) + cells(field[cuts[-2] if len(cuts) > 1 else 0:])
     return rows
@@ -99,12 +100,16 @@ def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
     for line in fset.split_lines([(colour, text.expandtabs(TAB)) for colour, text in parts]):
         room = width - indent if rows else width
         for low, high in word_rows(fset.to_plain(line), room, width - indent):
-            rows.append((" " * indent if rows else "") + fset.to_ansi(_slice_runs(line, low, high)))
+            rows.append((" " * indent if rows else "") + fset.to_ansi(slice_runs(line, low, high)))
     return rows
 
 
 # Columns between tab stops.
 TAB = 8
+
+
+# What may take another number of columns than one.
+_OTHER = re.compile("[^ -~]")
 
 
 @functools.cache
@@ -120,7 +125,8 @@ def cells(text: str) -> int:
     Every measure in js goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
-    return sum(char_width(char) for char in fset.plain(text).expandtabs(TAB))
+    text = fset.plain(text).expandtabs(TAB)
+    return len(text) + sum([char_width(char) - 1 for char in _OTHER.findall(text)])
 
 
 def elide(text: str, columns: int) -> str:

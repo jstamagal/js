@@ -1433,7 +1433,7 @@ def snapshot(app: Application) -> str:
         await asyncio.sleep(0)
 
     asyncio.run(paint())
-    style = merge_styles([default_ui_style(), app.style])
+    attrs_of = functools.cache(merge_styles([default_ui_style(), app.style]).get_attrs_for_style_str)
     escapes = _EscapeCodeCache(ColorDepth.DEPTH_24_BIT)
     rows: list[str] = []
     for y in range(size.rows):
@@ -1441,7 +1441,7 @@ def snapshot(app: Application) -> str:
         row, last, x = "", None, 0
         while x < size.columns:
             char = cells[x]
-            attrs = style.get_attrs_for_style_str(char.style)
+            attrs = attrs_of(char.style)
             if attrs != last:
                 row += fset.RESET + escapes[attrs]
                 last = attrs

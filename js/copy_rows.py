@@ -21,7 +21,6 @@ LINE, WRAP, SPLIT = "\u2061", "\u2062", "\u2063"
 DRAWN = "\u2064"
 # Reveal, which changes nothing where nothing is concealed.
 _ESCAPES = {LINE: "\x1b[28;28m", WRAP: "\x1b[28;28;28m", SPLIT: "\x1b[28;28;28;28m", DRAWN: "\x1b[28m"}
-_TABLE = str.maketrans(_ESCAPES)
 _START = re.compile("|".join(re.escape(_ESCAPES[mark]) for mark in (LINE, WRAP, SPLIT)))
 # What frames a row on its left: a quote's bar, a panel's edge.
 _FRAME = " ▌│┃"
@@ -29,7 +28,9 @@ _FRAME = " ▌│┃"
 
 def marked(text: str) -> str:
     """``text`` as it goes to the screen: its marks as escapes."""
-    return text.translate(_TABLE)
+    for mark, escape in _ESCAPES.items():
+        text = text.replace(mark, escape)
+    return text
 
 
 def _after(row: str, cells: int, mark: str) -> str:

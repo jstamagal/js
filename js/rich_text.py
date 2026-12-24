@@ -1,257 +1,301 @@
-"""What js draws with rich: a console that renders into a string, Markdown, and
-the colours of an answer and of a tool exchange (`js.tool_display`), each one of
-/fset's `COLOR_*` entries (`js.fset`).
+"""Markdown as js draws it, in rows of pieces (`js.pieces`).
 
-Apart from `js.display`, so a run that prints plain text loads neither rich nor
-the Markdown parser.
+Apart from `js.display`, so a run that prints plain text does not load the
+Markdown parser.
 """
 
 from __future__ import annotations
 
-import io
-from collections import Counter
-from dataclasses import dataclass
 from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
-from rich.console import Console
-from rich.markdown import Markdown, TableElement
-from rich.text import Text
-from rich.theme import Theme as _RichTheme
 
 from . import fset, settings as _settings
 from .control_sequences import CODE_ROW
-from .copy_rows import LINE, flowed, marked
-from .text_layout import cells, char_width, cut_points
-
-
-@dataclass(frozen=True)
-class Theme:
-    """The colours of a tool exchange and an answer, each an /fset colour entry."""
-
-    accent: str      # tool name, running mark
-    highlight: str   # Markdown headings, links, list numbers
-    ok: str          # finished mark
-    error: str       # failed mark, error text
-    warn: str        # stderr
-    dim: str         # arguments, line numbers, metrics
-    panel: str       # output panel background
-    panel_text: str  # output panel text
-    added: str       # diff: added line
-    removed: str     # diff: removed line
-    code: str        # inline code in an answer
-    separator: str   # rules and table borders
-
-
-_THEME_ROLES = {
-    "accent": "COLOR_TOOL", "highlight": "COLOR_ACCENT", "ok": "COLOR_OK", "error": "COLOR_ERROR", "warn": "COLOR_WARN",
-    "dim": "COLOR_DIM", "panel": "COLOR_PANEL", "panel_text": "COLOR_TOOL_OUTPUT",
-    "added": "COLOR_ADDED", "removed": "COLOR_REMOVED", "code": "COLOR_CODE", "separator": "COLOR_SEPARATOR",
-}
-
-
-def theme() -> Theme:
-    """The colours /fset gives now."""
-    colours = fset.hexes(_THEME_ROLES.values())
-    return Theme(**{field: colour or "default" for field, colour in zip(_THEME_ROLES, colours, strict=True)})
-
-
-def render_console(width: int, styles: dict[str, str] | None = None) -> Console:
-    """A console that renders into a string at ``width``: 24-bit colour, none
-    under NO_COLOR."""
-    return Console(
-        theme=_RichTheme(styles) if styles else None,
-        file=io.StringIO(),
-        force_terminal=True,
-        color_system="truecolor",
-        no_color=not fset.colour_on(),
-        width=width,
-        highlight=False,
-        markup=False,
-        emoji=False,
-        soft_wrap=False,
-    )
-
-
-def _rendered_text(console: Console, width: int | None = None) -> str:
-    """What ``console`` drew, trailing spaces off each line. With ``width``, a
-    line wider than that in `cells` (rich measures some emoji narrower than
-    the screen does) is cut again to fit, its colours kept."""
-    out = console.file.getvalue()  # type: ignore[attr-defined]
-    lines: list[str] = []
-    for line in out.split("\n"):
-        if width is not None and cells(line) > width:
-            text = Text.from_ansi(line)
-            text.rstrip()
-            if text.cell_len and cells(text.plain) > width:
-                lines += [_ansi_of(piece) for piece in text.divide(cut_points(text.plain, width)[:-1])]
-                continue
-            line = _ansi_of(text)
-        lines.append(line.rstrip(" "))
-    return "\n".join(lines)
-
-
-def _ansi_of(text: Text) -> str:
-    """``text`` as ANSI, one line, nothing added."""
-    console = render_console(max(cells(text.plain), 1) + 8)
-    console.print(text, end="", soft_wrap=True)
-    return console.file.getvalue()  # type: ignore[attr-defined]
-
-
-def _markdown_styles(colours: Theme) -> dict[str, str]:
-    """Rich's Markdown styles that carry a colour, in the theme's colours."""
-    return {
-        "markdown.code": f"{colours.code} on {colours.panel}",
-        "markdown.code_block": colours.panel_text,
-        "markdown.block_quote": colours.dim,
-        "markdown.list": colours.highlight,
-        "markdown.item.number": colours.highlight,
-        "markdown.h2": f"{fset.setting_value('MARKDOWN_HEADING_TWO_STYLE')} {colours.highlight}",
-        "markdown.h3": f"{fset.setting_value('MARKDOWN_HEADING_THREE_STYLE')} {colours.highlight}",
-        "markdown.h4": f"{fset.setting_value('MARKDOWN_HEADING_FOUR_STYLE')} {colours.highlight}",
-        "markdown.link": colours.highlight,
-        "markdown.link_url": f"underline {colours.dim}",
-        "markdown.table.border": colours.separator,
-        "markdown.table.header": f"not bold {colours.highlight}",
-    }
-
-
-class _FoldingTable(TableElement):
-    """A Markdown table whose cells wrap: rich's own cuts a long cell short
-    with an ellipsis, and an answer is never cut. A table too wide for the
-    width even with its cells wrapped, where rich would drop columns, is
-    drawn a row at a time instead: each cell on its own line after its
-    column's heading, a rule between rows; a table with no data row, its
-    headings a line each."""
-
-    def __rich_console__(self, console: Console, options: Any) -> Any:
-        rows = [[cell.content for cell in row.cells] for row in (self.body.rows if self.body else [])]
-        headings: list[Text] = []
-        if self.header is not None and self.header.row is not None:
-            for column in self.header.row.cells:
-                heading = column.content.copy()
-                heading.stylize("markdown.table.header")
-                headings.append(heading)
-        if _shows_every_cell(console, options, headings, rows):
-            yield _table(headings, rows, len(rows[0]) if rows else 0)
-            return
-        if not rows:
-            # Headings and no data row: the headings, a line each.
-            yield from headings
-            return
-        for index, row in enumerate(rows):
-            if index:
-                yield Text(fset.setting_value("TABLE_RULE") * min(options.max_width, 3), "markdown.table.border")
-            for column, cell in enumerate(row):
-                heading = headings[column] if column < len(headings) else Text("")
-                yield Text.assemble(heading, " ", cell, overflow="fold") if heading.plain else cell
-
-
-def _table(headings: list[Text], rows: list[list[Text]], columns: int) -> Any:
-    """A Markdown table as rich lays it out, its cells folding."""
-    from rich import box
-    from rich.table import Table
-
-    table = Table(box=box.SIMPLE, pad_edge=False, style="markdown.table.border", show_edge=True,
-                  collapse_padding=True, show_header=bool(headings))
-    for heading in headings or [Text("")] * columns:
-        table.add_column(heading, overflow="fold")
-    for row in rows:
-        table.add_row(*row)
-    return table
-
-
-# Private-use characters, one per cell of a table being checked.
-_PROBE_BASE = 0xF0000
-
-
-def _shows_every_cell(console: Console, options: Any, headings: list[Text], rows: list[list[Text]]) -> bool:
-    """Whether the table of ``headings`` and ``rows`` drawn at ``options``'
-    width shows every cell whole: rich leaves out a column it has no room for.
-    The table is drawn once more with each cell's text spelled in a character
-    of its own, every character the width it stands for and the spaces kept,
-    so the layout is the same; every cell must come back whole."""
-    cells_ = [*headings, *(cell for row in rows for cell in row)]
-    if len(cells_) > 0xFFFD:
-        return False
-
-    def probe(index: int, cell: Text) -> Text:
-        mark = chr(_PROBE_BASE + index)
-        return Text("".join(char if char.isspace() else mark * max(char_width(char), 1) for char in cell.plain))
-
-    probed = iter(probe(index, cell) for index, cell in enumerate(cells_))
-    probe_headings = [next(probed) for _heading in headings]
-    probe_rows = [[next(probed) for _cell in row] for row in rows]
-    columns = len(rows[0]) if rows else len(headings)
-    table = _table(probe_headings, probe_rows, columns)
-    drawn = Counter(char for line in console.render_lines(table, options, pad=False)
-                    for segment in line for char in segment.text if not char.isspace())
-    return all(drawn[chr(_PROBE_BASE + index)]
-               == sum(max(char_width(char), 1) for char in cell.plain if not char.isspace())
-               for index, cell in enumerate(cells_))
-
-
-class _Markdown(Markdown):
-    """rich's Markdown with tables that wrap their cells. Strong emphasis is
-    drawn bold without its `**`. Italic and strikethrough keep their `*`, `_`
-    and `~~` markers inside the style, a backslash escape or an entity is
-    drawn as written, and HTML is text, so a shell command written outside a
-    code fence copies off the screen with its glob stars. Inline code is a
-    chip: MARKDOWN_INLINE_PADDING each side of it."""
-
-    elements = {**Markdown.elements, "table_open": _FoldingTable}
-
-    def __init__(self, tokens: list[Token]) -> None:
-        # Not rich's own, which builds a parser and parses with it.
-        self.parsed = tokens
-        self.code_theme = self.inline_code_theme = fset.code_style()
-        self.inline_code_lexer = self.justify = None
-        self.style = "none"
-        self.hyperlinks = False
-        padding, hard_breaks = _settings.display_value(None, "MARKDOWN_INLINE_PADDING"), _settings.display_value(None, "MARKDOWN_HARD_BREAKS")
-        table = False
-        for token in tokens:
-            table = token.type != "table_close" and (table or token.type == "table_open")
-            if token.children:
-                token.children = _with_source(token.children, padding, hard_breaks, line="" if table else LINE)
-
+from .copy_rows import LINE, marked
+from .pieces import Row, look, painted, theme, with_codes, wrapped
+from .text_layout import cells, char_width
 
 # commonmark with HTML off, so a tag is text; text_join off, so an escape or
-# an entity stays a text_special token that still holds its source.
+# an entity stays a text_special token that still holds its source; inline off,
+# as `Reading` parses the text inside each block.
 _PARSER = (MarkdownIt("commonmark", {"html": False})
-                  .enable("strikethrough").enable("table").disable("text_join"))
+                  .enable("strikethrough").enable("table").disable(["text_join", "inline"]))
+
+
+class Reading:
+    """The parser of a text that grows. The text inside a block takes most of
+    the time, so the text of a paragraph, a list item or a cell that is as it
+    was at the last `parse` keeps the tokens it had."""
+
+    def __init__(self) -> None:
+        self._inline: dict[str, list[Token]] = {}
+        self._references: Any = None
+
+    def parse(self, source: str) -> list[Token]:
+        environment: dict = {}
+        tokens = _PARSER.parse(source, environment)
+        # What `[a name]` links to, which may come after it.
+        references = environment.get("references")
+        known = self._inline if references == self._references else {}
+        self._inline, self._references = {}, references
+        for token in tokens:
+            if token.type == "inline":
+                children = known.get(token.content) or self._inline.get(token.content)
+                if children is None:
+                    children = []
+                    _PARSER.inline.parse(token.content, _PARSER, environment, children)
+                self._inline[token.content] = token.children = children
+        return tokens
 
 
 def parse(source: str) -> list[Token]:
-    return _PARSER.parse(source)
+    return Reading().parse(source)
 
 
-_MARKER_OPEN = {"em_open", "s_open"}
-_MARKER_CLOSE = {"em_close", "s_close"}
+_HEADINGS = {"h1": "1;4", "h5": "3", "h6": "2"}
+_HEADING_SETTINGS = {"h2": "MARKDOWN_HEADING_TWO_STYLE", "h3": "MARKDOWN_HEADING_THREE_STYLE",
+                     "h4": "MARKDOWN_HEADING_FOUR_STYLE"}
 
 
-def _with_source(children: list[Token], padding: str, hard_breaks: bool, line: str) -> list[Token]:
-    """Inline tokens with escapes, entities and the italic and strikethrough
-    markers markdown-it consumed put back as text, ``padding`` around inline
-    code, and with ``hard_breaks`` each newline a line break. ``line`` goes
-    before each line of the text."""
-    kept: list[Token] = [Token("text", "", 0, content=line)]
-    for child in children:
-        if child.type == "text_special":
-            child.type, child.content = "text", child.markup
-        elif child.type == "code_inline":
-            child.content = f"{padding}{child.content}{padding}"
-        elif child.type == "softbreak" and hard_breaks:
-            child.type = "hardbreak"
-        if child.type in _MARKER_CLOSE:
-            kept.append(Token("text", "", 0, content=child.markup))
-        kept.append(child)
-        if child.type in _MARKER_OPEN:
-            kept.append(Token("text", "", 0, content=child.markup))
-        elif child.type == "hardbreak":
-            kept.append(Token("text", "", 0, content=line))
-    return kept
+class _Page:
+    """Parsed Markdown laid out as rows. Strong emphasis is drawn bold without
+    its `**`. Italic and strikethrough keep their `*`, `_` and `~~` markers
+    inside the style, a backslash escape or an entity is drawn as written, and
+    HTML is text, so a shell command written outside a code fence copies off
+    the screen with its glob stars. Inline code is a chip:
+    MARKDOWN_INLINE_PADDING each side of it. Outside a table the text of a row
+    starts with the mark a copy reads (`js.copy_rows`), but after a list's
+    bullet, which is part of its line."""
+
+    def __init__(self, tokens: list[Token]) -> None:
+        self._tokens, self._at = tokens, 0
+        self._theme, self._colour = theme(), fset.colour_on()
+        self._padding = _settings.display_value(None, "MARKDOWN_INLINE_PADDING")
+        self._hard_breaks = _settings.display_value(None, "MARKDOWN_HARD_BREAKS")
+
+    def rows(self, width: int) -> list[Row]:
+        """Every block, a blank row before each; a rule brings the one after it."""
+        rows: list[Row] = []
+        ruled = False
+        while self._at < len(self._tokens):
+            kind = self._tokens[self._at].type
+            block = self._block(width, "")
+            if kind == "blockquote_open":
+                ruled = self._tokens[self._at - 2].type == "hr"
+            if rows and not (ruled and kind in ("paragraph_open", "heading_open", "hr", "blockquote_open")):
+                rows.append([])
+            rows += block
+            ruled = kind == "hr"
+        return rows
+
+    def _next(self) -> Token:
+        self._at += 1
+        return self._tokens[self._at - 1]
+
+    def _inside(self, end: str, width: int, codes: str) -> list[Row]:
+        """The blocks up to the token ``end``, and past it."""
+        rows: list[Row] = []
+        while self._tokens[self._at].type != end:
+            rows += self._block(width, codes)
+        self._at += 1
+        return rows
+
+    def _block(self, width: int, codes: str) -> list[Row]:
+        """The block that starts here, on text of ``codes``."""
+        token = self._next()
+        kind = token.type
+        if kind in ("paragraph_open", "heading_open"):
+            if kind == "heading_open":
+                named = _HEADING_SETTINGS.get(token.tag)
+                codes = with_codes(codes, with_codes(look(fset.setting_value(named), self._colour), self._theme.highlight)
+                              if named else _HEADINGS[token.tag])
+            text = self._text(self._next(), codes)
+            self._at += 1
+            return wrapped(text, width, "center" if token.tag == "h1" else "", marks=True)
+        if kind == "blockquote_open":
+            codes = with_codes(codes, self._theme.dim)
+            return [[(codes, "▌ "), *row] for row in self._inside("blockquote_close", width - 4, codes)]
+        if kind in ("bullet_list_open", "ordered_list_open"):
+            return self._list(token, width, codes)
+        if kind == "table_open":
+            return self._table(width, codes)
+        if kind == "hr":
+            return [[(with_codes(codes, "2"), "-" * width)], []]
+        if kind in ("fence", "code_block"):
+            return _code_panel(token.content, token.info.partition(" ")[0], width)
+        return []
+
+    def _list(self, token: Token, width: int, codes: str) -> list[Row]:
+        rows: list[Row] = []
+        number, bullet = int(token.attrs.get("start", 1)), with_codes(codes, "1")
+        margin = 3
+        if token.type == "ordered_list_open":
+            bullet = with_codes(codes, self._theme.highlight)
+            margin, at = number, self._at
+            while (other := self._tokens[at]).level > token.level:
+                margin += other.type == "list_item_open" and other.level == token.level + 1
+                at += 1
+            margin = len(str(margin)) + 2
+        while self._next().type == "list_item_open":
+            item = self._inside("list_item_close", width - margin, codes)
+            mark = " • " if token.type == "bullet_list_open" else f"{number}".rjust(margin - 1) + " "
+            number += 1
+            for row in item[:1]:
+                rows.append([(bullet, mark), *(piece for piece in row if piece[1] != LINE)])
+            rows += [[("", " " * margin), *row] for row in item[1:]]
+        return rows
+
+    def _text(self, inline: Token, codes: str) -> Row:
+        """The text of a paragraph, a heading or a cell, a newline at each line break."""
+        out: Row = []
+        looks = [codes]
+        address: str | None = None  # of the link it is in
+        words: list[str] = []  # of that link, drawn in one colour
+
+        def add(text: str) -> None:
+            if address is not None:
+                words.append(text)
+            elif out and out[-1][0] == looks[-1]:
+                out[-1] = looks[-1], out[-1][1] + text
+            elif text:
+                out.append((looks[-1], text))
+
+        def styled(text: str, own: str) -> None:
+            looks.append(with_codes(looks[-1], own))
+            add(text)
+            looks.pop()
+
+        for child in inline.children or ():
+            kind = child.type
+            if kind == "text":
+                add(child.content)
+            elif kind == "text_special":
+                add(child.markup)
+            elif kind == "code_inline":
+                styled(f"{self._padding}{child.content}{self._padding}", with_codes(self._theme.code, self._theme.panel))
+            elif kind == "softbreak":
+                add("\n" if self._hard_breaks else " ")
+            elif kind == "hardbreak":
+                add("\n")
+            elif kind in _MARKERS:
+                looks.append(with_codes(looks[-1], _MARKERS[kind]))
+                add("" if kind == "strong_open" else child.markup)
+            elif kind in ("em_close", "s_close", "strong_close"):
+                add("" if kind == "strong_close" else child.markup)
+                looks.pop()
+            elif kind == "link_open":
+                address = str(child.attrs.get("href", ""))
+            elif kind == "link_close":
+                text, to, address = "".join(words), address or "", None
+                words.clear()
+                styled(text, self._theme.highlight)
+                add(" (")
+                styled(to, with_codes("4", self._theme.dim))
+                add(")")
+            elif kind == "image":
+                name = child.content or str(child.attrs.get("src", "")).strip("/").rsplit("/", 1)[-1]
+                add(f"🌆 {name} ")
+        return out
+
+    def _table(self, width: int, codes: str) -> list[Row]:
+        """A table whose cells wrap: an answer is never cut. One too wide even
+        so is drawn a row at a time: each cell on its own line after its
+        column's heading, a rule between rows; without a data row, its
+        headings a line each."""
+        grid: list[list[Row]] = []
+        aligned: list[str] = []
+        while (token := self._next()).type != "table_close":
+            if token.type == "tr_open":
+                grid.append([])
+            elif token.type in ("th_open", "td_open"):
+                if len(grid) == 1:
+                    aligned.append(str(token.attrs.get("style", "")).partition("text-align:")[2])
+                grid[-1].append(self._text(self._next(), codes))
+        heading = with_codes("22", self._theme.highlight)
+        grid[0] = [[(with_codes(own, heading), text) for own, text in cell] for cell in grid[0]]
+        border = with_codes(codes, self._theme.separator)
+        widths = _column_widths(grid, width)
+        if widths is None:
+            if len(grid) == 1:
+                return [row for cell in grid[0] for row in wrapped(cell, width)]
+            rows: list[Row] = []
+            for index, line in enumerate(grid[1:]):
+                if index:
+                    rows.append([(border, fset.setting_value("TABLE_RULE") * min(width, 3))])
+                for name, cell in zip(grid[0], line, strict=True):
+                    rows += wrapped([*name, ("", " "), *cell] if name else cell, width)
+            return rows
+        edge = [(border, " " * (sum(widths) + 2 * len(widths)))]
+        rows = [edge]
+        for index, line in enumerate(grid):
+            drawn = [wrapped(cell, room, align) for cell, room, align in zip(line, widths, aligned, strict=True)]
+            height = max(map(len, drawn))
+            for cell in drawn:
+                # Headings stand on the rule under them, other cells hang from the top.
+                blank: list[Row] = [[] for _ in range(height - len(cell))]
+                cell[:] = cell + blank if index else blank + cell
+            for pieces in zip(*drawn, strict=True):
+                row: Row = [(border, " ")]
+                for number, (piece, room) in enumerate(zip(pieces, widths, strict=True)):
+                    row += piece
+                    if number < len(widths) - 1:
+                        row.append(("", " " * (room - cells("".join(text for _, text in piece)) + 2)))
+                rows.append(row)
+            if not index:
+                rows.append([(border, f" {'─' * (sum(widths) + 2 * len(widths) - 2)} ")])
+        return [*rows, edge]
+
+
+_MARKERS = {"em_open": "3", "s_open": "9", "strong_open": "1"}
+
+
+def _column_widths(grid: list[list[Row]], width: int) -> list[int] | None:
+    """How wide each column of a table is in ``width`` columns: as wide as its
+    widest cell, the widest columns narrowed to the next until all fit. None
+    when a cell would not show whole. Two spaces go between columns, one of
+    them counted here with the column before it, and one at each side."""
+    columns = [[fset.to_plain(cell) for cell in column] for column in zip(*grid, strict=True)]
+    last = len(columns) - 1
+    room = width - last - 2
+    whole = [max(cells(line) for text in column for line in text.split("\n")) + (number < last)
+             for number, column in enumerate(columns)]
+    widths = [min(each, room) or 1 for each in whole]
+    if sum(widths) > room:
+        while (over := sum(widths) - room) > 0 and (widest := max(widths)):
+            step = min(over, widest - max((each for each in widths if each != widest), default=0))
+            count = widths.count(widest)
+            for number, each in enumerate(widths):
+                if each == widest:
+                    less = min(step, round(over / count))
+                    widths[number] -= less
+                    over -= less
+                    count -= 1
+        widths = list(map(min, widths, whole))
+    widths = [each - (number < last) for number, each in enumerate(widths)]
+    for column, each in zip(columns, widths, strict=True):
+        if each < max((char_width(char) for text in column for char in text if not char.isspace()), default=0):
+            return None
+    return widths
+
+
+def _code_panel(code: str, language: str, width: int) -> list[Row]:
+    """A code block inside a list or a quote: word-wrapped, on the background
+    of the code's style, a column and a row of it around."""
+    from .code_colours import background, coloured
+
+    style = fset.code_style()
+    back = background(style)
+    # Some lexers need the newline that ends a line, the last one's too.
+    lines = coloured(code.rstrip().expandtabs(4) + "\n", language or "text", style, back)[:-1]
+    if not fset.colour_on():
+        back = ""
+    rows: list[Row] = [[(back, " " * width)]]
+    for line in lines:
+        for row in wrapped(line, width - 2):
+            rows.append([(back, " "), *row, (back, " " * (width - 1 - cells(fset.to_plain(row))))])
+    return [*rows, rows[0]]
 
 
 def render_code_fence(code: str, info: str) -> str:
@@ -267,60 +311,35 @@ def render_code_fence(code: str, info: str) -> str:
         lines = lines[1:]
         if lines and lines[-1].lstrip().startswith(fence):
             lines = lines[:-1]
-    return "\n".join(CODE_ROW + row for row in _highlighted("\n".join(lines), info).split("\n"))
+    if fset.colour_on():
+        from .code_colours import coloured
 
-
-def _highlighted(code: str, info: str) -> str:
-    """``code`` coloured as language ``info`` in 24-bit colour, line for line;
-    as it is when colour is off or the language unknown."""
-    if not code or not fset.colour_on():
-        return code
-    from pygments import highlight
-    from pygments.formatters import TerminalTrueColorFormatter
-    from pygments.lexers import get_lexer_by_name
-    from pygments.util import ClassNotFound
-
-    try:
-        lexer = get_lexer_by_name(info.split()[0] if info else "text", stripnl=False, ensurenl=False)
-    except ClassNotFound:
-        return code
-    drawn = highlight(code, lexer, TerminalTrueColorFormatter(style=fset.code_style()))
-    return drawn[:-1] if drawn.endswith("\n") and not code.endswith("\n") else drawn
+        lines = [painted(row) for row in coloured("\n".join(lines), info.split()[0] if info else "text", fset.code_style())]
+    return "\n".join([CODE_ROW + line for line in lines])
 
 
 def render_markdown(source: str, width: int, tokens: list[Token] | None = None) -> str:
     """ANSI rendering of Markdown source at `width` columns: no blank lines
-    before or after, ending in one newline. A top-level code block skips rich
-    and goes to `render_code_fence`; the text between goes to rich.
-    ``tokens`` is ``source`` parsed, from a caller that has it; they are
-    used up."""
+    before or after, ending in one newline. A top-level code block goes to
+    `render_code_fence`. ``tokens`` is ``source`` parsed, from a caller that
+    has it."""
     if tokens is None:
         tokens = parse(source)
-    blocks = [token for token in tokens
-              if not token.level and token.type in {"fence", "code_block"} and token.map]
-    if not blocks:
-        return _render_rich(tokens, width) + "\n"
     lines = source.split("\n")
     pieces: list[str] = []
-    start = 0
+    prose: list[Token] = []
 
-    def prose(end: int | None) -> None:
-        text = "\n".join(lines[start:end])
-        if text.strip():
-            pieces.append(_render_rich(parse(text), width))
+    def end_prose() -> None:
+        if prose:
+            rows = [painted(row).rstrip(" ") for row in _Page(prose).rows(width)]
+            pieces.append(marked("\n".join(rows).strip("\n")))
+            prose.clear()
 
-    for block in blocks:
-        first, after = block.map
-        prose(first)
-        pieces.append(render_code_fence("\n".join(lines[first:after]), block.info.strip()))
-        start = after
-    prose(None)
+    for token in tokens:
+        if not token.level and token.type in {"fence", "code_block"} and token.map:
+            end_prose()
+            pieces.append(render_code_fence("\n".join(lines[token.map[0]:token.map[1]]), token.info.strip()))
+        else:
+            prose.append(token)
+    end_prose()
     return "\n\n".join(pieces) + "\n"
-
-
-def _render_rich(tokens: list[Token], width: int) -> str:
-    """rich's rendering of parsed Markdown with no top-level code block, no
-    blank lines before or after."""
-    console = render_console(width, _markdown_styles(theme()))
-    console.print(_Markdown(tokens))
-    return marked(flowed(_rendered_text(console, width).strip("\n"), width))
