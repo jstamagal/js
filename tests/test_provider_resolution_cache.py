@@ -39,6 +39,12 @@ def test_catalog_is_read_once_while_unchanged(monkeypatch):
     assert len(reads) == 1
 
 
+def test_js_offers_every_provider_the_sdk_has_a_client_for():
+    from ai.providers.base import _PROVIDER_REGISTRY
+
+    assert providers._SDK_HANDLES == set(_PROVIDER_REGISTRY)
+
+
 def test_catalog_is_read_again_when_a_refresh_replaces_it(monkeypatch, tmp_path):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
