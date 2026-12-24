@@ -39,7 +39,7 @@ def test_every_reader_reads_the_same_records_of_an_odd_file(chat):
     assert [row.id for row in transcript.rows()] == ["aaaaaaaa", "bbbbbbbb"]
     assert session_catalog.session_title(chat) == "named"
     assert session_catalog.first_metadata(chat)["cwd"] == "/work"
-    assert [r["message"]["content"] for r in session_summary._records(chat) if "message" in r] == contents
+    assert [r["message"]["content"] for r in session_summary._records(chat, 0)[1] if "message" in r] == contents
     branch = session_catalog.branch_session(chat, "bbbbbbbb", cwd=chat.parent)
     assert [m["content"] for m in memory.load_replay_messages(branch)] == contents
 
