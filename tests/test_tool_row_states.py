@@ -11,6 +11,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from repl_driver import pane_on
 
 from js import (
     console,
@@ -423,18 +424,8 @@ def _traced_on_screen(calls) -> str:
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key = ""
 
-    class Exchange:
-        def open(self, rendered):
-            self.span = scroll.exchange_open(rendered)
-
-        def update(self, rendered, expanded=None):
-            scroll.exchange_update(self.span, rendered, expanded)
-
-        def close(self, rendered, expanded=None):
-            scroll.exchange_close(self.span, rendered, expanded)
-
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     for name, args, result in calls:

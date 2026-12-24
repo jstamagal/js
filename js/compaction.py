@@ -23,11 +23,11 @@ from . import (
     compaction_summary,
     context_budget,
     context_window,
+    history_record,
     jail,
     memory as M,
     messages as msgs,
     microcompact,
-    model_client,
     owning_loop,
     snippets,
     toolkit as T,
@@ -119,8 +119,7 @@ def record_auto_failure(cfg: Config, context: Any) -> msgs.Said | None:
 # (COMPACTION_REATTACH_*).
 
 
-def _post_compact_rehydration(cfg: Config, context: Any, *, chars_per_token: float,
-                              room: context_window.AttachmentRoom) -> dict | None:
+def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.AttachmentRoom) -> dict | None:
     """Build one user message re-attaching recently read files, or None.
 
     Reads from disk rather than replaying the pre-compaction text, so the
@@ -152,24 +151,25 @@ def _post_compact_rehydration(cfg: Config, context: Any, *, chars_per_token: flo
 
     sections: list[str] = []
     spent = 0
-    ratio = max(1.0, chars_per_token)
     left = room.tokens - context_budget.estimate_message_tokens(
-        {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="")},
+        history_record.js_message(snippets.render("compaction-rehydrate", FILES="")),
         chars_per_token=room.chars_per_token)
+
+    def cost_of(text: str) -> int:
+        return context_budget.estimate_text_tokens(text, chars_per_token=room.chars_per_token)
 
     def add(section: str) -> bool:
         """Put ``section`` in the message when the room holds it."""
         nonlocal left
-        cost = context_budget.estimate_text_tokens(section, chars_per_token=room.chars_per_token) + 1
+        cost = cost_of(section) + 1
         if cost > left:
             return False
         left -= cost
         sections.append(section)
         return True
 
-    # The estimate floors character/ratio; UTF-8 needs at most four bytes per character.
-    character_limit = max(0, math.ceil((per_file_tokens + 1) * ratio) - 1)
-    byte_limit = character_limit * 4
+    # A token is at most chars_per_token characters, a character at most four bytes.
+    byte_limit = math.ceil(per_file_tokens * room.chars_per_token) * 4
     for path in paths[:max_files]:
         try:
             header = file_bytes.read_regular_bytes(path, 4096)
@@ -193,7 +193,7 @@ def _post_compact_rehydration(cfg: Config, context: Any, *, chars_per_token: flo
         except OSError:
             add(snippets.render('compaction-file-unavailable', PATH=path))
             continue
-        est = max(1, int(len(body) / ratio))
+        est = cost_of(body)
         if est > per_file_tokens:
             add(snippets.render('compaction-file-too-large', PATH=path))
             continue
@@ -203,7 +203,7 @@ def _post_compact_rehydration(cfg: Config, context: Any, *, chars_per_token: flo
         spent += est
     if not sections:
         return None
-    return {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="\n\n".join(sections))}
+    return history_record.js_message(snippets.render("compaction-rehydrate", FILES="\n\n".join(sections)))
 
 
 # --------------------------------------------------------------------------
@@ -216,18 +216,17 @@ def compacted(result: str) -> bool:
     return isinstance(result, msgs.Said) and result.message == msgs.COMPACTED
 
 
-def tail_start(messages: list[dict], tail_tokens: int, chars_per_token: float) -> int:
+def tail_start(messages: list[dict], tail_tokens: int, tokens: context_budget.TokenState) -> int:
     """Index where a summary with no preserved prefix would keep the history from."""
-    budget_chars = int(tail_tokens * chars_per_token)
     total = 0
     start = len(messages)
     for idx in range(len(messages) - 1, -1, -1):
-        size = len(context_window.message_text_for_estimate(messages[idx]))
-        if start < len(messages) and total + size > budget_chars:
+        size = tokens.estimate(messages[idx:idx + 1])
+        if start < len(messages) and total + size > tail_tokens:
             break
         total += size
         start = idx
-        if total >= budget_chars:
+        if total >= tail_tokens:
             break
     # Back up so an assistant tool_calls message is never separated from the
     # tool result messages that immediately answer it.
@@ -247,7 +246,6 @@ def tail_start(messages: list[dict], tail_tokens: int, chars_per_token: float) -
 class _SummarySelection:
     """What a summary of ``messages`` would keep, and why it would be
     skipped (``skipped`` None when it would run)."""
-    chars_per_token: float
     tail_tokens: int
     min_savings: int
     keep_from: int
@@ -256,25 +254,23 @@ class _SummarySelection:
     skipped: msgs.Said | None = None
 
 
-def _summary_selection(cfg: Config, system: str, messages: list[dict], *, context: Any = None,
+def _summary_selection(cfg: Config, messages: list[dict], tokens: context_budget.TokenState, *,
                        tail_tokens: int | None = None, preserve_from: int | None = None,
                        window: int | None = None) -> _SummarySelection:
-    chars_per_token = context_window.calibrated_chars_per_token(cfg, system, messages, context)
     if tail_tokens is None:
         tail_tokens = compaction_settings.keep_recent_tokens(cfg, window)
     min_savings = compaction_settings.get_int(cfg, "COMPACTION_MIN_SAVINGS_TOKENS")
-    keep_from = tail_start(messages, tail_tokens, chars_per_token)
+    keep_from = tail_start(messages, tail_tokens, tokens)
     if preserve_from is not None:
         keep_from = min(keep_from, max(0, int(preserve_from)))
-    original_est = context_window.estimate_tokens(messages, chars_per_token)
-    tail_est = context_window.estimate_tokens(messages[keep_from:], chars_per_token)
+    original_est = tokens.estimate(messages)
+    tail_est = tokens.estimate(messages[keep_from:])
     skipped = None
     if keep_from <= 0 or not microcompact.prefix_worth_summarizing(messages, keep_from):
         skipped = msgs.COMPACT_SKIPPED_NO_PREFIX.said()
     elif original_est - tail_est < min_savings:
         skipped = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=original_est - tail_est, required=min_savings)
-    return _SummarySelection(chars_per_token, tail_tokens, min_savings, keep_from,
-                             original_est, tail_est, skipped)
+    return _SummarySelection(tail_tokens, min_savings, keep_from, original_est, tail_est, skipped)
 
 
 # Phases js starts on its own. A summary one of them would skip is returned
@@ -303,8 +299,8 @@ async def compact_now(
     notices as a ``compaction_notice`` event. A skip in an automatic phase
     returns at once, with no record or notice."""
     context = context or T.STOCK_CONTEXT
-    selection = _summary_selection(cfg, system, messages, context=context,
-                                   tail_tokens=tail_tokens, preserve_from=preserve_from,
+    tokens = context_window.token_state(cfg, context)
+    selection = _summary_selection(cfg, messages, tokens, tail_tokens=tail_tokens, preserve_from=preserve_from,
                                    window=(trigger or {}).get("context_window")
                                    or compaction_settings.get_int(cfg, "CONTEXT_SIZE", 0))
     automatic = (trigger or {}).get("phase") in _AUTOMATIC_PHASES
@@ -312,7 +308,6 @@ async def compact_now(
         return selection.skipped
     with compaction_attempt.attempt(cfg, "summary", emit=emit, trigger=trigger or {"phase": "manual"},
                                     forced=forced, focus=focus, messages=len(messages)) as attempt:
-        chars_per_token = selection.chars_per_token
         min_savings = selection.min_savings
         original_len = len(messages)
         keep_from = selection.keep_from
@@ -339,17 +334,15 @@ async def compact_now(
         _, summarized = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
                                           trigger=recorded_trigger)
         rehydrated = _post_compact_rehydration(
-            cfg, context, chars_per_token=chars_per_token,
-            room=context_window.attachment_room(cfg, system, summarized, context=context),
-        )
+            cfg, context, context_window.attachment_room(cfg, system, summarized, context=context))
         marker, after = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
                                           trigger=recorded_trigger, rehydrated=rehydrated)
         required_savings = 1 if forced else min_savings
-        if original_est - context_window.estimate_tokens(after, chars_per_token) < required_savings and rehydrated:
+        if original_est - tokens.estimate(after) < required_savings and rehydrated:
             rehydrated = None
             marker, after = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
                                               trigger=recorded_trigger)
-        savings = original_est - context_window.estimate_tokens(after, chars_per_token)
+        savings = original_est - tokens.estimate(after)
         if savings < required_savings:
             result = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=savings, required=required_savings)
             # A summary was paid for and thrown away. Count it like a failed
@@ -363,9 +356,7 @@ async def compact_now(
         M.persist_messages(cfg.session_file, messages, stamp=M.config_stamp(cfg))
         M.append_mark(cfg.session_file, marker)
         messages[:] = after
-        tracker = context.context_budget_state
-        if tracker is not None:
-            tracker.reset()
+        tokens.reset()
         context.summary_failures = 0
         history_rewritten(context)
         result = msgs.COMPACTED.said(keep_from=keep_from, total=original_len, model=compact_model)
@@ -418,20 +409,9 @@ async def maybe_auto_compact_async(
     Notices are returned, not printed — presentation belongs to the caller.
     """
     out = AutoCompactOutcome()
-    tracker = context.context_budget_state
-    if tracker is not None:
-        registry = context.tool_registry
-        tools = model_client.tool_specs_to_ai_tools(registry.openai_specs()) if registry else None
-        prompt_tokens, _ = tracker.current_context_tokens(system=system, messages=messages, tools=tools)
-    else:
-        prompt_tokens = context.last_prompt_tokens + context.last_output_tokens
-        if prompt_tokens <= 0:
-            prompt_tokens = context_window.estimated_prompt_tokens(cfg, system, messages)
-    if prompt_tokens <= 0:
-        ac.consecutive = 0
-        ac.paused = False
-        ac.notified = False
-        return out
+    registry = context.tool_registry
+    prompt_tokens, _ = context_window.token_state(cfg, context).current_context_tokens(
+        system=system, messages=messages, tools=registry.openai_specs() if registry else None)
     window = context_window.configured_context_window(cfg, resolve_window)
     effective_window = context_window.effective_context_window(cfg, window)
     # The triggers measure against the input budget; the notice says how full
@@ -439,19 +419,18 @@ async def maybe_auto_compact_async(
     fullness = (prompt_tokens / effective_window) if effective_window > 0 else 0.0
     window_fullness = (prompt_tokens / window) if window > 0 else 0.0
     notify_at, trigger_at, force_at = context_window.thresholds(cfg)
-    # A history with nothing to summarize stays as it is, silently, until it has.
-    if _summary_selection(cfg, system, messages, context=context, window=window).skipped is not None:
-        ac.notified = False
-        if fullness < trigger_at:
-            ac.consecutive = 0
-            ac.paused = False
-        return out
     if fullness < trigger_at:
         ac.consecutive = 0
         ac.paused = False
-        if fullness < notify_at:
-            ac.notified = False
-        elif not ac.notified:
+    if fullness < notify_at:
+        ac.notified = False
+        return out
+    # A history with nothing to summarize stays as it is, silently, until it has.
+    if _summary_selection(cfg, messages, context_window.token_state(cfg, context), window=window).skipped is not None:
+        ac.notified = False
+        return out
+    if fullness < trigger_at:
+        if not ac.notified:
             # The trigger as a share of the model's window, as the notice counts.
             start = trigger_at * effective_window / window if window > 0 else trigger_at
             out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness, start=start))
@@ -478,8 +457,6 @@ async def maybe_auto_compact_async(
             out.notices.insert(0, msgs.AUTO_COMPACT_DUE.said(fullness=window_fullness))
             ac.notified = True
         return out
-    if tracker is not None:
-        tracker.reset()
     context.last_prompt_tokens = 0
     context.last_output_tokens = 0
     ac.consecutive += 1

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import ai
 import pytest
 from turn_driver import run_async as run_turn_async
 
@@ -613,13 +614,13 @@ def test_runtime_reuses_borrowed_host_across_turns_and_closes_owned_host(monkeyp
         async def stream_stub(**_kwargs):
             nonlocal calls
             calls += 1
-            return SimpleNamespace(
+            return model_client.ModelStreamResult(
                 text="done",
                 tool_calls=[],
                 reasoning="",
                 usage=SimpleNamespace(input_tokens=1, output_tokens=1),
                 finish_reason="stop",
-                assistant_message=SimpleNamespace(parts=[]),
+                assistant_message=ai.assistant_message("done"),
             )
 
         monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
@@ -806,10 +807,10 @@ def test_runtime_delivers_all_mcp_events_through_strict_hooks(monkeypatch, confi
             client.notify("progress", {"progressToken": 1, "progress": 0.5})
             client.notify("resources/updated", {"uri": "file:///x"})
             host.reserve_public_names({next(iter(host.remote_tools))})
-            return SimpleNamespace(
+            return model_client.ModelStreamResult(
                 text="done", tool_calls=[], reasoning="",
                 usage=SimpleNamespace(input_tokens=1, output_tokens=1),
-                finish_reason="stop", assistant_message=SimpleNamespace(parts=[]),
+                finish_reason="stop", assistant_message=ai.assistant_message("done"),
             )
 
         monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)

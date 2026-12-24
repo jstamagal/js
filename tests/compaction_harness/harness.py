@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from prompt_toolkit.output import DummyOutput
+
 from js import repl
 
 REPO, OUT = map(Path, sys.argv[1:3])
@@ -138,6 +140,7 @@ async def type_line(cfg, messages, line, during=None):
     class Keyboard:
         def __init__(self, on_line, on_eof, on_interrupt):
             self.on_line, self.on_eof, self.on_interrupt = on_line, on_eof, on_interrupt
+            self.output = DummyOutput()
             self.exited = False
 
         async def run_async(self):
@@ -310,11 +313,9 @@ async def between_turn():
     ]
     tracker = B.TokenState()
     tracker.record_provider_usage(
-        SimpleNamespace(input_tokens=6000, output_tokens=3200), message_count=2, messages=messages
+        SimpleNamespace(input_tokens=6000, output_tokens=3200), messages=messages
     )
     context.context_budget_state = tracker
-    context.last_prompt_tokens = 6000
-    context.last_output_tokens = 3200
     called = []
 
     def compact(*a, **kw):
@@ -336,7 +337,6 @@ async def between_turn():
         calls=len(called),
         outcome=asdict(out),
     )
-    context.last_prompt_tokens = 9500
     out = await call_policy()
     observed(
         "between_turn_skip",
@@ -523,10 +523,10 @@ async def context_isolation():
     own.context_budget_state = B.TokenState()
     foreign.context_budget_state = B.TokenState()
     own.context_budget_state.record_provider_usage(
-        SimpleNamespace(input_tokens=2000, output_tokens=10), message_count=2, messages=messages
+        SimpleNamespace(input_tokens=2000, output_tokens=10), messages=messages
     )
     foreign.context_budget_state.record_provider_usage(
-        SimpleNamespace(input_tokens=4000, output_tokens=10), message_count=2, messages=messages
+        SimpleNamespace(input_tokens=4000, output_tokens=10), messages=messages
     )
 
     async def provider(**kw):
@@ -558,22 +558,16 @@ async def accounting_properties():
     messages = [{"role": "user", "content": "x" * 400}, {"role": "assistant", "content": "y" * 400}]
     tracker = B.TokenState()
     usage = SimpleNamespace(input_tokens=100, output_tokens=100, cache_read_tokens=90)
-    tracker.record_provider_usage(usage, message_count=2, messages=messages)
-    calibration = tracker.calibrated_chars_per_token(messages=messages)
-    estimate = B.estimate_request_tokens(messages=messages).total_tokens
-    expected = 4 * estimate / 200
+    tracker.record_provider_usage(usage, messages=messages)
     # A compaction changed the prefix but kept its length.
     changed = [{"role": "user", "content": "short summary"}, messages[-1]]
     observed(
         "accounting_properties",
         {
             "cache_subset_once": tracker.current_context_tokens(messages=messages)[0] == 200,
-            "response_count_calibrates_response_prefix": abs(calibration - expected) < 1e-8,
-            "stale_prefix_not_calibrated": tracker.calibrated_chars_per_token(messages=changed)
-            == 4,
+            "stale_prefix_not_counted": tracker.current_context_tokens(messages=changed)
+            == (tracker.estimate(changed), False),
         },
-        calibration=calibration,
-        expected=expected,
     )
 
 
@@ -824,7 +818,7 @@ async def incomplete_usage():
         {"role": "assistant", "content": "answer"},
     ]
     tracker.record_provider_usage(
-        SimpleNamespace(input_tokens=None, output_tokens=20), message_count=2, messages=messages
+        SimpleNamespace(input_tokens=None, output_tokens=20), messages=messages
     )
     count, used = tracker.current_context_tokens(messages=messages)
     observed(
@@ -877,7 +871,6 @@ async def between_turn_cancel():
 
     cfg = cfg_for("between_turn_cancel", COMPACTION_KEEP_RECENT_TOKENS=1)
     context = ToolContext(cwd=cfg.agent_dir)
-    context.last_prompt_tokens = 9500
     messages = [{"role": "user", "content": "old " * 12000}]
     for m in messages:
         M.append_message(cfg.session_file, m)

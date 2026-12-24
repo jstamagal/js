@@ -33,14 +33,14 @@ def _piece(runs: list, style: str = "") -> Any:
     return _fset.to_rich(runs, style)
 
 
-def _console() -> Any:
-    """Where the kernel panel draws: stderr, in the colour it takes
-    (`messages.color_system`), one column short of the window as every
-    block js draws (`text_layout.block_width`)."""
+def _console(file: Any) -> Any:
+    """A console the kernel panel draws on, writing to ``file`` in the colour
+    stderr takes (`messages.color_system`), one column short of the window as
+    every block js draws (`text_layout.block_width`)."""
     from rich.console import Console
 
     system = msgs.color_system(sys.stderr)
-    return Console(file=sys.stderr, width=block_width(), soft_wrap=False, highlight=False, color_system=system,
+    return Console(file=file, width=block_width(), soft_wrap=False, highlight=False, color_system=system,
                    force_terminal=system is not None, no_color=system is None)
 
 
@@ -54,26 +54,22 @@ def _clip(text: str, limit: int | None) -> tuple[str, int]:
 def _drawn(draw: Callable[[Any, int | None], None], limit: int | None) -> str:
     """What ``draw`` prints with sections capped at ``limit`` lines, as text
     for stderr."""
-    from rich.console import Console
-
-    system = msgs.color_system(sys.stderr)
-    console = Console(file=io.StringIO(), width=block_width(), soft_wrap=False, highlight=False,
-                      color_system=system, force_terminal=system is not None, no_color=system is None)
-    draw(console, limit)
-    return console.file.getvalue()
+    drawn = io.StringIO()
+    draw(_console(drawn), limit)
+    return drawn.getvalue()
 
 
 def _show(draw: Callable[[Any, int | None], None], limit: int) -> None:
     """Print a kernel render. KERNEL_LINES_MAX caps it only on the screen,
     as a fold the fold keys unfold to the whole render; anywhere
     else nothing can unfold it, so it prints whole."""
-    folded = getattr(sys.stderr, "write_folded", None)
-    if callable(folded):
+    pane = getattr(sys.stderr, "pane", None)
+    if pane is not None:
         capped, whole = _drawn(draw, limit), _drawn(draw, None)
         if capped != whole:
-            folded(capped, whole)
+            pane.folded(capped, whole)
             return
-    draw(_console(), None)
+    draw(_console(sys.stderr), None)
 
 
 def render_execution(
@@ -124,6 +120,12 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
     grid.add_column(no_wrap=True, style="bold " + _style("COLOR_ACCENT"))
     grid.add_column(overflow="fold")
 
+    def section(label: str, body: str, style: str = "") -> None:
+        shown, hidden = _clip(body.rstrip("\n"), limit)
+        grid.add_row(label, Text(shown, style=style))
+        if hidden:
+            grid.add_row("", _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden), style=dim))
+
     shown_code, code_hidden = _clip(code.strip(), limit)
     grid.add_row("code", Syntax(shown_code, "python", theme=_fset.code_style(),
                                 word_wrap=True, background_color="default"))
@@ -134,24 +136,12 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
         sections = (("stdout", stdout, ""), ("stderr", stderr, _style("COLOR_WARN")),
                     ("display", display, _style("COLOR_ACCENT")))
     else:
-        merged = "".join(part for part in (stdout, stderr, display) if part)
-        sections = (("out", merged, ""),)
-
+        sections = (("out", stdout + stderr + display, ""),)
     for label, body, style in sections:
-        if not body.strip():
-            continue
-        shown, hidden = _clip(body.rstrip("\n"), limit)
-        grid.add_row(label, Text(shown, style=style or None))
-        if hidden:
-            grid.add_row("", _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden),
-                                  style=dim))
-
+        if body.strip():
+            section(label, body, style)
     if error:
-        shown, hidden = _clip(error.rstrip("\n"), limit)
-        grid.add_row("error", Text(shown, style=_style("COLOR_ERROR")))
-        if hidden:
-            grid.add_row("", _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden),
-                                  style=dim))
+        section("error", error, _style("COLOR_ERROR"))
     if added:
         grid.add_row("defined", Text(", ".join(added), style=_style("COLOR_OK")))
     if removed:
@@ -165,25 +155,12 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
                         subtitle_align="right", border_style=_style("COLOR_SEPARATOR")))
 
 
-def render_event(context: Any, level: str, message: str, *, style: str = "COLOR_ACCENT",
-                 verbose_only: bool = False) -> None:
-    """Lifecycle/activity note made of text: kernel died, tool saved, a
-    toolbox listing. The text is cleaned; see `render_note`."""
-    lines = [[("", line)] for line in clean(message).splitlines()]
-    render_note(context, level, lines, style=style, verbose_only=verbose_only)
-
-
-def render_entry(context: Any, level: str, runs: list, *, style: str = "COLOR_ACCENT",
-                 verbose_only: bool = False) -> None:
-    """Lifecycle note from an entry's colour runs (`Message.body_runs`), drawn
-    as its format says: kernel started, restarted."""
-    render_note(context, level, _fset.split_lines(runs), style=style, verbose_only=verbose_only)
-
-
-def render_note(context: Any, level: str, lines: list, *, style: str = "COLOR_ACCENT",
-                verbose_only: bool = False) -> None:
-    """Lines of colour runs as `· ` notes in ``style``, the /fset colour entry
-    a run without its own colour is drawn in.
+def render_note(context: Any, kind: str, level: str, content: Any, *, style: str, verbose_only: bool) -> None:
+    """Lines as `· ` notes in ``style``, the /fset colour entry a run without
+    its own colour is drawn in. An "event" (kernel died, tool saved, a toolbox
+    listing) is text, which is cleaned; an "entry" (kernel started, restarted)
+    is a catalogue entry's colour runs (`Message.body_runs`), drawn as its
+    format says.
 
     Multi-line messages print one line per line. Folding them onto one line with
     separators is how a five-tool toolbox listing became an unreadable ribbon.
@@ -195,6 +172,7 @@ def render_note(context: Any, level: str, lines: list, *, style: str = "COLOR_AC
     from rich.text import Text
 
     dim = _style("COLOR_DIM")
+    lines = _fset.split_lines(content) if kind == "entry" else [[("", line)] for line in clean(content).splitlines()]
     lines = lines or [[]]
 
     def draw(console: Any, limit: int | None) -> None:

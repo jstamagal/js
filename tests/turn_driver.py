@@ -16,7 +16,7 @@ import ai
 import ai.types.messages
 import ai.types.usage
 
-from js import cli, output, owning_loop, runtime
+from js import cli, context_budget, output, owning_loop, runtime
 from js.config import Config
 from js.console import ConsoleSink
 from js.model_client import ModelStreamResult, ModelToolCall
@@ -37,6 +37,18 @@ def recorded_events(session_file) -> list[dict]:
     """What the chat's record keeps beside its conversation (`memory.append_event`)."""
     marks = [json.loads(line).get("marker") or "" for line in Path(session_file).read_text(encoding="utf-8").splitlines()]
     return [json.loads(mark.removeprefix("event:")) for mark in marks if mark.startswith("event:")]
+
+
+class CountedTokens(context_budget.TokenState):
+    """The token count of a conversation that holds ``prompt_tokens`` by the
+    provider's own figure, whatever its history."""
+
+    def __init__(self, prompt_tokens: int) -> None:
+        super().__init__()
+        self.prompt_tokens = prompt_tokens
+
+    def current_context_tokens(self, **request) -> tuple[int, bool]:
+        return self.prompt_tokens, True
 
 
 def reply(*calls: Call, text: str = "",

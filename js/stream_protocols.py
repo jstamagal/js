@@ -22,17 +22,8 @@ _REASONING_BLOCK_STRINGS = ("thinking", "signature", "data")
 
 
 def _field(obj: Any, name: str) -> Any:
-    """``obj[name]`` for a dict, else the attribute or the pydantic extra."""
-    if obj is None:
-        return None
-    if isinstance(obj, dict):
-        return obj.get(name)
-    value = getattr(obj, name, None)
-    if value is None:
-        extra = getattr(obj, "model_extra", None)
-        if isinstance(extra, dict):
-            value = extra.get(name)
-    return value
+    """``obj[name]`` for a dict, else the attribute (a pydantic extra is one)."""
+    return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
 
 
 class ReasoningBlocks:

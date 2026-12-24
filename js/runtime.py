@@ -21,7 +21,6 @@ import ai
 
 from . import (
     board,
-    compaction_settings,
     console,
     context_budget,
     context_window,
@@ -53,7 +52,6 @@ from . import (
     usage as usage_mod,
 )
 from .config import Config, vision_enabled_for_model
-from .reasoning_display import ReasoningDisplay
 from .sampling import Sampling
 from .toolkit import policy as tool_policy
 from .toolkit.core import ToolContext
@@ -99,18 +97,13 @@ class Telemetry:
     session_file: Path | None = None
     trace_sink: object = None  # a .write()-able sink for the full request trace, or None
     # Where the turn's output events go (`output.Sink`); None means js's own:
-    # the console, which the three factories below steer.
+    # the console, which draws in ``pane``.
     sink: Any = None
-    # Builds the reasoning display for a screen that owns the terminal; None
-    # means reasoning is written to sys.stderr.
-    reasoning_factory: Callable[[int], ReasoningDisplay] | None = None
-    # Builds the answer Display for a screen that owns the terminal; None means
-    # a Display over sys.stdout.
-    display_factory: Callable[[bool], Any] | None = None
-    # Builds the holder of one tool exchange on a screen that can redraw what
-    # it has shown: `open(text)` when the call starts, `close(text)` when it
-    # ends. None means the exchange is written to sys.stdout as it happens.
-    exchange_factory: Callable[[], Any] | None = None
+    # The window of the REPL's screen it draws in (`screen.Pane`); None writes
+    # to sys.stdout and sys.stderr as things happen.
+    pane: Any = None
+    # The stream an answer is written to with no pane; None is sys.stdout.
+    answer_stream: Any = None
     # js's own sink for this telemetry, made on its first event (`output.sink_of`).
     own_sink: Any = field(default=None, init=False, repr=False)
     event_observer: Callable[[str, dict], None] | None = None
@@ -223,13 +216,7 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.context_tokens = 0
     context.tokens_until_compaction = None
     context.turn_status.reset()
-    chars_per_token = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
-    token_state = context.context_budget_state
-    if token_state is None:
-        token_state = context_budget.TokenState(chars_per_token=chars_per_token)
-    else:
-        token_state.chars_per_token = chars_per_token
-    context.context_budget_state = token_state
+    token_state = context_window.token_state(cfg, context)
     context.vision_enabled = context.config.vision_enabled
     # Subagents started through this context answer to this turn's tool_call guards.
     context.tool_call_hooks = event_hooks
@@ -316,8 +303,8 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         tool_calls.PendingToolCall(id=call.id, name=call.name, arg_chunks=[call.arguments])
         for call in result.tool_calls
     ]
-    provider_metadata, incomplete_reason = reply.provider_metadata, reply.incomplete_reason
-    assistant_message_override: ai.messages.Message | None = None
+    incomplete_reason = result.incomplete_reason
+    message, reasoning_blocks = result.assistant_message, result.reasoning_blocks
     if incomplete_reason and pending_calls and dangling_arguments(pc.arguments() for pc in pending_calls):
         notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls) + "".join(
             held.hold_failed_call(context, pc.arguments(), None) for pc in pending_calls
@@ -334,7 +321,8 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
             sink.close()
         text = f"{text}\n\n{notice}" if text else notice
         pending_calls = []
-        assistant_message_override = ai.assistant_message(text)
+        # A rewritten reply keeps no signed reasoning, so no thinking blocks.
+        message, reasoning_blocks = ai.assistant_message(text), None
 
     # Freeze dispatch authorization to the schemas this model call saw.
     # Discovery may mutate the turn surface while this batch runs, but a
@@ -354,41 +342,23 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
             invalid=batch_stats.invalid,
         )
 
-    assistant_message = assistant_message_override or result.assistant_message
-    if result.tool_calls:
-        assistant_message = tool_calls.assistant_message_with_tool_calls(assistant_message, pending_calls)
-        text = assistant_message.text
-    record, assistant_message = history_record.assistant_record(
-        assistant_message,
-        text=text,
-        tool_calls=[(pc.id, pc.name, pc.arguments()) for pc in pending_calls],
-        reasoning_content=result.reasoning,
-        # A rewritten reply keeps no signed reasoning, so no thinking blocks.
-        reasoning_blocks=(getattr(result, "reasoning_blocks", None)
-                          if assistant_message_override is None else None),
-        provider_metadata=provider_metadata,
-        incomplete_reason=incomplete_reason,
-        provider_id=request.provider_id,
-        model_id=request.model,
+    record = history_record.assistant_record(
+        message, pending_calls, reasoning_content=result.reasoning, reasoning_blocks=reasoning_blocks,
+        provider_metadata=result.provider_metadata, incomplete_reason=incomplete_reason,
+        provider_id=request.provider_id, model_id=request.model,
     )
-    convo.append(message_times.note_time(record), message=tool_calls.sanitize_assistant_message(assistant_message))
+    text = record["content"]
+    convo.append(message_times.note_time(record))
     # Recorded in full now; a later ^C in this turn must not re-append it.
     sink.clear()
-    token_state.record_provider_usage(
+    context.context_tokens = token_state.record_provider_usage(
         None if reply.usage_stale else result.usage,
-        message_count=len(messages),
         messages=messages,
         system=system,
-        tools=reply.ai_tools,
+        tools=reply.specs,
     )
-    current_tokens, _used_provider = token_state.current_context_tokens(
-        system=system,
-        messages=messages,
-        tools=reply.ai_tools,
-    )
-    context.context_tokens = current_tokens
     if text:
-        payload = {"text": text, "finish_reason": reply.finish}
+        payload = {"text": text, "finish_reason": result.finish_reason}
         if incomplete_reason:
             payload["incomplete_reason"] = incomplete_reason
         events.emit("response", **payload)
@@ -400,7 +370,7 @@ def _send_resume_nudge(convo: TurnConvo, *, n: int, limit: int,
                        suppress_output: bool) -> None:
     """Keep the partial reply and ask the model to carry on from where the
     cap cut it."""
-    nudge = {"role": "user", "content": snippets.render("output-limit-resume"), "resume_nudge": True}
+    nudge = history_record.js_message(snippets.render("output-limit-resume"), resume_nudge=True)
     convo.append(nudge)
     telemetry.event("max_output_resume", model=model, n=n, incomplete_reason=incomplete_reason)
     if not suppress_output:
@@ -520,7 +490,7 @@ def _steer_off_repeated_errors(due: list[tuple[str, int]], *, convo: TurnConvo,
     retrying each tool in ``due`` (tool, repeats)."""
     text = "\n".join(snippets.render('repeated-tool-error', TOOL=name, COUNT=count)
                      for name, count in due)
-    message = {"role": "user", "content": text, "steered": True}
+    message = history_record.js_message(text, steered=True)
     convo.append(message_times.note_time(message))
     for name, count in due:
         telemetry.event("tool_error_steered", tool=name, repeats=count)
@@ -707,11 +677,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         resumes_sent = 0
         while True:
             reply = await caller.call(phase="midturn" if durable_side_effects_started else "preflight")
-            if reply is None:
-                stream_transport.report_held_failure()
-                _notice(telemetry, msgs.RETRY_BUDGET_EXHAUSTED)
-                events.end("retry_budget_exhausted")
-                return
             pending_calls, incomplete_reason, dispatch_registry = _record_assistant(
                 reply, cfg=cfg, request=request, system=system, messages=messages, convo=convo,
                 registry=active_registry, context=active_context, token_state=token_state,
@@ -733,7 +698,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
                 continue
             if not pending_calls:
                 if incomplete_reason:
-                    events.end("incomplete", finish_reason=reply.finish, incomplete_reason=incomplete_reason)
+                    events.end("incomplete", finish_reason=reply.result.finish_reason, incomplete_reason=incomplete_reason)
                 else:
                     events.end("stop")
                 return

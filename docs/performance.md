@@ -117,25 +117,22 @@ each window keeping its own text.
 What it was:
 
 - **Every write asked for a redraw of the whole screen**, whichever window
-  it went to. The writers (`_ScreenStdout`, `ScreenLive`,
-  `ScreenReasoningDisplay`, `ScreenExchange`) each called
-  `app.invalidate()`, so any hidden window streaming kept the screen at
+  it went to. Each writer called `app.invalidate()`, so any hidden window streaming kept the screen at
   `SCREEN_REDRAWS_MAX` frames a second. Now the window asks
   (`Windows._changed`): on screen it asks for a redraw, hidden it asks once,
   to show the activity mark.
 - **Each chunk rebuilt the scrollback's prompt_toolkit Document**: the
   whole text split into lines and joined again to trim it, then a new
   Document, whose cache lookup hashes the whole text. The scrollback is now
-  a list of blocks its own control reads row by row (see "Long chats"
-  below); its control has no redraw events of its own.
+  a list of blocks its own window reads row by row (see "Long chats"
+  below); the window has no redraw events of its own.
 - **Every frame re-parsed the colour escapes of every row it drew**, changed
-  or not; `ScrollbackControl` keeps each row's fragments by its text. It
-  also skips the search, selection and cursor highlighting an input
-  buffer has.
+  or not; now a row is laid out once, when it comes on screen.
 - **A hidden window's live answer block was rendered as Markdown ten times a
-  second.** `Display` holds it back while its surface is not shown and
-  draws it at the first interval that finds it shown; finished blocks are
-  still committed as they end.
+  second**, and its text looked through for finished blocks as often.
+  `Display` now draws once, for the activity mark, and then only collects
+  the text (`HIDDEN_TEXT_MAX`) until an interval finds its surface shown or
+  the answer ends.
 - **The throbber's ten repaints a second ran whenever any subagent ran**,
   though the bar draws a throbber only while the window on screen runs a
   turn. It now ticks for that window alone.
@@ -147,10 +144,10 @@ What it was:
   on the event loop. Estimates are now kept for 65536 texts by hash and
   length, holding no reference to the text: 1 ms once warm.
 
-Left alone: a render of an unchanged screen still costs about 4 ms on a
-60x200 terminal, most of it prompt_toolkit copying every cell of the
-scrollback window into its screen (`copy_line`); prompt_toolkit has no way
-to keep a window's cells between frames. Keys and the throbber pay it.
+A render of an unchanged screen still cost about 4 ms on a 60x200
+terminal, most of it prompt_toolkit copying every cell of the scrollback
+window into its screen and comparing it with the last one; see "Frames"
+below for what took that away.
 
 ## Long chats
 
@@ -212,19 +209,16 @@ What it was:
 
 What it is now (`js/screen_scrollback.py`):
 
-- The scrollback is a list of blocks: runs of printed text (a run takes
-  appended text until it holds 64 rows), reasoning blocks, tool exchanges
-  and the live answer block. For each block it keeps the newlines in it and
+- The scrollback is a list of blocks: runs of printed text, answers,
+  reasoning blocks and tool exchanges. For each block it keeps the newlines in it and
   in all the blocks before it, so a row number finds its block by
   bisection. A change to a block redraws that block and re-indexes the
   blocks after it, which for streamed output is the last one or two.
 - Each foldable block keeps the forms it has been drawn in, folded and
   open, with what each was drawn from; a fold shows the kept form when it
   still stands. The rows unfolded blocks add to the cap are a running total.
-- `ScrollbackControl` is a prompt_toolkit control of its own: it hands its
-  window a row at a time, so a frame reads the rows it shows and no more,
-  and an unchanged scrollback gives the same content, whose row heights
-  prompt_toolkit has measured already.
+- `ScrollbackWindow` lays out the rows it shows and no more, and keeps them
+  while they are on screen (see "Frames" below).
 
 `tests/test_scrollback_scaling.py` pins it by counting, not timing: a frame
 reads the same rows of a scrollback of 20 rounds and of 2000; a streamed
@@ -248,6 +242,42 @@ Still growing with the chat, and left alone:
 - **The rest of a turn**, outside the screen: each model call estimates its
   whole history, and the session file and history grow with the chat. Those
   are per model call, not per key, and are not in this change.
+
+## Frames, 2026-12-23
+
+What one frame costs on a 50x160 screen over a chat of 20 rounds, in millions
+of CPU instructions (perf_event, so the load of the machine does not show);
+"before" is b4f5c904.
+
+| a frame after | before | after |
+|---|---|---|
+| nothing changed | 55.6 | 14.2 |
+| a typed key | 54.4 | 14.2 |
+| a printed row | 59.7 | 40.7 |
+| a chunk of a streamed answer | 39.9 | 26.7 |
+| a fold of everything and back | 43.1 | 23.2 |
+
+What ten windows of 5,000 lines keep, each shown and paged back 60 pages:
+190.9 MB before, 50.1 MB after; the process at its largest 498 and 119 MB.
+
+- **Every frame laid out and compared every cell of the scrollback.**
+  `ScrollbackWindow` writes the rows it laid out into prompt_toolkit's screen as
+  they are, the same objects in every frame while they stay on screen, and
+  `screen._write_changed_rows` takes the rows two frames share out of the
+  comparison.
+- **An idle screen drew a frame at every tick.** Each line that changes by
+  itself (the bars, the prompt, a window's label, the panes) is read at a tick,
+  and a frame is asked for only when one reads otherwise (`_watched` and
+  `_refresh` in `screen.build_app`).
+- **Rows were kept for as long as js ran**: the text of a block, its lines, and
+  the parsed colours of the last 4,096 rows drawn in each window. A block now
+  keeps its lines alone; rows are laid out when a line comes on screen and
+  dropped when it leaves. A finished answer keeps no other copy; a tool row
+  that folds keeps its folded form, how to draw the whole one, and the whole one
+  once it was unfolded; reasoning keeps its text and the forms it was drawn in.
+- **A view scrolled back laid out two more pages** on every key and every chunk
+  that arrived below it, the page above its cursor and the last one, and threw
+  them away.
 
 ## The models.dev catalog
 

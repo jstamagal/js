@@ -229,13 +229,16 @@ def test_the_marked_block_names_the_toggle_key_and_the_first_other_the_keys_that
         block.append("thinking")
         block.finish()
 
+    def shown(block) -> str:
+        return "\n".join(block.lines)
+
     assert scroll.step_mark(1)
-    assert "Ctrl-T" in first.render() and "Ctrl-T" not in second.render()
+    assert "Ctrl-T" in shown(first) and "Ctrl-T" not in shown(second)
     # The keys that move the mark are named once, by the first block that
     # named them, whichever other block the mark is on.
-    assert "c-up" not in second.render() and "c-up" not in third.render()
+    assert "c-up" not in shown(second) and "c-up" not in shown(third)
     assert scroll.step_mark(1)
-    assert "Ctrl-T" in second.render() and "c-up" in first.render() and "c-up" not in third.render()
+    assert "Ctrl-T" in shown(second) and "c-up" in shown(first) and "c-up" not in shown(third)
 
 
 def test_pseudo_keys_are_not_bindable():

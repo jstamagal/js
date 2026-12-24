@@ -277,7 +277,7 @@ def test_a_removed_command_is_an_unknown_command(tmp_path, monkeypatch, capsys, 
     run_async(monkeypatch, cfg, typing)
 
     assert turns == []
-    assert fset.plain(printed[0]) == msgs.UNKNOWN_SLASH_COMMAND.plain(verb=line.split()[0]) + "\n"
+    assert fset.plain(printed[0]) == msgs.UNKNOWN_SLASH_COMMAND.line(colour=False, verb=line.split()[0]) + "\n"
 
 
 def test_registering_the_same_handler_twice_keeps_one(tmp_path, monkeypatch):

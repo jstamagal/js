@@ -54,7 +54,7 @@ class RecordingLive:
 
 def _stream(text: str, sink: display.Display, size: int = 5) -> None:
     for start in range(0, len(text), size):
-        sink.chunk("text", text[start:start + size])
+        sink.chunk(text[start:start + size])
     sink.finish()
 
 
@@ -82,8 +82,8 @@ def test_text_the_throttle_held_back_is_drawn_when_no_more_text_comes():
 
     async def stream_then_go_quiet() -> None:
         sink = display.Display(lambda _text: None, live=live, refresh_s=0.02)
-        sink.chunk("text", "swarm-pick unt")
-        sink.chunk("text", "ouched.")
+        sink.chunk("swarm-pick unt")
+        sink.chunk("ouched.")
         await asyncio.sleep(0.2)
 
     asyncio.run(stream_then_go_quiet())
@@ -94,11 +94,9 @@ def test_text_the_throttle_held_back_is_drawn_when_no_more_text_comes():
 def test_not_a_terminal_writes_plain_bytes_as_they_arrive():
     out = io.StringIO()
     sink = display.Display.for_stream(out)
-    assert not sink.pretty
-
-    sink.chunk("text", "**bold** and `code`\x1b[31m")
+    sink.chunk("**bold** and `code`\x1b[31m")
     assert out.getvalue() == "**bold** and `code`"
-    sink.chunk("text", " end")
+    sink.chunk(" end")
     sink.finish()
 
     assert out.getvalue() == "**bold** and `code` end\n"
@@ -118,13 +116,14 @@ def test_markdown_off_on_a_terminal_writes_plain_bytes():
 def test_scrollback_live_answer_is_replaced_until_committed():
     scrollback = screen_scrollback.Scrollback()
     scrollback.append("before\n")
-    scrollback.answer_update("a\n")
-    scrollback.answer_update("ab\n")
-    scrollback.answer_commit("AB\n")
-    scrollback.answer_update("next\n")
+    reply = scrollback.reply()
+    reply.update("a\n")
+    reply.update("ab\n")
+    reply.commit("AB\n")
+    reply.update("next\n")
+    reply.commit("NEXT\n")
+    reply.end()
     scrollback.append("after\n")
-    scrollback.answer_commit("NEXT\n")
-    scrollback.flush()
 
     assert scrollback.text == "before\nAB\nNEXT\nafter\n"
 
@@ -133,10 +132,11 @@ def test_scrollback_live_answer_follows_a_collapsing_reasoning_block():
     scrollback = screen_scrollback.Scrollback()
     block = scrollback.reasoning(1)
     block.append("thinking hard\nstill thinking\n")
-    scrollback.answer_update("x\n")
+    reply = scrollback.reply()
+    reply.update("x\n")
     block.answer_started()
-    scrollback.answer_update("xy\n")
-    scrollback.answer_commit("XY\n")
+    reply.update("xy\n")
+    reply.commit("XY\n")
 
     text = scrollback.text
     assert text.endswith("XY\n")
@@ -217,11 +217,11 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
         {"role": "tool", "tool_call_id": None, "content": "ORPHAN_RESULT"},
     ]
     exchanges: list[str] = []
-    for name in ("exchange_open", "exchange_update", "exchange_close"):
-        def record(self, *args, _real=getattr(screen_scrollback.Scrollback, name)):
+    for name in ("open", "update", "close"):
+        def record(self, *args, _real=getattr(screen_scrollback.Exchange, name)):
             exchanges.extend(arg for arg in args if isinstance(arg, str))
             return _real(self, *args)
-        monkeypatch.setattr(screen_scrollback.Scrollback, name, record)
+        monkeypatch.setattr(screen_scrollback.Exchange, name, record)
     run_async(monkeypatch, cfg, [], messages=messages)
     shown = capsys.readouterr().out + "".join(exchanges)
     assert "RESUMED_PROMPT" in shown
@@ -234,14 +234,14 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
 def test_an_open_tool_exchange_is_redrawn_where_it_stands_after_later_text():
     scrollback = screen_scrollback.Scrollback()
     scrollback.append("before\n")
-    span = scrollback.exchange_open("running\n")
+    span = scrollback.exchange("running\n")
     scrollback.append("after\n")
 
-    scrollback.exchange_update(span, "running\nits output\n")
+    span.update("running\nits output\n")
     scrollback.flush()
     assert scrollback.text == "before\nrunning\nits output\nafter\n"
 
-    scrollback.exchange_close(span, "finished\n")
+    span.close("finished\n")
     scrollback.flush()
     assert scrollback.text == "before\nfinished\nafter\n"
 
@@ -271,7 +271,7 @@ def test_plain_streaming_shows_each_full_row_of_an_unbroken_run_as_it_arrives(mo
         sink = display.Display(out.write)
         sink.speaker(*display.agent_speaker())
         for _ in range(120):
-            sink.chunk("text", char)
+            sink.chunk(char)
         shown = ANSI.sub("", out.getvalue())
         assert shown.count(char) >= 60, (char, shown)  # the full rows are out before the turn ends
         sink.finish()

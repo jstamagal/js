@@ -302,6 +302,19 @@ def test_a_call_id_scopes_read_coverage_to_its_call(tmp_path):
     assert not context.reads.coverage(target.resolve()).whole
 
 
+def test_a_read_clipped_inside_its_first_line_leaves_that_line_unread(tmp_path):
+    target = tmp_path / "f.txt"
+    target.write_text("a" * 5000 + "\nb\n", encoding="utf-8")
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
+    with tool_core.call_scope("one"):
+        shown = fs.fs_read(file_path=str(target), context=context)
+
+    context.reads.narrow_to_delivered(target.resolve(), shown, shown[:100] + "...", "one")
+
+    assert context.reads.require(target.resolve(), "edit", line_ranges=[(1, 1)]) is not None
+    assert context.reads.coverage(target.resolve()).ranges == []
+
+
 def test_spilled_parallel_results_are_whole(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "tool_results_dir", lambda: tmp_path / "spill")
     text = "".join(f"{n:06d}\n" for n in range(20000))

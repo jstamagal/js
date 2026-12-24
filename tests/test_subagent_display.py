@@ -1,20 +1,21 @@
 """What window 1 shows while subagents work: a subagent's kernel cells land in
 its own window, or nowhere when it has none; window 1 has each subagent line
-once; a subagent's line waits for a reply
-streaming in its window to end."""
+once; what is drawn while a reply streams lands above it, whole and in order."""
 
 from __future__ import annotations
 
 import asyncio
-import io
+import contextlib
 import re
 
 import pytest
-from repl_driver import run_async
+from repl_driver import pane_on, run_async
 
 from js import (
     cli,
     console,
+    demo,
+    fset,
     output,
     runtime,
     screen,
@@ -51,11 +52,6 @@ async def _until(check, timeout: float = 5.0) -> None:
     raise AssertionError("timed out")
 
 
-class _App:
-    def invalidate(self) -> None:
-        pass
-
-
 def _kernel_cell(context: ToolContext | None = None) -> str:
     """A tool that draws a kernel cell, as the kernel tool does at the end of a call."""
     python_kernel.render_execution(
@@ -75,8 +71,9 @@ def test_a_tool_call_draws_in_the_window_of_the_turn_that_made_it(monkeypatch):
     async def main():
         loop = asyncio.get_running_loop()
         main_sb, child = screen_scrollback.Scrollback(), screen_scrollback.Scrollback()
-        monkeypatch.setattr("sys.stderr", screen._ScreenStdout(loop, main_sb, None))
-        with screen.writing(child):
+        panes = [screen.Pane(loop, scrollback, demo.Unseen(80)) for scrollback in (main_sb, child)]
+        monkeypatch.setattr("sys.stderr", screen._ScreenStdout(panes[0], None))
+        with screen.writing(panes[1]):
             await _run_cell(runtime.Telemetry(), ToolContext())
         await _settle()
         return _text(main_sb), _text(child)
@@ -140,70 +137,137 @@ def test_a_subagents_kernel_cell_never_draws_in_window_1(monkeypatch, tmp_path, 
     assert len([line for line in seen["main"].splitlines() if handle in line]) == 2
 
 
-def _reply(markdown: bool, notice_at: int, chunks: list[str]) -> str:
-    """A reply streamed in window 1 through the console, a subagent's line
-    arriving after chunk ``notice_at``; what window 1 shows."""
+PARAGRAPHS = ["First paragraph of the reply.\n\n", "Second paragraph", " ends here.\n\nThe third.\n"]
+
+
+def _streamed(draw, markdown: bool = True) -> str:
+    """A reply streamed in a window through the console, ``draw`` called with
+    the window's pane between two of its chunks; what the window shows."""
     async def main():
-        loop = asyncio.get_running_loop()
-        sb = screen_scrollback.Scrollback()
-        out = screen._ScreenStdout(loop, sb, None)
-        telemetry = runtime.Telemetry()
-        telemetry.display_factory = lambda md: screen.reply_display(loop, sb, _App(), md, out.write, out.flush)
-        sink = console.ConsoleSink(telemetry)
+        pane = screen.Pane(asyncio.get_running_loop(), screen_scrollback.Scrollback(), demo.Unseen(80))
+        pane.print("printed before\n")
+        await _settle()
+        assert "printed before" in _text(pane.scrollback)
+        sink = console.ConsoleSink(runtime.Telemetry(pane=pane))
         stream = output.Key()
         sink.emit(output.event("stream_open", stream=stream))
-        for n, chunk in enumerate(chunks):
+        for n, chunk in enumerate(PARAGRAPHS):
             sink.emit(output.event("answer", stream=stream, text=chunk, markdown=markdown, suppressed=False))
             await asyncio.sleep(0.15)  # past the Display's redraw interval
-            if n == notice_at:
-                out.write_notice("*** NOTICE\n")
+            if n == 0:
+                draw(pane)
                 await _settle()
+                # It shows at once, and not when the reply has ended.
+                assert "DRAWN" in _text(pane.scrollback)
         sink.emit(output.event("answer_end", stream=stream, suppressed=False))
+        pane.print("printed after\n")
         await _settle()
-        return _text(sb)
+        return _text(pane.scrollback)
 
     return asyncio.run(main())
 
 
+def _print(pane) -> None:
+    with screen.writing(pane):
+        screen._ScreenStdout(pane, None).write("DRAWN\n")
+
+
+def _start_subagent(pane) -> None:
+    with screen.writing(pane), contextlib.redirect_stderr(screen._ScreenStdout(pane, None)):
+        console.ConsoleSink(None).emit(output.event(
+            "subagent_start", agent="w", index=1, total=1, label="DRAWN", model="m", effort="", window=2))
+
+
+def _think(pane) -> None:
+    block = pane.reasoning(2)
+    block.append("DRAWN")
+    block.finish()
+
+
 @pytest.mark.parametrize("markdown", [True, False])
-def test_a_subagent_line_waits_for_the_streaming_reply_to_end(markdown):
-    shown = _reply(markdown, 0, ["First paragraph of the reply.\n\n", "Second paragraph", " ends here.\n"])
+@pytest.mark.parametrize("draw", [_print, _start_subagent, _think, lambda pane: pane.exchange().open("DRAWN\n"),
+                                  lambda pane: pane.folded("DRAWN\n", "DRAWN\nwhole\n")])
+def test_what_is_drawn_while_a_reply_streams_lands_above_it(draw, markdown):
+    shown = _streamed(draw, markdown)
 
-    reply, _sep, after = shown.partition("NOTICE")
-    assert "First paragraph" in reply and "ends here." in reply
-    assert after.strip() == ""
-
-
-def test_a_notice_with_no_reply_streaming_is_shown_at_once():
-    sb = screen_scrollback.Scrollback()
-
-    sb.notice("*** one\n")
-    sb.reply_open()
-    sb.notice("*** two\n")
-    held = _text(sb)
-    sb.reply_close()
-
-    assert "one" in held and "two" not in held
-    assert _text(sb).index("one") < _text(sb).index("two")
+    before, _drawn, reply = shown.partition("DRAWN")
+    assert "printed before" in before and "paragraph" not in before
+    first, second, third, after = (reply.index(part) for part in (
+        "First paragraph", "Second paragraph ends here.", "The third.", "printed after"))
+    assert first < second < third < after
 
 
-def test_the_tee_passes_the_screens_folds_on_so_a_kernel_cell_folds(monkeypatch):
-    folds: list[tuple[str, str]] = []
+def test_a_tool_row_opened_above_a_reply_finishes_where_it_stands():
+    rows = []
 
-    class Screen(io.StringIO):
-        def write_folded(self, folded: str, whole: str) -> None:
-            folds.append((folded, whole))
+    def draw(pane) -> None:
+        row = pane.exchange()
+        row.open("running\n")
+        rows.append(row)
+        pane.print("then a line\n")
+        row.close("DRAWN\n")
 
-        def isatty(self) -> bool:
-            return True
+    lines = [line for line in _streamed(draw).splitlines() if line]
+    assert lines[:4] == ["printed before", "DRAWN", "then a line", "● First paragraph of the reply."]
 
-    monkeypatch.setattr("sys.stderr", Screen())
+
+def test_a_line_not_yet_ended_waits_for_its_end_or_the_replys():
+    scrollback = screen_scrollback.Scrollback()
+    reply = scrollback.reply()
+    reply.update("the reply\n")
+    scrollback.append("half ")
+    scrollback.flush()
+    assert _text(scrollback) == "the reply\n"
+    scrollback.append("a line\nmore")
+    scrollback.flush()
+    assert _text(scrollback) == "half a line\nthe reply\n"
+    reply.commit("the whole reply\n")
+    reply.end()
+    assert _text(scrollback) == "half a line\nthe whole reply\nmore"
+
+
+def test_a_reply_longer_than_the_scrollback_keeps_its_end():
+    fset.bind_settings({"SCROLLBACK_LINES_MAX": 5})
+    try:
+        scrollback = screen_scrollback.Scrollback()
+        reply = scrollback.reply()
+        for n in range(9):
+            reply.commit(f"row {n}\n")
+            reply.update("live\n" * (n % 3))
+            scrollback.append(f"printed {n}\n")
+        reply.commit("the end\n")
+        # The two live rows under row 8 were on screen, and counted, before the end replaced them.
+        assert _text(scrollback) == "row 7\nrow 8\nthe end\n"
+    finally:
+        fset.bind_settings(None)
+
+
+def test_a_cleared_window_goes_on_with_the_reply_that_streams():
+    scrollback = screen_scrollback.Scrollback()
+    reply = scrollback.reply()
+    reply.commit("one\n")
+    scrollback.clear()
+    assert scrollback.text == ""
+    reply.commit("two\n")
+    scrollback.append("printed\n")
+    assert _text(scrollback) == "printed\ntwo\n"
+
+
+def test_a_kernel_cell_folds_in_a_window_and_prints_whole_elsewhere(monkeypatch, capsys):
     # KERNEL_LINES_MAX is a display setting, read from the operator's store.
     settings.bind_screen_settings({"KERNEL_LINES_MAX": 2})
-    context = ToolContext()
-    console.ConsoleSink(None).emit(output.event(
-        "kernel_execution", context=context, level="normal", code="x = 1", stdout="".join(f"{n}\n" for n in range(20)),
-        stderr="", display="", error="", elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[]))
+    scrollback = screen_scrollback.Scrollback()
+    cell = output.event(
+        "kernel_execution", context=ToolContext(), level="normal", code="x = 1",
+        stdout="".join(f"{n}\n" for n in range(20)), stderr="", display="", error="", elapsed=0.1, cell=1,
+        added=[], removed=[], namespace=[], images=[])
 
-    (folded, whole), = folds
-    assert "19" in whole and "19" not in folded
+    with monkeypatch.context() as patched:
+        patched.setattr("sys.stderr", screen._ScreenStdout(pane_on(scrollback), None))
+        console.ConsoleSink(None).emit(cell)
+    folded = _text(scrollback)
+    scrollback.toggle_all()
+    assert "19" in _text(scrollback) and "19" not in folded
+
+    console.ConsoleSink(None).emit(cell)
+    assert "19" in capsys.readouterr().err

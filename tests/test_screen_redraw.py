@@ -23,7 +23,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.vt100 import Vt100_Output
 from wcwidth import wcwidth
 
-from js import display, screen
+from js import demo, display, screen
 from js.control_sequences import SGR
 
 # The answer whose last block showed "reseat607:00scaed if width stays
@@ -144,13 +144,6 @@ class Terminal:
         return ["".join(row).replace(_VS16, "").rstrip() for row in self.cells]
 
 
-class _Loop:
-    """ScreenLive's loop: every scheduled call runs at once, in order."""
-
-    def call_soon_threadsafe(self, fn, *args) -> None:
-        fn(*args)
-
-
 async def _stream_to_terminal(pieces: list[str], rows: int, cols: int) -> tuple[list[str], int]:
     """Stream `pieces` through a Display on the async screen, painting one frame
     after each piece and one after finish(). The terminal's lines and the
@@ -175,14 +168,15 @@ async def _stream_to_terminal(pieces: list[str], rows: int, cols: int) -> tuple[
             scrollback.append(f"earlier line {n}\n")
         scrollback.flush()
         paint()
-        live = screen.ScreenLive(_Loop(), scrollback, app)
-        sink = display.Display(lambda _text: None, live=live, refresh_s=0)
+        pane = screen.Pane(demo.Now(), scrollback, app)
+        sink = pane.reply(True)
+        sink.refresh_s = 0
         for piece in pieces:
-            sink.chunk("text", piece)
+            sink.chunk(piece)
             paint()
         sink.finish()
         paint()
-    return terminal.lines(), live.width()
+    return terminal.lines(), pane.width()
 
 
 def _two_frames() -> list[str]:

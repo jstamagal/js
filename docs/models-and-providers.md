@@ -372,8 +372,8 @@ history: after the first tool result that clearing blanks, on the tail a
 keep-tail compaction keeps (in memory and on resume), and after a user message
 whose attached files are left out of the history. Parts before the edit keep
 replaying. If the provider still refuses a replayed signature ("Invalid
-`signature` in `thinking` block", or OpenAI's `invalid_encrypted_content` for an
-item another account produced), the request is retried once with no signed
+`signature` in `thinking` block", OpenAI's `invalid_encrypted_content` for an
+item another account produced, or an item id OpenAI no longer holds), the request is retried once with no signed
 reasoning in the history, and the history keeps none from then on, on disk too.
 An Anthropic tool continuation requires its original thinking blocks. If the
 provider refuses those blocks, or says the latest assistant message's blocks
@@ -385,12 +385,13 @@ rewritten context is persisted.
 This also recovers an older tool continuation with no stored blocks when
 Anthropic reports that it expected `thinking` or `redacted_thinking` first.
 
-A reply's text, thinking blocks and tool calls replay in the order the response
-held them: each tool call of a record with signed reasoning stores
-`text_before`, the answer text that came before it, when answer text follows it.
-The record's `reasoning_layout` keeps text block lengths and part kinds so
-adjacent and empty text blocks retain their positions too. Older records use
-the stored offsets.
+Every request is built from the history records, in the turn that received a
+reply as in a resumed session. A reply's text, thinking blocks and tool calls
+replay in the order the response held them: the record's `reasoning_layout`
+keeps text block lengths and part kinds, so adjacent and empty text blocks
+retain their positions too, and `part_metadata` the item id of each text and
+call of an OpenAI Responses reply. A record whose layout is missing or no longer
+matches it replays as plain text and calls.
 
 The `ai` SDK (0.9.0) omits Anthropic `redacted_thinking` in its parser and
 serializer. js's Anthropic protocol adapter emits an empty reasoning part

@@ -7,13 +7,17 @@ import asyncio
 import threading
 from types import SimpleNamespace
 
+from repl_driver import pane_on
+
 from js import (
     console,
+    demo,
     output,
     runtime,
     screen,
     screen_scrollback,
     session_store,
+    subagent_windows,
     swarm,
     tool_display,
 )
@@ -35,18 +39,8 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[int]:
 
     monkeypatch.setattr(tool_display, "render_exchange", counted)
 
-    class Exchange:
-        def open(self, rendered):
-            self.span = scrollback.exchange_open(rendered)
-
-        def update(self, rendered, expanded=None):
-            scrollback.exchange_update(self.span, rendered, expanded)
-
-        def close(self, rendered, expanded=None):
-            scrollback.exchange_close(self.span, rendered, expanded)
-
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = pane_on(scrollback)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     for n, result in enumerate(results):
@@ -114,7 +108,11 @@ def test_folding_again_stops_an_unfold_still_under_way(monkeypatch):
 def test_a_window_draws_while_another_holds_its_output():
     loop = asyncio.new_event_loop()
     try:
-        first, second = (screen.drawing_into(runtime.Telemetry(None), loop, screen_scrollback.Scrollback(), None)
+        windows = screen.Windows()
+        windows.set_main(screen_scrollback.Scrollback())
+        owner = subagent_windows.SubagentWindows(windows, SimpleNamespace(loop=loop))
+        owner.attach(demo.Unseen(80))
+        first, second = (subagent_windows.SubagentWindow(owner, windows.open(), None).telemetry(None)
                          for _ in range(2))
         done = threading.Event()
 

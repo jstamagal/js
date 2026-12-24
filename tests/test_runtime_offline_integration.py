@@ -221,13 +221,12 @@ def test_run_turn_emits_text_response_events(monkeypatch, tmp_path):
 def test_scoped_model_factory_runs_tools_and_summary_compaction(tmp_path):
     import asyncio
 
-    from js import compaction_summary, model_client, routing
+    from js import model_client, routing
 
     replies = iter([
         _make_assistant_msg("", [ModelToolCall("observe-1", "observe", "{}")]),
         ai.assistant_message("observed"),
-        ai.assistant_message("\n".join(f"## {heading}" for heading in compaction_summary._COMPACTION_HEADINGS)
-                             + "\nReport the observation to the user."),
+        ai.assistant_message("## Goal\nReport the observation to the user."),
     ])
     calls, created, closed, ran = [], [], [], []
 

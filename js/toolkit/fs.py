@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -30,13 +29,6 @@ _TEXT_EXTS = {
     ".yaml", ".yml", ".json", ".sh", ".bash", ".zsh", ".css", ".html", ".xml",
     ".sql", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php",
 }
-_BINARY_EXTS = {
-    ".exe", ".dll", ".so", ".dylib", ".bin", ".obj", ".o", ".class", ".pyc",
-    ".jar", ".war", ".ear", ".zip", ".tar", ".gz", ".rar", ".7z", ".iso",
-    ".img", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".bmp",
-    ".ico", ".mp3", ".mp4", ".avi", ".mov", ".sqlite", ".db", ".png", ".jpg",
-    ".jpeg", ".gif", ".webp",
-}
 _IMAGE_MIME_BY_EXT = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -44,11 +36,6 @@ _IMAGE_MIME_BY_EXT = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
-
-
-def _resolve_path_no_follow(context: ToolContext, raw: str | os.PathLike[str], *,
-                            write: bool = False) -> Path:
-    return context.resolve_path(raw, write=write, follow=False)
 
 
 def _result_page_bytes(context: ToolContext) -> int:
@@ -64,10 +51,6 @@ def _result_page_bytes(context: ToolContext) -> int:
         if cap > 0
     ]
     return min(caps) // 2 if caps else 0
-
-
-def _render_line_spans(spans: list[tuple[int, int]]) -> str:
-    return ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in spans)
 
 
 def changed_since_read(
@@ -140,7 +123,8 @@ def changed_since_read(
     )
     if delivered:
         return f'{head} Diff from what you read to what is there now:\n{diff}Retry to {action} against the current text.'
-    spans = _render_line_spans(changed) or 'none (lines were only removed)'
+    spans = ", ".join(
+        str(start) if start == end else f"{start}-{end}" for start, end in changed) or 'none (lines were only removed)'
     if not edits_lines:
         return (
             f'{head} The diff is too large to show; the changed lines are now {spans}. A retry will {action} and discard them; read them first if you need what changed.'
@@ -148,18 +132,6 @@ def changed_since_read(
     return (
         f'{head} The diff is too large to show; the changed lines are now {spans}. Read those, then retry to {action}.'
     )
-
-
-def _is_binary(path: Path) -> bool:
-    if path.suffix.lower() in _BINARY_EXTS:
-        return True
-    if path.suffix.lower() in _TEXT_EXTS:
-        return False
-    try:
-        chunk = file_bytes.read_regular_bytes(path, 4096)
-    except OSError:
-        return False
-    return b"\x00" in chunk
 
 
 def detect_visual_mime(path: Path, header: bytes) -> str | None:
@@ -177,10 +149,6 @@ def detect_visual_mime(path: Path, header: bytes) -> str | None:
     if header.startswith(b"%PDF-") or path.suffix.lower() == ".pdf":
         return "application/pdf"
     return None
-
-
-def _visual_fallback(path: Path, mime: str, size: int) -> str:
-    return f"VISUAL_FILE {path} mime={mime} size={size} bytes (vision disabled; no image bytes returned)"
 
 
 def image_marker(path: Path, mime: str, size: int, data: bytes) -> str:
@@ -216,36 +184,12 @@ def _read_pdf_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
     return f"ERROR: pdftotext failed for {path}: {detail}", data
 
 
-def _read_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
-    data = file_bytes.read_regular_bytes(path)
-    if len(data) > context.max_file_bytes:
-        raise ValueError(
-            f"File size ({len(data)} bytes) exceeds the maximum allowed size of {context.max_file_bytes} bytes"
-        )
-    if _is_binary(path):
-        raise ValueError("Binary or visual files are not supported by this Python port yet")
-    return data.decode("utf-8"), data
+# What a read of a file that is not UTF-8 ends with.
+_NOT_UTF8 = "\n[not valid UTF-8: the bytes that are not show as \ufffd, and patch cannot edit this file]"
 
 
 def format_numbered_lines(lines: list[str], start_line: int) -> str:
-    out: list[str] = []
-    for idx, line in enumerate(lines, start=start_line):
-        out.append(f"{idx}|{line}")
-    return "\n".join(out)
-
-
-def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
-    """The bytes a write puts on disk. An existing file keeps its own line
-    endings; a new file gets exactly the content the model sent, so a .bat
-    or a fixture that needs CR or CRLF bytes is not quietly turned into LF."""
-    if not path.exists():
-        return content.encode("utf-8")
-    try:
-        existing = path.read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        return content.encode("utf-8")
-    line_ending = file_bytes.detect_line_ending(existing)
-    return file_bytes.normalize_line_endings(content, line_ending).encode("utf-8")
+    return "\n".join([f"{number}|{line}" for number, line in enumerate(lines, start=start_line)])
 
 
 def _utf8_char_start(buf: bytes, index: int) -> int:
@@ -498,13 +442,14 @@ def fs_read(
 
     try:
         size = target.stat().st_size
-        header = file_bytes.read_regular_bytes(target, 16)
+        header = file_bytes.read_regular_bytes(target, 4096)
     except OSError as exc:
         return f"ERROR: {exc}"
 
     mime = detect_visual_mime(target, header)
+    binary = b"\x00" in header and target.suffix.lower() not in _TEXT_EXTS
     if byte_ranged:
-        if mime or _is_binary(target):
+        if mime or binary:
             return f"ERROR: byte ranges read text files; {target} is not text"
         return _read_byte_range(target, context, max(0, byte_start), None if byte_end == -1 else byte_end)
     if mime and mime.startswith("image/"):
@@ -515,7 +460,7 @@ def fs_read(
         content_hash = file_bytes.hash_bytes(data)
         context.reads.remember(target, content_hash)
         if not context.vision_enabled:
-            return _visual_fallback(target, mime, size)
+            return f"VISUAL_FILE {target} mime={mime} size={size} bytes (vision disabled; no image bytes returned)"
         return image_marker(target, mime, size, data)
 
     if mime == "application/pdf":
@@ -557,20 +502,27 @@ def fs_read(
     numbered = bool(show_line_numbers)
 
     if size > context.max_file_bytes:
-        if _is_binary(target):
+        if binary:
             return (f"ERROR: {target} is a binary file of {size} bytes, over FILE_BYTES_MAX "
                     f"({context.max_file_bytes}), so read cannot show it; inspect it with a shell command.")
         return _read_streamed_lines(target, size, start, last, numbered, note)
 
+    if binary:
+        return "ERROR: Binary or visual files are not supported by this Python port yet"
     try:
-        text, data = _read_text(target, context)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        data = file_bytes.read_regular_bytes(target)
+    except OSError as exc:
         return f"ERROR: {exc}"
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("utf-8", errors="replace")
+        note += _NOT_UTF8
 
     content_hash = file_bytes.hash_bytes(data)
 
     # File lines end at LF, CRLF or CR; Unicode separators remain content.
-    all_lines = re.split(r"\r\n|\r|\n", text)
+    all_lines = file_bytes.lf(text).split("\n")
     if not all_lines[-1]:
         all_lines.pop()
     total = len(all_lines)
@@ -623,15 +575,19 @@ def _read_streamed_lines(target: Path, size: int, start: int, last: int, numbere
     more = False
     count = 0
     try:
-        with open(target, encoding="utf-8", newline="") as handle:
+        with open(target, encoding="utf-8", errors="surrogateescape", newline="") as handle:
             for count, line in enumerate(handle, start=1):
                 if count > last:
                     more = True
                     break
                 if count >= start:
                     selected.append(line.rstrip("\r\n"))
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
         return f"ERROR: {exc}"
+    shown = [line.encode("utf-8", "surrogateescape").decode("utf-8", "replace") for line in selected]
+    if shown != selected:
+        selected = shown
+        note += _NOT_UTF8
     if not selected:
         return f"{target} has {count} total lines; requested start_line={start} is past EOF{note}"
     end = start + len(selected) - 1
@@ -713,11 +669,25 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
             ) or require_read(context, target, "overwrite it", content_hash=current_hash)
             if guard:
                 return guard
-    try:
-        data = _encode_preserving_existing_newlines(target, content)
-    except (OSError, UnicodeEncodeError) as exc:
-        return f"ERROR: {exc}"
     appending = append and replacing
+    if replacing:
+        # The file keeps its own line endings. A new one gets exactly the
+        # content the model sent, so a .bat or a fixture that needs CR or CRLF
+        # bytes is not quietly turned into LF.
+        try:
+            before = current.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            endings = file_bytes.line_endings(before)
+            before, content = file_bytes.lf(before), file_bytes.lf(content)
+            if endings:
+                edited = ((len(endings), "") if append else (0, before))
+                content = file_bytes.with_endings(content, file_bytes.edited_endings(endings, *edited, content))
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        return f"ERROR: {exc}"
     written = current + data if appending else data
     try:
         context.changed(target)
@@ -752,7 +722,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
 
 def remove(path: str, context: ToolContext | None = None) -> str:
     assert context is not None
-    target = _resolve_path_no_follow(context, path, write=True)
+    target = context.resolve_path(path, write=True, follow=False)
     if not target.exists() and not target.is_symlink():
         return f"ERROR: no such path: {target}"
     context.changed(target)

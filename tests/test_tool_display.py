@@ -9,6 +9,7 @@ import weakref
 from types import SimpleNamespace
 
 import pytest
+from repl_driver import pane_on
 from turn_driver import ExchangeConsole, config, run
 
 from js import (
@@ -198,18 +199,8 @@ def _traced_on_screen(calls) -> list[str]:
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key = ""
 
-    class Exchange:
-        def open(self, rendered):
-            self.span = scroll.exchange_open(rendered)
-
-        def update(self, rendered, expanded=None):
-            scroll.exchange_update(self.span, rendered, expanded)
-
-        def close(self, rendered, expanded=None):
-            scroll.exchange_close(self.span, rendered, expanded)
-
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     for name, args, result in calls:
@@ -221,8 +212,12 @@ def _traced_on_screen(calls) -> list[str]:
 
 
 def test_a_shell_command_is_quiet_only_when_all_of_it_looks_around():
-    quiet = ("ls -la", "cd /tmp && git status | head -3", "cat a.txt; wc -l a.txt")
-    loud = ("just test", "ls > listing.txt", "git status && git commit -m x", "ls\nrm -rf build")
+    quiet = ("ls -la", "cd /tmp && git status | head -3", "cat a.txt; wc -l a.txt",
+             "find . -name '*.py' | sort -rn", "git branch -a", "git branch")
+    loud = ("just test", "ls > listing.txt", "git status && git commit -m x", "ls\nrm -rf build",
+            "ls & rm -rf build", "echo $(rm -rf x)", "echo `rm -rf x`", "cat <(rm -rf x)",
+            "find . -name '*.o' -delete", "find . -exec rm {} +", "fd -x rm", "sort -o a a",
+            "git branch -D main", "git branch --delete main", "git branch new")
 
     assert [tool_screen.call_kind("shell", {"command": command}) for command in quiet] == ["quiet"] * len(quiet)
     assert [tool_screen.call_kind("shell", {"command": command}) for command in loud] == ["command"] * len(loud)
@@ -257,8 +252,8 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
     shell = "\n".join(f"out {n}" for n in range(8)) + "\n[exit 0, 0.1s]"
     folded = tool_display.render_exchange("shell", {"command": "make"}, shell, level=1, width=60)
     whole = tool_display.render_exchange("shell", {"command": "make"}, shell, level=3, width=60)
-    span = scroll.exchange_open(folded)
-    scroll.exchange_close(span, folded, expanded=whole)
+    span = scroll.exchange(folded)
+    span.close(folded, expanded=whole)
     scroll.append("after\n")
 
     def rows() -> list[str]:
@@ -291,7 +286,7 @@ def test_a_folded_long_result_keeps_no_parsed_copy_of_it(monkeypatch):
 
     monkeypatch.setattr(console, "tool_output", parse)
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     args = {"command": "make"}
@@ -318,7 +313,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
             closed.append((rendered, expanded))
 
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     result = "one\ntwo\nthree\n[exit 0, 0.1s]"
@@ -329,7 +324,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
         console.trace_result(telemetry, context, name, "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
     console.settle_tool_trace(telemetry)
     assert closed and all(expanded for _, expanded in closed)
-    assert "one" in SGR.sub("", closed[0][1]) and "alpha_line" in SGR.sub("", closed[-1][1])
+    assert "one" in SGR.sub("", str(closed[0][1])) and "alpha_line" in SGR.sub("", str(closed[-1][1]))
 
 
 def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form():
@@ -343,10 +338,10 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
             pass
 
         def close(self, rendered, expanded=None):
-            closed.append((SGR.sub("", rendered), expanded and SGR.sub("", expanded)))
+            closed.append((SGR.sub("", rendered), expanded and SGR.sub("", str(expanded))))
 
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     read_args, shell_args = {"path": "/w/a.py"}, {"command": "make"}
@@ -371,10 +366,10 @@ def test_a_failed_repeat_of_a_quiet_call_leaves_the_earlier_result_in_the_whole_
             pass
 
         def close(self, rendered, expanded=None):
-            closed.append(expanded and SGR.sub("", expanded))
+            closed.append(expanded and SGR.sub("", str(expanded)))
 
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     one, two = {"path": "/w/a.py"}, {"path": "/w/a.py"}
@@ -417,9 +412,9 @@ def test_a_resumed_tool_row_folds_with_its_whole_form_like_a_live_one(monkeypatc
     for message in messages:
         memory.append_message(session, message)
     # The screen draws a tool exchange through this; the resumed one is recorded.
-    monkeypatch.setattr(screen, "ScreenExchange", lambda *_args: Exchange())
+    monkeypatch.setattr(screen.Pane, "exchange", lambda _pane: Exchange())
     assert type_into_js(monkeypatch, [], "--session", "resumed") == 0
-    assert closed and closed[0] and all(f"line {n}" in SGR.sub("", closed[0]) for n in range(20))
+    assert closed and closed[0] and all(f"line {n}" in SGR.sub("", str(closed[0])) for n in range(20))
     shown = SGR.sub("", capsys.readouterr().out)
     assert "build it" in shown and "done" in shown
 
@@ -429,18 +424,8 @@ def test_a_finished_quiet_call_unfolds_before_its_run_ends(monkeypatch):
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key = "c-o"
 
-    class Exchange:
-        def open(self, rendered):
-            self.span = scroll.exchange_open(rendered)
-
-        def update(self, rendered, expanded=None):
-            scroll.exchange_update(self.span, rendered, expanded)
-
-        def close(self, rendered, expanded=None):
-            scroll.exchange_close(self.span, rendered, expanded)
-
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     for _ in range(2):
@@ -474,18 +459,8 @@ def test_a_quiet_call_shown_only_when_it_returns_unfolds_at_once():
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key = "c-o"
 
-    class Exchange:
-        def open(self, rendered):
-            self.span = scroll.exchange_open(rendered)
-
-        def update(self, rendered, expanded=None):
-            scroll.exchange_update(self.span, rendered, expanded)
-
-        def close(self, rendered, expanded=None):
-            scroll.exchange_close(self.span, rendered, expanded)
-
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = Exchange
+    telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     console.trace_result(telemetry, context, "read", "1|nested_line", args={"path": "/w/a.py"})
@@ -523,10 +498,27 @@ def test_a_fold_hint_never_splits_a_header_that_wraps(rail, monkeypatch):
         scroll = screen_scrollback.Scrollback()
         scroll.toggle_key = "F9"
         args = {"command": "echo ab " + "c" * 50}
-        span = scroll.exchange_open(tool_display.render_exchange("shell", args, "ok", level=2, width=60))
-        scroll.exchange_close(span, tool_display.render_exchange("shell", args, "ok", level=2, width=60),
+        span = scroll.exchange(tool_display.render_exchange("shell", args, "ok", level=2, width=60))
+        span.close(tool_display.render_exchange("shell", args, "ok", level=2, width=60),
                               tool_display.render_exchange("shell", args, "ok", level=3, width=60))
         header, following = SGR.sub("", scroll.text).strip("\n").split("\n")[:2]
     finally:
         fset.bind_settings(None)
     assert header.endswith("echo ab") and following.endswith("c" * 50)
+
+
+def test_rows_are_drawn_the_same_once_the_working_directory_is_gone(tmp_path, monkeypatch):
+    """js-vkpw: a command may delete the directory js was started in."""
+    here = tmp_path / "gone"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(tool_display.STOCK_CONTEXT, "cwd", here)
+    monkeypatch.setattr(fset, "LOOKUP_S", 0.0)
+
+    def drawn() -> list[str]:
+        return [_shown("read", "1|x = 1", 1, args={"path": str(here / "notes.py")}), msgs.NO_JOBS.line()]
+
+    before = drawn()
+    assert "notes.py" in before[0] and str(here) not in before[0]
+    here.rmdir()
+    assert drawn() == before

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import turn_driver
@@ -130,7 +131,7 @@ def test_a_row_drawn_before_a_set_is_closed_when_its_call_returns(tmp_path, chan
     _set(state, cfg, "TOOLS_DISPLAY 1")
     _Row.rows = []
     telemetry = runtime.Telemetry(None)
-    telemetry.exchange_factory = _Row
+    telemetry.pane = SimpleNamespace(exchange=_Row)
     args = {"question": "q"}
 
     opened = console.trace_call(telemetry, child, "jev", args)

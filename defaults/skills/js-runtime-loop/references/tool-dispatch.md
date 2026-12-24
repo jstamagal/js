@@ -37,8 +37,8 @@ For each call, in order:
    `tool_args.coerce_to_schema` → `tool_args.without_underscore_extras`.
 4. Duplicate key: (canonical name, sorted compact JSON of the arguments).
    **Exact duplicates are dropped** (counted in `duplicate`). A dropped
-   duplicate also loses its `ToolCallPart` when the assistant message is rewritten
-   (`assistant_message_with_tool_calls`), along with any signed reasoning part
+   duplicate is left out of the assistant record
+   (`history_record.assistant_record`), along with any signed reasoning part
    after it. The model gets no result for that id, and the history never shows the call.
 5. The history keeps the model's own argument text when nothing changed and it
    was a JSON object. That keeps the provider's prompt-cache prefix stable.
@@ -72,7 +72,7 @@ except for unavailable calls, and traces it.
   unresolved.
 - `TOOL_ARGUMENT_STRICT on` turns off repair and coercion (plain `json.loads`,
   must be an object).
-- `canonical_tool_args` / `sanitize_assistant_message`: make sure the history's
+- `canonical_tool_args` / `sdk_safe_tool_args`: make sure a request's
   tool-call args are a JSON object. The SDK's integrity pass would blank
   anything else to `{}`, and the model would then see its own call as empty.
 
