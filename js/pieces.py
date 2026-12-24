@@ -57,7 +57,7 @@ _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 def look(style: str, colour: bool) -> str:
     """The codes of a style setting ("bold underline", "italic #rrggbb on
     #rrggbb"), its colours left out without ``colour``; in full it is what
-    rich takes for a style."""
+    rich takes for a style, and what rich cannot read is none."""
     codes: list[str] = []
     ground = 38
     for word in style.split():
@@ -71,9 +71,13 @@ def look(style: str, colour: bool) -> str:
             ground = 38
         else:
             from rich.color import ColorSystem
+            from rich.errors import StyleSyntaxError
             from rich.style import Style
 
-            whole = Style.parse(style)
+            try:
+                whole = Style.parse(style)
+            except StyleSyntaxError:
+                return ""
             return (whole if colour else whole.without_color)._make_ansi_codes(ColorSystem.TRUECOLOR)
     return ";".join(codes)
 

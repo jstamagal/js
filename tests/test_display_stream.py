@@ -13,6 +13,7 @@ from repl_driver import run_async
 from js import (
     control_sequences,
     display,
+    fset,
     resume_view,
     rich_text,
     screen_scrollback,
@@ -308,6 +309,18 @@ def test_rendered_prose_shows_every_character_of_its_source():
         "<div>\nhi\n</div>",
     ):
         assert ANSI.sub("", rich_text.render_markdown(source, 400)).rstrip("\n") == source
+
+
+def test_a_style_rich_cannot_read_is_no_style():
+    names = ("MARKDOWN_HEADING_TWO_STYLE", "EXCHANGE_HEADER_STYLE", "EXCHANGE_ARGUMENT_STYLE")
+    drawn = []
+    try:
+        for style in ("", "underlined"):
+            fset.bind_settings(dict.fromkeys(names, style))
+            drawn.append((rich_text.render_markdown("## a", 40), tool_display.render_exchange("shell", {"command": "ls"}, "x", width=40)))
+    finally:
+        fset.bind_settings(None)
+    assert drawn[0] == drawn[1]
 
 
 def test_strong_emphasis_keeps_its_words():
