@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A line you type reaches the model while a command runs.** It waited for the command to end, up to `SHELL_WAIT`. Now the `shell` call returns with the command still running, the model reads the line, and it can wait for the command again. The same holds for the kernel's waits, in a subagent's window and for `/agents send`. ^C still stops a command cut short this way.
+
 - **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.
 
 - **Esc stops the running tool, not the turn.** The command is killed, the model is told and carries on. Esc again within two seconds, or with no tool running, stops the turn as ^C does. Every press says what it stops at once, in a subagent's window too, and a cancelled MCP call no longer stays on screen as running.

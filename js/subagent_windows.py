@@ -297,6 +297,8 @@ class SubagentWindow(_Launched):
             return
         if self.busy():
             self.inbox.append(text)
+            if self.context is not None:
+                self.context.stops.wake()
             with self.writing():
                 msgs.say(msgs.WINDOW_QUEUED, agent=self.agent)
             return

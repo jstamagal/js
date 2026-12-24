@@ -222,8 +222,16 @@ keeps running. `poll` returns new output without blocking,
 `wait` blocks up to `timeout` more seconds, `kill` stops the whole process
 tree. Finished jobs are kept for five more calls so a late `poll` still finds
 its output. Live jobs are killed when js exits. When ^C cancels the turn, the
-command a `run` or `wait` call is blocked on is killed with it; jobs that
-already came back as a handle keep running.
+command a `run` call is blocked on is killed with it, and a `wait` ends; jobs
+that already came back as a handle keep running.
+
+A message for the turn (a line typed in the REPL or in a subagent's window, a
+message sent to a subagent) ends the wait of `run` and `wait` early. The result
+opens with that and ends with the `[still running …]` line; the command is not
+killed, `SHELL_KILL_UNFINISHED` or not. A call behind it in the same batch waits
+`MESSAGE_WAIT_S` (2) seconds at most, so a short one still ends in its call. A
+command cut short that way is still the turn's: ^C kills it. A command a kernel
+cell runs through `tools.shell` is waited for to its end.
 
 The command's stdin is `/dev/null` and it has no controlling terminal, so it
 never reads the keystrokes meant for js's input line.
@@ -596,6 +604,9 @@ and classes this session defined, re-derived from the kernel on every call rathe
 than remembered. That is what makes the tool survive compaction: the transcript
 that defined `parse_log` may be gone, the listing is not. New definitions also
 get a `DEFINED` line, deletions a `GONE` line.
+
+A message for the turn ends the wait of `run` and `wait` early, as `shell`'s, and
+the cell goes on.
 
 A `wait` that exceeds `timeout`, an `action="interrupt"`, and Ctrl-C on the turn
 that submitted the cell all SIGINT the cell, exactly like Ctrl-C in a notebook —

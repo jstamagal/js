@@ -305,7 +305,8 @@ call of the batch a result, and the loop goes on.
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
 `STEER_MODE` values: `now` (default), `batch`, `one`
-(`setting_values.STEER_MODES`). A steer can only arrive at a tool boundary. A
+(`setting_values.STEER_MODES`). A steer can only arrive at a tool boundary, and
+one that waits brings it on (`StopScope.wake`). A
 turn that answers without tool calls takes none, and in `now` mode the
 leftover lines run as the next message.
 

@@ -762,7 +762,7 @@
     },
     "steering": {
       "_comment": "A line typed while a turn runs.",
-      "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
+      "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message; a running shell command or kernel cell goes on and does not hold it up. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
       "STEER_MODE": "now",
       "_ACP_STEER_TIMEOUT": "Seconds `js acp` keeps a cancelled turn running for the prompt that steers it. A client steers with a cancel and then a prompt; the turn takes that prompt at its next tool boundary. With no prompt in that time the turn is ended. 0 ends it at the cancel.",
       "ACP_STEER_TIMEOUT": 2

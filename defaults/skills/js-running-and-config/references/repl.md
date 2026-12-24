@@ -16,7 +16,8 @@ blocked.
    command. An unknown `/word` → `Unknown command`; `/usr/bin/x …`,
    `/README.md`, `//text` go to the model as prose.
 5. Prose during a turn with `STEER_MODE now` (stock) → steer inbox: it
-   reaches the model at the next tool boundary. `batch` joins everything
+   reaches the model at the next tool boundary; a running command or cell
+   goes on and does not hold it up. `batch` joins everything
    queued into one message after the turn; `one` runs each line as its own
    turn.
 7. Otherwise queued (`Queued. N ahead.`).

@@ -740,6 +740,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         sink.close()
         if not isinstance(_turn_exc, Exception):
             sink.commit_partial(messages)
+            for stop in active_context.stops.cut:
+                stop()
             if not events.ended:
                 events.end("cancelled")
         else:
@@ -755,5 +757,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         stream_transport.reset_output(net_output_token)
         output.reset_sink(output_token)
         turn_status.reset()
+        active_context.stops.cut.clear()
         if owns_mcp_host and mcp_host is not None:
             await mcp_host.close()

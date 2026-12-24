@@ -573,7 +573,8 @@ it, its state, what it does now and its label.
 What you type in a subagent's window goes to that subagent; commands still
 run as commands, their output in that window. While the subagent runs, the
 line is queued and reaches it as a user message at its next tool boundary,
-before its next model call; a line still queued when its task ends runs as
+before its next model call, a running command, cell or subagent of its own
+going on meanwhile; a line still queued when its task ends runs as
 the next turn. Once it has finished, a line runs a new turn on the
 subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
@@ -644,7 +645,9 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 
 - `now` (default): the line joins the running turn. It reaches the model as a
   user message at the next tool boundary, after the tool results and before
-  the next model call, and `*** Steered.` marks the spot. Several lines typed
+  the next model call, and `*** Steered.` marks the spot. A running `shell`
+  command or kernel cell does not hold it up: the call returns with the command
+  still running, and the model can wait for it again. Several lines typed
   before the boundary go in together, in order. If the turn makes no further
   tool call, the lines go in as one message right after it ends.
 - `batch`: the lines wait for the turn to end and then go in as ONE message.
@@ -753,7 +756,8 @@ calls behind it do not run, and the model is told and carries on with the lines
 typed meanwhile. Esc again within `EXIT_ARM_TIMEOUT` seconds (2), or with no
 tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
 what runs there. Subagents in the background and commands the model left running
-go on; the agents pane and `/cancel ID` stop those.
+go on (a command only your own line cut short is stopped with the turn); the
+agents pane and `/cancel ID` stop subagents.
 
 Ctrl-C cancels the active turn. Stopping a turn gives back what was typed: the
 lines that waited, or that the model had not answered, go ahead of the text in

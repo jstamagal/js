@@ -353,6 +353,10 @@ Dispatch rules:
   blocking wait in `with context.stoppable(stop):`, and the cancel calls every
   `stop` (kill the command, SIGINT the cell, shut the connection; `shell`
   `wait` only stops waiting, the job runs on)
+- a message for the turn (`StopScope.message_waits`) ends the waits that gave a
+  `wake` beside their `stop`: the call returns what it has and a handle, and the
+  model reads the message at the boundary. `StopScope.cut` keeps how to stop
+  what such a wait left running, for a turn that is cancelled
 - a tool error repeated `TOOL_ERRORS_MAX` times in a row steers the model off
   it once; a call made the same 3, 5 and 8 times in a row carries a reminder
   in its result; neither ends the turn

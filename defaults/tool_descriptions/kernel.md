@@ -19,7 +19,8 @@ Parameters:
 A cell still running after a few seconds comes back as `HANDLE <id> RUNNING`.
 `action="poll"` returns what it has printed since the last read,
 `action="wait"` blocks for the rest, and `action="interrupt"` stops it. A
-`wait` that runs out its `timeout` interrupts the cell too. An interrupt is
+`wait` that runs out its `timeout` interrupts the cell too; one a message for
+you ends early leaves it running. An interrupt is
 Ctrl-C in a notebook: the cell gets a `KeyboardInterrupt` and the namespace
 survives. New `code` submitted while a cell runs is refused, so poll, wait or
 interrupt first. Keep the handle until you have read the result. `poll` or

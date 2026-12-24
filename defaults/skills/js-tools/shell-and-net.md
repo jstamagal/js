@@ -28,7 +28,8 @@
 - To limit how long a command runs, put the limit in the command itself: `timeout 600 make test`.
 - Handle numbers come from one counter per js process, and the job table persists across turns. Jobs belong to their owner, so a subagent cannot see its parent's handles. With no `handle`, the call acts on your newest running job, or your newest job if none is running.
 - The 5 most recent finished jobs are kept. Other errors: `ERROR: no shell job 9 to poll`, `ERROR: shell job N already finished and its result was returned; nothing left to poll`.
-- ^C kills only the jobs a call is blocked on. Jobs that have already come back as handles keep running. Live jobs are killed when js exits.
+- A message for the agent (a typed line, a `send`) ends the wait of `run` and `wait` early: the result opens with `A message came for you while you waited…` and the command runs on, even with `SHELL_KILL_UNFINISHED` on. The next calls of that batch wait 2 s at most. `tools.shell` in a kernel cell always waits for the command's end.
+- ^C and Esc kill only the jobs a call is blocked on, and ^C those only a message cut short. Other jobs that have come back as handles keep running. Live jobs are killed when js exits.
 
 **The result.** A finished command's result is:
 - an optional `killed handle …` line (after `action=kill`) and an optional `environment=filtered …` line (only with `PARANOID_MODE on`)

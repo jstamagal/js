@@ -631,7 +631,8 @@ class Turns:
             self.advance()
 
     def advance(self) -> None:
-        """Start what can start: a turn when none runs, a command when none runs."""
+        """Start what can start: a turn when none runs, a command when none
+        runs. A line the running turn is to take ends what its tool waits on."""
         if self._context is not None:
             if not self.sup.turn_active() and (turn := self._next_turn()) is not None:
                 self.asked.turn_starts(turn.asked)
@@ -643,6 +644,8 @@ class Turns:
             if command is not None and command.task is None:
                 command.task = self.sup.loop.create_task(self._run_command(command), context=command.context)
                 command.task.add_done_callback(functools.partial(self._command_ended, command))
+        if self.steering():
+            runtime.T.STOCK_CONTEXT.stops.wake()
         self._note_quiet()
 
     def _note_quiet(self) -> None:
@@ -656,6 +659,10 @@ class Turns:
         not ended, except one of another window."""
         reach = itertools.takewhile(lambda item: not (isinstance(item, _Command) and item.main), self.waiting)
         return [item for item in reach if not isinstance(item, _Command)]
+
+    def steering(self) -> list[_Prompt]:
+        """The typed lines the running turn takes at its next tool boundary."""
+        return [item for item in self._in_reach() if isinstance(item, _Prompt) and item.steers]
 
     def _next_turn(self) -> _Prompt | _Work | None:
         """Take what the next turn runs. Lines typed one after another become
@@ -778,7 +785,7 @@ class Turns:
         since. Skill expansion, attachment reads and encoding run in the
         executor. A setting an input hook changes applies from the next turn."""
         state, telemetry = self.state, self.telemetry
-        typed = [item for item in self._in_reach() if isinstance(item, _Prompt) and item.steers]
+        typed = self.steering()
         if not typed:
             return board.handover(_finished_task_notes(turn_cfg, state))
         text = "\n".join(item.message for item in typed)
@@ -1136,6 +1143,7 @@ class Repl:
         supervisor.set_current(turns.sup)
         task_jobs.listener = task_settled
         main.delivers_task_results = True
+        main.stops.message_waits = lambda: bool(turns.steering())
         opener = subagents.window_opener.set(self.windows.open)
         state.turns, state.windows, state.agents_view = turns, self.windows, agents
         if state.mcp_host is not None:
@@ -1148,6 +1156,7 @@ class Repl:
             state.turns = state.windows = state.agents_view = None
             subagents.window_opener.reset(opener)
             main.delivers_task_results = False
+            main.stops.message_waits = lambda: False
             task_jobs.listener = None
             supervisor.set_current(None)
 

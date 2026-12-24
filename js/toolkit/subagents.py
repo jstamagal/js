@@ -46,7 +46,7 @@ from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
 from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
-from .core import CancelledWithResult, Tool, ToolContext
+from .core import MESSAGE_CAME, CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, Row, outcome
 from .sanitize import int_or_default, text_or_default
@@ -517,6 +517,8 @@ async def _run_one_task_async(
         # it say nothing of a window.
         launch["no_window_reason"] = launch["window"] == 0 and not call.told_no_window
         call.told_no_window |= launch["no_window_reason"]
+        # What came for it: a line typed in its window, or on the board.
+        context.stops.message_waits = lambda: bool(window is not None and window.inbox) or board.urgent(seat)
         # Its node in the tree: what a poll of its handle shows, where a sent
         # message goes, and where the tasks its turns start hang.
         worker.agent = agent_id
@@ -1027,7 +1029,7 @@ async def _wait(target: task_jobs.TaskJob | task_jobs.Worker, timeout: Any, cont
                 waited.cancel()
     reply = (task_tree.worker_text(target) if isinstance(target, task_jobs.Worker)
              else task_jobs.report(target, "wait", detail=detail))
-    return f"{reply}\n{_TOLD}" if told else reply
+    return f"{reply}\n{MESSAGE_CAME}" if told else reply
 
 
 def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, handle: str, text: str, sender: str, model: str,
@@ -1191,20 +1193,20 @@ async def task_async(
     return job.result()
 
 
-_TOLD = ("A message came for you while you waited; it follows this result. "
-         "Answer it, then wait again or carry on.")
-
-
 async def _until_done_or_told(work: asyncio.Future, context: ToolContext) -> bool:
     """Await ``work``; True when it finished, False when a subagent's caller
-    was told something first that it should see now (`board.until_message`):
-    a question from below, or a message from above or from the owner. The
-    main agent is not cut short: its waits do not block its messages."""
-    seat = getattr(context, "seat", None)
-    if context.task_depth == 0 or seat is None:
+    was told something first that it should see now
+    (`StopScope.message_waits`). The main agent is not cut short: its waits do
+    not block its messages."""
+    if context.task_depth == 0:
         await work
         return True
-    told = asyncio.ensure_future(board.until_message(seat))
+
+    async def message() -> None:
+        while not context.stops.message_waits():
+            await swarm.next_look()
+
+    told = asyncio.ensure_future(message())
     try:
         await asyncio.wait({work, told}, return_when=asyncio.FIRST_COMPLETED)
     except asyncio.CancelledError:

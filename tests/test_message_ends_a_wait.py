@@ -1,0 +1,190 @@
+"""A message for the turn ends what its tool call waits on, so the model reads
+it at once. What the call waited on goes on, and is still the turn's: ^C stops
+it with the turn."""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+from repl_driver import run_on_screen, until, within
+from turn_driver import config, reply
+
+from js import runtime
+from js.config import from_env
+from js.toolkit import python_kernel, shell, subagents
+from js.toolkit.core import MESSAGE_CAME, ToolContext, call_scope
+from js.toolkit.registry import _registry_from_tools
+
+
+@pytest.fixture
+def context(tmp_path):
+    context = ToolContext(cwd=tmp_path)
+    context.came = []
+    context.stops.message_waits = lambda: bool(context.came)
+    yield context
+    for job in [job for job in shell._JOBS.values() if job.owner == context.task_owner and job.running()]:
+        job.process.kill()
+    if context.kernel_session is not None:
+        context.kernel_session.shutdown()
+
+
+def tell(context, after: float = 0.0) -> None:
+    """A message comes for the turn of ``context`` in ``after`` seconds."""
+    def come() -> None:
+        context.came.append("hello")
+        context.stops.wake()
+
+    threading.Timer(after, come).start()
+
+
+def job_of(context):
+    return next(job for job in shell._JOBS.values() if job.owner == context.task_owner)
+
+
+def timed(call, *args, **kwargs):
+    started = time.monotonic()
+    return call(*args, **kwargs), time.monotonic() - started
+
+
+@pytest.mark.parametrize("kill_unfinished", [False, True])
+def test_it_ends_the_wait_on_a_command_and_not_the_command(context, kill_unfinished):
+    context.shell_kill_unfinished = kill_unfinished
+    tell(context, 0.3)
+    result, took = timed(shell.shell, "echo begun; sleep 30", timeout=20, context=context)
+    assert took < 5
+    assert result.startswith(MESSAGE_CAME) and "begun" in result and "[still running after " in result
+    assert job_of(context).running()
+
+    tell(context, 0.3)
+    result, took = timed(shell.shell, action="wait", timeout=20, context=context)
+    assert took < 5 and result.startswith(MESSAGE_CAME)
+    assert job_of(context).running()
+
+
+def test_a_wait_that_runs_out_is_no_message(context):
+    result = shell.shell("sleep 30", timeout=1, context=context)
+    assert MESSAGE_CAME not in result and "[still running after 1s" in result
+
+
+def test_a_call_behind_it_in_the_batch_still_ends_a_short_command(context, monkeypatch):
+    monkeypatch.setattr(shell, "MESSAGE_WAIT_S", 0.5)
+    tell(context)
+    time.sleep(0.05)
+    assert "[exit 0, " in shell.shell("echo short", timeout=20, context=context)
+    result, took = timed(shell.shell, "sleep 30", timeout=20, context=context)
+    assert took < 5 and "[still running after " in result
+
+
+def test_a_cells_call_gets_the_whole_command(context):
+    """Its result goes to code, which has no message to read."""
+    tell(context, 0.1)
+    with call_scope("cell", for_model=False):
+        assert "[exit 0, " in shell.shell("sleep 1", timeout=20, context=context)
+
+
+def test_it_ends_the_wait_on_a_cell_and_not_the_cell(context):
+    python_kernel.kernel("import time", context=context)
+    tell(context, 0.3)
+    result, took = timed(python_kernel.kernel, "time.sleep(3); print('over')", context=context)
+    assert took < 2 and MESSAGE_CAME in result and "RUNNING" in result
+    tell(context, 0.1)
+    result, took = timed(python_kernel.kernel, action="wait", timeout=20, context=context)
+    assert took < 2 and MESSAGE_CAME in result and "RUNNING" in result
+    context.came.clear()
+    result = python_kernel.kernel(action="wait", timeout=20, context=context)
+    assert "over" in result and "INTERRUPTED" not in result
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_what_it_left_running_ends_with_a_turn_that_is_stopped(monkeypatch, tmp_path, context, cancelled):
+    answering = asyncio.Event()
+
+    async def model(**kwargs):
+        if kwargs["messages"][-1].role == "user":
+            return reply(("c1", "shell", json.dumps({"command": "sleep 30"})))
+        answering.set()
+        if cancelled:
+            await asyncio.Event().wait()
+        return reply(text="ok")
+
+    async def drive() -> None:
+        turn = asyncio.create_task(runtime.run_turn_async(
+            config(tmp_path), "system", [{"role": "user", "content": "go"}], runtime.Telemetry(None),
+            tool_registry=_registry_from_tools(shell.tools()), tool_context=context, suppress_output=True))
+        await until(context.stops.waiting_on, "the command to be waited on")
+        tell(context)
+        await within(answering.wait(), "the model to be asked again")
+        assert job_of(context).running()
+        if cancelled:
+            turn.cancel()
+        await asyncio.gather(turn, return_exceptions=True)
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    asyncio.run(drive())
+    job = job_of(context)
+    if cancelled:
+        assert job.process.wait(5).returncode == -9
+    else:
+        assert job.running()
+    assert context.stops.cut == []
+
+
+def test_a_typed_line_reaches_the_model_while_the_command_runs(monkeypatch, tmp_path):
+    asked = []
+    registry = _registry_from_tools(shell.tools())
+    run_turn = runtime.run_turn_async
+
+    async def turn(*args, **kwargs):
+        await run_turn(*args, **{**kwargs, "tool_registry": registry})
+
+    def model(**kwargs):
+        asked.append((time.monotonic(), kwargs["messages"][-1]))
+        return reply(("c1", "shell", json.dumps({"command": "sleep 30"}))) if len(asked) == 1 else reply(text="ok")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    context = runtime.T.STOCK_CONTEXT
+
+    async def script(live):
+        live._pipe.send_text("go\r")
+        await until(context.stops.waiting_on, "the command to be waited on")
+        sent = time.monotonic()
+        live._pipe.send_text("and this\r")
+        await until(lambda: len(asked) == 2, "the model to be asked again")
+        assert asked[1][0] - sent < 5
+        assert "and this" in str(asked[1][1].parts)
+        await live.idle()
+        assert shell.shell(action="kill", context=context).startswith("killed handle")
+
+    run_on_screen(monkeypatch, from_env(), script)
+
+
+def test_it_ends_a_subagents_wait_on_its_own_subagents(context):
+    context.task_depth = 1
+
+    async def drive() -> bool:
+        work = asyncio.ensure_future(asyncio.sleep(30))
+        asyncio.get_running_loop().call_later(0.1, context.came.append, "hello")
+        try:
+            return await within(subagents._until_done_or_told(work, context), "the wait to end")
+        finally:
+            work.cancel()
+
+    assert asyncio.run(drive()) is False
+
+
+def test_a_line_typed_in_a_subagents_window_wakes_its_wait(context):
+    from js import subagent_windows
+
+    woken = []
+    window = SimpleNamespace(benchmark=False, busy=lambda: True, inbox=[], context=context, agent="a",
+                             writing=lambda: context.stoppable(lambda: None))
+    with context.stoppable(lambda: None, wake=lambda: woken.append(list(window.inbox))):
+        subagent_windows.SubagentWindow.send(window, "hello")
+    assert woken == [["hello"]]

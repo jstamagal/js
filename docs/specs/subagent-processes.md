@@ -30,7 +30,7 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 - `_run_one_task_async` is `plan_child` (settle agent, model, route, effort, and reserve the chat) followed by `run_child` (lock, prompt, registry, turns, result), over a `LocalParent` and a `LocalWindow`.
 - `ParentLink` is what a run asks of its tree, `WindowLink` what it asks of its window. These are the two seams the remote halves plug into.
 - `_prepare_fan_out` picks the worker seam and builds the full registry; its `_gated` takes the gate. Every worker is a "subagent" job on the REPL's loop.
-- `_handle_action` runs the other actions; `_until_done_or_told` cuts a wait short through `board.until_message`; `dispatch_fan_out_async` is the tool's entry.
+- `_handle_action` runs the other actions; `_until_done_or_told` cuts a wait short through `StopScope.message_waits`; `dispatch_fan_out_async` is the tool's entry.
 
 **The tree**: `js/toolkit/task_jobs.py`
 - `Worker`: `send` (a board file); `take_inbox` (under a lock, flips `reading`); `steer`; `hold` (pause, lends its gate slot); `stop` (cancels its asyncio task); `track_usage` (reads in-memory `usage.totals`); `run`; `_finish`.

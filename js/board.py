@@ -35,7 +35,6 @@ follows and the owner can `tail -f`.
 
 from __future__ import annotations
 
-import asyncio
 import atexit
 import contextlib
 import dataclasses
@@ -270,18 +269,10 @@ async def ask(seat: swarm.Agent, question: str) -> list[swarm.Msg] | None:
         await swarm.next_look()
 
 
-async def until_message(seat: swarm.Agent | None) -> list[swarm.Msg]:
-    """Wait for a message that should cut a wait on subagents short: a
-    question from below, or anything from above or from the owner. It stays in
-    the inbox."""
-    if seat is None:
-        await asyncio.Event().wait()
-    while True:
-        waiting = seat.inbox.peek(skip=swarm.RUNNER_KINDS)
-        cut = [m for m in waiting if m.kind == ASK or m.sender in (seat.up, OWNER)]
-        if cut:
-            return cut
-        await swarm.next_look()
+def urgent(seat: swarm.Agent) -> bool:
+    """Something waits in ``seat``'s inbox that should cut a wait of its short:
+    a question from below, or anything from above or from the owner."""
+    return any(m.kind == ASK or m.sender in (seat.up, OWNER) for m in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
 
 
 # -- what js posts for a worker --------------------------------------------------

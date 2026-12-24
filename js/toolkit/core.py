@@ -341,15 +341,30 @@ class OwnedTasks:
         self.jobs: list[Any] = []
 
 
+# What a call whose wait a message cut short says after its result.
+MESSAGE_CAME = ("A message came for you while you waited; it follows this result. "
+                "Answer it, then wait again or carry on.")
+# Seconds a wait lasts at most when it begins with a message waiting: a short
+# command still ends in its call.
+MESSAGE_WAIT_S = 2.0
+
+
 class StopScope:
     """The tool calls running on one context, ``batch`` the task that runs
     them, and how to stop them: a worker thread cannot be cancelled, so a
     cancelled batch ends what its calls are blocked on, and each call returns
-    by itself."""
+    by itself.
+
+    A message for the turn (`message_waits`) reaches the model once the batch
+    is over, so it ends the waits that can hand over what still runs (`wake`).
+    ``cut`` is how to stop what those left running: it is the turn's still,
+    and is stopped with it."""
 
     def __init__(self) -> None:
         self.batch: asyncio.Task | None = None
-        self._waits: list[tuple[Callable[[], Any], Any]] = []
+        self.message_waits: Callable[[], bool] = lambda: False
+        self.cut: list[Callable[[], Any]] = []
+        self._waits: list[tuple[Callable[[], Any], Any, Callable[[], Any] | None]] = []
         self._stopped = False
         self._lock = threading.Lock()
 
@@ -358,17 +373,26 @@ class StopScope:
         with self._lock:
             self._stopped = True
             waits = list(self._waits)
-        for stop, _what in waits:
+        for stop, _what, _wake in waits:
             stop()
+
+    def wake(self) -> None:
+        """A message waits for the turn: end every wait that can be left."""
+        with self._lock:
+            waits = list(self._waits)
+        for _stop, _what, wake in waits:
+            if wake is not None:
+                wake()
 
     def rearm(self) -> None:
         """The cancelled calls have returned: waits begin as usual again."""
         self._stopped = False
 
     @contextmanager
-    def stoppable(self, stop: Callable[[], Any], what: Any = None) -> Iterator[None]:
+    def stoppable(self, stop: Callable[[], Any], what: Any = None,
+                  wake: Callable[[], Any] | None = None) -> Iterator[None]:
         """`ToolContext.stoppable`; ``what`` is listed by `waiting_on`."""
-        wait = (stop, what)
+        wait = (stop, what, wake)
         with self._lock:
             self._waits.append(wait)
             stopped = self._stopped
@@ -383,7 +407,7 @@ class StopScope:
     def waiting_on(self) -> list[Any]:
         """The ``what`` of each wait there is, oldest first."""
         with self._lock:
-            return [what for _stop, what in self._waits]
+            return [what for _stop, what, _wake in self._waits]
 
 
 @dataclass
@@ -477,10 +501,13 @@ class ToolContext(_turn_settings.ContextSettings):
         copied.__dict__.update(self.__dict__, stops=StopScope())
         return copied
 
-    def stoppable(self, stop: Callable[[], Any], what: Any = None) -> AbstractContextManager[None]:
+    def stoppable(self, stop: Callable[[], Any], what: Any = None,
+                  wake: Callable[[], Any] | None = None) -> AbstractContextManager[None]:
         """Around a blocking wait of a tool call: ``stop`` ends it, called from
-        another thread when the turn is cancelled, at once when it already was."""
-        return self.stops.stoppable(stop, what)
+        another thread when the turn is cancelled, at once when it already was.
+        ``wake`` ends it too, what it waited on going on, when a message comes
+        for the turn."""
+        return self.stops.stoppable(stop, what, wake)
 
     def stop_tools(self, again_s: float) -> bool:
         """Stop the running tool calls, not their turn. False when none runs,

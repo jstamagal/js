@@ -29,6 +29,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
   ```
 - `poll` returns unread output, including output from a completed handle, plus `cell N finished (3.0s).` or `still running`.
 - `wait` blocks up to `timeout`. **If that runs out it interrupts the cell**, and the result says `INTERRUPTED after Ns … the namespace and everything defined in it are intact.`
+- A message for the agent ends the wait of `run` and `wait` early, says so, and leaves the cell running.
 - `interrupt` sends SIGINT, re-sends it every second for up to 10 s, and keeps the namespace.
 - `restart=true` destroys the namespace. Use it only for a dead kernel, or a cell blocked in a syscall that ignores SIGINT.
 - New `code` while a cell runs is refused: `ERROR: the previous cell is still running (…); interrupt it or wait`.

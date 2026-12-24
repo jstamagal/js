@@ -95,7 +95,9 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 
 - **Steer** = a user message appended at a tool boundary,
   after a batch's results, when another round follows. The model reads it
-  before its next call. It never interrupts a running call or stream. It is
+  before its next call. It never stops a running call or stream; it ends the
+  waits of `shell`, the kernel and a subagent on its own subagents early, what
+  they wait on going on (`StopScope.wake`, `message_waits`). It is
   marked `"steered": True`, so `last_user_message_index` does not treat it as
   the start of a new turn.
 - REPL `STEER_MODE` (default `now`): `now` marks lines typed mid-turn as
