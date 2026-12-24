@@ -38,7 +38,7 @@ always run.
 
 | Text | Expanded? | When |
 |---|---|---|
-| `*-prompt.md` / `*-env.md` (the system prompt) | yes | Once, when the run settles, before the first model call. Under `-C DIR` code runs in DIR, on the host (not in the jail). |
+| `*-prompt.md` / `*-env.md` (the system prompt) | yes | Once, when the run settles, before the first model call. Under `-C DIR` code runs in DIR: on the host, or inside the jail when the jail's tools can write the file it stands in. |
 | `N-user.md` | yes, with `%%PROMPT%%` | When that exchange is reached: after every earlier exchange's model turn has finished and been saved. |
 | `N-agent.md` | yes, no `%%PROMPT%%` | When reached, right after its user file. |
 | `NN-benchmark.md` body | yes, no `%%PROMPT%%` (stays literal) | Per benchmark, just before it is sent, after the setup exchanges. |
@@ -141,8 +141,10 @@ process environment): everything js has, plus `JS_HOME`, `JS_WORK`,
 `JS_SECRET_PATTERNS`. Code runs in the process's working directory (DIR
 under `-C`; with `BENCH_FRESH_DIR` the bench directory). Interpreted and
 compiled snippets are written to a temp directory under `<home>/tmp/` but
-run in the working directory. Inline code runs on the host even under `-C`:
-the jail applies to tool commands, not to prompt expansion.
+run in the working directory. Under `-C` the code of a file the jail's tools
+can write (DIR's `AGENTS.md`, an agent directory in DIR) runs inside the jail,
+with a jailed command's environment; `!{file}` there reads what the file tools
+may. All other inline code runs on the host.
 
 ## Craft
 

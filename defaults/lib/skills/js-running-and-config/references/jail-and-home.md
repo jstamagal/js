@@ -34,8 +34,9 @@ jail).
   `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
-  reaches one over the shared network), `exec` and `on` hooks, inline prompt
-  directives and envctx (they run while the prompt is built). js's own git
+  reaches one over the shared network), `exec` and `on` hooks, and envctx and
+  the inline directives of a prompt file the jail's tools cannot write (they
+  run while the prompt is built; those of a file in DIR run in the jail). js's own git
   runs in a jail of its own, with or without `-C` (`js/jailed_git.py`); only
   `git commit` runs on the host, for the repository's hooks and your signing key.
 - What js itself reads for the model (skills, agents, instruction files,
