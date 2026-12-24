@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, output, paths
+from .. import jail, messages as msgs, output, paths
 from ..text_bytes import elide
 from ..tool_binaries import (
     ARIA2_EXECUTABLE,
@@ -145,10 +145,9 @@ def _stream_download(
     limit = _download_limit(context)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.parent / f".{target.name}.js-partial-{secrets.token_hex(6)}"
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     written = 0
     try:
-        with os.fdopen(fd, "wb") as out:
+        with partial.open("xb") as out:
             for chunk in chunks:
                 written += len(chunk)
                 if limit is not None and written > limit:
@@ -160,9 +159,11 @@ def _stream_download(
             # Replacing a file keeps its permissions; a new one gets 0666 less the umask.
             preserve_download_mode(out.fileno(), target)
         context.changed(target)
-        os.replace(partial, target)
+        with jail.pinned(partial) as whole, jail.pinned(target) as at:
+            os.replace(whole, at)
     finally:
-        partial.unlink(missing_ok=True)
+        with jail.pinned(partial) as left:
+            left.unlink(missing_ok=True)
     return _saved(target, content_type)
 
 
@@ -596,7 +597,9 @@ def _fetch(
             if save_target is None and (length or 0) > _DOWNLOAD_MAX_BYTES:
                 return too_large
             aria2c = None
-            if method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES:
+            # aria2c opens its files by name, so in a jail it saves none.
+            if (method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES
+                    and (save_target is None or jail.active() is None)):
                 aria2c = resolver(ARIA2_EXECUTABLE)
                 if aria2c is None:
                     warn_urllib_fallback("fetch(save=...)" if save else "fetch() response transfer", emit=output.notice)

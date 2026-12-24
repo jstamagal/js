@@ -117,8 +117,7 @@ class ReplState:
         asks = self.asks(cfg)
         active = apply_route(cfg, routing.resolve(asks), settings=self.settings, asks=asks)
         agent_default, agent = login_defaults.agent_layers(self.prompt_spec)
-        return login_defaults.for_turn(replace(
-            active,
+        return login_defaults.for_turn(active.changed(
             **turn_settings.project(self.settings, fallback=active),
             settings=self.settings,
             reasoning_effort=live_reasoning_effort(self.settings, active.reasoning_effort),

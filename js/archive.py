@@ -65,11 +65,9 @@ def compressor(fmt: str):
 def archive_base(live: Path) -> Path | None:
     """Where `live`'s archive goes, without the compression suffix, or None
     when `live` is outside the session and log trees."""
-    try:
-        relative = Path(os.path.abspath(live)).relative_to(paths.var_dir())
-    except ValueError:
-        return None
-    if not relative.parts or relative.parts[0] not in (paths.sessions_root().name, paths.logs_root().name):
+    path, var = os.path.abspath(live), f"{paths.var_dir()}/"
+    relative = path.removeprefix(var)
+    if relative == path or relative.partition("/")[0] not in (paths.sessions_root().name, paths.logs_root().name):
         return None
     return paths.archive_root() / relative
 

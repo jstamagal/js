@@ -67,12 +67,13 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import agent_files
 
 _ROOT = Path(os.path.realpath(__file__)).parent.parent
+_DEFAULTS = _ROOT / "defaults"
 _HOME: Path | None = None
 # Whether the command line named the home with --home.
 _HOME_NAMED = False
@@ -407,7 +408,7 @@ def project_skill_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
 def defaults_dir() -> Path:
     """js's stock setup, beside the js package: a whole ``~/.js``, so
     ``cp -a defaults/* ~/.js/`` makes a home of it."""
-    return _ROOT / "defaults"
+    return _DEFAULTS
 
 
 def stock_agents_dir() -> Path:
@@ -782,19 +783,26 @@ def keybindings_file() -> Path:
     return etc_dir() / "keybindings"
 
 
+@lru_cache(maxsize=16)
+def _in_home(home: Path, name: str) -> Path:
+    """``home / name``: one Path for the places a turn asks for again and
+    again, since a Path works out its text once."""
+    return home / name
+
+
 def var_dir() -> Path:
     """Everything js writes: `sessions/`, `log/`, `cache/`, `lib/`, `archive/`."""
-    return home() / "var"
+    return _in_home(home(), "var")
 
 
 def sessions_root() -> Path:
-    return var_dir() / "sessions"
+    return _in_home(home(), "var/sessions")
 
 
 def archive_root() -> Path:
     """Rotation mirrors `var/sessions/` and `var/log/` here. Cleanup
     archives workspaces alongside them."""
-    return var_dir() / "archive"
+    return _in_home(home(), "var/archive")
 
 
 def var_lib_dir() -> Path:
@@ -828,7 +836,7 @@ def prompt_history_file() -> Path:
 
 def logs_root() -> Path:
     """Logs that belong to no chat: an unsaved run's, and js's own."""
-    return var_dir() / "log"
+    return _in_home(home(), "var/log")
 
 
 def schedule_logs_dir(home_dir: Path) -> Path:
@@ -841,7 +849,7 @@ def kill_log_file() -> Path:
 
 
 def cache_root() -> Path:
-    return var_dir() / "cache"
+    return _in_home(home(), "var/cache")
 
 
 def agent_cache_dir(agent_id: str) -> Path:
@@ -855,25 +863,25 @@ def jail_private_root() -> Path:
 
 
 def model_catalog_dir() -> Path:
-    return cache_root() / "modelsdotdev"
+    return _in_home(home(), "var/cache/modelsdotdev")
 
 
 def model_catalog_db_path() -> Path:
-    return model_catalog_dir() / "modelsdotdev.sqlite"
+    return _in_home(home(), "var/cache/modelsdotdev/modelsdotdev.sqlite")
 
 
 def model_catalog_status_path() -> Path:
-    return model_catalog_dir() / "status.json"
+    return _in_home(home(), "var/cache/modelsdotdev/status.json")
 
 
 def work_dir() -> Path:
     """The agents' workspaces: `home/<agent>/<chat>/` (`chat_work_dir`)."""
-    return home() / "home"
+    return _in_home(home(), "home")
 
 
 def tmp_root() -> Path:
     """js's scratch directory, swept of entries a day old (`js.home.sweep_tmp`)."""
-    return home() / "tmp"
+    return _in_home(home(), "tmp")
 
 
 def tmp_dir() -> Path:

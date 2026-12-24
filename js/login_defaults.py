@@ -29,7 +29,6 @@ the resolved values.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 from . import (
@@ -214,7 +213,7 @@ def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: b
     if inherit:
         default = {**_layer(cfg, "agent default"), **default}
         agent = {**_layer(cfg, "agent"), **agent}
-    return replace(cfg, layer_agent_default=default, layer_agent=agent)
+    return cfg.changed(layer_agent_default=default, layer_agent=agent)
 
 
 def with_own_effort(cfg: Any) -> Any:
@@ -223,7 +222,7 @@ def with_own_effort(cfg: Any) -> Any:
     the operator set for the chat that starts it."""
     if getattr(cfg, "layer_jsrc", None) is None:
         return cfg
-    return replace(cfg, **{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
+    return cfg.changed(**{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
                            for name in ("chat", "env", "flag", "resume", "set")})
 
 
@@ -244,7 +243,7 @@ def for_child(cfg: Any) -> Any:
     resumed = _layer(cfg, "resume")
     if not resumed:
         return cfg
-    return replace(cfg, layer_resume={}, layer_agent={**_layer(cfg, "agent"), **resumed})
+    return cfg.changed(layer_resume={}, layer_agent={**_layer(cfg, "agent"), **resumed})
 
 
 def for_turn(cfg: Any) -> Any:
@@ -265,8 +264,7 @@ def for_turn(cfg: Any) -> Any:
     settings.update(values)
     changes = turn_settings.project(settings, rows=_TURN_ROWS)
     changes["reasoning_effort"] = _norm_effort(values.get("EFFORT"))
-    return replace(
-        cfg,
+    return cfg.changed(
         **changes,
         settings=settings,
         vision_enabled=vision_enabled_for_model(

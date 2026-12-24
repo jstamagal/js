@@ -29,10 +29,11 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 
-from . import board, display, fset, messages as msgs, paths, rich_text, text_layout
+from . import board, display, fset, messages as msgs, paths, rich_text, settings_file, text_layout
 from .toolkit import task_jobs, task_tree
 from .toolkit.task_jobs import TaskJob, Worker
 
@@ -536,12 +537,8 @@ def board_line(msg) -> str:
 def short_session(path) -> str:
     """A session file's path under the js home relative to it, else under
     the home directory as `~/…`."""
-    text = str(path)
-    for base, prefix in ((str(paths.home()), ""), (str(paths.user_home()), "~/")):
-        base = base.rstrip("/")
-        if base and text.startswith(base + "/"):
-            return prefix + text[len(base) + 1:]
-    return text
+    path, home = Path(path), paths.home()
+    return str(path.relative_to(home)) if path.is_relative_to(home) else settings_file.shown(path)
 
 
 def _fragments(row: str) -> list[tuple[str, str]]:
