@@ -1447,16 +1447,9 @@ def snapshot(app: Application) -> str:
     return "\n".join(rows) + "\n"
 
 
-class capture_stdio:
+@contextlib.contextmanager
+def capture_stdio(pane: Pane):
     """Route sys.stdout/sys.stderr into ``pane`` while the app runs."""
-
-    def __init__(self, pane: Pane) -> None:
-        self._proxy = _ScreenStdout(pane, sys.__stdout__)
-
-    def __enter__(self):
-        self._saved = (sys.stdout, sys.stderr)
-        sys.stdout = sys.stderr = self._proxy
-        return self
-
-    def __exit__(self, *exc) -> None:
-        sys.stdout, sys.stderr = self._saved
+    proxy = _ScreenStdout(pane, sys.__stdout__)
+    with contextlib.redirect_stdout(proxy), contextlib.redirect_stderr(proxy):
+        yield
