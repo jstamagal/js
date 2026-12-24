@@ -4,7 +4,7 @@ defaults editor that works the same way.
 Every setting `/set` changes (`js.settings.REGISTRY`) and the /fset entries
 of the theme section, in the tabs and sections of `defaults/settings.json`,
 each with the human label, help, example and "takes effect" that
-`defaults/settings_ui.json` writes for it. A row shows the value js uses
+`defaults/etc/settings_ui.json` writes for it. A row shows the value js uses
 here and where it comes from: stock, the home's settings.json or jsrc, a
 project's files, or the environment. A change is written to the home's
 `settings.json` at once (`js.settings_file.update`); `r` takes a row back
@@ -79,9 +79,9 @@ _MODEL_SETTINGS = frozenset({"MODEL", "OBSERVER_MODEL", "COMPACTION_EXTERNAL_MOD
 
 @functools.cache
 def ui() -> dict:
-    """`defaults/settings_ui.json`: the tabs, sections and settings as the
+    """`defaults/etc/settings_ui.json`: the tabs, sections and settings as the
     Settings tab words them."""
-    path = paths.find(UI_FILE) or paths.defaults_dir() / UI_FILE
+    path = paths.find(UI_FILE) or paths.stock_etc_dir() / UI_FILE
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 

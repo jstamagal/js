@@ -26,8 +26,8 @@ def layers(tmp_path, monkeypatch):
 @pytest.mark.parametrize('agent', [None, 'active'])
 def test_verify_ignores_shadowed_invalid_stock_manifest(layers, agent):
     stock, profile, _ = layers
-    _write(stock / 'agents/active/agent.yaml', 'tools: invalid\n')
-    _write(stock / 'agents/active/01-prompt.md', 'stock prompt')
+    _write(stock / 'etc/agents/active/agent.yaml', 'tools: invalid\n')
+    _write(stock / 'etc/agents/active/01-prompt.md', 'stock prompt')
     _write(profile / 'etc/agents/active/agent.yaml', 'tools: [read:eager]\n')
     _write(profile / 'etc/agents/active/01-prompt.md', 'home prompt')
     assert verify(agent) == []
@@ -36,8 +36,8 @@ def test_verify_ignores_shadowed_invalid_stock_manifest(layers, agent):
 @pytest.mark.parametrize('agent', [None, 'active'])
 def test_verify_reports_an_empty_higher_directory_that_replaces_the_agent(layers, agent):
     stock, profile, _ = layers
-    _write(stock / 'agents/active/agent.yaml', 'tools: [read:eager]\n')
-    _write(stock / 'agents/active/01-prompt.md', 'stock prompt')
+    _write(stock / 'etc/agents/active/agent.yaml', 'tools: [read:eager]\n')
+    _write(stock / 'etc/agents/active/01-prompt.md', 'stock prompt')
     (profile / 'etc/agents/active').mkdir(parents=True)
     errors = verify(agent)
     assert len(errors) == 1
@@ -56,7 +56,7 @@ def test_verify_reports_an_agent_that_is_only_an_empty_directory(layers, agent):
 @pytest.mark.parametrize('agent', [None, 'active'])
 def test_verify_reports_invalid_effective_home_manifest(layers, agent):
     stock, profile, _ = layers
-    _write(stock / 'agents/active/agent.yaml', 'tools: [read:eager]\n')
+    _write(stock / 'etc/agents/active/agent.yaml', 'tools: [read:eager]\n')
     effective = _write(profile / 'etc/agents/active/agent.yaml', 'tools: invalid\n')
     _write(profile / 'etc/agents/active/01-prompt.md', 'home prompt')
     errors = verify(agent)

@@ -424,7 +424,7 @@ def test_show_prints_what_the_model_is_sent(chat, capsys, name):
 
 
 def test_edit_changes_the_description_the_model_gets(chat, tmp_path, monkeypatch):
-    stock = paths.defaults_dir() / "tool_descriptions" / "shell.md"
+    stock = paths.stock_etc_dir() / "tool_descriptions" / "shell.md"
     stock_text = stock.read_text()
     editor = tmp_path / "editor"
     editor.write_text('#!/bin/sh\nsed -i "1i EDITED-BY-TEST" "$1"\n')
@@ -452,7 +452,7 @@ def test_an_edit_that_breaks_the_description_is_set_aside_and_the_old_one_kept(c
     editor.write_text('#!/bin/sh\nsed -i "/^### timeout/,\\$d" "$1"\n')
     editor.chmod(editor.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("VISUAL", str(editor))
-    stock_text = (paths.defaults_dir() / "tool_descriptions" / "shell.md").read_text()
+    stock_text = (paths.stock_etc_dir() / "tool_descriptions" / "shell.md").read_text()
 
     said = chat.run("/tools edit shell")
 

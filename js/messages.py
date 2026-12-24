@@ -697,7 +697,7 @@ COST_UNPRICED = Message("no price")
 COST_PARTLY_PRICED = Message("{cost} + {calls} with no price")
 # The session summary (`js.session_summary`): the box /stats and the REPL's
 # exit print, and the lines a -p -d run ends with. Every glyph, word and
-# layout is here; defaults/fset colours them with the COLOR_SUMMARY_* roles.
+# layout is here; defaults/etc/fset colours them with the COLOR_SUMMARY_* roles.
 SUMMARY_TOP = Message("┌──────[ js session ]──────────────────────---─--──-- -- -   -", banner=False)
 SUMMARY_DIVIDER = Message("├──────[ models ]──────────---─--──-- -- -", banner=False)
 SUMMARY_BOTTOM = Message("└──────────────────────────────────────────---─--──-- -- -   -", banner=False)
@@ -917,7 +917,7 @@ GENERATE_PROMPT = Message("prompt or spoken script, - for stdin")
 GENERATE_OUTPUT = Message("file to create, or - for stdout")
 GENERATE_FORMAT = Message("output format, inferred from -o when possible")
 GENERATE_DRY_RUN = Message("show request and destination without calling an endpoint")
-GENERATE_AGENT = Message("writer agent by its full name, e.g. media-agents/h3-image")
+GENERATE_AGENT = Message("writer agent by its full name, e.g. media/h3-image")
 GENERATE_ENHANCE_MODEL = Message("writer provider/model")
 GENERATE_ENHANCE_URL = Message("writer endpoint, independent of -u")
 GENERATE_IMAGE = Message("source image")

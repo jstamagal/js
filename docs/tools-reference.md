@@ -1,7 +1,7 @@
 # Tools Reference
 
 This file describes the public tool surface. The exact model-facing contract
-text lives in `defaults/tool_descriptions/*.md`, cut to what the model can
+text lives in `defaults/etc/tool_descriptions/*.md`, cut to what the model can
 act on.
 
 ## Core Filesystem Tools
@@ -480,7 +480,7 @@ the directory (the first 50), and which declared tools were loaded or are
 unavailable. Microcompaction does not clear a `<skill_content>` result.
 A skill whose frontmatter sets `disable-model-invocation: true` is user-only:
 it is not listed, the tool refuses it and the user loads it with `/skill <name>`
-in the REPL. The built-in skills in `defaults/skills/` are the lowest layer. A
+in the REPL. The built-in skills in `defaults/lib/skills/` are the lowest layer. A
 skill named in `SKILLS_DISABLED` is not listed and the tool refuses it like an
 unknown name. A skill's `name` should be lowercase letters, digits and single
 hyphens, at most 64 characters, and match its directory; one that breaks either
@@ -556,7 +556,7 @@ It returns each file written (one absolute path per line), `job ID` for
 `submit_only`, the text of a transcript or voice list without `output`, or
 the request as JSON with `dry_run`; then `cost $X` when the provider reports
 a cost, as the command prints it. `writer` names a prompt writer under
-`media-agents/` (`h3-image` or `media-agents/h3-image`); any other agent is
+`media/` (`h3-image` or `media/h3-image`); any other agent is
 refused. Without `writer`, `enhance` picks the stock writer for the target
 (`generate_writer.stock_writer`). When ^C cancels the turn, the call's HTTP
 connections are shut down (`generate_http.Network`) and it returns

@@ -275,8 +275,8 @@ def test_a_bad_time_is_refused(machine):
 
 def test_the_stock_templates_ship():
     for name in ("service", "timer", "cron"):
-        assert (paths.defaults_dir() / "schedule" / name).read_text().strip()
-    assert os.access(paths.defaults_dir() / "schedule", os.R_OK)
+        assert (paths.stock_etc_dir() / "schedule" / name).read_text().strip()
+    assert os.access(paths.stock_etc_dir() / "schedule", os.R_OK)
 
 
 def test_an_unreadable_crontab_leaves_systemd_listing_and_remove_working(machine, capsys):

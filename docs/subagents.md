@@ -7,7 +7,7 @@ tool, and a finished result comes back to it on its own. It does not wait on
 them (except in a `-p` run with `SUBAGENT_WAKE` off), so the operator can
 talk to it while they run.
 
-Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
+Agents are created using prompt directories under `defaults/etc/agents/` (for bundled agents)
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
 declaring `tools:` (`NAME:modifier` entries, see
 [tool-system.md](tool-system.md)) and optional `description:`, `model:`,
@@ -17,7 +17,7 @@ declaring `tools:` (`NAME:modifier` entries, see
 
 An agent's place decides who runs it:
 
-- `subagents/` (stock `defaults/agents/subagents/`, and a `subagents/`
+- `subagents/` (stock `defaults/etc/agents/subagents/`, and a `subagents/`
   directory in the home's or a project's agents) holds the only agents
   another agent may start. A `task` call runs one of these and no other
   (`subagents.callable_agent`); naming any other agent is refused with an
@@ -28,10 +28,11 @@ An agent's place decides who runs it:
   `subagents/`, globs allowed) and its `task` tool lists and starts only
   those; any other name is refused with an ERROR. Without the key, every
   agent under `subagents/` is open; without `task` on its tool list, none is.
-- `media-agents/` holds the prompt writers of media generation. Only
+- `media/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js
-  cleanup`) and `util/commit` (`js --commit`).
+  cleanup`), `util/commit` (`js --commit`) and `util/swarm-watcher`
+  (`jswarm -W MODEL`).
 - Every other agent (`defaultagent`, `slim`, the home's personas and
   benchmarks) is for the operator: `js -a`, `/agent`, `js --bench`. No agent
   is a tool.
@@ -131,7 +132,7 @@ Each child says when it starts and when it ends, one line each, on stderr in
 `-p` and in the REPL's scrollback, whatever `TOOLS_DISPLAY` is:
 
 ```
-*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-5 effort medium  window 4
+*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-6 effort medium  window 4
 *** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
 ```
 
@@ -213,12 +214,12 @@ There are no typed worker classes like `research`, `commit`, or
 What exists today:
 
 - `task`: generic subagent runner.
-- prompt-directory agents under stock `defaults/agents/`, global
+- prompt-directory agents under stock `defaults/etc/agents/`, global
   `~/.js/etc/agents/` and project `.js/etc/agents/`.
-- bundled prompt dirs in `defaults/agents/`: `defaultagent` and `slim` at the
-  top; `subagents/` (the agents `task` runs); `media-agents/` (the media prompt writers of `js
+- bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
+  top; `subagents/` (the agents `task` runs); `media/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
-  --commit`, `util/cleanup` for `js cleanup`).
+  --commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
 - `js cleanup` runs its rules as code, then the `util/cleanup` agent only to
   describe archived work and settle the checkouts the rules left.
 

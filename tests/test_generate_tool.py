@@ -53,29 +53,29 @@ def test_arguments_map_to_the_command_line_with_paths_from_the_call_directory(tm
     assert line == [
         "--i2v", "--prompt=-a dash is text", "--model=xai/grok-imagine-video", "--param-json=seed=7",
         '--param-json=style={"a": 1}', f"--output={tmp_path / 'clip.mp4'}",
-        "--agent=media-agents/grok-video", f"--ref={tmp_path / 'ref.png'}", "--ref=https://cdn.test/r.png",
+        "--agent=media/grok-video", f"--ref={tmp_path / 'ref.png'}", "--ref=https://cdn.test/r.png",
         f"--first-frame={tmp_path / 'first.png'}", f"--keyframe=2.5={tmp_path / 'key.png'}", "--no-audio",
         "--duration=4",
     ]
     a = generate_cli.read_args(line)
     assert (a.op, a.kind, a.prompt, a.audio, a.duration) == ("i2v", "video", "-a dash is text", False, 4.0)
-    assert a.agent == "media-agents/grok-video" and a.enhance
+    assert a.agent == "media/grok-video" and a.enhance
     assert a.params == {"seed": 7, "style": {"a": 1}}
     assert a.first_frame == str(tmp_path / "first.png")
 
 
-@pytest.mark.parametrize("writer", ["defaultagent", "subagents/coder", "util/cleanup", "media-agents/nope"])
-def test_a_writer_outside_media_agents_is_refused(tool, tmp_path, writer):
+@pytest.mark.parametrize("writer", ["defaultagent", "subagents/coder", "util/cleanup", "media/nope"])
+def test_a_writer_outside_media_is_refused(tool, tmp_path, writer):
     text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "writer": writer, "dry_run": True},
                      ToolContext(cwd=tmp_path))
-    assert text.startswith("ERROR:") and "media-agents/" in text
+    assert text.startswith("ERROR:") and "media/" in text
 
 
 def test_a_dry_run_names_the_stock_writer_for_the_target(tool, tmp_path):
     text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "url": "http://minimax-h3-image@localhost/v1",
                             "enhance_url": "http://qwen@localhost/v1", "dry_run": True}, ToolContext(cwd=tmp_path))
     preview = json.loads(text)
-    assert preview["writer"]["agent"] == "media-agents/h3-image"
+    assert preview["writer"]["agent"] == "media/h3-image"
     assert preview["outputs"] == [str(tmp_path / "out.png")]
 
 

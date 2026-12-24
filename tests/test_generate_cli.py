@@ -321,9 +321,9 @@ def test_default_h3_writer_is_overridable(monkeypatch, tmp_path, capsys):
     args = ("--t2i", "-u", "http://minimax-h3-image@localhost/v1", "-p", "owl", "--dry-run",
             "--enhance-url", "http://qwen@localhost/v1")
     assert run(*args) == 0
-    assert json.loads(capsys.readouterr().out)["writer"]["agent"] == "media-agents/h3-image"
-    assert run(*args, "-a", "media-agents/media-writer") == 0
-    assert json.loads(capsys.readouterr().out)["writer"]["agent"] == "media-agents/media-writer"
+    assert json.loads(capsys.readouterr().out)["writer"]["agent"] == "media/h3-image"
+    assert run(*args, "-a", "media/media-writer") == 0
+    assert json.loads(capsys.readouterr().out)["writer"]["agent"] == "media/media-writer"
 
 
 @pytest.mark.parametrize("kind, target, agent", [
@@ -344,14 +344,14 @@ def test_default_h3_writer_is_overridable(monkeypatch, tmp_path, capsys):
     ("sfx", "eleven_text_to_sound_v2", "elevenlabs-sfx"),
 ])
 def test_stock_writer_follows_kind_and_model_family(kind, target, agent):
-    assert generate_writer.stock_writer(kind, target) == f"media-agents/{agent}"
+    assert generate_writer.stock_writer(kind, target) == f"media/{agent}"
 
 
-def test_every_stock_writer_resolves_under_media_agents():
+def test_every_stock_writer_resolves_under_media():
     from js import paths, persona
     for agent in {row[2] for row in generate_writer.WRITERS} | {"media-writer"}:
-        name = f"media-agents/{agent}"
-        assert paths.agent_dirs(name) == (paths.defaults_dir() / "agents" / "media-agents" / agent,)
+        name = f"media/{agent}"
+        assert paths.agent_dirs(name) == (paths.stock_agents_dir() / "media" / agent,)
         assert persona.load_agent_prompt_spec(name, paths.agent_roots(), env=False).system.strip()
 
 
@@ -369,7 +369,7 @@ def test_writer_brief_carries_switches_and_family_writer(monkeypatch, tmp_path):
     assert brief["loop"] is True and brief["duration"] == 5
     assert "instrumental" not in brief
     assert generate_writer.persona.load_agent_prompt_spec(
-        "media-agents/elevenlabs-sfx", generate_writer.paths.agent_roots(), env=False).system.strip()[:40] in system
+        "media/elevenlabs-sfx", generate_writer.paths.agent_roots(), env=False).system.strip()[:40] in system
 
 
 def test_official_h3_turbo_workflow_inputs(tmp_path, monkeypatch, capsys):
@@ -464,7 +464,7 @@ def test_h3_writers_hold_the_notation_the_models_read():
     for name, tokens in (("h3-image", ("<Picture 1>", "<Subject 1>")),
                          ("h3-video", ("integrated_multimodal_description:", "overall_soundscape:",
                                        "non_diegetic_music:", "<d>[English]", "subject_definitions"))):
-        system = persona.load_agent_prompt_spec(f"media-agents/{name}", paths.agent_roots(), env=False).system
+        system = persona.load_agent_prompt_spec(f"media/{name}", paths.agent_roots(), env=False).system
         assert all(token in system for token in tokens)
         assert "!{" not in system
 

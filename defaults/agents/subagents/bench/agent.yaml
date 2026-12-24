@@ -1,9 +1,0 @@
-description: "Run test X on model or engine Y on the GPUs: speed runs (tok/s) and model-output tests (site, game, image). Files the results ungraded; grading goes to judge."
-kind: subagent
-model: cpa/claude-opus-5-5
-reasoning: medium
-tools:
-  - jev:eager
-  - read:eager
-  - kernel:eager
-  - toolbox:eager

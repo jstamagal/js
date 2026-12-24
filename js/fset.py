@@ -8,11 +8,11 @@ entries are:
   palette    `PALETTE_00` .. `PALETTE_98`: the mIRC 99-colour palette, each
              slot a `#rrggbb` js sends as 24-bit colour.
   colours    `COLOR_<ROLE>`: what each part of the screen is drawn in, a
-             palette slot in `defaults/fset`.
+             palette slot in `defaults/etc/fset`.
   THEME      a palette under the entries the operator set: the file
-             `~/.js/etc/themes/<THEME>`, else the built-in `defaults/themes/<THEME>`.
+             `~/.js/etc/themes/<THEME>`, else the built-in `defaults/etc/themes/<THEME>`.
              None by default.
-  HOST_COLOR this box's colour; `defaults/fset` points the prompt, the speaker
+  HOST_COLOR this box's colour; `defaults/etc/fset` points the prompt, the speaker
              marks and the status bar's accent at it.
   CODE_STYLE the Pygments style code is highlighted in.
   TURN_RULE  the line the REPL draws after each turn, one of `TURN_RULES`.
@@ -24,7 +24,7 @@ typed or in a file; `name_for` gives the name it is held, printed and saved
 under.
 
 An entry's value is the operator's (an `fset` line in a jsrc, or typed), else
-the theme's, else the default (`defaults/fset`). A theme sets palette slots only.
+the theme's, else the default (`defaults/etc/fset`). A theme sets palette slots only.
 
 A format is literal text, colour codes, the banner glyph and holes. An event
 hands its format one line of text, split on single spaces into words
@@ -70,7 +70,7 @@ from . import (
 from .control_sequences import SGR
 
 PALETTE_SIZE = 99
-PACKAGE_FSET = paths.defaults_dir() / "fset"
+PACKAGE_FSET = paths.stock_etc_dir() / "fset"
 
 
 RESET = "\x1b[0m"
@@ -78,7 +78,7 @@ BOLD = "\x1b[1m"
 # How a run's colour says bold (`%{*NAME}`): "bold #rrggbb".
 BOLD_STYLE = "bold"
 
-# Every colour role; `defaults/help/fset.txt` says what each paints.
+# Every colour role; `defaults/etc/help/fset.txt` says what each paints.
 ROLES: tuple[str, ...] = (
     "COLOR_BACKGROUND", "COLOR_DIM", "COLOR_USER", "COLOR_USER_MARK", "COLOR_AGENT",
     "COLOR_AGENT_MARK", "COLOR_WARN", "COLOR_ERROR", "COLOR_OK", "COLOR_TOOL",
@@ -171,7 +171,7 @@ def _entries(path: Path) -> dict[str, str]:
 
 
 def defaults() -> dict[str, str]:
-    """The entries `defaults/fset` sets: the palette, THEME and the formats that are
+    """The entries `defaults/etc/fset` sets: the palette, THEME and the formats that are
     not their message's own text."""
     return _entries(paths.find("fset") or PACKAGE_FSET)
 

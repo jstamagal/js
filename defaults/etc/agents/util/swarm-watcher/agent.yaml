@@ -1,0 +1,2 @@
+description: Judges whether a swarm met its goal each time it goes quiet, and ends the run or posts the next step. Run by `jswarm -W MODEL`, on that model.
+kind: stage

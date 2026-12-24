@@ -13,7 +13,7 @@ from js import paths, secret_patterns
 
 ROOT = Path(__file__).resolve().parent.parent
 ENVCTX = ROOT / "tools" / "envctx.c"
-STOCK = ROOT / "defaults" / "secret-patterns"
+STOCK = ROOT / "defaults" / "etc" / "secret-patterns"
 
 needs_cc = pytest.mark.skipif(shutil.which("cc") is None, reason="no C compiler for envctx")
 

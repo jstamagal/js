@@ -2,7 +2,7 @@
 effects through `js generate`'s own pipeline (`js.generate_cli`). Each
 parameter is one `js generate` option; a call is that command line, parsed
 and run as the command runs it, prompt writers (the agents under
-`media-agents/`) included."""
+`media/`) included."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .presentation import Presentation
 # when true, `flag` the option or its --no- form, `file`/`files` a local
 # path resolved against the call's directory (a URL as given), `output` the
 # same for a written path, `keyframes` SEC=FILE with FILE resolved, `json`
-# one KEY=JSON per key, `writer` a name under media-agents/.
+# one KEY=JSON per key, `writer` a name under media/.
 PARAMETERS: dict[str, tuple[str, str, str]] = {
     "prompt": ("--prompt", "string", "text"),
     "model": ("--model", "string", "text"),

@@ -5,7 +5,7 @@
     "model": {
       "_comment": "The model the main agent runs and how hard it thinks.",
       "_MODEL": "The model js talks to when you don't pass -m, written provider/model. The provider part is the name of a login in ~/.js/etc/auth/logins.toml or a provider js knows. A bare model name with no provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an OpenAI-compatible endpoint.",
-      "MODEL": "cpa/claude-opus-5-5",
+      "MODEL": "cpa/claude-opus-5-6",
       "_EFFORT": "Thinking effort word, sent as typed: one of the words below or any other word. A model js recognizes may take a ladder word as its nearest effort; the run line shows what was sent. Clear with `set -EFFORT`. A subagent's agent.yaml reasoning beats this and the effort it inherits from its parent; only a task call's reasoning beats it.",
       "EFFORT": "medium",
       "_MODEL_ROLES": "A model per kind of job, by role name: default, which is MODEL; smol, for chat titles, summaries and commit messages; vision, fast, slow, task-fast, task-medium, task-high, visual-design, or any name of your own. Each value is provider/model, or {\"model\": \"provider/model\", \"effort\": \"high\"}. A role left out falls back: smol to fast to default, the rest to default. js --login's Roles tab edits it; code asks js.model_roles.",
@@ -191,7 +191,7 @@
   "look": {
     "_comment": "How js draws on your terminal. A change here reaches every running agent at once.",
     "theme": {
-      "_comment": "The theme and the /fset entries that are not a colour, a palette slot or a format. Their stock values are in defaults/fset; `/help fset NAME` says what each does."
+      "_comment": "The theme and the /fset entries that are not a colour, a palette slot or a format. Their stock values are in defaults/etc/fset; `/help fset NAME` says what each does."
     },
     "show": {
       "_comment": "How much of each turn the screen shows.",

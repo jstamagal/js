@@ -845,7 +845,7 @@ def test_what_fails_in_a_child_is_recorded_in_its_own_chat(monkeypatch, tmp_path
 def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:
     """A stock-like root and a home-like root, each with agents in and out of subagents/."""
     stock, home = tmp_path / "stock", tmp_path / "home" / ".js" / "etc" / "agents"
-    for root, names in ((stock, ("defaultagent", "slim", "util/cleanup", "util/commit", "media-agents/h3-image",
+    for root, names in ((stock, ("defaultagent", "slim", "util/cleanup", "util/commit", "media/h3-image",
                                  "subagents/coder")),
                         (home, ("persona", "benchmarks/web-art", "subagents/mine"))):
         for name in names:
@@ -856,7 +856,7 @@ def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:
     return stock, home
 
 
-@pytest.mark.parametrize("agent_id", ["defaultagent", "slim", "util/cleanup", "util/commit", "media-agents/h3-image",
+@pytest.mark.parametrize("agent_id", ["defaultagent", "slim", "util/cleanup", "util/commit", "media/h3-image",
                                       "persona", "benchmarks/web-art", "subagents/missing", "../defaultagent",
                                       "subagents/../defaultagent"])
 @pytest.mark.parametrize("async_dispatch", [False, True])
