@@ -41,6 +41,7 @@ from .. import (
     swarm,
     turn_settings as _turn_settings,
 )
+from ..capped_process import truncation_marker
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
 from ..session_catalog import agent_left, last_stamp, record_session_start
@@ -761,7 +762,7 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
     # runtime rewrites its own max_tool_result_bytes mid-turn.
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
-    marker = f"\n[truncated: TOOL_RESULT_MAX ({cap}) reached]"
+    marker = f"\n{truncation_marker(cap, 'TOOL_RESULT_MAX')}"
     if told and cap:
         # The digest comes out of its share, when it leaves the answer most of it.
         told = told if byte_size(told) + 2 <= cap // 4 else ""

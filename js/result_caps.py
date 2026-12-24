@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Any
 
 from . import imagefit, tool_result_messages, toolkit as T
+from .capped_process import truncation_marker
 from .media import IMAGE_RESULT_PREFIX
 from .text_bytes import byte_size, cap_text, elide, fits, well_formed
 from .toolkit.core import Output, ToolContext, ToolResult
@@ -320,10 +321,10 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     tool's, pi_read's paged text) is not held to inline_cap: past cap_bytes
     its text is spilled the same way.
 
-    Original contract below: clip to the byte cap, leaving a visible marker when the slice
-    actually shortens it — same wording the subagent layer uses (subagents.py) so a
-    truncated leaf result never looks like the tool simply stopped early. A cap of
-    0 or less means unlimited (matches the settings convention)."""
+    Original contract below: clip to the byte cap, leaving a visible marker when
+    the slice actually shortens it, so a truncated leaf result never looks like
+    the tool simply stopped early. A cap of 0 or less means unlimited (matches
+    the settings convention)."""
     limits = context if context is not None else T.STOCK_CONTEXT   # of the context running the call
     if isinstance(result, ToolResult):
         result = _without_notice_marks(_well_formed_result(_text_blobs_as_text(result)))
@@ -336,7 +337,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
             if spilled is not result:
                 # Its notice stays whole even past a cap too small to hold it.
                 return spilled
-            marker = f'\n[truncated: TOOL_RESULT_MAX ({cap_bytes}) reached]'
+            marker = f"\n{truncation_marker(cap_bytes, 'TOOL_RESULT_MAX')}"
             return _dehydrate_capped_result(result, cap_bytes, marker)
         return result
     if not isinstance(result, str):
@@ -356,7 +357,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
         result = spill_oversized_result(result, inline_cap, registry=getattr(context, "tool_registry", None),
                                         spill_dir=getattr(context, "tool_results_dir", None))
     if cap_bytes > 0:
-        result = cap_result_text(result, cap_bytes, f'\n[truncated: TOOL_RESULT_MAX ({cap_bytes}) reached]')
+        result = cap_result_text(result, cap_bytes, f"\n{truncation_marker(cap_bytes, 'TOOL_RESULT_MAX')}")
     return Output(result) if is_content and not isinstance(result, Output) else result
 
 
@@ -413,7 +414,7 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     sizes = [_result_size(r) for r in results]
     if sum(sizes) <= cap_bytes:
         return results
-    marker = f'\n[truncated: PARALLEL_RESULTS_MAX ({cap_bytes}) reached]'
+    marker = f"\n{truncation_marker(cap_bytes, 'PARALLEL_RESULTS_MAX')}"
     allowance = _fair_share_ceiling(sizes, cap_bytes)
     capped: list[Any] = []
     for result, size in zip(results, sizes, strict=True):
