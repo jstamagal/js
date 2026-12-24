@@ -39,7 +39,6 @@ import contextlib
 import errno
 import fcntl
 import functools
-import itertools
 import json
 import os
 import re
@@ -264,9 +263,10 @@ def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
     runs = Path(parent_chat) / paths.AGENTS_DIR
-    taken = set(os.listdir(runs)) if runs.is_dir() else set()
-    free = next(number for number in itertools.count(1) if paths.subagent_run(agent, number) not in taken)
-    return _claimed(_claim_first(lambda number: paths.subagent_dir(parent_chat, agent, number), free))
+    own = f"{paths.agent_slug(agent)}-"
+    taken = [int(number) for name in (os.listdir(runs) if runs.is_dir() else ())
+             if (number := name.removeprefix(own)) != name and number.isdecimal()]
+    return _claimed(_claim_first(lambda number: paths.subagent_dir(parent_chat, agent, number), max(taken, default=0) + 1))
 
 
 def named(folder: Path, name: str | Path) -> Path:
