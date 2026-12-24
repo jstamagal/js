@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import http
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -319,14 +320,16 @@ def test_an_anthropic_stream_without_message_start_still_completes(monkeypatch):
 
 def test_tool_lists_python_calls_equal_each_go_out_as_they_are():
     sent = []
+    deep = '{"n": ' * 2100 + "1" + "}" * 2100
     for schema in ({"default": 1, "type": "integer"}, {"default": True, "type": "integer"},
-                   {"default": 1.0, "type": "integer"}, {"type": "integer", "default": 1}):
+                   {"default": 1.0, "type": "integer"}, {"type": "integer", "default": 1},
+                   {"default": http.HTTPStatus.OK}, json.loads(deep)):
         tools = [{"type": "function", "function": {"name": "t", "parameters": {"n": schema}}}]
         provider = chat_completions.ChatProvider(base_url="http://x/v1", api_key="k", headers={}, http_client=object())
         body = asyncio.run(provider._body("m", [ai.user_message("q")], model_client.tool_specs_to_ai_tools(tools), None))
         sent.append(json.dumps(json.loads(body)["tools"][0]["function"]["parameters"]["n"]))
     assert sent == ['{"default": 1, "type": "integer"}', '{"default": true, "type": "integer"}',
-                    '{"default": 1.0, "type": "integer"}', '{"type": "integer", "default": 1}']
+                    '{"default": 1.0, "type": "integer"}', '{"type": "integer", "default": 1}', '{"default": 200}', deep]
 
 
 def _chat_reply():

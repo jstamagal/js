@@ -132,10 +132,17 @@ def _json(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
+def _tools_json(tools: Any) -> bytes:
+    """The JSON of a tool list, kept: a chat sends the same one with every
+    request, and so do the workers it starts."""
+    try:
+        return _unpacked_json(marshal.dumps(tools))
+    except ValueError:  # marshal takes no enum member, and nothing 2000 deep, as a server's schema may be
+        return _json(tools)
+
+
 @functools.lru_cache(4)
-def _tools_json(packed: bytes) -> bytes:
-    """The JSON of a marshalled tool list: a chat sends the same one with
-    every request, and so do the workers it starts."""
+def _unpacked_json(packed: bytes) -> bytes:
     return _json(marshal.loads(packed))
 
 
@@ -222,7 +229,7 @@ class ChatProvider:
             head["service_tier"] = fields.pop("service_tier")
         body = {**head, "messages": None, **{name: fields[name] for name in sorted(fields)}, **extra}
         written = [(name, b"[%b]" % await self._written(messages) if name == "messages" and value is None
-                    else _tools_json(marshal.dumps(value)) if name == "tools" else _json(value)) for name, value in body.items()]
+                    else _tools_json(value) if name == "tools" else _json(value)) for name, value in body.items()]
         return b"{%b}" % b",".join(b"%b:%b" % (_json(name), value) for name, value in written)
 
     async def _written(self, messages: list[ai.messages.Message]) -> bytes:
