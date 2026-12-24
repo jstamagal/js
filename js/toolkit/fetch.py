@@ -78,18 +78,8 @@ def _html_to_text(raw: str, base_url: str) -> str:
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     text = absolutize(text, base_url)
-    lines = [line.strip() for line in text.splitlines()]
-    compact: list[str] = []
-    blank = False
-    for line in lines:
-        if not line:
-            if not blank:
-                compact.append("")
-            blank = True
-        else:
-            compact.append(line)
-            blank = False
-    return "\n".join(compact).strip()
+    lines = "\n".join(line.strip() for line in text.splitlines())
+    return re.sub(r"\n{3,}", "\n\n", lines).strip()
 
 
 # What may land in RAM for an INLINE result. A saved download is a different
@@ -246,28 +236,22 @@ def _set_header(headers: dict[str, str], name: str, value: str) -> None:
 
 
 def _normalize_headers(headers: Any, user_agent: str) -> dict[str, str] | str:
-    normalized: dict[str, str] = {}
     if headers is None:
-        pass
-    elif isinstance(headers, Mapping):
-        for key, value in headers.items():
-            name = str(key).strip()
-            text = "" if value is None else str(value).strip()
-            if not name or "\r" in name or "\n" in name or "\r" in text or "\n" in text:
-                return "ERROR: headers must not contain empty names or newlines"
-            _set_header(normalized, name, text)
+        headers = {}
+    if isinstance(headers, Mapping):
+        pairs = [[str(key), "" if value is None else str(value)] for key, value in headers.items()]
     elif isinstance(headers, (list, tuple)):
-        for item in headers:
-            if not isinstance(item, str) or ":" not in item:
-                return "ERROR: headers list entries must be strings like 'Name: value'"
-            name, value = item.split(":", 1)
-            name = name.strip()
-            value = value.strip()
-            if not name or "\r" in name or "\n" in name or "\r" in value or "\n" in value:
-                return "ERROR: headers must not contain empty names or newlines"
-            _set_header(normalized, name, value)
+        pairs = [item.split(":", 1) if isinstance(item, str) else [] for item in headers]
     else:
         return "ERROR: headers must be a mapping or a list of 'Name: value' strings"
+    normalized: dict[str, str] = {}
+    for pair in pairs:
+        if len(pair) != 2:
+            return "ERROR: headers list entries must be strings like 'Name: value'"
+        name, value = (part.strip() for part in pair)
+        if not name or re.search(r"[\r\n]", name + value):
+            return "ERROR: headers must not contain empty names or newlines"
+        _set_header(normalized, name, value)
     if not any(key.lower() == "user-agent" for key in normalized):
         normalized["User-Agent"] = user_agent
     return normalized
@@ -340,14 +324,9 @@ def _format_payload(
         # content-addressed name, preview, and pointer as every other large tool
         # result. Prefer the ordinary inline cap when it is the tighter bound;
         # this also prevents the runtime from spilling the pointer a second time.
-        hard_cap = max(0, int(context.max_tool_result_bytes))
-        inline_cap = max(0, int(getattr(context, "max_tool_result_inline_bytes", 0) or 0))
-        spill_cap = inline_cap if inline_cap and (not hard_cap or inline_cap < hard_cap) else hard_cap
-        limit_name = (
-            "TOOL_RESULT_INLINE_MAX"
-            if spill_cap == inline_cap and inline_cap
-            else "TOOL_RESULT_MAX"
-        )
+        caps = ((int(getattr(context, "max_tool_result_inline_bytes", 0) or 0), "TOOL_RESULT_INLINE_MAX"),
+                (int(context.max_tool_result_bytes), "TOOL_RESULT_MAX"))
+        spill_cap, limit_name = min((cap for cap in caps if cap[0] > 0), default=(0, "TOOL_RESULT_MAX"))
         return spill_oversized_result(text, spill_cap, limit_name=limit_name, force=True,
                                       registry=context.tool_registry, spill_dir=context.tool_results_dir)
     return text

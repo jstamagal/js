@@ -201,20 +201,12 @@ def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
     return parsed
 
 
+_JSON_KINDS = {type(None): "null", bool: "boolean", dict: "object", list: "array", str: "string",
+               int: "number", float: "number"}
+
+
 def _json_kind(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, dict):
-        return "object"
-    if isinstance(value, list):
-        return "array"
-    if isinstance(value, str):
-        return "string"
-    if isinstance(value, (int, float)):
-        return "number"
-    return type(value).__name__
+    return _JSON_KINDS[type(value)]
 
 
 def _key(name: str, context: ToolContext) -> str | None:
