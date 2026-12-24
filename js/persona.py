@@ -28,7 +28,7 @@ from . import (
 )
 from .agent_files import AGENT_MANIFEST
 from .cli_options import current
-from .promptexpand import Confinement, expand_prompt, session_variables
+from .promptexpand import Confinement, Values, expand_prompt, has_directives, session_variables
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
@@ -565,7 +565,7 @@ def has_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> bool:
     return any(path.suffix == ".md" and agent_files.is_benchmark_file(path) for path in _prompt_files(prompts_dir))
 
 
-def _confinement(text: str, parts, cfg, environ: dict[str, str]) -> Confinement | None:
+def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
     """How the directives of ``text`` that the run's own tools could have
     written are resolved under `js -C`: inside the jail. Those are the
     directives in each of ``parts`` whose origin is a file the jail lets
@@ -635,6 +635,10 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
     the `PromptPart`s ``text`` was joined from: under `js -C` the directives
     of a part the jail's tools can write are resolved inside the jail
     (`_confinement`)."""
+    # The chat's workspace is claimed here, whether or not the text names it.
+    work = str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None)))
+    if not has_directives(text):
+        return text
     allow_code = bool(getattr(cfg, "allow_inline_code", False))
     timeout_s = int(settings.knob_attr(cfg, "inline_code_timeout_s", "INLINE_CODE_TIMEOUT"))
     max_output_bytes = int(settings.knob_attr(cfg, "max_bash_output_bytes", "SHELL_OUTPUT_MAX"))
@@ -642,14 +646,14 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
     # commands in, which is SHELL_PROGRAM, not the operator's $SHELL.
     program = str(settings.knob(getattr(cfg, "settings", None), "SHELL_PROGRAM"))
     given = {
-        "JS_SHELL": shutil.which(program) or program,
+        "JS_SHELL": lambda: shutil.which(program) or program,
         "JS_HOME": str(paths.home()),
-        "JS_WORK": str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None))),
+        "JS_WORK": work,
         # JS_ROOT is where js itself is: the directory holding the js package,
         # defaults/ and tools/, so a prompt reaches `$JS_ROOT/tools/envctx.c`
         # wherever js is installed.
-        "JS_ROOT": str(Path(__file__).resolve().parents[1]),
-        secret_patterns.ENV_VAR: str(secret_patterns.patterns_file()),
+        "JS_ROOT": str(paths.defaults_dir().parent),
+        secret_patterns.ENV_VAR: lambda: str(secret_patterns.patterns_file()),
     }
     with jailed_git.shell_prefix(Path.cwd()) if allow_code and "envctx" in text else contextlib.nullcontext() as prefix:
         if prefix:
@@ -658,12 +662,12 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         return expand_prompt(
             text,
             allow_code=allow_code,
-            env={**os.environ, **given},
-            variables=session_variables(cfg) | (variables or {}) if "%%" in text else None,
+            env=Values(given, os.environ),
+            variables=session_variables(cfg, variables),
             timeout_s=timeout_s,
             max_output_bytes=max_output_bytes,
             trace=trace,
-            confinement=_confinement(text, parts, cfg, given),
+            confinement=_confinement(text, parts, cfg, Values(given)),
         )
 
 
