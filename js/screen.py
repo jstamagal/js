@@ -674,12 +674,13 @@ class Windows:
         if window.lines and not window.scrollback.following():
             window.shift(rows)
 
-    def container(self, watched: Callable[..., Callable]) -> DynamicContainer:
+    def container(self, watched: Callable[..., Callable], panels: Callable[[int], int]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
         keeping its own window (and so its own scroll position). Only the
         windows drawn read rows of their scrollback. ``watched`` wraps the
-        text of a line whose clock runs by itself."""
+        text of a line whose clock runs by itself; ``panels`` is the rows the
+        panels around the region need of a screen so many rows tall."""
         def pane(view: View, *, split: bool = True) -> screen_scrollback.ScrollbackWindow:
             view.window.height = view.height if split else None
             return view.window
@@ -695,6 +696,7 @@ class Windows:
             if len(views) == 1:
                 return pane(views[0], split=False)
             rows = get_app().output.get_size().rows
+            rows -= panels(rows)
             # Leave room for the input, status and an auxiliary line on short terminals.
             if rows < len(views) + 3:
                 return pane(self._views[self.current], split=False)
@@ -1071,6 +1073,10 @@ def build_app(
     _frame_settings = _watched(_settings, {})
     frame.update(_frame_settings())
 
+    def _panel_rows(rows: int) -> int:
+        # The agents pane gives way down to its title and a row.
+        return (board.rows(rows) if board is not None else 0) + (2 if agents is not None and agents.shown else 0)
+
     def _input_height() -> Dimension:
         return Dimension(min=1, max=max(10, _screen_size().rows // 2))
 
@@ -1090,7 +1096,7 @@ def build_app(
                     filter=Condition(lambda: frame["topbar"]),
                 ),
                 *([_board_panel(board, _watched, _watched(status_bar.board_style))] if board is not None else []),
-                windows.container(_watched),
+                windows.container(_watched, _panel_rows),
                 *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(lambda: ANSI(_status_text())), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,

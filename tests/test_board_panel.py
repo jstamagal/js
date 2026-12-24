@@ -116,13 +116,16 @@ def test_a_worker_says_on_its_board_how_it_ended(tmp_path):
     assert line.body.startswith("finished after ") and line.body.endswith(": All green.")
 
 
-def _painted(panel, columns: int = 60) -> list[str]:
-    """The screen's rows with ``panel`` on it, as `screen.snapshot` paints them, escapes and all."""
+def _painted(panel, columns: int = 60, windows: int = 1) -> list[str]:
+    """The screen's rows with ``panel`` over ``windows`` windows, as `screen.snapshot` paints them, escapes and all."""
+    shown = screen.Windows()
     app, _ = screen.build_app(
         prompt="> ", history=InMemoryHistory(), completer=None, on_line=None, on_interrupt=lambda: None,
-        on_eof=lambda: None, status=lambda width: "BAR", board=panel,
+        on_eof=lambda: None, status=lambda width: "BAR", board=panel, windows=shown,
         application_factory=lambda **options: Application(input=DummyInput(), output=screen.FixedOutput(columns, 24),
                                                           **options))
+    for _ in range(windows - 1):
+        shown.show(shown.open().number)
     return screen.snapshot(app).split("\n")
 
 
@@ -209,6 +212,19 @@ def test_the_panel_arriving_moves_nothing_on_screen_under_it(monkeypatch, tmp_pa
         # covers the top ones. The bar and the input line close the screen.
         assert rows[under:-3] == before[under:-3]
     assert seen["two"][:2] == ["owner say: the build is green", "owner say: and the docs too"]
+
+
+def test_the_input_line_stays_with_more_windows_than_fit_under_the_panel(tmp_path):
+    main, worker = _tree(tmp_path)
+    panel = board_panel.BoardPanel(main)
+    for n in range(3):
+        board.post(worker, f"message {n}")
+    panel.poll()
+    for count in range(1, 25):
+        with fset.held():
+            rows = [fset.plain(row) for row in _painted(panel, windows=count)]
+        assert any(row.startswith("BAR") for row in rows) and any(row.startswith("> ") for row in rows), count
+        assert rows[0].startswith("t1.1 post: message 0"), count
 
 
 def test_keys_typed_while_the_terminal_answered_reach_the_input_line():
