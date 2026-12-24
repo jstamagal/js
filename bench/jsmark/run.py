@@ -26,6 +26,7 @@ import compileall
 import contextlib
 import datetime as _dt
 import json
+import math
 import os
 import shutil
 import signal
@@ -244,28 +245,32 @@ def measure(args: argparse.Namespace, root: Path) -> dict:
     procs = start_services(bench, marks)
     meter = load.Meter([proc.pid for proc in procs])
     out: dict[str, score.MarkResult] = {}
+    loads: dict[str, list[float]] = {}
     timings: dict[str, float] = {}
     try:
         for mark in marks:
             started = time.monotonic()
             log.event("cell_start", cell=mark, conditions={"profile": profile.name})
-            runs = []
-            for run in range(times[mark]):
-                cases = one_run(bench, mark, run)
-                others = meter.run(mark)
+            runs, shares = [], []
+            while sum(share <= load.NOISY for share in shares) < times[mark] and len(runs) < 2 * times[mark]:
+                cases = one_run(bench, mark, len(runs))
+                shares.append(meter.share())
                 runs.append(score.mark_run(mark, cases, scored_against))
-                log.event("load", cell=mark, run=run, others=others)
-                print(f"  {score.MARKS[mark][0]} run {run + 1}/{times[mark]}: "
-                      f"{'VOID' if runs[-1].void else report._n(None if runs[-1].score != runs[-1].score else runs[-1].score)}"
-                      f"  ({len(cases)} cases, {time.monotonic() - started:.0f}s, others took {others:.0%})",
+                log.event("load", cell=mark, run=len(runs) - 1, others=shares[-1])
+                shown = "VOID" if runs[-1].void else "-" if math.isnan(runs[-1].score) else f"{runs[-1].score:.0f}"
+                print(f"  {score.MARKS[mark][0]} run {len(runs)}/{times[mark]}: {shown}  ({len(cases)} cases, "
+                      f"{time.monotonic() - started:.0f}s, others took {shares[-1]:.0%}"
+                      + (", noisy: one more" if shares[-1] > load.NOISY and len(runs) < 2 * times[mark] else "") + ")",
                       file=sys.stderr, flush=True)
-            out[mark] = score.MarkResult(mark, runs)
+            kept = load.quietest(shares, times[mark])
+            loads[mark] = [shares[n] for n in kept]
+            out[mark] = score.MarkResult(mark, [runs[n] for n in kept])
             timings[mark] = round(time.monotonic() - started, 1)
             log.event("cell_end", cell=mark, seconds=timings[mark])
     finally:
         for proc in procs:
             proc.terminate()
-    card = results.scorecard(out, {**meta, "seconds": timings, "load": load.summary(meter.runs)})
+    card = results.scorecard(out, {**meta, "seconds": timings, "load": load.summary(loads)})
     log.event("score", overall=(card["js_mark"] or {}).get("score"), unit="JS Mark",
               groups=[{"group": k, "label": m["name"], "mark": m["score"], "void": m["void"],
                        "actions": list(m["tests"])} for k, m in card["marks"].items()])

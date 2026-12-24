@@ -118,8 +118,9 @@ def test_the_meter_leaves_out_what_the_benchmark_used(monkeypatch):
     monkeypatch.setattr(load.os, "times", lambda: next(own))
     monkeypatch.setattr(load, "process_seconds", lambda pid: next(services))
     meter = load.Meter([42])
-    assert meter.run("tool") == pytest.approx(0.10)       # 60 s spent, 40 of them its own, of 200
-    assert meter.run("tool") == pytest.approx(0.015)
+    assert meter.share() == pytest.approx(0.10)       # 60 s spent, 40 of them its own, of 200
+    assert meter.share() == pytest.approx(0.015)
     assert load.summary({"tool": [0.02, 0.3], "cli": [0.01]}) == {"highest": 0.3, "noisy": True,
                                                                    "runs": {"tool": [0.02, 0.3], "cli": [0.01]}}
     assert not load.summary({"tool": [0.05]})["noisy"]
+    assert load.quietest([0.02, 0.6, 0.03, 0.01], 2) == [0, 3]

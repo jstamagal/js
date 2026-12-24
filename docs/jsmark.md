@@ -21,8 +21,9 @@ with the change's branch:
 @LINE@
 
 100 is the js of 0d9fbf24 on that same CPU, so compare lines of one CPU. A
-line that says `noisy` was measured while other programs took over 10% of the
-machine: run it again when the machine is free, and the new line replaces it.
+run during which other programs took over 10% of the machine is taken again; a
+line that still says `noisy` is worth little: run it again when the machine is
+free, and the new line replaces it.
 While working on one thing, run its test alone (`just jsmark --test tool.read`,
 seconds); only a run of every mark adds a line.
 
@@ -466,7 +467,8 @@ programs while it ran: all of it (`/proc/stat`) less what the benchmark and
 everything it started used (`load.Meter`). The load average cannot say it,
 since the benchmark is most of it. The scorecard, `scorecard.json`, a baseline and a
 scores line carry the highest share of any run, and over 10% (`load.NOISY`)
-they say noisy. Which machine to run on is decided by the load average before
+they say noisy. A noisy run is taken again, up to as many times as the mark
+has runs, and the quietest are kept. Which machine to run on is decided by the load average before
 the run, when the benchmark is not in it.
 
 JS Mark's spread is the marks' own spreads, each by its mark's weight.

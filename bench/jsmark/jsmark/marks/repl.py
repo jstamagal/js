@@ -43,6 +43,7 @@ from .. import chat, homes, model as model_mod, profiles, results, score
 from ..cases import matches, slug
 from ..terminal import BACKENDS, Screen
 from .agent import WORKER_AGENT, install_workers
+from .cli import MODELS_DEV
 
 CASE_SAMPLES = 2
 CASE_LONG_S = 1.5
@@ -1614,7 +1615,9 @@ def prepare(bench) -> dict:
     for which in ("standard", "deep"):
         chat.install(bench.python, env, home, project, f"jsmark-{which}", which)
     shutil.copytree(home, root / "home-pristine", symlinks=True)
-    setup = {"root": root, "files": files, "user": user, "project": project, "pristine": root / "home-pristine"}
+    setup = {"root": root, "files": files, "user": user, "project": project, "pristine": root / "home-pristine",
+             "models_dev": root / "models-dev.json"}
+    setup["models_dev"].write_text(json.dumps(MODELS_DEV))
     bench.services["repl_setup"] = setup
     return setup
 
@@ -1627,6 +1630,7 @@ def _session(bench, setup: dict, condition: str, name: str) -> Session:
     shutil.copytree(setup["pristine"], home, symlinks=True)
     env = homes.child_env(bench.js_root, home, setup["user"], setup["model_port"],
                           {"JSMARK_HTTP_PORT": str(bench.services.get("http_port", "")),
+                           "JSMARK_MODELS_DEV": str(setup["models_dev"]),
                            "PATH": os.environ.get("PATH", "/usr/bin")})
     if profiles.limits(bench.profile):
         env = profiles.scope_env(env)
