@@ -70,6 +70,10 @@ from . import (
     text_layout,
 )
 
+# How long after a key SCREEN_REDRAWS_MAX holds no frame back, in seconds:
+# what a key does (a turn stopped, a tool ended) shows a few ms after it.
+KEY_CAUSES_S = 0.03
+
 
 class _Drawn:
     """One block of a window as its writer holds it, on any thread: each call
@@ -1170,6 +1174,9 @@ def build_app(
     def _after_render(app: Application) -> None:
         # The mark follows what the frame showed; moving it redraws two
         # blocks and asks for the next frame.
+        if time.monotonic() - frame.get("key", 0.0) < KEY_CAUSES_S:
+            # The next frame may show what the key did: it is not held back either.
+            app._last_redraw_time = 0.0
         windows.mark_folds()
         windows.place_sixels(app, erased[0])
 
@@ -1197,6 +1204,7 @@ def build_app(
     def _key_draws_now(_processor: object) -> None:
         # SCREEN_REDRAWS_MAX paces text that arrives: a key does not wait for
         # the frame that is held back, it gets its own.
+        frame["key"] = time.monotonic()
         if app.min_redraw_interval and time.time() - app._last_redraw_time < app.min_redraw_interval:
             app._last_redraw_time, app._invalidated = 0.0, False
 
