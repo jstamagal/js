@@ -10,7 +10,7 @@ import pytest
 from task_results import without_digest
 from tool_loading import after_loading, callable_names
 
-from js import context_window, runtime, snippets
+from js import context_window, history_record, runtime, snippets
 from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_replay_messages
@@ -18,7 +18,7 @@ from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry
-from js.toolkit.subagents import task
+from js.toolkit.subagents import task, task_async
 
 
 @pytest.fixture(autouse=True)
@@ -298,7 +298,6 @@ def test_a_child_of_a_config_without_layers_runs_its_agent_yaml_reasoning(monkey
 @pytest.mark.parametrize("async_dispatch", [False, True])
 @pytest.mark.parametrize("session_id", [None, "existing"])
 def test_missing_agent_fails_without_worker_or_session_changes(monkeypatch, tmp_path, async_dispatch, session_id):
-    from js.toolkit.subagents import task_async
 
     cfg = make_cfg(tmp_path, "parent", tmp_path / "prompts" / "parent")
     context = ToolContext(cwd=tmp_path)
@@ -565,6 +564,48 @@ def test_a_resumed_subagent_sends_the_prompt_and_tools_it_started_with(monkeypat
     assert users == ["first", snippets.render("prompt-changed"), "second"]
 
 
+def test_an_answer_the_output_cap_cut_short_comes_back_whole(monkeypatch, tmp_path):
+    """Its caller has nothing but the result: the reply the cap cut and the
+    ones that resumed it are one answer."""
+    prompts = prompt_dir(tmp_path, "worker")
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent, max_output_tokens=1000,
+                   settings={"OUTPUT_TOKENS_RETRY_MAX": 0})
+    cut = {"finish_reason": "incomplete:max_output_tokens", "incomplete_reason": "max_output_tokens"}
+    left = iter([replace(_fake_stream_result("1 2 3 "), **cut), replace(_fake_stream_result("4 5 6 "), **cut),
+                 _fake_stream_result("7 8")])
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(left))
+
+    assert "1 2 3 4 5 6 7 8" in task(["count"], agent_id="worker", context=ToolContext(cwd=tmp_path))
+
+
+def test_a_changed_prompt_is_told_once_though_the_run_it_was_for_is_stopped(monkeypatch, tmp_path):
+    prompts = prompt_dir(tmp_path, "worker")
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
+    sent: list[str] = []
+
+    async def run(text: str, stop: bool = False) -> None:
+        async def turn(cfg, system, messages, telemetry, **kwargs):
+            if stop:
+                raise asyncio.CancelledError
+            sent.append("\n".join(str(m["content"]) for m in messages))
+            messages.append({"role": "assistant", "content": f"did {text}"})
+
+        monkeypatch.setattr(runtime, "run_turn_async", turn)
+        await task_async(tasks=[text], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
+
+    asyncio.run(run("first"))
+    (prompts / "01-prompt.md").write_text("WORKER, EDITED\n", encoding="utf-8")
+    asyncio.run(run("second", stop=True))
+    asyncio.run(run("third"))
+    asyncio.run(run("fourth"))
+
+    told = snippets.render("prompt-changed")
+    assert [text.count(told) for text in sent] == [0, 1, 1]
+    [chat] = tmp_path.rglob("resume-me/session.jsonl")
+    [note] = [message for message in load_replay_messages(chat) if message["content"] == told]
+    assert history_record.author(note) == "js"
+
+
 def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
@@ -820,7 +861,6 @@ def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:
                                       "subagents/../defaultagent"])
 @pytest.mark.parametrize("async_dispatch", [False, True])
 def test_a_task_naming_an_agent_outside_subagents_is_refused(monkeypatch, tmp_path, agent_id, async_dispatch):
-    from js.toolkit.subagents import task_async
 
     stock, home = _layered_roots(tmp_path)
     context = ToolContext(cwd=tmp_path)

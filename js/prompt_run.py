@@ -29,6 +29,7 @@ from . import (
     events,
     headless,
     herdr,
+    history_record,
     login_defaults,
     loop_controller,
     mcp_config,
@@ -457,7 +458,7 @@ class _Run:
         needs no answer and exits with that word's code; for a protocol client
         the word ends the turn, which exits 0."""
         inputs, cfg = self.inputs, self.cfg
-        answer = _turn_answer(self.chat.messages)
+        answer = history_record.turn_answer(self.chat.messages).strip()
         stats_ok = self._record_stats(answer)
         if not answer and self.control is None:
             if inputs.client and inputs.events and inputs.events.stop_reason and stats_ok:
@@ -518,22 +519,3 @@ async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
 def _say_board(root: Path) -> None:
     """A `-d` run's line, at its first subagent: how to follow the board."""
     msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
-
-
-def _turn_answer(messages: list[dict]) -> str:
-    """The answer of the turn that ended ``messages``: the text of its last
-    assistant message, after the text of each one before it that the output
-    cap cut short. "" when they have none."""
-    parts: list[str] = []
-    resumed = True
-    for message in reversed(messages):
-        role = message.get("role")
-        if role == "assistant" and resumed:
-            content = message.get("content")
-            parts.append(content if isinstance(content, str) else "")
-            resumed = False
-        elif message.get("resume_nudge"):
-            resumed = True
-        elif role == "user" or parts:
-            break
-    return "".join(reversed(parts)).strip()

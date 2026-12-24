@@ -28,6 +28,7 @@ from . import (
     compaction,
     compaction_settings,
     context_window,
+    history_record,
     memory,
     message_times,
     messages as msgs,
@@ -122,10 +123,12 @@ class Conversation:
             self.save()
 
     def answer(self) -> str:
-        """The last assistant reply with text, or ""."""
-        for message in reversed(self.messages):
+        """The last assistant reply with text, all of it when the output cap
+        cut it short on the way (`history_record.turn_answer`), or ""."""
+        for end in range(len(self.messages), 0, -1):
+            message = self.messages[end - 1]
             if message.get("role") == "assistant" and message.get("content"):
-                return str(message["content"])
+                return history_record.turn_answer(self.messages[:end])
         return ""
 
     async def maybe_compact(self, *, emit: Callable[..., Any] | None = None) -> bool:
