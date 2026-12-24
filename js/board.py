@@ -49,7 +49,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import paths, swarm
+from . import atomic, paths, swarm
 from .messages import duration
 from .text_bytes import elide
 
@@ -115,9 +115,9 @@ def open_main(context: Any, cfg: Any = None) -> swarm.Agent:
 
 def write_seat(seat: swarm.Agent, context: Any, agent: str) -> None:
     """Say in the seat file who sits there: this process, as ``agent``."""
-    swarm._replace_text(seat.room.root / MAIN / SEAT_FILE, json.dumps({
+    atomic.write(seat.room.root / MAIN / SEAT_FILE, json.dumps({
         "pid": os.getpid(), "cwd": str(getattr(context, "cwd", "") or Path.cwd()), "started": time.time(),
-        "agent": agent}))
+        "agent": agent}).encode())
 
 
 def close(seat: swarm.Agent | None) -> None:
