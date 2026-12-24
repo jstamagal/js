@@ -32,7 +32,7 @@ How one ask moves the route:
    - Otherwise the route is `unlogged`, and `routing.require` raises `ProviderNotLoggedInError`.
    - A model from a `-u` URL or a chat's stamp is the endpoint's own id and is never split (`Ask.whole`).
 
-The same rule holds between settings layers (`setting_layers._one_layer`): a
+The same rule holds between settings layers (`setting_layers.one_layer`): a
 file, the environment or `--extra` that names another PROVIDER does not take the
 URL and key of the layers below, nor one that names another BASE_URL their key.
 
@@ -49,17 +49,18 @@ Then `model_client.resolve_model` builds the SDK model:
 
 ### The wire (`routing.resolve_wire`)
 
-| Wire | When | Protocol class |
+| Wire | When | Spoken by |
 | --- | --- | --- |
 | Anthropic Messages | sdk `anthropic` (anthropic, anthropic-custom, minimax, opencode-go-anthropic, logins with shape `anthropic-custom`) | `stream_protocols.AnthropicThinkingProtocol(explicit_prompt_cache = provider != "anthropic")` |
 | OpenAI Responses | sdk `openai` + transport `custom_responses` (`openai-responses`, `responses+` URLs) | `stream_protocols.ResponsesProtocol` |
-| OpenAI chat completions + `reasoning_content` | sdk `openai` and the endpoint is operator-run (`local` or not `established`), transport `custom_openai`, or a non-default base URL | `stream_protocols.ReasoningContentProtocol` (`reasoning_blocks=True` only on transport `cliproxyapi`) |
-| OpenAI chat completions, plain | other sdk `openai` routes (openai direct, xai, openrouter, mimo...) | SDK `OpenAIChatCompletionsProtocol` |
+| OpenAI chat completions + `reasoning_content` | sdk `openai` and the endpoint is operator-run (`local` or not `established`), transport `custom_openai`, or a non-default base URL | `chat_completions.ChatProvider(reasoning_content=True)` (`reasoning_blocks=True` only on transport `cliproxyapi`) |
+| OpenAI chat completions, plain | other sdk `openai` routes (openai direct, xai, openrouter, mimo...) | `chat_completions.ChatProvider` |
 | SDK's own | `deepseek` and models.dev providers with their own SDK | the SDK default |
 
-`ai` ≥ 0.2.1 defaults the openai SDK to Responses. js pins chat completions
-for everything except the explicit Responses transport, because llama.cpp,
-ollama, mimo and opencode-go 404 on `/responses`.
+Every sdk `openai` route but the explicit Responses transport is chat
+completions, because llama.cpp, ollama, mimo and opencode-go 404 on
+`/responses`. js sends those itself over httpx2, with the headers the openai
+SDK sends.
 
 `tests/test_provider_routes.py` with `tests/fixtures/provider_routes.json`
 pins every builtin's wire. Regenerate it after a registry change with
@@ -145,8 +146,8 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 | `openrouter` | oa-compat | https://openrouter.ai/api/v1 | OPENROUTER_API_KEY | OPENROUTER_BASE_URL / OPENROUTER_MODEL | **env key alone routes the prefix** |
 | `opencode-go` | oa-compat | https://opencode.ai/zen/go/v1 | OPENCODE_GO_API_KEY | OPENCODE_GO_BASE_URL / OPENCODE_GO_MODEL | `/models` doesn't validate auth; `x-opencode-session` header |
 | `opencode-go-anthropic` | anthropic | https://opencode.ai/zen/go | OPENCODE_GO_API_KEY | OPENCODE_GO_ANTHROPIC_BASE_URL / _MODEL | |
-| `mimo` (xiaomi, xiaomi-api) | oa-compat | https://api.xiaomimimo.com/v1 | XIAOMI_API_KEY, MIMO_API_KEY | XIAOMI_API_BASE_URL, MIMO_API_BASE_URL / XIAOMI_API_MODEL, MIMO_API_MODEL | default mimo-v2.5-pro |
-| `mimo-token-plan` (mimo-tp, xiaomi-token-plan) | oa-compat | https://token-plan-sgp.xiaomimimo.com/v1 | XIAOMI_TP_KEY, MIMO_TP_KEY | XIAOMI_TP_* , MIMO_TP_* | default mimo-v2.5 |
+| `mimo` (xiaomi, xiaomi-api) | oa-compat | https://api.xiaomimimo.com/v1 | XIAOMI_API_KEY, MIMO_API_KEY | XIAOMI_API_BASE_URL, MIMO_API_BASE_URL / XIAOMI_API_MODEL, MIMO_API_MODEL | |
+| `mimo-token-plan` (mimo-tp, xiaomi-token-plan) | oa-compat | https://token-plan-sgp.xiaomimimo.com/v1 | XIAOMI_TP_KEY, MIMO_TP_KEY | XIAOMI_TP_* , MIMO_TP_* | |
 | `minimax` | anthropic | https://api.minimax.io/anthropic/v1 | MINIMAX_API_KEY | MINIMAX_BASE_URL / MINIMAX_MODEL | `minimax_thinking` rules |
 | `xai` (grok) | openai | https://api.x.ai/v1 | XAI_API_KEY | XAI_BASE_URL / XAI_MODEL | API key only; OAuth is gone |
 | `openai` | openai | (SDK default api.openai.com) | OPENAI_API_KEY | OPENAI_BASE_URL, OPENAI_API_BASE / OPENAI_MODEL | |
@@ -157,10 +158,10 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 | `omp` | oa-compat | — | OMP_API_KEY, OMP_GATEWAY_API_KEY | OMP_BASE_URL, OMP_GATEWAY_BASE_URL / OMP_MODEL, OMP_GATEWAY_MODEL | base URL required |
 | `cliproxyapi` | cliproxyapi / openai | — | CLIPROXYAPI_API_KEY, CLIPROXY_API_KEY | CLIPROXYAPI_BASE_URL, CLIPROXY_BASE_URL / CLIPROXYAPI_MODEL, CLIPROXY_MODEL | local; base URL required |
 
-models.dev adds about 160 more ids at run time (`llama`, `opencode`,
+models.dev adds a few hundred more ids at run time (`llama`, `opencode`,
 `google`, `groq`, `mistral`...). Each is taken from the catalog when the `ai`
-SDK registers its id or npm package, and uses the catalog's env names. A fresh
-home lists 187 providers. `js providers --json` shows them all.
+SDK has a client for its id or npm package (`providers._SDK_HANDLES`), and uses
+the catalog's env names. `js providers --json` shows them all.
 
 ### Every env var js reads for model access
 
@@ -326,10 +327,10 @@ with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
 
 **A builtin** (a vendor that deserves a first-class id):
 
-1. Add a `_p(...)` row to `_BUILTINS` in `js/providers.py`:
+1. Add a `ProviderDef(...)` row to `_BUILTINS` in `js/providers.py`:
    - `id` and `display_name`;
    - `transport`: `openai` / `openai_compatible` / `anthropic` / `custom_*` / `ollama` / `llama.cpp` / `cliproxyapi` / an SDK id;
-   - `sdk` (`openai` or `anthropic` for borrowed shapes), `base`, `key_env`, `base_env`, `model_env`, `aliases`;
+   - `sdk_provider_id` (`openai` or `anthropic` for borrowed shapes), `default_base_url`, `api_key_env`, `base_url_env`, `model_env`, `aliases`;
    - `local=True` for a self-hosted server whose address varies by box;
    - `established=False` for operator-run endpoints;
    - `requires_api_key=False` when keyless; `models_list_validates_auth=False` if `/models` answers without auth;

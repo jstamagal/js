@@ -137,7 +137,7 @@ class Wire:
     ``provider_name`` and ``sdk_provider_name`` are ``provider_id`` and
     ``sdk``, "" with no provider; ``explicit_provider`` is whether a provider id
     was given at all. ``chat_completions`` is OpenAI chat completions: the
-    openai SDK off the Responses API, which is also every run with no provider.
+    openai SDK id off the Responses API, which is also every run with no provider.
     ``reasoning_content`` is whether an OpenAI chat-completions request goes
     through js's ``reasoning_content`` adapter: an operator-run endpoint, the
     custom_openai transport, or a base URL other than the provider's default.
