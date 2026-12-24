@@ -496,3 +496,13 @@ def test_t_in_the_checklist_tests_a_model_and_shows_its_answer(monkeypatch):
     assert cli.main(["auth", "models", "box"]) == 0
     assert tested == ["second"]
     assert any("an answer" in frame for frame in frames)
+
+
+def test_the_roles_reset_while_the_fallbacks_of_one_are_open_close_its_list():
+    model_roles.set_role(paths.global_settings_file(), "tiny", Entry("box/x", ("box/y",)))
+    screen = login_tui.LoginScreen()
+    at = list(model_roles.names(None)).index("tiny")
+    for key in ("3", *["down"] * at, "f", "4", "/", *"MODEL_ROLES", "c-r", "escape", "3"):
+        screen.key(key, key)
+    assert not _roles()
+    screen.top().body(80, 24)

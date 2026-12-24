@@ -687,8 +687,8 @@ class LoginScreen:
         if len(stack) > 1:
             stack.pop()
 
-    def back_to_root(self) -> None:
-        del self.stacks[self.tab][1:]
+    def back_to_root(self, tab: str | None = None) -> None:
+        del self.stacks[self.tab if tab is None else TABS.index(tab)][1:]
 
     def go_tab(self, name: str) -> None:
         self.tab = TABS.index(name)
