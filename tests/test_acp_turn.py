@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from acp import schema as acp
-from test_acp_stdio import acp_provider as acp_provider
+from test_acp_stdio import acp_provider as acp_provider, model_server
 
 from js import acp_agent, acp_turn, headless, history_record, memory
 
@@ -372,3 +372,63 @@ def test_a_cancelled_turn_starts_nothing_more_and_a_prompt_goes_on_from_it(tmp_p
     # Neither prompt is lost: the one the cancel was for, and the one after it.
     said = [str(message["content"]) for message in requests[1][1]["messages"] if message["role"] == "user"]
     assert [any(text in each for each in said) for text in ("read the note", "say it twice")] == [True, True]
+
+
+def _call(name, **arguments):
+    return {"tool_calls": [{"index": 0, "id": f"call_{uuid4().hex}", "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(arguments)}}]}, "tool_calls"
+
+
+def _script(*main, worker=()):
+    """The model's replies in order: ``main``'s for the user's chat, and
+    ``worker``'s for the chat of a subagent, whose task says HELPER."""
+    def reply(body, _number):
+        helper = "HELPER" in str(next(each for each in body["messages"] if each["role"] == "user"))
+        said = sum(message["role"] == "assistant" for message in body["messages"])
+        return (worker if helper else main)[said]
+    return reply
+
+
+def _drive(workspace, text):
+    """The updates of a prompt that says ``text``."""
+    async def run():
+        agent = acp_agent.Agent([])
+        session = (await agent.new_session(str(workspace))).session_id
+        agent.on_connect(client := _Client())
+        async with asyncio.timeout(30):
+            await agent.prompt(session, _said(text))
+        return client.updates
+    return asyncio.run(run())
+
+
+def test_a_call_ends_with_the_change_it_made_and_the_code_its_command_ended_with(tmp_path, monkeypatch):
+    replies = _script(_call("patch", file_path="workspace-note.txt", old_string="note", new_string="letter"),
+                      _call("shell", command="echo said; exit 3"), ({"content": "Done."}, "stop"))
+    with model_server(replies) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "patch:eager\n  - shell:eager")
+        updates = _drive(workspace, "change it")
+    edit, command = [each for each in updates if getattr(each, "status", None) in ("completed", "failed")]
+    diff, = edit.content
+    assert (edit.status, diff.path, diff.old_text, diff.new_text) == (
+        "completed", str(workspace / "workspace-note.txt"), "note", "letter")
+    assert (command.status, command.raw_output) == ("failed", {"output": "said\n", "exitCode": 3})
+
+
+def test_a_subagent_s_calls_end_as_they_went_and_each_reply_is_a_message(tmp_path, monkeypatch):
+    replies = _script(_call("task", tasks=["HELPER, look"], agent_id="look"), ({"content": "It looks."}, "stop"),
+                      ({"content": "It looked."}, "stop"),
+                      worker=(_call("shell", command="sleep 1; echo looked"), ({"content": "Seen."}, "stop")))
+    with model_server(replies) as (base_url, _):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "task:eager")
+        updates = _drive(workspace, "have it looked at")
+    # The row of the `task` call is open until its subagent is done.
+    assert [(each.kind, each.status) for each in updates if isinstance(each, acp.ToolCallStart)] == [
+        ("other", "pending"), ("execute", "pending")]
+    task, command = [each.tool_call_id for each in updates if isinstance(each, acp.ToolCallStart)]
+    assert [(each.tool_call_id, each.status) for each in updates
+            if getattr(each, "status", None) in ("completed", "failed")] == [(command, "completed"), (task, "completed")]
+    said = {}
+    for each in updates:
+        if isinstance(each, acp.AgentMessageChunk):
+            said[each.message_id] = said.get(each.message_id, "") + each.content.text
+    assert list(said.values()) == ["It looks.", "It looked."]

@@ -8,17 +8,36 @@ import queue
 import signal
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from .capped_process import descendants
 
 # The exit code of a run that was interrupted, as a hold does to an idle one.
 INTERRUPTED = 130
 
+# What of a call's output the client is shown: its start and, since a command
+# says how it went at the end, more of its end.
+OUTPUT_HEAD_CHARS = 2_048
+OUTPUT_TAIL_CHARS = 6_144
+# A file whose two texts together are longer is shown as changed, with no diff.
+DIFF_MAX_CHARS = 1024 * 1024
+# How often the client is shown what a running command has printed.
+OUTPUT_EVERY_S = 1.0
+
 Emit = Callable[[dict], Awaitable[None]]
 Approve = Callable[[dict], Awaitable[str | None]]
+
+
+def shown(text: str) -> str:
+    """``text`` cut in the middle when it is long."""
+    left_out = len(text) - OUTPUT_HEAD_CHARS - OUTPUT_TAIL_CHARS
+    if left_out <= 0:
+        return text
+    return f"{text[:OUTPUT_HEAD_CHARS]}\n[{left_out} characters not shown]\n{text[-OUTPUT_TAIL_CHARS:]}"
 
 
 class TurnError(RuntimeError):
@@ -242,6 +261,7 @@ class _Client:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._go_on = asyncio.Event()
         self._turn: asyncio.Future | None = None
+        self._context: Any = None
         self._cut = False
 
     def read(self, lines) -> None:
@@ -292,6 +312,7 @@ class _Client:
         from .toolkit import task_jobs
 
         self._loop = asyncio.get_running_loop()
+        self._context = context
         self._cut = False
         self._turn = asyncio.ensure_future(turn)
         # Its message is in the chat from its first step on: a hold keeps that.
@@ -304,6 +325,18 @@ class _Client:
             if not self._cut or asyncio.current_task().cancelling() or not task_jobs.outstanding(context.task_owner):
                 raise
             self._emit("held")
+
+    def _replied(self, used: int) -> None:
+        """The model's reply is over, and the chat fills ``used`` tokens of its context."""
+        from . import context_window, usage
+
+        cfg, size = getattr(self._context, "config", None), 0
+        if cfg is None:
+            return
+        with suppress(Exception):  # a reply is a reply without the size of its model's window
+            size = context_window.configured_context_window(
+                cfg, lambda: context_window.resolve_context_window(cfg.model, cfg.provider_id, cfg.provider_base_url))
+        self._emit("reply", used=used, size=size, cost=usage.totals(cfg.session_file).cost)
 
     async def approve(self, call: dict) -> str | None:
         return await asyncio.to_thread(self._ask, call)
@@ -340,8 +373,117 @@ class _Client:
                                          reference_over=cfg.attachment_inline_max)
 
 
+class _Follower:
+    """The sink that tells the server what js's own screen shows and the public
+    JSON stream does not: how each call came out, a subagent's too, what a
+    running command prints, where each subagent stands and how full the
+    context is."""
+
+    def __init__(self, server: _Client) -> None:
+        self.server = server
+        self._commands: dict[tuple, dict] = {}
+        # The `task` calls whose subagents are still to start, and each
+        # started job's call.
+        self._tasks: list[tuple[str | None, str, list]] = []
+        self._jobs: dict[str, str] = {}
+        self._changed = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def emit(self, event) -> None:
+        step = getattr(self, f"_on_{event.name}", None)
+        if step is not None:
+            step(**event.fields)
+
+    @staticmethod
+    def _by(context) -> str | None:
+        return getattr(getattr(context, "task_worker", None), "handle", None)
+
+    def _on_tool_call(self, *, name, args, context, call_id, **_) -> None:
+        if name == "task" and isinstance(args, dict) and isinstance(args.get("tasks"), list):
+            self._tasks.append((self._by(context), call_id, args["tasks"]))
+        if name != "shell" or not isinstance(args, dict) or not args.get("command"):
+            return
+        self._commands[self._by(context), call_id] = {"context": context, "command": args["command"], "said": None}
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._print, daemon=True)
+            self._thread.start()
+
+    def _print(self) -> None:
+        """Say what each running command has printed since it was last said."""
+        from .toolkit.shell import live_tail
+
+        while True:
+            time.sleep(OUTPUT_EVERY_S)
+            for (worker, call_id), running in list(self._commands.items()):
+                printed = live_tail(running["context"], running["command"], OUTPUT_TAIL_CHARS)
+                text = "\n".join(printed[0]) if printed else None
+                if text and text != running["said"] and (worker, call_id) in self._commands:
+                    running["said"] = text
+                    self.server._emit("call_output", id=call_id, worker=worker, text=shown(text))
+
+    def _on_tool_result(self, *, name, args, result, context, view, call_id, **_) -> None:
+        from . import headless
+
+        worker, view = self._by(context), view or {}
+        self._commands.pop((worker, call_id), None)
+        text, _failed = headless.result_text(result)
+        changed = isinstance(view.get("after"), str) and "path" in view
+        if changed and len(view.get("before") or "") + len(view["after"]) <= DIFF_MAX_CHARS:
+            diffs = [{key: view.get(key) for key in ("path", "before", "after")}]
+        else:
+            diffs = None
+        self.server._emit(
+            "call_done", id=call_id, worker=worker, ok=headless.tool_result_summary(result, name, args)["ok"],
+            text=shown(text), output=shown(view["stdout"]) if isinstance(view.get("stdout"), str) else None,
+            exit_code=view.get("exit_code"), diffs=diffs)
+
+    def _subagent(self, state: str, launch: dict) -> None:
+        from .toolkit.task_jobs import CURRENT_WORKER
+
+        worker = CURRENT_WORKER.get()
+        if worker is None:
+            return
+        parent = worker.parent.handle if worker.parent is not None else None
+        if worker.job.id not in self._jobs:
+            # Its job does not know the call that started it.
+            for task in self._tasks:
+                by, call_id, prompts = task
+                if by == parent and len(prompts) == launch["total"] and str(prompts[launch["index"] - 1]) == worker.prompt:
+                    self._jobs[worker.job.id] = call_id
+                    self._tasks.remove(task)
+                    break
+        self.server._emit("subagent", handle=worker.handle, call=self._jobs.get(worker.job.id), state=state,
+                          parent=parent, label=launch["label"], agent=launch["agent"], index=launch["index"])
+
+    def _says(self, kind: str, text: str) -> None:
+        """What a subagent says: the public stream has the main agent's words."""
+        from .toolkit.task_jobs import CURRENT_WORKER
+
+        if text and (worker := CURRENT_WORKER.get()) is not None:
+            self.server._emit(kind, delta=text, worker=worker.handle)
+
+    def _on_answer(self, *, text, **_) -> None:
+        self._says("text", text)
+
+    def _on_reasoning(self, *, text="", **_) -> None:
+        self._says("reasoning", text)
+
+    def _on_call_stats(self, *, label, prompt_tokens, tokens, **_) -> None:
+        """A reply of the model is over: what it had read and said is the context."""
+        from .toolkit.task_jobs import CURRENT_WORKER
+
+        if not label and CURRENT_WORKER.get() is None:
+            self.server._replied(prompt_tokens + tokens)
+
+    def _on_subagent_start(self, **launch) -> None:
+        self._subagent("running", launch)
+
+    def _on_subagent_end(self, *, outcome, **launch) -> None:
+        self._subagent({"ok": "done", "cancelled": "stopped"}.get(outcome, "failed"), launch)
+
+
 def _worker() -> int:
-    from . import cli, prompt_run
+    from . import cli, output, prompt_run
 
     lines = _input_lines(os.dup(0))
     with open(os.devnull, "rb") as null:
@@ -352,6 +494,7 @@ def _worker() -> int:
         threading.Thread(target=server.read, args=(lines,), daemon=True).start()
         client = prompt_run.PromptClient(request["mcp_servers"], server.approve if request["approval"] else None,
                                          server.steer, server.run_turn)
+        output.follower.set(_Follower(server))
         token = prompt_run.prompt_client.set(client)
         try:
             return cli.main()

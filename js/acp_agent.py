@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
-import json
 import mimetypes
 import os
 import re
@@ -12,7 +11,7 @@ import signal
 import sys
 from base64 import b64decode
 from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -21,25 +20,19 @@ from uuid import uuid4
 from acp import RequestError, run_agent, schema as acp
 from acp.stdio import stdio_streams
 
-from . import atomic, command_line, headless, logins, paths, session_store, settings
+from . import atomic, command_line, logins, paths, session_store, settings
 from .acp_turn import TurnInput
+from .acp_updates import TurnUpdates
 from .config import run_settings
 from .mcp_config import MCPConfigError, parse_servers
 
-TOOL_PREVIEW_CHARS = 8_192
+ERROR_CHARS = 8_192
 MESSAGE_LIMIT = 4 * 1024 * 1024
 # Longest wait for a cancelled turn to stand still. One still starting up
 # answers once it has the prompt in the chat.
 HOLD_SECONDS = 5
-NOT_RUN = "Not run: the user stopped the turn"
 MODEL_CONFIG_ID = "model"
 MODEL_VALUE = "configured"
-TOOL_KINDS = {
-    "read": "read", "write": "edit", "edit": "edit", "shell": "execute",
-    "patch": "edit", "remove": "delete",
-    "pi_read": "read", "pi_write": "edit", "pi_edit": "edit", "pi_bash": "execute",
-    "search": "search", "fs_search": "search", "fetch": "fetch",
-}
 
 
 @dataclass
@@ -50,6 +43,8 @@ class Session:
     cancelled: bool = False
     updates: TurnUpdates | None = None
     steers: TurnInput | None = None
+    # The tools the user allowed until the session ends.
+    allowed: set[str] = field(default_factory=set)
     # After a cancel: ends the turn unless a prompt steers it first.
     stop: asyncio.TimerHandle | None = None
 
@@ -157,151 +152,12 @@ def _session_lock(marker: Path):
         os.close(fd)
 
 
-def _preview(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= TOOL_PREVIEW_CHARS else text[:TOOL_PREVIEW_CHARS] + "…"
-
-
-class TurnUpdates:
-    def __init__(self, connection, session_id: str, cwd: Path):
-        self.connection = connection
-        self.session_id = session_id
-        self.cwd = cwd
-        self.pending: dict[Any, str] = {}
-        # The calls among them that are allowed and not done, with what the
-        # client was told of each.
-        self.running: dict[str, dict] = {}
-        # Set while the turn is on hold: it asks the client nothing.
-        self.quiet = asyncio.Event()
-        self.stop_reason = "end_turn"
-        self.streamed_text = False
-        # Updates kept back from a hold until `resume`, None outside one.
-        self.held: list | None = None
-
-    async def send(self, update) -> None:
-        if self.held is not None:
-            self.held.append(update)
-            return
-        await self.connection.session_update(session_id=self.session_id, update=update)
-
-    async def resume(self) -> None:
-        """Send what was kept back, in order, and send from here on. The calls
-        still running are named again: a client files them under the prompt
-        that is open, and it knows them from the last one."""
-        self.quiet.clear()
-        for call_id, fields in self.running.items():
-            await self.connection.session_update(session_id=self.session_id, update=acp.ToolCallProgress(
-                tool_call_id=call_id, status="in_progress", **fields))
-        await self.send_held()
-
-    async def send_held(self) -> None:
-        held, self.held = self.held or [], None
-        for update in held:
-            await self.send(update)
-
-    async def finish_tool(self, call_id: str, status: str, text: str) -> None:
-        await self.send(acp.ToolCallProgress(
-            tool_call_id=call_id, status=status,
-            content=[acp.ContentToolCallContent(content=acp.TextContentBlock(text=text))],
-        ))
-
-    async def finish_pending(self, message: str) -> None:
-        for call_id in self.pending.values():
-            with suppress(ConnectionError, OSError):
-                await self.finish_tool(call_id, "failed", message)
-        self.pending.clear()
-        self.running.clear()
-
-    def tool_fields(self, call: dict) -> dict:
-        name = call.get("name") or "Tool"
-        kind = TOOL_KINDS.get(name, "other")
-        arguments = headless._arguments(call.get("arguments"))
-        locations = None
-        if kind in {"read", "edit", "delete"} and isinstance(arguments, dict):
-            path = arguments.get("file_path") or arguments.get("path")
-            if isinstance(path, str) and path and "\0" not in path:
-                target = self.cwd / os.path.expanduser(path)
-                try:
-                    if name == "remove":
-                        target = target.parent.resolve() / target.name
-                    else:
-                        target = target.resolve()
-                except (OSError, RuntimeError):
-                    pass
-                locations = [acp.ToolCallLocation(path=str(target))]
-        return dict(title=name, name=name, kind=kind, raw_input=arguments, locations=locations)
-
-    async def start_tool(self, call: dict) -> str:
-        call_id = uuid4().hex
-        self.pending[call.get("id")] = call_id
-        await self.send(acp.ToolCallStart(
-            tool_call_id=call_id, status="pending", **self.tool_fields(call),
-        ))
-        return call_id
-
-    async def approve(self, call: dict) -> str | None:
-        call_id = self.pending.get(call.get("id")) or await self.start_tool(call)
-        fields = self.tool_fields(call)
-        if self.quiet.is_set():
-            return NOT_RUN
-        asked = asyncio.ensure_future(self.connection.request_permission(
-            session_id=self.session_id,
-            tool_call=acp.ToolCallUpdate(
-                tool_call_id=call_id, status="pending", **fields,
-            ),
-            options=[
-                acp.PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
-                acp.PermissionOption(option_id="deny", name="Reject once", kind="reject_once"),
-            ],
-        ))
-        quiet = asyncio.ensure_future(self.quiet.wait())
-        try:
-            await asyncio.wait({asked, quiet}, return_when=asyncio.FIRST_COMPLETED)
-            if self.quiet.is_set():
-                return NOT_RUN
-            response = asked.result()
-        except Exception:
-            return "Tool permission could not be obtained from the ACP client"
-        finally:
-            asked.cancel()
-            quiet.cancel()
-        outcome = getattr(response, "outcome", None)
-        if not isinstance(outcome, acp.AllowedOutcome) or outcome.option_id != "allow":
-            return "Tool permission was denied by the ACP client"
-        self.running[call_id] = fields
-        await self.send(acp.ToolCallProgress(tool_call_id=call_id, status="in_progress", **fields))
-        return None
-
-    async def emit(self, event: dict) -> None:
-        kind = event["type"]
-        if kind in {"text", "reasoning"} and (delta := event.get("delta")):
-            self.streamed_text |= kind == "text"
-            chunk = acp.AgentMessageChunk if kind == "text" else acp.AgentThoughtChunk
-            await self.send(chunk(content=acp.TextContentBlock(text=delta)))
-        elif kind == "tool_call" and event.get("id") not in self.pending:
-            await self.start_tool(event)
-        elif kind == "tool_result" and (call_id := self.pending.get(event.get("id"))):
-            result = event.get("result")
-            if not isinstance(result, str):
-                result = event.get("summary") or _preview(result)
-            status = "completed" if event.get("ok", True) else "failed"
-            self.running.pop(call_id, None)
-            await self.finish_tool(call_id, status, _preview(result))
-            del self.pending[event.get("id")]
-        elif kind == "held":
-            self.held = []
-        elif kind == "end":
-            if event.get("ok") and not self.streamed_text and (answer := event.get("answer")):
-                await self.send(acp.AgentMessageChunk(content=acp.TextContentBlock(text=answer)))
-            reason = event.get("stop_reason")
-            if reason in {"end_turn", "max_tokens", "refusal", "cancelled"}:
-                self.stop_reason = reason
-
-
 class Agent:
     def __init__(self, options: list[str]):
         self.options = options
         self.sessions: dict[str, Session] = {}
+        # What the client can show, from its `initialize`.
+        self.subagents = False
         args = command_line.parser().parse_args(options)
         self.pinned_model = args.model
         self.isolate = True if args.isolate else False if args.no_isolate else None
@@ -332,7 +188,9 @@ class Agent:
     def on_connect(self, connection) -> None:
         self.connection = connection
 
-    async def initialize(self, protocol_version: int, **kwargs: Any) -> acp.InitializeResponse:
+    async def initialize(self, protocol_version: int, client_capabilities: acp.ClientCapabilities | None = None,
+                         **kwargs: Any) -> acp.InitializeResponse:
+        self.subagents = getattr(client_capabilities, "subagents", None) is not None
         return acp.InitializeResponse(
             protocol_version=1,
             agent_info=acp.Implementation(name="js", version=version("js")),
@@ -417,7 +275,7 @@ class Agent:
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False
-            session.updates = TurnUpdates(self.connection, session_id, session.cwd)
+            session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.subagents)
             session.steers = TurnInput()
             session.turn = asyncio.create_task(self._turns(session, session_id, text, files, marker))
 
@@ -465,7 +323,8 @@ class Agent:
                 return acp.PromptResponse(stop_reason="cancelled")
             await turn
             await updates.finish_pending("Turn ended before the tool returned")
-            return acp.PromptResponse(stop_reason="cancelled" if steers.holding else updates.stop_reason)
+            return acp.PromptResponse(stop_reason="cancelled" if steers.holding else updates.stop_reason,
+                                      usage=updates.usage)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
                 if not turn.cancelling():
@@ -480,7 +339,7 @@ class Agent:
             await updates.finish_pending("Turn failed")
             if steers.holding:
                 return acp.PromptResponse(stop_reason="cancelled")
-            raise RequestError(-32603, _preview(str(exc)) or "js turn failed") from exc
+            raise RequestError(-32603, str(exc)[:ERROR_CHARS] or "js turn failed") from exc
         finally:
             held.cancel()
             if session.turn is turn and turn.done():
@@ -523,7 +382,7 @@ class Agent:
         loop, turn, updates, steers = asyncio.get_running_loop(), session.turn, session.updates, session.steers
         session.stop = loop.call_later(HOLD_SECONDS, self._stop, session, turn)
         updates.quiet.set()
-        await steers.hold(len(updates.running))
+        await steers.hold(updates.running)
         stopping = session.stop
         await self._at_rest(session)
         if session.stop is stopping and not turn.done():

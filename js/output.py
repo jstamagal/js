@@ -135,6 +135,17 @@ class Unattended:
             _console().emit(event)
 
 
+# Also gets every event of a run and of its subagents: what an ACP client is
+# shown of them (`acp_turn._Follower`).
+follower: ContextVar[Sink | None] = ContextVar("js_output_follower", default=None)
+
+
+def followed(sink: Sink) -> Sink:
+    """``sink`` and, when there is one, the `follower`."""
+    also = follower.get()
+    return sink if also is None else Fanout(sink, also)
+
+
 def _console() -> Sink:
     from .console import ConsoleSink
 

@@ -345,7 +345,7 @@ def _dispatch_tool_calls(
             recorded = error_tracker.record(pc.name, recorded)
         # A call rejected before dispatch is still an exchange the model sees.
         # It used to be invisible in the trace from both ends.
-        console.trace_result(telemetry, tool_context, pc.name, recorded, args=args, traced=trace)
+        console.trace_result(telemetry, tool_context, pc.name, recorded, args=args, traced=trace, call_id=pc.id)
         records[idx] = (args, recorded)
         if progress is not None:
             progress.record(pc, args, recorded)

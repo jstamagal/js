@@ -428,7 +428,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             pending_calls[index] = replace(pc, validation_error=refusal, refused=True)
             telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, refusal=refusal)
         elif pc.validation_error is None and context.tool_approval is not None:
-            refusal = await context.tool_approval.refusal(call)
+            refusal = await context.tool_approval.refusal(context.asked(call))
             if refusal is not None:
                 pending_calls[index] = replace(pc, validation_error=refusal, refused=True)
                 telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, via="approval", refusal=refusal)

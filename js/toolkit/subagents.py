@@ -556,6 +556,7 @@ async def _run_one_task_async(
         elif opener is not None:
             # Shown nowhere in the REPL, its retries included.
             telemetry.sink = output.Unattended()
+        telemetry.sink = output.followed(output.sink_of(telemetry))
         started = time.monotonic()
         call_stats: list[dict] = []
         # Its answers to the turns before the one it ended on.

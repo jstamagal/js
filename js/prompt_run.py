@@ -222,7 +222,8 @@ class _Run:
             call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks)
         if inputs.events is not None:
             self.turn_kwargs["event_sink"] = inputs.events.runtime_event
-            self.telemetry.sink = output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events))
+            self.telemetry.sink = output.followed(
+                output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events)))
         self.steered: Callable[[], Awaitable[dict | None]] | None = None
         if inputs.client is not None:
             self.turn_kwargs["approve"] = inputs.client.approve

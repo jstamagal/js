@@ -543,6 +543,11 @@ class ToolContext(_turn_settings.ContextSettings):
         self.turn_status.tools_stopped = now
         return batch.cancel()
 
+    def asked(self, call: dict) -> dict:
+        """``call`` as an approval is asked for it: with the handle of the
+        subagent that makes it, when one does."""
+        return call if self.task_worker is None else {**call, "worker": self.task_worker.handle}
+
     def resolve_path(self, raw: str | os.PathLike[str], *, write: bool = False,
                      follow: bool = True) -> Path:
         """``raw`` as an absolute host path, symlinks resolved (all but the last
