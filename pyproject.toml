@@ -82,10 +82,10 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-# .scratch and work hold working notes and benchmark artifacts, not code that ships;
+# .scratch holds working notes and benchmark artifacts, not code that ships;
 # ruff walking it fails the gate on whatever a sweep happened to leave there.
 # defaults/etc/tools holds eget package files, one of them named ruff.toml.
-exclude = [".scratch", "work", "defaults/etc/tools"]
+exclude = [".scratch", "defaults/etc/tools"]
 
 [tool.ruff.lint]
 # The rule set is named here, not left to ruff's defaults, so a ruff upgrade

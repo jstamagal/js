@@ -756,6 +756,12 @@ def bind_live_settings(settings: dict | None) -> None:
     _process_settings = settings
 
 
+def use_stock_values() -> None:
+    """Make `live_value` answer with `defaults/settings.json` alone in this
+    execution context: no settings file is read."""
+    _live_settings.set({})
+
+
 def _startup_policy() -> dict:
     global _policy_cache
     from . import config

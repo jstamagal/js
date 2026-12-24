@@ -143,7 +143,7 @@ def run(argv: list[str], limit: str, *, bench: list[str] | None, prompt: str | N
     read from this process's stdin otherwise. With ``relay``, each run's stdout
     is piped and its lines handed to it."""
     count, seconds = parse_limit(limit)
-    command = list(child_command or [sys.executable, "-m", "js"])
+    command = list(child_command or [sys.executable, "-P", "-m", "js"])
     args = child_argv(argv)
     if not while_looping:
         stdin_data = sys.stdin.buffer.read() if not sys.stdin.isatty() else None

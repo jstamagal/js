@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -14,6 +15,7 @@ import yaml
 from . import (
     agent_files,
     jail,
+    jailed_git,
     messages as msgs,
     model_profiles,
     paranoid,
@@ -626,17 +628,20 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         "JS_ROOT": str(Path(__file__).resolve().parents[1]),
         secret_patterns.ENV_VAR: str(secret_patterns.patterns_file()),
     }
-    environ = {**os.environ, **given}
-    return expand_prompt(
-        text,
-        allow_code=allow_code,
-        env=environ,
-        variables=session_variables(cfg) | (variables or {}) if "%%" in text else None,
-        timeout_s=timeout_s,
-        max_output_bytes=max_output_bytes,
-        trace=trace,
-        confinement=_confinement(text, parts, cfg, given),
-    )
+    with jailed_git.shell_prefix(Path.cwd()) if allow_code and "envctx" in text else contextlib.nullcontext() as prefix:
+        if prefix:
+            # envctx runs git in the working directory.
+            given["JS_GIT_JAIL"] = prefix
+        return expand_prompt(
+            text,
+            allow_code=allow_code,
+            env={**os.environ, **given},
+            variables=session_variables(cfg) | (variables or {}) if "%%" in text else None,
+            timeout_s=timeout_s,
+            max_output_bytes=max_output_bytes,
+            trace=trace,
+            confinement=_confinement(text, parts, cfg, given),
+        )
 
 
 def expansion_input(spec: PromptSpec, cfg) -> tuple[str, tuple[PromptPart, ...]]:

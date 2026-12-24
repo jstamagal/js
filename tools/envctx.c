@@ -919,13 +919,23 @@ int main(void) {
          proj);
 
   if (in_repo) {
-    FILE *g = popen(
+    /* js exports JS_GIT_JAIL: the words that run a command in a jail, since the
+       repository's config can name commands for git to run */
+    const char *gitjail = getenv("JS_GIT_JAIL");
+    if (!gitjail)
+      gitjail = "";
+    static const char GITCMD[] =
         "git status --porcelain=v2 --branch 2>/dev/null; echo @@L; "
-        "git log -1 --format='%h%x09%s%x09%cr%x09%an' 2>/dev/null; echo @@S; "
+        "git log -1 --format=\"%h%x09%s%x09%cr%x09%an\" 2>/dev/null; echo @@S; "
         "git stash list 2>/dev/null | wc -l; echo @@R; "
         "git config --get remote.origin.url 2>/dev/null; echo @@U; "
-        "git branch --no-merged 2>/dev/null | wc -l",
-        "r");
+        "git branch --no-merged 2>/dev/null | wc -l";
+    size_t gitlen = strlen(gitjail) + sizeof GITCMD + 16;
+    char *gitcmd = malloc(gitlen);
+    if (gitcmd)
+      snprintf(gitcmd, gitlen, "%s sh -c '%s'", gitjail, GITCMD);
+    FILE *g = gitcmd ? popen(gitcmd, "r") : NULL;
+    free(gitcmd);
     if (g) {
       char branch[128] = "?", upstream[128] = "", ab[64] = "", head[64] = "";
       int mod = 0, add = 0, del = 0, unt = 0, stg = 0, cfl = 0;

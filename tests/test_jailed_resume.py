@@ -229,7 +229,7 @@ def test_loop_gives_a_fresh_run_the_jail_of_the_run_that_asked_for_it(monkeypatc
     commands = []
 
     def start(command, env, **_kwargs):
-        commands.append(command[3:])
+        commands.append(command[4:])
         if len(commands) == 1:
             Path(env["JS_LOOP_CHILD"]).write_text(root)
         return SimpleNamespace(communicate=lambda **_kw: None, returncode=next(codes))

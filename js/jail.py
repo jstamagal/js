@@ -525,11 +525,11 @@ class _Layout:
     @cached_property
     def explicit(self) -> dict[Bind, Path]:
         """DIR and the operator's binds (`Jail.binds`), each with its real path."""
-        return {Bind(self.jail.root, True): self.jail.root, **self.jail.binds(self.setting)}
+        return {Bind(self.jail.root, self.jail.writable): self.jail.root, **self.jail.binds(self.setting)}
 
     @cached_property
     def results(self) -> list[Bind]:
-        return _results_binds()
+        return _results_binds() if self.jail.results else []
 
     @cached_property
     def hidden_roots(self) -> list[Path]:
@@ -639,6 +639,9 @@ class Jail:
     bwrap: str
     private: Path                       # holds the jail's /tmp and ~/.js/tmp
     added: list[Bind] = field(default_factory=list)   # /jail add binds
+    # What `js.jailed_git` turns off for its own: DIR writable, the chats' tool results shown.
+    writable: bool = True
+    results: bool = True
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
     # The setup layers inside DIR, read-only in the jail (`guard`), and the
     # working directories they were looked up for.

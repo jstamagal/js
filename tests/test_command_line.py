@@ -216,7 +216,7 @@ def test_session_switch_command(monkeypatch, target, argv):
     monkeypatch.setattr(session_picker, "enter_session_dir", lambda _target: None)
     monkeypatch.setattr(cli.os, "execv", lambda program, words: ran.append(words))
     repl.exec_session(target)
-    assert [words[3:] for words in ran] == [argv]
+    assert [words[4:] for words in ran] == [argv]
 
 
 

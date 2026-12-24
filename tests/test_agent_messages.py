@@ -700,7 +700,7 @@ def _repeats(monkeypatch):
     repeats = []
 
     def start(command, **kwargs):
-        repeat = {"argv": command[3:], "env": kwargs["env"]}
+        repeat = {"argv": command[4:], "env": kwargs["env"]}
         repeats.append(repeat)
         return SimpleNamespace(communicate=lambda input=None: repeat.update(stdin=input), returncode=0)
 

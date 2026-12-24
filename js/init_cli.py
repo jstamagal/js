@@ -33,7 +33,7 @@ from string import Template
 
 import yaml
 
-from . import agent_files, init_home, messages as msgs, paths, persona, settings_file
+from . import agent_files, init_home, jailed_git, messages as msgs, paths, persona, settings_file
 from .toolkit import policy
 
 # The directories of a project `.js/`, beside its settings.json and jsrc.
@@ -168,8 +168,10 @@ def _make_dir(path: Path) -> bool:
     return True
 
 
-def _git(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(directory), *args], capture_output=True, text=True, check=False)
+def _git(directory: Path, *args: str, tree: Path | None = None) -> subprocess.CompletedProcess[str]:
+    done = jailed_git.run(directory, *args, write=tree is not None, tree=tree)
+    return subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode("utf-8", "replace"),
+                                       done.stderr.decode("utf-8", "replace"))
 
 
 def _inside_repository(directory: Path) -> bool:
@@ -214,7 +216,7 @@ def _skeleton(report: _Report) -> None:
     part by part."""
     directory = report.directory
     if not _inside_repository(directory):
-        init = _git(directory, "init", "-q")
+        init = _git(directory, "init", "-q", tree=directory)
         if init.returncode != 0:
             detail = (init.stderr or init.stdout).strip() or f"exit {init.returncode}"
             raise OSError(msgs.GIT_INIT_FAILED.text(path=directory, error=detail))

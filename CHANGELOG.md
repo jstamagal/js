@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A chat with tool calls works on an OpenAI Responses login whose server stores nothing**, such as a ChatGPT login behind a proxy. js named its earlier calls by id and the second request died with `Item with id 'fc_…' not found`, reported as a missing model. It now sends them whole, with their encrypted reasoning.
 
+- **A `js/` folder in the directory js works in is never taken for js itself.** `jswarm`, `--loop`, a chat opened from the REPL's picker and `js cleanup` started js there with `python -m js`, which imports from the working directory first: a package a swarm left in it ran outside the jail. The helper command `js --commit` gives its agent names js's own Python, so it also works where `python` has no js.
+
+- **git that js runs itself stays in a jail.** A repository's own files can name commands for git to run (a hook, `core.fsmonitor`, a filter), and an agent under `js -C` or in a swarm can write them. js ran git on the host in such a directory: the swarm watcher's look, the check for a tracked `.isolate`, also on Tab, `js --commit`'s snapshot and survey, `js cleanup`, `js init` and the git lines of an agent's environment. `git commit` itself in `js --commit` still runs your hooks and your signing key.
+
 - **A line you type reaches the model while a command runs.** It waited for the command to end, up to `SHELL_WAIT`. Now the `shell` call returns with the command still running, the model reads the line, and it can wait for the command again. The same holds for the kernel's waits and a terminal session's, in a subagent's window and for `/agents send`. ^C still stops a command cut short this way.
 
 - **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.

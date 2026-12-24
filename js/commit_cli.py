@@ -6,6 +6,7 @@ import contextlib
 import io
 import shlex
 import shutil
+import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,7 +14,6 @@ from pathlib import Path
 from . import (
     commit_helper,
     messages as msgs,
-    paths,
     prompt_run,
     run_assembly,
     snippets,
@@ -42,10 +42,11 @@ def _snapshot_worktree(repo_dir: Path) -> str | None:
     ref, or None on a clean tree.
     """
     def git(*args: str, **options) -> str:
-        return commit_helper.git(*args, repo=repo_dir, **options).stdout.strip()
+        return commit_helper.git(*args, repo=repo_dir, write=True, **options).stdout.strip()
 
     index = repo_dir / git("rev-parse", "--git-path", "index")
-    with tempfile.TemporaryDirectory(dir=paths.tmp_dir()) as scratch:
+    # Beside the index: the one place git can write in its jail.
+    with tempfile.TemporaryDirectory(dir=index.parent, prefix="js-snapshot-") as scratch:
         env = {"GIT_INDEX_FILE": str(Path(scratch, "index"))}
         if index.exists():
             # With its mtime, which git tells a file changed since by.
@@ -86,9 +87,9 @@ def run_commit(target: str | None,
 
     probe = commit_helper.git("rev-parse", "--is-inside-work-tree", check=False, repo=target_dir)
     if probe.returncode != 0 or probe.stdout.strip() != "true":
-        init = commit_helper.git("init", "-q", "-b", "main", check=False, repo=target_dir)
+        init = commit_helper.git("init", "-q", "-b", "main", check=False, repo=target_dir, write=True, tree=target_dir)
         if init.returncode != 0:
-            init = commit_helper.git("init", "-q", check=False, repo=target_dir)
+            init = commit_helper.git("init", "-q", check=False, repo=target_dir, write=True, tree=target_dir)
         if init.returncode != 0:
             detail = (init.stderr or init.stdout).strip() or f"exit {init.returncode}"
             msgs.warn(msgs.GIT_INIT_FAILED, path=target_dir, error=detail)
@@ -112,9 +113,11 @@ def run_commit(target: str | None,
         msgs.warn(msgs.SURVEY_FAILED, path=target_dir, error=detail)
         return 1
 
-    helper_stage = f'python -m js.commit_helper -C {shlex.quote(str(target_dir))} stage <file> <hunks|all>'
-    helper_survey = f'python -m js.commit_helper -C {shlex.quote(str(target_dir))} survey'
-    helper_commit = f'python -m js.commit_helper -C {shlex.quote(str(target_dir))} commit <message-file>'
+    # -P: the agent runs it in the target, whose own `js` package is not js's.
+    helper = f'{shlex.quote(sys.executable)} -P -m js.commit_helper -C {shlex.quote(str(target_dir))}'
+    helper_stage = f'{helper} stage <file> <hunks|all>'
+    helper_survey = f'{helper} survey'
+    helper_commit = f'{helper} commit <message-file>'
     prompt = (
         snippets.render('commit-task', DIRECTORY=target_dir, STAGE=helper_stage, COMMIT=helper_commit, SURVEY_COMMAND=helper_survey, SURVEY=survey)
     )

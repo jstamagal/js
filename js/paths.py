@@ -299,9 +299,10 @@ def _tracked(marker: Path) -> bool:
     """Whether git tracks ``marker``: a committed `.isolate` is ignored.
     Asked once per run."""
     import subprocess
+
+    from . import jailed_git
     try:
-        return subprocess.run(["git", "-C", str(marker.parent), "ls-files", "--error-unmatch", "--", marker.name],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False).returncode == 0
+        return jailed_git.run(marker.parent, "ls-files", "--error-unmatch", "--", marker.name, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
