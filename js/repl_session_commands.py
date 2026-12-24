@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
 from . import (
     chat_title,
+    clipboard,
     command_line,
     compaction,
     conversation,
@@ -30,7 +30,6 @@ from . import (
     session_store,
     session_summary,
     setcmd,
-    settings,
     snippets,
     turn_surface,
     usage as usage_mod,
@@ -151,18 +150,6 @@ def _cmd_stats(arg: str, state: ReplState | None, cfg: Config, window=None) -> s
     return None
 
 
-def _copy_command() -> list[str] | None:
-    """COPY_COMMAND split into words, else wl-copy under Wayland, else xclip
-    under X11; None when there is no clipboard."""
-    if configured := settings.live_value("COPY_COMMAND"):
-        return shlex.split(str(configured))
-    if os.environ.get("WAYLAND_DISPLAY"):
-        return ["wl-copy"]
-    if os.environ.get("DISPLAY"):
-        return ["xclip", "-selection", "clipboard"]
-    return None
-
-
 def _answer(arg: str, state: ReplState, window, usage: msgs.Message,
             missing: msgs.Message) -> tuple[int, str] | None:
     messages = window.messages if _holds_chat(window) else state.messages
@@ -185,21 +172,12 @@ def _answer(arg: str, state: ReplState, window, usage: msgs.Message,
 def _cmd_copy(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
     """Copy the answer as the model wrote it: no wrapping, marks or padding."""
     answer = _answer(arg, state, window, msgs.COPY_USAGE, msgs.COPY_NOTHING)
-    if answer is None:
-        return None
-    n, text = answer
-    command = _copy_command()
-    if command is None:
-        msgs.say(msgs.COPY_NO_CLIPBOARD)
-        return None
-    return _copy(command, n, text)
+    return None if answer is None else _copy(*answer)
 
 
-async def _copy(command: list[str], n: int, text: str) -> None:
+async def _copy(n: int, text: str) -> None:
     try:
-        # wl-copy stays behind to serve the clipboard: no pipes it could hold open.
-        await asyncio.to_thread(subprocess.run, command, input=text.encode(), stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=5, check=True)
+        await clipboard.copy(text)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         msgs.say(msgs.FAILED, error=e)
         return

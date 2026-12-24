@@ -6,6 +6,7 @@ from typing import Protocol
 
 from . import fset, messages as msgs
 from .control_sequences import StreamCleaner, clean
+from .copy_rows import SPLIT, WRAP, marked
 from .text_layout import TAB, cut_points, terminal_width
 
 
@@ -16,11 +17,17 @@ class ReasoningDisplay(Protocol):
 
 
 def grey(text: str) -> str:
-    """Reasoning text in COLOR_REASONING, control sequences removed."""
+    """Reasoning text in COLOR_REASONING, control sequences removed, its
+    marks (`js.copy_rows`) as they go to the screen."""
     text = clean(text)
     code = fset.fg("COLOR_REASONING")
     rendered = "\n".join(f"{code}{line}{fset.RESET}" if line else line for line in text.split("\n"))
-    return rendered
+    return marked(rendered)
+
+
+def broken_off(line: str, start: int) -> str:
+    """The mark of a row of ``line`` that starts at ``start``."""
+    return "" if not start else WRAP if line[start - 1] == " " else SPLIT
 
 
 def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list[str], int]:
@@ -28,7 +35,8 @@ def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list
     end of a row already shown, wrapped to ``width``, that more text on the
     line cannot change, and where the text still to wrap starts; every row
     when the line has ended (``whole``). The spaces at a break are the
-    break: they end no row and start none."""
+    break: they end no row and start none. A row after the line's first
+    starts with the mark of its break (`js.copy_rows`)."""
     cuts = cut_points(line[held:], width)
     rows: list[str] = []
     start = held
@@ -37,7 +45,7 @@ def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list
         if start:
             row = row.lstrip(" ")
         if row or not start:
-            rows.append(row.rstrip(" "))
+            rows.append(broken_off(line, start) + row.rstrip(" "))
         start = held + end
     return rows, start
 

@@ -3,8 +3,11 @@ and the table that turns a keymap into prompt_toolkit bindings."""
 
 from __future__ import annotations
 
+from prompt_toolkit.application import Application
+from prompt_toolkit.input import DummyInput
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_bindings import _parse_key
+from prompt_toolkit.output import DummyOutput
 
 from js import keys, screen, screen_scrollback
 
@@ -207,13 +210,11 @@ def test_bind_actions_carries_each_actions_filter_and_eager_flag():
 
 
 def test_the_screen_binds_the_history_search_keys():
-    from types import SimpleNamespace
-
     keymap, _ = _parse("bind c-f history_search\n")
 
     app, _ = screen.build_app(prompt="", history=None, completer=None,
                               on_line=lambda line: None, on_interrupt=lambda: False, on_eof=lambda: None,
-                              keymap=keymap, application_factory=lambda **kwargs: SimpleNamespace(invalidate=lambda: None, **kwargs))
+                              keymap=keymap, application_factory=lambda **kwargs: Application(input=DummyInput(), output=DummyOutput(), **kwargs))
 
     for key in ("c-r", "c-f"):
         bound = app.key_bindings.get_bindings_for_keys((_parse_key(key),))

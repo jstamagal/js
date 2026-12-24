@@ -10,6 +10,7 @@ from typing import Any
 
 from . import fset as _fset, messages as msgs, settings as _settings
 from .control_sequences import clean
+from .copy_rows import LINE, flowed, marked
 from .text_layout import block_width
 from .toolkit.sanitize import int_or_default
 
@@ -56,20 +57,19 @@ def _drawn(draw: Callable[[Any, int | None], None], limit: int | None) -> str:
     for stderr."""
     drawn = io.StringIO()
     draw(_console(drawn), limit)
-    return drawn.getvalue()
+    # The last column holds the panel's edge and the one before it is empty.
+    return marked(flowed(drawn.getvalue(), block_width() - 2, framed=True))
 
 
 def _show(draw: Callable[[Any, int | None], None], limit: int) -> None:
     """Print a kernel render. KERNEL_LINES_MAX caps it only on the screen,
     as a fold the fold keys unfold to the whole render; anywhere
     else nothing can unfold it, so it prints whole."""
-    pane = getattr(sys.stderr, "pane", None)
-    if pane is not None:
-        capped, whole = _drawn(draw, limit), _drawn(draw, None)
-        if capped != whole:
-            pane.folded(capped, whole)
-            return
-    draw(_console(sys.stderr), None)
+    pane, whole = getattr(sys.stderr, "pane", None), _drawn(draw, None)
+    if pane is not None and (capped := _drawn(draw, limit)) != whole:
+        pane.folded(capped, whole)
+    else:
+        print(msgs.for_stream(whole, sys.stderr), end="", file=sys.stderr, flush=True)
 
 
 def render_execution(
@@ -120,17 +120,21 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
     grid.add_column(no_wrap=True, style="bold " + _style("COLOR_ACCENT"))
     grid.add_column(overflow="fold")
 
+    def row(label: str, text: Text) -> None:
+        grid.add_row(label, Text("\n").join(Text(LINE) + line for line in text.split("\n", allow_blank=True)))
+
     def section(label: str, body: str, style: str = "") -> None:
         shown, hidden = _clip(body.rstrip("\n"), limit)
-        grid.add_row(label, Text(shown, style=style))
+        row(label, Text(shown, style=style))
         if hidden:
-            grid.add_row("", _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden), style=dim))
+            row("", _piece(msgs.KERNEL_MORE_LINES.body_runs(count=hidden), style=dim))
 
     shown_code, code_hidden = _clip(code.strip(), limit)
-    grid.add_row("code", Syntax(shown_code, "python", theme=_fset.code_style(),
-                                word_wrap=True, background_color="default"))
+    code_lines = Syntax(shown_code, "python", theme=_fset.code_style(), background_color="default").highlight(shown_code)
+    code_lines.rstrip()
+    row("code", code_lines)
     if code_hidden:
-        grid.add_row("", _piece(msgs.KERNEL_MORE_CODE_LINES.body_runs(count=code_hidden), style=dim))
+        row("", _piece(msgs.KERNEL_MORE_CODE_LINES.body_runs(count=code_hidden), style=dim))
 
     if level == "verbose":
         sections = (("stdout", stdout, ""), ("stderr", stderr, _style("COLOR_WARN")),
@@ -143,12 +147,12 @@ def _draw_execution(console: Any, limit: int | None, *, level: str, code: str, s
     if error:
         section("error", error, _style("COLOR_ERROR"))
     if added:
-        grid.add_row("defined", Text(", ".join(added), style=_style("COLOR_OK")))
+        row("defined", Text(", ".join(added), style=_style("COLOR_OK")))
     if removed:
-        grid.add_row("gone", Text(", ".join(removed), style=_style("COLOR_ERROR")))
-    grid.add_row("namespace", Text(", ".join(namespace)) if namespace else _piece(msgs.NONE_VALUE.body_runs()))
+        row("gone", Text(", ".join(removed), style=_style("COLOR_ERROR")))
+    row("namespace", Text(", ".join(namespace)) if namespace else _piece(msgs.NONE_VALUE.body_runs()))
     for image in images:
-        grid.add_row("image", Text(str(image), style=_style("COLOR_ACCENT")))
+        row("image", Text(str(image), style=_style("COLOR_ACCENT")))
 
     console.print(Panel(grid, title=_piece(msgs.KERNEL_PANEL_TITLE.body_runs(cell=cell)),
                         subtitle=f"{elapsed:.2f}s", title_align="left",

@@ -22,6 +22,7 @@ from rich.theme import Theme as _RichTheme
 
 from . import fset, settings as _settings
 from .control_sequences import CODE_ROW
+from .copy_rows import LINE, flowed, marked
 from .text_layout import cells, char_width, cut_points
 
 
@@ -209,9 +210,11 @@ class _Markdown(Markdown):
         self.style = "none"
         self.hyperlinks = False
         padding, hard_breaks = _settings.display_value(None, "MARKDOWN_INLINE_PADDING"), _settings.display_value(None, "MARKDOWN_HARD_BREAKS")
+        table = False
         for token in tokens:
+            table = token.type != "table_close" and (table or token.type == "table_open")
             if token.children:
-                token.children = _with_source(token.children, padding, hard_breaks)
+                token.children = _with_source(token.children, padding, hard_breaks, line="" if table else LINE)
 
 
 # commonmark with HTML off, so a tag is text; text_join off, so an escape or
@@ -228,11 +231,12 @@ _MARKER_OPEN = {"em_open", "s_open"}
 _MARKER_CLOSE = {"em_close", "s_close"}
 
 
-def _with_source(children: list[Token], padding: str, hard_breaks: bool) -> list[Token]:
+def _with_source(children: list[Token], padding: str, hard_breaks: bool, line: str) -> list[Token]:
     """Inline tokens with escapes, entities and the italic and strikethrough
     markers markdown-it consumed put back as text, ``padding`` around inline
-    code, and with ``hard_breaks`` each newline a line break."""
-    kept: list[Token] = []
+    code, and with ``hard_breaks`` each newline a line break. ``line`` goes
+    before each line of the text."""
+    kept: list[Token] = [Token("text", "", 0, content=line)]
     for child in children:
         if child.type == "text_special":
             child.type, child.content = "text", child.markup
@@ -245,6 +249,8 @@ def _with_source(children: list[Token], padding: str, hard_breaks: bool) -> list
         kept.append(child)
         if child.type in _MARKER_OPEN:
             kept.append(Token("text", "", 0, content=child.markup))
+        elif child.type == "hardbreak":
+            kept.append(Token("text", "", 0, content=line))
     return kept
 
 
@@ -317,4 +323,4 @@ def _render_rich(tokens: list[Token], width: int) -> str:
     blank lines before or after."""
     console = render_console(width, _markdown_styles(theme()))
     console.print(_Markdown(tokens))
-    return _rendered_text(console, width).strip("\n")
+    return marked(flowed(_rendered_text(console, width).strip("\n"), width))

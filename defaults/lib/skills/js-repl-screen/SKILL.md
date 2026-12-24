@@ -49,7 +49,7 @@ while there is one; `js/board_panel.py`) → scrollback windows (one or more `Wi
 input buffer (wraps, grows to half the screen) → exit-armed hint (only while
 armed) → `:` ex line (vi, only while focused) → search toolbar. A
 `MultiColumnCompletionsMenu` floats at the cursor. `full_screen=True`,
-`mouse_support=False`, `ColorDepth.DEPTH_24_BIT` always.
+`mouse_support=True` (`js/mouse.py`), `ColorDepth.DEPTH_24_BIT` always.
 
 ## Who owns what
 
@@ -63,6 +63,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Markdown commands (`etc/commands/*.md`) | `js/prompt_commands.py` | `discover`, `expand` |
 | Layout, key handlers, `Windows`, each window's `Pane`, stdout capture | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `Pane`, `_ScreenStdout` |
 | Scrollback blocks, replaceable spans, folding, trimming, drawing only the rows on screen | `js/screen_scrollback.py` | `Scrollback`, `ScrollbackWindow`, `Reply`, `Exchange`, `ReasoningBlock` |
+| The wheel, selecting and copying with the mouse | `js/mouse.py`, `js/copy_rows.py`, `js/clipboard.py` | `Mouse`, `marked`, `flowed`, `text_of`, `copy` |
 | Status bar text and style | `js/status_bar.py` | `status_line`, `turn_centre`, `tick` |
 | Subagent windows | `js/subagent_windows.py` | `SubagentWindows`, `SubagentWindow` |
 | Key actions, default keymap, keybindings file | `js/keys.py` | `ACTIONS`, `default_keymap`, `load`, `keys_file` |
@@ -235,9 +236,9 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
   (comments and blank lines are allowed).
 - **Expecting `~/.js/etc/fset` to merge.** It replaces `defaults/etc/fset` whole. To
   change single entries, put `"NAME": "value"` keys in the `look` tab of a settings.json.
-- **Looking for in-app text search or mouse copy.** There is no `/lastlog` and
-  no scrollback search: Ctrl-R searches input history. The app is full-screen
-  with mouse support off. To get long text out, use `/copy [N]` (the Nth-last
+- **Looking for in-app text search.** There is no `/lastlog` and
+  no scrollback search: Ctrl-R searches input history. A mouse drag copies what
+  it marks; to get long text out, use `/copy [N]` (the Nth-last
   answer to the clipboard), `/view [N]` (that answer in the editor) or read
   the chat's `session.txt`.
 - **Testing from `/tmp` without the conftest.** `tests/conftest.py` isolates
@@ -291,6 +292,9 @@ js/pastes.py               pastes and images in the input line
 js/clipimage.py            clipboard image key
 js/screen.py               layout, key handlers, Windows, stdout capture, screen adapters
 js/screen_scrollback.py    Scrollback, Reply, Exchange, ReasoningBlock, folding, trim
+js/mouse.py                wheel, mouse selection
+js/copy_rows.py            what a copy takes of a drawn row
+js/clipboard.py            /copy and the mouse's clipboard
 js/status_bar.py           status bar
 js/subagent_windows.py     subagent windows
 js/output.py               OutputEvent, sinks

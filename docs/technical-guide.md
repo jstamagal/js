@@ -132,6 +132,9 @@ persists each completed turn.
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
 | `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
 | `js/pastes.py` | the input line's parts: a large paste or a clipboard image is one character in the buffer, drawn as `[paste #N ...]` or `[image #N]` |
+| `js/mouse.py` | the mouse in the REPL: the wheel, selecting text, the middle button, and giving the terminal its mouse back |
+| `js/copy_rows.py` | the marks a renderer puts where it draws a margin, a frame or a line break, and the text a copy takes of such rows |
+| `js/clipboard.py` | the clipboard `/copy` and a mouse selection go to |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
 | `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js init agent -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |

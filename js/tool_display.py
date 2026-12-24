@@ -24,6 +24,7 @@ from rich.text import Text
 
 from . import fset, media_preview, messages as msgs, settings as _settings
 from .control_sequences import clean
+from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
 from .display import setting
 from .rich_text import Theme, render_console, theme
 from .text_bytes import elide
@@ -366,19 +367,23 @@ class _Block:
         text.expand_tabs(TAB)
         cuts = cut_points(text.plain, self.inner - lead, self.inner - _HANG - lead)
         pieces = text.divide(cuts[:-1]) if text.plain else []
+        mark = LINE
         for index, piece in enumerate(pieces):
             if index:
                 # The spaces at a break are the break: they start no row.
                 piece = piece[len(piece.plain) - len(piece.plain.lstrip(" ")):]
                 if not piece.plain:
                     continue
+            row = Text(" " * (lead if index == 0 else _HANG + lead) + mark)
+            mark = WRAP if piece.plain.endswith(" ") else SPLIT
             if index < len(pieces) - 1:
                 piece.rstrip()
-            self.rows.append(Text(" " * (lead if index == 0 else _HANG + lead)) + piece)
+            self.rows.append(row + piece)
 
     def _panel_row(self, piece: Text) -> None:
         row = Text(" " * _PAD, style=f"{self.theme.panel_text} on {self.theme.panel}")
         row.append_text(piece)
+        row.append(DRAWN)
         row.pad_right(self.inner - _INDENT - cells(row.plain))
         self.rows.append(Text(" " * _INDENT) + row)
 
@@ -386,8 +391,8 @@ class _Block:
         """`lines` on the panel background, padded to one width."""
         room = self.inner - _INDENT - 2 * _PAD
         for line in lines:
-            for piece in _fit(line, room):
-                self._panel_row(piece)
+            for index, piece in enumerate(_fit(line, room)):
+                self._panel_row(Text(SPLIT if index else LINE) + piece)
 
     def numbered(self, lines: list[tuple[str, Text]], *, sign: int = 0) -> None:
         """`(number, text)` rows as a file view on the panel: dim
@@ -400,8 +405,8 @@ class _Block:
             head, body = (text[:sign], text[sign:]) if sign else ("", text)
             for index, piece in enumerate(_fit(body, room)):
                 label = number.rjust(gutter) if index == 0 else " " * gutter
-                lead = head if index == 0 else " " * sign
-                self._panel_row(Text.assemble((label, self.theme.dim), "  ", lead, piece))
+                lead = (LINE, head) if index == 0 else (" " * sign, SPLIT)
+                self._panel_row(Text.assemble((label, self.theme.dim), "  ", *lead, piece))
 
     def note(self, text: str | list[fset.Run], style: str = "") -> None:
         """A dim row of `text`, plain text or a message's colour runs,
@@ -415,7 +420,7 @@ class _Block:
         rail = Text.assemble((fset.setting_value("EXCHANGE_RAIL") + " ", self.colour()))
         # One print for the block: a print a row costs more than the row.
         console.print(Text("\n").join(rail + row for row in self.rows), soft_wrap=True)
-        return console.file.getvalue()  # type: ignore[attr-defined]
+        return marked(console.file.getvalue())  # type: ignore[attr-defined]
 
 
 def _piece(text: str | list[fset.Run], style: str) -> Text:
@@ -512,17 +517,18 @@ def render_run(calls: list[RunCall]) -> str:
     colours = theme()
     console = render_console(block_width())
     room = block_width() - 6
-    rows = [Text("  ") + row for row in _run_words(calls, colours).wrap(console, block_width() - 2)]
+    rows = [Text(f"  {WRAP if number else LINE}") + row
+            for number, row in enumerate(_run_words(calls, colours).wrap(console, block_width() - 2))]
     for call in calls:
         if not call.failed and not (call.running and call.elapsed):
             continue
         state = call.elapsed if call.running else msgs.TOOL_EXIT_CODE.words(exit_code=call.exit_code) if call.exit_code else "failed"
         name = "" if declared(call.name).kind == "command" else clean(display_name(call.name))
         about = f"{name} {key_argument(call.name, _undirected(call.args), room - len(state) - len(name))}".strip() or call.name
-        rows.append(Text.assemble("    ", (about, colours.panel_text), "  ", (state, colours.error if call.failed else colours.dim)))
-        rows += [Text("      " + elide(clean(line).expandtabs(TAB), room), colours.dim) for line in call.tail]
+        rows.append(Text.assemble(f"    {LINE}", (about, colours.panel_text), "  ", (state, colours.error if call.failed else colours.dim)))
+        rows += [Text(f"      {LINE}" + elide(clean(line).expandtabs(TAB), room), colours.dim) for line in call.tail]
     console.print(Text("\n").join(rows), soft_wrap=True)
-    return console.file.getvalue()  # type: ignore[attr-defined]
+    return marked(console.file.getvalue())  # type: ignore[attr-defined]
 
 
 def _undirected(args: dict | None) -> dict | None:

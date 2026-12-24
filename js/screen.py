@@ -62,6 +62,7 @@ from . import (
     keys,
     media_preview,
     messages as msgs,
+    mouse,
     pastes,
     screen_scrollback,
     status_bar,
@@ -242,6 +243,8 @@ class Windows:
         self.parent_of: Callable[[View], int | None] = lambda view: None
         self.left: Callable[[View], None] = lambda view: None
         self.closed: Callable[[View], None] = lambda view: None
+        # The mouse over them, once they are on a screen (`build_app`).
+        self.mouse: mouse.Mouse | None = None
 
     @staticmethod
     def limit() -> int:
@@ -550,6 +553,14 @@ class Windows:
         view = self._views[self.current]
         view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
         self._moved(view)
+
+    def turn(self, rows: int, view: View | None = None) -> None:
+        """Move ``view``, else the current window's view, ``rows`` rows down
+        (up when negative), as the wheel does."""
+        view = view or self._views[self.current]
+        if self.shown_lines(view) is not None:
+            view.window.turn(rows)
+            self._moved(view)
 
     def mark_folds(self) -> None:
         """Place the fold mark of each window on screen for the lines it shows."""
@@ -1161,12 +1172,13 @@ def build_app(
         before_render=_before_render,
         after_render=_after_render,
         full_screen=True,
-        mouse_support=False,
+        mouse_support=True,
         min_redraw_interval=frame["interval"],
     )
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
     windows.invalidate, windows.refresh, windows.hint = app.invalidate, _refresh, _hint
+    windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
     def _to_terminal(text: str) -> None:
         def write() -> None:
@@ -1188,11 +1200,12 @@ class KeysPane:
     its own keys on the status bar in place of the bar (`build_app`).
     ``window`` is what takes the focus, ``keys`` the line the bar shows on
     a terminal so many columns wide (`msgs.PANE_KEYS`), ``shown`` whether
-    the pane is on screen."""
+    the pane is on screen, ``wheel`` what a notch of the wheel over it does."""
 
     window: Window
     keys: Callable[[int], str]
     shown: Callable[[], bool]
+    wheel: Callable[[int], None]
 
 
 # How a pane's keys line names a key.
@@ -1321,7 +1334,8 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         for keys_of, act in bindings:
             for sequence in keys_of:
                 kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: _press(act))
-    panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown))
+    panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown,
+                          agents.move))
 
     def _toggle(event) -> None:
         if not agents.shown or not get_app().layout.has_focus(pane):

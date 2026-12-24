@@ -976,6 +976,8 @@ class Repl:
         telemetry.pane = pane = self._build_screen(build_screen, agents, panel)
         ending.callback(setattr, telemetry, "pane", None)
         ending.enter_context(self._registered(agents))
+        if windows.windows.mouse is not None:
+            ending.enter_context(windows.windows.mouse.given_back())
         ending.enter_context(screen.capture_stdio(pane))
         ending.callback(network_display.install_sink, None)
         self._print_startup(pane.width())

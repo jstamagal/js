@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .control_sequences import clean
+from .copy_rows import SPLIT, WRAP, marked
 from .display import agent_speaker, hang, user_line
 from .history_record import author, said
 from .rich_text import render_markdown
@@ -60,7 +61,7 @@ def resume_parts(messages: list[dict], count: int, *, width: int,
         elif role == "assistant":
             if text.strip():
                 mark, indent = agent_speaker()
-                body = render_markdown(text, width - indent) if markdown else wrap_words(text, width - indent) + "\n"
+                body = render_markdown(text, width - indent) if markdown else marked(wrap_words(text, width - indent, wrap=WRAP, split=SPLIT)) + "\n"
                 yield "text", hang(body, mark, indent)
             for call in message.get("tool_calls") or []:
                 name, args = _call_args(call)

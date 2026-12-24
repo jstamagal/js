@@ -687,7 +687,6 @@ VIEW_NOTHING = Message("No answer {n} back to view.")
 VIEW_NEEDS_SCREEN = Message("/view needs the interactive screen.")
 EDITOR_NOT_CONFIGURED = Message("No editor found; set EDITOR_PROGRAM or install nvim, vim, vi, or nano.")
 EDITOR_NOT_FOUND = Message("Editor {program} is not executable; check EDITOR_PROGRAM, VISUAL, or EDITOR.")
-COPY_NO_CLIPBOARD = Message("No clipboard: set COPY_COMMAND, or run under Wayland (wl-copy) or X11 (xclip).")
 COST_TOTAL = Message("Session: {calls}, {cost}.")
 COST_TOKENS = Message(
     "  input {input}: cache read {cache_read}, cache write {cache_write}. "

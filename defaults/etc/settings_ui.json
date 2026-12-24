@@ -723,9 +723,9 @@
     },
     "COPY_COMMAND": {
       "label": "Copy to Clipboard Command",
-      "help": "For /copy. Empty uses wl-copy or xclip.",
+      "help": "For /copy and the mouse. Empty finds one.",
       "example": "xsel --clipboard --input",
-      "details": "The command /copy sends the model's answer to as the clipboard (/copy for the last answer, /copy 2 for the one before). Write it with its arguments, shell-quoted. Empty: wl-copy under Wayland, else xclip -selection clipboard under X11. Set it when neither works for you.",
+      "details": "The clipboard command that /copy (the last answer; /copy 2 for the one before) and text you select with the mouse go to. Write it with its arguments, shell-quoted. Empty: wl-copy under Wayland, else xclip -selection clipboard under X11, else js asks your terminal to copy, which also works over ssh. Set it when none of these works for you.",
       "when": "now"
     },
     "NOTE_TIMESTAMP_FORMAT": {
