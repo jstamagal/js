@@ -33,10 +33,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -142,12 +142,26 @@ class Summary:
 
 # --- reading the records ----------------------------------------------------------
 
-def _records(path: Path) -> Iterator[dict]:
+_HEAD = re.compile(rb'\{"id":"[^"]*","parent":(?:null|"[^"]*"),"kind":"([^"]*)",(?:"version":\d+,)?"ts":(\d+(?:\.\d+)?),')
+_OF_A_RUN = ("message", usage_mod.RECORD_KIND)
+
+
+def _records(path: Path, since: float) -> tuple[bool, list[dict]]:
+    """Whether the chat has messages or calls from before ``since``, and its
+    records from the first one stamped since then on. Those ahead of it are
+    told by the head of their line: a run in a long chat reads its own part."""
+    earlier, start = False, 0
     try:
         with open(path, "rb") as stream:
-            yield from (record for _, _, record in session_store.records(stream) if record is not None)
+            for line in stream:
+                if (head := _HEAD.match(line)) is None or (ts := float(head[2])) >= since:
+                    break
+                earlier = earlier or (ts > 0 and head[1].decode() in _OF_A_RUN)
+                start += len(line)
+            records = [record for _, _, record in session_store.records(stream, start) if record is not None]
     except OSError:
-        return
+        return False, []
+    return earlier or any((_ts(r) or since) < since for r in records if r.get("kind") in _OF_A_RUN), records
 
 
 def _ts(record: dict) -> float | None:
@@ -257,9 +271,7 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     chat = session_store.chat_of(session_file)
     summary = Summary(chat=session_store.display_name(session_file), resume=resume,
                       wall_s=max(0.0, (time.time() if now is None else now) - since))
-    own = list(_records(session_file))
-    summary.resumed = any((_ts(r) or since) < since for r in own
-                          if r.get("kind") in ("message", usage_mod.RECORD_KIND))
+    summary.resumed, own = _records(session_file, since)
     summary.tools, summary.tool_s = _tools(own, since)
     rows: dict[tuple[str, bool], ModelRow] = {}
     subagent_calls: Counter = Counter()
@@ -267,7 +279,7 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     # Every subagent below this chat, however deep, for its tool calls. A usage
     # record is in every chat above the call too, so only the direct ones count.
     for path in sorted(agents_dir.rglob(session_store.SESSION_FILE)):
-        records = list(_records(path))
+        _, records = _records(path, since)
         if not any((_ts(r) or 0) >= since for r in records):
             continue
         summary.subagent_runs[session_catalog.last_agent(path) or path.parent.name] += 1
