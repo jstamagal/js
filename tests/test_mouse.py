@@ -314,7 +314,7 @@ def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypat
     calls = [tool_display.RunCall(name, args, running=False, failed=name == "shell", exit_code=2 if name == "shell" else None,
                                   tail=("  no such file",) if name == "shell" else ())
              for name, args in (("read", {"path": "a.py"}), ("write", {"path": "b.py", "content": "x"}), ("shell", {"command": "make"}))]
-    counted = tool_display._run_words(calls, tool_display.theme()).plain
+    counted = fset.to_plain(tool_display._run_words(calls, tool_display.theme()))
     # As wide as the row, which its indent then breaks in two.
     monkeypatch.setattr(tool_display, "block_width", lambda: len(counted))
     drawn = tool_display.render_run(calls)
