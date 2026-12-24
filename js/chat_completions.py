@@ -394,17 +394,17 @@ async def _event_data(body: AsyncIterator[bytes]) -> AsyncGenerator[str]:
                 data = []
 
 
-def _typed_content(delta: dict[str, Any], content: list[Any]) -> tuple[str, str]:
+def _typed_content(content: list[Any]) -> tuple[str, str]:
     """The text and the thinking of a `content` sent as a list of typed
     chunks (Mistral reasoning: `[{"type": "thinking", "thinking": [...]},
     {"type": "text", ...}]`)."""
     def texts(parts: Any) -> str:
         if isinstance(parts, str):
             return parts
-        return "".join(p.get("text") or "" for p in parts or () if p.get("type") == "text")
+        return "".join(p.get("text") or "" for p in parts or () if isinstance(p, dict) and p.get("type") == "text")
 
-    thinking = "".join(texts(p.get("thinking")) for p in content if p.get("type") == "thinking")
-    return texts(content), (delta.get("reasoning_content") or "") + thinking
+    thinking = "".join(texts(p.get("thinking")) for p in content if isinstance(p, dict) and p.get("type") == "thinking")
+    return texts(content), thinking
 
 
 def _without_none(value: Any) -> Any:
@@ -444,7 +444,9 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
         delta = choice.get("delta") or {}
         text, thinking = delta.get("content"), delta.get("reasoning") or delta.get("reasoning_content")
         if isinstance(text, list):
-            text, thinking = _typed_content(delta, text)
+            text, typed = _typed_content(text)
+            if typed and not delta.get("reasoning"):
+                thinking = (thinking or "") + typed
         if thinking:
             if not reasoning_open:
                 reasoning_open = True

@@ -872,6 +872,12 @@ def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning(monkeypatch)
     assert ("".join(reasoning), "".join(text)) == ("17*23=391", "391")
 
 
+@pytest.mark.parametrize("content", [[], [{"type": "text", "text": "ok"}]])
+def test_reasoning_beside_a_content_list_is_kept(monkeypatch, content):
+    result = _reply(monkeypatch, [_cpa_chunk({"content": content, "reasoning": "why"}), _cpa_chunk({}, finish="stop")])
+    assert (result.reasoning, result.text) == ("why", "ok" if content else "")
+
+
 def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
     result = _reply(monkeypatch, [
         _cpa_chunk({"content": "hi", "reasoning_blocks": [{"index": 0, "type": "thinking", "thinking": "x"}]}),
