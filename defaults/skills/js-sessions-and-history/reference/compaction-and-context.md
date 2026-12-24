@@ -80,7 +80,7 @@ to the same room, measured on the compacted history.
    `CACHE_KEEPALIVE` on, no `THINKING_BUDGET`) stops at
    `CACHE_KEEPALIVE_IDLE_MAX` (3600 s), with `CACHE_KEEPALIVE_COMPACTION` on and
    context ≥ `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN` (50000), an unforced idle
-   compaction. `COMPACTION_AUTO` does not gate it.
+   compaction. `COMPACTION_AUTO` does not gate it. Only its failure is printed.
 5. **Manual**: `/compact [-m MODEL] [focus]` (unforced; may be skipped for low
    savings) or `/compact up to here` (forced, empty focus) targets the focused
    chat while it is idle. A worker uses its own config and saved journal;
@@ -198,8 +198,8 @@ jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | 
   request with `max_output_tokens=1` at `min(0.9×TTL, TTL−10 s)` after the last
   read, TTL = `COMPACTION_CACHE_TTL` (300). Claude routes only; never with
   `THINKING_BUDGET`. Stops at the idle limit, on a < 50% cache read, on failure, or
-  on a route change. Prints "Cache keepalive: read N cached tokens, $cost; next at
-  HH:MM"; the status bar shows `warm HH:MM`.
+  on a route change. Prints nothing; the status bar shows
+  `warm HH:MM`, the trace each refresh and why it stopped.
 
 ## Settings (all `/set`-able; env `JS_<NAME>`)
 

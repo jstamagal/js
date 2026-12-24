@@ -709,8 +709,11 @@ that one.
   row of it is on screen, so Ctrl-O again folds the block it just opened.
   PageUp or PageDown, or sending a line, gives the mark back to the rule above.
 - An opened block's first row stays on the screen row its fold row was on;
-  the rest of it runs on below. At the tail this stops the window following
-  new output until you send a line or press PageDown to the end.
+  the rest of it runs on below. At the tail the window goes back to following
+  with the next output.
+- At the tail the window follows everything that arrives. After PageUp it
+  stays until PageDown reaches the end or you send a line; the bar says
+  `▼ new output below` meanwhile.
 - **Alt-O** (`fold_all`) unfolds every block in the window, or folds them all
   back when none is folded; `/fold open` unfolds them all, `/fold close` folds
   them all, and bare `/fold` is Alt-O. If you scrolled to a page with no

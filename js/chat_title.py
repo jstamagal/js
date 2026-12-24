@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import model_roles, paths, session_catalog, settings as _settings
+from . import model_roles, output, paths, session_catalog, settings as _settings
 
 ROLE = "smol"
 MAX_TITLE = 120
@@ -317,7 +317,8 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
 
     async def run() -> None:
         try:
-            await _title(cfg, list(messages), regenerate)
+            with output.using_sink(output.Unattended()):
+                await _title(cfg, list(messages), regenerate)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - a title is a nicety; never break the REPL

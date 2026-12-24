@@ -105,8 +105,8 @@ JSON of the setting's type; `null` clears. js reads a setting in any
 section; `/save` writes it where the stock file has
 it. `/fset` entries (`THEME`, `COLOR_*`, `PALETTE_nn`, a format name) go in
 the `look` tab. The REPL polls its settings files each second
-(`js/settings_watch.py`) and applies only what an edit changed, as a `/set`;
-a broken edit is one line and nothing changes.
+(`js/settings_watch.py`) and applies only what an edit changed, as a `/set`,
+printing nothing; a broken edit is one line and nothing changes.
 
 ```json
 {

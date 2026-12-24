@@ -506,7 +506,6 @@ AGENTS_NO_WINDOWS = Message("{handle} has no window.", banner=False)
 AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
 AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
-TASK_WAKE = Message("A background task finished; handing its result to the agent.")
 BOARD_FOLLOW = Message("Subagents post to the board: js board {room} follows it; every board is in {log}")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
@@ -2499,8 +2498,6 @@ SETTINGS_FILE_WANTS = Message("expected {wanted}, not {value}", banner=False)
 SETTINGS_FILE_UNREADABLE = Message("{location}: not read: {error}", banner=False)
 SETTINGS_FILE_SKIPPED = Message("{error}. None of that file's settings are in use.")
 SETTINGS_FILE_KEPT = Message("{error}. The settings stay as they were until the file is fixed.")
-SETTINGS_FILE_RELOADED = Message("{path} changed: {count}.")
-SETTINGS_FILE_RELOADED_NOTHING = Message("{path} changed; no setting did.")
 SETTINGS_FILE_PALETTE_HELP = Message("Palette slot {slot}: a #rrggbb.", banner=False)
 SETTINGS_FILE_FORMAT_HELP = Message("Format of the message {text!r}.", banner=False)
 SETTINGS_FILE_NEW_COMMENT = Message("Your js settings. Every setting, what it does and its stock value: defaults/settings.json in js, laid out the same way. A key starting with _ is a comment.", banner=False)
@@ -2708,11 +2705,8 @@ FSET_EMPTY = Message("{name}:")
 COMPACTING_ROLE = Message("Compacting", banner=False)
 
 # The idle cache keepalive (js/cache_keepalive.py): the role its refreshes
-# go out under, the line each one prints and why it stops.
+# go out under and why it stops, for the trace.
 KEEPALIVE_ROLE = Message("Cache keepalive", banner=False)
-NET_CACHE_KEEPALIVE = Message("Cache keepalive: read {read} cached tokens, {cost}; next at {next}")
-KEEPALIVE_UNPRICED = Message("unpriced", banner=False)
-KEEPALIVE_STOPPED = Message("Cache keepalive stopped: {reason}")
 KEEPALIVE_WHY_IDLE = Message("idle {idle} after {refreshes} refreshes", banner=False)
 KEEPALIVE_WHY_EXPIRED = Message("the cache ran out {seconds}s after its last read, before a refresh went out", banner=False)
 KEEPALIVE_WHY_MISSED = Message("a refresh read {read} of {prompt} prompt tokens from the cache", banner=False)

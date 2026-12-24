@@ -100,6 +100,7 @@ chat, then what it is for and what was chosen; `(i of n)` shows only for a
 fan-out, and the window only on the REPL screen:
 `*** Subagent t1.1 defaultagent-02/mr-map-01 (1 of 6) started: map the corpus  cpa/gpt-5.6-luna effort low  window 2`.
 Its end line: `*** Subagent t1.1 defaultagent-02/mr-map-01 (1 of 6) ok: map the corpus  1m 14s  18,234 tok in  2,210 tok out`.
+The REPL's main chat gets it only for one that failed or was cancelled.
 
 ## Parallelism and results
 

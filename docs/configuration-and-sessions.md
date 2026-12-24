@@ -133,8 +133,8 @@ A file js cannot use (not JSON, a value its setting does not take, an
 unknown or misspelled name, a name set twice) is left out whole: js says
 why in one line naming the file and line, and runs on the other layers. In
 the REPL an edit of a settings file is picked up within a second: each
-setting and `/fset` entry it changed is applied as a `/set` of it would be
-(`*** ~/.js/settings.json changed: 1 setting.`, then the change), and
+setting and `/fset` entry it changed is applied as a `/set` of it would be,
+without a word in the chat, and
 nothing else moves, so a `/set` of this session on another setting stays. A
 broken edit says so in one line and the settings stay as they were until
 the file is fixed. env vars and `--extra` still win over the file.
