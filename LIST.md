@@ -23,8 +23,6 @@ Waiting on the owner
 - His defaultagent, then it becomes the stock one
 - Mocks from Neon, Astra and Opus
 
-On a timer on yoda: Claude reset Fri Dec 25 02:30, Codex reset Sat Dec 26 00:30
-
 # From the review of the 20 most-patched functions
 
 Eight agents read the functions and their fix history on 2026-12-23. Every bug below was rerun on 55702fcd on 2026-12-24 and still happens; line numbers are from that commit. Nothing here has been fixed. A fix marked "untried" is a proposal.
