@@ -404,11 +404,6 @@ COUNTED = {
 _FAILURE_LINES = 6
 
 
-def _counted_as(name: str, args: dict | None) -> str:
-    counts = declared(name).counts
-    return counts(args or {}) if callable(counts) else counts
-
-
 @dataclass
 class RunCall:
     """One call of a run, as the run's rows need it: what it did, and of its
@@ -425,6 +420,11 @@ class RunCall:
     changed: tuple[int, int] = (0, 0)  # lines added and removed
     whole: Any = None                  # the call whole
     pictures: list[Row] = field(default_factory=list)
+    kind: str = field(init=False)      # what it counts as in the run's row, else its name
+
+    def __post_init__(self) -> None:
+        counts = declared(self.name).counts
+        self.kind = (counts(self.args or {}) if callable(counts) else counts) or self.name
 
     def finish(self, output: ScreenResult, whole: Any, *, pictures: bool = False, settings: Any = None) -> None:
         """It returned ``output``; with ``pictures``, the screen's, what it drew shows under the row."""
@@ -442,12 +442,13 @@ class RunCall:
 def _run_words(calls: list[RunCall], colours: Theme) -> Row:
     """`read 3 files, edited 2 files +12 −3, ran 4 commands · 1 failed`."""
     running = any(call.running for call in calls)
-    named = [_counted_as(call.name, call.args) or call.name for call in calls]
+    kinds: dict[str, list[RunCall]] = {}
+    for call in calls:
+        kinds.setdefault(call.kind, []).append(call)
     row: Row = []
-    for kind in sorted(set(named), key=(*COUNTED, *named).index):
+    for kind in sorted(kinds, key=(*COUNTED, *kinds).index):
         # One task call starts several subagents.
-        count = sum(len(call.args["tasks"]) if kind == "agent" else 1  # type: ignore[index]
-                    for call, name in zip(calls, named, strict=True) if name == kind)
+        count = sum(len(call.args["tasks"]) for call in kinds[kind]) if kind == "agent" else len(kinds[kind])  # type: ignore[index]
         if kind in COUNTED:
             doing, did, one, many = COUNTED[kind]
             words = f"{doing if running else did} {count} {one if count == 1 else many}"
@@ -455,7 +456,7 @@ def _run_words(calls: list[RunCall], colours: Theme) -> Row:
             words = f"{'calling' if running else 'called'} {clean(display_name(kind))}" + (f" {count} times" if count > 1 else "")
         row.append((colours.dim, (", " if row else "") + words))
         if kind == "edit":
-            for sign, role, lines in zip("+−", ("added", "removed"), map(sum, zip(*(call.changed for call in calls))), strict=True):
+            for sign, role, lines in zip("+−", ("added", "removed"), map(sum, zip(*[call.changed for call in kinds[kind]])), strict=True):
                 if lines:
                     row.append((getattr(colours, role), f" {sign}{lines}"))
     if running:
