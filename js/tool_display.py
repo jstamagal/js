@@ -60,14 +60,6 @@ _PAD = 1
 _HANG = 2
 
 
-def _size(count: int) -> str:
-    if count < 1024:
-        return msgs.TOOL_SIZE_BYTES.words(count=count)
-    if count < 1024 * 1024:
-        return msgs.TOOL_SIZE_KILOBYTES.words(value=count / 1024)
-    return msgs.TOOL_SIZE_MEGABYTES.words(value=count / (1024 * 1024))
-
-
 def metrics(output: ScreenResult, *, lines: int | None = None, of: int | None = None) -> str:
     """`[failed · L of N tries left · ][exit N · |answer · ]{lines} lines[ of {of}] · {size}`,
     plain text: an answer of no says what it means in place of its exit.
@@ -85,7 +77,7 @@ def metrics(output: ScreenResult, *, lines: int | None = None, of: int | None = 
         parts.append(msgs.TOOL_LINES_OF_TOTAL.words(total=total, value=msgs.plural(of, msgs.TOOL_LINE_NOUN.words())))
     else:
         parts.append(msgs.plural(total, msgs.TOOL_LINE_NOUN.words()))
-    parts.append(_size(byte_size(output.text)))
+    parts.append(msgs.size(byte_size(output.text)))
     return " · ".join(parts)
 
 
