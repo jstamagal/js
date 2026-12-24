@@ -376,7 +376,7 @@ def test_each_start_records_its_mode_and_command_line(monkeypatch, tmp_path):
     _replies(monkeypatch, reply(text="OK"))
 
     assert cli.main(["--session", "oneshot", "-p", "hi"]) == 0
-    monkeypatch.setattr(cli.sys, "stdin", io.StringIO("piped words"))
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"piped words")))
     assert cli.main(["--session", "piped"]) == 0
     _repl(monkeypatch, ["--session", "chat"], ["hello"], [])
 

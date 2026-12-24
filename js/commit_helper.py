@@ -24,6 +24,7 @@ helper says so and the whole file is staged instead.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -100,9 +101,11 @@ def git(
     check: bool = True,
     stdin: str | None = None,
     repo: str | Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
-    """Run git in ``repo`` with text decoded as surrogate-escaped UTF-8. A
-    nonzero exit raises GitCommandError unless ``check`` is false."""
+    """Run git in ``repo``, ``env`` added to its environment, with text decoded
+    as surrogate-escaped UTF-8. A nonzero exit raises GitCommandError unless
+    ``check`` is false."""
     workdir = _repo_path(repo)
     try:
         # Bytes in, bytes out, decoded here: text mode would translate
@@ -113,6 +116,7 @@ def git(
             ["git", *_GIT_OVERRIDES, "-C", str(workdir), *args],
             capture_output=True,
             input=None if stdin is None else stdin.encode("utf-8", "surrogateescape"),
+            env=None if env is None else {**os.environ, **env},
             check=False,
         )
     except FileNotFoundError as exc:

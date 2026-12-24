@@ -166,7 +166,7 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 ## `--loop` and `--lock`
 
 - `--loop 10` / `--loop 45M` / `--loop 3H` / `--loop`: each repeat is a fresh
-  `python -m js <argv minus --loop>` with `JS_LOOP_CHILD=1`; piped stdin is
+  `python -m js <argv minus --loop>` with `JS_LOOP_CHILD` set; piped stdin is
   read once and fed to every child. With no `-p`/stdin/`--bench`/`--commit`
   it adds a fresh-session snippet as the prompt. Its `LOOP_ATTEMPT` lines go
   to **stdout**, mixed with answers. Failure backoff:
@@ -235,7 +235,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 | envctx line | ` mode=<JS_MODE>` in the `user=… shell=… pkg=…` line when set; ` confined=DIR` under `-C`. |
 | `JS_JAIL` | DIR under `-C`, in js's own env (the shell tool's env filter drops it). |
 | `JS_NOENV=1` | env context skipped (`--no-env`, `--chat`, `--you-are`, `--system-prompt-file`). |
-| `JS_LOOP_CHILD` | set for `--loop` children (js removes it at start). |
+| `JS_LOOP_CHILD` | set for `--loop` children (js removes it at start): the file a run ending on LOOP writes its jail's root to, or `fresh`. |
 | `JS_HOME`, `JS_WORK`, `JS_SHELL` | always set for prompts and tools. |
 | session record | `session_metadata.mode` (`-p`, `pipe`, `repl`, `commit`, `bench`, `subagent`, `swarm`); `--list-sessions --json` shows it as `mode`. |
 

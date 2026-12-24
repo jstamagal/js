@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import memory, messages as msgs, persona, runtime
+from . import memory, messages as msgs, persona, promptexpand, runtime
 
 # The control words of a user file. One of them as the last line of the file's
 # expanded text makes the file a control step: nothing of it is sent.
@@ -20,29 +20,38 @@ class Initialization:
     took_prompt: bool = False
 
 
-def control_word(text: str, prompt_spans: list[tuple[int, int]] | None = None) -> str | None:
-    """The final control word from the agent file or its directives."""
-    if prompt_spans:
-        # Judge the line breaks and control word without the operator's text.
-        parts = []
-        previous = 0
-        for start, end in prompt_spans:
-            parts.extend((text[previous:start], "x" if start < end else ""))
-            previous = end
-        parts.append(text[previous:])
-        text = "".join(parts)
-    last_line = text.rstrip().rsplit("\n", 1)[-1]
-    match = _CONTROL_LINE.fullmatch(last_line.strip())
+def _last_word(text: str) -> str | None:
+    match = _CONTROL_LINE.fullmatch(text.rstrip().rsplit("\n", 1)[-1].strip())
     return match[1] if match else None
 
 
-def expand_user(exchange, cfg, prompt: str, *, trace: list | None = None,
-                variable_spans: dict[str, list[tuple[int, int]]] | None = None) -> str:
+def takes_prompt(user: str, text: str, prompt: str) -> bool:
+    """Whether user file text ``user``, expanded to ``text``, carries the
+    run's ``prompt`` to the model: %%PROMPT%% stands in its prose, or in code
+    of it and ``text`` holds the prompt, not as a piece of a longer word. In
+    doubt it does not: a prompt sent twice does no harm, one never sent does."""
+    if promptexpand.names_variable(user, "PROMPT", prose=True):
+        return True
+    held = rf"(?<!\w){re.escape(prompt.strip())}(?!\w)"
+    return promptexpand.names_variable(user, "PROMPT") and (not prompt.strip() or re.search(held, text) is not None)
+
+
+def control_word(user: str, text: str, prompt: str = "") -> str | None:
+    """The control word that user file text ``user``, expanded to ``text``,
+    ends in, written there or printed by its directives. A word that ends
+    ``prompt`` and stands nowhere in a file that names %%PROMPT%% is the
+    operator's text, not a control word."""
+    word = _last_word(text)
+    if (word is not None and word == _last_word(prompt) and f"%%{word}%%" not in user
+            and promptexpand.names_variable(user, "PROMPT")):
+        return None
+    return word
+
+
+def expand_user(exchange, cfg, prompt: str, *, trace: list | None = None) -> str:
     """The user file of ``exchange`` expanded, its PROMPT built-in ``prompt``."""
-    return persona.expand_agent_text(
-        exchange.user, cfg, {"PROMPT": prompt}, trace=trace, variable_spans=variable_spans,
-        parts=_parts(exchange.user_file, exchange.user),
-    )
+    return persona.expand_agent_text(exchange.user, cfg, {"PROMPT": prompt}, trace=trace,
+                                     parts=_parts(exchange.user_file, exchange.user))
 
 
 def _parts(file, text: str) -> tuple:
@@ -83,16 +92,14 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     for exchange in spec.exchanges:
         user_text = None
         if exchange.user is not None:
-            variable_spans = {}
-            user_text = expand_user(exchange, cfg, prompt, variable_spans=variable_spans)
-            prompt_spans = variable_spans.get("PROMPT", [])
-            word = control_word(user_text, prompt_spans)
+            user_text = expand_user(exchange, cfg, prompt)
+            word = control_word(exchange.user, user_text, prompt)
             if word is not None:
                 msgs.warn(msgs.EXCHANGE_CONTROL_WORD, number=exchange.number, word=word)
                 if word == PASS:
                     continue
                 return Initialization(word, took_prompt)
-            prompt_in_history = prompt_in_history or bool(prompt_spans)
+            prompt_in_history = prompt_in_history or takes_prompt(exchange.user, user_text, prompt)
             message = {"role": "user", "content": user_text}
             messages.append(message)
             if save:

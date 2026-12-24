@@ -110,6 +110,16 @@ def test_last_resumes_the_previous_session(monkeypatch, tmp_path):
     assert resumed == [["first run", "ok", "second run"]]
 
 
+def test_last_passes_over_a_chat_left_empty(monkeypatch, tmp_path):
+    _repl(monkeypatch, tmp_path, [], lines=["first run"], run_turn=_reply)
+    said = _only_session(tmp_path)
+    _repl(monkeypatch, tmp_path, ["-a", "slim"], lines=["another agent's"], run_turn=_reply)
+    _repl(monkeypatch, tmp_path, [])
+    _repl(monkeypatch, tmp_path, ["--last"], lines=["second run"], run_turn=_reply)
+
+    assert [m["content"] for m in load_replay_messages(said)] == ["first run", "ok", "second run", "ok"]
+
+
 def test_last_reports_when_there_is_nothing_to_resume(monkeypatch, tmp_path):
     assert _repl(monkeypatch, tmp_path, ["--last"]) == 2
 

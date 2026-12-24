@@ -112,9 +112,9 @@ message with the facts already in it.
 9. **`%%PROMPT%%` in any user file consumes the `-p` text.** Otherwise the
    `-p` text is sent as one more turn after the exchanges (an extra model
    call, and an orchestrator may redo its work on it). What counts is where
-   the text landed: the prompt is consumed only when it was substituted into
-   a user message and a model turn then ran with that message in its
-   history. A `%%PROMPT%%` left literal (`\%%PROMPT%%`, or inside a code
+   the text landed: the prompt is consumed only when it stands in a user
+   message, there or in what its inline code printed, and a model turn then
+   ran with that message in its history. A `%%PROMPT%%` left literal (`\%%PROMPT%%`, or inside a code
    span of any length) or in an exchange a control word ended does not
    consume it; attachments (`-f`) always get a final turn.
 10. **Control words are `%%PASS%%`, `%%LOOP%%`, `%%HALT%%`, as the last line

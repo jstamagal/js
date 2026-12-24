@@ -40,7 +40,7 @@ def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path
 
     monkeypatch.setattr(run_assembly, "from_env", from_env)
     monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
-    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(stdin))
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin.encode())))
     assert cli.main(["--compact", "test-session", *arguments]) == 0
     assert len(calls) == 1
     assert sessions == ["test-session"]
