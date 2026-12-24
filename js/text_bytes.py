@@ -19,12 +19,19 @@ def _utf8(text: str) -> bytes:
 
 
 def byte_size(text: str) -> int:
-    return len(_utf8(text))
+    return len(text) if text.isascii() else len(_utf8(text))
+
+
+def fits(text: str, budget: int) -> bool:
+    """Whether ``text`` is at most ``budget`` bytes: a character is at most four."""
+    return 4 * len(text) <= budget or byte_size(text) <= budget
 
 
 def well_formed(text: str) -> str:
     """``text`` with each lone surrogate replaced by `?`, so any later strict
     UTF-8 encode (a session write, a provider SDK) cannot raise."""
+    if text.isascii():
+        return text
     try:
         text.encode("utf-8")
     except UnicodeEncodeError:
@@ -43,7 +50,7 @@ def byte_suffix(text: str, budget: int) -> str:
 
 def cap_text(text: str, budget: int, marker: str) -> str:
     """Hard cap including disclosure; use a compact marker for tiny budgets."""
-    if byte_size(text) <= budget:
+    if fits(text, budget):
         return text
     if byte_size(marker) > budget:
         marker = "[truncated]" if budget >= 11 else "~"

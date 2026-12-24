@@ -59,14 +59,12 @@ def _tls_context() -> Any:
     return urllib.request.HTTPSHandler()._context
 
 
-class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
-    """Opens the http and https URLs of one tool call on connections `stop`
-    can end from another thread, whether they are connecting, in the TLS
-    handshake or waiting for the server. A redirect to another server leaves
-    the request's credentials behind."""
+class Connections:
+    """The connections of one tool call, which `stop` can end from another
+    thread, whether they are connecting, in the TLS handshake or waiting for
+    the server."""
 
     def __init__(self) -> None:
-        super().__init__(context=_tls_context())
         self.stopped = False
         # The host last connected to: a redirect's, when it led to another.
         self.host = ""
@@ -93,26 +91,13 @@ class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urlli
                 sock.close()
         raise error
 
-    def _opened(self, cls: type[http.client.HTTPConnection]) -> Any:
+    def opening(self, cls: type[http.client.HTTPConnection]) -> Any:
+        """``cls``, made to connect by `_connect`."""
         def connection(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:
             made = cls(*args, **kwargs)
             made._create_connection = self._connect
             return made
         return connection
-
-    def http_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(self._opened(http.client.HTTPConnection), req)
-
-    def https_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(self._opened(http.client.HTTPSConnection), req, context=self._context)
-
-    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
-                         newurl: str) -> urllib.request.Request | None:
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and not same_server(req.full_url, newurl):
-            for name in credentials(new.headers):
-                del new.headers[name]
-        return new
 
     def stop(self) -> None:
         """Shut every connection down, and each opened from now on."""
@@ -137,9 +122,36 @@ def connections(context: ToolContext) -> Iterator[Connections]:
         made.close()
 
 
-def urlopen(request: urllib.request.Request, timeout: float, opened: Connections) -> Any:
+class _OnConnections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
+    """Opens http and https URLs on the request's `Connections`. A redirect
+    to another server leaves the request's credentials behind."""
+
+    def http_open(self, req: Any) -> Any:
+        return self.do_open(req.connections.opening(http.client.HTTPConnection), req)
+
+    def https_open(self, req: Any) -> Any:
+        return self.do_open(req.connections.opening(http.client.HTTPSConnection), req, context=self._context)
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.connections = req.connections
+            if not same_server(req.full_url, newurl):
+                for name in credentials(new.headers):
+                    del new.headers[name]
+        return new
+
+
+@functools.lru_cache(maxsize=1)
+def _opener(proxies: tuple[tuple[str, str], ...]) -> urllib.request.OpenerDirector:
+    """What opens every tool call's URLs, while the environment names ``proxies``."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler(dict(proxies)), _OnConnections(context=_tls_context()))
+
+
+def urlopen(request: Any, timeout: float, opened: Connections) -> Any:
     """`urllib.request.urlopen` on ``opened``."""
-    return urllib.request.build_opener(opened).open(request, timeout=timeout)
+    request.connections = opened
+    return _opener(tuple(urllib.request.getproxies().items())).open(request, timeout=timeout)
 
 
 def _http_body(
@@ -532,7 +544,7 @@ _BROWSE_SETTLE_SECONDS = 5
 # the model with nothing to resolve against. Rewriting them against the fetched URL is
 # what makes the link list actionable instead of decorative. In-page anchors are left
 # alone on purpose — they carry a "same page" signal that a full URL destroys.
-_MD_LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
+_MD_LINK = re.compile(r"(\[[^\]]*\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 _MD_LINKED_IMAGE = re.compile(r"(\[!\[[^\]]*\]\([^\n)]*\)\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 
 

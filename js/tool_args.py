@@ -56,28 +56,33 @@ def _repairs(raw: str) -> Iterator[str]:
 def repair_jsonish(raw: str) -> dict:
     """Best-effort repair for common model-emitted argument JSON. Raw
     newlines and tabs inside string values are accepted."""
+    return parsed(raw)[0]
+
+
+def parsed(raw: str) -> tuple[dict, bool]:
+    """`repair_jsonish`, and whether ``raw`` is that object as it stands."""
     if not raw:
-        return {}
+        return {}, False
     strict = _settings.live_value("TOOL_ARGUMENT_STRICT")
     try:
-        parsed = json.loads(raw)
+        value = json.loads(raw)
     except (ValueError, RecursionError):
         if strict:
             raise
     else:
-        if isinstance(parsed, dict):
-            return parsed
+        if isinstance(value, dict):
+            return value, True
         if strict:
-            raise ValueError(f"tool args must be an object, got {type(parsed).__name__}")
+            raise ValueError(f"tool args must be an object, got {type(value).__name__}")
     for candidate in _repairs(raw):
         try:
-            parsed = json.loads(candidate, strict=False)
+            value = json.loads(candidate, strict=False)
         except (ValueError, RecursionError) as exc:
             problem = str(exc)
             continue
-        if isinstance(parsed, dict):
-            return parsed
-        problem = f"tool args must be an object, got {type(parsed).__name__}"
+        if isinstance(value, dict):
+            return value, False
+        problem = f"tool args must be an object, got {type(value).__name__}"
     raise ValueError(problem)
 
 
@@ -189,10 +194,50 @@ def without_underscore_extras(arguments: object, schema: object) -> object:
     return {key: value for key, value in arguments.items() if key not in extras}
 
 
+_SCALARS = {"string": str, "boolean": bool, "integer": int, "number": (int, float)}
+_WORDS = {"type", "description", "default"}
+
+
+def plainly_fits(value: Any, schema: dict) -> bool:
+    """Whether ``value`` is what ``schema``, one js wrote itself, asks for as
+    it stands: nothing to convert, nothing for the validator to say. False
+    when only the validator can tell."""
+    kind = schema.get("type")
+    if kind == "object":
+        if not isinstance(value, dict) or not schema.keys() <= _WORDS | {"properties", "required", "additionalProperties"}:
+            return False
+        properties = schema.get("properties", {})
+        for key in schema.get("required", ()):
+            if key not in value:
+                return False
+        for key, item in value.items():
+            if key not in properties or not plainly_fits(item, properties[key]):
+                return False
+        return True
+    if kind == "array":
+        if not isinstance(value, list) or not schema.keys() <= _WORDS | {"items", "minItems", "maxItems"}:
+            return False
+        items = schema.get("items", {})
+        for item in value:
+            if not plainly_fits(item, items):
+                return False
+        return schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value))
+    if not isinstance(kind, str) or kind not in _SCALARS or not isinstance(value, _SCALARS[kind]):
+        return False
+    if isinstance(value, bool) and kind != "boolean":
+        return False
+    for rule in schema.keys() - _WORDS:
+        given = schema[rule]
+        if not (rule == "enum" and kind == "string" and value in given
+                or rule == "minimum" and value >= given or rule == "maximum" and value <= given):
+            return False
+    return True
+
+
 def is_json_object(raw: str) -> bool:
     try:
         return isinstance(json.loads(raw), dict)
-    except (json.JSONDecodeError, TypeError, RecursionError):
+    except (ValueError, TypeError, RecursionError):
         return False
 
 

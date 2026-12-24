@@ -227,10 +227,15 @@ class TokenState:
     def __init__(self, *, chars_per_token: float = 4.0) -> None:
         self.chars_per_token = chars_per_token if chars_per_token > 0 else 4.0
         self._anchor: _UsageAnchor | None = None
+        # The tool list a chat sends call after call, the ratio, and its tokens.
+        self._listed: tuple[list[dict] | None, float, int] = None, 0.0, 0
 
     def _overhead(self, system: str, tools: list[dict] | None) -> int:
-        return (estimate_system_tokens(system, chars_per_token=self.chars_per_token)
-                + estimate_tools_tokens(tools, chars_per_token=self.chars_per_token))
+        listed, ratio, tokens = self._listed
+        if tools is not listed or ratio != self.chars_per_token:
+            tokens = estimate_tools_tokens(tools, chars_per_token=self.chars_per_token)
+            self._listed = tools, self.chars_per_token, tokens
+        return estimate_system_tokens(system, chars_per_token=self.chars_per_token) + tokens
 
     def record_provider_usage(self, usage: Any, *, messages: list[dict], system: str = "",
                               tools: list[dict] | None = None) -> int:

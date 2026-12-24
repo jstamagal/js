@@ -11,7 +11,7 @@ from typing import Any
 
 from .. import atomic, paths, settings as _settings
 from ..capped_process import truncation_marker
-from ..text_bytes import byte_prefix, byte_size, cap_text
+from ..text_bytes import byte_prefix, byte_size, cap_text, fits
 from . import file_bytes
 from .core import Output, ToolResult
 from .outcome import shell_exit
@@ -81,7 +81,7 @@ def is_spilled(result: Any) -> bool:
 def cap_result_text(result: str, budget: int, marker: str) -> str:
     """``result`` cut to ``budget`` bytes, ending in ``marker`` when cut. A
     spilled preview keeps its recovery notice in place of the marker."""
-    if not isinstance(result, _SpilledResult) or byte_size(result) <= budget:
+    if not isinstance(result, _SpilledResult) or fits(result, budget):
         return cap_text(result, budget, marker)
     # A shortened preview restarts at byte zero so no unseen bytes are skipped.
     notice = result.restart_notice

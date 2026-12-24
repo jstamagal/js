@@ -10,7 +10,7 @@ from typing import Any
 
 from . import imagefit, tool_result_messages, toolkit as T
 from .media import IMAGE_RESULT_PREFIX
-from .text_bytes import byte_size, cap_text, elide, well_formed
+from .text_bytes import byte_size, cap_text, elide, fits, well_formed
 from .toolkit.core import Output, ToolContext, ToolResult
 from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
 
@@ -331,10 +331,11 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
         # Past the cap its text is spilled whole to a file, so the preview
         # the model gets loses nothing; the cut below is for a spill that
         # cannot be written.
-        if cap_bytes > 0 and (spilled := _spill_tool_result(result, cap_bytes, "TOOL_RESULT_MAX", context)) is not result:
-            # Its notice stays whole even past a cap too small to hold it.
-            return spilled
-        if cap_bytes > 0 and _tool_result_content_size(result) > cap_bytes:
+        if 0 < cap_bytes < _tool_result_content_size(result):
+            spilled = _spill_tool_result(result, cap_bytes, "TOOL_RESULT_MAX", context)
+            if spilled is not result:
+                # Its notice stays whole even past a cap too small to hold it.
+                return spilled
             marker = f'\n[truncated: TOOL_RESULT_MAX ({cap_bytes}) reached]'
             return _dehydrate_capped_result(result, cap_bytes, marker)
         return result
@@ -351,7 +352,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
         result = Output(result)
     if inline_cap is None:
         inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
-    if inline_cap > 0:
+    if inline_cap > 0 and not fits(result, inline_cap):
         result = spill_oversized_result(result, inline_cap, registry=getattr(context, "tool_registry", None),
                                         spill_dir=getattr(context, "tool_results_dir", None))
     if cap_bytes > 0:
@@ -361,12 +362,10 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
 
 def _spill_tool_result(result: ToolResult, budget: int, limit_name: str,
                        context: ToolContext | None) -> ToolResult:
-    """``result`` with its text spilled to a tool-results file when it does
-    not fit ``budget`` bytes: a head of the text and the notice naming the file
+    """``result``, whose text is over ``budget`` bytes, with it spilled to a
+    tool-results file: a head of the text and the notice naming the file
     in place of its text blocks, its media and js's media notices after them.
-    Unchanged (same object) when it fits or the file cannot be written."""
-    if _tool_result_content_size(result) <= budget:
-        return result
+    Unchanged (same object) when the file cannot be written."""
     kept = [block for block in result.blocks if _media_payload(block) is not None or _is_media_notice(block)]
     text = ToolResult([block for block in result.blocks if block not in kept], is_error=result.is_error).dehydrated()
     room = budget - (_tool_result_content_size(ToolResult(kept, is_error=result.is_error)) + 1 if kept else 0)
@@ -406,6 +405,10 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     = unlimited.
     """
     if cap_bytes <= 0:
+        return results
+    # A character is at most four bytes.
+    if (all(isinstance(r, str) and _image_marker_stub(r) is None for r in results)
+            and 4 * sum(map(len, results)) <= cap_bytes):
         return results
     sizes = [_result_size(r) for r in results]
     if sum(sizes) <= cap_bytes:
