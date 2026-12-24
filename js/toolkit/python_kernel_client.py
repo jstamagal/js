@@ -214,7 +214,8 @@ def names(namespace):
             continue
         try:
             callables[name] = name + str(inspect.signature(value))
-        except (ValueError, TypeError):
+        # From Python 3.14 on this runs the annotations, and any may raise.
+        except Exception:  # noqa: BLE001
             callables[name] = name + "(...)"
     return Answer({"callables": callables, "names": list(visible)})
 

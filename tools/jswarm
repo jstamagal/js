@@ -22,6 +22,7 @@ import json
 import os
 import queue
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -490,12 +491,15 @@ class Swarm:
                     # A look by the watcher is a model call: ^C lands here too.
                     self.watch(proc)
             except KeyboardInterrupt:
-                # The runner got the same ^C: it cancels every turn, saves
-                # every session and exits. A second ^C ends it now.
+                # The runner cancels every turn, saves every session and exits.
+                # A terminal's ^C reached it already, a SIGINT sent to jswarm
+                # alone did not. A second ^C ends it now.
                 interrupts += 1
                 self.why = "interrupted"
                 if interrupts > 1:
                     proc.kill()
+                else:
+                    proc.send_signal(signal.SIGINT)
         code = proc.wait()
         self.log.close()
         self.log = None

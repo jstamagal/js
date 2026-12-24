@@ -13,13 +13,13 @@ import json
 import os
 import re
 import selectors
-import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 
 from . import events, settings as _settings
-from .capped_process import utf8_end
+from .capped_process import _signal_tree, utf8_end
 
 # The exit status that refuses a refusable event (Claude Code's blocking status).
 REFUSE_STATUS = 2
@@ -51,11 +51,13 @@ def _clip(data: bytes, cap: int) -> str:
 
 
 def run(command: str, *, cwd: str, timeout: float, cap: int,
-        stdin_text: str = "", env: dict[str, str] | None = None) -> ExecOutcome:
+        stdin_text: str = "", env: dict[str, str] | None = None,
+        stop: threading.Event | None = None) -> ExecOutcome:
     """Run ``command`` under HOOK_SHELL_PROGRAM, falling back to ``$SHELL``
     or ``/bin/sh``, in its own
-    process group, ``stdin_text`` on stdin, and return by ``timeout`` seconds
-    (0 is no limit). At the timeout the whole group is killed. Once the shell
+    session, ``stdin_text`` on stdin, and return by ``timeout`` seconds
+    (0 is no limit). At the timeout all it runs is killed, and so it is once
+    ``stop`` is set, which raises InterruptedError. Once the shell
     exits, what it left in the background keeps running and its output stops
     being read after DRAIN_S. Each stream keeps its first ``cap`` bytes; 0
     keeps all."""
@@ -71,17 +73,17 @@ def run(command: str, *, cwd: str, timeout: float, cap: int,
         start_new_session=True,
     )
     try:
-        return _drive(proc, stdin_bytes, timeout=timeout, cap=cap)
+        return _drive(proc, stdin_bytes, timeout=timeout, cap=cap,
+                      stop=stop or threading.Event())
     except BaseException:
         # Ctrl-C never reaches the child (its own session), so an exception or
-        # cancellation here must not leave the group running.
-        _kill_group(proc)
+        # cancellation here must not leave it running.
+        _kill(proc)
         raise
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(proc.pid, signal.SIGKILL)
+def _kill(proc: subprocess.Popen) -> None:
+    _signal_tree(proc)
     for stream in (proc.stdin, proc.stdout, proc.stderr):
         with contextlib.suppress(OSError):
             stream.close()
@@ -89,7 +91,8 @@ def _kill_group(proc: subprocess.Popen) -> None:
         proc.wait(5)
 
 
-def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: int) -> ExecOutcome:
+def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: int,
+           stop: threading.Event) -> ExecOutcome:
     deadline = time.monotonic() + timeout if timeout > 0 else None
     captured = {proc.stdout: bytearray(), proc.stderr: bytearray()}
     pending = memoryview(stdin_bytes)
@@ -105,6 +108,8 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
         timed_out = False
         exited_at: float | None = None
         while selector.get_map():
+            if stop.is_set():
+                raise InterruptedError
             now = time.monotonic()
             if exited_at is None and proc.poll() is not None:
                 exited_at = now
@@ -139,12 +144,12 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
             stream.close()
     if not timed_out and exited_at is None:
         # Every stream closed but the shell still runs: wait out the rest.
-        try:
-            proc.wait(None if deadline is None else max(deadline - time.monotonic(), 0))
-        except subprocess.TimeoutExpired:
-            timed_out = True
+        while proc.poll() is None and not timed_out:
+            if stop.wait(_POLL_S):
+                raise InterruptedError
+            timed_out = deadline is not None and time.monotonic() >= deadline
     if timed_out:
-        _kill_group(proc)
+        _kill(proc)
     return ExecOutcome(None if timed_out else proc.wait(),
                        _clip(captured[proc.stdout], cap), _clip(captured[proc.stderr], cap))
 

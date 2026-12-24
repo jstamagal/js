@@ -9,6 +9,7 @@ import importlib.machinery
 import importlib.util
 import json
 import re
+import signal
 import subprocess
 from pathlib import Path
 
@@ -88,8 +89,9 @@ def run(tmp_path, monkeypatch):
     seats = [swarm.Agent(s.room.root / name) for name in ("a1", "a2")]
     for agent in seats:
         s.event({"type": "agent_start", "agent": agent.name})
+    log = s.log
     yield s
-    s.log.close()
+    log.close()
 
 
 def _sleep_all(s, finish: bool = True) -> None:
@@ -371,3 +373,14 @@ def test_the_watcher_sees_how_long_a_taken_task_has_been_held(run, monkeypatch):
     shown = swarm_watcher.digest(look=1, task="t", goal="t", slices="", cells=run.room.cells(),
                                  claims=run.room.claims(), finals={}, work=Path(run.spec["jail"]), since="")
     assert _has_line(shown, "taken", "a2", "14", "write hello.py")
+
+
+def test_a_sigint_sent_to_jswarm_alone_ends_its_runner(run, monkeypatch):
+    def interrupted(_proc):
+        monkeypatch.setattr(run, "watch", lambda _proc: None)
+        raise KeyboardInterrupt
+
+    started = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda _argv, **options: started(["sleep", "20"], **options))
+    monkeypatch.setattr(run, "watch", interrupted)
+    assert run.run() == -signal.SIGINT

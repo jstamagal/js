@@ -17,6 +17,7 @@ import inspect
 import itertools
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -554,6 +555,18 @@ class Turns:
         self._note_quiet()
         return dropped
 
+    def stop_commands(self, pane: screen.Pane) -> None:
+        """Cancel the command typed in ``pane``'s window that runs, and drop
+        those that wait."""
+        for item in [item for item in self.waiting if isinstance(item, _Command)
+                     and item.context.get(screen.writing_to) is pane]:
+            if item.task is not None:
+                item.task.cancel()
+            else:
+                self.waiting.remove(item)
+                item.slow.close()
+        self._note_quiet()
+
     async def stop(self) -> None:
         """Drop what waits, cancel what runs and wait for it to end. Nothing
         starts after this."""
@@ -826,6 +839,9 @@ class Turns:
         return True
 
 
+_HANGUP_WAIT_S = 3
+
+
 def _quit_without_waiting() -> None:
     """Quit without waiting for a cancelled turn's tool call to return
     (`turn_dispatch.abandon_stuck_calls`), saying so the first time."""
@@ -908,6 +924,8 @@ class Repl:
     _keepalive: cache_keepalive.CacheKeepalive = field(init=False)
     # The closing of the screen, once `exit` or EOF has asked for it.
     _closing: asyncio.Future | None = field(init=False, default=None)
+    # The terminal has closed.
+    _hung_up: bool = field(init=False, default=False)
     # The snippet failure that ends the session.
     _failure: snippets.SnippetError | None = field(init=False, default=None)
 
@@ -937,7 +955,13 @@ class Repl:
         turn steers it or queues behind it, per STEER_MODE."""
         async with contextlib.AsyncExitStack() as ending:
             self._start(ending, build_screen or screen.build_app)
-            await self.app.run_async()
+            try:
+                await self.app.run_async()
+            except (EOFError, OSError):
+                # A closed terminal can fail a read or a write before its SIGHUP is here.
+                if not self._hung_up and not console.closed_terminals():
+                    raise
+                self._on_hangup()
         if self._failure is not None:
             raise self._failure
         return self.state
@@ -952,6 +976,15 @@ class Repl:
         turns = self.turns = Turns(cfg, state, telemetry, sup)
         turns.on_end = self._after
         turns.give_back = self._give_back
+        # Python sets signal handlers on its main thread alone; `nohup` has the signal ignored.
+        if (threading.current_thread() is threading.main_thread()
+                and signal.getsignal(signal.SIGHUP) is signal.SIG_DFL):
+            def hung_up(*_: object) -> None:
+                # Not the loop's own handler: a loop that is stuck would never run it.
+                console.end_after_hangup()
+                loop.call_soon_threadsafe(self._on_hangup)
+
+            ending.callback(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, hung_up))
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
         ending.callback(lambda: repl_state.emit_session_event(state, telemetry, turns.cfg, "session_end"))
@@ -967,6 +1000,7 @@ class Repl:
             screen.Windows(), sup, run_benchmark=self._benchmark_runner(cli_options.current()))
         windows.parent_context = self._window_parent_context
         windows.give_back = self._give_back
+        windows.stop_commands = turns.stop_commands
         # The operator's agents view of the main agent's task tree.
         agents = agents_view.AgentsView(
             lambda: task_jobs.jobs(main.task_owner),
@@ -1213,6 +1247,17 @@ class Repl:
     def _on_eof(self) -> asyncio.Future:
         self.state.running = False
         return self._close()
+
+    def _on_hangup(self) -> None:
+        """The terminal closes: the session ends as ^D ends it, and what it
+        started with it. Nobody is there to press ^D again, so a tool call
+        nothing can interrupt is waited for no longer than _HANGUP_WAIT_S."""
+        if self._hung_up:  # a shell passes the signal on that js gets from the terminal too
+            return
+        self._hung_up = True
+        console.leave_closed_terminals()
+        self._on_eof()
+        self.turns.sup.loop.call_later(_HANGUP_WAIT_S, self._on_eof)
 
     def _after(self, error: BaseException | None) -> None:
         """A turn or a command's slow part has ended, with ``error`` when it

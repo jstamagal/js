@@ -285,9 +285,9 @@ class _Run:
 
     def turns(self, at_exit: contextlib.ExitStack) -> int | None:
         """The turns, with the debug trace open and session_start fired first;
-        SIGTERM (a runner, `timeout`) ends them like ^C. The session is saved and
-        the handler SIGTERM had put back however they end. An exit code when they
-        fail or are interrupted."""
+        SIGTERM (a runner, `timeout`) and SIGHUP (its terminal closes) end them
+        like ^C. The session is saved and the handlers they had put back however
+        they end. An exit code when they fail or are interrupted."""
         inputs, cfg, telemetry, state, context = self.inputs, self.cfg, self.telemetry, self.state, self.chat.context
         self.started_at = time.time()
         if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
@@ -304,9 +304,11 @@ class _Run:
         # The run hands back what its tasks return before it ends (`_background_turns`).
         delivered_before = context.delivers_task_results
         context.delivers_task_results = self.wakes
-        previous_sigterm = None
+        previous: dict[int, Any] = {}
         with contextlib.suppress(ValueError):  # not the main thread: no signal hook
-            previous_sigterm = signal.signal(signal.SIGTERM, signal.default_int_handler)
+            previous[signal.SIGTERM] = signal.signal(signal.SIGTERM, signal.default_int_handler)
+            if signal.getsignal(signal.SIGHUP) is signal.SIG_DFL:  # `nohup` has it ignored
+                previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hung_up)
         # A one-shot holds its Herdr pane while it runs; it has no chat to reopen there.
         herdr.attach(state.events, tokens=lambda: {"model": cfg.model, "agent": cfg.agent_id})
         repl_state.emit_session_event(state, telemetry, cfg, "session_start")
@@ -369,8 +371,9 @@ class _Run:
                 if trace_sink is not None:
                     trace_sink.close()
                 telemetry.trace_sink = None
-                if previous_sigterm is not None:
-                    signal.signal(signal.SIGTERM, previous_sigterm)
+                for number, handler in previous.items():
+                    if handler is not None:
+                        signal.signal(number, handler)
         return None
 
     @contextlib.contextmanager
@@ -569,6 +572,14 @@ class _Run:
                              "usage": (usage_mod.totals(cfg.session_file).as_dict() if inputs.save
                                        else events.usage.as_dict())}
         return stats_ok
+
+
+def _hung_up(number: int, frame: Any) -> None:
+    """The first SIGHUP is a ^C; a shell passes on the one js gets from the terminal too."""
+    signal.signal(number, lambda *_: None)
+    console.end_after_hangup()
+    console.leave_closed_terminals()
+    raise KeyboardInterrupt
 
 
 async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
