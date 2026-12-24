@@ -564,7 +564,7 @@ def agent_within(namespace: str, name: str, roots: tuple[Path, ...] | None = Non
 def _network_mount_points() -> set[Path]:
     from . import jail
 
-    return jail._network_mount_points(jail._mounts())
+    return {Path(point) for point in jail._network_mount_points(jail._mounts())}
 
 
 def links_into_network_mount(link: Path) -> bool:

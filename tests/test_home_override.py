@@ -158,5 +158,5 @@ def test_jail_host_tmp_mapping_uses_selected_profile(tmp_path):
     selected = paths.configure_home(tmp_path / 'selected')
     private = tmp_path / 'private'
     instance = jail.Jail(root=tmp_path / 'project', bwrap='bwrap', private=private)
-    assert jail._Layout(instance).host_path(selected / 'tmp/probe') == private / 'js-tmp/probe'
+    assert jail._Layout(instance).host_path(selected / 'tmp/probe') == str(private / 'js-tmp/probe')
     assert instance.shown(str(private / 'js-tmp/probe')) == str(selected / 'tmp/probe')

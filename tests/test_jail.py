@@ -126,15 +126,18 @@ def test_parent_after_a_symlink_resolves_inside_its_target(tmp_path, monkeypatch
     assert context.resolve_path("shortcut/../item").read_text() == "target file"
 
 
-def test_other_views_of_a_hidden_home_are_hidden():
+def test_other_views_of_a_hidden_home_are_hidden(tmp_path, monkeypatch):
     # The home is a btrfs subvolume; the whole filesystem is mounted too.
     mounts = [
-        jail._Mount("0:1", Path("/"), Path("/"), "ext4"),
-        jail._Mount("0:32", Path("/"), Path("/mnt/pool"), "btrfs"),
-        jail._Mount("0:32", Path("/backup/home/op"), Path("/home/op"), "btrfs"),
+        jail._Mount("0:1", "/", "/", "ext4"),
+        jail._Mount("0:32", "/", "/mnt/pool", "btrfs"),
+        jail._Mount("0:32", "/backup/home/op", "/home/op", "btrfs"),
     ]
 
-    assert jail._other_views(Path("/home/op"), mounts) == [Path("/mnt/pool/backup/home/op")]
+    monkeypatch.setattr(jail, "_mounts", lambda: mounts)
+    current = jail.Jail(root=tmp_path, bwrap="bwrap", private=tmp_path / "private")
+
+    assert "/mnt/pool/backup/home/op" in jail._Layout(current, hide=["/home/op"]).hides
 
 
 def test_removing_a_parent_preserves_a_read_only_bind(tmp_path, monkeypatch):
