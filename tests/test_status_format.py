@@ -15,6 +15,10 @@ from js import fset, messages as msgs, setcmd, status_bar, text_layout
 # The bar as js drew it before STATUS_FORMAT: `status_bar.status_line` and the
 # screen's `accent_clock`, as they were, the oracle the default format must match.
 
+def _field(message: msgs.Message, **fields) -> str:
+    return message.line(**fields).replace("\t", " ")
+
+
 def _accent_clock_before(line: str) -> str:
     """The bar's `[HH:MM]` lead in COLOR_STATUS_ACCENT, as ANSI text. A
     reset ends it: on the bar a reset is the bar's own style again, its
@@ -77,29 +81,29 @@ def _status_line_before(
             "count": output_tokens is not None, "agent": bool(agent_id), "cost": bool(cost),
             "activity": True}
 
-    clock_text = status_bar._field(msgs.STATUS_CLOCK, clock=clock)
+    clock_text = _field(msgs.STATUS_CLOCK, clock=clock)
     if window is not None:
-        clock_text += " " + status_bar._field(msgs.STATUS_WINDOW, number=window)
+        clock_text += " " + _field(msgs.STATUS_WINDOW, number=window)
 
     def groups() -> tuple[str, str, str]:
         runs = None if show["activity"] else status_bar.ACTIVITY_RUNS_SHORT
-        activity_text = status_bar._field(msgs.STATUS_ACTIVITY, numbers=status_bar.activity_numbers(activity, runs)) if activity else ""
+        activity_text = _field(msgs.STATUS_ACTIVITY, numbers=status_bar.activity_numbers(activity, runs)) if activity else ""
         route = "/".join(filter(None, (provider if show["provider"] else "", model_text)))
         left = " ".join(filter(None, (
-            clock_text, status_bar._field(msgs.STATUS_ROUTE, route=route) if route else "",
-            "" if context_tokens is None else status_bar._field(msgs.STATUS_CONTEXT, tokens=f"{context_tokens:,}"))))
+            clock_text, _field(msgs.STATUS_ROUTE, route=route) if route else "",
+            "" if context_tokens is None else _field(msgs.STATUS_CONTEXT, tokens=f"{context_tokens:,}"))))
         centre = ""
         if throbber:
-            count = (status_bar._field(msgs.STATUS_REPLY, tokens=status_bar.format_count(output_tokens))
+            count = (_field(msgs.STATUS_REPLY, tokens=status_bar.format_count(output_tokens))
                      if show["count"] and output_tokens is not None else "")
-            centre = " ".join(filter(None, (status_bar._field(msgs.STATUS_SPINNER, spinner=throbber),
-                                            status_bar._field(msgs.STATUS_PHASE, phase=phase) if phase else "", count)))
+            centre = " ".join(filter(None, (_field(msgs.STATUS_SPINNER, spinner=throbber),
+                                            _field(msgs.STATUS_PHASE, phase=phase) if phase else "", count)))
         who = "/".join(filter(None, (agent_id if show["agent"] else "", session_text)))
-        right = " ".join(filter(None, (below or "", activity_text, status_bar._field(msgs.STATUS_WHO, who=who) if who else "",
-                                       status_bar._field(msgs.STATUS_KEEPALIVE, at=keepalive) if show["keepalive"] else "",
-                                       status_bar._field(msgs.STATUS_CACHE, pct=cache_pct) if show["cache"] else "",
-                                       status_bar._field(msgs.STATUS_COST, cost=cost) if show["cost"] else "",
-                                       status_bar._field(msgs.STATUS_CAP, left=cap) if cap else "")))
+        right = " ".join(filter(None, (below or "", activity_text, _field(msgs.STATUS_WHO, who=who) if who else "",
+                                       _field(msgs.STATUS_KEEPALIVE, at=keepalive) if show["keepalive"] else "",
+                                       _field(msgs.STATUS_CACHE, pct=cache_pct) if show["cache"] else "",
+                                       _field(msgs.STATUS_COST, cost=cost) if show["cost"] else "",
+                                       _field(msgs.STATUS_CAP, left=cap) if cap else "")))
         return left, centre, right
 
     def fits(left: str, centre: str, right: str) -> bool:
@@ -188,9 +192,7 @@ def test_the_default_format_draws_the_bar_exactly_as_before(monkeypatch, colour)
         # A field's own format coloured, as the owner may have it.
         fset.set_entry("STATUS_ROUTE", "%C04$0")
         for fields, width in itertools.product((_fields(rng) for _ in range(40)), widths):
-            assert status_bar.status_line(width, **fields) == _status_line_before(width, **fields), (width, fields)
-            # As the screen draws it, the clock in its accent.
-            assert status_bar.accent_clock(status_bar.status_line(width, **fields)) == _accent_clock_before(
+            assert status_bar.status_line(width, **fields) == _accent_clock_before(
                 _status_line_before(width, **fields)), (width, fields)
             # Effort and editing mode are not in the default bar.
             assert status_bar.status_line(width, effort="high", editing="vi", **fields) == \
@@ -244,7 +246,7 @@ def test_colour_codes_paint_text_and_codes(monkeypatch):
     assert fset.plain(line).rstrip() == "model claude-opus-5-5 rest"
     # The clock is in COLOR_STATUS_ACCENT wherever it sits.
     accent = fset.fg("COLOR_STATUS_ACCENT")
-    assert f"{accent}[23:59]{fset.RESET}" in status_bar.accent_clock(status_bar.status_line(60, fmt="%m %c", **BAR))
+    assert f"{accent}[23:59]{fset.RESET}" in status_bar.status_line(60, fmt="%m %c", **BAR)
 
 
 def test_fset_status_format_is_live_and_unset_goes_back():

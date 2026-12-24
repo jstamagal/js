@@ -125,7 +125,7 @@ def _cmd_stats(arg: str, state: ReplState | None, cfg: Config) -> str | None:
     from . import repl  # repl loads this module's table
 
     session_summary.print_box(cfg.session_file, state.started,
-                              resume=repl.resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))
+                              resume=repl.resume_command(cfg, state))
     _print_cost(cfg)
     msgs.say(msgs.TURNS_COUNT, messages=msgs.plural(len(state.messages), "message"))
     return None
@@ -273,8 +273,7 @@ def compact_window(arg: str, state: ReplState, window) -> str | None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
     if not isinstance(window, SubagentWindow):
         return msgs.WINDOW_COMPACT_NO_CHAT.said()
-    busy = msgs.TURN_RUNNING.said(command="/compact")
-    return _on_loop(lambda: window.start_compact(*options, busy=busy))
+    return _on_loop(lambda: window.compact(*options))
 
 
 def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> str | None:

@@ -264,12 +264,13 @@ references/jail-and-home.md.
 | `js/cli_options.py` | `RunOptions`: the prompt-shaping switches (`--chat`, `--you-are`, `--tools` …) and what each turns off. |
 | `js/commands.py` | The `js <command>` table → `generate_cli`, `init_cli`, `rotate_cli`, `cleanup_cli`, `schedule_cli`. |
 | `js/home_cli.py` | `--home` extraction. |
-| `js/prompt_run.py` | The `-p` run: prompt assembly, session open, the answer, the Continue line. |
+| `js/prompt_run.py` | The `-p` run: prompt assembly, the turns, the answer, the Continue line. |
 | `js/headless.py` | `--json` / `--json-stream` event writer and final object. |
 | `js/listings.py` | `--list-*` output. |
 | `js/loop_controller.py`, `js/agent_lock.py` | `--loop`, `--lock`. |
 | `js/acp_agent.py`, `js/acp_turn.py` | ACP server; per-prompt worker. |
 | `js/repl.py`, `js/repl_*_commands.py`, `js/repl_commands.py` | REPL loop; the slash command table. |
+| `js/run_opening.py` | A session opened for `-p`, the REPL, `--compact` and `--bench`: settled run, history, notices. |
 | `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `--bench`, swarm). |
 | `js/settings.py` | `REGISTRY`, env names, `defaults/settings.json` loading and layout (tab, section, doc), `knob`/`live_value`. |
 | `js/turn_settings.py` | `TurnSetting` rows → `Config` / `ToolContext` fields, subagent inheritance. |

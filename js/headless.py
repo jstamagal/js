@@ -138,7 +138,7 @@ class OutputEvents:
         self.events = events
 
     def emit(self, event) -> None:
-        fields = dict(event.fields)
+        fields = event.fields
         if event.name == "reasoning":
             self.events.emit("reasoning", delta=fields.get("text", ""))
         elif event.name == "retry_wait":
@@ -167,17 +167,11 @@ class LastLine:
                 self._last_line = line.strip()
         return self.target.write(text)
 
-    def flush(self) -> None:
-        self.target.flush()
-
     def isatty(self) -> bool:
         try:
             return bool(self.target.isatty())
         except (AttributeError, ValueError, OSError):
             return False
-
-    def fileno(self) -> int:
-        return self.target.fileno()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.target, name)
@@ -202,27 +196,32 @@ def json_run(run: Callable[[], int], *, stream: bool = True) -> int:
         with contextlib.redirect_stdout(err), contextlib.redirect_stderr(err):
             try:
                 code = run()
+            except KeyboardInterrupt:
+                msgs.warn(msgs.TURN_INTERRUPTED)
+                code = 130
+            except SystemExit as exc:
+                code = exc.code or 0
+                if not isinstance(code, int):
+                    print(code, file=sys.stderr)
+                    code = 1
             except Exception as exc:  # noqa: BLE001 - the stream must still end with a result
                 msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
                 code = 2 if isinstance(exc, snippets.SnippetError) else 1
     finally:
         active = None
-    opened = events.session
-    if opened is None:
+    if events.session is None:
         events.emit("start", version=SCHEMA_VERSION)
     ended = code in (0, *loop_controller.CONTROL_EXITS)
     if not ended and not events.errored:
         emit_failure(events, err.last_line, code)
+    opened = events.session
     payload = events.result or {
         "answer": events.final_text if ended else "",
-        "session": None if opened is None else opened.get("id"),
-        "provider": None if opened is None else opened.get("provider"),
-        "model": None if opened is None else opened.get("model"),
-        "effort": None if opened is None else opened.get("effort"),
-        "usage": None if opened is None else opened.get("usage"),
+        "session": opened.get("id"),
+        **{key: opened.get(key) for key in ("provider", "model", "effort", "usage")},
     }
     if "benchmarks" not in payload:
-        if opened is not None and opened.get("file"):
+        if opened.get("file"):
             payload["usage"] = usage_mod.totals(Path(opened["file"])).as_dict()
         payload.update(ok=code == 0, exit_code=code)
         if events.stop_reason is not None:

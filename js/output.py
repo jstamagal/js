@@ -69,7 +69,7 @@ import sys
 import threading
 from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from . import messages as msgs
@@ -86,20 +86,12 @@ def lock_of(telemetry: Any) -> Any:
     return getattr(telemetry, "lock", None) or LOCK
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class OutputEvent:
-    """One unit of output. `args` map to irciipy positionals ($0 $1 ...);
-    `fields` carry named values for richer hooks and structured logs, as a tuple
-    of (key, value) pairs; build a lookup with `dict(event.fields)` when needed.
-    Fields participate in equality and are excluded from the hash, since their
-    structured payloads can contain dictionaries and lists.
-    `text` is the fallback rendering used only when no hook formats the event."""
+    """One unit of output: its name, and the values a view draws it from."""
 
     name: str
-    source: str = ""  # model!provider@baseurl; "" = the harness itself
-    args: tuple[str, ...] = ()
-    fields: tuple[tuple[str, object], ...] = field(default=(), hash=False)
-    text: str | None = None
+    fields: dict[str, Any]
 
 
 class Sink(Protocol):
@@ -110,7 +102,7 @@ class Sink(Protocol):
 
 def event(name: str, /, **fields: Any) -> OutputEvent:
     """An `OutputEvent` named ``name`` carrying ``fields``."""
-    return OutputEvent(name, fields=tuple(fields.items()))
+    return OutputEvent(name, fields)
 
 
 _sink: ContextVar[Sink | None] = ContextVar("js_output_sink", default=None)
