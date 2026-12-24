@@ -30,7 +30,7 @@ def test_invalid_kind_does_not_load_entry(tmp_path, monkeypatch, asynchronous):
 def test_source_filter_uses_casefolded_exact_match(tmp_path, monkeypatch, asynchronous, source):
     surface = TurnToolSurface(ToolRegistry((), {}), tmp_path)
     entry = CatalogEntry("native:sample", "sample", "sample tool", "native", "Straße")
-    monkeypatch.setattr(surface, "catalog", lambda: (entry,))
+    monkeypatch.setattr(surface, "catalog", lambda kind="": (entry,))
 
     if asynchronous:
         result = asyncio.run(surface.discover_async(source=source))

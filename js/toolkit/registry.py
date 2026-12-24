@@ -269,11 +269,7 @@ def _catalog_summary(rendered: str) -> str:
     the sentence that names what the tool can do. Collapsing the whole first
     paragraph keeps the capability in the catalog entry.
     """
-    for paragraph in rendered.split("\n\n"):
-        collapsed = " ".join(paragraph.split())
-        if collapsed:
-            return collapsed[:240]
-    return ""
+    return " ".join(rendered.lstrip().partition("\n\n")[0].split())[:240]
 
 
 class _SurfaceReach:
@@ -753,24 +749,26 @@ class TurnToolSurface:
             self._offered_skills.add(name)
             self._state_changed()
 
-    def catalog(self) -> tuple[CatalogEntry, ...]:
+    def catalog(self, kind: str = "") -> tuple[CatalogEntry, ...]:
+        """What tool_discovery offers, by id; only that of ``kind`` when it is given."""
         present = frozenset(self.allowed.by_name)
 
         def native_entry(item_id: str, tool: Tool) -> CatalogEntry:
             # Discovery ranks a tool on its full description and schema text.
             rendered = _rendered_description(tool.description, present, tool.name)
-            schema = tool.openai_spec()["function"]["parameters"]
             return CatalogEntry(item_id, self.public_name(tool.name), _catalog_summary(rendered), "native", tool.source,
-                                search_text=f"{rendered} {discovery.schema_search_text(schema)}")
+                                search_text=rendered, schema=tool.openai_spec()["function"]["parameters"])
 
-        native = (native_entry(item_id, tool) for item_id, tool in self._lazy_tools().items())
+        native = (native_entry(item_id, tool) for item_id, tool in self._lazy_tools().items()
+                  if kind in ("", "native"))
         skills = (
             CatalogEntry(item_id, skill.name, skill.description, "skill", skill.source)
             for item_id, skill in self._skills.items()
         )
         host = self.mcp_host
         mcp = self._alias_mcp_catalog(host.initial_catalog(self._reach)) if host is not None else ()
-        return tuple(sorted((item for item in (*native, *skills, *mcp) if not self._operator_removed(item.id)),
+        return tuple(sorted((item for item in (*native, *skills, *mcp)
+                             if kind in ("", item.kind) and not self._operator_removed(item.id)),
                             key=lambda item: item.id))
 
     def _alias_mcp_catalog(self, entries: Iterable[CatalogEntry]) -> tuple[CatalogEntry, ...]:
@@ -846,9 +844,8 @@ class TurnToolSurface:
         if load_id:
             return self._load(load_id)
         entries = (
-            item for item in self.catalog()
-            if (not folded_kind or item.kind == folded_kind)
-            and (not folded_source or item.source.casefold() == folded_source)
+            item for item in self.catalog(folded_kind)
+            if not folded_source or item.source.casefold() == folded_source
         )
         return discovery.catalog_result(entries, query, self._loaded_ids, offset)
 

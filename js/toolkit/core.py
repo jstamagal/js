@@ -220,9 +220,10 @@ class CatalogEntry:
     kind: str
     source: str
     loadable: bool = True
-    # Words discovery ranks on but never shows: the full description and the
-    # schema's property names and descriptions.
+    # What discovery ranks on but never shows: the full description, and the
+    # schema, for its property names and descriptions.
     search_text: str = ""
+    schema: Any = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
