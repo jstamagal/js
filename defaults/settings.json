@@ -5,7 +5,7 @@
     "model": {
       "_comment": "The model the main agent runs and how hard it thinks.",
       "_MODEL": "The model js talks to when you don't pass -m, written provider/model. The provider part is the name of a login in ~/.js/etc/auth/logins.toml or a provider js knows. A bare model name with no provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an OpenAI-compatible endpoint.",
-      "MODEL": "cpa/claude-opus-5-5",
+      "MODEL": "cpa/claude-opus-5-6",
       "_EFFORT": "Thinking effort word, sent as typed: one of the words below or any other word. A model js recognizes may take a ladder word as its nearest effort; the run line shows what was sent. Clear with `set -EFFORT`. A subagent's agent.yaml reasoning beats this and the effort it inherits from its parent; only a task call's reasoning beats it.",
       "EFFORT": "medium",
       "_MODEL_ROLES": "A model per kind of job, by role name: default, which is MODEL; smol, for chat titles, summaries and commit messages; vision, fast, slow, task-fast, task-medium, task-high, visual-design, or any name of your own. Each value is provider/model, or {\"model\": \"provider/model\", \"effort\": \"high\"}. A role left out falls back: smol to fast to default, the rest to default. js --login's Roles tab edits it; code asks js.model_roles.",
@@ -191,7 +191,7 @@
   "look": {
     "_comment": "How js draws on your terminal. A change here reaches every running agent at once.",
     "theme": {
-      "_comment": "The theme and the /fset entries that are not a colour, a palette slot or a format. Their stock values are in defaults/fset; `/help fset NAME` says what each does."
+      "_comment": "The theme and the /fset entries that are not a colour, a palette slot or a format. Their stock values are in defaults/etc/fset; `/help fset NAME` says what each does."
     },
     "show": {
       "_comment": "How much of each turn the screen shows.",
@@ -348,7 +348,7 @@
       "EDITOR_PROGRAM": null,
       "_KEYBINDS_FILE": "Key bindings file: `bind KEY... ACTION` and `unbind KEY...` lines over the defaults; a bad line is one error at startup and is skipped. Unset = ~/.js/etc/keybindings. Actions: submit, history_search, ex_open, ex_run, ex_cancel, interrupt, eof, suspend, fold_toggle, fold_previous, fold_next, fold_all, redraw, scroll_up, scroll_down, complete, the window_* keys, agents. Read when the REPL starts.",
       "KEYBINDS_FILE": null,
-      "_EXIT_ARM_TIMEOUT": "Seconds an idle interrupt or end-of-file key stays armed for a second press to quit the async REPL.",
+      "_EXIT_ARM_TIMEOUT": "Seconds in which a second press counts as one: of an idle interrupt or end-of-file key it quits the REPL, of Esc after it stopped a tool it stops the turn.",
       "EXIT_ARM_TIMEOUT": 2.0,
       "_COPY_COMMAND": "Command that /copy and a selection made with the mouse pipe text into, as the clipboard: a command and its arguments, shell-quoted. Unset: wl-copy under Wayland, else xclip -selection clipboard under X11, else the terminal is asked to copy with OSC 52, which works over ssh.",
       "COPY_COMMAND": null,
@@ -762,7 +762,7 @@
     },
     "steering": {
       "_comment": "A line typed while a turn runs.",
-      "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
+      "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message; a running shell command or kernel cell goes on and does not hold it up. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
       "STEER_MODE": "now",
       "_ACP_STEER_TIMEOUT": "Seconds `js acp` keeps a cancelled turn running for the prompt that steers it. A client steers with a cancel and then a prompt; the turn takes that prompt at its next tool boundary. With no prompt in that time the turn is ended. 0 ends it at the cancel.",
       "ACP_STEER_TIMEOUT": 2

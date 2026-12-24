@@ -111,7 +111,7 @@ def test_every_stock_subagent_is_described_and_starts_only_leaves():
     # its description. A stock subagent that starts subagents names them in
     # `subagents:`, and each of those starts none, so no stock tree grows
     # past two levels by its own lists.
-    root = paths.defaults_dir() / "agents"
+    root = paths.stock_agents_dir()
     names = subagents.callable_names((root,))
     assert "coder" in names and "worker" not in names
 

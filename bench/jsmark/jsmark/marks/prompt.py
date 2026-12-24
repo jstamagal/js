@@ -150,7 +150,7 @@ def layout(px: Prompt) -> dict:
         project.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", str(project)], check=True)
     project_agents = project / ".js" / "etc" / "agents"
-    stock = paths.defaults_dir() / "agents"
+    stock = paths.stock_agents_dir()
     # the home layer shadows a stock agent whole
     _agent(home_agents, "slim", "jsmark home slim prompt %%CURRENT_SESSION_AGENT%%\n")
     _agent(home_agents, "jsmark-home", "jsmark home agent\n!{sh echo jsmark-home-sh}\n")
@@ -410,7 +410,7 @@ def enumerate_surface() -> dict:
             "variables": sorted(promptexpand.session_variables(object())),
             "escapes": escape_groups,
             "controls": [agent_messages.PASS, agent_messages.LOOP, agent_messages.HALT],
-            "stock_agents": sorted(p.name for p in (paths.defaults_dir() / "agents").iterdir()
+            "stock_agents": sorted(p.name for p in (paths.stock_agents_dir()).iterdir()
                                    if (p / "agent.yaml").exists())}
 
 

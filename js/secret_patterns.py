@@ -2,7 +2,7 @@
 
 envctx's history scrubber (``tools/envctx.c``) and the ``-u`` key detector
 both read it, so a rule added there teaches both. The format is documented
-at the top of ``defaults/secret-patterns``.
+at the top of ``defaults/etc/secret-patterns``.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ class SecretPatterns:
 
 def patterns_file() -> Path:
     """``~/.js/etc/secret-patterns`` when it exists, else the stock defaults file."""
-    return paths.find(FILE_NAME) or paths.defaults_dir() / FILE_NAME
+    return paths.find(FILE_NAME) or paths.stock_etc_dir() / FILE_NAME
 
 
 def _charset(spec: str) -> frozenset[str]:

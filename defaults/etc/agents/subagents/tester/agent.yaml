@@ -1,0 +1,19 @@
+description: "Use a built thing as its user would (CLI, TUI, web page, API, service) and report which behaviours hold. No diff needed. Changes nothing."
+kind: subagent
+model: cpa/claude-opus-5-6
+reasoning: medium
+tools:
+  - shell:eager
+  - read:eager
+  - fs_search:eager
+  - kernel:eager
+  - toolbox:eager
+  - write:eager
+  - terminal_session:eager
+  - terminal_snapshot:eager
+  - browser_probe:eager
+  - fetch:lazy
+  - browse:lazy
+  - jev:eager
+  - task:eager
+subagents: [reader, research, historian]

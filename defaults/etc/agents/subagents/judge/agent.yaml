@@ -1,0 +1,11 @@
+description: "Grade the outputs of model tests (SVG, site, game, image, text) against a rubric and rank them. For outputs another run produced."
+kind: subagent
+model: cpa/claude-opus-5-6
+reasoning: high
+tools:
+  - browser_probe:eager
+  - shell:eager
+  - kernel:eager
+  - toolbox:eager
+  - skill:eager
+  - jev:eager

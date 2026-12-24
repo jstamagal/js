@@ -9,7 +9,7 @@ reference implementation, not as the target.
 
 | Stage | Spec | js now |
 |---|---|---|
-| Discover | `<root>/<name>/SKILL.md` across project + user roots | Same. Layers, lowest first: built-in `defaults/skills/` (ships in the package), global `~/.js/lib/skills`, project `./.js/lib/skills` in each chain directory. `.agents/skills` belongs to other harnesses and is not read; a project symlinks a skill from it into `.js/lib/skills`. A project dir that resolves to the global dir (js run from `$HOME`) is skipped, so those skills keep the `global` source and are scanned once. A higher layer shadows a lower one by name. |
+| Discover | `<root>/<name>/SKILL.md` across project + user roots | Same. Layers, lowest first: built-in `defaults/lib/skills/` (ships in the package), global `~/.js/lib/skills`, project `./.js/lib/skills` in each chain directory. `.agents/skills` belongs to other harnesses and is not read; a project symlinks a skill from it into `.js/lib/skills`. A project dir that resolves to the global dir (js run from `$HOME`) is skipped, so those skills keep the `global` source and are scanned once. A higher layer shadows a lower one by name. |
 | Parse | frontmatter `name`, `description`; body kept on disk | Same, plus `tools`, `disable-model-invocation` and `paths`. `js/skills.py` indexes metadata only; bodies read at activation. |
 | Disclose | name + description of every skill visible to the model at session start | The `skill` tool includes an `<available_skills>` block and a name enum when they fit within 8 KiB. Larger catalogs use `tool_discovery` for descriptions. Built per turn after applying `SKILLS_DISABLED`, user-only skills and agent tool policy. No loadable skill: no block and no `skill` tool. |
 | Activate | dedicated tool or file read; returns body, strips frontmatter | Model: `skill(name)` tool and `tool_discovery load=skill:<name>`; user: `/skill <name> [request]`. All three return one `<skill_content name="...">` block: body, `Skill directory: <dir>` with the relative-path rule, `<skill_resources>` listing up to 50 bundled files (not read), and the declared-tool outcome. `/skill` in the REPL lists every skill, user-only ones marked. |
@@ -21,7 +21,7 @@ reference implementation, not as the target.
 
 ## Built-in skills
 
-`defaults/skills/<name>/SKILL.md` ships in the package (`pyproject.toml`
+`defaults/lib/skills/<name>/SKILL.md` ships in the package (`pyproject.toml`
 package-data) and is the lowest layer, so a global or project skill with the
 same name shadows it. The built-in set is only the `js-*` skills, written in
 this repository about js itself. Third-party skills are not shipped; install
@@ -147,7 +147,7 @@ Where Claude Code's is sharper:
   once. The 250-char per-entry cap also stops one verbose skill from starving
   the rest.
 - **Tiered protection.** First-party (bundled) skills never lose their
-  descriptions. For js that maps to the built-in `defaults/skills/`.
+  descriptions. For js that maps to the built-in `defaults/lib/skills/`.
 - **Delta announcements.** Byte-stable initial block, then only new names later.
   You get cache stability and still see skills added mid-session.
 - **Rules live in the tool description**, which is cached with the tool set,

@@ -30,7 +30,7 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 - `_run_one_task_async` is `plan_child` (settle agent, model, route, effort, and reserve the chat) followed by `run_child` (lock, prompt, registry, turns, result), over a `LocalParent` and a `LocalWindow`.
 - `ParentLink` is what a run asks of its tree, `WindowLink` what it asks of its window. These are the two seams the remote halves plug into.
 - `_prepare_fan_out` picks the worker seam and builds the full registry; its `_gated` takes the gate. Every worker is a "subagent" job on the REPL's loop.
-- `_handle_action` runs the other actions; `_until_done_or_told` cuts a wait short through `board.until_message`; `dispatch_fan_out_async` is the tool's entry.
+- `_handle_action` runs the other actions; `_until_done_or_told` cuts a wait short through `StopScope.message_waits`; `dispatch_fan_out_async` is the tool's entry.
 
 **The tree**: `js/toolkit/task_jobs.py`
 - `Worker`: `send` (a board file); `take_inbox` (under a lock, flips `reading`); `steer`; `hold` (pause, lends its gate slot); `stop` (cancels its asyncio task); `track_usage` (reads in-memory `usage.totals`); `run`; `_finish`.
@@ -187,7 +187,7 @@ Why a socket and not the alternatives:
 Each step lands on its own worktree branch. Each ends with `just lint`, the focused tests below (`uv run --extra test pytest -q -n0 …`) and `just test`. The REPL stays on the in-process path until step 8 flips the default, so it is usable after every step.
 
 **S0. Lag benchmark (built).** Can run in parallel with everything.
-- Files: `bench/swarm/fake_llm.py` gets a `--fan-out N` mode: when it is offered `task` in a main-agent request, it answers with one `task` call of N tasks, and subagent requests stream long replies with tool rounds. New `bench/swarm/repl_lag.py` drives a real `js` REPL in a pty (pattern: `defaults/skills/js-repl-screen/examples/drive_repl_pty.py`) pointed at the fake endpoint, types a character every 100 ms, and reports p50/p95/max keystroke-to-echo latency for N = 0, 8, 16.
+- Files: `bench/swarm/fake_llm.py` gets a `--fan-out N` mode: when it is offered `task` in a main-agent request, it answers with one `task` call of N tasks, and subagent requests stream long replies with tool rounds. New `bench/swarm/repl_lag.py` drives a real `js` REPL in a pty (pattern: `defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py`) pointed at the fake endpoint, types a character every 100 ms, and reports p50/p95/max keystroke-to-echo latency for N = 0, 8, 16.
 - Done: run it with `SUBAGENT_PROCESS` off and record the baseline in `bench/swarm/README.md`. No GPU.
 
 **S1. Split the worker body behind seams, no behaviour change (built).** Parallel with S2 and S3.

@@ -33,8 +33,8 @@ _MAX_DESCRIPTION = 1024
 _RESOURCES_MAX = 50
 # Discovery runs on every turn; each distinct warning prints once per process.
 _WARNED: set[str] = set()
-# The skills js ships, vendored as defaults/skills/<name>/SKILL.md.
-BUILTIN_SKILLS_DIR = paths.defaults_dir() / "skills"
+# The skills js ships, vendored as defaults/lib/skills/<name>/SKILL.md.
+BUILTIN_SKILLS_DIR = paths.defaults_dir() / paths.SKILLS_REL
 
 
 @dataclass(frozen=True)

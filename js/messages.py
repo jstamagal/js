@@ -653,8 +653,7 @@ NO_TURN_TO_CANCEL = Message("No turn is running.")
 WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
                                "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
-CANCEL_WAITING = Message("Still cancelling the turn.")
-CANCEL_WAITING_ON_TOOL = Message("Still cancelling the turn: waiting for {tool} to return.")
+LINES_BACK = Message("input: unsent lines are back")
 QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
 QUIT_NOT_WAITING_ON_TOOL = Message("Quitting without waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
@@ -697,7 +696,7 @@ COST_UNPRICED = Message("no price")
 COST_PARTLY_PRICED = Message("{cost} + {calls} with no price")
 # The session summary (`js.session_summary`): the box /stats and the REPL's
 # exit print, and the lines a -p -d run ends with. Every glyph, word and
-# layout is here; defaults/fset colours them with the COLOR_SUMMARY_* roles.
+# layout is here; defaults/etc/fset colours them with the COLOR_SUMMARY_* roles.
 SUMMARY_TOP = Message("┌──────[ js session ]──────────────────────---─--──-- -- -   -", banner=False)
 SUMMARY_DIVIDER = Message("├──────[ models ]──────────---─--──-- -- -", banner=False)
 SUMMARY_BOTTOM = Message("└──────────────────────────────────────────---─--──-- -- -   -", banner=False)
@@ -917,7 +916,7 @@ GENERATE_PROMPT = Message("prompt or spoken script, - for stdin")
 GENERATE_OUTPUT = Message("file to create, or - for stdout")
 GENERATE_FORMAT = Message("output format, inferred from -o when possible")
 GENERATE_DRY_RUN = Message("show request and destination without calling an endpoint")
-GENERATE_AGENT = Message("writer agent by its full name, e.g. media-agents/h3-image")
+GENERATE_AGENT = Message("writer agent by its full name, e.g. media/h3-image")
 GENERATE_ENHANCE_MODEL = Message("writer provider/model")
 GENERATE_ENHANCE_URL = Message("writer endpoint, independent of -u")
 GENERATE_IMAGE = Message("source image")
@@ -1305,7 +1304,7 @@ CAP_LEFT = Message("cap: {left} left")
 CAP_RAN_OUT_TIME = Message("--cap {cap} ran out after {elapsed}: the run stopped.")
 CAP_RAN_OUT_TOKENS = Message("--cap {cap} ran out at {spent} tokens: the run stopped.")
 TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
-TURN_ABORTED = Message("Turn cancelled before the model answered; the prompt was dropped.")
+TURN_ABORTED = Message("Turn cancelled before the model answered.")
 NO_ANSWER = Message("The model returned no answer.")
 CONTINUE_HINT = Message("Continue: {command}")
 
@@ -2192,7 +2191,12 @@ KEYS_UNBIND_USAGE = Message("unbind needs a key: unbind KEY...")
 KEYS_UNKNOWN_ACTION = Message("unknown action: {action}")
 KEYS_UNKNOWN_VERB = Message("unknown command {verb!r}: expected bind or unbind")
 KEYS_UNREADABLE = Message("{path} not read: {error}")
-# Under the input line after the interrupt or eof key arms the exit.
+# In the row under the input line: what a press of Esc or ^C (`key`) stops,
+# and after the interrupt or eof key arms the exit.
+TOOL_STOPPING = Message("{tool}: stopping, {key} again stops the turn", banner=False)
+TURN_STOPPING = Message("turn: stopping", banner=False)
+TURN_STILL_STOPPING = Message("turn: still stopping", banner=False)
+TURN_STILL_STOPPING_TOOL = Message("turn: still stopping, waiting for {tool}", banner=False)
 EXIT_ARMED = Message("Press {key} again to exit", banner=False)
 
 # --- Agents, tools, skills, settings at load time ----------------------------
@@ -2858,8 +2862,8 @@ KEY_ACTION_EX_RUN = Message("Run the ex line.", banner=False)
 
 KEY_ACTION_EX_CANCEL = Message("Close the ex line without running it.", banner=False)
 
-KEY_ACTION_INTERRUPT = Message("Cancel the running turn and drop queued prompts; with none, clear the line, and pressed again, quit.", banner=False)
-KEY_ACTION_CANCEL_TURN = Message("Cancel the running turn from the input line.", banner=False)
+KEY_ACTION_INTERRUPT = Message("Cancel the running turn, its unsent lines back in the input; with none, clear the line, and pressed again, quit.", banner=False)
+KEY_ACTION_CANCEL_TURN = Message("Stop the running tool; pressed again, or with no tool running, stop the turn.", banner=False)
 
 KEY_ACTION_EOF = Message("Delete the next character; on an empty line, quit; at the end of a line, pressed twice, quit.", banner=False)
 

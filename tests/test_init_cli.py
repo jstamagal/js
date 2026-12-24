@@ -305,7 +305,7 @@ def test_init_agent_refuses_a_bad_manifest_and_makes_nothing(project, order):
 
 def _scaffold_manifest(directory: Path) -> persona.PromptSpec:
     """The stock scaffold agent.yaml with its holes left blank, loaded."""
-    text = (paths.defaults_dir() / "scaffold/agent.yaml").read_text(encoding="utf-8")
+    text = (paths.stock_etc_dir() / "scaffold/agent.yaml").read_text(encoding="utf-8")
     rendered = directory / "scaffold-agent.yaml"
     rendered.write_text(Template(text).safe_substitute(kind="", description=""), encoding="utf-8")
     return persona.load_agent_manifest(rendered)
@@ -357,7 +357,7 @@ def test_init_agent_refuses_an_invalid_name(project, name):
 def test_init_agent_proceeds_over_a_stock_name(project):
     assert init_cli.run_init_agent("slim") == 0
     assert (paths.global_agents_dir() / "slim/agent.yaml").is_file()
-    assert (paths.defaults_dir() / "agents/slim/02-env.md").is_file()
+    assert (paths.stock_agents_dir() / "slim/02-env.md").is_file()
 
 
 def test_a_home_scaffold_template_replaces_the_stock_one(project):

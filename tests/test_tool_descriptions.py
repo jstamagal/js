@@ -30,8 +30,8 @@ CORE_TOOL_NAMES = {
 
 def test_description_loader_rejects_missing_and_accepts_empty_files(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "defaults_dir", lambda root=tmp_path: root)
-    tmp_path = tmp_path / "tool_descriptions"
-    tmp_path.mkdir()
+    tmp_path = tmp_path / "etc" / "tool_descriptions"
+    tmp_path.mkdir(parents=True)
     descriptions.reset_cache()
 
     with pytest.raises(FileNotFoundError):
@@ -47,7 +47,7 @@ def test_registered_tools_and_description_files_match():
     descriptions.reset_cache()
     registry = build_default_registry()
     registered = {tool.name for tool in registry.tools}
-    files = {path.stem for path in (paths.defaults_dir() / "tool_descriptions").glob("*.md")}
+    files = {path.stem for path in (paths.stock_etc_dir() / "tool_descriptions").glob("*.md")}
     from js.mcp_config import CONTROL_TOOLS
     turn_scoped_tools = {"tool_discovery", *CONTROL_TOOLS}
 
@@ -61,7 +61,7 @@ def test_registered_tools_and_description_files_match():
             text = descriptions.load_description(tool.name)
             if tool.name == "task":
                 text = snippets.substitute(text, {"AGENT_LIST": subagents._agent_list(
-                    described_agents(_agent_directories(paths.defaults_dir() / "agents")))})
+                    described_agents(_agent_directories(paths.stock_agents_dir())))})
             assert text == tool.description
 
 
@@ -144,7 +144,7 @@ def test_tools_reference_fs_search_section_matches_the_published_schema():
 
 def test_no_agent_directory_is_a_tool():
     registry = build_default_registry()
-    agents = [name for name, _ in paths.walk_agent_dirs(paths.defaults_dir() / "agents")]
+    agents = [name for name, _ in paths.walk_agent_dirs(paths.stock_agents_dir())]
 
     assert agents
     assert not [name for name in agents if registry.resolve(name.replace("/", "__")) or registry.resolve(name)]

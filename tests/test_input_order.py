@@ -107,14 +107,15 @@ def test_a_prompt_waits_for_the_command_sent_before_it(monkeypatch, cfg, prompts
     assert prompts == ["after"]
 
 
-def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_ctrl_c_drops_it(monkeypatch, cfg, prompts, tmp_path):
+def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_ctrl_c_gives_it_back(monkeypatch, cfg, prompts, tmp_path):
     async def script(live):
         live._pipe.send_text(f"/exec cd {tmp_path}; touch started; until [ -e release ]; do sleep 0.01; done\r")
         await until((tmp_path / "started").exists, "the command to start")
         live._pipe.send_text("never mind\r")
         await until(lambda: "never mind" in live.scrollback.text, "the prompt to be echoed")
         live.press("interrupt")
-        await until(lambda: "queued prompt" in live.scrollback.text, "^C to drop it")
+        assert live.app.current_buffer.text == "never mind"
+        live.app.current_buffer.reset()
         (tmp_path / "release").touch()
         await live.idle()
 
@@ -200,6 +201,8 @@ def test_ctrl_c_stops_a_message_that_is_being_built(monkeypatch, cfg, prompts, r
         live.press("interrupt")
         await live.idle()
         assert msgs.TURN_ABORTED.words() in live.scrollback.text
+        assert live.app.current_buffer.text == "look at this"
+        live.app.current_buffer.reset()
         release.set()
 
     state = run_on_screen(monkeypatch, cfg, script)

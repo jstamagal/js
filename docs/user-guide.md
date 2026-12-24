@@ -19,7 +19,7 @@ them as `sh -s -- --full`.
 
 It gets git and a C compiler when they are missing, puts js's CLI tools in
 `~/js/tools/bin` (the latest releases through eget, listed in
-`defaults/tools/`), puts `js` and `jswarm` on PATH in `~/.local/bin`,
+`defaults/etc/tools/`), puts `js` and `jswarm` on PATH in `~/.local/bin`,
 downloads the Chromium build
 `browser_probe` drives, and then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
@@ -72,7 +72,7 @@ option completes after the next install:
 `js completions bash|zsh|fish` prints one. Open a new shell to use it.
 
 ## Basic Configuration
-Built-in default model is `cpa/claude-opus-5-5` at effort `medium`; override it
+Built-in default model is `cpa/claude-opus-5-6` at effort `medium`; override it
 with `JS_MODEL`, `MODEL` in `~/.js/settings.json`, or `--model` for one run.
 
 Settings live in `~/.js/settings.json`, one JSON object in tabs and sections,
@@ -87,7 +87,7 @@ what it does, in the same layout: copy what you want to change.
   "_comment": "my settings",
   "model": {
     "model": {
-      "MODEL": "cpa/claude-opus-5-5",
+      "MODEL": "cpa/claude-opus-5-6",
       "EFFORT": "high"
     }
   },
@@ -109,7 +109,7 @@ js runs as it starts: `on` handlers, `alias`, `exec`.
 Picking a model for every run in a shell:
 
 ```bash
-export JS_MODEL="cpa/claude-opus-5-5"
+export JS_MODEL="cpa/claude-opus-5-6"
 js -p "summarize this repo"
 ```
 
@@ -413,7 +413,7 @@ above; `/fset -STATUS_FORMAT` goes back to it. A code with nothing to show
 takes the spaces before it with it, `%Cnn`, `%C`, `%{NAME}` and `%{*NAME}`
 colour what follows as in any format, and a code js does not know shows as
 written. For example `/fset STATUS_FORMAT "%c %m %e%|%w %$"` gives
-`[14:05] claude-opus-5-5 effort high      defaultagent/b61643c8 $1.20`.
+`[14:05] claude-opus-5-6 effort high      defaultagent/b61643c8 $1.20`.
 
 | Code | Shows | Format it is drawn through |
 |---|---|---|
@@ -573,13 +573,14 @@ it, its state, what it does now and its label.
 What you type in a subagent's window goes to that subagent; commands still
 run as commands, their output in that window. While the subagent runs, the
 line is queued and reaches it as a user message at its next tool boundary,
-before its next model call; a line still queued when its task ends runs as
+before its next model call, a running command, cell or subagent of its own
+going on meanwhile; a line still queued when its task ends runs as
 the next turn. Once it has finished, a line runs a new turn on the
 subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
-Ctrl-C in a subagent's window cancels what runs there and drops the lines
-queued for it; it leaves the original conversation's turn alone. The bar in a subagent's
+Ctrl-C in a subagent's window cancels what runs there and puts the lines
+queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
 `NET_DISPLAY` sets how much of the network shows, 0 to 3. Retries print at
@@ -644,7 +645,9 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 
 - `now` (default): the line joins the running turn. It reaches the model as a
   user message at the next tool boundary, after the tool results and before
-  the next model call, and `*** Steered.` marks the spot. Several lines typed
+  the next model call, and `*** Steered.` marks the spot. A running `shell`
+  command or kernel cell does not hold it up: the call returns with the command
+  still running, and the model can wait for it again. Several lines typed
   before the boundary go in together, in order. If the turn makes no further
   tool call, the lines go in as one message right after it ends.
 - `batch`: the lines wait for the turn to end and then go in as ONE message.
@@ -751,8 +754,20 @@ list, fenced code) is highlighted once and stays put; only the block still
 being written is redrawn. `/set MARKDOWN off` writes the text as it arrives.
 Output that is not a terminal, such as `js -p ... | less`, is plain text.
 
-Ctrl-C cancels the active turn and drops queued and steering lines;
-`/cancel queued` drops them without touching the turn, typed or run by an alias
+Esc stops the tool that runs and the turn goes on: a command is killed, the
+calls behind it do not run, and the model is told and carries on with the lines
+typed meanwhile. Esc again within `EXIT_ARM_TIMEOUT` seconds (2), or with no
+tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
+what runs there. Each press says what it stops in a row under the input line.
+Subagents in the background and commands the model left running
+go on (a command only your own line cut short is stopped with the turn); the
+agents pane and `/cancel ID` stop subagents.
+
+Ctrl-C cancels the active turn. Stopping a turn gives back what was typed: the
+lines that waited, or that the model had not answered, go ahead of the text in
+the input line, and a prompt the model had not begun to answer does too. What
+had come from background tasks by then waits for your next line.
+`/cancel queued` drops the waiting lines without touching the turn, typed or run by an alias
 or an `on` handler (`on error cancel queued` stops the prompts queued behind a
 turn that failed). A slow command (`/exec`, a picker, `/name auto`) runs beside
 all this: typing goes on, quick commands run at once, and a prompt sent after it
@@ -760,8 +775,9 @@ shows at once and waits for it. `exit` or Ctrl-D during a turn does what
 Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
 the screen closes once the turn has ended.
 
-With no turn running, Ctrl-C clears the input line and shows `Press Ctrl-C
-again to exit` under it; a second Ctrl-C within two seconds quits. Ctrl-D quits on an empty line and deletes the character under
+With no turn running, Ctrl-C clears the input line, which Up brings back, and shows `Press Ctrl-C
+again to exit` under it; a second Ctrl-C within two seconds quits, and Esc
+shows `No turn is running.` there. With the completion menu open Esc closes it. Ctrl-D quits on an empty line and deletes the character under
 the cursor inside a line; at the end of a line with text it shows the same
 hint, and a second Ctrl-D within two seconds quits.
 
@@ -783,15 +799,15 @@ every subagent the main agent's tasks started, at every depth, live:
 
 ```
 ── agents ──────────────────────────────────────────────────────────────────────────────────────────────
-Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-5/medium · ~/js
+Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-6/medium · ~/js
 Running · 2
-◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-5  3.0k in 300 out  2m10s
-  ● dig at a  shell just test, 3s                               t2.1  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
-  ‖ dig at b  held at its tool boundary; resume lets it carry on t2.2  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
-● survey the docs  shell just test, 0s                           t1.3  cpa/claude-opus-5-5  1.0k in 100 out  2m10s
+◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-6  3.0k in 300 out  2m10s
+  ● dig at a  shell just test, 3s                               t2.1  cpa/claude-opus-5-6  1.0k in 100 out  1m02s
+  ‖ dig at b  held at its tool boundary; resume lets it carry on t2.2  cpa/claude-opus-5-6  1.0k in 100 out  1m02s
+● survey the docs  shell just test, 0s                           t1.3  cpa/claude-opus-5-6  1.0k in 100 out  2m10s
 Finished · 1
-✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-5  2.0k in 200 out  2m10s
-  ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-5  1.0k in 100 out  1m58s
+✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-6  2.0k in 200 out  2m10s
+  ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-6  1.0k in 100 out  1m58s
 ```
 
 The top line counts them by state and sums their tokens. The main agent's
@@ -858,7 +874,7 @@ Hold Shift to have the terminal's own selection, menu and links.
 
 ```
 bind c-f history_search     # add a key to an action
-bind escape r redraw        # a sequence: Esc, then r
+bind escape r redraw        # Alt-R, which a terminal sends as Esc and r
 unbind c-z                  # take a key off every action
 ```
 
@@ -867,7 +883,7 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `pageup`, `f5`, `space`, one character). The actions and their default keys:
 `submit` Enter, `history_search` Ctrl-R, `ex_open` `:` (vi normal mode),
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
-`cancel_turn` Esc (in the input line, while a turn runs), `eof`
+`cancel_turn` Esc (in the input line), `eof`
 Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
 `fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
@@ -1045,16 +1061,17 @@ re-read context.
 
 ## Profiles And Stock Files
 
-`defaults/` ships settings.json, fset, agents, themes, tool descriptions, skills, help,
+`defaults/` is a whole `~/.js/`, laid out the same, and `cp -a defaults/* ~/.js/` in the checkout copies all of it
+into yours to tune; a copy wins over the stock file, also after an update of js. It ships settings.json, fset, agents, themes, tool descriptions, skills, help,
 snippets, secret-patterns and the `scaffold/` templates `js init` writes from. A file in the
-home's `etc/` overrides the stock file at the same relative path (`~/.js/etc/help/fset.txt` for
-`defaults/help/fset.txt`); everything else keeps coming from stock. Empty files shadow too.
+home overrides the stock file at the same path (`~/.js/etc/help/fset.txt` for
+`defaults/etc/help/fset.txt`); everything else keeps coming from stock. Empty files shadow too.
 Names in listings union across layers. Agents and skills replace whole directories by name.
 Only settings.json, jsrc, agents (`etc/agents`), skills (`lib/skills`), commands (`etc/commands`) and tools
 (`bin`) use a project `.js/` layer.
 `defaults/settings.json`, then the home's `settings.json` and `jsrc`, then each
 project's `settings.json`, `jsrc`, `settings.local.json` and `jsrc.local`, env and
-`--extra` layer settings; `defaults/fset` loads before the /fset entries they set.
+`--extra` layer settings; `defaults/etc/fset` loads before the /fset entries they set.
 
 ```bash
 js --home ~/profiles/review -p "review this patch"
@@ -1334,7 +1351,7 @@ Set them in `settings.json` (the `model` tab's `generate` section), with `/set`,
 then the agent's model, then the normal js text model. The stock writer
 follows the operation and the target model's family; `WRITERS` in
 `js/generate_writer.py` is the table, each writer an agent under
-`defaults/agents/media-agents/` (`media-agents/h3-image`):
+`defaults/etc/agents/media/` (`media/h3-image`):
 
 | Operation | Target | Writer |
 | --- | --- | --- |
@@ -1349,10 +1366,10 @@ follows the operation and the target model's family; `WRITERS` in
 | music | any | `elevenlabs-music` |
 | sound effects | any | `elevenlabs-sfx` |
 
-Any other target gets the general `media-agents/media-writer`. Use `-a` to
-pick another agent by its full name (`-a media-agents/gpt-image`). The model
+Any other target gets the general `media/media-writer`. Use `-a` to
+pick another agent by its full name (`-a media/gpt-image`). The model
 can generate media the same way with the `generate` tool, whose `writer`
-names one of the agents under `media-agents/` and no other. Agent instructions can include trusted
+names one of the agents under `media/` and no other. Agent instructions can include trusted
 prompt files using normal js inline directives. The writer receives an ordered
 list of picture sources, with local image files attached when its model supports
 vision. URL references are listed by URL. Video keyframes are listed and
@@ -1494,7 +1511,7 @@ there, including a symlink, is left alone, and the output names what was made
 and what was left alone. Project init skips the scaffold when `.js` is a
 symlink. Running one twice is harmless.
 
-The texts come from `defaults/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
+The texts come from `defaults/etc/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
 every new agent starts with. In agent.yaml `${kind}` and `${description}` are
 filled in, and `$$` is a `$`.
@@ -1632,16 +1649,16 @@ group lists the agents beneath it, and a nested symlink is an agent only
 when its target holds agent files. Discovery skips known network mounts at
 every depth. Top-level links into those mounts still appear by name.
 
-js looks up each full agent name in stock `defaults/agents/`, home `etc/agents/`,
+js looks up each full agent name in stock `defaults/etc/agents/`, home `etc/agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
 
 Where an agent sits decides who may run it. The `task` tool runs only the
-agents under a `subagents/` directory (stock `defaults/agents/subagents/`, or
+agents under a `subagents/` directory (stock `defaults/etc/agents/subagents/`, or
 `etc/agents/subagents/` in the home or a project) and refuses any other; its
-description lists them. `media-agents/` holds the prompt writers only `js
+description lists them. `media/` holds the prompt writers only `js
 generate` and the `generate` tool run, and `util/` the agents js commands run
-by name (`util/commit`, `util/cleanup`). Every other agent is yours to run
-with `-a`, `/agent` or `--bench`; no agent is a tool.
+by name (`util/commit`, `util/cleanup`, `util/swarm-watcher`). Every other
+agent is yours to run with `-a`, `/agent` or `--bench`; no agent is a tool.
 
 `js --list-agents` is the agent catalog: every agent across those layers, grouped
 by namespace, with its kind, its layer, what it is for and whether it works.

@@ -185,6 +185,9 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
                                       cap_bytes=cap_bytes, trace=trace, way=way, error_tracker=error_tracker,
                                       context=context, call_id=call_id)
         raise
+    except asyncio.CancelledError:
+        console.trace_result(telemetry, context, tool.name, "ERROR: stopped", args=args, exchange=opened, traced=trace)
+        raise
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -300,9 +303,12 @@ class DispatchProgress:
     stopped: threading.Event = field(default_factory=threading.Event)
     records: dict[str, tuple[PendingToolCall, dict, Any]] = field(default_factory=dict)
     finished: dict[str, float] = field(default_factory=dict)   # call id -> when its result came
+    cut: set[str] = field(default_factory=set)   # the calls that were running when the batch was stopped
 
     def record(self, pc: PendingToolCall, args: dict, result: Any) -> None:
         self.records[pc.id] = (pc, args, result)
+        if self.stopped.is_set():
+            self.cut.add(pc.id)
         self.finished[pc.id] = time.time()
 
 

@@ -44,10 +44,13 @@ downloads/
 eggs/
 .eggs/
 lib/
+!/defaults/lib/
 lib64/
 parts/
 sdist/
 var/
+!/defaults/var/
+!/defaults/var/lib/
 wheels/
 share/python-wheels/
 *.egg-info/

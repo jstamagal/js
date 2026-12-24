@@ -116,7 +116,7 @@ def about(directory: Path) -> tuple[str, str]:
 
 
 def layer_of(root: Path) -> str:
-    if root == paths.defaults_dir() / "agents":
+    if root == paths.stock_agents_dir():
         return STOCK
     if root == paths.global_agents_dir():
         return HOME

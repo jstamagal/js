@@ -1,7 +1,7 @@
 # Tools Reference
 
 This file describes the public tool surface. The exact model-facing contract
-text lives in `defaults/tool_descriptions/*.md`, cut to what the model can
+text lives in `defaults/etc/tool_descriptions/*.md`, cut to what the model can
 act on.
 
 ## Core Filesystem Tools
@@ -222,8 +222,16 @@ keeps running. `poll` returns new output without blocking,
 `wait` blocks up to `timeout` more seconds, `kill` stops the whole process
 tree. Finished jobs are kept for five more calls so a late `poll` still finds
 its output. Live jobs are killed when js exits. When ^C cancels the turn, the
-command a `run` or `wait` call is blocked on is killed with it; jobs that
-already came back as a handle keep running.
+command a `run` call is blocked on is killed with it, and a `wait` ends; jobs
+that already came back as a handle keep running.
+
+A message for the turn (a line typed in the REPL or in a subagent's window, a
+message sent to a subagent) ends the wait of `run` and `wait` early. The result
+opens with that and ends with the `[still running …]` line; the command is not
+killed, `SHELL_KILL_UNFINISHED` or not. A call behind it in the same batch waits
+`MESSAGE_WAIT_S` (2) seconds at most, so a short one still ends in its call. A
+command cut short that way is still the turn's: ^C kills it. A command a kernel
+cell runs through `tools.shell` is waited for to its end.
 
 The command's stdin is `/dev/null` and it has no controlling terminal, so it
 never reads the keystrokes meant for js's input line.
@@ -401,7 +409,9 @@ Parameters:
   `fg:NAME`; without it and `wait_for`, the call waits for the program to
   settle (blocked reading input, output quiet).
 - `wait_ms`: the most the wait takes, default 10000, at most 120000. `look`
-  answers at once unless given a wait.
+  answers at once unless given a wait. ^C, Esc and a
+  message for the turn leave the wait at once and the program goes on; the next
+  call on the session waits for the wait that was left to end.
 - `view`: `diff` (the default for `send`), `full`, or `scrollback` (with
   `look`; `search` filters it by regex).
 - `cwd`: working directory for `start`.
@@ -470,7 +480,7 @@ the directory (the first 50), and which declared tools were loaded or are
 unavailable. Microcompaction does not clear a `<skill_content>` result.
 A skill whose frontmatter sets `disable-model-invocation: true` is user-only:
 it is not listed, the tool refuses it and the user loads it with `/skill <name>`
-in the REPL. The built-in skills in `defaults/skills/` are the lowest layer. A
+in the REPL. The built-in skills in `defaults/lib/skills/` are the lowest layer. A
 skill named in `SKILLS_DISABLED` is not listed and the tool refuses it like an
 unknown name. A skill's `name` should be lowercase letters, digits and single
 hyphens, at most 64 characters, and match its directory; one that breaks either
@@ -546,7 +556,7 @@ It returns each file written (one absolute path per line), `job ID` for
 `submit_only`, the text of a transcript or voice list without `output`, or
 the request as JSON with `dry_run`; then `cost $X` when the provider reports
 a cost, as the command prints it. `writer` names a prompt writer under
-`media-agents/` (`h3-image` or `media-agents/h3-image`); any other agent is
+`media/` (`h3-image` or `media/h3-image`); any other agent is
 refused. Without `writer`, `enhance` picks the stock writer for the target
 (`generate_writer.stock_writer`). When ^C cancels the turn, the call's HTTP
 connections are shut down (`generate_http.Network`) and it returns
@@ -596,6 +606,9 @@ and classes this session defined, re-derived from the kernel on every call rathe
 than remembered. That is what makes the tool survive compaction: the transcript
 that defined `parse_log` may be gone, the listing is not. New definitions also
 get a `DEFINED` line, deletions a `GONE` line.
+
+A message for the turn ends the wait of `run` and `wait` early, as `shell`'s, and
+the cell goes on.
 
 A `wait` that exceeds `timeout`, an `action="interrupt"`, and Ctrl-C on the turn
 that submitted the cell all SIGINT the cell, exactly like Ctrl-C in a notebook —

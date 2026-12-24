@@ -43,15 +43,15 @@ jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 ```
 
 `-W MODEL` adds a watcher that, each time the swarm goes quiet, ends the run or
-posts the next step; its prompt is `defaults/swarm/watcher.md`, replaced by
-`~/.js/etc/swarm/watcher.md`.
+posts the next step; it is the agent `util/swarm-watcher`, replaced by your
+copy in `~/.js/etc/agents/util/swarm-watcher/`.
 
 ## What `just install` Sets Up
 
 `install.sh` (behind `just install`) gets git, a C compiler and bash from the
 package manager when they are missing, or, rootless, git from conda-forge
 through pixi and Zig's clang as `cc`. Then eget, and through it the latest
-release of every tool in [defaults/tools](defaults/tools/README.md) into
+release of every tool in [defaults/etc/tools](defaults/etc/tools/README.md) into
 `~/js/tools/bin`: `uv`, `just`, `rg`, `fd`, `bat`, `fzf`, `ast-grep`, `aria2c`,
 `obscura`, `nvim`, `go`, `node`; `--full` adds `gh`, `jq`, `yq`, `delta`,
 `shellcheck`, `shfmt`, `ruff`, `hyperfine`, `sd`, `xh`, `watchexec`, `difft`,
@@ -62,7 +62,7 @@ packages, the Chromium build `browser_probe` drives. One line at the top of
 `~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`. Tab
 completes `js` commands, options and their values in bash, zsh and fish.
 
-Adding a tool is one file in `defaults/tools/` (or `~/.js/etc/tools/`); see
+Adding a tool is one file in `defaults/etc/tools/` (or `~/.js/etc/tools/`); see
 its README. `scripts/distrobox-matrix.sh` installs js into a distrobox per
 distro (and arm64) and checks each one.
 
@@ -87,7 +87,7 @@ Start here:
 - [docs/technical-guide.md](docs/technical-guide.md): architecture and runtime internals.
 - [docs/tool-system.md](docs/tool-system.md): registry, schemas, dispatch, and descriptions.
 - [docs/tools-reference.md](docs/tools-reference.md): all public tools.
-- [docs/subagents.md](docs/subagents.md): `task`, which agents may call which (`subagents/`, `media-agents/`, `util/`), creating global/project agents, `agent.yaml`, isolation, and limits.
+- [docs/subagents.md](docs/subagents.md): `task`, which agents may call which (`subagents/`, `media/`, `util/`), creating global/project agents, `agent.yaml`, isolation, and limits.
 - [docs/inline-directives.md](docs/inline-directives.md): `{{VAR}}` / `!{sub}` / `` ```!lang `` expansion and the inline-code flag.
 - [docs/configuration-and-sessions.md](docs/configuration-and-sessions.md): config precedence, full key reference, env vars, sessions, memory, and compaction.
 - [docs/models-and-providers.md](docs/models-and-providers.md): ai-python routing, proxies, Claude naming, reasoning, vision.
@@ -108,7 +108,7 @@ js/toolkit/shell.py               shell
 js/toolkit/fetch.py               fetch
 js/toolkit/skill.py               skill
 js/toolkit/subagents.py           task and subagents
-defaults/tool_descriptions/     model-facing tool contracts
+defaults/etc/tool_descriptions/     model-facing tool contracts
 defaults/                         stock settings.json, fset, agents, themes, help, skills and snippets
                                   each file can be shadowed in the selected home;
                                   agents also use project .js/etc/agents/
@@ -141,7 +141,7 @@ The REPL picks up an edit of a settings file as you save it. A `jsrc` beside
 each settings file holds the commands js runs as it starts (`on`, `alias`,
 `exec`, ...); a `set` line there still works. js never writes a config file on its
 own: one exists once you write it, run `/save`, or run `js init`.
-`defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-5` and `EFFORT` to `medium`;
+`defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-6` and `EFFORT` to `medium`;
 `JS_MODEL` overrides it. Explicit
 `PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
 and `JS_API_KEY` are env overrides. A model runs through a saved login, `PROVIDER`
@@ -184,8 +184,10 @@ using its stock guides.
 scripts/install-js-skills claude-code codex opencode
 ```
 
-Stock files live under `defaults/`. A file such as `~/.js/etc/themes/paper`
-shadows the stock file `defaults/themes/paper`, even when empty: a file in the
+Stock files live under `defaults/`, which is laid out as `~/.js/` is:
+`cp -a defaults/* ~/.js/` copies the whole stock setup into yours to tune, its
+`settings.json` over the one you have. A file such as `~/.js/etc/themes/paper`
+shadows the stock file `defaults/etc/themes/paper`, even when empty: a file in the
 home's `etc/` replaces the stock file of the same relative path.
 Agents and skills replace a whole directory by name. Nested agents use `/`
 between directory names, so `js -a meta/workflow-creator` selects
@@ -194,7 +196,7 @@ under a `subagents/` directory (`js init agent subagents/NAME` makes one). Names
 Project `.js/` overrides agents (`.js/etc/agents`), skills (`.js/lib/skills`),
 commands (`.js/etc/commands`), tools (`.js/bin`), settings.json and jsrc.
 Themes, tool descriptions, help, snippets and scaffold templates use stock and home.
-Settings files and jsrc files layer settings, and `defaults/fset` loads before the /fset entries they set.
+Settings files and jsrc files layer settings, and `defaults/etc/fset` loads before the /fset entries they set.
 
 ```bash
 js --home ~/profiles/review -p "review this change"
@@ -294,7 +296,7 @@ space changes the row (a toggle, a choice, a value typed in place, a JSON
 editor, the model picker), `r` takes it back to stock, `/` searches every
 setting by its label, name and description. Changes are saved to
 `~/.js/settings.json` at once; the labels and descriptions live in
-`defaults/settings_ui.json`. Keys stay in the Keys tab.
+`defaults/etc/settings_ui.json`. Keys stay in the Keys tab.
 
 `js --login <id>` opens that login's details, or the form that adds it when it
 is not saved; `js --models-edit <id>` opens its model checklist without
