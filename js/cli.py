@@ -172,16 +172,12 @@ def enter_run_directory(cd: str | None) -> int | None:
     return None
 
 
-# What --debug adds ahead of the --extra values: every view whole.
-_DEBUG_VIEWS = ("TOOL_DISPLAY=3", "NET_DISPLAY=3", "REASONING_DISPLAY=3", "TRACE=true")
-
-
 def invocation_sources(args: argparse.Namespace) -> InvocationSources:
-    """What the parsed command line adds to settings: --debug's views, its
+    """What the parsed command line adds to settings: --debug as a setting, its
     --extra values, its --preset names split at commas, and its
     --no-*-config switches."""
     return InvocationSources(
-        extras=(*(_DEBUG_VIEWS if args.debug else ()), *args.extras),
+        extras=(*(("DEBUG=true",) if args.debug else ()), *args.extras),
         presets=tuple(name for spec in args.presets for name in spec.split(",") if name.strip()),
         ignore_local_config=args.no_local_config,
         ignore_global_config=args.no_global_config,

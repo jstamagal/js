@@ -94,7 +94,6 @@ def config(tmp_path: Path, settings: dict | None = None, **fields) -> Config:
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        trace=False,
         history_file=tmp_path / ".history",
         sessions_dir=sessions,
         session_file=sessions / "session.jsonl",
@@ -197,7 +196,7 @@ def _turn_arguments(tmp_path: Path, turn: Turn, tool_registry: ToolRegistry, *, 
                     options: dict) -> tuple[tuple, dict]:
     """The arguments of `runtime.run_turn_async` for ``turn``."""
     args = (cfg or config(tmp_path), "SYS", turn.messages, replace(turn.telemetry, sink=sink))
-    return args, dict(trace_override=trace, tool_registry=tool_registry,
+    return args, dict(trace=trace, tool_registry=tool_registry,
                       tool_context=context or ToolContext(cwd=tmp_path), suppress_output=suppress_output,
                       **options)
 

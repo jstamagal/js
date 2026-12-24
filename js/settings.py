@@ -161,7 +161,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("MARKDOWN_HEADING_THREE_STYLE", "str"),
     SettingSpec("MARKDOWN_HEADING_TWO_STYLE", "str"),
     SettingSpec("SHELL_LIVE_LINES_MAX", "int"),
-    SettingSpec("ARGUMENT_CHARACTERS_MAX", "int"),
     SettingSpec("DIFF_HUNK_GAP", "str"),
     SettingSpec("DISPLAY_ELLIPSIS", "str"),
     SettingSpec("ARGUMENT_NEWLINE_MARK", "str"),
@@ -247,19 +246,11 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("MOTD_FILE", "str", empty=EMPTY_NONE),
     SettingSpec("MOTD_DIR", "str", empty=EMPTY_NONE),
     # --- display: /fset entries ---
-    SettingSpec("REASONING_DISPLAY", "int"),
-    SettingSpec("NET_DISPLAY", "int"),
-    SettingSpec("TOOL_DISPLAY", "int"),
-    SettingSpec("TOOL_QUIET", "json"),
-    SettingSpec("SHELL_QUIET", "json"),
-    SettingSpec("TOOL_PREVIEW_LINES", "int"),
+    SettingSpec("DEBUG", "bool"),
     SettingSpec("GENERATE_PREVIEW", "str"),
     SettingSpec("GENERATE_PREVIEW_ROWS_MAX", "int"),
     SettingSpec("MARKDOWN", "bool"),
     SettingSpec("RESUME_EXCHANGES", "int"),
-    SettingSpec("TRACE", "bool", empty=EMPTY_OFF),
-    SettingSpec("KERNEL_VERBOSITY", "str"),
-    SettingSpec("KERNEL_LINES_MAX", "int"),
     SettingSpec("EDITING_MODE", "str"),
     SettingSpec("EDITOR_PROGRAM", "str", empty=EMPTY_NONE),
     SettingSpec("EXIT_ARM_TIMEOUT", "float"),
@@ -550,6 +541,8 @@ def _stock() -> _Stock:
         layer = settings_file.parse(text, path)
     except settings_file.SettingsFileError as exc:
         raise _defaults_error(msgs.DEFAULTS_BROKEN, error=str(exc)) from None
+    if layer.unknown:
+        raise _defaults_error(msgs.DEFAULTS_BROKEN, error=layer.unknown[0])
     document = json.loads(text)
     places: dict[str, tuple[str, str]] = {}
     help_text: dict[str, str] = {}
@@ -686,26 +679,20 @@ def is_display(key: str) -> bool:
 # and its prompt history.
 REPL_TAB = "repl"
 
-# The display settings a turn reads once, as it starts.
-TURN_DISPLAY_KEYS = frozenset({"TRACE"})
-
 # How a `/set` reaches the subagents running when it is made (`reach`).
 REACH_NOW = "now"            # the next thing each draws
-REACH_NEXT_TURN = "turn"     # each one's next turn
 REACH_LATER_AGENTS = "later"  # only agents started after it: the running ones keep theirs
 REACH_NONE = "none"          # no agent reads it
 
 
 def reach(key: str) -> str:
     """How a `/set` of ``key`` reaches the subagents running when it is made.
-    A display setting is read as it is drawn, or as each turn starts; a
-    setting the REPL alone reads reaches none; any other setting a subagent
-    took from its parent's turn as it started, and keeps while it runs."""
+    A display setting is read as it is drawn; a setting the REPL alone reads
+    reaches none; any other setting a subagent took from its parent's turn as
+    it started, and keeps while it runs."""
     spec = spec_for(key) or parent_spec(key)
     if spec is None:
         return REACH_LATER_AGENTS
-    if spec.key in TURN_DISPLAY_KEYS:
-        return REACH_NEXT_TURN
     if is_display(spec.key):
         return REACH_NOW
     if spec.tab == REPL_TAB:
@@ -719,20 +706,19 @@ def display_value(settings: dict | None, key: str) -> Any:
     holds it, so a `/set` reaches what every running agent, at any depth,
     draws next. Any other setting, or one that store does not hold, is read
     from ``settings``, the store of the agent drawing; its `defaults/settings.json`
-    value when that does not hold it either. ``settings`` comes first while
-    the demo draws (`drawing_samples`)."""
-    if _samples.get() and settings and key in settings:
-        return knob(settings, key)
+    value when that does not hold it either. What `sampling` sets comes first."""
+    if key in _samples.get():
+        return _samples.get()[key]
     return knob(_screen_settings if _screen_settings and key in _screen_settings and is_display(key) else settings, key)
 
 
-_samples: ContextVar[bool] = ContextVar("js_drawing_samples", default=False)
+_samples: ContextVar[dict] = ContextVar("js_samples", default={})
 
 
 @contextlib.contextmanager
-def drawing_samples():
-    """The body draws samples, each under the settings it names."""
-    token = _samples.set(True)
+def sampling(**values: Any):
+    """The body draws under ``values``, whatever the operator's own are: the demo's samples."""
+    token = _samples.set({**_samples.get(), **values})
     try:
         yield
     finally:

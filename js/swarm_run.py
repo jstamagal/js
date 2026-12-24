@@ -573,7 +573,7 @@ class Runner:
             hooks = standalone_hooks.table(
                 cfg, config_files(Path(getattr(cfg, "project_dir", None) or context.cwd)),
                 reported=self.reported_hooks)
-            turn_kwargs = settled.turn_kwargs(suppress_output=True, trace_override=False, steer=agent.steer,
+            turn_kwargs = settled.turn_kwargs(suppress_output=True, trace=False, steer=agent.steer,
                                               event_sink=events.runtime_event, event_hooks=hooks)
             events.emit("agent_start", model=cfg.model, provider=cfg.provider_id, session=str(cfg.session_file),
                         cwd=str(context.cwd))

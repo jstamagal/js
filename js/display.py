@@ -112,6 +112,12 @@ def setting(settings: Any, key: str) -> Any:
     return _settings.display_value(settings if isinstance(settings, dict) else None, key)
 
 
+def debugging(settings: Any = None) -> bool:
+    """DEBUG: js shows every tool call whole, the thinking and every request;
+    else its calm look."""
+    return setting(settings, "DEBUG") is True
+
+
 def markdown_enabled(settings: Any) -> bool:
     return setting(settings, "MARKDOWN") is not False
 

@@ -93,7 +93,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | 400 `Unsupported parameter(s): prompt_cache_key` | should not happen (host-gated); a custom fork sending it | check `accepts_prompt_cache_key` |
 | 400 `Extra inputs are not permitted` on replayed `reasoning` | backend rejects replayed reasoning (glm) | handled for `glm`; add the family to `reasoning._REPLAY_REJECTED` |
 | 400 `MissingSessionID` from opencode-go | header missing | js adds `x-opencode-session`; check `EXTRA_HEADERS` doesn't clobber it |
-| No chain of thought from a local / proxy model | endpoint streams no `reasoning_content`, or the template puts thinking in the text | check `--debug`; `REASONING_DISPLAY`; `--template-kwargs`; through CPA keep `CLAUDE_PROXY_INCLUDE_REASONING on` |
+| No chain of thought from a local / proxy model | endpoint streams no `reasoning_content`, or the template puts thinking in the text | check with `--debug`; `--template-kwargs`; through CPA keep `CLAUDE_PROXY_INCLUDE_REASONING on` |
 | `Retry n/3 in 8.0s ... RemoteProtocolError: peer closed connection` | the stream was cut (proxy restart, server OOM) | retried from scratch; fix the server, or raise `RETRY_COUNT_MAX` |
 | Long silence, then `no response bytes for 300s after the first (STREAM_IDLE_TIMEOUT)` | stalled stream | raise `STREAM_IDLE_TIMEOUT` for slow local models |
 | `no response byte Ns after the request was sent (FIRST_BYTE_TIMEOUT)` | huge prefill on a slow box (only when set) | raise it or set `0` (it is not retried) |

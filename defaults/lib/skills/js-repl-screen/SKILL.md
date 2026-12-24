@@ -2,7 +2,7 @@
 name: js-repl-screen
 description: js terminal REPL: slash commands (`/set`, `/model`, `/fset`, `/window`), key bindings, steering and ^C, paste and input, subagent windows, scrollback and folding, the status bar, themes, how tool output and reasoning render, and REPL tests with tests/repl_driver.py. Load when anything looks wrong on screen or a slash command or key misbehaves.
 paths:
-  - js/{repl*,screen*,status_bar,board_panel,terminal_background,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,kernel_display,login_tui*,picker,exline,subagent_windows,fset,motd}.py
+  - js/{repl*,screen*,status_bar,board_panel,terminal_background,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,login_tui*,picker,exline,subagent_windows,fset,motd}.py
   - defaults/etc/themes
   - defaults/etc/fset
   - tests/repl_driver.py
@@ -74,12 +74,12 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Output event shape and sinks | `js/output.py` | `OutputEvent`, `emit`, `sink_of` |
 | Draws events (answer, reasoning, tools, stats) | `js/console.py` | `ConsoleSink`, `ToolTrace` |
 | Answer stream and markdown, user line, prompt mark | `js/display.py` | `Display`, `render_markdown`, `user_line`, `prompt` |
-| Tool exchange blocks | `js/tool_display.py` | `render_exchange`, `_Block` |
-| Per-tool display declaration, result parsing | `js/toolkit/presentation.py`, `js/toolkit/tool_screen.py` | `Presentation`, `call_kind`, `tool_output` |
-| Reasoning in `-p` (stderr) | `js/reasoning_display.py` | `StderrReasoning`, `grey` |
+| The row of a run of calls; one call whole | `js/tool_display.py` | `render_run`, `render_exchange`, `_Block` |
+| Per-tool display declaration, result parsing | `js/toolkit/presentation.py`, `js/toolkit/tool_screen.py` | `Presentation`, `tool_output` |
+| Reasoning unfolded, and in `-p` (stderr) | `js/reasoning_display.py` | `whole_thought`, `StderrReasoning` |
 | Status-bar cost text | `js/usage_display.py` | `status_text` |
 | Board panel at the top of the screen | `js/board_panel.py`, `js/board.py` | `BoardPanel`, `board.Received`, `screen._board_panel` |
-| Kernel panel, network lines | `js/kernel_display.py`, `js/network_display.py` | |
+| Network lines | `js/network_display.py` | `draw`, `install_sink` |
 | Formats, palette, colour roles, themes | `js/fset.py` + `defaults/etc/fset` + `defaults/etc/themes/*` | `lookup`, `runs`, `hex_for`, `theme_path` |
 | Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `FOLD_HINT_EXPAND` |
 | Output sanitiser (NOT key parsing) | `js/control_sequences.py` | `StreamCleaner`, `clean` |
@@ -167,8 +167,8 @@ replayed through the command table after `live_state`, with output discarded.
 In that replay `model X` means `set MODEL X`, not `/model`. The banner (MOTD,
 agent, model, prompt dir, session file, notices, rc and key errors) is printed
 into the scrollback when `run` starts. Then `_show_resume` redraws the last
-`RESUME_EXCHANGES` (3) exchanges through the same tool trace, so they fold like
-live ones.
+`RESUME_EXCHANGES` (3) exchanges by sending the events a turn sends, so they fold like
+live ones, reasoning included.
 
 ## How output reaches the terminal
 
@@ -180,7 +180,7 @@ Nothing in the turn path writes straight to the terminal. In order:
    its own.
 3. In the REPL, `ConsoleSink` draws in the window's `screen.Pane`
    (`Telemetry.pane`):
-   - `reply` → a `display.Display` over a `Reply` block. Committed markdown
+   - `reply` → a `display.Display` over a `Reply` block, which ends as an `Exchange` when reasoning came before it. Committed markdown
      blocks go through `Reply.commit`, and the open last block is redrawn with
      `Reply.update`, at most once per 0.1 s. Until the reply ends it is the last
      block, and whatever else is drawn goes above it.
@@ -206,13 +206,14 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | Answer markdown wrong (stars, tables, chips, line breaks) | `display.render_markdown`, `_Markdown`, `_FoldingTable`; `MARKDOWN`, `MARKDOWN_HARD_BREAKS`, `MARKDOWN_INLINE_PADDING` |
 | Answer block redrawn or duplicated in the REPL | `Display._refresh` / `_commit`; `Reply.update` / `commit` |
 | Tool header, key argument or other arguments wrong | `tool_display._Block.header`, `key_argument`, `_other_arguments`; the tool's `Presentation(...)` on its `Tool` row |
-| Tool shows a panel where a one-line row was expected (or the reverse) | `tool_screen.call_kind`, `tool_display._finished_brief`, `TOOL_DISPLAY`, `TOOL_QUIET`, `SHELL_QUIET` |
+| A call is drawn whole where one counting row was expected (or the reverse) | `DEBUG`, `display.debugging`, `console.ToolTrace` |
+| The row counts a call as the wrong thing | the tool's `Presentation.counts`, `tool_display.COUNTED`, `presentation.command_counts` |
 | No line numbers, no diff, exit code missing | `tool_screen.tool_output`, `read_data`, `diff_data` |
-| A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `Exchange.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
-| Reasoning leaks, never folds, or folds too early | `console._on_reasoning`, `ReasoningBlock.render` / `answer_started`, `REASONING_DISPLAY` |
+| A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `Exchange.close`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
+| Reasoning shows, or Ctrl-O does not show it | `console._on_reasoning`, `ToolTrace.think`, `Scrollback._reply_ended`, `DEBUG` |
 | Grey too dim, a colour wrong | `defaults/etc/fset` role → slot (`COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`), the active theme's `PALETTE_nn`, `fset.hex_for`, `NO_COLOR` |
 | Status bar field missing or cut | `/fset STATUS_FORMAT` (the bar's %-codes), `status_bar.status_line` (fields drop out in a fixed order), `Repl.status`, the `STATUS_*` formats |
-| `ms finish= … tok/s` line missing | `console.call_stats_fields`: in the REPL it shows only at `NET_DISPLAY` ≥ 3 |
+| `ms finish= … tok/s` line missing | it shows only while `DEBUG` is on (`console.call_stats_fields`) |
 | Any message's wording or colour | `/fset NAME` shows its format; `messages.py` has the `Message` |
 | Old text disappears | `SCROLLBACK_LINES_MAX` (5000) trims from the top; unfolded spans add their rows |
 | Tab does nothing | `replcomplete.JsCompleter.candidates`: prefix only; a token with `/` or `@` always gets path completion; `/set KEY <Tab>` completes values only for `EFFORT` |
@@ -298,14 +299,13 @@ js/clipboard.py            /copy and the mouse's clipboard
 js/status_bar.py           status bar
 js/subagent_windows.py     subagent windows
 js/output.py               OutputEvent, sinks
-js/console.py              ConsoleSink, ToolTrace (folding, live tail)
+js/console.py              ConsoleSink, ToolTrace (runs of calls, live tail)
 js/display.py              answer stream, markdown, user line, prompt, theme roles
-js/tool_display.py         tool exchange blocks
+js/tool_display.py         a run's row, a call whole
 js/toolkit/presentation.py per-tool Presentation
-js/toolkit/tool_screen.py  call kind, result parsing
-js/reasoning_display.py    -p reasoning on stderr
+js/toolkit/tool_screen.py  result parsing
+js/reasoning_display.py    reasoning unfolded, and on stderr in -p
 js/usage_display.py        status bar cost
-js/kernel_display.py       kernel panel
 js/network_display.py      network lines
 js/fset.py                 formats, palette, colours, themes
 js/messages.py             every printed message (the fset formats)

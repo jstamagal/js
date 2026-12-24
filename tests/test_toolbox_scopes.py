@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from js import paths, session_store, settings
+from js import paths, session_store
 from js.toolkit import ToolContext, toolbox as tbmod
 
 
@@ -23,7 +23,6 @@ def _repo(path: Path) -> Path:
 def _context(cwd: Path) -> ToolContext:
     context = ToolContext(cwd=cwd)
     context.model = "test-model"
-    settings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     return context
 
 

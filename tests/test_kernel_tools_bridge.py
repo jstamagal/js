@@ -15,7 +15,6 @@ from dataclasses import replace
 import pytest
 from turn_driver import Turn, config, run as run_turn
 
-from js import settings
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
@@ -30,7 +29,6 @@ def ctx(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     context = ToolContext(cwd=work)
-    settings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     context.kernel_wait_seconds = 30
     yield context
     session = context.kernel_session

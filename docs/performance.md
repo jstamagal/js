@@ -45,10 +45,9 @@ records, each synced to disk.
 
 ## What repeated
 
-- **A tool result was drawn more than once.** The console drew it at the
-  TOOL_DISPLAY level and drew it again whole for the unfold key.
-  Now the whole form of a long result is drawn only when it is unfolded,
-  and a folded `read` highlights only the rows it shows. A block is printed in one call, not one a row.
+- **A tool result was drawn more than once.** The console drew it folded
+  and drew it again whole for the unfold key.
+  Now the whole form of a result is drawn only when it is unfolded. A block is printed in one call, not one a row.
 - **Every captured command polled.** `capped_process` read its pipes
   non-blocking with a 10 ms sleep and waited for exit through `Popen.wait`'s
   backoff loop, so `true` took 11 ms and each running command woke 200 times

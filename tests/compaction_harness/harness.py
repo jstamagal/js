@@ -62,7 +62,6 @@ def cfg_for(name, **compact):
         max_bash_output_bytes=100000,
         max_tool_result_bytes=100000,
         fetch_timeout_s=1,
-        trace=False,
         history_file=d / "history.jsonl",
         sessions_dir=d,
         session_file=d / "session.jsonl",

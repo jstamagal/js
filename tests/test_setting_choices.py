@@ -17,7 +17,6 @@ from js import (
     turn_settings,
 )
 from js.replcomplete import JsCompleter
-from js.toolkit import ToolContext, python_kernel
 
 _CLOSED = [spec.key for spec in settings.REGISTRY
            if (found := setting_choices.for_setting(spec.key)) is not None and not found.open]
@@ -30,9 +29,9 @@ def _choices(key: str) -> setting_choices.Choices:
 
 
 def test_the_named_settings_have_choices():
-    for key in ("STEER_MODE", "HISTORY_ORDER", "EDITING_MODE", "KERNEL_VERBOSITY", "PARANOID_MODE",
+    for key in ("STEER_MODE", "HISTORY_ORDER", "EDITING_MODE", "PARANOID_MODE",
                 "BENCH_FRESH_DIR", "ROTATE_FORMAT", "ANTHROPIC_THINKING_DISPLAY",
-                "ANTHROPIC_REQUIRED_EFFORT", "REASONING_DISPLAY", "NET_DISPLAY", "TOOL_DISPLAY",
+                "ANTHROPIC_REQUIRED_EFFORT",
                 "EFFORT", "PROVIDER", "MARKDOWN"):
         assert _choices(key).values
 
@@ -61,9 +60,8 @@ def test_the_default_of_every_setting_with_choices_is_one_of_them(key):
 
 
 @pytest.mark.parametrize("key, typed, nearest", [
-    ("KERNEL_VERBOSITY", "verbos", "verbose"),
+    ("WINDOW_CLOSE", "neve", "never"),
     ("STEER_MODE", "batc", "batch"),
-    ("TOOL_DISPLAY", "7", "3"),
     ("ROTATE_FORMAT", "xzz", "xz"),
 ])
 def test_a_refusal_names_the_nearest_choice(key, typed, nearest):
@@ -72,8 +70,8 @@ def test_a_refusal_names_the_nearest_choice(key, typed, nearest):
 
 
 def test_a_choice_in_another_case_is_stored_as_the_choice():
-    value, error = setting_values.coerce_value(settings.SPEC_BY_KEY["KERNEL_VERBOSITY"], "Verbose")
-    assert (value, error) == ("verbose", None)
+    value, error = setting_values.coerce_value(settings.SPEC_BY_KEY["WINDOW_CLOSE"], "Never")
+    assert (value, error) == ("never", None)
 
 
 def test_effort_lists_the_ladder_and_takes_any_one_word():
@@ -82,29 +80,12 @@ def test_effort_lists_the_ladder_and_takes_any_one_word():
     assert setting_values.coerce_value(settings.SPEC_BY_KEY["EFFORT"], "turbo") == ("turbo", None)
 
 
-def test_each_display_level_says_what_it_does():
-    for key in ("REASONING_DISPLAY", "NET_DISPLAY", "TOOL_DISPLAY"):
-        found = _choices(key)
-        assert found.values == ("0", "1", "2", "3")
-        assert all(found.meanings[value].words() for value in found.values)
-
-
 @pytest.mark.parametrize("key", ["PARANOID_MODE", "JAIL_ROOT"])
 def test_a_turn_reads_exactly_the_choices_set_takes(key):
     [row] = [row for row in turn_settings.TURN_SETTINGS if row.key == key]
     for value in _choices(key).values:
         assert row.read(value) == value
     assert row.read("9zz-not-a-choice") is turn_settings.INVALID
-
-
-def test_the_kernel_draws_at_exactly_the_verbosities_set_takes():
-    # KERNEL_VERBOSITY is a display setting, read as each cell is drawn.
-    context = ToolContext()
-    for value in _choices("KERNEL_VERBOSITY").values:
-        settings.bind_screen_settings({"KERNEL_VERBOSITY": value})
-        assert python_kernel.resolve_verbosity(context) == value
-    settings.bind_screen_settings({"KERNEL_VERBOSITY": "9zz-not-a-choice"})
-    assert python_kernel.resolve_verbosity(context) == settings.default_value("KERNEL_VERBOSITY")
 
 
 # --- numbers ---------------------------------------------------------------
@@ -187,11 +168,11 @@ def test_fset_with_no_name_lists_no_choices():
 
 def test_set_name_lists_its_choices_with_the_current_one_marked():
     store = settings.seed_defaults()
-    setcmd.set_command(store, "KERNEL_VERBOSITY verbose")
-    shown = setcmd.show_lines(store, "KERNEL_VERBOSITY").lines
+    setcmd.set_command(store, "WINDOW_CLOSE never")
+    shown = setcmd.show_lines(store, "WINDOW_CLOSE").lines
     text = "\n".join(shown[1:])
-    assert all(value in text for value in setting_choices.KERNEL_VERBOSITIES)
-    assert text.count("[verbose]") == 1
+    assert all(value in text for value in setting_choices.WINDOW_CLOSE_MODES)
+    assert text.count("[never]") == 1
 
 
 def test_a_setting_list_shows_no_choices():
@@ -214,7 +195,7 @@ def test_help_fset_theme_lists_every_theme(capsys):
     assert all(theme in out for theme in fset.themes())
 
 
-@pytest.mark.parametrize("key", ["KERNEL_VERBOSITY", "TOOL_DISPLAY", "STEER_MODE", "EFFORT"])
+@pytest.mark.parametrize("key", ["WINDOW_CLOSE", "STEER_MODE", "EFFORT"])
 def test_help_set_lists_every_choice(key, capsys):
     assert repl_commands._help_set(key) is None
     out = capsys.readouterr().out
@@ -244,8 +225,8 @@ def test_tab_completes_every_theme_after_fset_theme():
 
 
 def test_tab_completes_a_setting_s_choices_in_any_case():
-    assert _completer().candidates("/set KERNEL_VERBOSITY ")[0] == sorted(setting_choices.KERNEL_VERBOSITIES)
-    assert _completer().candidates("/set tool_display ")[0] == ["0", "1", "2", "3"]
+    assert _completer().candidates("/set WINDOW_CLOSE ")[0] == sorted(setting_choices.WINDOW_CLOSE_MODES)
+    assert _completer().candidates("/set window_close ")[0] == sorted(setting_choices.WINDOW_CLOSE_MODES)
     assert _completer().candidates("/set MARKDOWN o")[0] == ["off", "on"]
 
 

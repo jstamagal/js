@@ -138,7 +138,7 @@ def test_a_routed_default_model_asks_nothing():
 
 
 def test_the_login_flow_runs_until_the_default_routes_and_the_jsrc_is_left_alone():
-    text = "# mine\nset MODEL mimo/mimo-v3\nset NET_DISPLAY 2\nalias x /help\n"
+    text = "# mine\nset MODEL mimo/mimo-v3\nset DEBUG off\nalias x /help\n"
     _write_jsrc(text)
     _login("deepseek", ["deepseek-flash"])
     ask = _answers("a")

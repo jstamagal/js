@@ -34,7 +34,7 @@ def _echo_model():
 
 
 def _cfg(tmp_path: Path, **settings) -> Config:
-    return Config(model="echo", trace=False, session_file=tmp_path / "sessions" / "chat.jsonl",
+    return Config(model="echo", session_file=tmp_path / "sessions" / "chat.jsonl",
                   settings={"COMPACTION_AUTO": False, **settings})
 
 

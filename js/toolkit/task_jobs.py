@@ -62,7 +62,6 @@ from .. import (
 )
 from ..text_bytes import byte_size, cap_text
 from . import subagent_budget, subagent_gate
-from .presentation import BookkeepingText
 
 if TYPE_CHECKING:
     from .core import OwnedTasks, ToolContext
@@ -865,9 +864,7 @@ def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None 
     if left is not None:
         lines.append(f'You may start {left} more subagent(s).')
     lines.append(f'HANDLE {job.id} RUNNING')
-    summary = f"{job.count} × {job.agent_id}: {handles}"
-    row = (f"send {resuming}", f"started {job.id}: {summary}") if resuming else (f"run {job.id}", summary)
-    return BookkeepingText("\n".join(lines), row=row)
+    return "\n".join(lines)
 
 
 def list_text(owner: str, *, detail: bool = False) -> str:
@@ -900,10 +897,7 @@ def report(job: TaskJob, action: str, *, detail: bool = False) -> str:
                           task_tree.summary_line(job)])
     where = f'; the result is also at {job.result_path}' if job.saved else ""
     prefix = f'task {job.id} had already finished' if action == 'kill' else f'task {job.id} finished'
-    return BookkeepingText(
-        f'{prefix} after {job.elapsed():.0f}s{where}\n{task_tree.summary_line(job)}\n{job.result()}',
-        show_details=True,
-    )
+    return f'{prefix} after {job.elapsed():.0f}s{where}\n{task_tree.summary_line(job)}\n{job.result()}'
 
 
 async def wait_async(target: TaskJob | Worker, timeout: float | None) -> None:

@@ -27,7 +27,7 @@
 | `js/retry.py` | `Budget`, `backoff`, `retry_after_seconds`, `StreamLimits`, `retry.call` |
 | `js/provider_errors.py` | error classes (`StreamIdleError`, `FirstByteTimeoutError`...), `retryable`, `RETRY_STATUSES`, overflow, signed-reasoning and image-rejection detectors, `friendly_provider_error`, `incomplete_reason_from_metadata` |
 | `js/stream_protocols.py` | `AnthropicThinkingProtocol` (thinking, cache breakpoints), `ResponsesProtocol` (checked stream), `ReasoningContentProtocol` (`reasoning_content` / `reasoning_blocks`) |
-| `js/stream_transport.py` | response ownership over httpx2, first-byte wait, the NET_DISPLAY network channel, `FailureHold` |
+| `js/stream_transport.py` | response ownership over httpx2, first-byte wait, the network channel |
 | `js/network_display.py` | outage wording (`NET_OUTAGE_*`) |
 | `js/cache_keepalive.py` | REPL-idle cache refresh for Claude routes |
 | `js/usage.py`, `js/usage_display.py` | token and cost accounting, cache reads and writes |

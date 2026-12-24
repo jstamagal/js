@@ -147,10 +147,10 @@ the three, and the scorecard shows the three beside it.
 | Answer structure | headings, lists, quotes, links, rules arriving in chunks |
 | Answer tables | narrow and wide tables arriving in chunks |
 | Answer code | fenced code with and without a language arriving in chunks |
-| Reasoning | streamed reasoning at each REASONING_DISPLAY level |
-| File tool rows | read, write, patch, search exchanges at each TOOL_DISPLAY level |
+| Reasoning | streamed reasoning in both looks, calm and `DEBUG` |
+| File tool rows | read, write, patch, search exchanges in both looks |
 | Shell rows | a shell command with live output, a handle, a long result |
-| Kernel rows | a kernel cell with code, output, an error, at each KERNEL_VERBOSITY |
+| Kernel rows | a kernel cell with code, output, an error, in both looks |
 | Tool row states | ok, an answer of no, failed, cancelled, refused, timed out |
 | Diffs | patch diffs small and large |
 | Images | an image result and an attached image drawn |

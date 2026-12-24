@@ -230,7 +230,7 @@ def test_streaming_reasoning_and_retry_ignore_display_preferences(monkeypatch, c
         kw["on_text"]("answer")
         return _reply("answer")
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
-    assert cli.main(["-p", "hi", "--json-stream", "--extra", "REASONING_DISPLAY=0"]) == 0
+    assert cli.main(["-p", "hi", "--json-stream", "--extra", "DEBUG=off"]) == 0
     events = _events(capsys.readouterr().out)
     assert next(e for e in events if e["type"] == "reasoning")["delta"] == "full private reasoning"
     assert next(e for e in events if e["type"] == "retry")["attempt"] == 1

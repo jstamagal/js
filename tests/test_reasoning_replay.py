@@ -64,7 +64,7 @@ def test_live_next_turn_retains_tool_free_reasoning(replay):
             messages.append({"role": "user", "content": prompt})
         one_turn(
             cfg, "SYSTEM", messages, runtime.Telemetry(None),
-            tool_context=context, trace_override=False, suppress_output=True,
+            tool_context=context, trace=False, suppress_output=True,
         )
 
     prior = next(m for m in wire[1] if m["role"] == "assistant")

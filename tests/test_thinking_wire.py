@@ -438,7 +438,7 @@ def claude(monkeypatch, tmp_path):
 
 def _turn(cfg, messages, context, **kwargs):
     one_turn(cfg, "SYSTEM", messages, runtime.Telemetry(None),
-                     tool_context=context, trace_override=False, suppress_output=True, **kwargs)
+                     tool_context=context, trace=False, suppress_output=True, **kwargs)
 
 
 class _Killed(Exception):
@@ -835,15 +835,15 @@ _THOUGHT_TWICE = [_NARRATED[0], {**_NARRATED[1], "signature": _signature(b"think
 
 
 @pytest.mark.parametrize(("reply", "spoken"), [(_NARRATED, True), (_THOUGHT_TWICE, False)], ids=["narration", "thinking"])
-@pytest.mark.parametrize("level", [0, 1, 2, 3])
-def test_narration_is_shown_as_the_agents_words_and_goes_back_as_it_came(claude, reply, spoken, level):
+@pytest.mark.parametrize("debug", [False, True])
+def test_narration_is_shown_as_the_agents_words_and_goes_back_as_it_came(claude, reply, spoken, debug):
     cfg, wire, context = claude
-    cfg.settings["REASONING_DISPLAY"] = level
+    cfg.settings["DEBUG"] = debug
     wire.script = [{"blocks": reply, "stop": "tool_use"}, {"blocks": [{"type": "text", "text": "ok"}], "stop": "end_turn"}]
     messages, events = [{"role": "user", "content": "go"}], []
     telemetry = runtime.Telemetry(None)
     telemetry.sink = SimpleNamespace(emit=events.append)
-    one_turn(cfg, "SYSTEM", messages, telemetry, tool_context=context, trace_override=False)
+    one_turn(cfg, "SYSTEM", messages, telemetry, tool_context=context, trace=False)
 
     shown = {name: "".join(event.fields["text"] for event in events if event.name == name) for name in ("answer", "reasoning")}
     remark = reply[1]["thinking"]
@@ -862,7 +862,7 @@ def test_what_js_keeps_of_a_narration_is_what_the_agent_said(claude, monkeypatch
     record = messages[1]
     assert history_record.said(record) == remark and record["reasoning_content"] == "Which file first?"
     assert history_record.turn_answer(messages[:2]) == remark
-    assert remark.strip() in "".join(part for kind, part in resume_view.resume_parts(messages, 1, width=200) if kind == "text")
+    assert remark.strip() in "".join(part for kind, part in resume_view.resume_parts(messages, 1) if kind == "answer")
     memory.persist_messages(cfg.session_file, messages, memory.stamp_for("claude-sonnet-5-5", "anthropic", "high"))
     assert any(remark.strip() in "\n".join([row.label, *row.lines]) for row in session_text.current(cfg.session_file).rows())
     summary = compaction_summary.serialize_conversation(messages, tool_result_chars=1000)

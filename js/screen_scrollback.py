@@ -325,9 +325,10 @@ class Reply(_Block):
     part, redrawn until it is committed. It stays the last block until `end`:
     what else is printed meanwhile goes above it."""
 
-    def __init__(self, owner: Scrollback) -> None:
+    def __init__(self, owner: Scrollback, thought: str = "") -> None:
         super().__init__()
         self._owner = owner
+        self.thought = thought
         self.empty()
 
     def empty(self) -> None:
@@ -786,9 +787,9 @@ class Scrollback:
         self._pinned = False
         self._done()
 
-    def reasoning(self, level: int) -> ReasoningBlock:
+    def reasoning(self) -> ReasoningBlock:
         self.flush()
-        return self._open(ReasoningBlock(self, level))
+        return self._open(ReasoningBlock(self))
 
     def exchange(self, rendered: str = "") -> Exchange:
         """A tool exchange, shown as ``rendered`` until it is redrawn."""
@@ -800,10 +801,11 @@ class Scrollback:
             self._render_span(span)
         return span
 
-    def reply(self) -> Reply:
-        """An answer that starts streaming: the last block until it ends."""
+    def reply(self, thought: str = "") -> Reply:
+        """An answer that starts streaming: the last block until it ends, and
+        then one that unfolds to ``thought`` ahead of it."""
         self.flush()
-        reply = Reply(self)
+        reply = Reply(self, thought)
         self._add(reply, len(self._blocks))
         self._replies.append(reply)
         return reply
@@ -811,6 +813,16 @@ class Scrollback:
     def _reply_ended(self, reply: Reply) -> None:
         if reply in self._replies:
             self._replies.remove(reply)
+            index = self._index(reply)
+            if reply.thought and index is not None:
+                answer = Exchange(self)
+                answer.unfolds = msgs.FOLD_HINT_REASONING
+                answer.seq, answer.lines, answer.text = reply.seq, reply.lines, "\n".join(reply.lines)
+                answer.expanded = reply.thought + answer.text
+                self._blocks[index] = answer
+                self._spans[answer] = None
+                if self._anchor is not None and self._anchor[0] is reply:
+                    self._anchor = (answer, self._anchor[1])
         self.flush()
 
     def _open(self, block: _Span) -> _Span:
@@ -842,7 +854,7 @@ class Scrollback:
         form: only the marked block has one, and only while `toggle_key` is set."""
         if not self.toggle_key or block is not self.marked or not block.foldable:
             return []
-        message = msgs.FOLD_HINT_EXPAND if collapsed else msgs.FOLD_HINT_FOLD
+        message = block.unfolds if collapsed else msgs.FOLD_HINT_FOLD
         return coloured(message.body_runs(key=self.toggle_key), "COLOR_DIM")
 
     def toggle_all(self, collapse: bool | None = None) -> bool:
@@ -918,6 +930,8 @@ class _Span(_Block):
     ``collapsed`` and its whole form else, either with the fold hint
     (`Scrollback.fold_hint`). Each form is drawn once for what it shows and
     kept."""
+
+    unfolds = msgs.FOLD_HINT_EXPAND
 
     def __init__(self, owner: Scrollback) -> None:
         super().__init__()
@@ -1028,13 +1042,12 @@ def _goes_on(first: str, rest: str, width: int) -> bool:
 
 
 class ReasoningBlock(_Span):
-    """The model's reasoning: collapsed, `N tok reasoning` and the fold hint,
-    the count the provider gave or none; open, the same heading, then the text
-    wrapped at word boundaries to the window."""
+    """The model's thinking as it streams while DEBUG is on: `N tok
+    reasoning`, the count the provider gave or none, then the text wrapped at
+    word boundaries to the window; the fold keys fold it to that heading."""
 
-    def __init__(self, owner: Scrollback, level: int) -> None:
+    def __init__(self, owner: Scrollback) -> None:
         super().__init__(owner)
-        self.level = level
         self.collapsed = False
         self.tokens: int | None = None
         self._cleaner = control_sequences.StreamCleaner()
@@ -1051,7 +1064,7 @@ class ReasoningBlock(_Span):
 
     @property
     def foldable(self) -> bool:
-        return bool(self.level and self.text)
+        return bool(self.text)
 
     def _body(self, width: int) -> list[str]:
         """`text` word-wrapped to ``width``, in COLOR_REASONING."""
@@ -1079,11 +1092,7 @@ class ReasoningBlock(_Span):
         return len(self.text), self.tokens
 
     def _drawn(self, collapsed: bool, hint: list[fset.Run], width: int) -> list[str]:
-        """At the level that folds it, an open block's heading has no count."""
-        if self.level == 0:
-            return [""]
-        tokens = self.tokens if collapsed or self.level == 3 else None
-        count = msgs.REASONING_COUNT.body_runs(tokens=f"{tokens:,}") if tokens is not None else []
+        count = msgs.REASONING_COUNT.body_runs(tokens=f"{self.tokens:,}") if self.tokens is not None else []
         heading = [*count, *([("", " ")] if count else []), *msgs.REASONING_HEADING.body_runs()]
         lines = [_drawable(row) for row in
                  _hinted("\n".join(text_layout.drawn_rows(heading, width, "COLOR_REASONING")), hint, width).split("\n")]
@@ -1099,17 +1108,10 @@ class ReasoningBlock(_Span):
         self.owner._render_span(self, new_text=True)
 
     def answer_started(self) -> None:
-        if self.level == 1 and not self.manual and not self.collapsed:
-            self.collapsed = True
-            self.owner._render_span(self)
+        pass
 
     def finish(self, tokens: int | None = None) -> None:
         self.tokens = tokens
         self._ended = True
         self.text += _drawable(self._cleaner.flush())  # the text of a string sequence never ended
-        self.answer_started()
         self.owner._render_span(self)
-        if self.collapsed:
-            # What it showed while it streamed; unfolded, it is drawn from the text.
-            self._forms.pop(False, None)
-            self._unwrap()

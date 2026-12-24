@@ -168,16 +168,15 @@ everything.
 
 | Flag / setting | Effect |
 |---|---|
-| `TRACE` (default on) | run line + tool exchanges on the console; `trace_override=` per turn |
-| `--debug` | TOOL_DISPLAY, NET_DISPLAY and REASONING_DISPLAY at 3 (an `--extra` still wins); `-p` also shows each user line, the trace and the streamed answer on stdout, and does not print the answer again at the end. Writes no file |
+| `DEBUG` (default off) | everything on the console: calls whole, reasoning, run line, stats, connections. `trace=False` in a turn draws none of its calls |
+| `--debug` | DEBUG on (an `--extra` still wins); `-p` also shows each user line, the calls and the streamed answer on stdout, and does not print the answer again at the end. Writes no file |
 | `-d` | ignored |
 | `--debug-file PATH` | the request trace, appended to PATH (`debug_trace.open_trace`), in `-p` and the REPL; can't be combined with `--debug` |
-| `REASONING_DISPLAY` 0-3 (0) | how much reasoning the console shows |
 | `--json`, `--json-stream` | one final object / JSON Lines on stdout |
 | `--stats-json`, `--stats-csv` | per-call stats from `call_stats` |
 
-Plain `-p` with TRACE on: stdout gets only the final answer, and the trace
-goes to stderr (`prompt_run`).
+Plain `-p`: stdout gets only the final answer; what the agent says before its tool
+calls and the rows that count them go to stderr (`prompt_run`).
 
 ## How to trace a turn
 

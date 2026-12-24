@@ -8,15 +8,18 @@ import ai
 import ai.types.events as events
 import httpx2
 import pytest
+from repl_driver import pane_on
 from turn_driver import js, one_turn
 
 from js import (
     config,
+    console,
     control_sequences,
     demo,
     history_record,
     memory,
     model_client,
+    output,
     run_assembly,
     runtime,
     screen,
@@ -62,27 +65,27 @@ def test_provider_stream_delivers_reasoning_before_answer(monkeypatch):
     assert result.text == "answer"
 
 
-@pytest.mark.parametrize("level", [0, 1, 2, 3])
+@pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("suppressed", [False, True])
-def test_display_is_separate_from_answer_and_session(monkeypatch, tmp_path, level, suppressed):
+def test_display_is_separate_from_answer_and_session(monkeypatch, tmp_path, debug, suppressed):
     cfg = config.from_env(sources=config.InvocationSources(extras=(
         "MODEL=qwen-test", "PROVIDER=openai", "BASE_URL=http://local.test/v1",
         "API_KEY=fixture", "OUTPUT_TOKENS_MAX=64", "CONTEXT_SIZE=262144",
-        "VISION=off", f"REASONING_DISPLAY={level}",
+        "VISION=off", f"DEBUG={debug}",
     )))
     out, err = io.StringIO(), io.StringIO()
     monkeypatch.setattr(runtime.sys, "stdout", out)
     monkeypatch.setattr(runtime.sys, "stderr", err)
 
     def before_answer():
-        assert (THOUGHT in control_sequences.clean(err.getvalue())) is (level > 0 and not suppressed)
+        assert (THOUGHT in control_sequences.clean(err.getvalue())) is (debug and not suppressed)
         assert THOUGHT not in out.getvalue()
 
     scripted(monkeypatch, before_answer=before_answer)
     messages = [{"role": "user", "content": "first"}]
     one_turn(
         cfg, "system", messages, runtime.Telemetry(),
-        trace_override=False, suppress_output=suppressed, tool_context=ToolContext(cwd=tmp_path),
+        trace=False, suppress_output=suppressed, tool_context=ToolContext(cwd=tmp_path),
     )
     assert THOUGHT not in out.getvalue()
     assert messages[-1]["reasoning_content"] == THOUGHT
@@ -99,13 +102,13 @@ def test_cancel_during_reasoning_retains_partial_history(monkeypatch, tmp_path):
     cfg = config.from_env(sources=config.InvocationSources(extras=(
         "MODEL=qwen-test", "PROVIDER=openai", "BASE_URL=http://local.test/v1",
         "API_KEY=fixture", "OUTPUT_TOKENS_MAX=64", "CONTEXT_SIZE=262144",
-        "VISION=off", "REASONING_DISPLAY=0",
+        "VISION=off", "DEBUG=off",
     )))
     scripted(monkeypatch, cancel=True)
     messages = [{"role": "user", "content": "first"}]
     with pytest.raises(asyncio.CancelledError):
         one_turn(
-            cfg, "system", messages, runtime.Telemetry(None), trace_override=False,
+            cfg, "system", messages, runtime.Telemetry(None), trace=False,
             suppress_output=True, tool_context=ToolContext(cwd=tmp_path),
         )
     assert len(messages) == 2
@@ -115,11 +118,10 @@ def test_cancel_during_reasoning_retains_partial_history(monkeypatch, tmp_path):
     assert memory.load_replay_messages(cfg.session_file)[-1] == messages[-1]
 
 
-@pytest.mark.parametrize("level", [1, 2, 3])
-def test_scrollback_collapse_restores_reasoning_without_losing_other_output(level):
+def test_a_fold_of_the_thinking_and_back_loses_no_other_output():
     scroll = screen_scrollback.Scrollback()
     scroll.append("before\n")
-    block = scroll.reasoning(level)
+    block = scroll.reasoning()
     block.append(THOUGHT)
     assert THOUGHT in control_sequences.clean(scroll.text)
     scroll.append("queued input\n")
@@ -127,10 +129,10 @@ def test_scrollback_collapse_restores_reasoning_without_losing_other_output(leve
     scroll.append("answer\n")
     block.finish(17)
     visible = control_sequences.clean(scroll.text)
-    assert (THOUGHT in visible) is (level != 1)
+    assert THOUGHT in visible
     assert "before\n" in visible and "queued input\nanswer\n" in visible
     scroll.toggle_all()
-    assert (THOUGHT in control_sequences.clean(scroll.text)) is (level == 1)
+    assert THOUGHT not in control_sequences.clean(scroll.text)
     scroll.toggle_all()
     assert control_sequences.clean(scroll.text) == visible
     assert block.text == THOUGHT
@@ -163,11 +165,11 @@ def test_the_fold_toggle_key_keeps_input_intact_and_restores_reasoning():
             try:
                 await asyncio.wait_for(ready.wait(), 2)
                 app.current_buffer.text = "unfinished input"
-                block = scroll.reasoning(1)
+                block = scroll.reasoning()
                 block.append(THOUGHT)
                 block.answer_started()
-                assert THOUGHT not in control_sequences.clean(scroll.text)
-                for visible in (True, False):
+                assert THOUGHT in control_sequences.clean(scroll.text)
+                for visible in (False, True):
                     toggled.clear()
                     pipe.send_bytes(b"\x0f")
                     await asyncio.wait_for(toggled.wait(), 2)
@@ -186,7 +188,7 @@ def test_screen_reasoning_shares_stdout_ordering_without_losing_queued_input():
         loop = asyncio.get_running_loop()
         pane = screen.Pane(loop, scroll, demo.Unseen(80))
         output = screen._ScreenStdout(pane, io.StringIO())
-        display = pane.reasoning(2)
+        display = pane.reasoning()
         output.write("before\n")
         display.append("first\n")
         output.write("queued input\n")
@@ -207,11 +209,10 @@ def test_screen_reasoning_shares_stdout_ordering_without_losing_queued_input():
     asyncio.run(drive())
 
 
-@pytest.mark.parametrize("level", [1, 2, 3])
-def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch, level):
+def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch):
     screen.fset.bind_settings({"SCROLLBACK_LINES_MAX": 8})
     scroll = screen_scrollback.Scrollback()
-    block = scroll.reasoning(level)
+    block = scroll.reasoning()
     block.append(THOUGHT)
     block.answer_started()
     tail = "".join(f"tail {i}\n" for i in range(12))
@@ -222,7 +223,7 @@ def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch
     assert scroll.toggle_all() is False
     assert scroll.text == before
     assert scroll.line_count <= 8
-    latest = scroll.reasoning(2)
+    latest = scroll.reasoning()
     latest.append("latest thought\n")
     scroll.append("latest answer\n")
     scroll.toggle_all()
@@ -233,8 +234,7 @@ def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch
     assert scroll.line_count <= 8
 
 
-@pytest.mark.parametrize("level", [2, 3])
-def test_reasoning_to_stderr_that_is_not_a_terminal_is_plain_text(level):
+def test_reasoning_to_stderr_that_is_not_a_terminal_is_plain_text():
     from js.reasoning_display import StderrReasoning
 
     class Terminal(io.StringIO):
@@ -243,7 +243,7 @@ def test_reasoning_to_stderr_that_is_not_a_terminal_is_plain_text(level):
 
     plain, terminal = io.StringIO(), Terminal()
     for stream in (plain, terminal):
-        display = StderrReasoning(level, stream)
+        display = StderrReasoning(stream)
         for fragment in ("weigh", "ing the ", "options\nthen pick"):
             display.append(fragment)
         display.answer_started()
@@ -255,11 +255,11 @@ def test_reasoning_to_stderr_that_is_not_a_terminal_is_plain_text(level):
     assert "\x1b[" in terminal.getvalue()
 
 
-def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(monkeypatch, tmp_path):
+def test_http_reasoning_streams_on_screen_before_answer_and_survives_a_fold(monkeypatch, tmp_path):
     cfg = config.from_env(sources=config.InvocationSources(extras=(
         "MODEL=qwen-test", "PROVIDER=openai", "BASE_URL=http://local.test/v1",
         "API_KEY=fixture", "OUTPUT_TOKENS_MAX=64", "CONTEXT_SIZE=262144",
-        "VISION=off", "REASONING_DISPLAY=1",
+        "VISION=off", "DEBUG=on",
     )))
     scroll = screen_scrollback.Scrollback()
     received_before_answer = []
@@ -298,12 +298,14 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
             messages = [{"role": "user", "content": "first"}]
             with screen.capture_stdio(telemetry.pane):
                 await runtime.run_turn_async(
-                    cfg, "system", messages, telemetry, trace_override=False,
+                    cfg, "system", messages, telemetry, trace=False,
                     tool_context=ToolContext(cwd=tmp_path),
                 )
             await asyncio.sleep(0)
             assert received_before_answer == [True]
             assert body.closed
+            assert THOUGHT in control_sequences.clean(scroll.text)
+            scroll.toggle_all()
             assert THOUGHT not in control_sequences.clean(scroll.text)
             assert "answer" in control_sequences.clean(scroll.text)
             memory.persist_messages(cfg.session_file, messages)
@@ -313,22 +315,65 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
     asyncio.run(drive())
 
 
-@pytest.mark.parametrize(("level", "cancel"), [(0, False), (2, False), (2, True)])
-def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, tmp_path, capsys, level, cancel):
+@pytest.mark.parametrize("called", [False, True])
+def test_hidden_thinking_unfolds_with_the_calls_or_the_answer_it_led_to(called):
+    scroll = screen_scrollback.Scrollback()
+    sink = console.ConsoleSink(runtime.Telemetry(None, pane=pane_on(scroll)))
+    stream = output.Key()
+    sink.emit(output.event("stream_open", stream=stream))
+    sink.emit(output.event("reasoning", stream=stream, text=THOUGHT, debug=False, suppressed=False))
+    sink.emit(output.event("reasoning_end", stream=stream, tokens=9))
+    if called:
+        call, context = output.Key(), ToolContext()
+        sink.emit(output.event("tool_call", call=call, name="shell", args={"command": "make"}, malformed=False, context=context))
+        sink.emit(output.event("tool_result", call=call, name="shell", args={"command": "make"}, result="built\n[exit 0, 0.1s]",
+                               malformed=False, context=context, view=None))
+    sink.emit(output.event("answer", stream=stream, text="All built.\n", markdown=True, suppressed=False))
+    sink.emit(output.event("answer_end", stream=stream, suppressed=False))
+    scroll.flush()
+
+    def shown() -> str:
+        return control_sequences.clean(scroll.text)
+
+    folded = shown()
+    assert THOUGHT.strip() not in folded and folded.count("All built.") == 1 and ("ran 1 command" in folded) is called
+    assert scroll.toggle_all()
+    assert shown().count(THOUGHT.strip()) == shown().count("All built.") == 1
+    assert shown().index(THOUGHT.strip()) < shown().index("All built.") and ("make" in shown()) is called
+    assert scroll.toggle_all()
+    assert shown() == folded
+
+
+def test_the_thinking_of_a_stopped_turn_is_not_in_the_next_ones_answer():
+    scroll = screen_scrollback.Scrollback()
+    sink = console.ConsoleSink(runtime.Telemetry(None, pane=pane_on(scroll)))
+    for text, answer in (("STOPPED", ""), ("kept", "Done.\n")):
+        stream = output.Key()
+        sink.emit(output.event("stream_open", stream=stream))
+        sink.emit(output.event("reasoning", stream=stream, text=text, debug=False, suppressed=False))
+        if answer:
+            sink.emit(output.event("answer", stream=stream, text=answer, markdown=True, suppressed=False))
+            sink.emit(output.event("answer_end", stream=stream, suppressed=False))
+    scroll.toggle_all(False)
+    assert "kept" in scroll.text and "STOPPED" not in scroll.text
+
+
+@pytest.mark.parametrize(("debug", "cancel"), [(False, False), (True, False), (True, True)])
+def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, tmp_path, capsys, debug, cancel):
     prompts = tmp_path / ".js" / "etc" / "agents" / "reason-ui"
     prompts.mkdir(parents=True)
     (prompts / "01-prompt.md").write_text("system\n")
     cfg = config.from_env(agent_id="reason-ui", sources=config.InvocationSources(extras=(
         "MODEL=qwen-test", "PROVIDER=openai", "BASE_URL=http://local.test/v1",
         "API_KEY=fixture", "OUTPUT_TOKENS_MAX=64", "CONTEXT_SIZE=262144",
-        "VISION=off", f"REASONING_DISPLAY={level}",
+        "VISION=off", f"DEBUG={debug}",
     )))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *a, **kw: cfg)
     scripted(monkeypatch, cancel=cancel)
     assert js(monkeypatch, "-p", "first") == (130 if cancel else 0)
     displayed = capsys.readouterr()
-    assert (THOUGHT in control_sequences.clean(displayed.err)) is (level > 0)
+    assert (THOUGHT in control_sequences.clean(displayed.err)) is debug
     assert THOUGHT not in displayed.out
     messages = memory.load_replay_messages(cfg.session_file)
     assert messages[-1]["reasoning_content"] == THOUGHT
@@ -358,12 +403,12 @@ class _Broken(io.StringIO):
 @pytest.mark.parametrize("error", [BrokenPipeError(32, "Broken pipe"), ValueError("I/O operation on closed file")])
 def test_a_broken_stderr_stops_reasoning_and_never_raises(error):
     stream = _Broken(error)
-    view = StderrReasoning(3, stream)
+    view = StderrReasoning(stream)
     view.append("thinking")
     view.append("more")
     view.answer_started()
     view.finish(tokens=5)
-    assert view.level == 0
+    assert view.broken
     assert stream.writes == 1
 
 
@@ -379,7 +424,7 @@ def test_stderr_reasoning_shows_every_word_once_when_the_window_is_resized(monke
         width = [first]
         monkeypatch.setattr("js.reasoning_display.terminal_width", lambda width=width: width[0])
         stream = Terminal()
-        view = StderrReasoning(2, stream)
+        view = StderrReasoning(stream)
         for index, word in enumerate(words):
             if index == 30:
                 width[0] = then
@@ -396,10 +441,11 @@ def test_unfolding_long_reasoning_and_folding_it_back_loses_no_scrollback(monkey
     for n in range(5):
         scroll.append(f"early {n}\n")
     scroll.flush()
-    block = scroll.reasoning(1)
+    block = scroll.reasoning()
     block.append("".join(f"thought {n}\n" for n in range(30)))
     block.finish(42)
     assert "early 0" in scroll.text
+    scroll.toggle(block)
 
     assert scroll.toggle_all()
     unfolded = control_sequences.clean(scroll.text)
@@ -424,7 +470,7 @@ def test_open_reasoning_rewraps_only_its_last_row_as_it_streams(monkeypatch):
         measured[0] = 0
         line = " ".join(f"word{n}" for n in range(words))
         scroll = screen_scrollback.Scrollback()
-        block = scroll.reasoning(2)
+        block = scroll.reasoning()
         for start in range(0, len(line), 4):
             block.append(line[start:start + 4])
         wrapped = text_layout.wrap_words(line, text_layout.block_width())

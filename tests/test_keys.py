@@ -224,7 +224,7 @@ def test_the_screen_binds_the_history_search_keys():
 def test_only_the_marked_block_names_the_toggle_key():
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key = screen_scrollback.fold_key_name(keys.parse("bind c-t fold_toggle\nunbind c-o\n", "/k")[0])
-    blocks = [scroll.reasoning(1) for _ in range(2)]
+    blocks = [scroll.reasoning() for _ in range(2)]
     for block in blocks:
         block.append("thinking")
         block.finish()

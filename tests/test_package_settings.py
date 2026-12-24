@@ -258,7 +258,7 @@ def test_jsrc_tool_knobs_reach_the_turn_tool_context(monkeypatch, tmp_path):
 
     one_turn(
         cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),
-        trace_override=False, tool_registry=build_default_registry().select([]),
+        trace=False, tool_registry=build_default_registry().select([]),
         tool_context=context, suppress_output=True,
     )
 
@@ -278,7 +278,7 @@ def test_config_and_tool_context_defaults_come_from_package_settings(monkeypatch
         agent_id="a", agent_dir=d, model="m", provider_id=None, provider_base_url=None,
         provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
         max_bash_output_bytes=1, max_tool_result_bytes=1,
-        fetch_timeout_s=1, trace=False, history_file=d / ".history",
+        fetch_timeout_s=1, history_file=d / ".history",
         sessions_dir=d, session_file=d / "s.jsonl", prompts_dir=tmp_path,
     )
     context = ToolContext(cwd=tmp_path)

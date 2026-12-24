@@ -8,7 +8,6 @@ suite; on a synced env they run for real, including killing a kernel mid-cell.
 from __future__ import annotations
 
 import importlib.util
-import io
 import json
 import threading
 import time
@@ -16,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from js import config as jsconfig, messages as msgs, paths, settings as jssettings
+from js import paths
 from js.toolkit import ToolContext, python_kernel, python_kernel_client, toolbox as tbmod
+from js.toolkit.core import call_scope, call_view
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry
 
@@ -37,29 +37,11 @@ def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "global_toolbox_dir", lambda: tmp_path / "config" / "toolbox")
     context = ToolContext(cwd=work)
     context.model = "test-model"
-    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     context.kernel_wait_seconds = 1
     yield context
     session = getattr(context, "kernel_session", None)
     if session is not None:
         session.shutdown()
-
-
-def stderr_of(monkeypatch, fn):
-    """Run fn with the rich console pointed at a buffer; return what it rendered."""
-    buffer = io.StringIO()
-
-    def fake_console(_file):
-        from rich.console import Console
-
-        return Console(file=buffer, width=100, force_terminal=False,
-                       color_system=None, highlight=False)
-
-    from js import kernel_display
-
-    monkeypatch.setattr(kernel_display, "_console", fake_console)
-    result = fn()
-    return result, buffer.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -430,67 +412,6 @@ def test_model_facing_cap_of_zero_cuts_nothing(ctx):
     assert python_kernel.cap_for_model(text, ctx) == text
 
 
-def test_per_call_verbosity_beats_the_operators_setting_which_beats_the_agents(ctx):
-    from types import SimpleNamespace
-
-    ctx.config = SimpleNamespace(settings={"KERNEL_VERBOSITY": "verbose"})
-    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
-    assert python_kernel.resolve_verbosity(ctx, "verbose") == "verbose"
-    assert python_kernel.resolve_verbosity(ctx, "") == "quiet"
-    assert python_kernel.resolve_verbosity(ctx, "nonsense") == "quiet"
-    jssettings.bind_screen_settings({})
-    assert python_kernel.resolve_verbosity(ctx, "") == "verbose"
-    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "bogus"})
-    assert python_kernel.resolve_verbosity(ctx, "") == "normal"
-
-
-def test_verbose_splits_the_streams_that_normal_merges(ctx, monkeypatch):
-    def render(level):
-        _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_execution(
-            ctx, level=level, code="x=1", stdout="OUT-TEXT\n", stderr="ERR-TEXT\n",
-            display="DISPLAY-TEXT\n", error="", elapsed=0.1, cell=1, added=[],
-            removed=[], namespace=["f"], images=[]))
-        return screen
-
-    verbose, normal = render("verbose"), render("normal")
-
-    assert "stdout" in verbose and "stderr" in verbose and "display" in verbose
-    for label in ("OUT-TEXT", "ERR-TEXT", "DISPLAY-TEXT"):
-        assert label in verbose and label in normal
-    assert "out " in normal
-
-
-def test_quiet_stays_silent_on_success_and_still_reports_an_error(ctx, monkeypatch):
-    def render(error):
-        _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_execution(
-            ctx, level="quiet", code="x=1", stdout="hello\n", stderr="",
-            display="", error=error, elapsed=0.1, cell=3, added=[], removed=[],
-            namespace=["f"], images=[]))
-        return screen
-
-    assert render("") == ""
-    assert msgs.KERNEL_CELL.text(cell=3) in render("ZeroDivisionError: division by zero")
-    assert "ZeroDivisionError" in render("ZeroDivisionError: division by zero")
-
-
-def test_a_multi_line_event_renders_one_line_per_line(ctx, monkeypatch):
-    _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_event(
-        ctx, "normal", "TOOLBOX\nalpha r1 [global] qwen\nbeta r2 [project] fable"))
-
-    assert screen.count("· ") == 3
-    assert "· beta r2 [project] fable" in screen
-
-
-def test_verbose_shows_kernel_lifecycle_that_normal_keeps_off_the_screen(ctx, monkeypatch):
-    def render(level):
-        _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_event(
-            ctx, level, "kernel started in /tmp/x", verbose_only=True))
-        return screen
-
-    assert "kernel started in /tmp/x" in render("verbose")
-    assert render("normal") == ""
-
-
 # ---------------------------------------------------------------------------
 # wiring
 # ---------------------------------------------------------------------------
@@ -522,24 +443,6 @@ def test_the_kernel_description_names_the_interpreter_cells_run_in():
 
     assert "sys.executable" in text
     assert "uv pip install --python" in text
-
-
-def test_kernel_verbosity_is_a_real_setting_with_a_default(tmp_path, monkeypatch):
-    from js import kernel_display
-
-    keys = {spec.key for spec in jssettings.REGISTRY}
-    assert {"KERNEL_VERBOSITY", "KERNEL_LINES_MAX"} <= keys
-
-    monkeypatch.setenv("JS_KERNEL_VERBOSITY", "verbose")
-    context = ToolContext(cwd=tmp_path)
-    context.config = jsconfig.from_env(save_session=False, cwd=tmp_path)
-    assert python_kernel.resolve_verbosity(context) == "verbose"
-    assert kernel_display.render_max_lines(context) == jssettings.default_value("KERNEL_LINES_MAX")
-
-    # a value outside the three levels falls back rather than reaching the render
-    monkeypatch.setenv("JS_KERNEL_VERBOSITY", "shouting")
-    context.config = jsconfig.from_env(save_session=False, cwd=tmp_path)
-    assert python_kernel.resolve_verbosity(context) == "normal"
 
 
 # ---------------------------------------------------------------------------
@@ -889,7 +792,17 @@ def test_image_output_lands_in_an_artifact_file_named_in_the_result(ctx):
 
 
 @needs_kernel
-def test_the_kernels_own_stderr_goes_to_a_log_file_not_the_operators_screen(ctx, monkeypatch, tmp_path):
+def test_the_screen_hears_that_a_cell_raised(ctx):
+    seen = []
+    for code in ("1 + 1", "raise KeyError('paper')"):
+        with call_scope(code):
+            python_kernel.kernel(code=code, context=ctx)
+            seen.append((call_view() or {}).get("error", ""))
+    assert seen[0] == "" and "KeyError: 'paper'" in seen[1]
+
+
+@needs_kernel
+def test_the_kernels_own_stderr_goes_to_a_log_file_not_the_operators_screen(ctx, monkeypatch, tmp_path, capfd):
     # An IPython startup file writes to the kernel process's stderr while the
     # kernel boots, outside any cell.
     ipython_dir = tmp_path / "ipython"
@@ -898,13 +811,12 @@ def test_the_kernels_own_stderr_goes_to_a_log_file_not_the_operators_screen(ctx,
     (startup / "00-mark.py").write_text("import os\nos.write(2, b'KERNEL-BOOT-MARK\\n')\n", encoding="utf-8")
     monkeypatch.setenv("IPYTHONDIR", str(ipython_dir))
 
-    _result, screen = stderr_of(monkeypatch, lambda: python_kernel.kernel(
-        code="1 + 1", verbosity="verbose", context=ctx))
+    python_kernel.kernel(code="1 + 1", context=ctx)
 
     log = ctx.kernel_session.log_path.read_text(encoding="utf-8")
     assert ctx.kernel_session.log_path.parent.parent == paths.kernel_dir(ctx.chat_dir)
     assert "KERNEL-BOOT-MARK" in log
-    assert "KERNEL-BOOT-MARK" not in screen
+    assert "KERNEL-BOOT-MARK" not in "".join(capfd.readouterr())
 
 
 @needs_kernel
@@ -1248,23 +1160,12 @@ def test_kernel_footer_survives_a_died_kernel(tmp_path, monkeypatch):
         monkeypatch, python_kernel.CellOutput(died=True), names=["x"], alive=False
     )
     context = ToolContext(cwd=tmp_path)
-    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
 
     result = python_kernel.kernel(code="import os\nos._exit(1)", context=context)
 
     assert result.startswith("ERROR: the kernel died during execution (cell 1)")
     assert result.splitlines()[-1] == "NAMESPACE (none)"
     assert session.namespace == {}
-
-
-def test_the_kernel_panel_draws_plain_on_a_stderr_that_is_not_a_terminal(ctx, monkeypatch):
-    import sys
-
-    stream = io.StringIO()
-    monkeypatch.setattr(sys, "stderr", stream)
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    python_kernel.render_event(ctx, "normal", "toolbox saved")
-    assert "toolbox saved" in stream.getvalue() and "\x1b" not in stream.getvalue()
 
 
 def test_an_agent_listing_kernel_and_toolbox_gets_them_with_default_settings(monkeypatch):

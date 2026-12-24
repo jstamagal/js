@@ -6,28 +6,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
-
-from .. import settings as _settings
 
 PATH_ARGS = ("file_path", "path")
-
-# What a bookkeeping call's row says after the tool's name (`Presentation.row`):
-# what the call did (an action and its handle), and how it came out.
-Row = tuple[str, str]
-
-class BookkeepingText(str):
-    """Tool text with the row or result detail chosen by the tool that produced it."""
-
-    def __new__(cls, text: str, *, row: Row | None = None, show_details: bool = False):
-        result = super().__new__(cls, text)
-        result.row = row
-        result.show_details = show_details
-        return result
-
-    def with_text(self, text: str) -> BookkeepingText:
-        return BookkeepingText(text, row=self.row, show_details=self.show_details)
-
 
 _PYTHON_FIRST_LINE = re.compile(r"^\s*(?:\S*/)?python[0-9.]*\b")
 
@@ -50,28 +30,12 @@ class Presentation:
     lexer: str | None = None
     # The body is a file's text: numbered rows, even when it is one line.
     body_is_file: bool = False
-    # Arguments the header leaves out below TOOL_DISPLAY 3: text the result's
-    # diff or the header's note shows.
-    unlisted: tuple[str, ...] = ()
-    # The argument holding what the call says: left off the header and shown
-    # at TOOL_DISPLAY 1 in place of the result, which only acknowledges it.
+    # The argument holding what the call says, shown as text under the header.
     said: str | None = None
     # The dim note the header opens its other arguments with: "range", the
     # line or byte range read; "lines", the body's line count; "edits", how
     # many `edits` the call carries.
     note: str | None = None
-    # What TOOL_DISPLAY 1 shows of a call (`call_kind`): "loud", "command"
-    # or "diff".
-    kind: str = "loud"
-    # The row of a call made only to look at or steer the caller's own work,
-    # its bookkeeping: TOOL_DISPLAY 1 shows such a call as one row, the
-    # tool's name and then `row(args, text)`, what the call did and how it
-    # came out, its result folded behind the fold_toggle key. ``text``
-    # is None while the call runs, then its result's text. None for a call
-    # of the tool that is not bookkeeping.
-    row: Callable[[dict, str | None], Row | None] | None = None
-    # True when a call with these arguments, under these settings, is quiet.
-    quiet_when: Callable[[dict, Any], bool] | None = None
     # How the result reads: "text"; "command", a `shell=… exit=…` envelope
     # around stdout and stderr; "file", a `read`'s numbered `N|` rows;
     # "diff", a `patched …` summary over a unified diff.
@@ -95,58 +59,6 @@ class Presentation:
 
 
 GENERIC = Presentation()
-
-
-def outcome(text: str, *, drop: str = "") -> str:
-    """How a result came out, in a few words: its first line up to the
-    first `; `, less a closing full stop and a leading ``drop``."""
-    line = next((line.strip() for line in text.split("\n") if line.strip()), "")
-    line = line.split("; ", 1)[0].rstrip(".")
-    if drop and line.startswith(drop):
-        line = line[len(drop):].lstrip(" :")
-    return line
-
-
-def said_row(about: str | Callable[[dict], str] = "") -> Callable[[dict, str | None], Row]:
-    """A row whose outcome is what the result says first (`outcome`), after
-    ``about``: fixed words, or words made from the call's arguments."""
-    def row(args: dict, text: str | None) -> Row:
-        return (about(args) if callable(about) else about), ("" if text is None else outcome(text))
-    return row
-
-
-def listed_names(settings: Any, key: str) -> frozenset[str]:
-    """The names list setting ``key`` holds as it is drawn now (`settings.display_value`)."""
-    value = _settings.display_value(settings if isinstance(settings, dict) else None, key)
-    return frozenset(str(item) for item in value) if isinstance(value, (list, tuple)) else frozenset()
-
-
-# The arguments that make a command that looks around change something.
-_CHANGES = {
-    "find": re.compile(r"-(?:delete|exec|ok|fprint|fls)"),
-    "fd": re.compile(r"-[a-z]*[xX]|--exec"),
-    "sort": re.compile(r"-[a-zA-Z]*o|--output"),
-    "tree": re.compile(r"-o"),
-    "git branch": re.compile(r"-[a-z]*[dDmMcCfu]|--(?:delete|move|copy|force|set-|unset-|edit-)|[^-]"),
-}
-_SHELL_JOIN = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
-
-
-def looks_around(args: dict, settings: Any) -> bool:
-    """A call whose shell command is made only of SHELL_QUIET commands,
-    writing nowhere and running nothing else."""
-    command = args.get("command")
-    if not isinstance(command, str) or not command.strip() or re.search(r"[\n>`]|\$\(|<\(|(?<!&)&(?!&)", command.strip()):
-        return False
-    quiet = listed_names(settings, "SHELL_QUIET")
-    for part in _SHELL_JOIN.split(command.strip()):
-        words = part.split()
-        if not words or (words[0] not in quiet and " ".join(words[:2]) not in quiet):
-            return False
-        changes = _CHANGES.get(words[0]) or _CHANGES.get(" ".join(words[:2]))
-        if changes and any(map(changes.match, words[2 if words[0] == "git" else 1:])):
-            return False
-    return True
 
 
 # What a shell command counts as (`Presentation.counts`) by the program it runs; any other is "run".

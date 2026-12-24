@@ -187,14 +187,14 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
     monkeypatch.chdir(tmp_path)
     debug_file = tmp_path / "trace.log"
     cfg = config(tmp_path, {})
-    cfg = replace(cfg, trace=True, max_output_tokens=128, provider_id="openai",
+    cfg = replace(cfg, max_output_tokens=128, provider_id="openai",
                   provider_api_key="offline", provider_base_url="http://127.0.0.1:1/v1")
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     live = settings.seed_defaults()
     live["CONTEXT_SIZE"] = 128000
-    live["NET_DISPLAY"] = 3    # the run line shows the window
+    live["DEBUG"] = True    # the run line shows the window
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *args: None)
     answered = asyncio.Event()
 

@@ -64,7 +64,7 @@ def turn(tmp_path, monkeypatch, capsys):
 
         monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
         messages = [{"role": "user", "content": "go"}]
-        one_turn(config(tmp_path, {"TOOL_DISPLAY": 2}), "SYS", messages, runtime.Telemetry(None), trace_override=True,
+        one_turn(config(tmp_path, {"DEBUG": True}), "SYS", messages, runtime.Telemetry(None),
                  tool_registry=ToolRegistry(tools=tools, aliases={tool.name: tool.name for tool in tools}),
                  tool_context=ToolContext(cwd=tmp_path), event_hooks=hooks, **options)
         shown = capsys.readouterr()
@@ -188,11 +188,14 @@ def test_a_subagents_turn_keeps_back_only_what_its_handlers_run_for(turn):
 @pytest.mark.parametrize("event", ["tool_call", "tool_result"])
 def test_a_kernel_cell_kept_back_shows_only_what_it_raised(capsys, event):
     hooks, _ran = table(f"^{event} note")
-    cell = dict(context=None, level="normal", code="1 / 0", stdout="so far", stderr="", display="", elapsed=0.1, cell=3,
-                added=[], removed=[], namespace=[], images=[])
+    telemetry = runtime.Telemetry(None, hooks=hooks)
+    context = ToolContext(cwd="/")
 
     for error in ("", "ZeroDivisionError: division by zero"):
-        console.emit_event(runtime.Telemetry(None, hooks=hooks), "kernel_execution", error=error, **cell)
+        call = console.trace_call(telemetry, context, "kernel", {"code": "1 / 0"}, call_id="1")
+        console.trace_result(telemetry, context, "kernel", f"so far\n{error}", args={"code": "1 / 0"}, exchange=call,
+                             view={"error": error}, call_id="1")
+        console.settle_tool_trace(telemetry)
 
     shown = "".join(capsys.readouterr())
     assert "so far" not in shown

@@ -11,7 +11,7 @@ Run from the repo root (the home is a fresh temporary directory, so no real
 
     uv run --extra test python defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py
     uv run --extra test python defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py \
-        --rows 30 --cols 100 "/set TOOL_DISPLAY 2" "hello"
+        --rows 30 --cols 100 "/debug on" "hello"
 
 Each argument is one line typed at the prompt. The driver waits one second
 for local slash commands and waits for the fixture reply for prompts, including
@@ -113,7 +113,7 @@ def main() -> int:
         return until is None
 
     try:
-        print("prompt up:", pump(until="Model:", timeout=30))
+        print("prompt up:", pump(until="/help", timeout=30))
         for line in args.lines:
             time.sleep(0.3)
             os.write(master, line.encode() + b"\r")

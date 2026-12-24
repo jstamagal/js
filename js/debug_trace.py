@@ -66,7 +66,7 @@ def open_trace(path: str | Path | None) -> DebugTraceSink | None:
 
 
 class StderrTee:
-    """stderr, where TRACE shows the concise trace as the model runs, and the
+    """stderr, where the tool calls show as the model runs, and the
     --debug-file that keeps a copy."""
 
     def __init__(self, sink: DebugTraceSink) -> None:

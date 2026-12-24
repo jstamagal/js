@@ -615,7 +615,6 @@ Parameters:
   or most recently submitted cell.
 - `timeout`: the longest one call blocks, default 120.
 - `restart`: kill and restart, destroying every definition.
-- `verbosity`: `quiet`, `normal`, or `verbose` for this call's terminal render.
 
 A cell is submitted with a bounded wait (`PYTHON_KERNEL_WAIT`, capped by
 `timeout`). A cell that finishes inside the wait returns whole; one still running
@@ -740,7 +739,6 @@ Parameters:
 - `scope`: `local` or `global`, or left out. See below for where each lands.
 - `revision`: for `restore`.
 - `source`: an explicit definition, for saving without a live kernel.
-- `verbosity`: as for `kernel`.
 
 A fix goes with the tool it fixes: a save with no `scope` under a name the
 session already loads writes the next revision of that tool where it lives —
@@ -821,30 +819,11 @@ of the box loads. Files share one namespace, so a tool may call a sibling; a fil
 whose module level needs a sibling that has not loaded yet is retried once the
 rest are in, so load order does not depend on the names sorting favourably.
 
-### Rendering and verbosity
+### On the screen
 
-`kernel` and `toolbox` render what happened to *your terminal* on stderr with
-rich — code, output, elapsed, the namespace, save/load activity. stderr so
-`js -p '...' | jq` still works.
-
-- `quiet` — errors and interrupts only.
-- `normal` — code, merged output, elapsed, namespace, defined/gone.
-- `verbose` — stdout/stderr/display split apart, plus kernel lifecycle events.
-
-On the REPL screen at `TOOL_DISPLAY 1` (the default) a cell is counted in the
-row of its run instead (`ran 2 cells · 1 failed`, the end of a traceback under
-it, the whole cell behind Ctrl-O); only `verbose` still draws it.
-
-Set the baseline with `set KERNEL_VERBOSITY <level>` (or `JS_KERNEL_VERBOSITY`);
-override one call with the tool's `verbosity` parameter. `set
-KERNEL_LINES_MAX <n>` (default 24) caps each rendered section so a
-4000-line cell cannot scroll the screen away; the hidden count is shown. The
-cap is a fold on the screen, which Ctrl-O unfolds to the whole render; off the
-screen (`js -p`) nothing can unfold it, so the render prints whole.
-
-Verbosity governs the terminal render only. The model always receives the full,
-identically-shaped result — a display setting that could silently delete the
-`NAMESPACE` line would break the property the whole tool rests on.
+A cell is counted in the row of its run like any call (`ran 2 cells · 1 failed`),
+the end of a traceback under it; Ctrl-O opens the whole cell, and while `DEBUG` is on
+each is drawn whole. The model gets the same result either way.
 
 ## Lazy Discovery And MCP Controls
 

@@ -141,7 +141,7 @@ def test_summary_does_not_peel_non_overflow(monkeypatch, tmp_path):
 @pytest.mark.parametrize("window", [750000, 1000000])
 def test_runtime_banner_and_budget_share_configured_window(monkeypatch, tmp_path, capsys, window):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
-    cfg = replace(_config(tmp_path), trace=True, settings={"CONTEXT_SIZE": window})
+    cfg = replace(_config(tmp_path), settings={"DEBUG": True, "CONTEXT_SIZE": window})
     events = []
 
     class Capture:
@@ -166,7 +166,7 @@ def test_runtime_banner_and_budget_share_configured_window(monkeypatch, tmp_path
 
 def test_run_line_names_the_base_url_a_model_with_no_provider_goes_to(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
-    cfg = replace(_config(tmp_path), trace=True, provider_id=None, provider_base_url="http://local.test:8080/v1")
+    cfg = replace(_config(tmp_path), settings={"DEBUG": True}, provider_id=None, provider_base_url="http://local.test:8080/v1")
 
     async def sdk(**kwargs):
         assert kwargs["model"].provider.base_url == "http://local.test:8080/v1"
@@ -185,7 +185,7 @@ def test_run_line_names_the_base_url_a_model_with_no_provider_goes_to(monkeypatc
 
 def test_run_line_shows_the_connect_and_first_byte_timeouts(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
-    cfg = replace(_config(tmp_path), trace=True, settings={"CONNECT_TIMEOUT": 41, "FIRST_BYTE_TIMEOUT": 613})
+    cfg = replace(_config(tmp_path), settings={"DEBUG": True, "CONNECT_TIMEOUT": 41, "FIRST_BYTE_TIMEOUT": 613})
 
     async def sdk(**kwargs):
         return reply(text="ok")
@@ -349,7 +349,7 @@ def test_cached_agent_loop_keeps_context_without_repeated_summaries(monkeypatch,
 ])
 def test_run_line_shows_the_effort_the_request_carries(monkeypatch, tmp_path, capsys,
                                                        provider_id, model, effort, shown):
-    cfg = replace(_config(tmp_path), trace=True, provider_id=provider_id, model=model, reasoning_effort=effort)
+    cfg = replace(_config(tmp_path), settings={"DEBUG": True}, provider_id=provider_id, model=model, reasoning_effort=effort)
     sent = []
 
     async def sdk(**kwargs):

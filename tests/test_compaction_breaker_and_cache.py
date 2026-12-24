@@ -36,10 +36,9 @@ def offline_metadata(monkeypatch):
 @pytest.fixture
 def net_lines():
     lines: list[str] = []
-    level = {"value": 2}
-    network_display.install_sink(network_display.NetSink(level=lambda: level["value"], emit=lines.append))
+    network_display.install_sink(lines.append)
     try:
-        yield lines, level
+        yield lines
     finally:
         network_display.install_sink(None)
 
@@ -467,18 +466,11 @@ def _cached_turns(monkeypatch, tmp_path, cache_reads):
         messages.append({"role": "user", "content": "again"})
 
 
-def test_cache_break_prints_one_line_at_net_level_two(monkeypatch, tmp_path, net_lines):
-    lines, level = net_lines
+def test_cache_break_prints_one_line(monkeypatch, tmp_path, net_lines):
+    lines = net_lines
     _cached_turns(monkeypatch, tmp_path, [100_000, 100_000, 20_000])
     breaks = [_plain(line) for line in lines if "100000" in _plain(line) and "20000" in _plain(line)]
     assert len(breaks) == 1
-
-
-def test_cache_break_is_silent_below_net_level_two(monkeypatch, tmp_path, net_lines):
-    lines, level = net_lines
-    level["value"] = 1
-    _cached_turns(monkeypatch, tmp_path, [100_000, 20_000])
-    assert not any("20000" in _plain(line) for line in lines)
 
 
 def test_a_paid_summary_that_saves_too_little_counts_toward_the_breaker(monkeypatch, tmp_path):

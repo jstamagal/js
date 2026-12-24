@@ -6,15 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **What Claude says before a tool call is shown.** Newer models send a longer remark as a thinking block that sums it up, and js took it for reasoning: with reasoning hidden, minutes went by without a word. It is the agent's own words now, in place, on the screen, in subagent windows, in `-p --debug` and `--json-stream`, in `session.txt`, for `/copy` and in a resumed chat, and still goes back to the provider as it came.
+- **What Claude says before a tool call is shown.** Newer models send a longer remark as a thinking block that sums it up, and js took it for reasoning: with reasoning hidden, minutes went by without a word. It is the agent's own words now, in place, on the screen, in subagent windows, in `js -p` (on stderr) and `--json-stream`, in `session.txt`, for `/copy` and in a resumed chat, and still goes back to the provider as it came.
 
-- **`TOOLS_DISPLAY`, `TOOLS_QUIET` and `TOOLS_PREVIEW_LINES` are `TOOL_DISPLAY`, `TOOL_QUIET` and `TOOL_PREVIEW_LINES`**, as the other `TOOL_` settings. The old names are unknown settings: rename them in your settings files.
+- **js has one look, and `/debug` shows everything.** The display levels are gone. What you see is what the agent says and one dim row that counts its tool calls between two things it says: `read 3 files, edited 2 files +12 −3, ran 4 commands · 1 failed`. A call that failed has its command and the end of its error under it, a command that runs for more than a second its last lines, a subagent one row that changes when it ends. Reasoning is hidden. Ctrl-O opens the row, or an answer, whole, reasoning included, also in a resumed chat. `--debug` at the start, or `/debug` while js runs, shows it all as it happens: every call whole, the reasoning, every request with its speed. `js -p` has the same two looks, on stderr; its answer alone is on stdout, unless `--debug` streams everything there. `-d` is ignored. The start is one line, code has no rules around it and inline code no padding, and links and code are drawn in colours that read on a dark and on a light terminal, the bar's too in the light themes. A resumed chat leaves out the reminders js wrote itself, and `/new` no longer calls its new chat an empty session.
 
-- **The REPL is calm.** The tool calls between two pieces of text are one dim row that says what they did: `read 3 files, edited 2 files +12 −3, ran 4 commands · 1 failed`. A call that failed has its command and the end of its error under it, a command that runs for more than a second its last lines, a subagent one row that changes when it ends; a kernel cell is counted, not drawn as a panel; Ctrl-O opens the row to every call, whole (`TOOL_DISPLAY` 1, the default). Reasoning is hidden unless `REASONING_DISPLAY` says otherwise. The start is one line, the run line shows at `NET_DISPLAY` 3, code has no rules around it and inline code no padding, and links and code are drawn in colours that read on a dark and on a light terminal. A resumed chat leaves out the reminders js wrote itself, and `/new` no longer calls its new chat an empty session.
+- **These settings are gone:** `TOOLS_DISPLAY`, `TOOLS_QUIET`, `TOOLS_PREVIEW_LINES`, `REASONING_DISPLAY`, `NET_DISPLAY`, `SHELL_QUIET`, `ARGUMENT_CHARACTERS_MAX`, `TRACE`, `KERNEL_VERBOSITY` and `KERNEL_LINES_MAX`, and the `verbosity` parameter of the `kernel` and `toolbox` tools. `DEBUG` (off) is what `/debug` sets.
+
+- **A failed request is said once.** The REPL printed it twice, with and without `***`.
+
+- **A name js does not know in a `settings.json` costs only itself.** js left the whole file out; now it says which name it ignored, and uses the rest.
 
 - **The board panel has one row a subagent**, its newest note, in white on teal, and the row goes once the subagent has ended and the main agent has its result. `COLOR_BOARD_BACKGROUND` and `COLOR_BOARD_TEXT` change it.
-
-- **`--debug` shows everything**, in the REPL too: tool calls, requests and reasoning at 3. `-d` is ignored.
 
 - **Tokens per second count the time the model wrote**, from its first token to its last, reasoning and tool calls included. The wait for the first token was in it, so a slow start read as a slow model. A reply that comes in one piece counts for none.
 

@@ -359,9 +359,9 @@ def tools() -> tuple[Tool, ...]:
                 },
             },
         }, required=("path", "edits"), prepare_args=_prepare_edits,
-            presentation=Presentation(key=("path",), unlisted=("edits",), note="edits", counts="edit")),
+            presentation=Presentation(key=("path",), note="edits", counts="edit")),
         Tool("pi_write", load_description("pi_write"), pi_write, {
             "path": parameter("pi_write", "path"),
             "content": parameter("pi_write", "content"),
-        }, required=("path", "content"), presentation=Presentation(key=("path",), unlisted=("content",), counts="edit")),
+        }, required=("path", "content"), presentation=Presentation(key=("path",), counts="edit")),
     )

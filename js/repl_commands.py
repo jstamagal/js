@@ -246,7 +246,7 @@ _ROWS: dict[str, Command] = {
 # /help lists the commands under these headings, each group in alphabetical
 # order; a command in no group is listed under "Other".
 HELP_GROUPS: tuple[tuple[msgs.Message, tuple[str, ...]], ...] = (
-    (msgs.HELP_GROUP_SETTINGS, ("alias", "fset", "help", "load", "on", "save", "set")),
+    (msgs.HELP_GROUP_SETTINGS, ("alias", "debug", "fset", "help", "load", "on", "save", "set")),
     (msgs.HELP_GROUP_MODEL, ("model",)),
     (msgs.HELP_GROUP_CHAT, ("compact", "copy", "name", "new", "quit", "session", "stats", "view")),
     (msgs.HELP_GROUP_AGENT, ("agent", "skill", "tools")),

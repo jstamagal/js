@@ -49,8 +49,6 @@ def test_real_json_values_load_wherever_a_setting_sits_and_comments_are_ignored(
     ('{"a": {"MCP_TIMEOUT": 3,}}', re.compile(r"settings\.json:1:2[45]: not JSON: ")),
     ('{"tools": {"files": {"READ_LINES_MAX": "many"}}}', "settings.json:1: READ_LINES_MAX: expected a whole number, not \"many\""),
     ('{"x": {"READ_LINES_MAX": 1}, "y": {"READ_LINES_MAX": 2}}', "settings.json:1: READ_LINES_MAX is set twice"),
-    ('{"x": {"READ_LINE_MAX": 1}}', "settings.json:1: READ_LINE_MAX is no setting and no /fset entry"),
-    ('{"x": {"read_lines_max": 1}}', "settings.json:1: read_lines_max is spelled READ_LINES_MAX in a settings file"),
     ('{"x": {"THEME": "no-such-theme"}}', "settings.json:1: THEME:"),
     ('{"x": {"SUBAGENT_INHERIT_MODEL": "on"}}', "expected true or false"),
     ('[1, 2]', "not a JSON object of settings"),
@@ -66,6 +64,20 @@ def test_a_file_js_cannot_use_is_one_line_naming_where_and_none_of_it_is_used(tm
     warnings = setting_layers.load_config_files([path], store)
     assert store == settings.seed_defaults()
     assert len(warnings) == 1 and "None of that file's settings are in use" in warnings[0]
+
+
+@pytest.mark.parametrize("key, value, wanted", [
+    ("TOOL_DISPLAY", 1, "settings.json:2: TOOL_DISPLAY is no setting and no /fset entry"),
+    ("read_lines_max", 1, "settings.json:2: read_lines_max is spelled READ_LINES_MAX in a settings file"),
+    ("section", 1, "settings.json:2: section is a section, so its value is a JSON object"),
+])
+def test_a_name_js_does_not_have_costs_only_itself(tmp_path, key, value, wanted):
+    path = tmp_path / "settings.json"
+    _write(path, json.dumps({key: value, "x": {"MCP_TIMEOUT": 7}, "THEME": "paper"}, indent=2))
+    store = settings.seed_defaults()
+    [warning] = setting_layers.load_config_files([path], store)
+    assert wanted in warning and "The rest of the file is in use" in warning and "\n" not in warning
+    assert store == {**settings.seed_defaults(), "MCP_TIMEOUT": 7} and fset.theme_name() == "paper"
 
 
 def test_a_secret_s_bad_value_is_not_repeated(tmp_path):

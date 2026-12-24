@@ -39,6 +39,9 @@ from . import (
 
 SCHEMA_VERSION = 1
 
+# The result of a call that js ended before it returned.
+NOT_RECORDED = "ERROR: tool result was not recorded (session interrupted)"
+
 # A file's device, inode and size.
 _Revision = tuple[int, int, int]
 
@@ -166,7 +169,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
                     "role": "tool",
                     "tool_call_id": cid,
                     "name": function.get("name", "") if isinstance(function, dict) else "",
-                    "content": 'ERROR: tool result was not recorded (session interrupted)',
+                    "content": NOT_RECORDED,
                 })
     return healed
 

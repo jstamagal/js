@@ -47,7 +47,6 @@ Parameters:
 - `revision`: for `restore`, the revision number to roll back to.
 - `source`: for `save`, pass the definition text to save directly without
   accessing the kernel.
-- `verbosity`: `quiet`, `normal` or `verbose`, for the operator's terminal view.
 
 Make a tool findable. `list` and `load` print one line per tool: its name,
 revision, scope and the models that have worked on it. The name is what the

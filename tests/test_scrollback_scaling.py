@@ -27,10 +27,11 @@ def _chat(rounds: int) -> screen_scrollback.Scrollback:
     scrollback = screen_scrollback.Scrollback()
     scrollback.toggle_key = "Ctrl-O"
     for n in range(rounds):
-        block = scrollback.reasoning(1)
+        block = scrollback.reasoning()
         block.append(f"thinking about round {n}\nand what comes next\n")
         block.answer_started()
         block.finish(40)
+        scrollback.toggle(block)
         span = scrollback.exchange(f"● read file{n}.py\n")
         span.close(f"● read file{n}.py (3 lines)\n",
                                   f"● read file{n}.py\n  │ one\n  │ two\n  │ three\n")
@@ -98,7 +99,7 @@ def _tail_change_cost(monkeypatch, rounds: int) -> tuple[int, int]:
     scrollback.line(0)  # the index is current
     counted = _Counted(monkeypatch, scrollback)
     reindexed = 0
-    block = scrollback.reasoning(1)
+    block = scrollback.reasoning()
     for word in ("weighing ", "the ", "options\n", "then ", "picking\n"):
         block.append(word)
         reindexed += len(scrollback._blocks) - len(scrollback._ends)
@@ -167,7 +168,7 @@ def test_the_rows_and_text_stay_what_the_blocks_hold_through_changes_and_trims()
             if choice < 0.3:
                 scrollback.append("".join(rng.choice("ab \n") for _ in range(rng.randint(0, 30))))
             elif choice < 0.45:
-                block = scrollback.reasoning(rng.choice((0, 1, 2)))
+                block = scrollback.reasoning()
                 block.append("think " * rng.randint(1, 20) + "\n" * rng.randint(0, 3))
                 if rng.random() < 0.5:
                     block.answer_started()

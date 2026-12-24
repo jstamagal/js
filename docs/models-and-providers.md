@@ -444,28 +444,14 @@ position. This applies to live tool continuations and resumed sessions
 
 ### Reasoning display
 
-`REASONING_DISPLAY` controls presentation in the standard REPL and one-shot mode,
-independently of `EFFORT`:
+The reasoning is hidden, whatever `EFFORT` is. **Ctrl-O** on the row of the tool calls
+or the answer it led to shows it; `/debug`, or `--debug` at the start, streams it as it
+comes, under a heading with the provider's token count when it gives one. Under
+`js -p --debug` it goes to stderr. **Alt-O** unfolds or folds every block in the window.
 
-| Value | Display |
-|---|---|
-| `0` | Hidden |
-| `1` | Stream, then collapse to `N tok reasoning` when the answer starts (or a tool-only call completes) — **default** |
-| `2` | Stream and leave visible |
-| `3` | Stream and leave visible, with the provider's token count; no count when the provider gives none |
-
-Use `/set REASONING_DISPLAY <0-3>` and `/save`; `JS_REASONING_DISPLAY` is its canonical
-environment variable. Setting changes apply to subsequent turns. In the standard async screen,
-**Ctrl-O** collapses or expands the marked block. **Alt-O** toggles all
-foldable blocks in the window. Manually toggled reasoning keeps its chosen
-state when the answer starts.
-
-One-shot mode streams reasoning on **stderr**, separately from
-answer stdout. It leaves it visible rather than trying to rewrite terminal
-scrollback. `session.txt` leaves reasoning out, but its
-original text stays in the append-only session JSONL at every display level,
-including partial reasoning received before cancellation. Display controls do
-not change next-turn or resumed provider replay.
+`session.txt` leaves reasoning out, but its original text stays in the append-only
+session JSONL, including partial reasoning received before cancellation. What shows
+does not change next-turn or resumed provider replay.
 
 ## Sampling
 

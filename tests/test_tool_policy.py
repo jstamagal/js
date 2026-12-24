@@ -207,7 +207,7 @@ def test_an_eager_tool_is_published_on_the_first_call_and_runs(monkeypatch, tmp_
 
     one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),
                      tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
-                     trace_override=False)
+                     trace=False)
 
     assert "read" in published[0]
     results = _tool_results(messages)
@@ -246,7 +246,7 @@ def _run_shell_rm(monkeypatch, tmp_path, registry) -> tuple[Path, list[str]]:
     messages = [{"role": "user", "content": "clean up"}]
     one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),
                      tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
-                     trace_override=False)
+                     trace=False)
     return victim, _tool_results(messages)
 
 

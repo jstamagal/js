@@ -49,7 +49,7 @@ from ..usage import session_key
 from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
 from .core import MESSAGE_CAME, CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation, Row, outcome
+from .presentation import Presentation
 from .sanitize import int_or_default, text_or_default
 from .terminal import close_terminal_sessions
 
@@ -249,20 +249,6 @@ def kept_system_prompt(session_file: Path, system: str, source: str) -> str:
     if changed:
         memory.append_message(session_file, history_record.js_message(snippets.render("prompt-changed")))
     return recorded
-
-
-class _Unshown:
-    """The sink of a subagent shown nowhere: its kernel cells and notes are
-    dropped; every other event goes on to ``sink``."""
-
-    DROPPED = frozenset({"kernel_execution", "kernel_note"})
-
-    def __init__(self, sink: output.Sink) -> None:
-        self._sink = sink
-
-    def emit(self, event: output.OutputEvent) -> None:
-        if event.name not in self.DROPPED:
-            self._sink.emit(event)
 
 
 def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
@@ -559,10 +545,9 @@ async def _run_one_task_async(
             telemetry = chat.telemetry = window.telemetry(session_file)
             window.running(context, prompt)
             window.notice(telemetry, start)
-        else:
-            # Shown nowhere: its kernel cells are not drawn, as its answers
-            # and tool calls are not, and in the REPL nor are its retries.
-            telemetry.sink = output.Unattended() if opener is not None else _Unshown(output.sink_of(telemetry))
+        elif opener is not None:
+            # Shown nowhere in the REPL, its retries included.
+            telemetry.sink = output.Unattended()
         started = time.monotonic()
         call_stats: list[dict] = []
         # Its answers to the turns before the one it ended on.
@@ -582,7 +567,7 @@ async def _run_one_task_async(
             return _came([typed, worker.take_inbox()], _task_notes(context), steered=True)
 
         turn_kwargs = {
-            "trace_override": None if window is not None else False,
+            "trace": window is not None,
             "suppress_output": window is None,
             "sampling": login_defaults.sampling(cfg),
             "event_hooks": (None if parent_context.tool_call_hooks is None
@@ -1094,7 +1079,7 @@ def _resumed(worker: task_jobs.Worker, handle: str, text: str, model: str, reaso
     else:
         said = (f"{handle} ran on {runs_on}: on another model or effort it reads its whole chat again without the "
                 "cache. For a small follow-up a new worker with a short brief costs far less.")
-    return started.with_text(f"{lead}\n{said}\n{last}")
+    return f"{lead}\n{said}\n{last}"
 
 
 async def _act(action: str, handle: Any, message: Any, timeout: Any, model: str, reasoning: str,
@@ -1307,19 +1292,6 @@ def _task_params(flags: tuple[str, ...]) -> dict:
             for name, schema in schemas.items()}
 
 
-def task_row(args: dict, text: str | None) -> Row | None:
-    """The row for an action on the caller's task tree."""
-    action = _job_action(args.get("action"))
-    if action == "run":
-        return None
-    handle = str(text_or_default(args.get("handle")) or "").strip()
-    about = f"{action} {handle}".strip()
-    if text is None:
-        return about, ""
-    # A reply names its target first: `task t3 …` for a task, `t3.1 …` for a subagent.
-    return about, outcome(text, drop="" if not handle else handle if "." in handle else f"task {handle}")
-
-
 def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
     """The task description's list of the agents it runs: those under `subagents/`."""
     if not agents:
@@ -1381,7 +1353,7 @@ def tools(flags: tuple[str, ...] = ("model_override",),
             _task_params(flags),
             required=("agent_id",),
             prepare_args=_named_or_blank,
-            presentation=Presentation(key=("agent_id",), row=task_row,
+            presentation=Presentation(key=("agent_id", "action"),
                                       counts=lambda args: "agent" if isinstance(args.get("tasks"), list) else ""),
         ),
     )

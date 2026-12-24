@@ -50,11 +50,8 @@ from typing import Any
 from .. import (
     board,
     jail,
-    messages as msgs,
-    output,
     paranoid,
     paths,
-    setting_choices,
     settings as _settings,
 )
 from ..text_bytes import byte_prefix, byte_size, byte_suffix
@@ -68,6 +65,7 @@ from .core import (
     ToolOutput,
     current_observer,
     current_registry,
+    view,
 )
 from .descriptions import load_description
 from .presentation import Presentation
@@ -80,7 +78,6 @@ MISSING_DEPS = (
     "ERROR: the kernel tool cannot run: the {missing} package{plural} {verb} not installed in js's environment; `just sync` in the js checkout installs the `kernel` extra. Every other tool works."
 )
 
-VERBOSITY_LEVELS = setting_choices.KERNEL_VERBOSITIES
 # One read of the iopub queue, in seconds. Short enough that a poll that finds
 # nothing feels immediate, long enough not to spin the CPU.
 POLL_SLICE = 0.25
@@ -118,49 +115,6 @@ _LIVE_SESSIONS: set[Any] = set()
 def _shutdown_live_kernels() -> None:
     for session in list(_LIVE_SESSIONS):
         session.shutdown()
-
-
-def resolve_verbosity(context: Any, override: str = "") -> str:
-    """Per-call parameter beats the setting beats its stock value.
-
-    `KERNEL_VERBOSITY` sets the level for the session, read as it is drawn
-    (`settings.display_value`), so a `/set` reaches every running agent's
-    next render; the per-call parameter changes it for one cell, so a noisy
-    cell can be quieted or one cell made verbose without changing the setting.
-    """
-    chosen = str(override or "").strip().lower()
-    if chosen in VERBOSITY_LEVELS:
-        return chosen
-    agent_settings = getattr(context.config, "settings", None)
-    configured = str(_settings.display_value(agent_settings if isinstance(agent_settings, dict) else None,
-                                             "KERNEL_VERBOSITY") or "").strip().lower()
-    if configured in VERBOSITY_LEVELS:
-        return configured
-    return _settings.default_value("KERNEL_VERBOSITY")
-
-
-# Each render_* takes ``level``, the call's own verbosity ("" for none), and
-# resolves it (`resolve_verbosity`) as it emits.
-
-
-def render_execution(context: Any, *, level: str = "", **fields: Any) -> None:
-    """Emit the execution's fields for the sink to render."""
-    output.emit(output.event("kernel_execution", context=context, level=resolve_verbosity(context, level),
-                             **fields))
-
-
-def render_event(context: Any, level: str, message: str, *, style: str = "COLOR_ACCENT",
-                 verbose_only: bool = False) -> None:
-    """Emit a lifecycle or activity note as text."""
-    output.emit(output.event("kernel_note", context=context, kind="event", level=resolve_verbosity(context, level),
-                             content=message, style=style, verbose_only=verbose_only))
-
-
-def render_entry(context: Any, level: str, runs: list, *, style: str = "COLOR_ACCENT",
-                 verbose_only: bool = False) -> None:
-    """Emit a catalogue entry's colour runs."""
-    output.emit(output.event("kernel_note", context=context, kind="entry", level=resolve_verbosity(context, level),
-                             content=runs, style=style, verbose_only=verbose_only))
 
 
 # --------------------------------------------------------------------------
@@ -874,7 +828,13 @@ def _namespace_footer(session: KernelSession, added: list[str], removed: list[st
     return footer
 
 
-def _died(context: ToolContext, session: KernelSession, level: str, notes: list[str],
+def _tell_error(output: CellOutput) -> None:
+    """The model reads a traceback as output; the screen marks the cell failed."""
+    if output.error:
+        view(error=output.error)
+
+
+def _died(context: ToolContext, session: KernelSession, notes: list[str],
           cell: str) -> str:
     session.namespace = {}
     session.visible_names = set()
@@ -883,19 +843,17 @@ def _died(context: ToolContext, session: KernelSession, level: str, notes: list[
     message = (
         f'ERROR: the kernel died during execution (cell {cell}). Everything defined in this session is gone; call again with restart=true and rebuild.'
     )
-    render_event(context, level, message, style="COLOR_ERROR")
     return "\n".join([*notes, message, "NAMESPACE (none)"])
 
 
-def _busy(context: ToolContext, session: KernelSession, level: str, notes: list[str],
+def _busy(context: ToolContext, session: KernelSession, notes: list[str],
           live: CellHandle) -> str:
     message = (f'ERROR: the previous cell is still running ({live.first_line()}); interrupt it or wait')
     hint = (f'handle {live.id}: action="poll" for new output, action="interrupt" to stop it, action="wait" to block for it. A cell blocked in a syscall that ignores SIGINT needs restart=true')
-    render_event(context, level, message, style="COLOR_ERROR")
     return cap_for_model("\n".join([*notes, message, hint, f"HANDLE {live.id} RUNNING"]), context)
 
 
-def _follow(context: ToolContext, session: KernelSession, level: str, notes: list[str],
+def _follow(context: ToolContext, session: KernelSession, notes: list[str],
             live: CellHandle, mode: str, limit: float) -> str | ToolOutput:
     """`poll`, `interrupt` or `wait` on a cell a call left running."""
     already_finished = live.finished
@@ -908,8 +866,9 @@ def _follow(context: ToolContext, session: KernelSession, level: str, notes: lis
     elif mode == "interrupt" and not already_finished:
         interrupt_and_collect(session, live)
     output = poll_cell(session, live)
+    _tell_error(output)
     if live.died or not session.alive():
-        return _died(context, session, level, notes, live.id)
+        return _died(context, session, notes, live.id)
     if mode != "interrupt":
         status = f'cell {live.id} {"finished" if live.finished else "is still running"}'
     elif already_finished:
@@ -925,7 +884,6 @@ def kernel(
     code: str = "",
     timeout: int = 120,
     restart: bool = False,
-    verbosity: str = "",
     action: str = "",
     handle: str = "",
     context: ToolContext | None = None,
@@ -936,18 +894,14 @@ def kernel(
     limit = _positive_seconds(timeout, 120.0)
     mode = text_or_default(action, "run").strip().lower() or "run"
     target = text_or_default(handle).strip()
-    # The call's own verbosity; each render resolves it as it is drawn.
-    level = text_or_default(verbosity)
     if mode not in KERNEL_ACTIONS:
         return f"ERROR: action must be one of {', '.join(KERNEL_ACTIONS)}"
 
     session, problem, started_now = get_session(context)
     if session is None:
-        render_event(context, level, problem, style="COLOR_ERROR")
         return problem
     notes: list[str] = []
     if started_now:
-        render_entry(context, level, msgs.KERNEL_STARTED.body_runs(cwd=session.cwd), verbose_only=True)
         notes.append(started_note(session))
 
     if restart:
@@ -955,9 +909,7 @@ def kernel(
             session.restart()
         except Exception as exc:  # noqa: BLE001
             message = f"ERROR: kernel restart failed: {type(exc).__name__}: {exc}"
-            render_event(context, level, message, style="COLOR_ERROR")
             return message
-        render_entry(context, level, msgs.KERNEL_RESTARTED.body_runs(), style="COLOR_WARN")
         notes.append("kernel restarted; the namespace is empty")
         if mode == "run" and not code.strip():
             return "\n".join([*notes, "NAMESPACE (none)"])
@@ -966,23 +918,16 @@ def kernel(
         live = pick_handle(session, target)
         if live is None:
             message = f'ERROR: no cell {f"handle {target}" if target else "is running"}; nothing to poll, interrupt, or wait for'
-            render_event(context, level, message, style="COLOR_ERROR")
             return cap_for_model("\n".join([*notes, message]), context)
-        return _follow(context, session, level, notes, live, mode, limit)
+        return _follow(context, session, notes, live, mode, limit)
 
     live = busy_handle(session)
     if live is not None:
-        return _busy(context, session, level, notes, live)
+        return _busy(context, session, notes, live)
 
     if not code.strip():
         added, removed = refresh_namespace(session)
         live = ", ".join(sorted(session.namespace)) or "(none)"
-        render_execution(
-            context, level=level, code="# namespace query", stdout="", stderr="",
-            display="", error="", elapsed=0.0, cell=session.executions,
-            added=added, removed=removed, namespace=sorted(session.namespace),
-            images=[],
-        )
         return "\n".join([*notes, f"NAMESPACE {live}"])
 
     session.executions += 1
@@ -991,27 +936,16 @@ def kernel(
         live, output = submit_cell(session, code, window, label=str(session.executions))
     except Exception as exc:  # noqa: BLE001
         message = f"ERROR: kernel execution failed: {type(exc).__name__}: {exc}"
-        render_event(context, level, message, style="COLOR_ERROR")
         return message
 
     if live.died or not session.alive():
-        return _died(context, session, level, notes, live.id)
+        return _died(context, session, notes, live.id)
 
-    if live.finished:
-        added, removed = refresh_namespace(session, output.answer)
-    else:
-        added, removed = [], []
-    render_execution(
-        context, level=level, code=code, stdout=output.stdout, stderr=output.stderr,
-        display=output.display, error=output.error, elapsed=live.age(),
-        cell=session.executions, added=[session.namespace.get(n, n) for n in added],
-        removed=removed, namespace=sorted(session.namespace), images=output.images,
-    )
-
+    _tell_error(output)
     if live.finished:
         # Images are reported before the footer so every result really does end with
         # the NAMESPACE line the description promises.
-        return compose(context, notes, output, _namespace_footer(session, added, removed))
+        return compose(context, notes, output, _namespace_footer(session, *refresh_namespace(session, output.answer)))
 
     head = [
         *notes,
@@ -1033,8 +967,7 @@ def tools() -> tuple[Tool, ...]:
                 "handle": {"type": "string"},
                 "timeout": {"type": "integer", "default": 120},
                 "restart": {"type": "boolean", "default": False},
-                "verbosity": {"type": "string", "enum": list(VERBOSITY_LEVELS)},
             },
-            presentation=Presentation(key=("code",), body="code", lexer="python", kind="command", counts="cell"),
+            presentation=Presentation(key=("code",), body="code", lexer="python", counts="cell"),
         ),
     )

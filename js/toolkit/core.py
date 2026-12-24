@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 from .. import board_watch, jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
 from . import reads as _reads
-from .presentation import BookkeepingText, Presentation
+from .presentation import Presentation
 from .reads import ReadLedger
 
 if TYPE_CHECKING:
@@ -680,8 +680,6 @@ def _as_jail_shows(result: Any) -> Any:
 
 
 def _replace_result_text(result: str, text: str) -> str:
-    if isinstance(result, BookkeepingText):
-        return result.with_text(text)
     return Output(text) if isinstance(result, Output) else text
 
 

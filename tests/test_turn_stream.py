@@ -27,9 +27,9 @@ class _Display:
 
 
 class _Reasoning:
-    def __init__(self, log, level):
+    def __init__(self, log):
         self.log = log
-        self.log.append(("think", level))
+        self.log.append(("think",))
 
     def append(self, text):
         self.log.append(("reason", text))
@@ -44,16 +44,16 @@ class _Reasoning:
 def _telemetry(log):
     return SimpleNamespace(
         event=lambda kind, **fields: log.append(("telemetry", kind)),
-        pane=SimpleNamespace(reply=lambda markdown: _Display(log, markdown),
-                             reasoning=lambda level: _Reasoning(log, level)),
+        pane=SimpleNamespace(reply=lambda markdown, thought: _Display(log, markdown),
+                             reasoning=lambda: _Reasoning(log)),
     )
 
 
-def _sink(log, *, suppress=False, reasoning=2, sink=None):
+def _sink(log, *, suppress=False, debug=True, sink=None):
     telemetry = _telemetry(log)
     events = TurnEvents(None, sink, telemetry, model="m", provider_id="p")
     return StreamSink(telemetry, TurnStatus(), events,
-                      settings={"REASONING_DISPLAY": reasoning, "MARKDOWN": False},
+                      settings={"DEBUG": debug, "MARKDOWN": False},
                       suppress_output=suppress)
 
 
@@ -69,7 +69,7 @@ def test_reasoning_then_answer_open_one_display_each_and_close_together():
     sink.text("lo")
     sink.close(reasoning_tokens=7)
     assert log == [
-        ("think", 2), ("reason", "thinking"), ("answer_started",),
+        ("think",), ("reason", "thinking"), ("answer_started",),
         ("open", False), ("text", "hel"),
         ("text", "lo"),
         ("finish",), ("reason_finish", 7),
@@ -82,7 +82,7 @@ def test_an_answer_that_resumes_after_more_reasoning_closes_it_again():
     sink = _sink(log)
     for chunk, take in (("a", sink.reasoning), ("b", sink.text), ("c", sink.reasoning), ("d", sink.text)):
         take(chunk)
-    assert log == [("think", 2), ("reason", "a"), ("answer_started",), ("open", False), ("text", "b"),
+    assert log == [("think",), ("reason", "a"), ("answer_started",), ("open", False), ("text", "b"),
                    ("reason", "c"), ("answer_started",), ("text", "d")]
 
 
@@ -97,9 +97,9 @@ def test_suppressed_output_shows_nothing_but_still_streams_the_event():
     assert not sink.shown
 
 
-def test_reasoning_level_zero_hides_the_reasoning_only():
+def test_the_calm_look_hides_the_reasoning_only():
     log = []
-    sink = _sink(log, reasoning=0)
+    sink = _sink(log, debug=False)
     sink.reasoning("thinking")
     sink.text("answer")
     assert [entry[0] for entry in log] == ["open", "text"]
@@ -153,7 +153,7 @@ def test_stream_channel_end_events_are_emitted_once_per_open_channel():
     telemetry = _telemetry([])
     telemetry.sink = events = _Sink()
     sink = StreamSink(telemetry, TurnStatus(), TurnEvents(None, None, telemetry, model="m", provider_id="p"),
-                      settings={"REASONING_DISPLAY": 2}, suppress_output=False)
+                      settings={"DEBUG": True}, suppress_output=False)
     sink.reasoning("thought")
     sink.text("answer")
     sink.close()

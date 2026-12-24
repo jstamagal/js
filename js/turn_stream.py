@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import message_times, output, settings as _settings, usage as usage_mod
+from . import display, message_times, output, settings as _settings, usage as usage_mod
 
 
 class TurnEvents:
@@ -65,24 +65,14 @@ class TurnEvents:
         self._emit_sink("usage", {**call.as_dict(), "session": session.as_dict()})
 
 
-def reasoning_level(settings: dict | None) -> int:
-    """REASONING_DISPLAY as it is drawn now (`settings.display_value`), or its
-    stock value when that is no level 0-3."""
-    level = _settings.display_value(settings, "REASONING_DISPLAY")
-    if not isinstance(level, int) or level not in range(4):
-        level = _settings.default_value("REASONING_DISPLAY")
-    return level
-
-
 class StreamSink:
     """``text`` and ``reasoning`` are the ``on_text`` and ``on_reasoning``
     callbacks of one model call. Each chunk goes to the turn status, and as
     an ``answer`` or ``reasoning`` output event to the telemetry's sink
     (`output.sink_of`), which draws the answer and the reasoning; ``close``
     ends both. The events say ``suppressed`` when ``suppress_output`` is set,
-    and js's console then shows nothing; it shows no reasoning at
-    REASONING_DISPLAY 0. REASONING_DISPLAY and MARKDOWN are read for each
-    chunk, as they are drawn now. The text also reaches the ``stream`` event."""
+    and js's console then shows nothing. MARKDOWN is read for each chunk, as
+    it is drawn now. The text also reaches the ``stream`` event."""
 
     def __init__(self, telemetry: Any, turn_status: Any, events: TurnEvents, *,
                  settings: dict | None, suppress_output: bool):
@@ -122,7 +112,7 @@ class StreamSink:
         self._reasoning_open = True
         self._answering = False
         self._status.stream(chunk)
-        self._output("reasoning", text=chunk, level=reasoning_level(self._settings), suppressed=self._suppress)
+        self._output("reasoning", text=chunk, debug=display.debugging(self._settings), suppressed=self._suppress)
 
     def text(self, chunk: str) -> None:
         if not chunk:

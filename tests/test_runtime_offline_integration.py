@@ -200,7 +200,7 @@ def test_run_turn_emits_text_response_events(monkeypatch, tmp_path):
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         suppress_output=True,
         event_hooks=hooks,
     )
@@ -315,7 +315,7 @@ def test_run_turn_surfaces_and_persists_incomplete_responses(monkeypatch, tmp_pa
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         suppress_output=True,
         event_hooks=hooks,
     )
@@ -354,7 +354,7 @@ def test_incomplete_truncated_tool_call_is_not_persisted_or_dispatched(monkeypat
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
         event_hooks=hooks,
@@ -397,7 +397,7 @@ def test_preflight_compacts_before_dispatch_when_request_would_overflow(monkeypa
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=build_default_registry().select([]),
         suppress_output=True,
     )
@@ -451,7 +451,7 @@ def test_midturn_compacts_after_fat_tool_result_before_followup(monkeypatch, tmp
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
@@ -499,7 +499,7 @@ def test_context_overflow_error_forces_compaction_and_retries_once(monkeypatch, 
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=build_default_registry().select([]),
         suppress_output=True,
     )
@@ -539,7 +539,7 @@ def test_repaired_tool_call_replays_clean_after_execution(monkeypatch, tmp_path)
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
     )
@@ -561,7 +561,7 @@ def test_repaired_tool_call_replays_clean_after_execution(monkeypatch, tmp_path)
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
     )
@@ -619,7 +619,7 @@ def test_persisted_truncated_tool_call_history_does_not_reerror_while_new_tool_r
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
     )
@@ -682,7 +682,7 @@ def test_run_turn_emits_tool_call_and_result_events(monkeypatch, tmp_path):
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
         event_hooks=hooks,
@@ -719,7 +719,7 @@ def test_records_persisted_at_turn_end_carry_the_time_each_message_happened(monk
     cfg = offline_config(tmp_path)
     messages = [{"role": "user", "content": "Read note.txt."}]
 
-    one_turn(cfg, "system", messages, runtime.Telemetry(None), trace_override=False,
+    one_turn(cfg, "system", messages, runtime.Telemetry(None), trace=False,
                      tool_context=ToolContext(cwd=tmp_path), suppress_output=True)
     time.sleep(0.05)
     written_after = time.time()
@@ -752,7 +752,7 @@ def test_run_turn_emits_turn_end_after_fatal_error(monkeypatch, tmp_path):
             "system",
             messages,
             runtime.Telemetry(None),
-            trace_override=False,
+            trace=False,
             suppress_output=True,
             event_hooks=hooks,
         )
@@ -783,7 +783,7 @@ def test_run_turn_applies_config_alias_profile_to_outgoing_tool_specs(monkeypatc
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
@@ -814,7 +814,7 @@ def test_run_turn_without_alias_profile_keeps_default_tool_names(monkeypatch, tm
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
@@ -860,7 +860,7 @@ def test_run_turn_streams_fs_search_tool_call_returns_content_before_final_text(
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=context,
         suppress_output=True,
     )
@@ -897,7 +897,7 @@ def test_alias_profile_tool_call_dispatches_to_canonical_and_persists_lowercase(
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
@@ -967,7 +967,7 @@ def test_duplicate_invalid_tool_batch_is_retained_once_without_handler_side_effe
         "system",
         messages,
         telemetry,
-        trace_override=False,
+        trace=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
@@ -1052,7 +1052,7 @@ def test_every_distinct_call_of_a_reply_runs_however_many(monkeypatch, tmp_path)
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_registry=registry,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
@@ -1091,7 +1091,7 @@ def test_a_repeated_tool_error_steers_once_and_the_turn_goes_on(monkeypatch, tmp
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
         tool_registry=registry,
@@ -1139,7 +1139,7 @@ def test_parallel_failing_calls_all_get_tool_messages_and_the_turn_goes_on(monke
         "system",
         messages,
         runtime.Telemetry(None),
-        trace_override=False,
+        trace=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
         tool_registry=registry,
@@ -1182,7 +1182,7 @@ def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeyp
     cfg = config(tmp_path)
     messages = [{"role": "user", "content": "Find task backend."}]
 
-    one_turn(cfg, "system", messages, runtime.Telemetry(None), trace_override=False)
+    one_turn(cfg, "system", messages, runtime.Telemetry(None), trace=False)
 
     assert len(calls) == 2
     exchange = [m for m in messages if m.get("name") == "read"
@@ -1222,7 +1222,7 @@ def test_assistant_turn_with_tool_calls_keeps_reasoning_in_next_convo(monkeypatc
 
     one_turn(
         cfg, "system", messages, runtime.Telemetry(None),
-        trace_override=False, tool_context=context, suppress_output=True,
+        trace=False, tool_context=context, suppress_output=True,
     )
 
     assert len(calls) == 2
@@ -1284,7 +1284,7 @@ def test_a_chat_completions_call_replays_the_saved_reasoning_of_a_reply_without_
 
     one_turn(
         cfg, "system", messages, runtime.Telemetry(None),
-        trace_override=False, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
+        trace=False, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
     )
 
     assert len(calls) == 1
@@ -1427,9 +1427,9 @@ def _trace_registry():
     return ToolRegistry(tools=tools, aliases={name: name for name in ("big", "boom", "slow")})
 
 
-def _tools_context(level: int) -> ToolContext:
+def _tools_context() -> ToolContext:
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": level, "TOOL_PREVIEW_LINES": 3})
+    context.config = SimpleNamespace(settings={"DEBUG": True})
     return context
 
 
@@ -1437,17 +1437,16 @@ def _marker_lines(lines: list[str]) -> list[str]:
     return [line for line in lines if line.startswith((tool_display.MARK, tool_display.OK, tool_display.FAIL))]
 
 
-def _traced_turn(tmp_path, monkeypatch, registry: ToolRegistry, batch: list[tuple[str, str, str]],
-                 level: int) -> None:
-    """Run one turn of ``batch`` with the exchanges drawn on stdout at TOOL_DISPLAY ``level``."""
-    cfg = config(tmp_path, {"TOOL_DISPLAY": level, "TOOL_PREVIEW_LINES": 3})
+def _traced_turn(tmp_path, monkeypatch, registry: ToolRegistry, batch: list[tuple[str, str, str]]) -> None:
+    """Run one turn of ``batch`` with the exchanges drawn whole on stdout."""
+    cfg = config(tmp_path, {"DEBUG": True})
     run_scripted_turn(tmp_path, monkeypatch, registry, [batch], cfg=cfg, sink=ExchangeConsole(), trace=True)
 
 
 def test_trace_prints_a_result_line_for_success_and_for_error(capsys, monkeypatch, tmp_path):
     """The trace used to print only the call half of every exchange, so a run
     could show `tool_discovery {...}` and never whether it returned anything."""
-    _traced_turn(tmp_path, monkeypatch, _trace_registry(), [("c1", "big", "{}"), ("c2", "boom", "{}")], 1)
+    _traced_turn(tmp_path, monkeypatch, _trace_registry(), [("c1", "big", "{}"), ("c2", "boom", "{}")])
 
     markers = _marker_lines(_trace_lines(capsys))
     assert len(markers) == 2
@@ -1459,7 +1458,7 @@ def test_trace_result_line_covers_the_unknown_tool_and_invalid_argument_paths(ca
     big = Tool("big", "big", lambda **_kwargs: "big", {"path": {"type": "string"}}, required=("path",))
     registry = ToolRegistry(tools=(big,), aliases={"big": "big"})
 
-    _traced_turn(tmp_path, monkeypatch, registry, [("c1", "big", "{}"), ("c2", "nope", "{}")], 2)
+    _traced_turn(tmp_path, monkeypatch, registry, [("c1", "big", "{}"), ("c2", "nope", "{}")])
 
     lines = _trace_lines(capsys)
     markers = _marker_lines(lines)
@@ -1470,7 +1469,7 @@ def test_trace_result_line_covers_the_unknown_tool_and_invalid_argument_paths(ca
 
 
 def test_trace_result_line_is_printed_by_the_async_dispatch_path_too(capsys, monkeypatch, tmp_path):
-    _traced_turn(tmp_path, monkeypatch, _trace_registry(), [("c1", "slow", "{}")], 3)
+    _traced_turn(tmp_path, monkeypatch, _trace_registry(), [("c1", "slow", "{}")])
 
     lines = _trace_lines(capsys)
     markers = _marker_lines(lines)
@@ -1509,7 +1508,7 @@ def test_an_approval_callable_holds_each_call_until_it_decides(monkeypatch, tmp_
     messages = [{"role": "user", "content": "go"}]
     asyncio.run(runtime.run_turn_async(
         offline_config(tmp_path), "system", messages, runtime.Telemetry(None),
-        trace_override=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
+        trace=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True, approve=approve,
     ))
 
@@ -1557,7 +1556,7 @@ def test_a_tool_call_under_zero_tools_runs_nothing_and_returns_the_unknown_tool_
 
     calls = [("c1", "nope", '{"cmd": "id"}'), ("c2", "shell", '{"cmd": "id"}')]
     turn = run_scripted_turn(tmp_path, monkeypatch, stock.select(entries, warn=False), [calls],
-                             context=_tools_context(0))
+                             context=_tools_context())
 
     assert ran == []
     outputs = [turn.results()[call_id] for call_id in ("c1", "c2")]

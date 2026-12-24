@@ -11,6 +11,7 @@ from dataclasses import replace
 
 from . import (
     context_window,
+    display,
     fset,
     login_defaults,
     logins,
@@ -183,6 +184,8 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
     if reload.error is not None:
         msgs.say_said(reload.error)
         return
+    for error in reload.unknown:
+        msgs.say(msgs.SETTINGS_FILE_IGNORED, error=error)
     if not reload.keys and not reload.entries:
         return
     missing = object()
@@ -270,8 +273,6 @@ def _say_reach(keys: list[str]) -> None:
         reach = settings.reach(key)
         if reach == settings.REACH_LATER_AGENTS:
             msgs.say(msgs.SETTING_LATER_AGENTS, key=key, count=running)
-        elif reach == settings.REACH_NEXT_TURN:
-            msgs.say(msgs.SETTING_NEXT_TURN, key=key, count=running)
 
 
 def _note_live_set(state: ReplState, name: str, *, unset: bool) -> None:
@@ -301,6 +302,11 @@ def _replayed(result: setcmd.CommandResult) -> str | None:
     for out in result.lines:
         print(out)
     return result.error
+
+
+def _cmd_debug(arg: str, state: ReplState, cfg: Config) -> str | None:
+    """`/debug`: DEBUG the other way, or as ``arg`` says."""
+    return cmd_set(f"DEBUG {arg.strip() or ('off' if display.debugging(state.settings) else 'on')}", state, cfg)
 
 
 def _cmd_fset(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -383,5 +389,6 @@ COMMANDS: dict[str, Command] = {
     "set": Command(cmd_set, "set [NAME [value] | -NAME]", msgs.CMD_SET,
                    complete="set"),
     "fset": Command(_cmd_fset, "fset [NAME [value] | -NAME]", msgs.CMD_FSET, complete="fset"),
+    "debug": Command(_cmd_debug, "debug [on|off]", msgs.CMD_DEBUG),
     "save": Command(_cmd_save, "save [server]", msgs.CMD_SAVE),
 }

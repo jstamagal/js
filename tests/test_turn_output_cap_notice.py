@@ -9,7 +9,7 @@ def test_escalation_notice_names_a_known_cap_or_the_provider_default(tmp_path, m
     monkeypatch.setattr(turn_call.model_metadata, "resolve_max_output", lambda *args, **kwargs: None)
     notices = []
     monkeypatch.setattr(turn_call.stream_transport, "say_or_print_for_caller",
-                        lambda level, said: notices.append(said))
+                        notices.append)
     turn = _Turn(tmp_path, monkeypatch, [_cut(""), _done("finished")], max_out=max_out)
     assert turn.call().result.text == "finished"
     assert [call["max_output_tokens"] for call in turn.calls] == [max_out, 64000]

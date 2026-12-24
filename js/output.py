@@ -12,18 +12,19 @@ The loop's events, and their fields:
 
     tool_call      call, name, args, malformed, context, traced, deferred, call_id
     tool_result    call, name, args, result, malformed, context, view, screen, traced, call_id
-    tools_settle   (none): the run of quiet tool calls ends
-    run_line       fields: the run line's "key=value" strings
+    tools_settle   (none): the run of tool calls ends
+    run_line       fields: the run line's "key=value" strings, debug
     call_stats     label, elapsed_s, finish, tool_calls, tokens,
-                   first_token_s, generation_s, prompt_tokens, cached_tokens, trace, suppressed
+                   first_token_s, generation_s, prompt_tokens, cached_tokens, debug, suppressed
     stream_open    stream: a turn's streamed reply begins
     answer_started stream, suppressed
     answer         stream, text, markdown, suppressed
     answer_end     stream, suppressed
-    reasoning      stream, text, level, suppressed
+    reasoning      stream, text, debug (DEBUG is on), suppressed
     reasoning_end  stream, tokens
     notice         message, fields, stderr, flush
-    network        level, line (text, Said, Failure or LabelledLine), fallback
+    network        line (text, Said, Failure or LabelledLine), debug (for
+                   DEBUG alone), fallback
     retry_wait     n, attempts, delay, error, label
     retry_tick     left: seconds of the retry's wait still to go
     retry_done     (none): the retry's wait ended, waited out or cancelled
@@ -44,13 +45,10 @@ The loop's events, and their fields:
                    first of its fan-out to find none free)
     subagent_end   the subagent_start fields, outcome (ok/error/cancelled),
                    elapsed_s, prompt_tokens, output_tokens, calls
-    kernel_execution context, level, code, stdout, stderr, display, error,
-                   elapsed, cell, added, removed, namespace, images
-    kernel_note    context, kind (event/entry), level, content, style, verbose_only
 
 ``call`` ties a tool_result to its tool_call; ``stream`` ties the chunks of
 one turn's streamed reply together; ``context`` is the call's ToolContext.
-``traced`` is the trace setting for an exchange; ``deferred`` asks the console
+``traced`` is whether the turn's calls are shown; ``deferred`` asks the console
 to draw the exchange whole when it finishes. Every call still reaches the sink.
 
 ``view`` is what the tool handed the screen beside the text the model got
@@ -131,10 +129,10 @@ def using_sink(sink: Sink):
 class Unattended:
     """The sink of work js does by itself (a title, a cache refresh, an idle
     compaction, the observer): the chat shows none of it, its retries
-    included, but the request lines `NET_DISPLAY` 3 asks for."""
+    included, but the request lines DEBUG asks for."""
 
     def emit(self, event: OutputEvent) -> None:
-        if event.name == "network" and event.fields["level"] >= 3:
+        if event.name == "network" and event.fields["debug"]:
             _console().emit(event)
 
 

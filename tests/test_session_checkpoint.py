@@ -87,7 +87,7 @@ def test_conversation_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
     from js.config import Config
     from js.conversation import Conversation
 
-    cfg = Config(model="offline-test-model", trace=False, session_file=tmp_path / "sessions" / "chat.jsonl",
+    cfg = Config(model="offline-test-model", session_file=tmp_path / "sessions" / "chat.jsonl",
                  settings={"COMPACTION_AUTO": False})
     on_disk: list[list[str]] = []
 

@@ -8,9 +8,7 @@ Every row is a field of `Config`; an `on_context` row is also a field of
 by a subagent from its parent's context. A subagent holds what it took for
 as long as it runs, so a `/set` of a row reaches only turns and agents
 started after it. A display setting (`settings.is_display`) is read as it is
-drawn (`settings.display_value`), from the operator's store, so it is no row;
-TRACE, whether a turn draws its exchanges at all, is the one display row, and
-a turn reads it from the operator's store as it starts.
+drawn (`settings.display_value`), from the operator's store, so it is no row.
 
 - `project(settings, fallback)` reads every row out of a settings store.
 - `install(context, cfg)` copies the `on_context` rows from a Config onto a
@@ -222,7 +220,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("model_context_window", "CONTEXT_SIZE", optional_integer),
     TurnSetting("thinking_budget", "THINKING_BUDGET", optional_integer),
     TurnSetting("extra_headers", "EXTRA_HEADERS", header_lines),
-    TurnSetting("trace", "TRACE", flag),
     TurnSetting("prefer_inherit", "SUBAGENT_INHERIT_MODEL", flag),
     TurnSetting("lock_subagent_model", "SUBAGENT_MODEL_LOCK", flag),
     TurnSetting("allow_inline_code", "INLINE_CODE", flag),

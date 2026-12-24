@@ -36,7 +36,7 @@ def _write_everything(scrollback: screen_scrollback.Scrollback) -> None:
     """A tool round as a subagent draws it, through each of the screen's writers."""
     pane = pane_on(scrollback)
     out = screen._ScreenStdout(pane, io.StringIO())
-    thinking, exchange = pane.reasoning(2), pane.exchange()
+    thinking, exchange = pane.reasoning(), pane.exchange()
     reply = scrollback.reply()
     for n in range(20):
         thinking.append(f"thought {n} ")

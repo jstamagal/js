@@ -62,7 +62,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import jail as _jail, messages as msgs, paths as _paths
+from .. import jail as _jail, paths as _paths
 from . import python_kernel
 from .core import Tool, ToolContext, ToolOutput
 from .descriptions import load_description
@@ -513,13 +513,6 @@ def _busy_refusal(session: Any, verb: str) -> str:
             f"HANDLE {live.id} RUNNING")
 
 
-def _shown(context: ToolContext, level: str, report: str, style: str = "") -> str | ToolOutput:
-    """``report`` drawn for the operator, and as the model gets it."""
-    python_kernel.render_event(context, level, report,
-                               style=style or ("COLOR_ERROR" if report.startswith("ERROR") else "COLOR_OK"))
-    return python_kernel.cap_for_model(report, context)
-
-
 def toolbox(
     action: str = "list",
     name: str = "",
@@ -527,7 +520,6 @@ def toolbox(
     scope: str = "",
     revision: int = 0,
     source: str = "",
-    verbosity: str = "",
     context: ToolContext | None = None,
 ) -> str | ToolOutput:
     if context is None:
@@ -535,8 +527,6 @@ def toolbox(
     verb = text_or_default(action, "list").strip().lower()
     name = text_or_default(name).strip()
     scope = text_or_default(scope).strip().lower()
-    # The call's own verbosity; each render resolves it as it is drawn.
-    level = text_or_default(verbosity)
     cwd = Path(context.cwd)
 
     if verb not in ACTIONS:
@@ -552,20 +542,20 @@ def toolbox(
         seed_examples(cwd)
 
     if verb == "list":
-        return _shown(context, level, describe(cwd), "COLOR_ACCENT")
+        return python_kernel.cap_for_model(describe(cwd), context)
     if verb == "history":
-        return _shown(context, level, history_of(cwd, name, scope), "COLOR_ACCENT")
+        return python_kernel.cap_for_model(history_of(cwd, name, scope), context)
     if verb == "restore":
         target = int_or_default(revision, 0, minimum=1)
         if target == 0:
             return "ERROR: restore needs revision=<n>; call history first to see what exists"
-        return _shown(context, level, restore(cwd, name, target, scope=scope, model=context.model or "unknown"))
+        return python_kernel.cap_for_model(restore(cwd, name, target, scope=scope, model=context.model or "unknown"), context)
     if verb == "save":
-        return _save(context, level, cwd, name, text_or_default(note), scope, text_or_default(source))
-    return _load(context, level, cwd)
+        return _save(context, cwd, name, text_or_default(note), scope, text_or_default(source))
+    return _load(context, cwd)
 
 
-def _save(context: ToolContext, level: str, cwd: Path, name: str, note: str, scope: str,
+def _save(context: ToolContext, cwd: Path, name: str, note: str, scope: str,
           body: str) -> str | ToolOutput:
     """Save ``body``, or with none the definition ``name`` in the live kernel."""
     hoisted = ""
@@ -578,7 +568,7 @@ def _save(context: ToolContext, level: str, cwd: Path, name: str, note: str, sco
                     'Define it in the kernel first, or pass the definition in `source`.')
         busy = _busy_refusal(session, "save")
         if busy:
-            return _shown(context, level, busy)
+            return python_kernel.cap_for_model(busy, context)
         body, imports = source_from_kernel(session, name)
         if not body:
             return (f'ERROR: no source found for {name!r}. Define it in the kernel first, or pass the definition in `source`.')
@@ -587,7 +577,7 @@ def _save(context: ToolContext, level: str, cwd: Path, name: str, note: str, sco
             hoisted = "\nhoisted into the file: " + "; ".join(imports)
     destination = save_layer(cwd, scope, name)
     if isinstance(destination, str):
-        return _shown(context, level, destination)
+        return python_kernel.cap_for_model(destination, context)
     missing = unbound_names(body) if context.toolbox_require_bound_names else []
     if missing:
         # A saved sibling is carried: load execs every tool file into one
@@ -602,24 +592,21 @@ def _save(context: ToolContext, level: str, cwd: Path, name: str, note: str, sco
         provided = {key for key, record in reachable.items() if key != name and not record.error}
         missing = [free for free in missing if free != "tools" and free not in provided]
     if missing:
-        return _shown(context, level, (
+        return python_kernel.cap_for_model((
             f'ERROR: {name!r} uses ' + ", ".join(missing)
             + ', which the file would not carry: a later session that loads it would NameError. Save them as their own tools, inline them into this definition, or pass the whole definition in `source`.'
-        ))
+        ), context)
     report = write_revision(cwd, name, body, model=context.model or "unknown", note=note, layer=destination)
-    return _shown(context, level, report + hoisted)
+    return python_kernel.cap_for_model(report + hoisted, context)
 
 
-def _load(context: ToolContext, level: str, cwd: Path) -> str | ToolOutput:
+def _load(context: ToolContext, cwd: Path) -> str | ToolOutput:
     session, problem, started_now = python_kernel.get_session(context)
     if session is None:
-        return _shown(context, level, problem)
-    if started_now:
-        python_kernel.render_entry(context, level, msgs.KERNEL_STARTED.body_runs(cwd=session.cwd),
-                             verbose_only=True)
+        return python_kernel.cap_for_model(problem, context)
     busy = _busy_refusal(session, "load")
     if busy:
-        return _shown(context, level, busy)
+        return python_kernel.cap_for_model(busy, context)
     records = discover(cwd)
     loaded, problems = load_into_kernel(session, records)
     if loaded:
@@ -632,9 +619,6 @@ def _load(context: ToolContext, level: str, cwd: Path) -> str | ToolOutput:
     lines.extend(f"TOOLBOX BROKEN {problem}" for problem in problems)
     if session.namespace:
         lines.append("NAMESPACE " + ", ".join(sorted(session.namespace)))
-    for line in lines:
-        python_kernel.render_event(context, level, line,
-                             style="COLOR_ERROR" if "BROKEN" in line else "COLOR_OK")
     return python_kernel.cap_for_model("\n".join(lines), context)
 
 
@@ -651,9 +635,8 @@ def tools() -> tuple[Tool, ...]:
                 "scope": {"type": "string", "enum": list(SCOPES)},
                 "revision": {"type": "integer"},
                 "source": {"type": "string"},
-                "verbosity": {"type": "string", "enum": list(python_kernel.VERBOSITY_LEVELS)},
             },
             required=("action",),
-            presentation=Presentation(key=("source",), body="source", lexer="python", kind="command"),
+            presentation=Presentation(key=("source",), body="source", lexer="python"),
         ),
     )

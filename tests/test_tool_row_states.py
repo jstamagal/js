@@ -18,7 +18,6 @@ from js import (
     fset,
     output,
     runtime,
-    screen,
     screen_scrollback,
     session_text,
     setcmd,
@@ -33,7 +32,7 @@ from js.history_record import history_to_ai_messages
 from js.tool_errors import ToolErrorTracker
 from js.toolkit import outcome, shell
 from js.toolkit.core import Output, ToolContext, ToolOutput, ToolResult
-from js.toolkit.tool_screen import ScreenResult, outcome_of, stands_alone, tool_output
+from js.toolkit.tool_screen import ScreenResult, outcome_of, tool_output
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 TABLE = turn_settings.answer_exits(settings.default_value("SHELL_ANSWER_EXITS"))
@@ -404,18 +403,15 @@ def test_each_state_has_its_own_mark_and_red_is_only_the_error():
     for state, result in rows.items():
         output = tool_output("shell", result, {"command": "rg x /x"})
         assert output.state == state
-        for level in (1, 2, 3):
-            rendered = tool_display.render_exchange("shell", {"command": "rg x /x"}, result, level=level)
-            assert _header(rendered).startswith(marks[state])
+        rendered = tool_display.render_exchange("shell", {"command": "rg x /x"}, result)
+        assert _header(rendered).startswith(marks[state])
         block = tool_display._Block(80, colours, tool_display._MARK_OF[state])
         assert (block.colour() == colours.error) == (state == outcome.ERROR)
 
 
 def test_an_answer_of_no_says_what_it_means_in_place_of_its_exit():
-    result = _shell_result(1)
-    for level in (1, 2):
-        shown = SGR.sub("", tool_display.render_exchange("shell", {"command": "diff a b"}, result, level=level))
-        assert "files differ" in shown and not re.search(r"\bexit 1\b", shown)
+    shown = SGR.sub("", tool_display.render_exchange("shell", {"command": "diff a b"}, _shell_result(1)))
+    assert "files differ" in shown and not re.search(r"\bexit 1\b", shown)
 
 
 def test_a_screen_result_built_with_an_exit_and_no_outcome_is_an_error():
@@ -430,7 +426,7 @@ def _traced_on_screen(calls) -> str:
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={})
     for name, args, result in calls:
         opened = console.trace_call(telemetry, context, name, args)
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
@@ -453,31 +449,18 @@ def test_a_run_of_calls_is_one_row_and_only_what_failed_opens_under_it():
     assert output == ["one", "rg: /x: No such file or directory"]
 
 
-@pytest.mark.parametrize(("level", "drawn"), [("normal", False), ("verbose", True)])
-def test_a_run_counts_a_kernel_cell_and_marks_the_one_that_raised(monkeypatch, level, drawn):
+def test_a_run_counts_a_kernel_cell_and_marks_the_one_that_raised():
     scroll = screen_scrollback.Scrollback()
-    pane = pane_on(scroll)
-    monkeypatch.setattr("sys.stderr", screen._ScreenStdout(pane, None))
-    sink = console.ConsoleSink(runtime.Telemetry(None, pane=pane))
+    sink = console.ConsoleSink(runtime.Telemetry(None, pane=pane_on(scroll)))
     context = ToolContext(cwd="/tmp")
     for code, error in (("fine()", ""), ("broken()", "Traceback\n\nKeyError: 'paper'")):
         call = output.Key()
         sink.emit(output.event("tool_call", call=call, name="kernel", args={"code": code}, malformed=False, context=context))
-        sink.emit(output.event("kernel_execution", context=context, level=level, code=code, stdout="PRINTED\n", stderr="",
-                               display="", error=error, elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[]))
         sink.emit(output.event("tool_result", call=call, name="kernel", args={"code": code}, result=error or "PRINTED",
-                               malformed=False, context=context, view=None))
+                               malformed=False, context=context, view={"error": error} if error else None))
     scroll.flush()
     shown = SGR.sub("", scroll.text)
-    assert "2 cells" in shown and "1 failed" in shown and "KeyError: 'paper'" in shown
-    assert ("PRINTED" in shown) is drawn
-
-
-def test_only_a_call_that_says_something_or_draws_a_picture_keeps_a_row_of_its_own():
-    assert stands_alone("generate", {"operation": "image"}) and stands_alone("post", {"text": "found it"})
-    for name, args in (("shell", {"command": "make"}), ("some_mcp_tool", {}), ("task", {"action": "list"}),
-                       ("task", {"tasks": ["a"]}), ("skill", {"name": "x"})):
-        assert not stands_alone(name, args), name
+    assert "2 cells" in shown and "1 failed" in shown and "KeyError: 'paper'" in shown and "PRINTED" not in shown
 
 
 def test_a_run_counts_the_subagents_it_started_not_the_calls_that_started_them():

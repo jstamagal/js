@@ -43,7 +43,7 @@ are the ones in `cfg`; to run a turn on another model, route the config first
 
 ```python
 async def run_turn_async(cfg, system, messages, telemetry,
-    trace_override=None,
+    trace=True,
     reasoning_effort_override=_UNSET, max_output_override=_UNSET,
     tool_registry=None, tool_context=None, suppress_output=False,
     sampling=None, call_stats=None, event_hooks=None, mcp_host=None,
@@ -259,7 +259,7 @@ transcript, it is the loop, not the operator.
   - cancel the turn's `Approval` (pending decisions are revoked)
   - `sink.close()`
   - **CancelledError / KeyboardInterrupt**: `sink.commit_partial(messages)`, then `turn_end cancelled`
-  - **Exception**: `stream_transport.report_held_failure()`, then `turn_end error` (unless already ended)
+  - **Exception**: `turn_end error` (unless already ended); the caller says what failed
   - re-raise
 - `finally`: `close_reasoning`, `console.settle_tool_trace`, reset the usage
   meter / network role / output sink, `turn_status.reset()`, close an owned MCP host.

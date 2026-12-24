@@ -6,7 +6,7 @@ end, a board message, a changed settings file, an idle compaction, a title, a
 cache refresh) prints nothing: the chat gets the agent's answer to it.
 
 The run line shows when the run starts and again when what it runs on
-changes, at NET_DISPLAY 3.
+changes, while DEBUG is on.
 
 Each test runs the whole REPL on its real screen, 200 columns by 50 rows (the
 owner's terminal is that wide), typed into key by key (`run_on_screen`), with
@@ -48,7 +48,7 @@ NOTED = "Noted, " + ANSWER
 
 
 def _config(tmp_path, **settings):
-    cfg = offline_config(tmp_path, settings={"TRACE": True, **settings})
+    cfg = offline_config(tmp_path, settings=settings)
     cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("sys\n", encoding="utf-8")
     return cfg
@@ -279,7 +279,7 @@ def test_what_js_does_by_itself_prints_nothing_in_the_chat(monkeypatch, tmp_path
         asked.append(args)
         error = OSError("the service is down")
         output.emit(output.event("retry_wait", n=1, attempts=3, delay=0.0, error=error, label=""))
-        stream_transport.say(1, stream_transport.Failure(error))
+        stream_transport.say(stream_transport.Failure(error))
         raise error
 
     async def compact_now(*args, **kwargs):
@@ -292,6 +292,7 @@ def test_what_js_does_by_itself_prints_nothing_in_the_chat(monkeypatch, tmp_path
     monkeypatch.setattr(compaction, "compact_now", compact_now)
 
     async def script(screen):
+        screen.scrollback.toggle_key = ""
         await screen.enter("tell me")
         await until(lambda: asked, "a title to be asked for")
         answered = screen.scrollback.text
@@ -312,7 +313,7 @@ def test_what_js_does_by_itself_prints_nothing_in_the_chat(monkeypatch, tmp_path
         after = screen.scrollback.text.removeprefix(answered).split("Noted, ")[0]
         assert "***" not in after and "task" not in after.lower()
 
-    run_on_screen(monkeypatch, _config(tmp_path, AUTO_TITLE=True, NET_DISPLAY=2), script)
+    run_on_screen(monkeypatch, _config(tmp_path, AUTO_TITLE=True), script)
 
 
 def test_a_worker_that_finished_is_said_in_its_window_and_one_that_failed_in_the_main_chat_too():
@@ -332,7 +333,7 @@ def test_a_worker_that_finished_is_said_in_its_window_and_one_that_failed_in_the
     assert ends(main, "error") == 1
 
 
-def test_the_run_line_at_net_display_3_shows_once_until_what_it_runs_on_changes(monkeypatch, tmp_path):
+def test_the_run_line_while_debugging_shows_once_until_what_it_runs_on_changes(monkeypatch, tmp_path):
     _model(monkeypatch)
     seen = {}
 
@@ -344,7 +345,7 @@ def test_the_run_line_at_net_display_3_shows_once_until_what_it_runs_on_changes(
         await screen.enter("four")
         seen["after effort"] = screen.scrollback.text
 
-    run_on_screen(monkeypatch, _config(tmp_path, NET_DISPLAY=3), script)
+    run_on_screen(monkeypatch, _config(tmp_path, DEBUG=True), script)
 
     run = msgs.RUN_LINE.text(fields="").strip()
     assert seen["three turns"].count(run) == 1

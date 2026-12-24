@@ -81,18 +81,18 @@ def test_a_literal_dollar_survives_save_and_reload(tmp_path):
 
 def test_a_display_setting_line_expands_like_set_and_a_saved_dollar_reloads(tmp_path):
     path = tmp_path / "jsrc"
-    path.write_text("set REASONING_DISPLAY 3\nset TOOL_DISPLAY $REASONING_DISPLAY\n", encoding="utf-8")
+    path.write_text("set RESUME_EXCHANGES 5\nset SHELL_LIVE_LINES_MAX $RESUME_EXCHANGES\n", encoding="utf-8")
     loaded = settings.seed_defaults()
     assert setting_layers.load_config_files([path], loaded) == []
-    assert settings.knob(loaded, "TOOL_DISPLAY") == 3
+    assert settings.knob(loaded, "SHELL_LIVE_LINES_MAX") == 5
 
     live = settings.seed_defaults()
-    settings.set_dotted(live, ("SHELL_QUIET",), ["echo $HOME"])
+    settings.set_dotted(live, ("SHELL_ENV_KEEP",), ["echo $HOME"])
     saved = tmp_path / "settings.json"
-    settings_save.save_settings(saved, saved.with_name("jsrc"), live, keys=["SHELL_QUIET"])
+    settings_save.save_settings(saved, saved.with_name("jsrc"), live, keys=["SHELL_ENV_KEEP"])
     again = settings.seed_defaults()
     assert setting_layers.load_config_files([saved], again) == []
-    assert settings.knob(again, "SHELL_QUIET") == ["echo $HOME"]
+    assert settings.knob(again, "SHELL_ENV_KEEP") == ["echo $HOME"]
 
 
 def test_a_format_line_keeps_its_dollar_names_for_when_it_is_drawn(tmp_path):

@@ -58,6 +58,7 @@ from . import (
     model_client,
     motd,
     network_display,
+    output,
     owning_loop,
     pastes,
     paths as _paths,
@@ -747,9 +748,6 @@ class Turns:
             await chat.turn(
                 user_message,
                 started=lambda: conversation.append_turn(cfg, user_message),
-                trace_override=bool(
-                    settings.get_dotted(state.settings, ("TRACE",), cfg.trace)
-                ),
                 reasoning_effort_override=turn_cfg.reasoning_effort,
                 max_output_override=turn_cfg.max_output_tokens,
                 sampling=login_defaults.sampling(turn_cfg),
@@ -853,12 +851,6 @@ def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentW
     only the activity mark, which their windows redraw for themselves."""
     shown = windows.on_screen()
     return shown.busy() if shown is not None else sup.turn_active()
-
-
-def _net_level(state: ReplState) -> int:
-    """The live NET_DISPLAY level, 0-3; its stock value when bad."""
-    value = settings.knob(state.settings, "NET_DISPLAY")
-    return value if isinstance(value, int) and value in range(4) else settings.default_value("NET_DISPLAY")
 
 
 @functools.lru_cache(maxsize=16)
@@ -990,7 +982,7 @@ class Repl:
             ending.enter_context(windows.windows.mouse.given_back())
         ending.enter_context(screen.capture_stdio(pane))
         ending.callback(network_display.install_sink, None)
-        self._print_startup(pane.width())
+        self._print_startup()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_wakes(), board_panel.tick(panel),
                       self._settings_changes(), self._keepalive.run()]
@@ -1084,13 +1076,10 @@ class Repl:
             task_jobs.listener = None
             supervisor.set_current(None)
 
-    def _print_startup(self, width: int) -> None:
+    def _print_startup(self) -> None:
         """Print what js starts with, and start what loads while it is read."""
         cfg, state = self.cfg, self.state
-        network_display.install_sink(network_display.NetSink(
-            level=lambda: _net_level(state),
-            emit=lambda line: print(line, flush=True),
-        ))
+        network_display.install_sink(lambda line: print(line, flush=True))
         if self.banner:
             print(self.banner)
         model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
@@ -1098,7 +1087,7 @@ class Repl:
         herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
                      chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(cfg, state))
         repl_state.emit_session_event(state, self.telemetry, cfg, "session_start")
-        self._show_resume(width)
+        self._show_resume()
 
     async def _stop_work(self) -> None:
         """End what still runs once the screen has closed: the turn, the
@@ -1337,32 +1326,33 @@ class Repl:
             directory=settings_file.shown(Path.cwd()) if top else None,
         )
 
-    def _show_resume(self, width: int) -> None:
-        """Draw the last RESUME_EXCHANGES exchanges of the session the way a turn
-        draws them: its text printed, its tool calls through the turn's tool trace,
-        so a resumed row folds, carries its whole form and unfolds as a live one
-        does."""
+    def _show_resume(self) -> None:
+        """Draw the last RESUME_EXCHANGES exchanges of the session through what
+        draws a turn, so what is folded unfolds as in a live one."""
         live = self.state.settings
         count = settings.knob(live, "RESUME_EXCHANGES")
         replay = runtime.Telemetry(None)
         replay.pane = self.telemetry.pane
         context = SimpleNamespace(config=SimpleNamespace(settings=live))
-        for kind, part in resume_view.resume_parts(self.state.messages, count if isinstance(count, int) else 0,
-                                                   width=width, markdown=display_mod.markdown_enabled(live)):
-            if kind == "text":
+        emit = functools.partial(console.emit_event, replay)
+        stream = output.Key()
+        emit("stream_open", stream=stream)
+        for kind, part in resume_view.resume_parts(self.state.messages, count if isinstance(count, int) else 0):
+            if kind == "user":
                 console.settle_tool_trace(replay)
-                print(msgs.for_stream(part), end="", flush=True)
-                continue
-            name, args, result = part
-            if result is None:
-                # A call the session holds no result for is drawn as it was left, running.
-                console.settle_tool_trace(replay)
-                print(msgs.for_stream(tool_display.render_exchange(
-                    name, args, None, level=tool_display.tool_level(live), preview=tool_display.preview_lines(live),
-                    settings=live)), end="")
-                continue
-            opened = console.trace_call(replay, context, name, args)
-            console.trace_result(replay, context, name, result, args=args, exchange=opened)
+                emit("user_echo", text=part)
+                emit("stream_open", stream=stream)
+            elif kind == "reasoning":
+                emit("reasoning", stream=stream, text=part, debug=display_mod.debugging(live), suppressed=False)
+                emit("reasoning_end", stream=stream, tokens=None)
+            elif kind == "answer":
+                emit("answer", stream=stream, text=part, markdown=display_mod.markdown_enabled(live), suppressed=False)
+                emit("answer_end", stream=stream, suppressed=False)
+            else:
+                name, args, result = part
+                opened = console.trace_call(replay, context, name, args)
+                console.trace_result(replay, context, name, M.NOT_RECORDED if result is None else result,
+                                     args=args, exchange=opened)
         console.settle_tool_trace(replay)
 
     async def _startup_exchanges(self) -> None:

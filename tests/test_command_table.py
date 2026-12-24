@@ -247,9 +247,9 @@ def test_turn_state_commands_come_from_the_table(tmp_path, monkeypatch):
         "/stats"]
 
 
-def test_the_table_holds_the_28_commands_in_their_help_groups():
+def test_the_table_holds_the_29_commands_in_their_help_groups():
     assert [(heading, verbs) for heading, verbs in repl_commands.HELP_GROUPS] == [
-        (msgs.HELP_GROUP_SETTINGS, ("alias", "fset", "help", "load", "on", "save", "set")),
+        (msgs.HELP_GROUP_SETTINGS, ("alias", "debug", "fset", "help", "load", "on", "save", "set")),
         (msgs.HELP_GROUP_MODEL, ("model",)),
         (msgs.HELP_GROUP_CHAT, ("compact", "copy", "name", "new", "quit", "session", "stats", "view")),
         (msgs.HELP_GROUP_AGENT, ("agent", "skill", "tools")),
@@ -257,7 +257,7 @@ def test_the_table_holds_the_28_commands_in_their_help_groups():
         (msgs.HELP_GROUP_FILES, ("cd", "exec", "jail")),
     ]
     grouped = [verb for _heading, verbs in repl_commands.HELP_GROUPS for verb in verbs]
-    assert len(grouped) == 28
+    assert len(grouped) == 29
     assert sorted(grouped) == sorted(repl_commands.COMMANDS)
 
 

@@ -453,9 +453,7 @@ class _Run:
         if fresh not in FRESH_DIR_MODES:
             msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
             return 2
-        cfg = replace(settled.config, settings={**settled.config.settings, "REASONING_DISPLAY": 3,
-                                                "TOOL_DISPLAY": 3, "TOOL_QUIET": [], "SHELL_QUIET": [],
-                                                "MARKDOWN": False})
+        cfg = replace(settled.config, settings={**settled.config.settings, "DEBUG": True, "MARKDOWN": False})
         prompt_spec = settled.prompt_spec
         events = self.events
         if events is not None and not self.started:
@@ -588,7 +586,6 @@ class _Run:
                     setup_spec = setup_chat.expand()
                     owning_loop.run_owning_loop(agent_messages.initialize(
                         setup_chat.cfg, setup_spec, setup_messages, telemetry, save=save_session,
-                        trace_override=True,
                         **turn_options(setup_chat, maxout if maxout is not None else agent_default_max, setup_stats),
                     ))
                 setup_row = {"name": "setup", "agent": agent_id, "ok": True, "tools": setup_tools.names,
@@ -676,7 +673,7 @@ class _Run:
                         if said is not None:
                             messages.append({"role": "user", "content": said})
                         await runtime.run_turn_async(
-                            chat.cfg, bench_system, messages, telemetry, trace_override=True,
+                            chat.cfg, bench_system, messages, telemetry,
                             **turn_options(chat, eff_max, call_stats),
                         )
 

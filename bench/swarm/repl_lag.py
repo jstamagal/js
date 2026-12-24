@@ -173,7 +173,7 @@ def run_one(n: int, args: argparse.Namespace, work: Path) -> dict:
         env["PYTHONPATH"] = str(Path(args.js_root).resolve())
     term = Terminal([sys.executable, "-m", "js", "-m", "fake"], env, run / "cwd", args.rows, args.cols)
     try:
-        term.pump_until(lambda: b"Model:" in term.drawn, 60, "start banner")
+        term.pump_until(lambda: b"/help" in term.drawn or b"Model:" in term.drawn, 60, "start banner")
         term.quiet(1.0, 30)
         end = time.monotonic() + args.warmup
         while time.monotonic() < end:

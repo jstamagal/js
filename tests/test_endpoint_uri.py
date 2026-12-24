@@ -184,7 +184,7 @@ def test_an_error_never_prints_the_key():
 def _banner(monkeypatch, tmp_path, capsys, *, provider_id, api_key) -> str:
     """The run line a traced turn on model m at http://h/v1 shows."""
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
-    cfg = config(tmp_path, model="m", provider_id=provider_id, provider_base_url="http://h/v1",
+    cfg = config(tmp_path, {"DEBUG": True}, model="m", provider_id=provider_id, provider_base_url="http://h/v1",
                  provider_api_key=api_key)
     capsys.readouterr()
     run(tmp_path, monkeypatch, registry(), [], cfg=cfg, trace=True, suppress_output=False)

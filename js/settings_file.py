@@ -66,10 +66,12 @@ class SettingsFileError(ValueError):
 class Layer:
     """What one settings file sets: ``settings``, a store as every one is,
     value by setting, None for a `null`; ``fset``, the
-    /fset entries, None for one the file clears."""
+    /fset entries, None for one the file clears; ``unknown``, a line for each
+    name in it that js does not have, which sets nothing."""
 
     settings: dict = field(default_factory=dict)
     fset: dict[str, str | None] = field(default_factory=dict)
+    unknown: list[str] = field(default_factory=list)
 
 
 def is_settings_file(path: Path) -> bool:
@@ -213,8 +215,7 @@ def _read_section(section: Mapping, layer: Layer, text: str, where: str) -> None
             error = (msgs.SETTINGS_FILE_SPELLED.said(key=key, name=near_name) if near_name is not None
                      else msgs.SETTINGS_FILE_SECTION_NOT_OBJECT.said(key=key) if key == key.lower()
                      else msgs.SETTINGS_FILE_UNKNOWN.said(key=key))
-            raise SettingsFileError(msgs.SETTINGS_FILE_BAD_KEY.said(
-                location=_location(where, text, key), error=error))
+            layer.unknown.append(str(msgs.SETTINGS_FILE_BAD_KEY.said(location=_location(where, text, key), error=error)))
 
 
 def read(path: Path) -> Layer:
@@ -249,12 +250,13 @@ def apply(layer: Layer, settings: dict) -> None:
 def apply_file(path: Path, settings: dict, warnings: list[str]) -> bool:
     """Lay the settings file at ``path`` over ``settings`` and the /fset
     entries. A file js cannot use is left out whole, its one line in
-    ``warnings``. Whether it was used."""
+    ``warnings``; a name js does not have costs only itself. Whether it was used."""
     try:
         layer = read(path)
     except SettingsFileError as exc:
         warnings.append(msgs.SETTINGS_FILE_SKIPPED.said(error=str(exc)))
         return False
+    warnings += [msgs.SETTINGS_FILE_IGNORED.said(error=error) for error in layer.unknown]
     apply(layer, settings)
     return True
 

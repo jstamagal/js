@@ -36,7 +36,6 @@ SESSION_SORTS: tuple[str, ...] = ("last", "started", "name", "turns")
 # How the pictures of what `generate` wrote are drawn (`media_preview.way`).
 GENERATE_PREVIEWS: tuple[str, ...] = ("auto", "kitty", "sixel", "symbols", "off")
 # How much of a kernel or toolbox call is drawn.
-KERNEL_VERBOSITIES: tuple[str, ...] = ("quiet", "normal", "verbose")
 # Where `js --bench` works.
 FRESH_DIR_MODES: tuple[str, ...] = ("off", "run", "benchmark")
 # How an Anthropic model returns adaptive thinking (its `thinking.display`).
@@ -44,7 +43,6 @@ ANTHROPIC_THINKING_DISPLAYS: tuple[str, ...] = ("summarized", "omitted")
 # What the -C jail shows at / (JAIL_ROOT).
 JAIL_ROOTS: tuple[str, ...] = ("auto", "full", "system")
 # The levels of a *_DISPLAY setting.
-DISPLAY_LEVELS: tuple[str, ...] = ("0", "1", "2", "3")
 ON_OFF: tuple[str, ...] = ("on", "off")
 
 
@@ -154,7 +152,7 @@ _SETTING_BOUNDS: dict[str, Bound] = {
     ), _NONNEGATIVE),
     # Integer settings whose readers take only 1 and up.
     **dict.fromkeys((
-        "SUBAGENT_WORKERS_MAX", "TOOL_PREVIEW_LINES", "KERNEL_LINES_MAX",
+        "SUBAGENT_WORKERS_MAX",
         "GENERATE_PREVIEW_ROWS_MAX",
         "TERMINAL_COLUMNS", "TERMINAL_ROWS", "PARALLEL_TOOLS_MAX", "HISTORY_SIZE",
         "CONTEXT_SIZE_UNKNOWN", "COMPACTION_KEEP_RECENT_TOKENS", "COMPACTION_MIN_SAVINGS_TOKENS",
@@ -180,10 +178,6 @@ _SETTING_BOUNDS: dict[str, Bound] = {
 }
 
 _FSET_BOUNDS: dict[str, Bound] = {"MARK_GAP": _NONNEGATIVE}
-
-
-def _display_levels(meanings: tuple[msgs.Message, ...]) -> Callable[[], Choices]:
-    return lambda: Choices(DISPLAY_LEVELS, meanings=dict(zip(DISPLAY_LEVELS, meanings, strict=True)))
 
 
 def _effort() -> Choices:
@@ -230,9 +224,6 @@ _SETTINGS: dict[str, Callable[[], Choices]] = {
         "auto": msgs.CHOICE_GENERATE_PREVIEW_AUTO, "kitty": msgs.CHOICE_GENERATE_PREVIEW_KITTY,
         "sixel": msgs.CHOICE_GENERATE_PREVIEW_SIXEL, "symbols": msgs.CHOICE_GENERATE_PREVIEW_SYMBOLS,
         "off": msgs.CHOICE_GENERATE_PREVIEW_OFF}),
-    "KERNEL_VERBOSITY": lambda: Choices(KERNEL_VERBOSITIES, meanings={
-        "quiet": msgs.CHOICE_KERNEL_QUIET, "normal": msgs.CHOICE_KERNEL_NORMAL,
-        "verbose": msgs.CHOICE_KERNEL_VERBOSE}),
     "BENCH_FRESH_DIR": lambda: Choices(FRESH_DIR_MODES, meanings={
         "off": msgs.CHOICE_BENCH_OFF, "run": msgs.CHOICE_BENCH_RUN, "benchmark": msgs.CHOICE_BENCH_BENCHMARK}),
     "JAIL_ROOT": lambda: Choices(JAIL_ROOTS, meanings={
@@ -245,12 +236,6 @@ _SETTINGS: dict[str, Callable[[], Choices]] = {
     "EFFORT": _effort,
     "OBSERVER_EFFORT": _effort,
     "PROVIDER": _provider,
-    "REASONING_DISPLAY": _display_levels((
-        msgs.CHOICE_REASONING_0, msgs.CHOICE_REASONING_1, msgs.CHOICE_REASONING_2, msgs.CHOICE_REASONING_3)),
-    "NET_DISPLAY": _display_levels((
-        msgs.CHOICE_NET_0, msgs.CHOICE_NET_1, msgs.CHOICE_NET_2, msgs.CHOICE_NET_3)),
-    "TOOL_DISPLAY": _display_levels((
-        msgs.CHOICE_TOOL_0, msgs.CHOICE_TOOL_1, msgs.CHOICE_TOOL_2, msgs.CHOICE_TOOL_3)),
 }
 
 

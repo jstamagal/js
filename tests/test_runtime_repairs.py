@@ -42,7 +42,7 @@ def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None,
     messages = [{"role": "user", "content": "go"}]
     one_turn(
         config(tmp_path, settings, **(config_fields or {})), "system", messages, telemetry or runtime.Telemetry(None),
-        trace_override=False, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
+        trace=False, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         tool_registry=registry,
     )
     return messages

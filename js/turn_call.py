@@ -28,6 +28,7 @@ from . import (
     cache_keepalive,
     compaction,
     context_budget,
+    display,
     history_record,
     message_times,
     messages as msgs,
@@ -247,7 +248,7 @@ class ModelCaller:
                     notice = (msgs.MAX_OUTPUT_DEFAULT_ESCALATED.said(after=escalated)
                               if max_out is None else
                               msgs.MAX_OUTPUT_ESCALATED.said(before=max_out, after=escalated))
-                    stream_transport.say_or_print_for_caller(1, notice)
+                    stream_transport.say_or_print_for_caller(notice)
                     cut, max_out = reply, escalated
                     continue
                 return reply
@@ -281,7 +282,7 @@ class ModelCaller:
                     # Printed text cannot be taken back: say that the cut
                     # reply above is dropped, so the retry's full reply
                     # under it does not read as a second answer.
-                    stream_transport.say_or_print_for_caller(1, msgs.RETRY_DROPS_PARTIAL_REPLY.said())
+                    stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
                 transport_retries += 1
                 await retry.wait(transport_retries, limits.retry, delay, e)
             except (ai.ConfigurationError, ai.InstallationError, ai.UnsupportedProviderError, ValueError) as e:
@@ -346,9 +347,9 @@ class ModelCaller:
         self._telemetry.event("thinking_turn_restarted" if restarted else "signed_reasoning_dropped",
                               model=self._request.model, messages=restarted or dropped,
                               error=f"{type(error).__name__}: {error}")
-        stream_transport.say_or_print_for_caller(1, (
+        stream_transport.say_or_print_for_caller(
             msgs.THINKING_TURN_RESTARTED.said(messages=restarted) if restarted
-            else msgs.SIGNED_REASONING_DROPPED.said(messages=dropped)))
+            else msgs.SIGNED_REASONING_DROPPED.said(messages=dropped))
         self._convo.rebuild()
         compaction.history_rewritten(self._context)
         return True
@@ -364,7 +365,7 @@ class ModelCaller:
         self._convo.drop_vision()
         compaction.history_rewritten(self._context)
         self._telemetry.event("images_refused", model=model, error=f"{type(error).__name__}: {error}")
-        stream_transport.say_or_print_for_caller(1, msgs.IMAGES_REFUSED.said(model=model))
+        stream_transport.say_or_print_for_caller(msgs.IMAGES_REFUSED.said(model=model))
         return True
 
     async def _stream(self, specs: list[dict], ai_tools: Any, max_out: int | None) -> Any:
@@ -416,7 +417,7 @@ class ModelCaller:
         )
         if cache_break is not None:
             self._telemetry.event("prompt_cache_break", model=model, line=cache_break)
-            stream_transport.say_for_caller(2, cache_break)
+            stream_transport.say_for_caller(cache_break)
         n_calls = len(result.tool_calls)
         self._telemetry.event("turn_complete", model=model,
                               latency_ms=int((time.time() - t0) * 1000),
@@ -448,7 +449,8 @@ class ModelCaller:
             "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=result.finish_reason, tool_calls=n_calls,
             tokens=out_tokens, first_token_s=result.first_token_s, generation_s=generation_s,
             prompt_tokens=context.last_prompt_tokens, cached_tokens=context.last_cached_tokens,
-            trace=self._trace, suppressed=self._suppress))
+            debug=display.debugging(getattr(context.config, "settings", None)),
+            suppressed=self._suppress or not self._trace))
         # Charged after its stats line, so a -p run's --cap meter follows it.
         usage_mod.record(usage, model=model, provider_id=provider_id, seconds=seconds)
         return ModelReply(result=result, specs=specs, usage_stale=usage_stale)

@@ -600,7 +600,7 @@ def test_a_turn_cancelled_while_its_kills_wait_keeps_what_each_kill_did(ctx, loo
     async def cancelled_turn() -> asyncio.Task:
         job = sup.spawn(runtime.run_turn_async(
             turn_config(tmp_path), "SYS", turn.messages, turn.telemetry,
-            trace_override=False, tool_registry=registry, tool_context=ctx, suppress_output=True), kind="turn")
+            trace=False, tool_registry=registry, tool_context=ctx, suppress_output=True), kind="turn")
         while slow.stopping < len(handles):
             await asyncio.sleep(0.01)
         job.task.cancel()

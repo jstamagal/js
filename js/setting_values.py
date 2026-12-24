@@ -251,7 +251,7 @@ _ENV_NAMES = _strings(msgs.EXPECTED_ENV_NAMES)
 _JSON: dict[str, Callable[[Any], Any]] = {
     "TOOL_ALIASES": _alias_profiles, "MODEL_POLICY": _model_policy, "MODEL_ROLES": _model_roles,
     "TOOL_PROFILES": _tool_profiles,
-    "SHELL_ENV_KEEP": _ENV_NAMES, "TOOL_QUIET": _ENV_NAMES, "SHELL_QUIET": _ENV_NAMES,
+    "SHELL_ENV_KEEP": _ENV_NAMES,
     "SKILLS_DISABLED": _strings(msgs.EXPECTED_SKILL_NAMES),
     "DRY_SEQUENCE_BREAKERS": _strings(msgs.EXPECTED_STRING_LIST, lambda item: True),
     "JAIL_SYSTEM_DIRS": _strings(msgs.JAIL_SYSTEM_DIRS_ENTRIES, re.compile(r"/[^/]+", re.DOTALL).fullmatch),

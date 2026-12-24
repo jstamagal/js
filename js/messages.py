@@ -807,6 +807,7 @@ CMD_SET = Message("Bare, every setting. A group (/set compaction) or a wildcard 
 CMD_FSET = Message("Bare, every entry of how js looks: formats, colours, THEME, CODE_STYLE. NAME or a wildcard "
                    "lists the entries it matches, an exact NAME with the values it takes; NAME value changes "
                    "it, refused when the value does not fit. /fset -NAME drops your value.")
+CMD_DEBUG = Message("show everything, or the calm look again: tool calls whole, reasoning, requests", banner=False)
 CMD_SAVE = Message("Write what you changed this session (settings, model, /fset, handlers, aliases) into the "
                    "settings.json of your home, in place; handlers and aliases into the jsrc beside it. /save server writes this model's settings into its provider's "
                    "saved login instead.")
@@ -825,7 +826,7 @@ HELP_ON_NOTHING = Message("^ changes nothing for {events}: an error always shows
                           "for the others.", banner=False)
 ON_KEEPS_BACK = {
     "input": "the echo of your line, and Steered when it joins a running turn",
-    "prompt": "the run line, the connection lines of NET_DISPLAY 3, the wait's count",
+    "prompt": "the run line and connection lines `--debug` shows, the wait's count",
     "stream": "the reply",
     "tool_call": "the row of the call, or the kernel's panel, its result with it",
     "tool_result": "the result; the row of the call stays",
@@ -1105,7 +1106,7 @@ OPT_CD = Message(
     "bound paths. Needs bwrap.")
 OPT_DEBUG = Message(
     "Show everything: every tool call whole, every model request with its speed, all reasoning. "
-    "With -p, the answer live too.")
+    "/debug turns it on and off while js runs. With -p, the answer live too.")
 OPT_IGNORED = Message("Ignored.")
 OPT_DEBUG_FILE = Message(
     "Also write the full byte-honest request trace to PATH: unclipped system prompt, full tool-schema JSON "
@@ -2285,7 +2286,6 @@ EXTRA_UNKNOWN_SETTING = Message("--extra: unknown setting: {key}")
 SETTING_IS = Message("The value of {key} is: {value}")
 SETTING_CHANGED = Message("Value of {key} changed to: {value}")
 SETTING_LATER_AGENTS = Message("{key} reaches the main agent's next turn and agents started from now on; subagents already running keep the value they started with ({count} running).")
-SETTING_NEXT_TURN = Message("{key} reaches each running subagent at its next turn ({count} running).")
 SETTING_ROW = Message("{key} {value}")
 SETTING_LIVE = Message("{line}  live: {source}", banner=False)
 NO_EVENT_HANDLERS = Message("No event handlers.")
@@ -2358,9 +2358,6 @@ CHOICE_HISTORY_CWD = Message("this directory's prompts first, then the rest", ba
 CHOICE_WINDOW_CLOSE_ENDED = Message("a window closes once its agent has ended and it is off screen", banner=False)
 CHOICE_WINDOW_CLOSE_SEEN = Message("it waits until its output has been on screen too", banner=False)
 CHOICE_WINDOW_CLOSE_NEVER = Message("it closes only by hand, or for a new window", banner=False)
-CHOICE_KERNEL_QUIET = Message("errors and interrupts only", banner=False)
-CHOICE_KERNEL_NORMAL = Message("code, output, timing, namespace", banner=False)
-CHOICE_KERNEL_VERBOSE = Message("stdout, stderr and display apart, kernel lifecycle, toolbox activity", banner=False)
 CHOICE_BENCH_OFF = Message("the run's directory", banner=False)
 CHOICE_BENCH_RUN = Message("a new directory for the run, shared by its benchmarks", banner=False)
 CHOICE_BENCH_BENCHMARK = Message("a new directory for each benchmark", banner=False)
@@ -2372,18 +2369,6 @@ CHOICE_GENERATE_PREVIEW_OFF = Message("no picture", banner=False)
 CHOICE_JAIL_ROOT_AUTO = Message("the model's MODEL_POLICY jail_root, else full", banner=False)
 CHOICE_JAIL_ROOT_FULL = Message("the host's / read-only", banner=False)
 CHOICE_JAIL_ROOT_SYSTEM = Message("only JAIL_SYSTEM_DIRS of the host's /", banner=False)
-CHOICE_REASONING_0 = Message("hidden", banner=False)
-CHOICE_REASONING_1 = Message("streams, then folds to a token count when the answer starts", banner=False)
-CHOICE_REASONING_2 = Message("stays visible", banner=False)
-CHOICE_REASONING_3 = Message("stays visible, with the provider's token count", banner=False)
-CHOICE_NET_0 = Message("nothing", banner=False)
-CHOICE_NET_1 = Message("failures and what changes the session", banner=False)
-CHOICE_NET_2 = Message("also prompt cache breaks", banner=False)
-CHOICE_NET_3 = Message("also every request's connection, catalog refreshes, stream stats", banner=False)
-CHOICE_TOOL_0 = Message("nothing", banner=False)
-CHOICE_TOOL_1 = Message("one row that counts a run of calls, failures under it", banner=False)
-CHOICE_TOOL_2 = Message("every call, with the first TOOL_PREVIEW_LINES result lines", banner=False)
-CHOICE_TOOL_3 = Message("every call whole", banner=False)
 
 # --- Provider failures -------------------------------------------------------
 
@@ -2505,14 +2490,13 @@ REASONING_COUNT = Message("{tokens} tok", banner=False)
 # row, a long result). The marked block, the one the fold_toggle key acts on,
 # names that key; every other names the keys that move the mark.
 FOLD_HINT_EXPAND = Message("▸ {key} to expand", banner=False)
+FOLD_HINT_REASONING = Message("▸ {key} shows the reasoning", banner=False)
 FOLD_HINT_FOLD = Message("▸ {key} to fold", banner=False)
 FOLD_NONE = Message("Nothing in this window folds.")
 
 # --- Tool exchanges ----------------------------------------------------------
 
 TOOL_ARGS_UNPARSED = Message("<arguments are not a JSON object>")
-TOOL_MORE_LINES = Message("… {count} lines hidden")
-TOOL_TRIES_LEFT = Message("{left} of {allowed} tries left")
 TOOL_NO_OUTPUT = Message("no output")
 TOOL_RUNNING = Message("running {elapsed}")
 # Before a call's last word on the row under its header.
@@ -2520,13 +2504,6 @@ TOOL_RESULT_LEAD = Message("⎿")
 
 # --- The kernel panel --------------------------------------------------------
 
-KERNEL_MORE_LINES = Message("... {count} more lines. The model got the full text.")
-KERNEL_MORE_CODE_LINES = Message("... {count} more lines of code.")
-KERNEL_EVENT_MORE_LINES = Message("... {count} more lines.")
-KERNEL_CELL = Message("Kernel cell {cell}:")
-KERNEL_PANEL_TITLE = Message("Kernel cell {cell}")
-KERNEL_STARTED = Message("Kernel started in {cwd}")
-KERNEL_RESTARTED = Message("Kernel restarted. Namespace cleared.")
 DEFAULTS_MISSING = Message("Stock settings file {path} is missing or unreadable, so js cannot start; restore it in the js checkout.")
 DEFAULTS_BAD_LINE = Message("{location}: {error}")
 DEFAULTS_BROKEN = Message("{error}. That is the stock settings file, so js cannot start; restore it in the js checkout.")
@@ -2545,6 +2522,7 @@ SETTINGS_FILE_SPELLED = Message("{key} is spelled {name} in a settings file", ba
 SETTINGS_FILE_SECTION_NOT_OBJECT = Message("{key} is a section, so its value is a JSON object", banner=False)
 SETTINGS_FILE_WANTS = Message("expected {wanted}, not {value}", banner=False)
 SETTINGS_FILE_UNREADABLE = Message("{location}: not read: {error}", banner=False)
+SETTINGS_FILE_IGNORED = Message("{error}; ignored. The rest of the file is in use.")
 SETTINGS_FILE_SKIPPED = Message("{error}. None of that file's settings are in use.")
 SETTINGS_FILE_KEPT = Message("{error}. The settings stay as they were until the file is fixed.")
 SETTINGS_FILE_PALETTE_HELP = Message("Palette slot {slot}: a #rrggbb.", banner=False)
@@ -2604,7 +2582,7 @@ DEMO_WINDOW = Message("the demo", banner=False)
 DEMO_WINDOW_SHOWS = Message("showing {groups}", banner=False)
 DEMO_ABOUT_CONVERSATION = Message("a user line, an answer in every Markdown element, reasoning, steering",
                                   banner=False)
-DEMO_ABOUT_TOOLS = Message("every tool at each TOOL_DISPLAY level, each state, a run of calls, diffs, the kernel",
+DEMO_ABOUT_TOOLS = Message("a run of calls, each state of a call, and every tool while DEBUG is on",
                            banner=False)
 DEMO_ABOUT_NOTICES = Message("every *** line: subagents, compaction, retries, usage, then every message",
                              banner=False)
@@ -2616,14 +2594,13 @@ DEMO_ABOUT_COLORS = Message("each COLOR_* entry and palette slot drawn in itself
 DEMO_USER = Message("user lines", banner=False)
 DEMO_ANSWER = Message("an answer, MARKDOWN on", banner=False)
 DEMO_ANSWER_PLAIN = Message("an answer, MARKDOWN off", banner=False)
-DEMO_REASONING = Message("reasoning at REASONING_DISPLAY {level}", banner=False)
+DEMO_THOUGHT = Message("an answer reasoning came before: Ctrl-O shows it", banner=False)
+DEMO_REASONING = Message("the same while DEBUG is on", banner=False)
 DEMO_STEERED = Message("a line typed during a turn, steering it", banner=False)
-DEMO_TOOLS_EVERY = Message("every tool at TOOL_DISPLAY {level}", banner=False)
-DEMO_TOOLS_STATES = Message("each state at TOOL_DISPLAY {level}", banner=False)
-DEMO_TOOLS_RUN = Message("a run of calls at TOOL_DISPLAY 1: one row counts them, what failed shows under it", banner=False)
-DEMO_TOOLS_LONG = Message("a long result folded, at TOOL_DISPLAY {level}", banner=False)
-DEMO_TOOLS_NONE = Message("TOOL_DISPLAY 0 draws no exchange at all.", banner=False)
-DEMO_KERNEL = Message("the kernel at KERNEL_VERBOSITY {verbosity} and TOOL_DISPLAY 2", banner=False)
+DEMO_TOOLS_EVERY = Message("every tool while DEBUG is on", banner=False)
+DEMO_TOOLS_STATES = Message("each state of a call", banner=False)
+DEMO_TOOLS_STATES_DEBUG = Message("each state while DEBUG is on", banner=False)
+DEMO_TOOLS_RUN = Message("a run of calls: one row counts them, what failed shows under it", banner=False)
 DEMO_STATE_LIVE = Message("running, its output live", banner=False)
 DEMO_STATE_OK = Message("ok", banner=False)
 DEMO_STATE_NO = Message("an answer of no: the command worked and its exit says no", banner=False)
@@ -2637,7 +2614,7 @@ DEMO_STATE_MALFORMED = Message("arguments that are not JSON", banner=False)
 DEMO_STATE_IMAGE = Message("an image result", banner=False)
 DEMO_STATE_AGENT = Message("a subagent call still running", banner=False)
 DEMO_KINDS = Message("*** lines: info, warning, error", banner=False)
-DEMO_RUN_LINE = Message("the run line, which NET_DISPLAY 3 and up shows", banner=False)
+DEMO_RUN_LINE = Message("the run line, while DEBUG is on", banner=False)
 DEMO_SUBAGENTS = Message("subagents: a row each, which changes when it ends", banner=False)
 DEMO_SUBAGENT_ONE = Message("one subagent, in a window", banner=False)
 DEMO_SUBAGENT_FAN_OUT = Message("a fan-out of three: only the first to find no window free says so", banner=False)
@@ -2645,7 +2622,7 @@ DEMO_SUBAGENT_NESTED = Message("a subagent a subagent started, named by its run'
 DEMO_SUBAGENT_ENDS = Message("their ends: ok, error, cancelled, one that made no model call", banner=False)
 DEMO_COMPACTION = Message("compaction", banner=False)
 DEMO_NETWORK = Message("retries and the network", banner=False)
-DEMO_NET_LEVEL = Message("lines NET_DISPLAY {level} and up shows", banner=False)
+DEMO_NET_DEBUG = Message("what DEBUG adds", banner=False)
 DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
 DEMO_USAGE = Message("usage", banner=False)
 DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
@@ -2863,8 +2840,6 @@ COUNT_DIRECTORIES = Message("{number} directories", banner=False)
 TOOL_EXIT_CODE = Message("exit {exit_code}", banner=False)
 
 TOOL_LINES_OF_TOTAL = Message("{total} of {value}", banner=False)
-
-TOOL_LINES_SHOWN = Message("{shown} shown", banner=False)
 
 TOOL_BYTE_RANGE = Message("bytes {value}-{value2}", banner=False)
 

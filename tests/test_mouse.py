@@ -302,7 +302,7 @@ def test_a_copied_answer_has_no_margin_and_no_line_break_js_put_in_it(markdown):
 
 def test_a_copied_tool_result_has_no_rail_numbers_or_padding():
     output = "short\n" + "x" * 150 + "\n\n    indented  words"
-    drawn = tool_display.render_exchange("shell", {"command": "ls"}, output, level=3, width=60)
+    drawn = tool_display.render_exchange("shell", {"command": "ls"}, output, width=60)
     lines = _taken(drawn).split("\n")
     assert lines[1:5] == output.split("\n")
     assert "ls" in lines[0] and not lines[0].startswith(fset.setting_value("EXCHANGE_RAIL"))
@@ -324,7 +324,7 @@ def test_copied_reasoning_is_the_text_as_the_model_wrote_it(monkeypatch):
     monkeypatch.setattr(screen_scrollback.text_layout, "block_width", lambda: 40)
     text = "one two three four " * 12 + "\n" + "y" * 100 + " end"
     scrollback = screen_scrollback.Scrollback()
-    block = scrollback.reasoning(2)
+    block = scrollback.reasoning()
     for at in range(0, len(text), 5):
         block.append(text[at:at + 5])
     block.finish()

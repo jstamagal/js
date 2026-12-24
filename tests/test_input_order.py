@@ -311,7 +311,7 @@ def test_prompts_typed_during_a_turn_go_where_steer_mode_says(monkeypatch, cfg, 
 @pytest.mark.parametrize("comes", ["wake", "idle compaction"])
 def test_what_js_starts_itself_never_overtakes_a_typed_line(monkeypatch, cfg, held, comes):
     due = []
-    monkeypatch.setattr(repl, "_wake_due", lambda state: bool(due))
+    monkeypatch.setattr(repl, "_wake_due", lambda state, stopped: bool(due))
 
     async def compact(cfg, state):
         held.ran.append("idle compaction")

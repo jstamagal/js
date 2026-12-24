@@ -47,8 +47,8 @@ DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
     "input": frozenset({"user_echo", "STEERED"}),
     "prompt": frozenset({"run_line", "NET_CONNECTING", "NET_CONNECTED", "first_byte_tick"}),
     "stream": frozenset({"answer"}),
-    "tool_call": frozenset({"tool_call", "kernel_execution"}),
-    "tool_result": frozenset({"tool_result", "kernel_execution"}),
+    "tool_call": frozenset({"tool_call"}),
+    "tool_result": frozenset({"tool_result"}),
     "response": frozenset({"answer", "answer_end"}),
     "turn_end": frozenset({"turn_rule"}),
     "cancel": frozenset({"TURN_ABORTED", "TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
@@ -65,7 +65,6 @@ PRINTED_FIRST: dict[str, str] = {
     "answer": "response",
     "answer_end": "response",
     "tool_result": "tool_result",
-    "kernel_execution": "tool_result",
     "summary start": "pre_compact",
     "summary success": "post_compact",
 }

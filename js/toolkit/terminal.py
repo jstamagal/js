@@ -512,7 +512,7 @@ def tools() -> tuple[Tool, ...]:
                 "rows": {"type": "integer", "minimum": 1, "maximum": 200},
             },
             required=("action",),
-            presentation=Presentation(key=("command",), body="command", lexer="bash", kind="command"),
+            presentation=Presentation(key=("command",), body="command", lexer="bash"),
         ),
         Tool(
             "terminal_snapshot",

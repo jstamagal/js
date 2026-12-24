@@ -58,7 +58,6 @@ Rows the loop itself reads:
 | `max_parallel_tools` (ctx) | `PARALLEL_TOOLS_MAX` | 8 | read groups |
 | `silent_overflow_recovery`, `signed_reasoning_recovery` | `SILENT_OVERFLOW_RECOVERY`, `SIGNED_REASONING_RECOVERY` | on | `CallLimits` |
 | `max_output_tokens` | `OUTPUT_TOKENS_MAX` | unset | `ModelRequest.max_out` |
-| `trace` | `TRACE` | on | run line, exchanges |
 | `task_max_depth`, `subagent_max_workers` (ctx) | `SUBAGENT_DEPTH_MAX`, `SUBAGENT_WORKERS_MAX` | 2, 8 | subagents |
 
 Read as knobs without a row: `TOOL_ERRORS_MAX` 4, `COMPACTION_OVERFLOW_ROUNDS_MAX` 3,
@@ -66,7 +65,7 @@ the `RETRY_BACKOFF_*` and `ANTHROPIC_*` settings, `OUTPUT_RESUMES_MAX` 3, `OUTPU
 64000, `RETRY_COUNT_MAX` 3, `RETRY_WAIT_MAX` 120, `CONNECT_TIMEOUT` 15,
 `FIRST_BYTE_TIMEOUT` 0, `STREAM_IDLE_TIMEOUT` 300, `STEER_MODE` now,
 `ACP_STEER_TIMEOUT` 2, `COMPACTION_AUTO` on,
-`REASONING_DISPLAY` 0, `LOOP_ATTEMPTS_MULTIPLIER` 3, `LOOP_FAILURES_MAX` 5,
+`LOOP_ATTEMPTS_MULTIPLIER` 3, `LOOP_FAILURES_MAX` 5,
 `LOOP_BACKOFF_MAX` 8.
 
 ## Adding a TurnSetting
@@ -193,13 +192,13 @@ async def main():
     run = run_assembly.settle(cfg)                         # agent, model, registry, system prompt
     chat = Conversation(run.config, run.system, registry=run.registry)
     print(await chat.ask("what is in this directory?",
-                         **run.turn_kwargs(suppress_output=True, trace_override=False)))
+                         **run.turn_kwargs(suppress_output=True, trace=False)))
 
 owning_loop.run_owning_loop(main())
 ```
 
-`suppress_output` hides the streamed answer. `trace_override=False` also hides
-the run line and the per-call stats line. Add `event_sink=`, `approve=` or
+`suppress_output` hides the streamed answer. `trace=False` also hides
+its tool calls and what `DEBUG` shows. Add `event_sink=`, `approve=` or
 `steer=` the same way.
 
 **Offline, fake provider** (the real streaming path, no network):
