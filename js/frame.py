@@ -7,15 +7,17 @@ written."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from prompt_toolkit import renderer
 from prompt_toolkit.application import get_app
 from prompt_toolkit.application.application import _CombinedRegistry
+from prompt_toolkit.cache import SimpleCache
 from prompt_toolkit.data_structures import Point
-from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.key_binding import ConditionalKeyBindings, KeyBindings, KeyBindingsBase
+from prompt_toolkit.key_binding.key_bindings import Binding, _MergedKeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import Container, HSplit
+from prompt_toolkit.layout import Container, HSplit, Window
 from prompt_toolkit.layout.dimension import Dimension
 
 from .screen_scrollback import Row, _rows_of
@@ -169,32 +171,61 @@ class Text(Container):
         screen.height = max(screen.height, write_position.ypos + write_position.height)
 
 
+class Input(Window):
+    """The window of the input line. A `Stack` never gives it more rows than
+    it asked for, and nothing of js's has a style for a window's last line."""
+
+    def write_to_screen(self, screen, mouse_handlers, write_position, parent_style, erase_bg, z_index) -> None:
+        self._write_to_screen_at_index(screen, mouse_handlers, write_position, parent_style, erase_bg)
+
+    def _apply_style(self, new_screen, write_position, parent_style) -> None:
+        new_screen.fill_area(write_position, parent_style)
+
+
 class Bindings(_CombinedRegistry):
-    """The key bindings in force, by their first key. They change with the
-    window that has the focus and with the application's own; no other part of
-    the layout has any."""
+    """The key bindings in force, found for the one key pressed: a registry
+    of them all is some 1,100 to make, with those prompt_toolkit comes with.
+    They change with the window that has the focus and with the application's
+    own; no other part of the layout has any."""
 
     def __init__(self, app) -> None:
         super().__init__(app)
         self._found: tuple = ()
-        self._all: list = []
-        self._first: set[Keys | str] = set()
-        # The bindings that start with a key, or with any; Keys.Any stands for each key no binding names.
-        self._starting: dict[Keys | str, KeyBindings] = {}
+        # Those that start with a key, or with any.
+        self._starting: SimpleCache[Keys | str, KeyBindings] = SimpleCache(maxsize=200)
+        # Each binding under the condition of a registry that holds it: one
+        # object, by which prompt_toolkit knows a key that repeats another.
+        self._held: dict[tuple[KeyBindingsBase, Binding], Binding] = {}
 
     def _with(self, key: Keys | str) -> KeyBindings:
         found = self.app.layout.current_window, self.app.key_bindings._version
         if found != self._found:
-            self._found, self._all = found, self._key_bindings.bindings
-            self._starting = {}
-            self._first = {binding.keys[0] for binding in self._all}
-        if key not in self._first:
-            key = Keys.Any
-        starting = self._starting.get(key)
-        if starting is None:
-            starting = self._starting[key] = KeyBindings()
-            starting.bindings.extend(binding for binding in self._all if binding.keys[0] in (key, Keys.Any))
-        return starting
+            self._found = found
+            self._starting.clear()
+            self._held.clear()
+
+        def starting() -> KeyBindings:
+            own = KeyBindings()
+            own.bindings.extend(self._under(self._key_bindings, (key, Keys.Any)))
+            return own
+
+        return self._starting.get(key, starting)
+
+    def _under(self, registry: KeyBindingsBase, first: tuple) -> Iterator[Binding]:
+        """The bindings of ``registry`` that start with one of ``first``."""
+        if isinstance(registry, _MergedKeyBindings):
+            for each in registry.registries:
+                yield from self._under(each, first)
+        elif isinstance(registry, ConditionalKeyBindings):
+            for binding in self._under(registry.key_bindings, first):
+                held = self._held.get((registry, binding))
+                if held is None:
+                    held = self._held[registry, binding] = Binding(
+                        binding.keys, binding.handler, registry.filter & binding.filter, binding.eager,
+                        binding.is_global, binding.save_before, binding.record_in_macro)
+                yield held
+        else:
+            yield from (binding for binding in registry.bindings if binding.keys[0] in first)
 
     def get_bindings_for_keys(self, keys):
         return self._with(keys[0]).get_bindings_for_keys(keys)
