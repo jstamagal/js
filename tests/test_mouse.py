@@ -326,7 +326,8 @@ def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypat
 
 def test_copied_reasoning_is_the_text_as_the_model_wrote_it(monkeypatch):
     monkeypatch.setattr(screen_scrollback.text_layout, "block_width", lambda: 40)
-    text = "one two three four " * 12 + "\n" + "y" * 100 + " end"
+    # The last line: a word as wide as a row, and what comes after it.
+    text = "one two three four " * 12 + "\n" + "y" * 100 + " end\n" + "z" * 40 + " and more"
     scrollback = screen_scrollback.Scrollback()
     block = scrollback.reasoning()
     for at in range(0, len(text), 5):
