@@ -121,7 +121,7 @@ def _select_lines(target: Path, start: float, limit: float | None) -> tuple[_Rea
             raise OSError(f"not a regular file: {target}")
         index = 0
         while index < start and (block := stream.read(65536)):
-            breaks = file_bytes.count(block, b"\n")
+            breaks = file_bytes.tally(block, b"\n")
             if index + breaks >= start:
                 breaks = int(start) - index
                 stream.seek(-len(block.split(b"\n", breaks)[breaks]), os.SEEK_CUR)
@@ -130,12 +130,12 @@ def _select_lines(target: Path, start: float, limit: float | None) -> tuple[_Rea
             return _head([]), index + 1
         data = stream.read(_MAX_BYTES + 1)
         head = _head(_utf8(data).split(b"\n")[:None if limit is None else int(limit)])
-        index += file_bytes.count(data, b"\n")
+        index += file_bytes.tally(data, b"\n")
         first = b"\n" not in data
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         size = len(decoder.decode(data).encode()) if first else 0
         while block := stream.read(65536):
-            index += file_bytes.count(block, b"\n")
+            index += file_bytes.tally(block, b"\n")
             if first:
                 rest, newline, _ = block.partition(b"\n")
                 first = not newline
