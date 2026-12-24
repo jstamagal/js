@@ -275,13 +275,7 @@ def for_turn(cfg: Any) -> Any:
 def sampling(cfg: Any) -> Sampling:
     """The sampling a model call of ``cfg`` sends: its sampling settings
     resolved over every layer. The one place js assembles sampling."""
-    values, _ = resolve(layers_of(cfg))
-    return Sampling.from_mapping({field: values.get(field.upper()) for field in SAMPLING_FIELDS})
-
-
-def layer_sampling(layer: dict | None) -> Sampling:
-    """The sampling settings one layer sets, for labelling their source."""
-    return Sampling.from_mapping({field: (layer or {}).get(field.upper()) for field in SAMPLING_FIELDS})
+    return Sampling.from_settings(resolve(layers_of(cfg))[0])
 
 
 def sources_of(cfg: Any) -> dict[str, str]:
