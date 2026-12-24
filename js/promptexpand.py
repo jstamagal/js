@@ -207,18 +207,16 @@ _DIRECTIVE = re.compile(
 
 
 def _shown(m: re.Match) -> bool:
-    """Whether a match of `_DIRECTIVE` or `_VARIABLE` is written to be shown,
-    not run: behind a backslash or in a code span."""
-    groups = m.groupdict()
-    return any(groups.get(group) is not None
-               for group in ("literal_span", "bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick"))
+    """Whether a match of `_DIRECTIVE` is written to be shown, not run: behind
+    a backslash or in a code span."""
+    return any(m.group("literal_span", "bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick"))
 
 
 def names_variable(text: str, name: str, *, prose: bool = False) -> bool:
     """Whether ``text`` takes built-in ``name``: one of its directives that
     expands is it, or, without ``prose``, has it in the code it runs. What
     the code does with it is not looked at."""
-    return any(variable["variable"] == name and not _shown(variable)
+    return any(variable["variable"] == name and not any(variable.group("vbs", "vtick"))
                for m in _DIRECTIVE.finditer(text) if not _shown(m) and (m["variable"] is not None or not prose)
                for variable in _VARIABLE.finditer(m[0]))
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import os
 import re
@@ -271,19 +270,23 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
 def _glob_match(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
     """Match path components against pattern components; ``**`` spans any number.
 
-    Dynamic programming over (parts index, pattern index): ``**`` may consume
-    any number of components, so naive recursion is exponential in repeated
-    ``**``; the cache keeps every (i, j) pair to one evaluation.
+    A mismatch goes back to the last ``**`` alone, which takes one component
+    more, so the work is at most the product of the two lengths.
     """
-    @functools.cache
-    def match(i: int, j: int) -> bool:
-        if j == len(pattern):
-            return i == len(parts)
-        if pattern[j] == "**":
-            return any(match(k, j + 1) for k in range(i, len(parts) + 1))
-        return i < len(parts) and fnmatchcase(parts[i], pattern[j]) and match(i + 1, j + 1)
-
-    return match(0, 0)
+    i = j = 0
+    star = taken = -1
+    while i < len(parts):
+        if j < len(pattern) and pattern[j] == "**":
+            star, taken = j, i
+        elif j < len(pattern) and fnmatchcase(parts[i], pattern[j]):
+            i += 1
+        elif star >= 0:
+            taken += 1
+            i, j = taken, star
+        else:
+            return False
+        j += 1
+    return all(part == "**" for part in pattern[j:])
 
 
 def _ordered_subset(required: tuple[str, ...], reported: tuple[str, ...]) -> tuple[str, ...]:

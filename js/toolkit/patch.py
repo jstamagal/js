@@ -93,39 +93,45 @@ _FUZZY_CHARS = str.maketrans({
 })
 
 
-def _characters(body: str) -> list[tuple[int, int]]:
-    """The span of each character of ``body`` with the marks that combine with
-    it, the parts NFKC normalises on their own."""
+def _characters(body: str) -> list[tuple[str, int, int]]:
+    """Each character of ``body`` with the marks that combine with it, the
+    parts NFKC normalises on their own: normalised, and where it starts and
+    ends in ``body``."""
     starts = [index for index, char in enumerate(body)
               if not index or not (unicodedata.combining(char) or "\u1160" <= char <= "\u11ff")]
-    return list(zip(starts, [*starts[1:], len(body)], strict=True))
+    return [(unicodedata.normalize("NFKC", body[start:end]), start, end)
+            for start, end in zip(starts, [*starts[1:], len(body)], strict=True)]
 
 
-def _fuzzy_view(text: str, nfkc: bool) -> tuple[str, list[int], list[int]]:
+def _fuzzy_view(text: str, nfkc: bool) -> str:
     """LF *text* with each line's trailing whitespace dropped and _FUZZY_CHARS
-    replaced, after NFKC normalisation with *nfkc*; and for each character of
-    that view, where the character it stands for starts and ends in *text*."""
-    view: list[str] = []
+    replaced, after NFKC normalisation with *nfkc*."""
+    bodies = [line.rstrip() for line in text.split("\n")]
+    if nfkc:
+        bodies = [body if unicodedata.is_normalized("NFKC", body)
+                  else "".join(piece for piece, _, _ in _characters(body)) for body in bodies]
+    return "\n".join(bodies).translate(_FUZZY_CHARS)
+
+
+def _fuzzy_spans(text: str, nfkc: bool) -> tuple[list[int], list[int]]:
+    """For each character of _fuzzy_view, where the character it stands for
+    starts and ends in *text*."""
     starts: list[int] = []
     ends: list[int] = []
     offset = 0
     for line in text.split("\n"):
         body = line.rstrip()
         if nfkc and not unicodedata.is_normalized("NFKC", body):
-            for start, end in _characters(body):
-                piece = unicodedata.normalize("NFKC", body[start:end])
-                view.append(piece.translate(_FUZZY_CHARS))
+            for piece, start, end in _characters(body):
                 starts.extend([offset + start] * len(piece))
                 ends.extend([offset + end] * len(piece))
         else:
-            view.append(body.translate(_FUZZY_CHARS))
             starts.extend(range(offset, offset + len(body)))
             ends.extend(range(offset + 1, offset + len(body) + 1))
         offset += len(line) + 1
-        view.append("\n")
         starts.append(offset - 1)
         ends.append(offset)
-    return "".join(view)[:-1], starts, ends
+    return starts, ends
 
 
 def _folded(line: str) -> list[str]:
@@ -255,11 +261,14 @@ def find_changes(text: str, old: str, new: str, *, fuzzy: bool, nfkc: bool = Fal
     count, found = _occurrences(text, old)
     if count or not fuzzy:
         return count, [(start, start + len(old), new) for start in found], False
-    needle = _fuzzy_view(old, nfkc)[0]
+    needle = _fuzzy_view(old, nfkc)
     if not needle:
         return 0, [], True
-    view, starts, ends = _fuzzy_view(text, nfkc)
+    view = _fuzzy_view(text, nfkc)
     count, found = _occurrences(view, needle)
+    if not count:
+        return 0, [], True
+    starts, ends = _fuzzy_spans(text, nfkc)
     spans: list[tuple[int, int]] = []
     rest: list[tuple[str, str]] = []
     for start in found:

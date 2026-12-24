@@ -53,7 +53,7 @@ def test_glob_match_is_bounded_on_hostile_patterns(monkeypatch):
 
     Naive recursion over every split point per
     ``**`` took 6.2 s for one matches_path against a hostile SKILL.md. The
-    memo bounds work to (len(parts) + 1) * (len(pattern) + 1) states.
+    work is bounded by (len(parts) + 1) * (len(pattern) + 1) comparisons.
     """
     import js.skills as skills
     from js.skills import _glob_match
