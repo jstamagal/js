@@ -6,6 +6,7 @@ and run as the command runs it, prompt writers (the agents under
 
 from __future__ import annotations
 
+import functools
 import json
 from typing import Any
 
@@ -122,6 +123,17 @@ def _refuse(_parser: Any, message: str) -> None:
     raise ValueError(message)
 
 
+@functools.cache
+def _parser() -> tuple[Any, dict[str, set[str]]]:
+    """`js generate`'s parser, refusing with an error in place of its usage
+    and an exit. Its help, whose wording /fset can change, is never shown."""
+    from .. import generate_cli
+
+    parser, allowed = generate_cli.parser()
+    parser.on_error = _refuse
+    return parser, allowed
+
+
 def _report(done: Any) -> str:
     """The call's result as `js generate` reports it: the preview of a dry
     run, the job id of a submit, the text of a transcript or voice list, or
@@ -143,9 +155,7 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
     from .. import config, generate_cli, generate_http
 
     try:
-        p, allowed = generate_cli.parser()
-        p.on_error = _refuse
-        a = generate_cli.read_args(argv(args, context), (p, allowed))
+        a = generate_cli.read_args(argv(args, context), _parser())
     except Exception as exc:  # noqa: BLE001 - a command line js generate refuses is the call's error
         return f"ERROR: {exc}"
     try:
