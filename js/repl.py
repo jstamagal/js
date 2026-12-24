@@ -75,6 +75,7 @@ from . import (
     repl_state,
     replcomplete,
     resume_view,
+    routing,
     run_assembly,
     run_cap,
     run_opening,
@@ -1331,7 +1332,7 @@ class Repl:
         cfg, state, now = self.turns.cfg, self.state, time.monotonic()
         asks = state.asks(cfg)
         if not turning or asks != self._route_asks or now - self._route_at >= status_bar.TICK_IDLE_S:
-            route = state.route(cfg)
+            route = routing.resolve(asks)
             self._route_asks, self._route_at, self._route = asks, now, (route.provider_id, route.model)
         return self._route
 
