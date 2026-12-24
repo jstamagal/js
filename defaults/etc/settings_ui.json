@@ -235,7 +235,7 @@
       "label": "Job-Specific Models",
       "help": "smol titles chats; look, do, check and custom are the subagents.",
       "example": "{\"smol\": [\"claude-sonnet >= 5.6\", \"cpa/claude-haiku-5-5\"]}",
-      "details": "Hands particular jobs to a different model, by role name. smol names your chats; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name; vision, fast, slow and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and js says so, and a subagent runs on the model of the agent that started it. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
+      "details": "Hands particular jobs to a different model, by role name. smol names your chats; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name; vision, fast, slow and visual-design are kept but unused. Each value is one choice or a list of them, the one you want most first: login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. js runs the first choice that is here and goes on to the next when one fails; with none here, your chats get no title and the top bar says so, and a subagent runs on the model of the agent that started it. An unset smol falls back to fast, then the main model. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {

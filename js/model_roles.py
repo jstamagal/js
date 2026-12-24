@@ -269,7 +269,11 @@ def route(role: str, cfg: Any, found: Assignment | None = None):
 
 class NoAnswerError(RuntimeError):
     """No model of a role answered: none is here, or how many failed and why
-    the first did."""
+    the first did. ``brief`` says it in a few words, without the why."""
+
+    def __init__(self, reason: str, brief: str) -> None:
+        super().__init__(reason)
+        self.brief = brief
 
 
 async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
@@ -302,10 +306,12 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
         written = next(filter(None, (own(name, getattr(cfg, "settings", None)) for name in chain(role))), None)
         if written is None:
             return None
-        raise NoAnswerError(msgs.ROLE_NOTHING_HERE.format(choices=", ".join(choices(written[0]))))
+        raise NoAnswerError(msgs.ROLE_NOTHING_HERE.format(choices=", ".join(choices(written[0]))),
+                            msgs.ROLE_NOTHING_HERE_BRIEF.format(role=role))
     model, error = failed[0]
-    raise NoAnswerError((msgs.ROLE_FAILED if len(failed) == 1 else msgs.ROLE_MORE_FAILED).format(
-        model=model, more=len(failed) - 1, error=error))
+    said = msgs.ROLE_FAILED if len(failed) == 1 else msgs.ROLE_MORE_FAILED
+    raise NoAnswerError(f"{said.format(model=model, more=len(failed) - 1)}: {error}",
+                        said.format(model=model.rpartition("/")[2].removeprefix("claude-"), more=len(failed) - 1))
 
 
 async def _ask(found: Assignment, prompt: str, cfg: Any, system: str | None, max_output_tokens: int | None,

@@ -11,13 +11,16 @@ import pytest
 
 from js import (
     chat_title,
+    fset,
     history_record,
     listings,
     logins,
     memory,
+    messages as msgs,
     model_client,
     model_roles,
     paths,
+    repl,
     session_catalog,
     settings,
     settings_file,
@@ -133,23 +136,26 @@ def test_a_role_with_nothing_here_says_so_and_asks_no_other_model(monkeypatch, t
     assert asked == []
 
 
-def test_a_title_no_model_wrote_is_told_of_once_and_tried_again(monkeypatch, tmp_path, capsys):
+def test_a_title_no_model_wrote_shows_in_the_top_bar_until_one_arrives(monkeypatch, tmp_path, capsys):
     _serve(cpa_gpt=["gpt-6-luna"], cpa_ant=["claude-haiku-5-5"])
     answers = {"gpt-6-luna": RuntimeError("out of luck"), "claude-haiku-5-5": RuntimeError("no")}
     _answers(monkeypatch, answers)
     cfg, messages = _cfg(tmp_path), [{"role": "user", "content": "add a blue bar"}]
+    bar = repl._top_title
 
     async def turn():
         await chat_title.after_turn(cfg, messages)
 
+    assert bar(cfg.session_file) is None
     asyncio.run(turn())
-    [said] = capsys.readouterr().out.splitlines()
-    assert "title:" in said and "cpa-gpt/gpt-6-luna" in said and "out of luck" in said and "1 more" in said
-    asyncio.run(turn())
-    assert capsys.readouterr().out == ""
+    assert fset.plain(bar(cfg.session_file)) == msgs.TOPBAR_NO_TITLE.words(reason="gpt-6-luna and 1 more failed")
+    assert capsys.readouterr() == ("", "")
+    # `/name auto` is asked for, so it gets the reason.
+    with pytest.raises(model_roles.NoAnswerError, match="cpa-gpt/gpt-6-luna and 1 more failed: .*out of luck"):
+        asyncio.run(chat_title.title_now(cfg, messages))
     answers["claude-haiku-5-5"] = '{"title": "Blue bar"}'
     asyncio.run(turn())
-    assert session_catalog.session_title(cfg.session_file) == "Blue bar"
+    assert bar(cfg.session_file) == "Blue bar"
 
 
 @pytest.mark.parametrize("turns", [1, 3000])
