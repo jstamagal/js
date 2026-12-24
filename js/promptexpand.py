@@ -346,7 +346,7 @@ class _Expansion:
         if self.confinement is not None:
             self.confined = self.confinement if self.confinement.holds(m.start()) else None
             self.environ = self.own_environ if self.confined is None else self.confined.environ
-        started = time.perf_counter()
+        started = 0.0 if self.trace is None else time.perf_counter()
         try:
             out = self.resolve(m, directive)
         except PromptExpansionError as exc:
@@ -388,9 +388,11 @@ class _Expansion:
         if directive.kind == INLINE:
             return self.run(directive, (m["iargs"] or "").strip())
         if directive.kind == VARIABLE:
-            if directive.name not in self.variables:
+            value = self.variables.get(directive.name)
+            if value is None:
                 directive.status = UNKNOWN
-            return self.variables.get(directive.name, m[0])
+                return m[0]
+            return value
         if not _NAME.fullmatch(directive.name):
             directive.status = LITERAL
             return m[0]  # not a real placeholder -> leave the literal alone
@@ -398,10 +400,11 @@ class _Expansion:
 
     def lookup(self, directive: Directive, name: str | None = None) -> str:
         """The environment variable ``directive`` names, or ``name``."""
-        name = directive.name if name is None else name
-        if name not in self.environ:
+        value = self.environ.get(directive.name if name is None else name)
+        if value is None:
             directive.status = UNSET
-        return self.environ.get(name, "")
+            return ""
+        return value
 
     def run(self, directive: Directive, body: str) -> str:
         """The output of the subsystem ``directive`` names, given ``body``
@@ -409,11 +412,15 @@ class _Expansion:
         def variable(m: re.Match) -> str:
             if m["vbs"] is not None:
                 return m[0][1:]
-            if m["vtick"] is None and m["variable"] not in self.variables:
+            if m["vtick"] is not None:
+                return m[0]
+            value = self.variables.get(m["variable"])
+            if value is None:
                 directive.unknown = (*directive.unknown, m[0])
-            return m[0] if m["vtick"] is not None else self.variables.get(m["variable"], m[0])
+                return m[0]
+            return value
 
-        body = _VARIABLE.sub(variable, body)
+        body = _VARIABLE.sub(variable, body) if "%%" in body else body
         name = directive.name
         if name.lower() not in _SUBSYSTEMS:
             raise PromptExpansionError(
