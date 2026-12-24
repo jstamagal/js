@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from modelsdotdev._internal import data as modelsdotdev_data, sync as modelsdotdev_sync
 
@@ -146,9 +146,23 @@ def activate(path: Path) -> None:
     os.environ[modelsdotdev_data.DATABASE_PATH_ENV] = str(path)
 
 
+def _keep_long_prompt_prices(cost: dict[str, Any]) -> None:
+    """Spell the prices of long prompts, which models.dev lists under `tiers`,
+    as the `context_over_N` keys the models.dev package reads."""
+    if not cost.get("tiers"):
+        return
+    for key in [key for key in cost if key.startswith("context_over_")]:
+        del cost[key]
+    cost.update({f"context_over_{tier['tier']['size']}": tier for tier in cost["tiers"]
+                 if tier["tier"]["type"] == "context"})
+
+
 def _generate_database(*, output: Path) -> None:
     """Keep release dates from the same upstream payload as the limits."""
     payload = modelsdotdev_sync._load_providers(modelsdotdev_sync.API_URL)
+    for info in payload.values():
+        for data in info["models"].values():
+            _keep_long_prompt_prices(data.get("cost") or {})
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as staging_dir:
         staged = Path(staging_dir) / output.name
