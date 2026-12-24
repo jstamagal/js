@@ -148,10 +148,8 @@ def is_endpoint_form(text: str) -> bool:
 
 
 def _env(env: Mapping[str, str], key: str) -> str | None:
-    for name in _settings.env_names_for(_settings.SPEC_BY_KEY[key]):
-        if env.get(name):
-            return env[name]
-    return None
+    names = _settings.env_names_for(_settings.SPEC_BY_KEY[key])
+    return next((env[name] for name in names if env.get(name)), None)
 
 
 def _general_key(settings: dict | None) -> str:

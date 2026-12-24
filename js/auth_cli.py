@@ -152,9 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         return logout_main(args.rest)
     if args.command == "list":
         return list_main(args.rest)
-    if args.command == "models":
-        return login_main(args.rest, models=True)
-    return login_main(args.rest)
+    return login_main(args.rest, models=args.command == "models")
 
 
 def login_main(argv: list[str], *, models: bool = False) -> int:
@@ -597,11 +595,8 @@ def _home_model() -> str | None:
     """The default role's main model as the home's settings.json sets it, or None."""
     from . import model_roles, settings_file
 
-    path = paths.global_settings_file()
-    if not path.exists():
-        return None
     try:
-        layer = settings_file.read(path)
+        layer = settings_file.read(paths.global_settings_file())
     except (OSError, ValueError):
         return None
     entry = model_roles.own(model_roles.DEFAULT, layer.settings)
@@ -770,7 +765,7 @@ def _set_default(model: str, picked: msgs.Said | None, current: str | None, out:
 
     path = paths.global_settings_file()
     try:
-        held = model_roles.own(model_roles.DEFAULT, settings_file.read(path).settings) if path.exists() else None
+        held = model_roles.own(model_roles.DEFAULT, settings_file.read(path).settings)
         model_roles.set_role(path, model_roles.DEFAULT, model_roles.with_main(held, model))
     except (OSError, ValueError) as exc:
         raise _Failed(msgs.AUTH_DEFAULT_NOT_SET.said(model=model, error=exc)) from exc

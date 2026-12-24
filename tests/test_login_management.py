@@ -264,4 +264,4 @@ def test_deselect_all_keeps_the_model_list_empty_without_network(monkeypatch, ca
     assert capsys.readouterr().out == ""
     # The login is still there, and a provider that could not be listed raises.
     assert set(logins.load_logins()) == {"mine"}
-    assert listings.models_json(None) == {"models": []}
+    assert listings.models_json() == {"models": []}

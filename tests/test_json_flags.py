@@ -115,7 +115,7 @@ def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
     monkeypatch.setattr(logins, "test_login", lambda login: ["m-alpha", "m-beta"])
 
-    assert sorted(listings.models_json("deepseek")["models"]) == ["deepseek/m-alpha", "deepseek/m-beta"]
+    assert sorted(listings.models_json()["models"]) == ["deepseek/m-alpha", "deepseek/m-beta"]
 
 
 def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, monkeypatch):
@@ -373,7 +373,7 @@ def test_text_and_json_model_listings_cover_the_same_cached_routes(monkeypatch, 
     cfg = SimpleNamespace(provider_id=None)
     assert listings.print_model_list(None, cfg) == 0
     text = [word for word in capsys.readouterr().out.split() if word.startswith(("deepseek/", "opencode-go/"))]
-    assert sorted(text) == sorted(listings.models_json(None, cfg)["models"]) == ["deepseek/a", "opencode-go/b"]
+    assert sorted(text) == sorted(listings.models_json(cfg)["models"]) == ["deepseek/a", "opencode-go/b"]
 
 
 # --------------------------------------------------------------------------
