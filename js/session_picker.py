@@ -21,6 +21,7 @@ from . import (
     messages as msgs,
     paths,
     picker,
+    run_assembly,
     runtime,
     session_binary,
     session_index,
@@ -98,16 +99,17 @@ class SessionTarget:
 
 def session_target(choice: Choice) -> SessionTarget:
     """The session a picker choice continues in. A branch choice creates the
-    branch first, in the parent's folder."""
-    path = Path(choice.path)
+    branch first, in the parent's folder. It names no agent that is gone, so
+    js opens the session on the default one and says so."""
+    path, agent = Path(choice.path), choice.agent
     if choice.action == BRANCH and choice.message_id is not None:
         branch = branch_session(path, choice.message_id, cwd=choice.cwd or Path.cwd(),
                                 agent=choice.agent, mode="repl")
         msgs.say(msgs.SESSIONS_BRANCHED, parent=session_store.display_name(path),
                  point=session_store.point_label(choice.message) if choice.message is not None else "-",
                  name=session_store.display_name(branch))
-        return SessionTarget(branch, choice.cwd, last_agent(branch), choice.jailed)
-    return SessionTarget(path, choice.cwd, choice.agent, choice.jailed)
+        path, agent = branch, last_agent(branch)
+    return SessionTarget(path, choice.cwd, None if run_assembly.agent_gone(agent, choice.cwd) else agent, choice.jailed)
 
 
 def enter_session_dir(target: SessionTarget) -> None:

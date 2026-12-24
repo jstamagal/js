@@ -58,6 +58,12 @@ def _write_session(cwd: Path, agent: str = "defaultagent", words: str = "hello")
     return path
 
 
+def _make_agent(name: str) -> None:
+    directory = paths.global_agents_dir() / name
+    directory.mkdir(parents=True)
+    (directory / "01-prompt.md").write_text(name, encoding="utf-8")
+
+
 def _starts(path: Path) -> list[dict]:
     return [record for line in path.read_text(encoding="utf-8").splitlines()
             if (record := json.loads(line)).get("kind") == "session_metadata"]
@@ -231,6 +237,7 @@ def test_a_missing_binary_is_an_error_that_names_the_build_command(monkeypatch, 
 
 
 def test_slash_session_opens_the_picker_and_a_chosen_session_ends_the_repl_to_switch(tmp_path, monkeypatch):
+    _make_agent("research")
     other = _write_session(tmp_path / "other", agent="research")
     opened = {}
 
@@ -325,6 +332,7 @@ def test_bare_session_closed_with_no_choice_exits_cleanly(monkeypatch):
 
 
 def test_bare_session_resumes_the_choice_with_its_own_agent_and_dir(tmp_path, monkeypatch):
+    _make_agent("research")
     session_dir = tmp_path / "proj"
     path = _write_session(session_dir, agent="research")
     monkeypatch.setattr(sys, "stdin", _Terminal())

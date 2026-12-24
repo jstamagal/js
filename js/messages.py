@@ -1437,6 +1437,7 @@ STARTUP_TITLE = Message("js · {model} · {agent} · /help", banner=False)
 STARTUP_ISOLATED = Message("Config: isolated at {layer} ({by})", banner=False)
 RESUMED_MODEL = Message("Model: {model}")
 RESUME_MODEL_FALLBACK = Message("No login for {stamped}, the model this session last ran on. Continuing on {model}.")
+RESUME_AGENT_GONE = Message("No such agent: {left}, which this session was with. Continuing with {agent}.")
 RESUMED = Message("Resumed: {messages}.")
 EMPTY_SESSION = Message("Empty session. Nothing to resume: {path}")
 # One line per subagent the chat's killed process left mid-turn (`task_records`).

@@ -200,7 +200,7 @@ def _go_on_as(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pi
     try:
         old = load_spec(as_agent(cfg, resumed.left))
     except (RunNotSettled, ValueError):
-        old = P.PromptSpec(system="")
+        old = P.PromptSpec(system="", tool_selectors=())
     if ask is not None:
         named = P.agent_ask(cfg, prompt_spec, None, config_pins=config_pins)
         theirs = P.agent_ask(as_agent(cfg, resumed.left), old, None, config_pins=config_pins)
@@ -430,10 +430,20 @@ def _existing(session: str | None) -> Path | None:
 
 def session_agent(session: str | None) -> str | None:
     """The agent the existing session ``session`` (or `JS_SESSION`) names is
-    with; None for none, and for a --chat run without a persona."""
+    with; None for none, for one that is gone, and for a --chat run without a
+    persona."""
     path = _existing(session)
     agent = session_catalog.last_agent(path) if path is not None else None
-    return None if agent == session_catalog.NO_AGENT else agent
+    return None if agent == session_catalog.NO_AGENT or agent_gone(agent) else agent
+
+
+def agent_gone(agent: str | None, cwd: str | None = None) -> bool:
+    """Whether no agent has the name ``agent`` any more, for a run in ``cwd``."""
+    try:
+        return agent is not None and not any(
+            directory.is_dir() for directory in paths.agent_dirs(agent, paths.agent_roots(Path(cwd) if cwd else None)))
+    except ValueError:
+        return True
 
 
 def inherit_session_chat(session: str | None) -> bool:
@@ -453,11 +463,12 @@ def from_env(
     agent_id: str | None = None,
     chat_kind: str | None = None,
 ) -> Config:
-    """The run's Config (`config.from_env`). A run that names no agent and
-    resumes a chat is the chat's agent. A saved run that resumes a chat
-    another live process holds runs read-only: on a copy of the chat in the
-    scratch directory (`session_catalog.open_read_only`), so nothing it does
-    reaches the held chat."""
+    """The run's Config (`config.from_env`). A run that resumes a chat and
+    names no agent runs the chat's, or the default one when that is gone. A
+    saved run that resumes a chat another live process holds runs read-only:
+    on a copy of the chat in the scratch directory
+    (`session_catalog.open_read_only`), so nothing it does reaches the held
+    chat."""
     if inherit_session_chat(session):
         agent_id = current().agent or (None if agent_id == session_catalog.NO_AGENT else agent_id)
     agent_id = agent_id or session_agent(session)

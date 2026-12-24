@@ -89,6 +89,8 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     cfg, resumed = settled.config, settled.resume
     if resumed.from_stamp:
         notices.append(msgs.RESUMED_MODEL.said(model=resumed.model))
+    if agent_id is None and resumed.left != session_catalog.NO_AGENT and run_assembly.agent_gone(resumed.left):
+        notices.append(msgs.RESUME_AGENT_GONE.said(left=resumed.left, agent=cfg.agent_id))
     if resumed.unreachable is not None:
         notices.append(msgs.RESUME_MODEL_FALLBACK.said(
             stamped=resumed.unreachable, model=conversation.stamp_label(cfg.model, cfg.provider_id)))
