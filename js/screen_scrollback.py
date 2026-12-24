@@ -671,7 +671,6 @@ class Scrollback:
         """Unfold ``block``, or fold it when it is open; it keeps the mark
         while a row of it is on screen."""
         self.flush()
-        block.manual = True
         block.collapsed = not block.collapsed
         old, self.marked = self.marked, block
         self._pinned = True
@@ -912,7 +911,6 @@ class Scrollback:
         self.flush()
         width = text_layout.block_width()
         for block in blocks:
-            block.manual = True
             block.collapsed = collapse
             self._redraw(block, width)
         self._done()
@@ -969,7 +967,6 @@ class _Span(_Block):
         self.owner = owner
         self.text = ""
         self.collapsed = True
-        self.manual = False
         # The form drawn last for each value of `collapsed`: what it was
         # drawn from, its lines and its extra rows.
         self._forms: dict[bool, tuple[tuple, list[str], int]] = {}

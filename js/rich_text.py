@@ -50,10 +50,6 @@ class Reading:
         return tokens
 
 
-def parse(source: str) -> list[Token]:
-    return Reading().parse(source)
-
-
 _HEADINGS = {"h1": "1;4", "h5": "3", "h6": "2"}
 _HEADING_SETTINGS = {"h2": "MARKDOWN_HEADING_TWO_STYLE", "h3": "MARKDOWN_HEADING_THREE_STYLE",
                      "h4": "MARKDOWN_HEADING_FOUR_STYLE"}
@@ -241,7 +237,7 @@ class _Page:
                 for number, (piece, room) in enumerate(zip(pieces, widths, strict=True)):
                     row += piece
                     if number < len(widths) - 1:
-                        row.append(("", " " * (room - cells("".join(text for _, text in piece)) + 2)))
+                        row.append(("", " " * (room - cells(fset.to_plain(piece)) + 2)))
                 rows.append(row)
             if not index:
                 rows.append([(border, f" {'─' * (sum(widths) + 2 * len(widths) - 2)} ")])
@@ -324,7 +320,7 @@ def render_markdown(source: str, width: int, tokens: list[Token] | None = None) 
     `render_code_fence`. ``tokens`` is ``source`` parsed, from a caller that
     has it."""
     if tokens is None:
-        tokens = parse(source)
+        tokens = Reading().parse(source)
     lines = source.split("\n")
     pieces: list[str] = []
     prose: list[Token] = []

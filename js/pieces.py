@@ -171,6 +171,7 @@ def word_breaks(plain: str, width: int) -> list[int]:
 def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False) -> list[Row]:
     """``text`` word-wrapped to ``width``; with ``marks``, each row starting
     with the one a copy reads."""
+    moved = align in ("center", "right")
     rows: list[Row] = []
     for line in fset.split_lines(text):
         if any("\t" in piece for _, piece in line):
@@ -180,15 +181,14 @@ def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False) -> l
         start = 0
         for row, end in zip(divided(line, cuts), (*cuts, len(plain)), strict=True):
             part = plain[start:end]
-            if (over := cells(part) - width) > 0 or align in ("center", "right"):
-                # The spaces at the end that do not fit, or all when the row is moved.
-                kept = len(part.rstrip())
-                part = part[:max(kept, len(part) - over)] if align not in ("center", "right") else part[:kept]
+            used = cells(part)
+            if used > width or moved:
+                # Without the spaces at its end that do not fit, or without any when the row is moved.
+                part = part[:max(len(part.rstrip()), 0 if moved else len(part) - used + width)]
                 row = slice_runs(row, 0, len(part))
             if marks and part.strip():
                 row.insert(0, ("", LINE if not start else WRAP if plain[start - 1].isspace() else SPLIT))
-            room = width - cells(part)
-            if align in ("center", "right") and room > 0:
+            if moved and (room := width - cells(part)) > 0:
                 row.insert(0, ("", " " * (room // 2 if align == "center" else room)))
             rows.append(row)
             start = end

@@ -22,6 +22,7 @@ The groups, in order, are `GROUPS`; a group name shows one.
 from __future__ import annotations
 
 import asyncio
+import functools
 import itertools
 import json
 import re
@@ -648,23 +649,21 @@ def draw_chrome(stage: Stage) -> None:
     columns = text_layout.block_width()
     stage.section(msgs.DEMO_STATUS)
     now = time.monotonic()
-    states = (
-        (msgs.DEMO_BAR_IDLE, columns, lambda width: _bar(width)),
-        (msgs.DEMO_BAR_TURN, columns, lambda width: _bar(width, status=TurnStatus(output_tokens=2410))),
-        (msgs.DEMO_BAR_TOOL, columns,
-         lambda width: _bar(width, status=TurnStatus(tool="shell", tool_extra=2, tool_started=now - 14))),
-        (msgs.DEMO_BAR_COMPACTING, columns, lambda width: _bar(width, status=TurnStatus(compacting=True))),
-        (msgs.DEMO_BAR_FIRST_BYTE, columns, lambda width: _bar(width, status=TurnStatus(waiting_since=now - 7))),
-        (msgs.DEMO_BAR_RETRY, columns,
-         lambda width: _bar(width, status=TurnStatus(retry=2, retry_of=5, retry_at=now + 4))),
-        (msgs.DEMO_BAR_WINDOWS, columns, lambda width: _bar(width, window=2, activity=[3])),
-        (msgs.DEMO_BAR_WARM, columns, lambda width: _bar(width, keepalive="13:04", cost="$0.4210")),
-        (msgs.DEMO_BAR_NARROW, min(columns, 48),
-         lambda width: _bar(width, status=TurnStatus(output_tokens=12800), cost="$0.4210")),
+    bars: tuple[tuple[msgs.Message, dict], ...] = (
+        (msgs.DEMO_BAR_IDLE, {}),
+        (msgs.DEMO_BAR_TURN, {"status": TurnStatus(output_tokens=2410)}),
+        (msgs.DEMO_BAR_TOOL, {"status": TurnStatus(tool="shell", tool_extra=2, tool_started=now - 14)}),
+        (msgs.DEMO_BAR_COMPACTING, {"status": TurnStatus(compacting=True)}),
+        (msgs.DEMO_BAR_FIRST_BYTE, {"status": TurnStatus(waiting_since=now - 7)}),
+        (msgs.DEMO_BAR_RETRY, {"status": TurnStatus(retry=2, retry_of=5, retry_at=now + 4)}),
+        (msgs.DEMO_BAR_WINDOWS, {"window": 2, "activity": [3]}),
+        (msgs.DEMO_BAR_WARM, {"keepalive": "13:04", "cost": "$0.4210"}),
+        (msgs.DEMO_BAR_NARROW, {"status": TurnStatus(output_tokens=12800), "cost": "$0.4210"}),
     )
-    for label, width, status in states:
+    for label, shown in bars:
         stage.item(label)
-        painted = screen.snapshot(_repl_screen(stage, width, 3, status)).split("\n")
+        width = min(columns, 48) if label is msgs.DEMO_BAR_NARROW else columns
+        painted = screen.snapshot(_repl_screen(stage, width, 3, functools.partial(_bar, **shown))).split("\n")
         stage.write("\n".join(painted[1:]))
     stage.section(msgs.DEMO_SPINNER)
     frames = str(stage.setting("SPINNER_FRAMES") or "")

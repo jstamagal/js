@@ -140,16 +140,14 @@ def _call_line(arguments: Any) -> str:
         return ""
     command = arguments.get("command")
     if isinstance(command, str) and command.strip():
-        line = "$ " + _lines(command)[0]
-        return elide(line, _ARG_WIDTH)
+        return elide("$ " + _lines(command)[0], _ARG_WIDTH)
     pairs = []
     for key, value in arguments.items():
         if isinstance(value, (str, int, float, bool)) and str(value).strip():
             pairs.append(f"{key}={(_lines(str(value)) or [''])[0]}")
         elif isinstance(value, list) and value and isinstance(value[0], str):
             pairs.append(f"{key}={(_lines(value[0]) or [''])[0]}")
-    line = " ".join(pairs)
-    return elide(line, _ARG_WIDTH)
+    return elide(" ".join(pairs), _ARG_WIDTH)
 
 
 def _arguments(arguments: Any) -> Any:

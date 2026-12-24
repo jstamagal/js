@@ -171,11 +171,6 @@ def _other_arguments(name: str, args: dict) -> str:
     return clean(" ".join(notes))
 
 
-def _lexer(name: str, args: dict, body: str) -> str:
-    language = declared(name).language(body)
-    return _path_lexer(args, body) if language is None else language
-
-
 # The pygments modules whose lexers also claim names they share, and those
 # names (`alias_filenames`, which pygments' own table leaves out): reading them
 # off the lexers takes the import of both modules.
@@ -514,7 +509,8 @@ def _program(block: _Block, name: str, args: dict) -> None:
     if not shown.body_is_file and len(lines) == 1 and _key_name(name, args) == shown.body:
         # A one-line program is the header's key argument already.
         return
-    code = _highlight(lines, _lexer(name, args, "\n".join(lines)))
+    body = "\n".join(lines)
+    code = _highlight(lines, shown.language(body) or _path_lexer(args, body))
     if shown.body_is_file:
         block.numbered([(str(n), text) for n, text in enumerate(code, 1)])
     else:

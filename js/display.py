@@ -428,20 +428,17 @@ class Display:
         """Commit whatever is open and end the stream on a fresh line."""
         self._cancel_trailing()
         held = self._cleaner.flush()  # the text of a string sequence never ended
-        if held and self.live is not None:
-            self._source += held
-        elif held:
-            self._write_plain(held)
         if self.live is not None:
-            value = self._source
+            value = self._source + held
             if value.strip():
                 self._commit(value)
             self._source = ""
             self._committed_any = False
-        elif self._wrote:
-            held = self._flow.end() if self._flow is not None else ""
-            if held:
-                self._write(held)
+        elif held:
+            self._write_plain(held)
+        if self._wrote:
+            if self._flow is not None and (rest := self._flow.end()):
+                self._write(rest)
             if self._last_char != "\n":
                 self._write("\n")
             self._flush()
