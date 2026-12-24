@@ -1,4 +1,4 @@
-"""A file's bytes as the file tools read them: a regular file read whole or to a limit, its content hash, and its line endings taken off and put back."""
+"""A file's bytes as the file tools read them: a regular file read whole or to a limit, its content hash, its lines found by number, and its line endings taken off and put back."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ import os
 import re
 import stat
 from pathlib import Path
+from typing import BinaryIO
+
+_BLOCK = 16384
 
 
 def hash_bytes(data: bytes) -> str:
@@ -39,6 +42,78 @@ def read_regular_bytes(path: Path, limit: int | None = None) -> bytes:
         return b"".join(chunks)
     finally:
         os.close(fd)
+
+
+def is_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def tally[Text: (bytes, str)](data: Text, one: Text) -> int:
+    """`data.count(one)` of one byte or character. `count` looks at each in
+    turn; `replace` jumps from one hit to the next, for a quarter of the
+    instructions."""
+    blocks = (data[at:at + _BLOCK] for at in range(0, len(data), _BLOCK))
+    return sum(len(block) - len(block.replace(one, one[:0])) for block in blocks)
+
+
+def line_ends(data: bytes) -> int:
+    """How many line endings, LF, CRLF or CR, ``data`` holds."""
+    found = tally(data, b"\n")
+    return found + tally(data, b"\r") - data.count(b"\r\n") if b"\r" in data else found
+
+
+def count_lines(data: bytes) -> int:
+    """How many lines ``data`` holds; the last one needs no ending."""
+    return line_ends(data) + (data[-1:] not in (b"", b"\n", b"\r"))
+
+
+def whole_lines(data: bytes, start: int, end: int) -> tuple[int, int]:
+    """The numbers of the first and last line that ``data[start:end]`` shows
+    whole; the last is below the first when it shows none."""
+    def ended(at: int) -> int:
+        return line_ends(data[:at]) - (data[max(0, at - 1):at + 1] == b"\r\n")
+
+    inside = start > 0 and (data[start - 1] not in b"\r\n" or data[start - 1:start + 1] == b"\r\n")
+    return ended(start) + 1 + inside, count_lines(data) if end >= len(data) else ended(end)
+
+
+def _skip_lines(handle: BinaryIO, count: int) -> int:
+    """Move ``handle`` past its next ``count`` lines; how many there were."""
+    passed, last = 0, b"\n"
+    while passed < count and (block := handle.read(_BLOCK)):
+        while block.endswith(b"\r") and (more := handle.read(1)):
+            block += more
+        ends = line_ends(block)
+        if passed + ends >= count:
+            handle.seek(-sum(map(len, block.splitlines(keepends=True)[count - passed:])), os.SEEK_CUR)
+            return count
+        passed, last = passed + ends, block[-1:]
+    return passed + (last not in b"\r\n")
+
+
+def read_lines(handle: BinaryIO, first: int, last: int) -> tuple[int, bytes]:
+    """Lines ``first`` to ``last`` of the file ``handle`` has just opened, as
+    they stand in it, and how many of the lines before them it has. No line
+    outside the window is made a string."""
+    before = _skip_lines(handle, first - 1)
+    start = handle.tell()
+    _skip_lines(handle, last - first + 1)
+    end = handle.tell()
+    handle.seek(start)
+    return before, handle.read(end - start)
+
+
+def lines_of(data: bytes) -> list[str]:
+    """The lines of ``data`` without their endings, a byte that is not UTF-8
+    as U+FFFD."""
+    lines = lf(data.decode("utf-8", "replace")).split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return lines
 
 
 _ENDING = re.compile(r"\r\n|\r|\n")

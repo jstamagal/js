@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import io
 import json
 import re
 import shutil
@@ -16,7 +17,7 @@ from ..media import IMAGE_RESULT_PREFIX
 from . import file_bytes, notebook
 from .core import Output, ToolContext, view as _view
 from .path_hints import no_such_file
-from .reads import require_read
+from .reads import require_read, shared_prefix, shared_suffix
 from .results import truncate
 from .sanitize import int_or_default
 
@@ -84,17 +85,18 @@ def changed_since_read(
         new_text = current.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    # The same line split and matcher unified_diff uses, so the hunks
-    # credited below are the hunks the model is shown.
-    old_lines = old_text.splitlines(keepends=True)
-    new_lines = new_text.splitlines(keepends=True)
+    first, old_lines, new_lines, matcher = _changed_lines(old_text, new_text)
+    old_total, new_total = file_bytes.count_lines(known), file_bytes.count_lines(current)
     coverage = context.reads.coverage(target)
     was_whole = coverage.whole
-    prior = [(1, len(old_lines))] if was_whole else coverage.ranges
+    prior = [(1, old_total)] if was_whole else coverage.ranges
     carried: list[tuple[int, int]] = []
     changed: list[tuple[int, int]] = []
-    matcher = difflib.SequenceMatcher(None, old_lines, new_lines)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in [
+        ("equal", 0, first, 0, first),
+        *((tag, i1 + first, i2 + first, j1 + first, j2 + first) for tag, i1, i2, j1, j2 in matcher.get_opcodes()),
+        ("equal", first + len(old_lines), old_total, first + len(new_lines), new_total),
+    ]:
         if tag == "equal":
             for seen_start, seen_end in prior:
                 low, high = max(seen_start, i1 + 1), min(seen_end, i2)
@@ -102,19 +104,20 @@ def changed_since_read(
                     carried.append((low - i1 + j1, high - i1 + j1))
         elif j2 > j1:
             changed.append((j1 + 1, j2))
+    # The hunks credited here are the hunks the model is shown.
     shown = [
-        (group[0][3] + 1, group[-1][4])
+        (group[0][3] + first + 1, group[-1][4] + first)
         for group in matcher.get_grouped_opcodes(3)
         if group[-1][4] > group[0][3]
     ]
-    diff = unified_diff(old_text, new_text, f"{target} (as read)", f"{target} (now)")
+    diff = _render_diff(first, old_lines, new_lines, matcher, f"{target} (as read)", f"{target} (now)")
     budget = _result_page_bytes(context)
     delivered = not budget or len(diff.encode("utf-8")) <= budget
     context.reads.replace(
         target,
         current_hash,
         carried + (shown if delivered else []),
-        len(new_lines),
+        new_total,
         whole_file=was_whole and delivered,
     )
     context.reads.remember_content(target, current_hash, current)
@@ -260,36 +263,22 @@ def _read_byte_range(target: Path, context: ToolContext, start_byte: int, end_by
 def _remember_byte_read(target: Path, context: ToolContext, data: bytes, start: int, end: int) -> None:
     """Record the lines that bytes start..end of *data* show whole, numbered
     the way the line reader numbers them."""
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
+    if not file_bytes.is_utf8(data):
         return
     content_hash = file_bytes.hash_bytes(data)
-    lines = text.splitlines(keepends=True)
-    shown: list[tuple[int, int]] = []
-    offset = 0
-    for number, line in enumerate(lines, start=1):
-        line_end = offset + len(line.encode("utf-8"))
-        if offset >= start and line_end <= end:
-            if shown and shown[-1][1] == number - 1:
-                shown[-1] = (shown[-1][0], number)
-            else:
-                shown.append((number, number))
-        offset = line_end
-        if offset >= end:
-            break
-    if shown:
-        first, last = shown[0]
+    total = file_bytes.count_lines(data)
+    first, last = file_bytes.whole_lines(data, start, end)
+    if first <= last:
         context.reads.remember(
             target,
             content_hash,
             start_line=first,
             end_line=last,
-            total_lines=len(lines),
-            whole_file=first == 1 and last == len(lines),
+            total_lines=total,
+            whole_file=first == 1 and last == total,
         )
     else:
-        context.reads.remember(target, content_hash, total_lines=len(lines), whole_file=False)
+        context.reads.remember(target, content_hash, total_lines=total, whole_file=False)
     context.reads.remember_content(target, content_hash, data)
 
 
@@ -513,19 +502,11 @@ def fs_read(
         data = file_bytes.read_regular_bytes(target)
     except OSError as exc:
         return f"ERROR: {exc}"
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
+    if not file_bytes.is_utf8(data):
         note += _NOT_UTF8
 
     content_hash = file_bytes.hash_bytes(data)
-
-    # File lines end at LF, CRLF or CR; Unicode separators remain content.
-    all_lines = file_bytes.lf(text).split("\n")
-    if not all_lines[-1]:
-        all_lines.pop()
-    total = len(all_lines)
+    total = file_bytes.count_lines(data)
     if total == 0:
         context.reads.remember(target, content_hash, total_lines=0, whole_file=True)
         context.reads.remember_content(target, content_hash, data)
@@ -536,7 +517,9 @@ def fs_read(
         return f"{target} has {total} total lines; requested start_line={start} is past EOF (hash {content_hash}){note}"
     end = min(total, last)
 
-    selected = all_lines[start - 1:end]
+    whole = start == 1 and end == total
+    # File lines end at LF, CRLF or CR; Unicode separators remain content.
+    selected = file_bytes.lines_of(data if whole else file_bytes.read_lines(io.BytesIO(data), start, end)[1])
     read_key = (content_hash, start, end, numbered)
     earlier = context.reads.shown_by(target, read_key)
     context.reads.remember(
@@ -545,7 +528,7 @@ def fs_read(
         start_line=start,
         end_line=end,
         total_lines=total,
-        whole_file=start == 1 and end == total,
+        whole_file=whole,
     )
     context.reads.remember_content(target, content_hash, data)
     _view(path=str(target), start_line=start, end_line=end, total_lines=total, lines=selected)
@@ -568,28 +551,20 @@ def fs_read(
 
 
 def _read_streamed_lines(target: Path, size: int, start: int, last: int, numbered: bool, note: str) -> str:
-    """Lines start..last of a text file over FILE_BYTES_MAX, read one line at
-    a time and never held whole. Lines end at LF, CRLF or CR, as in the
-    whole-file reader. The read records no coverage: the file is never hashed."""
-    selected: list[str] = []
-    more = False
-    count = 0
+    """Lines start..last of a text file over FILE_BYTES_MAX, which is never
+    held whole. Lines end at LF, CRLF or CR, as in the whole-file reader. The
+    read records no coverage: the file is never hashed."""
     try:
-        with open(target, encoding="utf-8", errors="surrogateescape", newline="") as handle:
-            for count, line in enumerate(handle, start=1):
-                if count > last:
-                    more = True
-                    break
-                if count >= start:
-                    selected.append(line.rstrip("\r\n"))
+        with open(target, "rb") as handle:
+            before, data = file_bytes.read_lines(handle, start, last)
+            more = bool(handle.read(1))
     except OSError as exc:
         return f"ERROR: {exc}"
-    shown = [line.encode("utf-8", "surrogateescape").decode("utf-8", "replace") for line in selected]
-    if shown != selected:
-        selected = shown
+    if not file_bytes.is_utf8(data):
         note += _NOT_UTF8
+    selected = file_bytes.lines_of(data)
     if not selected:
-        return f"{target} has {count} total lines; requested start_line={start} is past EOF{note}"
+        return f"{target} has {before} total lines; requested start_line={start} is past EOF{note}"
     end = start + len(selected) - 1
     _view(path=str(target), start_line=start, end_line=end, total_lines=None, lines=selected)
     footer = ""
@@ -700,14 +675,13 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     except OSError as exc:
         return f"ERROR: {exc}"
     _view(path=str(target), before=current.decode("utf-8", errors="replace") if replacing else None,
-         after=written.decode("utf-8", errors="replace"), bytes=len(written))
+         after=written.decode("utf-8", errors="replace") if appending else content, bytes=len(written))
     content_hash = file_bytes.hash_bytes(written)
     if appending:
         # Carry coverage forward when it describes the bytes we appended to.
         coverage = context.reads.coverage(target)
         if coverage.content_hash == current_hash:
-            total = len(written.decode("utf-8", errors="replace").splitlines())
-            old_total = len(current.decode("utf-8", errors="replace").splitlines())
+            total, old_total = file_bytes.count_lines(written), file_bytes.count_lines(current)
             if data and old_total < total:
                 coverage.ranges.append((old_total + 1, total))
             context.reads.replace(target, content_hash, coverage.ranges, total, whole_file=coverage.whole)
@@ -715,7 +689,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
         return f"appended {len(data)} bytes to {target} (hash {content_hash})"
     # The model wrote every byte of the new content, so the file counts as
     # fully read: a patch can follow without a read in between.
-    context.reads.replace(target, content_hash, [], len(data.decode("utf-8").splitlines()), whole_file=True)
+    context.reads.replace(target, content_hash, [], file_bytes.count_lines(data), whole_file=True)
     context.reads.remember_content(target, content_hash, written)
     return f"wrote {len(data)} bytes to {target} (hash {content_hash})"
 
@@ -737,20 +711,50 @@ def remove(path: str, context: ToolContext | None = None) -> str:
     return f"removed {target}"
 
 
-def unified_diff(source: str, updated: str, fromfile: str, tofile: str) -> str:
-    """Unified diff with the standard no-final-newline marker.
+def _changed_lines(old: str, new: str) -> tuple[int, list[str], list[str], difflib.SequenceMatcher]:
+    """What a diff of ``old`` and ``new`` has to look at: how many lines both
+    start with that are left out, the lines of each from there to where they
+    are the same again, three lines of context on either side, and the
+    matcher of the two."""
+    start = shared_prefix(old, new)
+    start = old.rfind("\n", 0, start) + 1
+    for _ in range(3):
+        start = old.rfind("\n", 0, max(0, start - 1)) + 1
+    end = len(old) - shared_suffix(old, new, min(len(old), len(new)) - start)
+    for _ in range(4):
+        end = old.find("\n", end) + 1 or len(old)
+    # File lines end at LF, CRLF or CR; Unicode separators remain content.
+    old_lines, new_lines = (
+        [line.decode() for line in text.encode().splitlines(keepends=True)]
+        for text in (old[start:end], new[start:len(new) - (len(old) - end)]))
+    return (file_bytes.count_lines(old[:start].encode()), old_lines, new_lines,
+            difflib.SequenceMatcher(None, old_lines, new_lines))
 
-    difflib never emits ``\\ No newline at end of file``, so the last
-    removed/added line of a file with no trailing newline is concatenated onto
-    the next diff line, producing invalid unified-diff syntax."""
+
+def _render_diff(first: int, old: list[str], new: list[str], matcher: difflib.SequenceMatcher,
+                 fromfile: str, tofile: str) -> str:
+    """`_changed_lines` as a unified diff with the standard no-final-newline
+    marker, which `difflib.unified_diff` never writes."""
+    def span(start: int, stop: int) -> str:
+        count = stop - start
+        return f"{first + start + (count > 0)}" + (f",{count}" if count != 1 else "")
+
     chunks: list[str] = []
-    for line in difflib.unified_diff(
-        source.splitlines(keepends=True),
-        updated.splitlines(keepends=True),
-        fromfile=fromfile,
-        tofile=tofile,
-    ):
-        chunks.append(line)
-        if line and not line.endswith("\n"):
-            chunks.append("\n\\ No newline at end of file\n")
-    return "".join(chunks)
+
+    def add(sign: str, lines: list[str]) -> None:
+        for line in lines:
+            chunks.append(sign + line if line.endswith("\n") else f"{sign}{line}\n\\ No newline at end of file\n")
+
+    for group in matcher.get_grouped_opcodes(3):
+        chunks.append(f"@@ -{span(group[0][1], group[-1][2])} +{span(group[0][3], group[-1][4])} @@\n")
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                add(" ", old[i1:i2])
+            else:
+                add("-", old[i1:i2])
+                add("+", new[j1:j2])
+    return "".join([f"--- {fromfile}\n+++ {tofile}\n", *chunks]) if chunks else ""
+
+
+def unified_diff(source: str, updated: str, fromfile: str, tofile: str) -> str:
+    return _render_diff(*_changed_lines(source, updated), fromfile, tofile)

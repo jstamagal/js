@@ -152,13 +152,13 @@ def test_cancel_interrupts_a_kernel_cell_left_in_flight(tmp_path, monkeypatch):
 
         def __init__(self, stops) -> None:
             self.stops = stops
-            self.client = self
+            self.client = self.iopub_channel = self
             self.interrupts = 0
 
         def alive(self) -> bool:
             return True
 
-        def get_iopub_msg(self, timeout: float):
+        def get_msg(self, timeout: float):
             entered.set()
             time.sleep(0.01)
             raise queue.Empty

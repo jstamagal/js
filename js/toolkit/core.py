@@ -220,9 +220,10 @@ class CatalogEntry:
     kind: str
     source: str
     loadable: bool = True
-    # Words discovery ranks on but never shows: the full description and the
-    # schema's property names and descriptions.
+    # What discovery ranks on but never shows: the full description, and the
+    # schema, for its property names and descriptions.
     search_text: str = ""
+    schema: Any = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,17 @@ class Tool:
     prepare_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # How the screen shows its calls and results.
     presentation: Presentation = Presentation()
+
+    @functools.cached_property
+    def takes(self) -> tuple[frozenset[str], bool]:
+        """The parameter names of `handler`, and whether it takes any others."""
+        parameters = inspect.signature(self.handler).parameters
+        return frozenset(parameters), any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+
+    @functools.cached_property
+    def schema_json(self) -> str:
+        """The schema of its arguments as JSON, the keys sorted."""
+        return json.dumps(self.openai_spec()["function"]["parameters"], sort_keys=True)
 
     def reading(self) -> Tool | None:
         """This tool as an agent with `read_only: true` has it, None when it
@@ -643,9 +655,7 @@ def coerce_value(value: Any, schema_type: str | None) -> Any:
 def call_tool(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
     """Filter/coerce model args and invoke a tool handler."""
 
-    sig = inspect.signature(tool.handler)
-    known = set(sig.parameters)
-    has_var_kwargs = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+    known, has_var_kwargs = tool.takes
     # Full-schema **kwargs handlers carry model arguments, including a
     # "context" key admitted by patternProperties or additionalProperties.
     # An explicitly named context parameter remains the injection slot unless

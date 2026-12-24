@@ -18,7 +18,7 @@ def _fits_inline(raw, cwd):
 def test_browse_is_bounded_and_pages_all_entries(tmp_path, monkeypatch, filters):
     surface = build_default_registry().select(['read:lazy']).lazy_surface(tmp_path)
     entries = tuple(CatalogEntry(f'skill:item-{i:03}', f'item-{i:03}', '長' * 5000, 'skill', 'global') for i in range(120))
-    monkeypatch.setattr(surface, 'catalog', lambda: entries)
+    monkeypatch.setattr(surface, 'catalog', lambda kind='': entries)
     seen = []
     offset = 0
     while True:
@@ -54,7 +54,7 @@ def test_stop_words_match_nothing(tmp_path):
 def test_word_boundaries_and_partial_match_ranking(tmp_path, monkeypatch):
     surface = build_default_registry().select(['read:lazy']).lazy_surface(tmp_path)
     entries = (CatalogEntry('skill:skills', 'skills', 'Skill instructions', 'skill', 'global'), CatalogEntry('native:kill', 'kill', 'Stop process', 'native', 'shell'))
-    monkeypatch.setattr(surface, 'catalog', lambda: entries)
+    monkeypatch.setattr(surface, 'catalog', lambda kind='': entries)
     assert [item['id'] for item in json.loads(surface.discover(query='kill process unknown'))['results']] == ['native:kill']
 
 
@@ -84,7 +84,7 @@ def test_invalid_offset_is_rejected(tmp_path, offset):
 def test_oversized_identifier_is_reported_without_corrupting_load_id(tmp_path, monkeypatch):
     surface = build_default_registry().select(['read:lazy']).lazy_surface(tmp_path)
     entries = (CatalogEntry('skill:' + '長' * 5000, 'large', '', 'skill', 'global'), CatalogEntry('skill:ok', 'ok', '', 'skill', 'global'))
-    monkeypatch.setattr(surface, 'catalog', lambda: entries)
+    monkeypatch.setattr(surface, 'catalog', lambda kind='': entries)
     raw = surface.discover()
     assert _fits_inline(raw, tmp_path)
     page = json.loads(raw)

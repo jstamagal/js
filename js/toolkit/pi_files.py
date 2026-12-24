@@ -85,75 +85,63 @@ def _size(size: int) -> str:
 
 @dataclass
 class _ReadHead:
-    lines: list[str]
-    size: int = 0
-    first_line_size: int = 0
-    truncated_by: str = ""
+    """The lines a read shows of the ones asked for, as UTF-8."""
 
-    def add(self, line: str, size: int, *, terminal_empty: bool = False) -> None:
-        if self.truncated_by:
-            return
-        if not self.lines:
-            self.first_line_size = size
-        size += bool(self.lines)
-        if len(self.lines) >= _MAX_LINES and not terminal_empty:
-            self.truncated_by = "lines"
-        elif self.size + size > _MAX_BYTES:
-            self.truncated_by = "lines" if len(self.lines) >= _MAX_LINES else "bytes"
-        else:
-            self.lines.append(line)
-            self.size += size
+    lines: list[bytes]
+    first_line_size: int
+    truncated_by: str
+
+
+def _head(wanted: list[bytes]) -> _ReadHead:
+    """As many of the ``wanted`` lines as fit in the output. An empty last
+    line does not count against the most lines."""
+    text = b"\n".join(wanted)
+    fit = len(wanted) if len(text) <= _MAX_BYTES else text.count(b"\n", 0, _MAX_BYTES + 1)
+    if fit > _MAX_LINES and not (fit == len(wanted) == _MAX_LINES + 1 and not wanted[-1]):
+        fit = _MAX_LINES
+    return _ReadHead(wanted[:fit], len(wanted[0]) if wanted else 0,
+                     "" if fit == len(wanted) else "lines" if fit >= _MAX_LINES else "bytes")
+
+
+def _utf8(data: bytes) -> bytes:
+    return data.decode("utf-8", "replace").encode()
 
 
 def _select_lines(target: Path, start: float, limit: float | None) -> tuple[_ReadHead, int]:
-    head = _ReadHead([])
     end = None if limit is None else start + limit
     if start != int(start) or (limit is not None and (limit < 0 or limit != int(limit))):
-        lines = file_bytes.read_regular_bytes(target).decode("utf-8", errors="replace").split("\n")
-        selected = lines[int(start):None if end is None else int(end)]
-        for index, line in enumerate(selected):
-            head.add(line, len(line.encode()), terminal_empty=not line and index == len(selected) - 1)
-        return head, len(lines)
+        lines = _utf8(file_bytes.read_regular_bytes(target)).split(b"\n")
+        return _head(lines[int(start):None if end is None else int(end)]), len(lines)
 
     # The lines before and after the wanted ones are only counted, and just
-    # the lines that could fit in the output are kept.
+    # what could fit in the output is taken apart.
     fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"not a regular file: {target}")
         index = 0
         while index < start and (block := stream.read(65536)):
-            breaks = block.count(b"\n")
+            breaks = file_bytes.tally(block, b"\n")
             if index + breaks >= start:
-                position = 0
-                for _ in range(int(start) - index):
-                    position = block.index(b"\n", position) + 1
-                stream.seek(position - len(block), os.SEEK_CUR)
                 breaks = int(start) - index
+                stream.seek(-len(block.split(b"\n", breaks)[breaks]), os.SEEK_CUR)
             index += breaks
         if index < start:
-            return head, index + 1
+            return _head([]), index + 1
+        data = stream.read(_MAX_BYTES + 1)
+        head = _head(_utf8(data).split(b"\n")[:None if limit is None else int(limit)])
+        index += file_bytes.tally(data, b"\n")
+        first = b"\n" not in data
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        pieces: list[str] = []
-        size = 0
-        newline = True
-        while (end is None or index < end) and not head.truncated_by:
-            chunk = stream.readline(65536)
-            newline = chunk.endswith(b"\n")
-            piece = decoder.decode(chunk.removesuffix(b"\n"), final=newline or not chunk)
-            size += len(piece.encode())
-            if size <= _MAX_BYTES:
-                pieces.append(piece)
-            if newline or not chunk:
-                head.add("".join(pieces), size, terminal_empty=not size and (not chunk or end == index + 1))
-                if not chunk:
-                    break
-                index += 1
-                decoder.reset()
-                pieces.clear()
-                size = 0
+        size = len(decoder.decode(data).encode()) if first else 0
         while block := stream.read(65536):
-            index += block.count(b"\n")
+            index += file_bytes.tally(block, b"\n")
+            if first:
+                rest, newline, _ = block.partition(b"\n")
+                first = not newline
+                size += len(decoder.decode(rest, final=not first).encode())
+        if size:
+            head.first_line_size = size + len(decoder.decode(b"", final=True).encode())
     return head, index + 1
 
 
@@ -232,7 +220,7 @@ def pi_read(path: str, offset: float | None = None, limit: float | None = None, 
     if head.first_line_size > _MAX_BYTES:
         return ToolResult.text(f"[Line {first:g} is {_size(head.first_line_size)}, exceeds {_size(_MAX_BYTES)} limit. "
                       f"Use a shell: sed -n '{first:g}p' {shlex.quote(path)} | head -c {_MAX_BYTES}]")
-    content = "\n".join(head.lines)
+    content = b"\n".join(head.lines).decode()
     if head.truncated_by:
         end = start + len(head.lines)
         cap = f" ({_size(_MAX_BYTES)} limit)" if head.truncated_by == "bytes" else ""

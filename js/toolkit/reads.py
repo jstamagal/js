@@ -59,7 +59,7 @@ def _covers(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
     return start > end or any(low <= start and end <= high for low, high in ranges)
 
 
-def _shared_prefix(one: str, other: str) -> int:
+def shared_prefix(one: str, other: str) -> int:
     """How many characters ``one`` and ``other`` start with in common."""
     low, high = 0, min(len(one), len(other))
     while low < high:
@@ -68,6 +68,19 @@ def _shared_prefix(one: str, other: str) -> int:
             low = middle
         else:
             high = middle - 1
+    return low
+
+
+def shared_suffix(one: str, other: str, most: int) -> int:
+    """How many characters, ``most`` at the most, ``one`` and ``other`` end
+    with in common."""
+    low = 0
+    while low < most:
+        middle = (low + most + 1) // 2
+        if one[len(one) - middle:len(one) - low] == other[len(other) - middle:len(other) - low]:
+            low = middle
+        else:
+            most = middle - 1
     return low
 
 
@@ -303,8 +316,9 @@ class ReadLedger:
 
         The read handler recorded coverage for the whole text it returned, but
         the runtime clips or spills that text before the model sees it. Keep only
-        the numbered lines fully present in the shared prefix, so a later edit is
-        never authorized against lines the model never received. ``call_id``
+        the numbered lines fully present in the shared prefix, which follow one
+        another from the first line read, so a later edit is never authorized
+        against lines the model never received. ``call_id``
         names the read call; it defaults to the call running in this thread."""
         call_id = call_id or CALL_ID.get()
         with self._lock:
@@ -313,9 +327,15 @@ class ReadLedger:
             if record is None or call_id not in record.calls:
                 return
             # A clip can land mid-line; that line's content was only partly shown.
-            complete = raw[:_shared_prefix(raw, delivered)].rpartition("\n")[0]
-            numbers = map(int, _LINE_NUMBER.findall(complete))
-            record.calls[call_id] = (merge_line_ranges([(number, number) for number in numbers]), False)
+            complete = raw[:shared_prefix(raw, delivered)].rpartition("\n")[0]
+            spans = record.calls[call_id][0]
+            first = _LINE_NUMBER.search(complete)
+            if spans and first is not None and int(first[1]) == spans[0][0]:
+                start, end = spans[0]
+                spans = [(start, min(end, start + complete.count("\n", first.start())))]
+            else:
+                spans = []
+            record.calls[call_id] = (spans, False)
             self._save()
 
     def settle(self) -> None:

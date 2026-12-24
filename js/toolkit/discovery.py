@@ -7,6 +7,8 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable
+from functools import lru_cache
+from string import punctuation
 from typing import Any
 
 from .core import CatalogEntry, Tool, ToolContext
@@ -197,19 +199,35 @@ _BM25_B = 0.75
 _NAME_WEIGHT = 2.0
 
 
-def _name_field(item: CatalogEntry) -> list[str]:
+def _name_field(item: CatalogEntry) -> str:
     intent = _NATIVE_INTENTS.get(item.name, "") if item.kind == "native" else ""
-    return tokenize(f"{item.name} {intent}")
+    return f"{item.name} {intent}"
 
 
-def _body_field(item: CatalogEntry) -> list[str]:
-    return tokenize(f"{item.id} {item.source} {item.description} {item.search_text}")
+def _body_field(item: CatalogEntry) -> str:
+    return f"{item.id} {item.source} {item.description} {item.search_text} {schema_search_text(item.schema)}"
 
 
-def _bm25(fields: list[list[str]], terms: list[str]) -> list[float]:
+@lru_cache(maxsize=256)
+def _term_counts(text: str) -> Counter[str]:
+    """How often ``text`` has each term of its `tokenize`. A catalog entry's
+    text does not change between the searches of a chat; 256 of them, more
+    than js has tools, take about a megabyte."""
+    counts: Counter[str] = Counter()
+    for word, times in Counter(text.split()).items():
+        bare = word.strip(punctuation)
+        if not (bare.isascii() and bare.isalnum() and bare.islower()):
+            for term in tokenize(word):
+                counts[term] += times
+        elif bare not in _STOP_WORDS:
+            counts[_stem(bare)] += times
+    return counts
+
+
+def _bm25(fields: list[str], terms: list[str]) -> list[float]:
     """Okapi BM25 score of each document in one field for ``terms``."""
-    counts = [Counter(field) for field in fields]
-    lengths = [len(field) for field in fields]
+    counts = [_term_counts(field) for field in fields]
+    lengths = [count.total() for count in counts]
     average = sum(lengths) / len(fields) or 1.0
     idf = {}
     for term in terms:

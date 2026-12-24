@@ -19,7 +19,7 @@ from .. import jail, paranoid, settings as _settings, snippets
 from ..mcp_config import CONTROL_TOOLS, MCPConfiguration, MCPServer
 from ..toolkit import descriptions
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
-from ..toolkit.discovery import schema_search_text, search_tokens
+from ..toolkit.discovery import search_tokens
 from .client import MCPClient, MCPClientError, Transport
 from .redaction import redactor
 from .transports import StdioTransport, StreamableHTTPTransport
@@ -428,7 +428,7 @@ class MCPHost:
                 entries.append(CatalogEntry(
                     f"mcp:{public}", public, str(raw.get("description") or raw.get("title") or 'MCP tool')[:240],
                     "mcp", name,
-                    search_text=f"{raw.get('description') or ''} {schema_search_text(raw.get('inputSchema'))}",
+                    search_text=raw.get("description") or "", schema=raw.get("inputSchema"),
                 ))
         return entries
 

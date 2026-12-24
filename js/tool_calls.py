@@ -215,7 +215,7 @@ def normalize_tool_call_batch(
             if scheduled_loads & {f"native:{canonical_name}", f"mcp:{canonical_name}"}:
                 validation_error += ' A load in this same response cannot authorize a sibling call.'
         if validation_error is None:
-            validation_error = tool_args.schema_error(arguments, schema)
+            validation_error = tool_args.schema_error(arguments, schema, tool.schema_json if tool is not None else "")
         refused = False
         if validation_error is None and tool is not None:
             refusal = registry.argument_refusal(tool.name, arguments)
@@ -321,7 +321,7 @@ def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegis
         return replace(pc, validation_error=f"ERROR: rewritten arguments do not parse: {exc}", refused=True)
     prepared = tool.prepare_args(parsed) if tool.prepare_args else parsed
     arguments = tool_args.without_underscore_extras(tool_args.coerce_to_schema(prepared, schema), schema)
-    problem = tool_args.schema_error(arguments, schema)
+    problem = tool_args.schema_error(arguments, schema, tool.schema_json)
     if problem is not None:
         return replace(pc, validation_error=f"ERROR: an on tool_call handler rewrote {tool.name} to invalid arguments: {problem}", refused=True)
     banned = registry.argument_refusal(tool.name, arguments)

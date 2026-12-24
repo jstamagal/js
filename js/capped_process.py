@@ -154,7 +154,8 @@ class _StreamCapture:
                         self._file.close()
                     self._file = None
             if self.spill_path is not None:
-                self.newlines += chunk.count(b"\n")
+                # `count` looks at every byte, `replace` jumps from line to line.
+                self.newlines += len(chunk) - len(chunk.replace(b"\n", b""))
             self._total += len(chunk)
             rest = chunk
             room = self._head_cap - len(self._head)
