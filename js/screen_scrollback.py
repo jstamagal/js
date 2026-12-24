@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import itertools
 import os
 import re
 import time
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from prompt_toolkit.application import get_app
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
@@ -78,6 +79,32 @@ _BLANK = _CHAR_CACHE[" ", Transparent]
 _HALF = _CHAR_CACHE["", ""]
 
 
+_ESCAPES = re.compile(f"({control_sequences.SGR.pattern})")
+# What `ANSI` reads as more than text, but for colour escapes.
+_CONTROL = re.compile(r"[\x01\x1b\x9b]")
+
+
+@functools.lru_cache(1024)
+def _style_after(escapes: str) -> str:
+    """The style of text after colour ``escapes``."""
+    return to_formatted_text(ANSI(escapes + " "))[0][0]
+
+
+def _fragments(text: str) -> Iterator[tuple[str, str]]:
+    """``text`` in pieces of one style each, as `ANSI` reads it a character
+    at a time."""
+    pieces = _ESCAPES.split(text)
+    if _CONTROL.search("".join(pieces[::2])):
+        yield from (fragment[:2] for fragment in to_formatted_text(ANSI(text)))
+        return
+    since = ""  # the escapes since the last reset
+    for index, piece in enumerate(pieces):
+        if index % 2:
+            since = "" if piece in ("\x1b[0m", "\x1b[m") else since + piece
+        elif piece:
+            yield since and _style_after(since), piece
+
+
 def _rows_of(text: str, columns: int, style: str) -> list[Row]:
     """One line of the scrollback as rows of ``columns`` cells, broken at the
     column, its colour escapes read, on the screen's own ``style``."""
@@ -85,10 +112,13 @@ def _rows_of(text: str, columns: int, style: str) -> list[Row]:
     row: Row = defaultdict(lambda: _BLANK)
     rows = [row]
     x = last = 0
-    own = drawn = None
-    for fragment, chars, *_ in to_formatted_text(ANSI(text)):
-        if fragment != own:
-            own, drawn = fragment, f"{style} {fragment}" if style else fragment
+    for fragment, chars in _fragments(text):
+        drawn = f"{style} {fragment}" if style else fragment
+        if x + len(chars) <= columns and chars.isascii() and chars.isprintable():
+            row.update(enumerate(map(cells.__getitem__, zip(chars, itertools.repeat(drawn))), x))
+            x += len(chars)
+            last = x - 1
+            continue
         for char in chars:
             if char == "\t":
                 # Blank to the next tab stop, or to the end of the row.
