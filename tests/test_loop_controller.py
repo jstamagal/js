@@ -158,7 +158,7 @@ def test_interrupt_kills_detached_group_when_js_ignores_signals(tmp_path: Path):
     js_child = ("import signal,sys,time;from js.capped_process import start_capped;"
                 "signal.signal(signal.SIGINT,signal.SIG_IGN);"
                 "signal.signal(signal.SIGTERM,signal.SIG_IGN);"
-                "start_capped([sys.executable,'-c',sys.argv[1],sys.argv[2]],cwd=None,cap=1024);"
+                "start_capped([sys.executable,'-c',sys.argv[1],sys.argv[2]], None,cwd=None,cap=1024);"
                 "time.sleep(30)")
     controller = ("import sys;from js.loop_controller import run;"
                   "sys.exit(run(['--loop','10'],'10',bench=None,prompt='task',"

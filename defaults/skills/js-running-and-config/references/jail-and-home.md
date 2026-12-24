@@ -23,6 +23,8 @@ jail).
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
   Python kernel (and the toolbox on it), `terminal`, `pi_bash`,
+  the browsers of `browse` and `browser_probe` (the latter with the GPU:
+  `/dev/dri`, and `/sys` read-only),
   MCP stdio servers (one that cannot start in the jail is off
   for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
@@ -32,7 +34,7 @@ jail).
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
   reaches one over the shared network), `exec` and `on` hooks, inline prompt
   directives and envctx (they run while the prompt is built), the commit
-  helper's git, `browser_probe`'s Chromium.
+  helper's git.
 - File tools see less than the shell: DIR, binds, the private tmp, spilled
   tool results and PATH dirs. `read /etc/passwd` is refused while
   `shell cat /etc/passwd` works (the system is read-only, not hidden).

@@ -13,6 +13,8 @@
    - `source`, the suite label, which the registry sets
    
    A handler that takes a `context` parameter receives the `ToolContext`, which carries cwd, `resolve_path`, the jail, the read ledger, the spill directory, settings and the chat directory.
+
+   Put every blocking wait (a process, a request) in `with context.stoppable(stop):`. `stop()` ends the wait and is called from another thread when the operator cancels the turn; without it the turn hangs until the wait ends by itself.
    
    Return a string. Start it with `ERROR:` for a failure the model should act on. Return `ToolResult`/`ToolOutput` when the model text and the operator text differ, or when the result carries media.
 2. **A description file**, `defaults/tool_descriptions/<name>.md`. It holds the contract prose, a line `<!--parameters-->`, and then a `### <param>` heading per parameter. Nested parameters use dotted paths, such as `### questions.items.options`. `load_description(name)` returns the text above the marker, and `load_parameter_description(name, param)` returns one section.

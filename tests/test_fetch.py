@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
+import socket
 from pathlib import Path
 
 import pytest
@@ -29,13 +31,8 @@ class CaseInsensitiveHeaders(dict):
 
 class FakeResponse:
     def __init__(self, data: bytes, headers: dict[str, str] | None = None):
-        self._data = data
+        self.read = io.BytesIO(data).read
         self.headers = CaseInsensitiveHeaders(headers or {})
-
-    def read(self, size: int = -1) -> bytes:
-        if size is None or size < 0:
-            return self._data
-        return self._data[:size]
 
     def __enter__(self):
         return self
@@ -147,8 +144,6 @@ def test_file_url_image_uses_vision_marker_when_enabled_and_descriptor_when_disa
 def test_fetched_image_over_the_result_cap_is_sent_fitted(monkeypatch, tmp_path):
     """A fetched image larger than TOOL_RESULT_MAX, by file:// or HTTP, is
     sent as its copy fitted to 2000 x 2000, not described as truncated."""
-    import io
-
     from PIL import Image
 
     buffer = io.BytesIO()
@@ -157,8 +152,8 @@ def test_fetched_image_over_the_result_cap_is_sent_fitted(monkeypatch, tmp_path)
     image = tmp_path / "wide.png"
     image.write_bytes(data)
     context = ToolContext(cwd=tmp_path, vision_enabled=True, max_tool_result_bytes=1024)
-    monkeypatch.setattr(fetch.urllib.request, "urlopen",
-                        lambda req, timeout: FakeResponse(data, {"Content-Type": "image/png"}))
+    monkeypatch.setattr(fetch, "urlopen",
+                        lambda req, timeout, _opened: FakeResponse(data, {"Content-Type": "image/png"}))
 
     for url in (image.as_uri(), "https://example.com/wide.png"):
         prefix, sent_path, mime, stub = fetch.fetch(url, context=context).split("\t", 3)
@@ -172,12 +167,12 @@ def test_fetched_image_over_the_result_cap_is_sent_fitted(monkeypatch, tmp_path)
 def test_http_request_builds_method_headers_and_json_body(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         seen["req"] = req
         seen["timeout"] = timeout
         return FakeResponse(b'{"ok":true}', {"Content-Type": "application/json"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path, fetch_timeout_s=7)
 
     result = fetch.fetch(
@@ -201,11 +196,11 @@ def test_http_request_builds_method_headers_and_json_body(monkeypatch, tmp_path)
 def test_http_request_accepts_header_list_and_raw_body(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         seen["req"] = req
         return FakeResponse(b"accepted", {"Content-Type": "text/plain"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
 
     result = fetch.fetch(
         "https://example.test/patch",
@@ -237,7 +232,7 @@ def test_http_html_preserves_actionable_markdown_links_and_plain_pages(monkeypat
             ),
         ]
     )
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda _req, timeout: next(pages))
+    monkeypatch.setattr(fetch, "urlopen", lambda _req, timeout, _opened: next(pages))
     context = ToolContext(cwd=tmp_path)
 
     linked = fetch.fetch("https://example.test/guides/chapter/", context=context)
@@ -256,9 +251,9 @@ def test_http_text_over_cap_spills_full_response_using_standard_convention(
     body = "line of recoverable content\n" * 200
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(
-        fetch.urllib.request,
+        fetch,
         "urlopen",
-        lambda _req, timeout: FakeResponse(body.encode(), {"Content-Type": "text/plain"}),
+        lambda _req, timeout, _opened: FakeResponse(body.encode(), {"Content-Type": "text/plain"}),
     )
     context = ToolContext(cwd=tmp_path, max_tool_result_bytes=1024)
 
@@ -275,10 +270,10 @@ def test_http_text_over_cap_spills_full_response_using_standard_convention(
 
 
 def test_http_binary_response_returns_descriptor(monkeypatch, tmp_path):
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         return FakeResponse(b"\x00BIN", {"Content-Type": "application/octet-stream"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
 
     result = fetch.fetch("https://example.test/blob", context=ToolContext(cwd=tmp_path))
 
@@ -286,10 +281,10 @@ def test_http_binary_response_returns_descriptor(monkeypatch, tmp_path):
 
 
 def test_http_text_response_truncates_at_tool_result_limit(monkeypatch, tmp_path):
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         return FakeResponse(b"abcdef", {"Content-Type": "text/plain"})
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     monkeypatch.setenv("HOME", str(tmp_path))
     context = ToolContext(cwd=tmp_path, max_tool_result_bytes=4)
 
@@ -302,10 +297,10 @@ def test_http_text_response_truncates_at_tool_result_limit(monkeypatch, tmp_path
 
 
 def test_fetch_errors_return_error_strings_without_raising(monkeypatch, tmp_path):
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path)
 
     assert fetch.fetch("https://example.test/fail", context=context) == "ERROR: RuntimeError: boom"
@@ -434,28 +429,13 @@ def test_a_saved_download_gets_the_umask_mode(tmp_path):
     assert (tmp_path / "out.txt").stat().st_mode & 0o777 == 0o644
 
 
-class StreamingResponse(FakeResponse):
-    """A response that advances like a socket, so a buffered read is visible."""
-
-    def __init__(self, data: bytes, headers=None):
-        super().__init__(data, headers)
-        self.offset = 0
-        self.reads = 0
-
-    def read(self, size: int = -1) -> bytes:
-        self.reads += 1
-        if size is None or size < 0:
-            size = len(self._data) - self.offset
-        chunk = self._data[self.offset : self.offset + size]
-        self.offset += len(chunk)
-        return chunk
-
-
 def test_an_http_save_streams_to_disk_instead_of_reading_the_body(monkeypatch, tmp_path):
     body = b"w" * (2 * 1024 * 1024)
-    response = StreamingResponse(body, {"Content-Type": "application/octet-stream"})
+    response = FakeResponse(body, {"Content-Type": "application/octet-stream"})
+    reads = []
+    response.read = lambda size=-1, read=response.read: reads.append(size) or read(size)
     monkeypatch.setattr(
-        fetch.urllib.request, "urlopen", lambda _req, timeout: response
+        fetch, "urlopen", lambda _req, timeout, _opened: response
     )
     context = ToolContext(cwd=tmp_path)
 
@@ -463,7 +443,7 @@ def test_an_http_save_streams_to_disk_instead_of_reading_the_body(monkeypatch, t
 
     assert result.startswith(f"SAVED_RESPONSE path={tmp_path / 'blob.bin'} size={len(body)} ")
     assert (tmp_path / "blob.bin").read_bytes() == body
-    assert response.reads > 1, "a stream reads in chunks; one read means it buffered"
+    assert len(reads) > 2 and min(reads) > 0, "a stream reads in chunks; one read means it buffered"
 
 
 def test_fetch_accepts_a_download_resolver(monkeypatch, tmp_path):
@@ -476,7 +456,7 @@ def test_fetch_accepts_a_download_resolver(monkeypatch, tmp_path):
         transfers.append(binary)
         destination.write_bytes(b"payload")
     monkeypatch.setattr(fetch, "download_with_aria2", download)
-    monkeypatch.setattr(fetch, "_saved_content_type", lambda *args: "text/plain")
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(b"", {"Content-Length": "4000000"}))
     result = fetch.fetch("https://example.test/file", save="file",
                                context=ToolContext(cwd=tmp_path), download_resolver=resolve)
     assert selected == [fetch.ARIA2_EXECUTABLE]
@@ -486,20 +466,47 @@ def test_fetch_accepts_a_download_resolver(monkeypatch, tmp_path):
 
 
 def test_short_download_preserves_existing_target(tmp_path, monkeypatch):
-    import io
-
-    class ShortResponse(FakeResponse):
-        def __init__(self):
-            super().__init__(b"", {"Content-Length": "1000", "Content-Type": "application/octet-stream"})
-            self.stream = io.BytesIO(b"short body")
-
-        def read(self, size=-1):
-            return self.stream.read(size)
-
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda *a, **kw: ShortResponse())
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(
+        b"short body", {"Content-Length": "1000", "Content-Type": "application/octet-stream"}))
     target = tmp_path / "out.bin"
     target.write_bytes(b"previous complete download")
     result = fetch.fetch("https://example.test/short", save="out.bin", context=ToolContext(cwd=tmp_path))
     assert result.startswith("ERROR:")
     assert target.read_bytes() == b"previous complete download"
     assert not list(tmp_path.glob(".*.js-partial-*"))
+
+
+@pytest.mark.parametrize("name", ["a.ts", "b.sh", "c.sql", "d.tex", "e.mts"])
+def test_text_is_read_whatever_type_its_name_suggests(tmp_path, monkeypatch, name):
+    """A .ts file is "video/mp2t" to mimetypes, a .sh file "application/x-sh"."""
+    source = tmp_path / name
+    source.write_text("let x = 1 // plain text")
+    context = ToolContext(cwd=tmp_path)
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(
+        source.read_bytes(), {"Content-Type": "application/x-sh"}))
+
+    assert fetch.fetch(source.as_uri(), context=context) == "let x = 1 // plain text"
+    assert fetch.fetch(f"https://example.test/{name}", context=context) == "let x = 1 // plain text"
+
+
+def test_a_pdf_that_begins_with_plain_bytes_is_still_binary(tmp_path):
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n")
+    result = fetch.fetch(source.as_uri(), context=ToolContext(cwd=tmp_path))
+    assert result.startswith("BINARY_RESPONSE content-type=application/pdf ")
+
+
+def test_text_past_the_inline_ceiling_is_refused_whatever_the_result_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch, "_DOWNLOAD_MAX_BYTES", 100)
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args: FakeResponse(b"y" * 500, {"Content-Type": "text/plain"}))
+    result = fetch.fetch("https://example.test/long", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=10_000))
+    assert result == ("ERROR: response exceeds 100 byte inline read limit; "
+                      "use save= to stream the full response to disk")
+
+
+@pytest.mark.parametrize(("save", "seconds"), [(None, 0.2), ("out.bin", 0.3)])
+def test_a_timeout_names_the_limit_that_ran_out(tmp_path, save, seconds):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        result = fetch.fetch(f"http://127.0.0.1:{server.getsockname()[1]}/", save=save, context=ToolContext(
+            cwd=tmp_path, fetch_timeout_s=0.2, download_timeout_s=0.3))
+    assert result == f"ERROR: fetch timed out after {seconds} seconds"

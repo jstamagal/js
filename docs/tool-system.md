@@ -347,8 +347,10 @@ Dispatch rules:
   (`PARALLEL_RESULTS_MAX` covers the whole batch); a result the batch cap
   clips is spilled whole to a tool-results file its preview names
 - ^C starts no queued call; calls already running finish and their results
-  are kept (the shell command, kernel cell, search process or generate
-  request a running call waits on is interrupted first)
+  are kept. What a running call is blocked on ends first: a tool wraps each
+  blocking wait in `with context.stoppable(stop):`, and the cancel calls every
+  `stop` (kill the command, SIGINT the cell, shut the connection; `shell`
+  `wait` only stops waiting, the job runs on)
 - a tool error repeated `TOOL_ERRORS_MAX` times in a row steers the model off
   it once; a call made the same 3, 5 and 8 times in a row carries a reminder
   in its result; neither ends the turn

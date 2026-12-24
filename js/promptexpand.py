@@ -363,7 +363,8 @@ class _Expansion:
         if self.confined is not None:
             argv = self.confined.wrap(argv, cwd)
         try:
-            proc = run_capped(argv, cwd=cwd, env=dict(self.environ), timeout=self.timeout_s, cap=self.max_output_bytes)
+            proc = run_capped(argv, None, cwd=cwd, env=dict(self.environ), timeout=self.timeout_s,
+                              cap=self.max_output_bytes)
         except FileNotFoundError:
             raise PromptExpansionError(msgs.DIRECTIVE_NOT_ON_PATH.said(label=label, program=argv[0])) from None
         except subprocess.TimeoutExpired:

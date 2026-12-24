@@ -35,7 +35,7 @@ class _Response:
 
 def _save(monkeypatch, context: ToolContext, response, save: str) -> str:
     """`fetch(save=save)` of an http URL that answers ``response``, without aria2c."""
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda *_args, **_kwargs: response)
+    monkeypatch.setattr(fetch, "urlopen", lambda *_args, **_kwargs: response)
     return fetch.fetch("https://example.test/item", save=save, context=context,
                        download_resolver=lambda _name: None)
 

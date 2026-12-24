@@ -104,7 +104,7 @@ def test_browse_uses_the_browser_budget_not_the_plain_fetch_one(tmp_path, monkey
     up one second earlier, so its graceful path runs before the hard kill."""
     seen: dict[str, object] = {}
 
-    def fake_run(argv, **kwargs):
+    def fake_run(argv, _context, **kwargs):
         seen["argv"] = argv
         seen["timeout"] = kwargs.get("timeout")
         raise RuntimeError("stop here")

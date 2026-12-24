@@ -273,12 +273,12 @@ transcript, it is the loop, not the operator.
 | Mid-batch | results of calls that finished (`DispatchProgress.records`), capped and appended in `_record_tool_results`'s `finally` | queued calls (never started), plus orphan markers for them |
 | Waiting on approval | — | pending decisions cancelled |
 
-How a running sync call is stopped: `turn_dispatch._interrupt_inflight` cancels
-approval, then calls `python_kernel.interrupt_inflight`,
-`shell.interrupt_inflight` (kills the command's process tree, re-signalled every
-50 ms until the call returns) and `file_search.interrupt_inflight`. The loop
-waits on the shielded worker future, so the batch is drained before the
-cancellation goes up.
+How a running sync call is stopped: `dispatch_batch` cancels approval, then
+calls `context.stops.stop()`, which ends every wait a tool registered with
+`context.stoppable(stop)` (kills a command's process tree, SIGINTs a kernel
+cell, shuts an HTTP connection; `shell` `wait` only stops waiting) and each one
+begun afterwards as it begins. The loop waits on the shielded worker future, so
+the batch is drained before the cancellation goes up.
 
 REPL `_do_turn` on CancelledError:
 - emits the `cancel` event

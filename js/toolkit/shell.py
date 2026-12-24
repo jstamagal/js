@@ -3,23 +3,24 @@
 from __future__ import annotations
 
 import atexit
-import contextlib
 import os
 import re
 import secrets
 import shlex
 import shutil
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import board, jail, paranoid as _paranoid, paths, session_store, settings as _settings
+from .. import board, paranoid as _paranoid, paths, session_store, settings as _settings
 from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
+    Excerpt,
     start_capped,
 )
-from ..control_sequences import StreamCleaner
+from ..control_sequences import SGR, StreamCleaner
 from ..tool_binaries import TOOLS_DIR
 from .core import Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
@@ -35,12 +36,6 @@ _TOOLCHAIN_ENV = ("RUSTUP_HOME", "CARGO_HOME")
 
 # `$NAME` and `${NAME...}` references in a command's text.
 _VAR_REF_RE = re.compile(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)")
-
-
-def _resolve_shell(program: str) -> str | None:
-    """The executable the shell tool runs: `SHELL_PROGRAM` looked up on PATH
-    (or taken as given when it is a path)."""
-    return shutil.which(program)
 
 
 # Shells run as login shells (`-l`), so their profile puts on PATH what a
@@ -88,21 +83,19 @@ KEEP_FINISHED_JOBS = 5
 # Handles of finished jobs dropped from _JOBS, and the owner that ran each, so a
 # later poll on one is told it ended instead of that it never existed.
 _DROPPED: dict[str, str] = {}
-# Jobs a shell call is blocked waiting on right now, keyed by id() of the
-# ToolContext that made the call. A cancelled turn kills these (see
-# interrupt_inflight); a job whose call already returned a handle is not here.
-_BLOCKING: dict[int, list[tuple[str, CappedProcess]]] = {}
-
 
 class _ShellJob:
     def __init__(self, job_id: str, command: str, process: CappedProcess,
-                 keep_ansi: bool, cap: int, owner: str) -> None:
+                 keep_ansi: bool, cap: int, owner: str,
+                 allowed: set[str] | None, safe_env: dict[str, str]) -> None:
         self.id = job_id
         self.owner = owner
         self.command = command
         self.process = process
         self.keep_ansi = keep_ansi
         self.cap = cap
+        self.allowed = allowed      # the environment's names and values (`shell_environment`)
+        self.safe_env = safe_env
         self.delivered = 0          # bytes of output already handed to the model
         # True once the model has been given the finished result (exit code
         # and the last of the output). Until then the job is never pruned.
@@ -118,7 +111,7 @@ def _register_job(job: _ShellJob) -> None:
         # Only a job whose finished result the model already has may go: one
         # that exited on its own behind a handle still holds unread output.
         finished = [j for j in _JOBS.values() if not j.running() and j.result_returned]
-        for stale in finished[:-KEEP_FINISHED_JOBS] if len(finished) > KEEP_FINISHED_JOBS else []:
+        for stale in finished[:-KEEP_FINISHED_JOBS]:
             _JOBS.pop(stale.id, None)
             _DROPPED[stale.id] = stale.owner
 
@@ -148,51 +141,18 @@ def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
         return mine[-1] if mine else None
 
 
-@contextlib.contextmanager
-def blocking_command(context: ToolContext | None, command: str, process: CappedProcess):
-    job = (command, process)
-    key = id(context)
-    with _JOBS_LOCK:
-        _BLOCKING.setdefault(key, []).append(job)
-    try:
-        yield
-    finally:
-        with _JOBS_LOCK:
-            jobs = _BLOCKING.get(key, [])
-            if job in jobs:
-                jobs.remove(job)
-            if not jobs:
-                _BLOCKING.pop(key, None)
-
-
-def live_tail(context: Any, command: Any, lines: int) -> tuple[list[str], float] | None:
+def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
     """The last ``lines`` lines a shell call on ``context`` has printed so far
     and how long it has run; None when no call running ``command`` is blocked
     there or it has printed nothing."""
-    with _JOBS_LOCK:
-        jobs = [process for cmd, process in _BLOCKING.get(id(context), ()) if cmd == command]
-    if not jobs:
+    waits = [what for what in context.stops.waiting_on() if what is not None and what[0] == command]
+    if not waits:
         return None
-    process = jobs[-1]
-    text = process.stream("stdout").snapshot()[0][-8192:]
+    process = waits[-1][1]
+    stream = process.stream("stdout")
+    text = stream.read(stream.total - 8192, stream.total)
     shown = [line for line in text.decode("utf-8", errors="replace").splitlines() if line.strip()]
     return (shown[-lines:], process.elapsed()) if shown else None
-
-
-def interrupt_inflight(context: Any) -> int:
-    """Kill the commands a shell call on ``context`` is blocked waiting on.
-
-    The runtime calls this on the event loop when the turn running that call
-    is cancelled. The worker thread cannot be cancelled; killing the process
-    tree makes its wait return, so the turn ends now instead of at the call's
-    wait deadline. It only signals: the worker collects the output.
-    Returns how many jobs were signalled.
-    """
-    with _JOBS_LOCK:
-        jobs = list(_BLOCKING.get(id(context), ()))
-    for _, process in jobs:
-        process.send_kill()
-    return len(jobs)
 
 
 @atexit.register
@@ -206,7 +166,10 @@ def _clean(raw: bytes, keep_ansi: bool) -> str:
     text = raw.decode("utf-8", errors="replace")
     if keep_ansi:
         return text
-
+    # Most output holds no escape sequence, or only colours; C1 controls are not ASCII.
+    plain = SGR.sub("", text) if "\x1b" in text else text
+    if plain.isascii() and "\x1b" not in plain:
+        return plain
     cleaner = StreamCleaner(controls=True)
     return cleaner.feed(text) + cleaner.flush()
 
@@ -225,7 +188,7 @@ def _output_room(context: Any, frame: str) -> int | None:
     return max(0, inline - len(frame.encode("utf-8")) - _FRAME_BYTES)
 
 
-def _render_excerpt(excerpt, keep_ansi: bool, knob: str) -> str:
+def _render_excerpt(excerpt: Excerpt, keep_ansi: bool, knob: str) -> str:
     if excerpt.omitted is None:
         return _clean(excerpt.head, keep_ansi)
     first, stop = excerpt.omitted
@@ -256,23 +219,18 @@ def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -
         budget = room
         knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
 
-    def render(budget: int) -> str:
-        return _render_excerpt(stream.excerpt(start, budget, end=total), job.keep_ansi, knob)
-
     # The budget counts raw bytes. Rendered text can be larger (each invalid
     # UTF-8 byte becomes a 3-byte U+FFFD, and the marker adds its own), so
     # the budget shrinks until the rendered text fits the room.
-    rendered = render(budget)
-    while room is not None and budget > 0:
-        used = len(rendered.encode("utf-8"))
-        if used <= room:
+    while True:
+        excerpt = stream.excerpt(start, budget, end=total)
+        rendered = _render_excerpt(excerpt, job.keep_ansi, knob)
+        if room is None or budget <= 0 or (used := len(rendered.encode("utf-8"))) <= room:
             break
         if knob.startswith("SHELL_OUTPUT_MAX"):
             knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
         budget = max(0, min(budget - 1, budget * room // used - 64))
-        rendered = render(budget)
-    whole = _clean(stream.read(start, total), job.keep_ansi)
-    return rendered, (whole if whole != rendered else None)
+    return rendered, _clean(stream.read(start, total), job.keep_ansi) if excerpt.omitted is not None else None
 
 
 def _framed(lead: list[str], output: str, last: str) -> str:
@@ -283,37 +241,49 @@ def _framed(lead: list[str], output: str, last: str) -> str:
     return "".join(f"{line}\n" for line in lead) + output + last
 
 
-def _render_finished(job: _ShellJob, result: CappedProcessResult,
-                     allowed: set[str] | None, safe_env: dict[str, str], context: Any, *,
-                     since_last: bool, preface: str = "") -> str | ToolOutput:
-    job.result_returned = True
-    # A shell killed by a signal reads as 128+N, the way a shell reports it.
-    code = result.returncode if result.returncode >= 0 else 128 - result.returncode
+def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
+            since_last: bool, preface: str = "") -> str | ToolOutput:
+    """What the model gets of ``job``: its output and how it ended, or with
+    no ``result`` that it still runs."""
     lead = [preface] if preface else []
-    # JS_HOME and the toolchain names reach the command without being allowed.
-    filtered = [] if allowed is None else _filtered_references(job.command, allowed | set(safe_env))
-    if filtered:
-        allowed_names = ",".join(sorted(allowed)) or '<none>'
-        present_names = ",".join(sorted(safe_env)) or '<none>'
-        lead.append(
-            'environment=filtered unset={join_filtered} allowed={allowed_names} present={present_names}; names not allowed by SHELL_ENV_KEEP or the env parameter are unset'.format(join_filtered=','.join(filtered), allowed_names=allowed_names, present_names=present_names)
-        )
-    last = f"[exit {code}, {job.process.elapsed():.1f}s]"
+    if result is None:
+        code = None
+        last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}, pid {job.process.pid}. '
+                f'action="poll" or "wait" with handle="{job.id}" gets more, action="kill" stops it]')
+    else:
+        job.result_returned = True
+        # A shell killed by a signal reads as 128+N, the way a shell reports it.
+        code = result.returncode if result.returncode >= 0 else 128 - result.returncode
+        last = f"[exit {code}, {job.process.elapsed():.1f}s]"
+        # JS_HOME and the toolchain names reach the command without being allowed.
+        filtered = ([] if job.allowed is None
+                    else _filtered_references(job.command, job.allowed | set(job.safe_env)))
+        if filtered:
+            lead.append(
+                f"environment=filtered unset={','.join(filtered)} allowed={','.join(sorted(job.allowed)) or '<none>'} "
+                f"present={','.join(sorted(job.safe_env)) or '<none>'}; "
+                "names not allowed by SHELL_ENV_KEEP or the env parameter are unset"
+            )
     output, whole = _job_output(job, context, "\n".join([*lead, last]), since_last=since_last)
-    _view(command=job.command, handle=job.id, running=False, exit_code=code,
+    _view(command=job.command, handle=job.id, running=result is None, exit_code=code,
           stdout=whole if whole is not None else output, stderr="")
     text = _framed(lead, output, last)
     return text if whole is None else ToolOutput(text, _framed(lead, whole, last))
 
 
-def _render_running(job: _ShellJob, context: Any) -> str | ToolOutput:
-    last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}, pid {job.process.pid}. '
-            f'action="poll" or "wait" with handle="{job.id}" gets more, action="kill" stops it]')
-    output, whole = _job_output(job, context, last, since_last=True)
-    _view(command=job.command, handle=job.id, running=True, exit_code=None,
-          stdout=whole if whole is not None else output, stderr="")
-    text = _framed([], output, last)
-    return text if whole is None else ToolOutput(text, _framed([], whole, last))
+def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[], None], *,
+          since_last: bool) -> str | ToolOutput:
+    """Wait for ``job`` and report on it (`_report`). One that outlives the
+    wait is NOT killed unless SHELL_KILL_UNFINISHED says so: a long build or
+    test run finishing on its own beats one killed at an arbitrary deadline,
+    and the model gets a handle to come back to it instead of the operator
+    sitting through the wait. A poll waits 0 seconds and never kills. ``stop``
+    is what a cancelled turn does about it."""
+    with context.stoppable(stop, (job.command, job.process)):
+        result = job.process.wait(seconds)
+    if result is None and seconds and context.shell_kill_unfinished:
+        result = job.process.kill()
+    return _report(job, result, context, since_last=since_last)
 
 
 def _managed_path(context: ToolContext, allowed: set[str] | None) -> bool:
@@ -373,7 +343,7 @@ def shell(
     workdir = context.resolve_path(cwd) if cwd else context.cwd
     allowed, safe_env = shell_environment(context, env)
     program = str(getattr(context, "shell_program", "") or _settings.default_value("SHELL_PROGRAM"))
-    shell_path = _resolve_shell(program)
+    shell_path = shutil.which(program)
     if shell_path is None:
         return f"ERROR: SHELL_PROGRAM {program!r} is not an executable on PATH"
     cap = int(context.max_bash_output_bytes)
@@ -383,10 +353,10 @@ def shell(
     job_id = _next_job_id()
     try:
         path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""
-        argv = jail.wrap(_shell_argv(shell_path, command, path_first), context, cwd=workdir,
-                         env=safe_env, extra_ro=(Path(shell_path),))
         process = start_capped(
-            argv,
+            _shell_argv(shell_path, command, path_first),
+            context,
+            extra_ro=(Path(shell_path),),
             cwd=str(workdir),
             env=safe_env,
             cap=cap,
@@ -395,25 +365,13 @@ def shell(
         )
     except OSError as exc:
         return f"ERROR: {exc}"
-    job = _ShellJob(job_id, command, process, keep_ansi, cap, context.task_owner)
-    job.allowed, job.safe_env = allowed, safe_env
+    job = _ShellJob(job_id, command, process, keep_ansi, cap, context.task_owner, allowed, safe_env)
     _register_job(job)
-    with blocking_command(context, job.command, job.process):
-        result = process.wait(wait_s)
-    if result is None and context.shell_kill_unfinished:
-        result = process.kill()
-    if result is None:
-        # The command outlived the window. It is NOT killed: a long build or
-        # test run finishing on its own beats one killed at an arbitrary
-        # deadline, and the model gets a handle to come back to it instead of
-        # the operator sitting through the wait.
-        return _render_running(job, context)
-    return _render_finished(job, result, allowed, safe_env, context, since_last=False)
+    return _wait(job, wait_s, context, process.send_kill, since_last=False)
 
 
 def _shell_job_action(action: str, handle: str | None, timeout: int | None,
-                      context: ToolContext | None = None) -> str | ToolOutput:
-    assert context is not None
+                      context: ToolContext) -> str | ToolOutput:
     job = _find_job(handle, context.task_owner)
     if job is None:
         with _JOBS_LOCK:
@@ -426,16 +384,10 @@ def _shell_job_action(action: str, handle: str | None, timeout: int | None,
         result = job.process.kill()
         preface = (f"killed handle {job.id} after {job.process.elapsed():.0f}s" if was_running
                    else f"handle {job.id} had already exited")
-        return _render_finished(job, result, job.allowed, job.safe_env, context,
-                                since_last=True, preface=preface)
+        return _report(job, result, context, since_last=True, preface=preface)
     wait_s = 0 if action == "poll" else int_or_default(timeout, int(context.shell_wait_seconds), minimum=1)
-    with blocking_command(context, job.command, job.process):
-        result = job.process.wait(wait_s)
-    if result is None and action == "wait" and context.shell_kill_unfinished:
-        result = job.process.kill()
-    if result is None:
-        return _render_running(job, context)
-    return _render_finished(job, result, job.allowed, job.safe_env, context, since_last=True)
+    # ^C ends the wait; a job the model left running goes on.
+    return _wait(job, wait_s, context, job.process.stop_waiting, since_last=True)
 
 
 def tools() -> tuple[Tool, ...]:

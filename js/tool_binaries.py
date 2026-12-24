@@ -22,8 +22,10 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from . import atomic, messages as msgs, oslock, output, settings as _settings
@@ -185,25 +187,32 @@ def download_with_aria2(
     headers: dict[str, str] | None = None,
     max_bytes: int | None = None,
     before_publish: Callable[[], None] | None = None,
+    stoppable: Callable[[Callable[[], None]], AbstractContextManager] = contextlib.nullcontext,
+    known_as: str | None = None,
 ) -> None:
-    """Download to a resumable hidden partial and atomically publish on success."""
+    """Download to a resumable hidden partial and atomically publish on success.
+    Within ``stoppable(stop)``, calling ``stop`` gives it up, the partial kept.
+    ``known_as`` names the download where ``url`` is another at each attempt."""
     deadline = time.monotonic() + timeout_s
     destination.parent.mkdir(parents=True, exist_ok=True)
     # The lock is on the directory the download is published into: it covers
     # partials, identity metadata and publication, and is never replaced.
-    while True:
-        try:
-            lock = oslock.take(destination.parent, oslock.EXCLUSIVE, wait=False)
-            break
-        except oslock.Busy:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise DownloadError(f"aria2c timed out after {timeout_s:g}s waiting to download {url}") from None
-            time.sleep(min(0.05, remaining))
+    given_up = threading.Event()
+    with stoppable(given_up.set):
+        while True:
+            try:
+                lock = oslock.take(destination.parent, oslock.EXCLUSIVE, wait=False)
+                break
+            except oslock.Busy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise DownloadError(f"aria2c timed out after {timeout_s:g}s waiting to download {url}") from None
+                if given_up.wait(min(0.05, remaining)):
+                    raise DownloadError("cancelled") from None
     try:
         partial = destination.with_name(f".{destination.name}.aria2-part")
         _fetch_partial(binary, url, partial, deadline=deadline, timeout_s=timeout_s, headers=headers or {},
-                       max_bytes=max_bytes)
+                       max_bytes=max_bytes, stoppable=stoppable, known_as=known_as or url)
         try:
             with partial.open("rb") as file:
                 preserve_download_mode(file.fileno(), destination)
@@ -219,12 +228,13 @@ def download_with_aria2(
 
 
 def _fetch_partial(binary: str, url: str, partial: Path, *, deadline: float, timeout_s: float,
-                   headers: dict[str, str], max_bytes: int | None) -> None:
+                   headers: dict[str, str], max_bytes: int | None,
+                   stoppable: Callable[[Callable[[], None]], AbstractContextManager], known_as: str) -> None:
     """Run aria2c until ``partial`` holds the whole response, going on from
-    what an interrupted download of the same URL and headers left there."""
+    what an interrupted download of the same name and headers left there."""
     metadata = Path(f"{partial}.js-meta")
     identity = hashlib.sha256(json.dumps(
-        [url, sorted(headers.items())], ensure_ascii=False, separators=(",", ":")
+        [known_as, sorted(headers.items())], ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")).hexdigest()
     try:
         resumes = metadata.read_text(encoding="ascii").strip() == identity
@@ -245,7 +255,8 @@ def _fetch_partial(binary: str, url: str, partial: Path, *, deadline: float, tim
         except OSError as exc:
             raise DownloadError(f"could not start aria2c for {url}: {exc}") from exc
         try:
-            _wait_for_aria2(process, partial, url=url, deadline=deadline, timeout_s=timeout_s, max_bytes=max_bytes)
+            with stoppable(process.terminate):
+                _wait_for_aria2(process, partial, url=url, deadline=deadline, timeout_s=timeout_s, max_bytes=max_bytes)
         except BaseException:
             # Ctrl-C, a cancelled task, an OSError from stat racing aria2's
             # rename: the caller gave up, so aria2c must not keep writing.
