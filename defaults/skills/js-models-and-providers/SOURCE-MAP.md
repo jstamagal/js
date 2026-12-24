@@ -51,7 +51,3 @@ Tests worth knowing:
 - `test_model_metadata.py`, `test_model_matching.py`
 - `test_retry.py`, `test_provider_boundary_recovery.py`, `test_provider_outages.py`
 - `test_logins*.py`, `test_login_cli.py`
-
-## Observed while writing this (code behaviour, not docs)
-
-- **A failed `-m` prints the wrong Continue line.** A run with `-m anthropic/claude-sonnet-5` that fails with "not logged in" prints `Continue: js --model cpa/claude-opus-5-5 ...`: the default model, not the one requested.

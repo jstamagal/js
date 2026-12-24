@@ -15,9 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from test_agent_messages import _agent
 from test_runtime_offline_integration import offline_config
+from turn_driver import js
 
-from js import board, observer, prompt_run, runtime, snippets, supervisor
+from js import board, observer, runtime, snippets, supervisor
 from js.conversation import Conversation
 from js.toolkit import ToolContext, subagents
 
@@ -185,23 +187,21 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
     async def turn(cfg, system, messages, telemetry, **kwargs):
         if system == "WORKER SYSTEM":
             messages.append({"role": "assistant", "content": report})
-        else:
-            turns.append([dict(m) for m in messages])
+            return
+        turns.append(messages[-1]["content"])
+        messages.append({"role": "assistant", "content": "done"})
+        if len(turns) == 1:
+            main = kwargs["tool_context"]
+            observer.observe(board.join(main.seat, "t1.1"), main.task_owner, worker_chat, {})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    ctx = ToolContext(cwd=tmp_path)
-    main = board.open_main(ctx)
-    worker = board.join(main, "t1.1")
+    _agent(tmp_path, monkeypatch, {})
     worker_chat = _worker_chat(tmp_path)
-    cfg = offline_config(tmp_path)
-    chat = Conversation(cfg, "sys", context=ctx, messages=[])
-    observer.observe(worker, ctx.task_owner, worker_chat, {})
-    prepared = types.SimpleNamespace(cfg=cfg, inputs=types.SimpleNamespace(save=False))
-    prompt_run._background_turns(prepared, chat, None, False, {})
-    assert not observer.pending(ctx.task_owner)
-    assert len(turns) == (1 if wakes else 0)
+    assert js(monkeypatch, "-n", "-p", "look") == 0
+    assert not observer.pending(runtime.T.STOCK_CONTEXT.task_owner)
+    assert turns[0] == "look" and len(turns) == (2 if wakes else 1)
     if wakes:
-        assert "flag: I said I ran the test suite" in turns[0][-1]["content"]
+        assert "flag: I said I ran the test suite" in turns[1]
 
 
 def test_a_subagent_waits_for_the_observers_of_the_workers_it_started(tmp_path, monkeypatch):

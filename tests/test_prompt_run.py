@@ -5,7 +5,10 @@ nothing or is interrupted."""
 
 from __future__ import annotations
 
+import io
 import json
+import sys
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import ai
@@ -15,7 +18,7 @@ from repl_driver import turn_stub
 from test_agent_messages import _agent, _model
 from turn_driver import js, reply
 
-from js import compaction, messages as msgs, runtime, session_store, snippets
+from js import compaction, messages as msgs, run_opening, runtime, session_store, settings, snippets
 from js.memory import load_replay_messages
 
 CONTINUE = msgs.CONTINUE_HINT.text(command="")
@@ -95,6 +98,25 @@ def test_a_quiet_or_unsaved_run_prints_no_continue_line(tmp_path, monkeypatch, c
     assert CONTINUE not in captured.err
 
 
+def test_a_run_whose_reader_has_gone_finishes_and_saves_its_chat(tmp_path, monkeypatch):
+    """`js -p | head -1`: the pipe closes before the answer is out."""
+    _agent(tmp_path, monkeypatch, {})
+    _model(monkeypatch, ["one\ntwo"])
+
+    class Gone(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(sys, "stdout", Gone())
+    monkeypatch.setattr(sys, "stderr", Gone())
+    assert js(monkeypatch, "--session", "kept", "-p", "look") == 0
+
+    assert [m["content"] for m in load_replay_messages(_session(tmp_path, "kept"))] == ["look", "one\ntwo"]
+
+
 def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, monkeypatch):
     directory = _agent(tmp_path, monkeypatch, {})
     requests = _model(monkeypatch, ["one", "two", "three"])
@@ -107,7 +129,7 @@ def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, mon
 
     notice = snippets.render("prompt-changed")
     users = [m["content"] for m in load_replay_messages(session) if m["role"] == "user"]
-    assert users == ["first", notice, "second", "third"]
+    assert users == ["first", f"second\n\n{notice}", "third"]
     # The session keeps the system prompt it started with.
     assert requests[2][0] == requests[0][0]
 
@@ -123,6 +145,28 @@ def test_a_stats_file_records_the_answered_turn(tmp_path, monkeypatch):
     assert (written["agent"], written["model"]) == ("voice", "offline-test-model")
     [row] = written["turns"]
     assert (row["prompt"], row["ok"], row["error"]) == ("question", True, None)
+
+
+def _cut(text: str):
+    """A reply the output cap cut short."""
+    return replace(reply(text=text), finish_reason="incomplete:max_output_tokens",
+                   incomplete_reason="max_output_tokens")
+
+
+@pytest.mark.parametrize("replies, answer", [
+    ([_cut("1 2 3 "), _cut("4 5 6 "), reply(text="7 8")], "1 2 3 4 5 6 7 8"),
+    ([reply(("c1", "read", '{"path": "a.txt"}'), text="Reading. "), _cut("1 2 "), reply(text="3")], "1 2 3"),
+    ([_cut("Reading. "), reply(("c1", "read", '{"path": "a.txt"}')), reply(text="done")], "done"),
+], ids=["cut twice", "cut after a tool", "a tool after the cut"])
+def test_an_answer_the_output_cap_cut_short_prints_whole(tmp_path, monkeypatch, capsys, replies, answer):
+    _agent(tmp_path, monkeypatch, {"agent.yaml": "tools: [read]\n"})
+    (tmp_path / "a.txt").write_text("text", encoding="utf-8")
+    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 1000)
+    left = iter(replies)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(left))
+
+    assert js(monkeypatch, "--max-out", "1000", "-p", "count") == 0
+    assert capsys.readouterr().out == f"{answer}\n"
 
 
 def test_a_json_run_that_saves_nothing_names_no_session(tmp_path, monkeypatch, capsys):
@@ -146,6 +190,26 @@ def test_an_interrupted_json_run_ends_with_an_error_then_exit_130(tmp_path, monk
     assert records[0]["type"] == "start"
     assert [record["type"] for record in records[-2:]] == ["error", "end"]
     assert (records[-1]["ok"], records[-1]["exit_code"]) == (False, 130)
+
+
+@pytest.mark.parametrize("stopped, code, error", [
+    (KeyboardInterrupt(), 130, msgs.TURN_INTERRUPTED.text()),
+    (settings.DefaultsError("settings.json: no MODEL"), 1, "settings.json: no MODEL"),
+    (SystemExit(3), 3, "exit 3"),
+], ids=["interrupt", "message", "code"])
+def test_a_json_run_stopped_before_its_turn_still_ends_its_stream(tmp_path, monkeypatch, capsys, stopped, code, error):
+    _agent(tmp_path, monkeypatch, {})
+
+    def opening(*_args, **_kwargs):
+        raise stopped
+
+    monkeypatch.setattr(run_opening, "open_run", opening)
+    assert js(monkeypatch, "--json-stream", "-p", "look") == code
+
+    records = _records(capsys.readouterr().out)
+    assert [record["type"] for record in records] == ["start", "error", "end"]
+    assert records[1]["message"] == error
+    assert (records[2]["ok"], records[2]["exit_code"]) == (False, code)
 
 
 def test_a_run_that_saves_nothing_does_not_compact(tmp_path, monkeypatch):

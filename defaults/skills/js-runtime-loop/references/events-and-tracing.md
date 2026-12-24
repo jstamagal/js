@@ -168,7 +168,7 @@ everything.
 | `--stats-json`, `--stats-csv` | per-call stats from `call_stats` |
 
 Plain `-p` with TRACE on: stdout gets only the final answer, and the trace
-goes to stderr (`prompt_run._turns_captured`).
+goes to stderr (`prompt_run`).
 
 ## How to trace a turn
 

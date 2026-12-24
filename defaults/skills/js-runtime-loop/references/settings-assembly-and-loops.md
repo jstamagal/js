@@ -146,9 +146,16 @@ tools=None, expand_prompt=True) -> SettledRun`, step by step:
 `SettledRun(config, system, prompt_spec, registry, resume, recorded_system,
 effort)`. `turn_kwargs(**more)` gives the run_turn_async kwargs.
 `resume(cfg, model, reasoning)` reads the session's last stamp.
-`RunNotSettled(cause, loading=)` means the agent did not load (`loading=True`)
-or the model did not route (`loading=False`). `run_assembly.from_env(session=None,
-save_session=True, ...)` builds the Config from the home, project chain and env.
+`RunNotSettled` means the config did not read, the agent did not load or the
+model did not route: `cause` is the exception, `shown` what the owner is told.
+`run_assembly.from_env(session=None, save_session=True, ...)` builds the Config
+from the home, project chain and env.
+
+`run_opening.open_run(session, sources, mode, save=...)` is how `-p`, the REPL,
+`--compact` and `--bench` do all of this for a session: config, `resume`,
+`settle_for(mode, ...)`, holding the chat, its history, the recorded system
+prompt. It returns `notices` for the owner and `reminders` for the next user
+message, and prints nothing.
 
 Neither `resume` nor `settle` writes anything.
 
