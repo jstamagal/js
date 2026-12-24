@@ -236,6 +236,12 @@ class SubagentWindow(_Launched):
         return held.messages or [] if held is not None else []
 
     @property
+    def system(self) -> str:
+        """The system prompt of the conversation here; "" before there is one."""
+        held = self._chat or getattr(self.context, "task_worker", None)
+        return held.system if held is not None else ""
+
+    @property
     def config(self) -> Config | None:
         """What the conversation here runs on; None before there is one."""
         return self._chat.cfg if self._chat is not None else getattr(self.context, "config", None)

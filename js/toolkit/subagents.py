@@ -609,7 +609,7 @@ async def _run_one_task_async(
         worker.agent = agent_id
         worker.model, worker.effort = launch["route"], launch["effort"]
         worker.window = launch["window"]
-        worker.messages = chat.messages
+        worker.messages, worker.system = chat.messages, chat.system
         worker.context = context
         worker.track_usage(session_key(session_file, context))
         if saved:
