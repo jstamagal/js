@@ -1,11 +1,8 @@
-Version-current library documentation via Context7. Use it before the first
-code you write against any third-party library, framework, SDK, or API in a
-session — whichever the library, however well you think you know it. It resolves `library` to Context7's best match and
-returns documentation snippets with source URLs. Context7 matches keywords, so a
-hit is reported only when the requested name, case and separators ignored, is
-the hit's project name (an id path segment or its title) or one whole word of
-it. Anything else comes back as no match rather than as an unrelated project's
-docs. Set `topic`; an untargeted dump is long.
+Context7: current documentation and code examples for any library, framework,
+SDK, API or CLI tool. Use this whenever you write code against one or answer a
+question about one, even when you are confident: your training data is out of
+date. Skip it when the code only uses what the project already calls. Give the
+`library` and one specific `topic`.
 {{#if serper_search}}
 `serper_search` is for issues, changelogs, and discussion around a library.
 {{/if}}
