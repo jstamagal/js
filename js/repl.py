@@ -335,7 +335,7 @@ def _wake_due(state: ReplState, stopped: float | None = None) -> bool:
     unread or something came for it on the board; after the owner stopped a
     turn at ``stopped``, only what came on the board since."""
     main = runtime.T.STOCK_CONTEXT
-    return (state.running and bool(settings.live_bool_setting(state.settings, ("SUBAGENT_WAKE",), True))
+    return (state.running and settings.knob(state.settings, "SUBAGENT_WAKE")
             and (stopped is None and bool(task_jobs.unread(main.task_owner)) or board.wake_due(main.seat, stopped or 0.0)))
 
 
@@ -922,10 +922,16 @@ class Repl:
     app: Application = field(init=False)
     _seat: swarm.Agent = field(init=False)
     _keepalive: cache_keepalive.CacheKeepalive = field(init=False)
+    # What `_shown_route` last found, when, and from which asks.
+    _route: tuple[str | None, str | None] = field(init=False, default=(None, None))
+    _route_at: float = field(init=False, default=0.0)
+    _route_asks: tuple | None = field(init=False, default=None)
     # The closing of the screen, once `exit` or EOF has asked for it.
     _closing: asyncio.Future | None = field(init=False, default=None)
-    # The terminal has closed.
+    # The terminal has closed, or a SIGTERM came.
     _hung_up: bool = field(init=False, default=False)
+    # The signal that ended the session, 0 when none did.
+    stopped_by: int = field(init=False, default=0)
     # The snippet failure that ends the session.
     _failure: snippets.SnippetError | None = field(init=False, default=None)
 
@@ -976,15 +982,17 @@ class Repl:
         turns = self.turns = Turns(cfg, state, telemetry, sup)
         turns.on_end = self._after
         turns.give_back = self._give_back
-        # Python sets signal handlers on its main thread alone; `nohup` has the signal ignored.
-        if (threading.current_thread() is threading.main_thread()
-                and signal.getsignal(signal.SIGHUP) is signal.SIG_DFL):
-            def hung_up(*_: object) -> None:
-                # Not the loop's own handler: a loop that is stuck would never run it.
-                console.end_after_hangup()
-                loop.call_soon_threadsafe(self._on_hangup)
 
-            ending.callback(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, hung_up))
+        def stop(number: int, _frame: object) -> None:
+            # Not the loop's own handler: a loop that is stuck would never run it.
+            console.end_within_limit(lambda: self.windows.windows.mouse.give_back())
+            self.stopped_by = self.stopped_by or number
+            loop.call_soon_threadsafe(self._on_hangup)
+
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            # Python sets signal handlers on its main thread alone; `nohup` has SIGHUP ignored.
+            if threading.current_thread() is threading.main_thread() and signal.getsignal(number) is signal.SIG_DFL:
+                ending.callback(signal.signal, number, signal.signal(number, stop))
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
         ending.callback(lambda: repl_state.emit_session_event(state, telemetry, turns.cfg, "session_end"))
@@ -1249,10 +1257,11 @@ class Repl:
         return self._close()
 
     def _on_hangup(self) -> None:
-        """The terminal closes: the session ends as ^D ends it, and what it
-        started with it. Nobody is there to press ^D again, so a tool call
-        nothing can interrupt is waited for no longer than _HANGUP_WAIT_S."""
-        if self._hung_up:  # a shell passes the signal on that js gets from the terminal too
+        """The terminal closes, or a SIGTERM came: the session ends as ^D ends
+        it, and what it started with it. Nobody is there to press ^D again, so a
+        tool call nothing can interrupt is waited for no longer than
+        _HANGUP_WAIT_S."""
+        if self._hung_up:  # a shell passes the SIGHUP on that js gets from the terminal too
             return
         self._hung_up = True
         console.leave_closed_terminals()
@@ -1314,6 +1323,17 @@ class Repl:
         fmt = status_bar.topbar_format()
         return None if fmt is None else self.status(width, fmt=fmt, top=True)
 
+    def _shown_route(self, turning: bool) -> tuple[str | None, str | None]:
+        """The provider and model a turn started now takes. While one runs,
+        when the bar is read ten times a second, a login or a model list that
+        changed shows within a second; a setting or a model does at once."""
+        cfg, state, now = self.turns.cfg, self.state, time.monotonic()
+        asks = state.asks(cfg)
+        if not turning or asks != self._route_asks or now - self._route_at >= status_bar.TICK_IDLE_S:
+            route = state.route(cfg)
+            self._route_asks, self._route_at, self._route = asks, now, (route.provider_id, route.model)
+        return self._route
+
     def status(self, width: int, *, fmt: str | None = None, top: bool = False) -> str:
         """The status bar, `width` columns wide, from live state: what is
         running, on what, how full. In a subagent's window it is that
@@ -1323,9 +1343,9 @@ class Repl:
         agent_id, session_file = cfg.agent_id, cfg.session_file
         fmt = status_bar.status_format() if fmt is None else fmt
         provider = model = None
+        turning = _bar_turning(self.turns.sup, self.windows)
         if status_bar.codes(fmt) & {"r", "p", "m"}:
-            route = state.route(cfg)
-            provider, model = route.provider_id, route.model
+            provider, model = self._shown_route(turning)
         effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
         shown = self.windows.on_screen()
         benchmark = shown is not None and shown.benchmark
@@ -1345,7 +1365,7 @@ class Repl:
         prompt_tokens = int(getattr(context, "last_prompt_tokens", 0) or 0)
         cached_tokens = int(getattr(context, "last_cached_tokens", 0) or 0)
         phase, output_tokens, throbber, keepalive = "", None, "", None
-        if _bar_turning(self.turns.sup, self.windows):
+        if turning:
             now = time.monotonic()
             throbber = status_bar.throbber_frame(now)
             if benchmark:
@@ -1514,7 +1534,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         session_text.refresh(session.turns.cfg.session_file)
     except Exception as exc:  # noqa: BLE001 - it is derived: the summary and a switch to another chat go on
         msgs.warn(msgs.ERROR_OF_KIND, kind=type(exc).__name__, error=exc)
-    code = 0
+    code = 128 + signal.SIGTERM if session.stopped_by == signal.SIGTERM else 0
     if (cap := run_cap.active()) is not None and cap.ran_out is not None:
         message, fields = cap.ran_out_line()
         msgs.warn(message, **fields)

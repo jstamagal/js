@@ -117,7 +117,7 @@ To finish: read the target with the read tool, then write {"file_path": "/…/b.
 - `content` with `from_held` but without `append` is an error.
 
 **Where it lives and for how long**
-- Files are under `<JS_HOME>/tmp/held/` (the jail's `~/.js/tmp/held` under `-C`), with mode 0600.
+- Files are under `<JS_HOME>/tmp/held/` (`held/` in the jail's private directory under `-C`), with mode 0600.
 - A held file is deleted when written, when the js process exits, and after `HELD_TTL` seconds.
 - After a successful write the id is gone: `ERROR: no held content h1 in this session`.
 

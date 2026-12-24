@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import signal
 import subprocess
 import sys
 import types
@@ -376,22 +375,22 @@ def test_the_terminal_is_asked_for_drags_alone_and_told_to_stop_when_a_program_t
 
 
 KILLED = """
-import os, signal, sys
+import sys, time
 from prompt_toolkit.application import Application
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output.vt100 import Vt100_Output
-from js import mouse, screen
+from js import console, mouse, screen
 app = Application(input=DummyInput(), output=Vt100_Output(sys.stdout, lambda: None))
-with mouse.Mouse(app, screen.Windows(), {}).given_back():
-    os.kill(os.getpid(), signal.SIGTERM)
-    print("still here")
+console.STOP_LIMIT_S = 0
+console.end_within_limit(mouse.Mouse(app, screen.Windows(), {}).give_back)
+time.sleep(20)
 """
 
 
-def test_a_kill_gives_the_terminal_its_mouse_back_and_still_ends_js():
+def test_a_stuck_js_told_to_end_gives_the_terminal_its_mouse_back_first():
     ended = subprocess.run([sys.executable, "-c", KILLED], capture_output=True, text=True, timeout=30)
-    assert ended.returncode == -signal.SIGTERM, ended.stderr
-    assert "\x1b[?1002l" in ended.stdout and "\x1b[?1049l" in ended.stdout and "still here" not in ended.stdout
+    assert ended.returncode == 1, ended.stderr
+    assert "\x1b[?1002l" in ended.stdout and "\x1b[?1049l" in ended.stdout
 
 
 def test_old_style_events_are_read_and_unknown_ones_are_not_events():

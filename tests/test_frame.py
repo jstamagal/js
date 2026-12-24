@@ -48,7 +48,9 @@ def _screen(rng: random.Random, columns: int, before: Screen | None) -> Screen:
             screen.data_buffer[y] = before.data_buffer[rng.choice((y, rng.randrange(8)))]
         elif kind < 0.8:
             line = [(rng.choice(STYLES), rng.choice(TEXTS)) for _ in range(rng.randrange(8))]
-            screen.data_buffer[y] = rows_of(line, columns, rng.choice(("", "", "bg:#333333")))[0]
+            style = rng.choice(("", "", "bg:#333333"))
+            screen.data_buffer[y] = rows_of(line, columns, style, first=True)[0]
+            assert screen.data_buffer[y] == rows_of(line, columns, style)[0]
         elif kind < 0.9:
             # A row a window of prompt_toolkit's wrote, with holes in it.
             for x in rng.sample(range(columns), rng.randrange(columns)):

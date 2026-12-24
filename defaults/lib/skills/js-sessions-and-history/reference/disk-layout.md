@@ -22,7 +22,7 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
     agents/<agent>/latest.json        what --last resumes
     agents/<agent>/run.lock           --lock
-    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp
+    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, held writes, a chatless run's tool-results
   var/lib/                            state that belongs to no chat (plans, probes, notes)
   var/archive/                        `js rotate` output, mirroring var/ (made on first rotation)
   tmp/                                scratch, swept at start (entries older than TMP_AGE_MAX, 86400 s)

@@ -8,7 +8,7 @@ import pytest
 from repl_driver import output_of, record_turns, run_async
 from turn_driver import config, one_turn, reply
 
-from js import context_window, messages as msgs, persona, repl_state, runtime
+from js import context_window, messages as msgs, model_metadata, persona, repl_state, runtime
 from js.config import Config
 from js.repl_state import ReplState
 from js.toolkit import ToolContext, policy
@@ -187,9 +187,9 @@ def _tool_results(messages: list[dict]) -> list[str]:
 
 @pytest.fixture
 def offline_model(monkeypatch):
-    monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
+    monkeypatch.setattr(model_metadata, "accepts_image_input", lambda *a, **k: False)
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
 
 
 def test_an_eager_tool_is_published_on_the_first_call_and_runs(monkeypatch, tmp_path, offline_model):

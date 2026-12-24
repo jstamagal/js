@@ -161,7 +161,7 @@ class TurnBudget:
         knows."""
         return max(
             self._resolve_window() or 0,
-            compaction_settings.get_int(self._cfg, "CONTEXT_SIZE", 0),
+            compaction_settings.get_int(self._cfg, "CONTEXT_SIZE") or 0,
         ) or None
 
     async def fit(self, *, phase: str, specs: list[dict], force: bool = False,

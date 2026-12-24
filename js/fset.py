@@ -680,7 +680,7 @@ def to_plain(parts: list[Run]) -> str:
 def to_ansi(parts: list[Run]) -> str:
     """Runs as text with 24-bit colour escapes (`38;2;r;g;b`, never a palette
     index), for stdout, stderr and the scrollback."""
-    if not colour_on():
+    if not any(colour for colour, _text in parts) or not colour_on():
         return to_plain(parts)
     return "".join(_ansi_run(colour, text) for colour, text in parts)
 

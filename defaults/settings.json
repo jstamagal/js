@@ -352,7 +352,7 @@
       "FILE_REQUIRE_READ": false,
       "_WRITE_REQUIRE_OVERWRITE": "on: write() refuses an existing file unless the call sets overwrite.",
       "WRITE_REQUIRE_OVERWRITE": false,
-      "_HELD_WRITE_MIN": "A failed write whose content is at least this many bytes keeps the content in ~/.js/tmp/held, the jail's ~/.js/tmp under -C; write with from_held finishes it. Default: 512.",
+      "_HELD_WRITE_MIN": "A failed write whose content is at least this many bytes keeps the content in ~/.js/tmp/held, or under -C in the jail's private directory; write with from_held finishes it. Default: 512.",
       "HELD_WRITE_MIN": 512,
       "_HELD_TTL": "Seconds a held write content is kept; 0 keeps it until js exits. Default: 86400.",
       "HELD_TTL": 86400,

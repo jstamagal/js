@@ -15,7 +15,9 @@ from turn_driver import config, js, reply
 from js import (
     commit_cli,
     fset,
+    memory,
     messages as msgs,
+    microcompact,
     paths,
     prompt_run,
     repl,
@@ -161,6 +163,24 @@ def test_a_run_counts_only_records_from_its_start(tmp_path):
     assert [(r.model, r.subagent) for r in summary.rows] == [("gpt-5", True)]
     assert summary.tools.calls == 0
     assert summary.resumed
+
+
+def test_a_clearing_counts_no_call_again(tmp_path):
+    """It saves every message after the first cleared result once more: those
+    of the runs before this one, and this run's own."""
+    session = tmp_path / "s" / "session.jsonl"
+    long = "x" * 1000
+    _tool_batch(session, START - 60, [("ok", long + OK), ("bad", long + FAILED)], took=5)
+    _tool_batch(session, START + 10, [("ok", long + OK), ("bad", long + FAILED)], took=5)
+    cfg = config(tmp_path, session_file=session)
+    messages = memory.load_replay_messages(session)
+
+    cleared, _ = microcompact.clear_for_budget(messages, cfg=cfg, trigger={}, over_budget=lambda: True)
+    _tool_batch(session, START + 100, [("ok", OK)], took=2)
+
+    assert cleared == 3
+    summary = session_summary.collect(session, START)
+    assert (summary.tools.calls, summary.tools.failed, summary.tool_s) == (3, 1, 7.0)
 
 
 def _repl(parent: Path):

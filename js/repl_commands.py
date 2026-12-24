@@ -78,15 +78,9 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> Outcome:
     error stops the file and names the line."""
     stack = state.load_stack
     base = stack[-1].parent if stack else Path(getattr(cfg, "project_dir", None) or Path.cwd())
-    path, error = setcmd.load_path(arg, base)
+    path, error = setcmd.load_path(arg, base, stack)
     if error:
         return error
-    if len(stack) >= setcmd.MAX_LOAD_DEPTH:
-        return msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
-    if path in stack:
-        return msgs.LOAD_CYCLE.said(path=path)
-    if not path.is_file():
-        return msgs.LOAD_NOT_FOUND.said(path=path)
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeError) as e:

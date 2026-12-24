@@ -249,7 +249,7 @@ def _bounded_int(raw: Any, default: int, *, minimum: int, maximum: int | None = 
     return min(maximum, value) if maximum is not None else value
 
 
-def _numbered(results: Any, *, url_key: str, body_key: str) -> str:
+def _numbered(results: Any) -> str:
     if not isinstance(results, list):
         return f"ERROR: expected search results to be an array, got {_json_kind(results)}"
     lines: list[str] = []
@@ -257,8 +257,8 @@ def _numbered(results: Any, *, url_key: str, body_key: str) -> str:
         if not isinstance(hit, dict):
             return f"ERROR: expected search result {i} to be an object, got {_json_kind(hit)}"
         title = str(hit.get("title") or "").strip()
-        url = str(hit.get(url_key) or "").strip()
-        body = str(hit.get(body_key) or "").strip()
+        url = str(hit.get("link") or "").strip()
+        body = str(hit.get("snippet") or "").strip()
         lines.append(f"{i}. {title}\n{url}" + (f"\n{body}" if body else ""))
     return "\n\n".join(lines) if lines else "no results"
 
@@ -289,7 +289,7 @@ def serper_search(
     organic = reply.get("organic")
     if organic is None:
         organic = []
-    numbered = _numbered(organic, url_key="link", body_key="snippet")
+    numbered = _numbered(organic)
     if numbered.startswith("ERROR: "):
         return numbered
     box = reply.get("answerBox")

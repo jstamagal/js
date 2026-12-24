@@ -24,6 +24,7 @@ Colour is the format's: `js/fset` gives some entries a coloured glyph.
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import sys
 from collections.abc import Callable
@@ -41,6 +42,12 @@ BANNER = "***"
 
 
 _FORMATTER = Formatter()
+
+
+@functools.cache  # as many as there are messages
+def _fields_of(template: str) -> tuple[tuple[str, str, str | None], ...]:
+    return tuple(dict.fromkeys((name, spec or "", conversion)
+                              for _literal, name, spec, conversion in _FORMATTER.parse(template) if name is not None))
 
 
 def _replace_key_labels(text: str, replacements: dict[str, str]) -> str:
@@ -79,14 +86,10 @@ class Message:
         channel that is not the screen, or that adds the slot itself."""
         return self.template.format(**fields)
 
-    def fields(self) -> list[tuple[str, str, str | None]]:
+    def fields(self) -> tuple[tuple[str, str, str | None], ...]:
         """The entry's fields: each distinct hole of its text, as (name,
         spec, conversion), in the order the text first uses it."""
-        found: list[tuple[str, str, str | None]] = []
-        for _literal, name, spec, conversion in _FORMATTER.parse(self.template):
-            if name is not None and (name, spec or "", conversion) not in found:
-                found.append((name, spec or "", conversion))
-        return found
+        return _fields_of(self.template)
 
     def default_format(self) -> str:
         """The /fset format this entry has when nothing sets one: `%G ` for a
@@ -209,14 +212,16 @@ def _holes(message: Message, fields: dict[str, Any]) -> list[fset.Word]:
     target (`fset.runs`)."""
     values: list[fset.Word] = []
     for name, spec, conversion in message.fields():
-        value = _FORMATTER.get_field(name, (), fields)[0]
+        value = fields[name] if name in fields else _FORMATTER.get_field(name, (), fields)[0]
         if isinstance(value, BaseException) and len(value.args) == 1 and isinstance(value.args[0], Said):
             value = value.args[0]
-        spec = _FORMATTER.vformat(spec, (), fields)
+        if "{" in spec:
+            spec = _FORMATTER.vformat(spec, (), fields)
         if isinstance(value, Said) and conversion is None:
             values.append(_said_runs(value, spec))
             continue
-        value = _FORMATTER.convert_field(value, conversion)
+        if conversion:
+            value = _FORMATTER.convert_field(value, conversion)
         values.append(format(value, spec))
     return values
 
@@ -341,6 +346,14 @@ def duration(seconds: float) -> str:
     if minutes:
         return DURATION_MINUTES.words(m=minutes, s=secs)
     return DURATION_SECONDS.words(s=secs)
+
+
+def size(count: float) -> str:
+    """Bytes in the largest unit they fill: `512 B`, `1.5 KB`, `2.0 GB`."""
+    unit = 0
+    while count >= 1024 and unit < 3:
+        count, unit = count / 1024, unit + 1
+    return (TOOL_SIZE_BYTES, TOOL_SIZE_KILOBYTES, TOOL_SIZE_MEGABYTES, TOOL_SIZE_GIGABYTES)[unit].words(value=count)
 
 
 # ---------------------------------------------------------------------------
@@ -2161,8 +2174,6 @@ CHAT_OPEN_ELSEWHERE = Message("This chat is open in pid {pid}. Close that js fir
 CHAT_READ_ONLY = Message("This chat is open read-only because pid {pid} holds it: nothing from this run is saved to it · chat {path}")
 ROTATE_BAD_AGE = Message("Not an age: {age!r}. Use 30d, >30d, <7d, 12h or 2w.")
 ROTATE_BAD_FORMAT = Message("ROTATE_FORMAT is {format!r}; it takes one of: {formats}.")
-ROTATE_SIZE_BYTES = Message("{count} B", banner=False)
-ROTATE_SIZE = Message("{value:.1f} {unit}", banner=False)
 ROTATE_WOULD = Message("{size:>10}  {path}", banner=False)
 ROTATE_WOULD_SKIP = Message("    in use  {path}", banner=False)
 ROTATE_DRY_SUMMARY = Message("Would rotate {files} files: {before} now, about {after} as {format}, freeing about {freed}.")
@@ -2853,13 +2864,7 @@ CONNECT_TIMED_OUT = "no connection after {seconds:g}s (CONNECT_TIMEOUT)"
 
 RESPONSES_STREAM_FAILED = Message("OpenAI Responses stream failed", banner=False)
 
-SAMPLING_SAMPLING_MUST_BE_A_NUMBER = Message("sampling.{key} must be a number", banner=False)
-
 SAMPLING_SAMPLING_MUST_BE_A_FINITE_NUMBER = Message("sampling.{key} must be a finite number", banner=False)
-
-SAMPLING_SAMPLING_MUST_BE_AN_INTEGER = Message("sampling.{key} must be an integer", banner=False)
-
-SAMPLING_MUST_BE_A_LIST_OF_STRINGS = Message("sampling.{key} must be a JSON list of strings", banner=False)
 
 EVENT_HANDLER_COMMAND_UNSUPPORTED = Message("unsupported event handler command: {value}", banner=False)
 
@@ -2915,11 +2920,13 @@ SETTING_VALUE_SECRET = Message("<set>", banner=False)
 
 EVENT_HANDLER_REGISTERED = Message("on {prefix}{event} = {handler}", banner=False)
 
-TOOL_SIZE_BYTES = Message("{count} B", banner=False)
+TOOL_SIZE_BYTES = Message("{value} B", banner=False)
 
 TOOL_SIZE_KILOBYTES = Message("{value:.1f} KB", banner=False)
 
 TOOL_SIZE_MEGABYTES = Message("{value:.1f} MB", banner=False)
+
+TOOL_SIZE_GIGABYTES = Message("{value:.1f} GB", banner=False)
 
 COUNT_ONE = Message("{number} {noun}", banner=False)
 

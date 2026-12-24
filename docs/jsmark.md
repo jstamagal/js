@@ -566,7 +566,7 @@ file names the machine, its user or a path in their home.
 
 - REPL Mark's Demo test opens and closes `/demo` and `/demo colors`, not
   each group separately or a redraw after a setting change.
-- Tab completion of agent, model, session and skill names, and of `/window`
+- Tab completion of session and skill names, and of `/window`
   ops: no command declares that completion (`Command.complete`), so there is
   nothing to time.
 - `/help` on every command: `/help VERB` prints the whole command list (help

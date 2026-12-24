@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import context_budget, context_window, imagefit, jail, media, messages as msgs, pastes
+from .capped_process import utf8_end
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -304,7 +305,7 @@ def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> 
     character is at most four bytes, which bounds the search."""
 
     def head(n: int) -> bytes:
-        return _strip_incomplete_utf8_tail(data[:n])
+        return data[:utf8_end(data[:n])]
 
     def cost(n: int) -> int:
         kept = head(n)
@@ -335,27 +336,11 @@ def _resolve_path(raw_path: str, cwd: Path) -> Path:
     return path.resolve() if jail.active() is None else jail.named(path)
 
 
-def _strip_incomplete_utf8_tail(data: bytes) -> bytes:
-    """Drop a partial multibyte UTF-8 sequence left dangling at the end of a
-    byte-limited read, so a codepoint split across the read boundary doesn't make
-    valid UTF-8 look like binary."""
-    for back in range(1, 4):
-        if back > len(data):
-            break
-        b = data[-back]
-        if b < 0x80:            # plain ascii tail byte, nothing in progress
-            break
-        if b >= 0xC0:           # lead byte: it starts an N-byte sequence
-            need = 4 if b >= 0xF0 else 3 if b >= 0xE0 else 2
-            return data[: -back] if back < need else data
-    return data
-
-
 def _looks_text(data: bytes) -> bool:
     if b"\x00" in data:
         return False
     try:
-        _strip_incomplete_utf8_tail(data).decode("utf-8")
+        data[:utf8_end(data)].decode("utf-8")
     except UnicodeDecodeError:
         return False
     return True

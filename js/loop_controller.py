@@ -139,10 +139,18 @@ def _stop_child(child: subprocess.Popen) -> None:
                 time.sleep(0.2)
 
 
-def run(argv: list[str], limit: str, *, prompt: str | None,
-        child_command: list[str] | None = None, settings: dict | None = None,
-        while_looping: bool = False, stdin_data: bytes | None = None,
-        relay: Callable[[Iterable[str]], None] | None = None) -> int:
+def run(argv: list[str], limit: str, **options) -> int:
+    """`_repeat`, which SIGTERM and SIGHUP stop as ^C does, and the run it is at."""
+    from . import console
+
+    with console.stopped_like_ctrl_c():
+        return _repeat(argv, limit, **options)
+
+
+def _repeat(argv: list[str], limit: str, *, prompt: str | None,
+            child_command: list[str] | None = None, settings: dict | None = None,
+            while_looping: bool = False, stdin_data: bytes | None = None,
+            relay: Callable[[Iterable[str]], None] | None = None) -> int:
     """Repeat ``argv`` as fresh runs up to ``limit``. A run that ends on HALT
     ends the loop. A run that ends on LOOP makes subsequent runs open a new
     session. With ``while_looping``, the first run already follows a LOOP and

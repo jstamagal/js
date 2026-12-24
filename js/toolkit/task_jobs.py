@@ -60,7 +60,7 @@ from .. import (
     swarm,
     usage,
 )
-from ..text_bytes import byte_size, cap_text, elide
+from ..text_bytes import byte_size, cap_text, elide, elide_words
 from . import subagent_budget, subagent_gate
 
 if TYPE_CHECKING:
@@ -87,13 +87,7 @@ def task_label(text: str) -> str:
     ellipsis."""
     lines = (" ".join(line.split()) for line in control_sequences.clean(str(text)).splitlines())
     line = next((line for line in lines if line), "")
-    if len(line) <= LABEL_COLUMNS:
-        return line
-    cut = line[:LABEL_COLUMNS - 1]
-    if " " in cut and line[LABEL_COLUMNS - 1] != " ":
-        cut = cut.rsplit(" ", 1)[0]
-    return cut.rstrip(" ,.;:-") + "…"
-
+    return elide_words(line, LABEL_COLUMNS)
 
 
 def agent_name(handle: str, path: str, agent: str = "") -> str:
@@ -728,8 +722,7 @@ def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agen
     # Each sits on the bus from the start, beside the agent that
     # started it, so a message reaches it even while it is queued.
     up = board.seat_of(context)
-    live = _settings.live_bool_setting(
-        getattr(context.config, "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
+    live = _settings.knob(getattr(context.config, "settings", None), "SUBAGENT_BOARD_LIVE")
     for worker in job.workers:
         worker.seat = board.join(up, worker.handle, live=live)
     if parent is None:

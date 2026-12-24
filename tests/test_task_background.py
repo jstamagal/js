@@ -746,7 +746,7 @@ def test_a_stopped_prompt_run_ends_its_subagents_first(monkeypatch, tmp_path, se
     ended: list[str] = []
     jobs: list[task_jobs.TaskJob] = []
     signal.signal(signal.SIGHUP, signal.SIG_DFL)  # `nohup` has it ignored
-    monkeypatch.setattr(console, "end_after_hangup", lambda: None)
+    monkeypatch.setattr(console, "end_within_limit", lambda: None)
 
     async def worker(idx, total, item, *args, **kwargs):
         if len(jobs[0].workers) == idx:

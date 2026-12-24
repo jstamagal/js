@@ -61,7 +61,7 @@ def install_context_window_overrides(cfg: Config) -> None:
     OUTPUT_TOKENS_MAX, and wins — it names the model actually running.
     CONTEXT_SIZE_PER_MODEL is the multi-model map.
     """
-    overrides = dict(compaction_settings.get(cfg, "CONTEXT_SIZE_PER_MODEL", None) or {})
+    overrides = dict(compaction_settings.get(cfg, "CONTEXT_SIZE_PER_MODEL") or {})
     explicit = getattr(cfg, "model_context_window", None)
     if explicit:
         key = f"{cfg.provider_id}/{cfg.model}" if cfg.provider_id else cfg.model
@@ -118,7 +118,7 @@ def thresholds(cfg: Config) -> tuple[float, float, float]:
 def configured_context_window(cfg: Config, resolve_window: Any) -> int:
     """One configured window for the banner and both compaction triggers:
     CONTEXT_SIZE, else the resolved window, else CONTEXT_SIZE_UNKNOWN."""
-    window = compaction_settings.get_int(cfg, "CONTEXT_SIZE", 0) or int(resolve_window() or 0)
+    window = compaction_settings.get_int(cfg, "CONTEXT_SIZE") or int(resolve_window() or 0)
     return window if window > 0 else compaction_settings.get_int(cfg, "CONTEXT_SIZE_UNKNOWN")
 
 

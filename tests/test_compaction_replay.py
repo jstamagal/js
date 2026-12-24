@@ -8,7 +8,7 @@ import pytest
 from test_compaction_breaker_and_cache import _config, _turn
 from turn_driver import reply
 
-from js import compaction, compaction_summary, context_window, model_client, runtime
+from js import compaction, compaction_summary, context_window, model_client, model_metadata
 from js.toolkit import ToolContext
 
 BODY = "HEAD" + "y" * 10_000 + "TAIL"
@@ -19,7 +19,7 @@ SUMMARY = f"SUMMARY\n{HEADING}\n- Retain the decision to fix a.py"
 @pytest.fixture(autouse=True)
 def offline_metadata(monkeypatch):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
 
 
 def _history() -> list[dict]:

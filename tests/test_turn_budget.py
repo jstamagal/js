@@ -22,6 +22,7 @@ from js import (
     messages as msgs,
     microcompact,
     model_client,
+    model_metadata,
     runtime,
 )
 from js.toolkit import ToolContext
@@ -33,7 +34,7 @@ from js.turn_budget import TurnBudget, TurnConvo
 @pytest.fixture(autouse=True)
 def offline_metadata(monkeypatch):
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
 
 
 def _overflow():

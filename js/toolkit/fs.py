@@ -698,23 +698,27 @@ def remove(path: str, context: ToolContext | None = None) -> str:
 
 
 def _changed_lines(old: str, new: str) -> tuple[int, list[str], list[str], difflib.SequenceMatcher]:
-    """What a diff of ``old`` and ``new`` has to look at: how many lines both
-    start with that are left out, the lines of each from there to where they
-    are the same again, three lines of context on either side, and the
-    matcher of the two."""
-    start = shared_prefix(old, new)
-    start = old.rfind("\n", 0, start) + 1
+    """What a diff of ``old`` and ``new`` shows: how many lines both start with
+    that are left out, the lines of each from there to where they are the same
+    again, three lines of context on either side, and the matcher of the two.
+    A line added beside its equal, or gone from there, is the later one."""
+    grown = len(new) - len(old)
+    same = old.rfind("\n", 0, shared_prefix(old, new)) + 1
+    after = len(old) - shared_suffix(old, new, min(len(old), len(new)) - same)
+    if {old[max(same, after - 1):after], new[max(same, after + grown - 1):after + grown]} - {"", "\n"}:
+        after = old.find("\n", after) + 1 or len(old)
+    start, end = same, after
     for _ in range(3):
         start = old.rfind("\n", 0, max(0, start - 1)) + 1
-    end = len(old) - shared_suffix(old, new, min(len(old), len(new)) - start)
-    for _ in range(4):
         end = old.find("\n", end) + 1 or len(old)
     # File lines end at LF, CRLF or CR; Unicode separators remain content.
-    old_lines, new_lines = (
+    lead, gone, come, tail = (
         [line.decode() for line in text.encode().splitlines(keepends=True)]
-        for text in (old[start:end], new[start:len(new) - (len(old) - end)]))
-    return (file_bytes.count_lines(old[:start].encode()), old_lines, new_lines,
-            difflib.SequenceMatcher(None, old_lines, new_lines))
+        for text in (old[start:same], old[same:after], new[same:after + grown], old[after:end]))
+    # Numbers stand for the context, so no changed line is matched with it.
+    a, b = ([*range(len(lead)), *lines, *range(-len(tail), 0)] for lines in (gone, come))
+    return (file_bytes.count_lines(old[:start].encode()), lead + gone + tail, lead + come + tail,
+            difflib.SequenceMatcher(None, a, b))
 
 
 def _render_diff(first: int, old: list[str], new: list[str], matcher: difflib.SequenceMatcher,
