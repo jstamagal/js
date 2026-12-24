@@ -160,6 +160,8 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
     inside = (cwd or Path.cwd()).resolve(strict=False) / FILENAME if jailed else None
     applied: list[Path] = []
     for path in candidate_files(cwd, settings=settings):
+        if path == inside and not path.resolve().is_relative_to(path.parent):
+            continue    # a link out, which a jailed program may have made
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:

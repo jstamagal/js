@@ -295,7 +295,7 @@ def _discover_layers(visible: tuple[Layer, ...]) -> dict[str, ToolRecord]:
 def _read_record(layer: Layer, path: Path) -> ToolRecord:
     record = ToolRecord(path.stem, path, layer.label)
     try:
-        record.text = path.read_text(encoding="utf-8")
+        record.text = _jail.named(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         record.error = f"unreadable: {exc}"
         return record
@@ -367,11 +367,12 @@ def write_revision(
     if not _jail_writes(layer):
         return (f"ERROR: {layer.directory} is outside the jail (js -C {_jail.active().root}), "
                 "so this run cannot save there")
-    directory, label = layer.directory, layer.label
+    label = layer.label
     try:
+        directory = _jail.named(layer.directory)
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return f"ERROR: could not create {directory}: {exc}"
+        return f"ERROR: could not create {layer.directory}: {exc}"
     target = directory / f"{name}.py"
 
     # Read the file we are about to write, not discover()'s view of it. discover()
@@ -444,7 +445,7 @@ def restore(cwd: Path, name: str, revision: int, *, scope: str = "", model: str 
         have = ", ".join(f"r{n}" for n in available) or "none"
         return f"ERROR: no revision {revision} of {name!r}; restorable: {have}"
     try:
-        text = archive.read_text(encoding="utf-8")
+        text = _jail.named(archive).read_text(encoding="utf-8")
     except OSError as exc:
         return f"ERROR: could not read {archive}: {exc}"
     body = _HEADER.sub("", text).strip()

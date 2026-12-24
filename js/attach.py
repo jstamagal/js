@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import context_budget, context_window, imagefit, media, messages as msgs, pastes
+from . import context_budget, context_window, imagefit, jail, media, messages as msgs, pastes
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -218,8 +218,8 @@ def _prepare_attachment(
     if isinstance(raw_path, pastes.Image):
         return _prepare_bytes(raw_path, Path(raw_path), raw_path.content, cfg, room=room)
 
-    path = _resolve_path(raw_path, cwd or Path.cwd())
     try:
+        path = _resolve_path(raw_path, cwd or Path.cwd())
         info = path.stat()
     except OSError as exc:
         if not missing_ok:
@@ -232,7 +232,7 @@ def _prepare_attachment(
     if not stat.S_ISREG(info.st_mode):
         raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
     try:
-        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as fh:
+        with open(path, "rb", opener=lambda _name, flags: jail.opener(path, flags | os.O_NONBLOCK)) as fh:
             opened = os.fstat(fh.fileno())
             if not stat.S_ISREG(opened.st_mode):
                 raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
@@ -332,7 +332,7 @@ def _resolve_path(raw_path: str, cwd: Path) -> Path:
     path = Path(os.path.expanduser(raw_path))
     if not path.is_absolute():
         path = cwd / path
-    return path.resolve()
+    return path.resolve() if jail.active() is None else jail.named(path)
 
 
 def _strip_incomplete_utf8_tail(data: bytes) -> bytes:

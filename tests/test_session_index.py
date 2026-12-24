@@ -6,6 +6,10 @@ Every test runs in the tmp HOME the conftest installs."""
 from __future__ import annotations
 
 import json
+import os
+import random
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -14,6 +18,7 @@ import pytest
 
 from js import (
     memory as M,
+    paths,
     session_binary,
     session_index,
     session_store,
@@ -68,6 +73,78 @@ def test_every_write_keeps_the_index_entry_current_without_a_reparse(tmp_path, m
     assert entry["cwd"] == str((tmp_path / "proj").resolve())
     assert entry["replied"] is True
     assert entry["models"] == ["deepseek-v4-flash"]
+
+
+def _stored(path: Path) -> tuple:
+    with sqlite3.connect(session_index.db_path()) as connection:
+        return connection.execute("SELECT info, rows, text, lines, size FROM sessions JOIN docs ON docs.rowid = sessions.id "
+                                  "WHERE path = ?", (_key(path),)).fetchone()
+
+
+def _write_a_step(path: Path, dice: random.Random, step: int) -> None:
+    live = M.load_replay_messages(path)
+    match dice.randrange(8):
+        case 0 if live:
+            M.append_mark(path, f"rollback_to:{dice.randrange(len(live))}")
+        case 1:
+            append_title(path, f"title {step}")
+        case 2:
+            _call(path, "look", f"ls {step}", "out", f"c{step}")
+        case 3:
+            M.append_message(path, {"role": "system", "content": "said by nobody"})
+        case _:
+            _say(path, f"word{step} \u00fc\u4e00", f"reply{step}\n second line")
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_an_entry_made_in_pieces_is_the_entry_made_whole(tmp_path, seed):
+    settings.bind_live_settings({"SESSION_TEXT_AUTO_REFRESH": True})
+    dice = random.Random(seed)
+    path = _session(tmp_path / "proj")
+    for step in range(40):
+        _write_a_step(path, dice, step)
+        if dice.random() < 0.2:
+            session_text._parsed.clear()    # another js goes on
+        if dice.random() < 0.4:
+            session_index.catch_up()
+            assert _stored(path) == (*session_index.entry(session_text.parse(path)), path.stat().st_size), step
+
+
+def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path):
+    path = _session(tmp_path / "proj")
+    append_title(path, "before")
+    assert session_text.title_shown(path) == "before"
+    shown = []
+    with session_text._entry(path).lock:
+        session_store.append(path, {"kind": "title", "ts": 1.0, "title": "after"})
+        drawing = threading.Thread(target=lambda: shown.append(session_text.title_shown(path)), daemon=True)
+        drawing.start()
+        drawing.join(10)
+    assert shown == ["before"] and session_text.title_shown(path) == "after"
+
+
+def test_a_piece_is_not_added_to_an_entry_another_js_made_since(tmp_path):
+    path = _session(tmp_path / "proj")
+    _say(path, "first", "one")
+    session_index.catch_up()
+    transcript = session_text.current(path)
+    size, count = path.stat().st_size, transcript.count
+    _say(path, "second", "two")
+    piece = session_index.entry(session_text.parse(path), after=count)
+    session_index.store(path, session_index.entry(session_text.parse(path)), size=path.stat().st_size, mtime_ns=1)
+    before = _stored(path)
+    assert not session_index.store(path, piece, size=path.stat().st_size, mtime_ns=2, onto=size)
+    assert _stored(path) == before
+
+
+def test_js_leaves_no_log_beside_the_index(tmp_path):
+    path = _session(tmp_path / "proj")
+    _say(path, "first", "one")
+    session_index.close()
+    script = ("from js import loading; loading.start(); from js import session_index; "
+              "session_index.catch_up()")
+    subprocess.run([sys.executable, "-c", script], env={**os.environ, "JS_HOME": str(paths.home())}, check=True)
+    assert [file.name for file in session_index.db_path().parent.glob("sessions.sqlite*")] == ["sessions.sqlite"]
 
 
 def test_the_picker_model_tracks_a_switch_before_the_next_reply(tmp_path):
@@ -366,7 +443,7 @@ def test_corrupt_mid_walk_after_a_cached_connection_recovers_once(tmp_path):
     path = tmp_path / "sessions.sqlite"
     calls = []
 
-    def fail_once():
+    def fail_once(_changes):
         calls.append(1)
         if len(calls) == 1:
             raise _Corrupt("injected corrupt mid-walk")

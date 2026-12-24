@@ -869,16 +869,9 @@ def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentW
     return shown.busy() if shown is not None else sup.turn_active()
 
 
-@functools.lru_cache(maxsize=16)
-def _title_at(session_file: Path, stamp: tuple[int, int] | None) -> str | None:
-    """The chat's /name title in its file as it is at ``stamp``: the top bar
-    asks for it on every repaint."""
-    return None if stamp is None else session_catalog.session_title(session_file)
-
-
 def _top_title(session_file: Path) -> str | None:
     """What the top bar shows as the chat's title: without one, why js could write none."""
-    title = _title_at(session_file, _paths.file_stamp(session_file))
+    title = session_text.title_shown(session_file)
     if title is None and (reason := chat_title.failure(session_file)):
         return msgs.TOPBAR_NO_TITLE.line(reason=reason)
     return title

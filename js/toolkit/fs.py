@@ -540,7 +540,7 @@ def _read_streamed_lines(target: Path, size: int, start: int, last: int, numbere
     held whole. Lines end at LF, CRLF or CR, as in the whole-file reader. The
     read records no coverage: the file is never hashed."""
     try:
-        with open(target, "rb") as handle:
+        with target.open("rb") as handle:
             before, data = file_bytes.read_lines(handle, start, last)
             more = bool(handle.read(1))
     except OSError as exc:
@@ -686,10 +686,11 @@ def remove(path: str, context: ToolContext | None = None) -> str:
         return f"ERROR: no such path: {target}"
     context.changed(target)
     try:
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
+        with jail.pinned(target) as at:
+            if at.is_dir() and not at.is_symlink():
+                shutil.rmtree(at)
+            else:
+                at.unlink()
     except OSError as exc:
         return f"ERROR: {exc}"
     _view(path=str(target))

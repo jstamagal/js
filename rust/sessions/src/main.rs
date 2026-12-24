@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::settings::{Settings, Sort, Theme};
 
 const USAGE: &str = "usage: js-sessions stale|list|query|pick --home DIR [--cwd DIR] [--user-home DIR] \
-[--query TEXT] [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS]";
+[--query TEXT] [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS] [--catching-up]";
 
 struct Args {
     mode: String,
@@ -33,6 +33,7 @@ struct Args {
     settings: Settings,
     theme: Theme,
     now: f64,
+    catching_up: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -42,10 +43,11 @@ fn parse_args() -> Result<Args, String> {
         return Err(USAGE.into());
     }
     let mut values: HashMap<String, String> = HashMap::new();
-    let mut all = false;
+    let (mut all, mut catching_up) = (false, false);
     while let Some(flag) = argv.next() {
         match flag.as_str() {
             "--all" => all = true,
+            "--catching-up" => catching_up = true,
             "--home" | "--cwd" | "--user-home" | "--query" | "--sort" | "--settings" | "--theme" | "--now" => {
                 let value = argv.next().ok_or_else(|| format!("{flag} needs a value"))?;
                 values.insert(flag, value);
@@ -87,6 +89,7 @@ fn parse_args() -> Result<Args, String> {
         settings,
         theme,
         now,
+        catching_up,
     })
 }
 
@@ -143,7 +146,8 @@ fn run() -> Result<(), String> {
         }
         _ => {
             let connection = index::open(&args.home)?;
-            let sessions = index::sessions(&connection, &resolved, &root.to_string_lossy())?;
+            let sessions_root = root.to_string_lossy();
+            let sessions = index::sessions(&connection, &resolved, &sessions_root)?;
             let mut settings = args.settings.clone();
             if let Some(sort) = args.sort.filter(|s| *s != Sort::Match) {
                 settings.sort = sort;
@@ -158,7 +162,8 @@ fn run() -> Result<(), String> {
                 &args.query,
                 &connection,
             );
-            let choice = tui::run(picker, &connection, args.home.clone(), &args.theme)?;
+            let choice =
+                tui::run(picker, connection, args.home.clone(), &sessions_root, &args.theme, args.catching_up)?;
             print(&choice)
         }
     }
