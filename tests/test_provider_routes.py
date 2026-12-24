@@ -23,7 +23,7 @@ from pathlib import Path
 import ai.types.messages
 import pytest
 
-from js import history_record, logins, model_client, providers, routing
+from js import chat_completions, history_record, logins, model_client, providers, routing
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "provider_routes.json"
 BASE = "https://endpoint.example/v1"
@@ -86,7 +86,7 @@ def _wire_name(provider_id: str | None) -> str:
 
 def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> dict | str:
     """The SDK provider id `resolve_model` asks the SDK for and the protocol
-    it hands it, or the error it raises."""
+    it hands it, or js's own chat-completions provider, or the error it raises."""
     asked: list[str] = []
     get_provider = model_client.ai.get_provider
 
@@ -102,6 +102,9 @@ def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> d
         return f"error: {type(exc).__name__}"
     finally:
         model_client.ai.get_provider = get_provider
+    if isinstance(model.provider, chat_completions.ChatProvider):
+        return {"sdk": "openai", "protocol": "ChatProvider", "reasoning_content": model.provider.reasoning_content,
+                "reasoning_blocks": model.provider.reasoning_blocks}
     protocol = model.provider.protocol_override
     out: dict = {"sdk": asked[-1], "protocol": type(protocol).__name__ if protocol is not None else None}
     for flag in ("reasoning_blocks", "explicit_prompt_cache"):
@@ -146,8 +149,7 @@ def _kinds(observed: dict) -> dict[str, str]:
         kinds["resolve_model"] = {
             "AnthropicThinkingProtocol": "anthropic",
             "ResponsesProtocol": "responses",
-            "ReasoningContentProtocol": "chat",
-            "ChatCompletionsProtocol": "chat",
+            "ChatProvider": "chat",
         }.get(resolved["protocol"], resolved["sdk"])
     route = observed["route"]
     kinds["route"] = ("anthropic" if route["anthropic_wire"]

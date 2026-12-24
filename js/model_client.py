@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 import ai
@@ -30,6 +31,7 @@ from ai.providers.anthropic.provider import AnthropicCompatibleProvider
 from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import (
+    chat_completions,
     debug_trace,
     owning_loop,
     paranoid,
@@ -134,8 +136,8 @@ def resolve_model(
     provider_api_key: str | None,
     provider_headers: dict[str, str] | None = None,
     request_defaults: dict[str, str] | None = None,
-) -> ai.Model:
-    """Return an `ai.Model`, optionally bound to an explicit js provider.
+) -> ai.models.ModelLike:
+    """Return a model, optionally bound to an explicit js provider.
 
     ``provider_id`` is a user-facing js id; `routing.resolve_wire` translates
     it to the SDK and protocol, and the model id is passed through verbatim.
@@ -162,33 +164,24 @@ def resolve_model(
 
     # Folds names that differ only in case: the last one is sent.
     headers = _without_framing(with_extra_headers(None, provider_headers))
-    # ai>=0.2.1 flipped the openai SDK's default wire to the Responses API; every
-    # chat-completions endpoint js targets through the openai SDK (opencode-go,
-    # mimo, ollama, llama.cpp, custom OpenAI-compatible bases) 404s on /responses.
-    # Pin chat-completions for those; only the explicit Responses transport keeps
-    # the new default.
+    route_headers = tuple(sorted((name.lower(), value) for name, value in headers.items()))
+    client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
+    client = _shared_http_client(client_key)
+    headers = _without_framing(with_extra_headers(request_defaults, headers))
+    api_key = providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key)
+    if wire.chat_completions:
+        return SimpleNamespace(id=model_id, provider=chat_completions.ChatProvider(
+            base_url=provider_base_url, api_key=api_key, headers=headers, http_client=client,
+            reasoning_content=wire.reasoning_content,
+            # Only a CLIProxyAPI route sends `reasoning_blocks`: its plugin
+            # takes them; a direct endpoint would not know the field.
+            reasoning_blocks=wire.reasoning_content and wire.transport == "cliproxyapi"))
     protocol = None
     if wire.sdk == "anthropic":
         protocol = stream_protocols.AnthropicThinkingProtocol(explicit_prompt_cache=wire.provider_id != "anthropic")
     elif wire.responses:
         protocol = stream_protocols.ResponsesProtocol()
-    elif wire.sdk == "openai":
-        protocol = (
-            # Only a CLIProxyAPI route sends `reasoning_blocks`: its plugin
-            # takes them; a direct endpoint would not know the field.
-            stream_protocols.ReasoningContentProtocol(reasoning_blocks=wire.transport == "cliproxyapi")
-            if wire.reasoning_content
-            else stream_protocols.ChatCompletionsProtocol()
-        )
-    route_headers = tuple(sorted((name.lower(), value) for name, value in headers.items()))
-    client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
-    client = _shared_http_client(client_key)
-    settings = {
-        "base_url": provider_base_url,
-        "api_key": providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key),
-        "headers": _without_framing(with_extra_headers(request_defaults, headers)) or None,
-        "protocol": protocol,
-    }
+    settings = {"base_url": provider_base_url, "api_key": api_key, "headers": headers or None, "protocol": protocol}
     provider = ai.get_provider(wire.sdk, client=client, **settings)
     if not provider.api_key and client is not None:
         # ai streams from a provider with no key only through an SDK client the
@@ -224,7 +217,9 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
     clients = _shared_clients.setdefault(loop, {})
     client = clients.get(key)
     if client is None or client.is_closed:
-        client = clients[key] = load(sdk).DefaultAsyncHttpxClient()
+        # The openai SDK's own client is this one: it is not imported for it.
+        client = clients[key] = (chat_completions.new_http_client() if sdk == "openai"
+                                 else load(sdk).DefaultAsyncHttpxClient())
     return client
 
 
@@ -233,11 +228,11 @@ def load_sdk_in_background(provider_id: str | None, provider_base_url: str | Non
     a thread of its own. The import is a few hundred milliseconds the first
     call would otherwise spend; a REPL has them while its operator types."""
     try:
-        sdk = routing.resolve_wire(provider_id, base_url=provider_base_url).sdk
+        wire = routing.resolve_wire(provider_id, base_url=provider_base_url)
     except Exception:  # noqa: BLE001 - the call itself reports a route that does not resolve
         return
-    if sdk in ("openai", "anthropic"):
-        threading.Thread(target=load, args=(sdk,), daemon=True, name="sdk-import").start()
+    if wire.sdk in ("openai", "anthropic") and not wire.chat_completions:
+        threading.Thread(target=load, args=(wire.sdk,), daemon=True, name="sdk-import").start()
 
 
 async def close_shared_http_clients() -> None:
@@ -300,6 +295,8 @@ def _sdk_client(model: ai.Model) -> Any:
 
 def _http_client(model: ai.Model) -> Any:
     """The provider's HTTP client when it exposes per-request event hooks."""
+    if isinstance(model.provider, chat_completions.ChatProvider):
+        return model.provider.http_client
     sdk_client = _sdk_client(model)
     if sdk_client is not None:
         return sdk_client._client
@@ -345,7 +342,8 @@ async def _open_stream(
                 params = replace(params, extra_headers={**extra_headers, **omissions})
         http_client = _http_client(model)
         if http_client is not None:
-            headers = dict(getattr(model.provider, "headers", None) or {})
+            # js.chat_completions lays its own.
+            headers = {} if sdk_client is None else dict(getattr(model.provider, "headers", None) or {})
             await cleanup.enter_async_context(stream_transport.own_responses(
                 http_client, call,
                 on_request=on_request, on_bytes=on_bytes,
@@ -393,7 +391,7 @@ async def _stream_async(
     # completions that is when the reply is (`stream_model_async`).
     thoughts: dict[str, list[str]] = {}
     claude = isinstance(model.provider, AnthropicCompatibleProvider)
-    collected = stream_protocols.reasoning_blocks_sink.get()
+    collected = chat_completions.reasoning_blocks_sink.get()
 
     def sent() -> None:
         if first_byte:
@@ -669,8 +667,8 @@ async def _stream_with_model(
         str(getattr(model.provider, "base_url", None) or provider_base_url or provider_id or "ai-gateway"),
         "/".join(filter(None, (provider_id, model_id))),
     )
-    collected = stream_protocols.ReasoningBlocks()
-    blocks_token = stream_protocols.reasoning_blocks_sink.set(collected)
+    collected = chat_completions.ReasoningBlocks()
+    blocks_token = chat_completions.reasoning_blocks_sink.set(collected)
     try:
         result = await _stream_async(
             model=model,
@@ -706,7 +704,7 @@ async def _stream_with_model(
             raise friendly from exc
         raise
     finally:
-        stream_protocols.reasoning_blocks_sink.reset(blocks_token)
+        chat_completions.reasoning_blocks_sink.reset(blocks_token)
 
 
 def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> ModelStreamResult:

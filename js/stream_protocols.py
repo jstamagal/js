@@ -1,8 +1,7 @@
-"""The wire protocols a model's stream is read through: reasoning blocks kept as they arrive, Anthropic thinking and redacted thinking, reasoning_content, and a Responses stream checked as it goes."""
+"""The wire protocols of the models js reaches through a provider SDK: Anthropic thinking and redacted thinking, and a Responses stream checked as it goes. Chat completions are js.chat_completions."""
 
 from __future__ import annotations
 
-import contextvars
 import uuid
 from contextlib import aclosing, asynccontextmanager
 from types import SimpleNamespace
@@ -10,197 +9,15 @@ from typing import Any, Literal
 
 import ai
 import ai.types.messages
-from ai.providers import history_utils
 from ai.providers.anthropic.protocol import AnthropicMessagesProtocol
-from ai.providers.openai.protocol import OpenAIChatCompletionsProtocol, OpenAIResponsesProtocol
+from ai.providers.openai.protocol import OpenAIResponsesProtocol
 
 from . import messages as msgs
-from .history_record import JS_METADATA_KEY, valid_reasoning_blocks
-
-# The fields of a reasoning block a stream sends in fragments.
-_REASONING_BLOCK_STRINGS = ("thinking", "signature", "data")
 
 
 def _field(obj: Any, name: str) -> Any:
     """``obj[name]`` for a dict, else the attribute (a pydantic extra is one)."""
     return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
-
-
-class ReasoningBlocks:
-    """Collects `reasoning_blocks` from a chat-completions reply: fragments
-    in stream deltas joined by index like tool-call deltas, or the whole list
-    on a non-streaming message."""
-
-    def __init__(self) -> None:
-        self._parts: dict[int, dict[str, Any]] = {}
-        self._whole: list[dict[str, Any]] | None = None
-
-    def observe(self, chunk: Any) -> None:
-        choices = _field(chunk, "choices")
-        if not choices:
-            return
-        choice = choices[0]
-        for fragment in _field(_field(choice, "delta"), "reasoning_blocks") or ():
-            self._add(fragment)
-        whole = _field(_field(choice, "message"), "reasoning_blocks")
-        if isinstance(whole, list):
-            self._whole = [{k: v for k, v in dict(b).items() if k != "index"} for b in whole if isinstance(b, dict)]
-
-    def _add(self, fragment: Any) -> None:
-        if not isinstance(fragment, dict):
-            return
-        index = fragment.get("index", 0)
-        block = self._parts.setdefault(index if isinstance(index, int) else 0, {})
-        for key, value in fragment.items():
-            if key == "index":
-                continue
-            if key in _REASONING_BLOCK_STRINGS and isinstance(value, str):
-                block[key] = block.get(key, "") + value
-            else:
-                block.setdefault(key, value)
-
-    @property
-    def later(self) -> bool:
-        """Whether the reply is past its first block."""
-        return len(self._parts) > 1
-
-    def blocks(self) -> list[dict[str, Any]] | None:
-        if self._whole is not None:
-            return valid_reasoning_blocks(self._whole)
-        return valid_reasoning_blocks([self._parts[i] for i in sorted(self._parts)])
-
-
-# The collector of the `stream_model_async` call running in this context.
-reasoning_blocks_sink: contextvars.ContextVar[ReasoningBlocks | None] = contextvars.ContextVar(
-    "js_reasoning_blocks_sink", default=None,
-)
-
-
-class _ObservedStream:
-    """An SDK chunk stream that shows each chunk to ``sink`` on the way past."""
-
-    def __init__(self, stream: Any, sink: ReasoningBlocks) -> None:
-        self._stream = stream
-        self._sink = sink
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._stream, name)
-
-    async def __aiter__(self):
-        async for chunk in self._stream:
-            self._sink.observe(chunk)
-            yield chunk
-
-
-def _chunk_texts(parts: Any) -> str:
-    """The text of a list of `{"type": "text", "text": ...}` chunks."""
-    if isinstance(parts, str):
-        return parts
-    return "".join(_field(p, "text") or "" for p in parts or () if _field(p, "type") == "text")
-
-
-class _FlatContentStream:
-    """A chat-completions chunk stream whose `delta.content` is a list of typed
-    chunks (Mistral reasoning: `[{"type": "thinking", "thinking": [...]},
-    {"type": "text", ...}]`) turned into the string the SDK reads, with the
-    thinking moved to `reasoning_content`."""
-
-    def __init__(self, stream: Any) -> None:
-        self._stream = stream
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._stream, name)
-
-    async def __aiter__(self):
-        async for chunk in self._stream:
-            for choice in _field(chunk, "choices") or ():
-                delta = _field(choice, "delta")
-                content = _field(delta, "content")
-                if not isinstance(content, list):
-                    continue
-                thinking = "".join(_chunk_texts(_field(p, "thinking")) for p in content
-                                   if _field(p, "type") == "thinking")
-                delta.content = _chunk_texts(content) or None
-                if thinking:
-                    setattr(delta, "reasoning_content", (_field(delta, "reasoning_content") or "") + thinking)
-            yield chunk
-
-
-class ChatCompletionsProtocol(OpenAIChatCompletionsProtocol):
-    """Chat completions that also reads `content` sent as a list of typed chunks."""
-
-    protocol_class_id: Literal["js_chat_completions"] = "js_chat_completions"
-
-    def _entries(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> list[dict[str, Any]]:
-        """The request's `messages`, from the ones the SDK made of ``messages``."""
-        return entries
-
-    def _observed(self, response: Any) -> Any:
-        """The client's response, on its way to the SDK."""
-        return response
-
-    def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
-        async def create(**api_kwargs: Any):
-            # The messages are plain JSON already, so they go in the part of
-            # the body the client sends as it is: a typed argument is walked
-            # field by field, which for a long history takes longer than
-            # everything else js does for the request.
-            body = {"messages": self._entries(api_kwargs.pop("messages"), messages),
-                    **(api_kwargs.pop("extra_body", None) or {})}
-            response = self._observed(await client.chat.completions.create(messages=[], extra_body=body, **api_kwargs))
-            return _FlatContentStream(response) if hasattr(response, "__aiter__") else response
-
-        view = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        return super().stream(view, model, messages, **kwargs)
-
-
-def _stored_reasoning_blocks(message: ai.messages.Message) -> list[dict[str, Any]] | None:
-    metadata = getattr(message, "provider_metadata", None) or {}
-    return valid_reasoning_blocks((metadata.get(JS_METADATA_KEY) or {}).get("reasoning_blocks"))
-
-
-class ReasoningContentProtocol(ChatCompletionsProtocol):
-    """Adapt the SDK's reasoning field for local/custom chat-completions APIs.
-
-    llama.cpp parses ``reasoning_content`` before applying its chat template.
-    The client view is per stream; the provider still owns its real SDK client.
-
-    With ``reasoning_blocks`` (a CLIProxyAPI route), an assistant message that
-    carries Claude's thinking blocks sends them back as `reasoning_blocks`
-    instead of `reasoning_content`. Every reply's blocks are collected into
-    the call's `ReasoningBlocks`.
-    """
-
-    protocol_class_id: Literal["js_reasoning_content"] = "js_reasoning_content"
-    reasoning_blocks: bool = False
-
-    def _entries(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> list[dict[str, Any]]:
-        # The SDK turns each assistant message the history keeps into one
-        # assistant entry, in order, so the n-th entry is the n-th message.
-        per_assistant: list[list[dict[str, Any]] | None] = []
-        if self.reasoning_blocks:
-            kept, _issues = history_utils.drop_internal(messages)
-            per_assistant = [_stored_reasoning_blocks(m) for m in kept if m.role == "assistant"]
-        entries = [dict(entry) for entry in entries]
-        assistants = [entry for entry in entries if entry.get("role") == "assistant"]
-        blocks_by_entry = per_assistant if len(per_assistant) == len(assistants) else []
-        for entry, blocks in zip(assistants, blocks_by_entry or [None] * len(assistants), strict=True):
-            if blocks is not None:
-                entry["reasoning_blocks"] = blocks
-                entry.pop("reasoning", None)
-                entry.pop("reasoning_content", None)
-            elif "reasoning" in entry:
-                entry.setdefault("reasoning_content", entry.pop("reasoning"))
-        return entries
-
-    def _observed(self, response: Any) -> Any:
-        sink = reasoning_blocks_sink.get()
-        if sink is None:
-            return response
-        if hasattr(response, "__aiter__"):
-            return _ObservedStream(response, sink)
-        sink.observe(response)
-        return response
 
 
 class _RedactedThinkingStream:
