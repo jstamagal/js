@@ -14,7 +14,7 @@ from pathlib import Path
 import ai
 import pytest
 
-from js import paths, routing, swarm, swarm_watcher
+from js import paths, routing, swarm, swarm_run, swarm_watcher
 from js.model_client import ModelStreamResult, ModelToolCall
 
 JSWARM = Path(__file__).resolve().parent.parent / "tools" / "jswarm"
@@ -239,6 +239,29 @@ def test_a_watcher_in_the_swarms_directory_is_ignored_and_the_homes_wins(run):
     assert swarm_watcher.agent(run.watcher_route, {}, work).system == stock
     write(paths.global_agents_dir(), "THE HOME'S")
     assert swarm_watcher.agent(run.watcher_route, {}, work).system == "THE HOME'S\n"
+
+
+def test_the_swarms_directorys_settings_reach_its_agents_and_not_the_watcher(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    (work / ".js").mkdir(parents=True)
+    (work / ".isolate").touch()
+    (work / ".js" / "settings.json").write_text(json.dumps({
+        "BASE_URL": "http://swarm.test/v1", "EFFORT": "high",
+        "TOOL_PROFILES": [{"match": "*", "prompt": "slim"}]}), encoding="utf-8")
+    paths.home().mkdir(exist_ok=True)
+    paths.global_settings_file().write_text(json.dumps({
+        "BASE_URL": "http://home.test/v1", "EFFORT": "low"}), encoding="utf-8")
+    jswarm, made = _jswarm(), []
+    monkeypatch.setattr(jswarm.Swarm, "run", lambda self: made.append(self) or 0)
+    monkeypatch.setattr("sys.argv", ["jswarm", "-n", "1", "-W", "judge", "-C", str(work), "-p", "write hello.py"])
+    assert jswarm.main() == 0
+    [s] = made
+    assert (s.watcher_route.base_url, s.watcher_values["EFFORT"]) == ("http://home.test/v1", "low")
+    assert s.watcher_agent.system.startswith("# You watch a swarm")
+
+    seat = swarm_run._agent_config(swarm_run.AgentSpec(name="a1", opener="", model="m", cwd=str(work)),
+                                   save_session=False)
+    assert (seat.settings["BASE_URL"], seat.settings["EFFORT"]) == ("http://swarm.test/v1", "high")
 
 
 def test_a_prompt_file_is_sent_as_it_stands_and_read_again_at_every_look(run, monkeypatch, tmp_path):

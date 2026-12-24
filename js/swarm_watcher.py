@@ -8,10 +8,11 @@ the call is read off it and nothing is sent back to the model. A reply with
 no verdict gets one reminder; a second one without is taken as done.
 
 The watcher is the agent `util/swarm-watcher`, loaded once, before the swarm
-starts, from stock or the home and never the swarm's directory. What it is shown
-is the digest: the task, the goal, the run's `slices.md` (one entry per
-earlier look, which stands in for earlier digests), the board, each worker's
-last message and git's view of the directory.
+starts. It and its settings come from stock and the home, never from the
+swarm's directory, which the swarm can write. What it is shown is the digest:
+the task, the goal, the run's `slices.md` (one entry per earlier look, which
+stands in for earlier digests), the board, each worker's last message and
+git's view of the directory.
 """
 
 from __future__ import annotations
@@ -24,7 +25,17 @@ from pathlib import Path
 
 import ai
 
-from . import config, generate_route, model_client, paths, persona, retry, routing, turn_settings
+from . import (
+    config,
+    generate_route,
+    model_client,
+    paths,
+    persona,
+    retry,
+    routing,
+    setting_layers,
+    turn_settings,
+)
 from .cli_options import RunOptions, invocation
 
 # The agent `jswarm -W` runs.
@@ -71,6 +82,12 @@ class Verdict:
     text: str        # done: the evidence; next and goal: the prompt to post
     goal: str = ""   # goal: the new goal
     note: str = ""   # what the log says besides: a verdict that was not given
+
+
+def settings() -> dict:
+    """The watcher's settings: stock, the home and the environment."""
+    # Not config.run_settings(): the swarm can write its directory's .js/ and .isolate.
+    return setting_layers.collect_settings()
 
 
 def route(model: str, values: dict) -> routing.ModelRoute:

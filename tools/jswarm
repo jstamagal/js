@@ -579,7 +579,7 @@ def main() -> int:
     swarm = Swarm(args, spec, chat)
     if args.watcher:
         jail = Path(spec["jail"])
-        values = run_settings(jail)
+        values = swarm_watcher.settings()
         try:
             swarm.watcher_route = swarm_watcher.route(args.watcher, values)
             swarm.watcher_agent = swarm_watcher.agent(swarm.watcher_route, values, jail)
