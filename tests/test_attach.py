@@ -754,7 +754,7 @@ def test_view_opens_the_answer_n_back_in_the_editor_with_the_screen_suspended(mo
     async def main():
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
             state, prompt_spec = repl_state(cfg)
-            running = asyncio.ensure_future(repl.Repl(cfg, state, prompt_spec).run(build_screen))
+            running = asyncio.ensure_future(repl.Repl(cfg, state).run(build_screen))
             await until(lambda: apps and apps[0].is_running, "the screen to start")
             app = apps[0]
 

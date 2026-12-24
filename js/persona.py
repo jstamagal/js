@@ -28,7 +28,6 @@ from . import (
 )
 from .agent_files import AGENT_MANIFEST
 from .cli_options import current
-from .config import asked
 from .promptexpand import Confinement, expand_prompt, session_variables
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
@@ -408,18 +407,18 @@ def load_prompt_spec(
 
 
 
-def apply_agent_model(cfg, prompt_spec, model: str | None, *, config_pins: bool = True):
-    """``cfg`` routed to the agent's agent.yaml `model:`, unless this run names
-    ``model`` or the operator pinned one. A JS_* env var and --extra always
-    pin; a `MODEL` in the settings files other than the stock one
-    pins only when ``config_pins``."""
+def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) -> routing.Ask | None:
+    """What the agent's agent.yaml `model:` asks of ``cfg``'s route: nothing
+    when this run names ``model`` or the operator pinned one. A JS_* env var
+    and --extra always pin; a `MODEL` in the settings files other than the
+    stock one pins only when ``config_pins``."""
     first = routing.asks_of(cfg)[0]
     pinned = (first.source in (routing.ENV, routing.FLAG)
               or config_pins and first.source == routing.CONFIG
               and first.model != settings.default_value("MODEL"))
     if model is not None or not prompt_spec.model or pinned:
-        return cfg
-    return asked(cfg, routing.Ask(f"{routing.AGENT} {cfg.agent_id}", model=prompt_spec.model))
+        return None
+    return routing.Ask(f"{routing.AGENT} {cfg.agent_id}", model=prompt_spec.model)
 
 
 def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:

@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from . import (
     archive,
     media,
+    memory,
     messages as msgs,
     oslock,
     paths,
@@ -261,9 +262,32 @@ def first_metadata(session_file: Path) -> dict[str, Any] | None:
     return session_text.current(session_file).first_start
 
 
+def last_agent(session_file: Path) -> str | None:
+    """The agent the session is with: the one of its last start, or the one
+    it went on as since (`memory.record_agent`). None when none is recorded."""
+    return session_text.current(session_file).last_agent
+
+
+# The agent of a --chat run without a persona, in the chat's record.
+NO_AGENT = "none"
+
+
+def _agent_of(cfg: Config) -> str:
+    """The agent a run on ``cfg`` is recorded with."""
+    options = current()
+    return NO_AGENT if options.chat and options.agent is None else cfg.agent_id
+
+
+def agent_left(cfg: Config) -> str | None:
+    """The agent ``cfg``'s session is with, when a run on ``cfg`` is another."""
+    last = last_agent(cfg.session_file)
+    return last if last != _agent_of(cfg) else None
+
+
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
-    """The newest model record of a session: an assistant message's stamp, a
-    `/model` switch's stamp, or a start's model, whichever was written last.
+    """The newest model record of a session: an assistant message's stamp, the
+    stamp of a `/model` switch or of a change of agent, or a start's model,
+    whichever was written last.
     None when none exists."""
     return session_text.current(session_file).last_stamp
 
@@ -299,14 +323,21 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     point recorded. The copied records keep their ids, and the images and
     spilled results they name are linked into the branch first
     (`_carry_files`). Usage records are not copied: the branch's usage
-    totals start at zero."""
+    totals start at zero. The branch is the agent's the parent was with at
+    that message, ``agent``'s when the parent names none."""
     parent_file = Path(parent_file)
     kept: list[str] = []
     parts: list[dict] = []
     try:
         with archive.open_read(parent_file, binary=True) as stream:
             for _, line, record in session_store.records(stream):
-                if record is None or record.get("kind") in (
+                if record is None:
+                    continue
+                if record.get("kind") == _METADATA_KIND:
+                    agent = record.get("agent") or agent
+                elif record.get("kind") == "mark" and (mark := memory.recorded_agent(str(record.get("marker")))):
+                    agent = mark["agent"]
+                if record.get("kind") in (
                         _METADATA_KIND, _TITLE_KIND, usage_mod.RECORD_KIND):
                     continue
                 kept.append(line if line.endswith("\n") else line + "\n")
@@ -378,8 +409,7 @@ def activate_saved_session(
         cfg.session_file,
         cwd=Path.cwd(),
         caller_key=effective_key,
-        # A --chat run with no --agent has no persona: its agent is "none".
-        agent="none" if options.chat and options.agent is None else cfg.agent_id,
+        agent=_agent_of(cfg),
         model=cfg.model,
         provider=cfg.provider_id,
         mode=start.get("mode"),

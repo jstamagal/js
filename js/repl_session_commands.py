@@ -45,7 +45,7 @@ from .toolkit import task_jobs
 
 async def _name_auto(state: ReplState, cfg: Config) -> str | None:
     try:
-        title = await chat_title.title_now(state.config_for_turn(cfg), state.messages)
+        title = await chat_title.title_now(state.config_for_turn(state.config_now(cfg)), state.messages)
     except Exception as exc:  # noqa: BLE001
         return msgs.SESSION_AUTO_TITLE_FAILED.said(error=msgs.of_error(exc))
     if title is None:
@@ -286,7 +286,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
 
 async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str, forced: bool) -> str | None:
     try:
-        compact_cfg = state.config_for_turn(cfg)
+        compact_cfg = state.config_for_turn(state.config_now(cfg))
         with output.using_sink(output.sink_of(state.telemetry)):
             await conversation.compact_and_say(compact_cfg, state.system, state.messages, model=model, focus=focus,
                                                forced=forced, **compaction.compact_hooks(state, compact_cfg))

@@ -83,7 +83,7 @@ from . import (
 )
 from .config import InvocationSources, config_files, from_env
 from .conversation import Conversation
-from .session_catalog import record_session_start
+from .session_catalog import agent_left, record_session_start
 from .toolkit import bus_tools, subagents
 from .toolkit.core import ToolContext
 
@@ -561,7 +561,7 @@ class Runner:
 
             if Path(cfg.session_file) != Path(os.devnull):
                 # A runner that resumes the agent's chat sends the prompt it started with.
-                system = subagents.kept_system_prompt(Path(cfg.session_file), system, settled.prompt_spec.source)
+                system = subagents.kept_system_prompt(cfg, system, settled.prompt_spec.source, agent_left(cfg))
             chat = Conversation(cfg, system, registry=settled.registry, context=context, telemetry=telemetry,
                                 on_notice=lambda _notice: None, run_turn=gated)
             if not chat.messages and Path(cfg.session_file) != Path(os.devnull):

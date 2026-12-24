@@ -144,9 +144,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 repl.sendline(f"/cd {work}")
                 drawn.wait(msgs.CD_DONE.words(path=work))
 
-                # Selecting in slot 1 moves the original chat to slot 2.
                 repl.sendline("/agent worker")
-                drawn.wait(msgs.WINDOW_AGENT_SET.words(number=1, agent="worker"))
                 repl.sendline("worker-turn")
                 assert "worker-turn" in prompt()
                 drawn.wait("offline reply")
@@ -171,7 +169,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 drawn.wait("offline reply")
 
                 # The original chat can make requests while case one is blocked.
-                repl.sendline("/window 2")
+                repl.sendline("/window 1")
                 repl.sendline("during-suite")
                 main = requests.get(timeout=15)
                 assert "during-suite" in main[-1]["content"]
@@ -181,7 +179,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 second = prompt()
                 assert "CASE-TWO" in second and str(work) in second
                 assert "2-benchmark" in second
-                repl.sendline("/window 1")
+                repl.sendline("/window 2")
                 drawn.wait(msgs.WINDOW_BENCH_EXIT.words(agent="suite", code=0))
 
                 # Reuse the finished slot and interrupt a second run mid-case.
@@ -201,7 +199,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                     assert not any(directory.exists() for directory in private)
                     assert list(jail_root.glob(f"{repl.pid}-*"))
                 assert psutil.Process(repl.pid).cwd() == str(work)
-                repl.sendline("/window 2")
+                repl.sendline("/window 1")
                 repl.sendline("after-cancel")
                 after = requests.get(timeout=15)
                 assert "after-cancel" in after[-1]["content"]

@@ -60,7 +60,7 @@ class RunNotSettled(Exception):
 
 @dataclass(frozen=True)
 class Resume:
-    """What a session's last stamp says for one run."""
+    """What a session says for one run: its last stamp, and its agent."""
 
     stamp: dict | None = None        # the newest stamp, read before this run records its own
     model: str | None = None         # the model the run names, else the stamp's
@@ -68,6 +68,8 @@ class Resume:
     ask: routing.Ask | None = None   # a reachable stamp's model, the endpoint's own id
     unreachable: str | None = None   # provider/model of a stamp whose provider cannot route
     layer: dict = field(default_factory=dict)  # the resume layer: the stamp's effort
+    left: str | None = None          # the agent the session was with, when this run goes on as another
+    stays: bool = False              # the owner chose the config's route in this run: nothing replaces it
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ class SettledRun:
     registry: Any
     resume: Resume
     # The system prompt the session recorded, read when the run resumes its
-    # session; None when it has none yet.
+    # session; None when it has none yet for this agent.
     recorded_system: str | None
     # The effort every turn is told to run with: the one the run names, else
     # the resumed session's.
@@ -155,9 +157,12 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
     effort as the resume layer when it names no effort, itself or by a role.
     The effort is the session's own choice, kept even when it equals what the
     model would pick."""
-    stamp = last_stamp(cfg.session_file) if cfg.session_file != Path(os.devnull) else None
-    if stamp is None:
+    if cfg.session_file == Path(os.devnull):
         return Resume(model=model)
+    left = session_catalog.agent_left(cfg)
+    stamp = last_stamp(cfg.session_file)
+    if stamp is None:
+        return Resume(model=model, left=left)
     unreachable = None
     from_stamp = False
     ask = None
@@ -173,14 +178,46 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
                               provider_id=provider if isinstance(provider, str) else None)
     effort = stamped_effort(stamp) if reasoning is None else None
     if effort and model is not None and not from_stamp:
-        pick = routing.resolve((*routing.asks_of(cfg), routing.Ask("--model flag", model=model))).pick
+        pick = routing.resolve((*routing.asks_of(cfg), routing.Ask(routing.MODEL_FLAG, model=model))).pick
         if pick is not None and pick.effort:
             effort = None
     return Resume(stamp=stamp, model=model, from_stamp=from_stamp, ask=ask, unreachable=unreachable,
-                  layer={"EFFORT": effort} if effort else {})
+                  layer={"EFFORT": effort} if effort else {}, left=left)
 
 
-def route(cfg: Any, model: str | None, source: str = "--model flag") -> Any:
+def as_agent(cfg: Any, agent: str) -> Any:
+    """``cfg`` with the files of ``agent`` in place of its own agent's."""
+    return replace(cfg, agent_id=agent, agent_dir=paths.agent_cache_dir(agent),
+                   prompts_dir=paths.agent_dirs(agent, P.config_roots(cfg)))
+
+
+def _go_on_as(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool) -> Resume:
+    """``resumed`` for a session that goes on as ``cfg``'s agent, of
+    ``prompt_spec``: the model and the effort it ran on give way to the ones
+    the agent's agent.yaml names, and do not stay when they were those of
+    the agent it leaves."""
+    ask, layer = resumed.ask, resumed.layer
+    try:
+        old = load_spec(as_agent(cfg, resumed.left))
+    except (RunNotSettled, ValueError):
+        old = P.PromptSpec(system="")
+    if ask is not None:
+        named = P.agent_ask(cfg, prompt_spec, None, config_pins=config_pins)
+        theirs = P.agent_ask(as_agent(cfg, resumed.left), old, None, config_pins=config_pins)
+        if theirs is not None:
+            route = routing.resolve((*routing.asks_of(cfg), theirs))
+            if ((route.model, route.provider_id) != (ask.model, ask.provider_id)
+                    and (route.pick is None or route.pick.role != ask.role)):
+                theirs = None
+        if named is not None or theirs is not None:
+            ask = None
+    if prompt_spec.reasoning_effort is not None or (layer and layer.get("EFFORT") == old.reasoning_effort):
+        layer = {}
+    return replace(resumed, ask=ask, layer=layer,
+                   **({"model": None, "from_stamp": False} if ask is None and resumed.from_stamp else {}))
+
+
+def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
     """``cfg`` on the model this run names (-m, a task's or an agent's model).
     The id ``cfg`` was given as its endpoint's own is not read as
     `provider/model` when it is named again."""
@@ -192,11 +229,16 @@ def route(cfg: Any, model: str | None, source: str = "--model flag") -> Any:
 
 def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool) -> Any:
     """``cfg`` on the model a session starts with: the one the run names, else
-    the session's stamp, else agent.yaml's `model:` for a fresh session."""
+    the session's stamp, else agent.yaml's `model:` for a fresh session or
+    one that goes on as another agent."""
+    if resumed.stays:
+        return cfg
     if resumed.ask is not None:
         return config.asked(cfg, resumed.ask)
-    if resumed.stamp is None:
-        cfg = P.apply_agent_model(cfg, prompt_spec, resumed.model, config_pins=config_pins)
+    if resumed.stamp is None or resumed.left is not None:
+        ask = P.agent_ask(cfg, prompt_spec, resumed.model, config_pins=config_pins)
+        if ask is not None:
+            return config.asked(cfg, ask)
     return route(cfg, resumed.model)
 
 
@@ -297,8 +339,9 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
 
     A resumed session comes back on the model of its last stamp: only a
     model the run names replaces it, and agent.yaml's `model:` is for a fresh
-    session. ``config_pins`` makes a jsrc `MODEL` keep agent.yaml's out of a
-    fresh session, as -m and a JS_* env var always do.
+    session, or one that goes on as another agent (`Resume.left`), whose own
+    prompt is then sent. ``config_pins`` makes a jsrc `MODEL` keep
+    agent.yaml's out of a fresh session, as -m and a JS_* env var always do.
     ``agent_reasoning``: agent.yaml's reasoning is one of the run's layers.
     ``layered`` False leaves the agent and login layers unresolved, for a
     caller that resolves them every turn. ``expand_recorded``: the agent's
@@ -314,6 +357,8 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     else:
         resumed = Resume(model=model)
     prompt_spec = load_spec(cfg)
+    if resumed.left is not None:
+        resumed = _go_on_as(cfg, prompt_spec, resumed, config_pins=config_pins)
     try:
         cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins)
     except ValueError as exc:
@@ -336,7 +381,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
             if effort is None:
                 effort = resumed.layer["EFFORT"]
     options = current()
-    recorded = M.load_system_prompt(cfg.session_file) if reads_session else None
+    recorded = M.load_system_prompt(cfg.session_file) if reads_session and resumed.left is None else None
     sends_agent_prompt = recorded is None or options.changes_prompt or options.chat
     if expand_prompt and (sends_agent_prompt or expand_recorded):
         prompt_spec = expand(prompt_spec, cfg, trace=trace)
@@ -358,8 +403,8 @@ def settle_for(mode: str, cfg: Any, *, resumed: Resume, reasoning: str | None = 
     out. The REPL resolves the agent and login layers every turn, and expands
     the agent's prompt even when the session sends its recorded one. A
     benchmark expands its prompt where each case runs. In the other modes
-    agent.yaml's reasoning is left out when the session's stamp or --reasoning
-    sets the effort, and always in COMMIT.
+    agent.yaml's reasoning is left out when the stamp of the agent's own
+    session or --reasoning sets the effort, and always in COMMIT.
     Raises `RunNotSettled`."""
     if mode == REPL:
         return settle(cfg, resumed=resumed, config_pins=True, layered=False, expand_recorded=True,
@@ -367,27 +412,36 @@ def settle_for(mode: str, cfg: Any, *, resumed: Resume, reasoning: str | None = 
     if mode == BENCH:
         return settle(cfg, model=resumed.model, reasoning=reasoning, config_pins=True, expand_prompt=False)
     return settle(cfg, reasoning=reasoning, resumed=resumed, config_pins=mode == COMMIT,
-                  agent_reasoning=mode != COMMIT and resumed.stamp is None and reasoning is None,
+                  agent_reasoning=(mode != COMMIT and reasoning is None
+                                   and (resumed.stamp is None or resumed.left is not None)),
                   expand_prompt=expand_prompt, trace=trace)
 
 
-def inherit_session_chat(session: str | None) -> bool:
+def _existing(session: str | None) -> Path | None:
+    """The file of the existing session ``session`` (or `JS_SESSION`) names."""
     session = session or os.environ.get("JS_SESSION")
     if not session:
-        return False
+        return None
     try:
-        path = resolve_session_file(session_store.project_folder(Path.cwd()), session)
-        metadata = first_metadata(path)
+        return resolve_session_file(session_store.project_folder(Path.cwd()), session)
     except (ValueError, OSError):
-        return False
-    if not metadata or not metadata.get("chat"):
+        return None
+
+
+def session_agent(session: str | None) -> str | None:
+    """The agent the existing session ``session`` (or `JS_SESSION`) names is
+    with; None for none, and for a --chat run without a persona."""
+    path = _existing(session)
+    agent = session_catalog.last_agent(path) if path is not None else None
+    return None if agent == session_catalog.NO_AGENT else agent
+
+
+def inherit_session_chat(session: str | None) -> bool:
+    path = _existing(session)
+    if path is None or not (first_metadata(path) or {}).get("chat"):
         return False
     agent = current().agent
-    if agent in (None, "none"):
-        agent = metadata.get("agent")
-        if agent == "none":
-            agent = None
-    restore_chat(agent)
+    restore_chat(session_agent(session) if agent in (None, session_catalog.NO_AGENT) else agent)
     return True
 
 
@@ -399,12 +453,14 @@ def from_env(
     agent_id: str | None = None,
     chat_kind: str | None = None,
 ) -> Config:
-    """The run's Config (`config.from_env`). A saved run that resumes a chat
+    """The run's Config (`config.from_env`). A run that names no agent and
+    resumes a chat is the chat's agent. A saved run that resumes a chat
     another live process holds runs read-only: on a copy of the chat in the
     scratch directory (`session_catalog.open_read_only`), so nothing it does
     reaches the held chat."""
     if inherit_session_chat(session):
-        agent_id = current().agent or (None if agent_id == "none" else agent_id)
+        agent_id = current().agent or (None if agent_id == session_catalog.NO_AGENT else agent_id)
+    agent_id = agent_id or session_agent(session)
     held = _held_elsewhere(session) if save_session else None
     cfg = config.from_env(
         save_session=save_session and held is None,

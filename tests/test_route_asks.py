@@ -13,6 +13,7 @@ from js import (
     memory as M,
     messages as msgs,
     persona,
+    repl_agent_commands,
     repl_model_commands,
     repl_settings_commands,
     run_assembly,
@@ -250,6 +251,32 @@ def test_the_flag_beats_the_stamp_and_the_stamp_beats_the_agent(home):
     kept = stamped(cfg, "of-stamp", "beta")
     assert settled(kept, agent("alpha/of-agent"), config_pins=False) == ("of-stamp", "beta", *BETA)
     assert settled(kept, agent("alpha/of-agent"), "alpha/of-flag", False) == ("of-flag", "alpha", *ALPHA)
+
+
+@pytest.mark.parametrize(("ran_on", "old", "new", "goes_on"), [
+    ("chosen", "beta/of-old", "beta/of-new", "of-new"),  # the agent brings its own
+    ("chosen", "beta/of-old", None, "chosen"),           # a model picked for the chat stays with it
+    ("of-old", "beta/of-old", None, None),               # the one the old agent brought goes with it
+])
+def test_a_chat_another_agent_takes_over_runs_that_agents_model_live_as_reopened(home, ran_on, old, new, goes_on):
+    """`/agent NAME` and `--agent NAME --session X` answer alike."""
+    for name, model in (("old", old), ("new", new)):
+        (home / "etc" / "agents" / name).mkdir(parents=True)
+        (home / "etc" / "agents" / name / "01-prompt.md").write_text(name)
+        (home / "etc" / "agents" / name / "agent.yaml").write_text("tools: []\n" + (f"model: {model}\n" if model else ""))
+    goes_on = goes_on or start().model
+    kept = stamped(start(agent_id="old"), ran_on, "beta")
+    session_catalog.record_session_start(kept.session_file, cwd=home, agent="old", model=ran_on, provider="beta")
+
+    reopened = replace(start(agent_id="new"), session_file=kept.session_file)
+    settled = run_assembly.settle_for(run_assembly.REPL, reopened, resumed=run_assembly.resume(reopened, None, None))
+    assert settled.config.model == goes_on
+
+    opened = run_assembly.settle_for(run_assembly.REPL, kept, resumed=run_assembly.resume(kept, None, None))
+    chat = Chat(opened.config)
+    assert repl_agent_commands._settled_as(chat.state, chat.cfg, "new").config.model == goes_on
+    chat.model("alpha/typed")
+    assert repl_agent_commands._settled_as(chat.state, chat.cfg, "new").config.model == "typed"
 
 
 def test_a_stamp_that_cannot_route_leaves_the_configured_model(home):

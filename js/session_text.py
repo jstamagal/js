@@ -296,7 +296,7 @@ class _Transcript:
     entries: dict[int, Row] = field(default_factory=dict)
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
-    # reply's stamp. Marks rewrite it through `memory.rewrite_history`, and
+    # reply's stamp, `_agent` the agent that wrote it. Marks rewrite it through `memory.rewrite_history`, and
     # the entries that takes out are superseded. Runs the old writer appended
     # twice stay in it: replay undoes those (`memory._Reappends`) over the
     # whole file.
@@ -315,12 +315,18 @@ class _Transcript:
                 self.entries.pop(light.get("_entry"), None)
                 self.taken_out.add(light.get("_entry"))
             self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
+        if (agent := memory.recorded_agent(marker)) is not None:
+            self._agent(agent)
         if not marker.startswith((*memory.REWRITING_MARKS, memory.EVENT_MARK)):
             self.marks.append(marker)
 
     def reply_stamp(self) -> dict | None:
         """The stamp of the newest reply in the replayed history that has one."""
         return next((light["_stamp"] for light in reversed(self.replay) if "_stamp" in light), None)
+
+    def replying_agent(self) -> str | None:
+        """The agent that wrote the newest reply in the replayed history."""
+        return next((light["_agent"] for light in reversed(self.replay) if "_agent" in light), None)
 
     def read(self, stream: IO[bytes]) -> None:
         """Take in the records of ``stream`` from `offset` on."""
@@ -347,9 +353,7 @@ class _Transcript:
         if kind == "session_metadata":
             self._metadata(record)
         elif kind == "model_switch":
-            stamp = record.get("stamp")
-            if isinstance(stamp, dict) and isinstance(stamp.get("model"), str) and stamp["model"]:
-                self.last_stamp = dict(stamp)
+            self._switched(record.get("stamp"))
         elif kind == "message" and isinstance(record.get("message"), dict):
             self._message(record["message"], ts, record, replayed=memory.replays(record))
         elif kind == "mark" and memory.replays(record) and isinstance(record.get("marker"), str):
@@ -359,6 +363,19 @@ class _Transcript:
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
             self._message(record, None, record, replayed=False)
+
+    def _switched(self, stamp: Any) -> None:
+        """The chat goes on on the model of ``stamp``."""
+        if isinstance(stamp, dict) and isinstance(stamp.get("model"), str) and stamp["model"]:
+            self.last_stamp = dict(stamp)
+
+    def _agent(self, mark: dict) -> None:
+        """The chat goes on as another agent (`memory.record_agent`)."""
+        if isinstance(mark.get("agent"), str):
+            self.last_agent = mark["agent"]
+            if self.start is not None:
+                self.start["agent"] = mark["agent"]
+        self._switched(mark.get("stamp"))
 
     def _metadata(self, record: dict) -> None:
         self.start = {key: record.get(key) for key in _START_FIELDS}
@@ -425,6 +442,8 @@ class _Transcript:
             light = {"role": role, "_entry": number}
             if stamp is not None:
                 light["_stamp"] = stamp
+            if role == "assistant" and self.last_agent is not None:
+                light["_agent"] = self.last_agent
             if role == "assistant" and calls:
                 light["tool_calls"] = [
                     {"id": call.get("id"), "function": {"name": call["function"].get("name", "")}}

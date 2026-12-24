@@ -394,7 +394,7 @@ def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch
     (parent / "01-prompt.md").write_text("Fixture parent\n")
     cfg = from_env()
     state, spec = repl_state(cfg)
-    session = repl.Repl(cfg, state, spec)
+    session = repl.Repl(cfg, state)
     calls: list[str] = []
 
     async def model(**kwargs):
@@ -630,15 +630,15 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
 
     async def script(on_line, owner):
         windows = owner.windows
+        await on_line("/window new")
         await on_line("/agent subagents/worker")
-        assert windows.main.number == 2
         await on_line("first")
-        await _until(lambda: windows.view(1).owner.ended_here())
-        worker = windows.view(1).owner
+        await _until(lambda: windows.view(2).owner.ended_here())
+        worker = windows.view(2).owner
         handle = worker.launch["handle"]
         await on_line("/window number 7")
         await on_line("/window new")
-        replacement = windows.view(1)
+        replacement = windows.view(2)
         assert windows.view() is replacement
         await on_line(f"/agents open {handle}")
         assert windows.view() is worker.view
@@ -649,9 +649,10 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
         await on_line(f"/window reopen {handle}")
         assert windows.view() is worker.view
         await on_line("/agent subagents/helper")
-        await on_line("/window 2")
+        await _until(lambda: worker.agent == "subagents/helper" and not worker.busy())
+        await on_line("/window 1")
         await on_line(f"/agents open {handle}")
-        assert windows.view() is windows.main
+        assert windows.view() is worker.view
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
     _repl(monkeypatch, tmp_path, script, child)

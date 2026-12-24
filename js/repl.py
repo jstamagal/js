@@ -62,7 +62,6 @@ from . import (
     owning_loop,
     pastes,
     paths as _paths,
-    persona as P,
     prompt_commands,
     prompt_history,
     repl_agent_commands,
@@ -191,7 +190,7 @@ def _event_dispatcher(state: ReplState, cfg: Config):
     command that reads or changes the live state is run on the loop."""
 
     async def on_loop(line: str) -> tuple[bool, str | None]:
-        handled, outcome = repl_commands.run_command(line, state, cfg)
+        handled, outcome = repl_commands.run_command(line, state, state.config_now(cfg))
         return handled, await repl_commands.finished(outcome)
 
     def dispatch(hook: events.EventHook, emission: events.EventEmission) -> events.EventHandlerResult:
@@ -199,7 +198,7 @@ def _event_dispatcher(state: ReplState, cfg: Config):
         turns = state.turns
         here = turns is not None and threading.get_ident() == turns.thread
         if turns is None or here or repl_commands.standalone(line) is not None:
-            handled, error = repl_commands.run_command(line, state, cfg)
+            handled, error = repl_commands.run_command(line, state, state.config_now(cfg))
             if here and inspect.iscoroutine(error):
                 turns.run_command(repl_commands.say_when_finished(error), main=False)
                 error = None
@@ -249,13 +248,13 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
     return "\n".join([opening, *said])
 
 
-def _prompt_origin(cfg: Config) -> prompt_history.Origin:
+def _prompt_origin(cfg: Config, agent: str) -> prompt_history.Origin:
     """Where a prompt typed now is recorded as typed: the working directory,
     the session's `--session` name, the agent. A read-only run's is the held chat's."""
     read_only = session_catalog.read_only(cfg.session_file)
     session_file = read_only.held if read_only is not None else cfg.session_file
     session = "" if session_file == Path(os.devnull) else session_store.display_name(session_file)
-    return prompt_history.Origin(cwd=os.getcwd(), session=session, agent=cfg.agent_id)
+    return prompt_history.Origin(cwd=os.getcwd(), session=session, agent=agent)
 
 
 def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
@@ -291,11 +290,12 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     return state
 
 
-def _repl_history(cfg: Config) -> prompt_history.PromptHistory:
-    """The input history of the REPL."""
+def _repl_history(cfg: Config, agent: Callable[[], str]) -> prompt_history.PromptHistory:
+    """The input history of the REPL, in the session of ``cfg``, its prompts
+    typed for ``agent``."""
     return prompt_history.PromptHistory(
         cfg.history_file,
-        lambda: _prompt_origin(cfg),
+        lambda: _prompt_origin(cfg, agent()),
         cwd_first=settings.knob(cfg.settings, "HISTORY_ORDER") == "cwd",
         limit=settings.knob(cfg.settings, "HISTORY_SIZE"),
     )
@@ -504,6 +504,32 @@ class Turns:
     def compact_when_idle(self) -> None:
         self._add(_Work(lambda: conversation.idle_compact_async(self.cfg, self.state), "idle compaction"))
 
+    def greet(self) -> None:
+        """Run the agent's startup exchanges, in a chat with nothing in it."""
+        if self.state.prompt_spec is not None and self.state.prompt_spec.exchanges and not self.state.messages:
+            self._add(_Work(self._startup_exchanges, "startup"))
+
+    async def _startup_exchanges(self) -> None:
+        """Run the agent's startup exchanges as the REPL draws a turn: each fired
+        user line, then its reply as it streams."""
+        state = self.state
+        turn_cfg = state.config_for_turn(self.cfg)
+        try:
+            await agent_messages.initialize(
+                turn_cfg, state.prompt_spec, state.messages, self.telemetry, system=state.system,
+                tool_registry=state.tool_registry,
+                sampling=login_defaults.sampling(turn_cfg),
+                event_hooks=state.events, mcp_host=state.mcp_host,
+                echo_user=display_mod.echo_user,
+            )
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            msgs.warn(msgs.TURN_INTERRUPTED)
+        except snippets.SnippetError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
+        console.emit_event(self.telemetry, "turn_rule")
+
     def _add(self, item: _Prompt | _Work | _Command) -> None:
         self.waiting.append(item)
         self.advance()
@@ -666,7 +692,7 @@ class Turns:
             if typed:
                 # The notes that will follow the attachments take their room first.
                 notes = [note for note in (conversation.mode_switch_note(cfg, "repl"),
-                                           conversation.model_switch_note(turn_cfg), *state.pending_notes) if note]
+                                           *conversation.switch_notes(turn_cfg), *state.pending_notes) if note]
                 before = [*state.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else state.messages
                 user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
@@ -684,7 +710,7 @@ class Turns:
             msgs.say(msgs.FAILED, error=e)
             return
         user_message = conversation.note_mode_switch(cfg, user_message, "repl")
-        user_message = conversation.note_model_switch(turn_cfg, user_message)
+        user_message = conversation.noted(user_message, conversation.switch_notes(turn_cfg))
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = _with_notes(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
@@ -879,14 +905,14 @@ async def _stop_tasks(tasks: list[asyncio.Task]) -> None:
 
 @dataclass(eq=False)
 class Repl:
-    """One REPL session as `start_repl` settles it: the Config, the live
-    state, the agent's prompt spec, the input history and the startup banner.
+    """One REPL session as `start_repl` settles it: the Config it starts on
+    (`Turns.cfg` is the one it is on, which `/agent` changes), the live
+    state, the input history and the startup banner.
     It builds the telemetry its turns report to and the completer; `run` runs
     the session over a screen, and sets what lives as long as that screen."""
 
     cfg: Config
     state: ReplState
-    prompt_spec: P.PromptSpec
     history: prompt_history.PromptHistory | None = None
     banner: str = ""
     sources: InvocationSources = field(default_factory=InvocationSources)
@@ -947,7 +973,7 @@ class Repl:
         turns.give_back = self._give_back
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
-        ending.callback(repl_state.emit_session_event, state, telemetry, cfg, "session_end")
+        ending.callback(lambda: repl_state.emit_session_event(state, telemetry, turns.cfg, "session_end"))
         # The main agent's seat on the board: its workers' posts and `js say`
         # reach it there, at its next tool call or as a wake when it is idle.
         self._seat = board.open_main(main, cfg)
@@ -963,7 +989,7 @@ class Repl:
         # The operator's agents view of the main agent's task tree.
         agents = agents_view.AgentsView(
             lambda: task_jobs.jobs(main.task_owner),
-            defaults=lambda: _new_work(state, cfg),
+            defaults=lambda: _new_work(state, turns.cfg),
             open_window=windows.show_worker,
             window_of=windows.window_of,
         )
@@ -998,10 +1024,9 @@ class Repl:
         # The first to run: stdout is still the scrollback while the turn ends,
         # so nothing it prints reaches the terminal after the screen has closed.
         ending.push_async_callback(self._stop_work)
-        if self.prompt_spec.exchanges and not state.messages:
-            # The first turn, so its output streams into the scrollback
-            # instead of being drawn after the fact.
-            turns.waiting.append(_Work(self._startup_exchanges, "startup"))
+        # The first turn, so its output streams into the scrollback instead of
+        # being drawn after the fact.
+        turns.greet()
         # From inside `_registered`, so every turn has its window opener.
         turns.start()
 
@@ -1078,14 +1103,14 @@ class Repl:
 
     def _print_startup(self) -> None:
         """Print what js starts with, and start what loads while it is read."""
-        cfg, state = self.cfg, self.state
+        cfg, state, turns = self.cfg, self.state, self.turns
         network_display.install_sink(lambda line: print(line, flush=True))
         if self.banner:
             print(self.banner)
         model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
         threading.Thread(target=tool_display.warm_highlighter, daemon=True, name="warm-highlighter").start()
-        herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
-                     chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(cfg, state))
+        herdr.attach(state.events, tokens=lambda: herdr_tokens(turns.cfg, state),
+                     chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(turns.cfg, state))
         repl_state.emit_session_event(state, self.telemetry, cfg, "session_start")
         self._show_resume()
 
@@ -1112,7 +1137,7 @@ class Repl:
         while True:
             await asyncio.sleep(settings_watch.POLL_S)
             if self.state.settings_watch is not None and (reload := self.state.settings_watch.check()) is not None:
-                repl_settings_commands.apply_reload(reload, self.state, self.cfg)
+                repl_settings_commands.apply_reload(reload, self.state, self.turns.cfg)
 
     async def _board_wakes(self) -> None:
         while True:
@@ -1161,7 +1186,7 @@ class Repl:
     def _command(self, line: str, shown: subagent_windows.SubagentWindow | None) -> bool:
         """Run ``line`` when it is a command, its output going to the window it
         was typed in. False when it is none."""
-        outcome = repl_commands.handle_command(line, self.state, self.cfg, window=shown)
+        outcome = repl_commands.handle_command(line, self.state, self.turns.cfg, window=shown)
         if inspect.iscoroutine(outcome):
             self.turns.run_command(outcome, main=shown is None, line=line)
         return bool(outcome)
@@ -1264,7 +1289,7 @@ class Repl:
         """The status bar, `width` columns wide, from live state: what is
         running, on what, how full. In a subagent's window it is that
         subagent's: its model, agent, session and turn."""
-        cfg, state, windows = self.cfg, self.state, self.windows.windows
+        cfg, state, windows = self.turns.cfg, self.state, self.windows.windows
         main = context = runtime.T.STOCK_CONTEXT
         agent_id, session_file = cfg.agent_id, cfg.session_file
         route = state.route(cfg)
@@ -1277,7 +1302,7 @@ class Repl:
             if benchmark:
                 provider = model = context = effort = None
             elif isinstance(shown, subagent_windows.SubagentWindow):
-                launch, route, context = shown.launch or {}, shown.config or shown.first_route, shown.context
+                launch, route, context = shown.launch or {}, shown.config or shown.picked_route, shown.context
                 provider, model, effort = launch.get("provider"), launch.get("model"), launch.get("effort") or None
                 session_file = Path(launch["session_file"]) if launch.get("session_file") else None
                 if route is not None:
@@ -1355,33 +1380,12 @@ class Repl:
                                      args=args, exchange=opened)
         console.settle_tool_trace(replay)
 
-    async def _startup_exchanges(self) -> None:
-        """Run the agent's startup exchanges as the REPL draws a turn: each fired
-        user line, then its reply as it streams."""
-        state = self.state
-        turn_cfg = state.config_for_turn(self.cfg)
-        try:
-            await agent_messages.initialize(
-                turn_cfg, self.prompt_spec, state.messages, self.telemetry, system=state.system,
-                tool_registry=state.tool_registry,
-                sampling=login_defaults.sampling(turn_cfg),
-                event_hooks=state.events, mcp_host=state.mcp_host,
-                echo_user=display_mod.echo_user,
-            )
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            msgs.warn(msgs.TURN_INTERRUPTED)
-        except snippets.SnippetError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
-        console.emit_event(self.telemetry, "turn_rule")
-
     # What its windows and the cache keepalive ask it for.
 
     def _benchmark_runner(self, options: cli_options.RunOptions):
         def run_benchmark(owner):
             return repl_benchmark.run(
-                owner.agent, self.cfg, owner.benchmark_dirs, self.sources, options, self.benchmark_overrides,
+                owner.agent, self.turns.cfg, owner.benchmark_dirs, self.sources, options, self.benchmark_overrides,
                 self.state.settings, Path.cwd(), owner.scrollback, save_session=self.save_session,
             )
 
@@ -1390,7 +1394,7 @@ class Repl:
     def _window_parent_context(self):
         """A window's subagent launches from the main conversation, on its live settings."""
         context = copy.copy(runtime.T.STOCK_CONTEXT)
-        context.config = self.state.config_for_turn(self.cfg)
+        context.config = self.state.config_for_turn(self.turns.cfg)
         turn_settings.install(context, context.config)
         context.tool_call_hooks = self.state.events
         context.delivers_task_results = False
@@ -1399,7 +1403,7 @@ class Repl:
         return context
 
     def _cache_route(self):
-        active = self.state.config_for_turn(self.cfg)
+        active = self.state.config_for_turn(self.turns.cfg)
         return (active.model, active.provider_id, active.provider_base_url, active.provider_api_key,
                 model_client.turn_headers(active.provider_headers, active))
 
@@ -1429,9 +1433,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
             login_defaults.with_agent(cfg, prompt_spec)).reasoning_effort:
         resumed_reasoning = None
     keymap, key_errors = keys_mod.load(keys_mod.keys_file(cfg.settings))
-    # The settled config still names the session that a -n run reads.
-    history = _repl_history(settled.config)
-
     live_settings = copy.deepcopy(cfg.settings) if isinstance(cfg.settings, dict) else {}
     if args.reasoning is not None:
         settings.set_dotted(live_settings, ("EFFORT",), args.reasoning)
@@ -1461,7 +1462,9 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
     repl_settings_commands.mark_saved(state, cfg)
     state.settings_watch = settings_watch.SettingsWatch(files)
-    session = Repl(cfg, state, prompt_spec, history,
+    # The settled config still names the session that a -n run reads.
+    history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
+    session = Repl(cfg, state, history,
                    _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources,
                    benchmark_overrides=repl_benchmark.Overrides(args.model, args.reasoning, args.max_out),
                    save_session=not args.no_save)
@@ -1478,7 +1481,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         message, fields = cap.ran_out_line()
         msgs.warn(message, **fields)
         code = run_cap.EXIT
-    print_exit_summary(cfg, state)
+    print_exit_summary(session.turns.cfg, state)
     if code == 0:
         # A run its cap ended starts no other in its place.
         _queue_switch(state)

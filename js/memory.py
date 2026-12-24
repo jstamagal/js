@@ -426,8 +426,10 @@ def _compaction_keep_from(data: dict) -> int | None:
 def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
     """Rewrite ``history`` in place as the mark ``marker`` rewrites a session's history.
 
-    A session_reset empties it. ``rollback_to:N`` keeps its first N messages
-    and a compaction replaces it with the summary, the reattached files when
+    A session_reset empties it. An agent mark (`record_agent`) keeps every
+    message without its signed reasoning, which was produced with another
+    system prompt and other tools in front of it. ``rollback_to:N`` keeps the
+    first N messages and a compaction replaces it with the summary, the reattached files when
     the mark carries them, and the tail from ``keep_from`` on with its signed
     reasoning dropped: that reasoning was produced with the summarized prefix
     in front of it. Both indexes count in the healed history
@@ -442,6 +444,9 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
         return None
     if marker == "session_reset":
         history.clear()
+        return []
+    if marker.startswith(_AGENT_MARK):
+        history_record.drop_signed_reasoning(history)
         return []
     keep = data = None
     if marker.startswith("rollback_to:"):
@@ -670,9 +675,29 @@ def replace_last_message(memory_file: Path, messages: list[dict]) -> None:
 _SYSTEM_MARK = "system:"
 
 
+def _system_marker(system: str) -> str:
+    return _SYSTEM_MARK + json.dumps({"system": system}, separators=(",", ":"))
+
+
 def append_system_prompt(memory_file: Path, system: str) -> None:
     """Record the system prompt a session was started with."""
-    append_mark(memory_file, _SYSTEM_MARK + json.dumps({"system": system}, separators=(",", ":")), sync=False)
+    append_mark(memory_file, _system_marker(system), sync=False)
+
+
+def record_agent(memory_file: Path, agent: str, stamp: dict, system: str, source: str) -> None:
+    """Record that the chat goes on as ``agent`` on the model of ``stamp``
+    (`stamp_for`), sending ``system``, made of the prompt files ``source``.
+    In one write, so no resume sends one agent's prompt as another."""
+    _append(memory_file, [_mark_record(marker) for marker in (
+        _AGENT_MARK + json.dumps({"agent": agent, "stamp": stamp}, separators=(",", ":")),
+        _system_marker(system), _PROMPT_SEEN_MARK + prompt_fingerprint(source))])
+    session_text.refresh_soon(memory_file)
+
+
+def recorded_agent(marker: str) -> dict | None:
+    """What the agent mark ``marker`` holds, its ``agent`` and ``stamp``;
+    None when it is another mark."""
+    return _json_dict(marker[len(_AGENT_MARK):]) if marker.startswith(_AGENT_MARK) else None
 
 
 def _last_mark(memory_file: Path, prefix: str) -> str | None:
@@ -692,14 +717,15 @@ def _json_dict(text: str | None) -> dict | None:
 
 def _changes_history(record: dict) -> bool:
     """Whether a record can change the replayed history: a message, or a mark
-    that can drop messages written before it."""
+    that rewrites what was written before it."""
     marker = record.get("marker")
     return record.get("kind") == "message" or (record.get("kind") == "mark" and isinstance(marker, str) and (
         marker == "session_reset" or marker.startswith(REWRITING_MARKS)))
 
 
 # How the marks that rewrite the history before them start, a session_reset apart.
-REWRITING_MARKS = ("rollback_to:", "compaction:")
+_AGENT_MARK = "agent:"
+REWRITING_MARKS = ("rollback_to:", "compaction:", _AGENT_MARK)
 
 
 def last_reply_stamp(memory_file: Path) -> dict | None:
@@ -719,7 +745,7 @@ def last_reply_stamp(memory_file: Path) -> dict | None:
 
 
 def load_system_prompt(memory_file: Path) -> str | None:
-    """The system prompt a session was started with, or None when unrecorded.
+    """The system prompt the session's agent started with, or None when unrecorded.
 
     A resumed session has to send the bytes it sent before. Rebuilding the prompt
     puts a fresh clock, uptime and load average in front of an append-only

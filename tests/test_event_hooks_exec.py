@@ -68,7 +68,7 @@ def _sent(monkeypatch, state, cfg, *lines: str) -> list[str]:
     into a REPL session on `state`; the session opens with session_start."""
     turns = record_turns(monkeypatch)
     stub_screen(monkeypatch, list(lines), wait=True)
-    owning_loop.run_owning_loop(repl.Repl(cfg, state, persona.load_configured_prompt_spec(cfg)).run())
+    owning_loop.run_owning_loop(repl.Repl(cfg, state).run())
     return [str(turn.messages[-1]["content"]) for turn in turns]
 
 

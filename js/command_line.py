@@ -341,7 +341,7 @@ INVOKED: list[str] = []
 
 # The parser destinations of a run's options: how it runs, not which chat,
 # agent, directory, prompt or mode it starts. A js started again in a new chat
-# of the same run (`/agent NAME` in window 1, `/new`) is given them again.
+# of the same run (`/new`) is given them again.
 RUN_OPTION_DESTS = frozenset({
     "model", "url", "reasoning", "max_out", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
     "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat", "tools",

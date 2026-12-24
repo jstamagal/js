@@ -62,18 +62,28 @@ from .loading import load
 from .tool_binaries import resolve_binary
 
 
-def _latest_session_name(agent_id: str) -> str | None:
+def _latest_session_name(agent_id: str, *, named: bool) -> str | None:
     """The most recently started session file for *agent_id*, or None when there is none.
     When that one was opened and left empty, the newest with messages in it.
+    A run that is given the agent (``named``) gets only a chat that is still
+    with it: any other would go on as that agent.
 
     A recorded session that no longer exists is treated as absent rather
     than resurrected, so --last never creates an empty session."""
     latest = session_store.read_latest(_paths.agent_cache_dir(agent_id))
-    if latest is None or session_text.current(latest).count:
-        return latest and str(latest)
+    if latest is None:
+        return None
+
+    def its(chat: Path) -> bool:
+        last = session_catalog.last_agent(chat)
+        return last == agent_id or not named and (session_catalog.first_metadata(chat) or {}).get("agent") == agent_id
+
+    theirs = named and not its(latest)
+    if session_text.current(latest).count and not theirs:
+        return str(latest)
     chats = sorted(_paths.sessions_root().glob("*/*/session.jsonl"), key=lambda chat: chat.stat().st_mtime, reverse=True)
-    return next((str(chat) for chat in chats if session_text.current(chat).count
-                 and (session_catalog.first_metadata(chat) or {}).get("agent") == agent_id), str(latest))
+    return next((str(chat) for chat in chats if session_text.current(chat).count and its(chat)),
+                None if theirs else str(latest))
 
 
 def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
@@ -82,7 +92,8 @@ def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
     exchanges as a one-shot: the agent has them and the session is fresh,
     so they are what the run sends."""
     try:
-        cfg = run_assembly.from_env(None, save_session=False, sources=sources, agent_id=agent)
+        cfg = run_assembly.from_env(None, save_session=False, sources=sources,
+                                    agent_id=agent or run_assembly.session_agent(args.session))
         spec = P.load_configured_prompt_spec(cfg, expand=False)
     except (FileNotFoundError, ValueError):
         # The REPL path reports the error.
@@ -669,14 +680,10 @@ def _restore_unnamed_jail(args: argparse.Namespace, sources: InvocationSources) 
         agent = _invocation_agent(args, sources)
     except ValueError:
         return False
-    if not _restore_jail(args, _latest_session_name(agent) if args.last
+    if not _restore_jail(args, _latest_session_name(agent, named=bool(args.agent)) if args.last
                          else derive_session_name(agent, Path.cwd(), args.session_key)):
         return False
-    # ``args`` name the chat now, and the settings in its directory might name
-    # another agent.
-    args.last = False
-    if not args.commit:
-        args.agent = agent
+    args.last = False  # ``args`` name the chat now
     return True
 
 
@@ -784,7 +791,7 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
             msgs.warn(msgs.FAILED, error=e)
             return 2
         if args.last:
-            args.session = _latest_session_name(agent)
+            args.session = _latest_session_name(agent, named=bool(args.agent))
             if args.session is None:
                 msgs.warn(msgs.NO_PREVIOUS_SESSION, agent=agent)
                 return 2
@@ -827,7 +834,8 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
 
                 locked = bench.selected_agents(args.bench)
             else:
-                locked = [_invocation_agent(args, sources)]
+                of_chat = None if args.agent or args.commit else run_assembly.session_agent(args.session)
+                locked = [of_chat or _invocation_agent(args, sources)]
             for agent in locked:
                 agent_lock.acquire(agent)
         except (ValueError, agent_lock.Busy, OSError) as e:

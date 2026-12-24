@@ -19,7 +19,6 @@ from js import (
     jail,
     loop_controller,
     memory,
-    prompt_run,
     run_assembly,
     runtime,
     session_catalog,
@@ -276,8 +275,9 @@ def test_last_keeps_its_agent_where_the_jails_own_settings_name_another(jails, m
         (directory / ".js").mkdir()
         (directory / ".js" / "settings.json").write_text(f'{{"DEFAULT_AGENT": "{agent}"}}')
     ran = []
-    original = prompt_run.run
-    monkeypatch.setattr(prompt_run, "run", lambda *a, **kw: ran.append(kw["agent"]) or original(*a, **kw))
+    record = session_catalog.record_session_start
+    monkeypatch.setattr(session_catalog, "record_session_start",
+                        lambda *a, **kw: ran.append(kw["agent"]) or record(*a, **kw))
     assert js(monkeypatch, "--last") == 0
     assert ran == ["voice"] and [each.root for each in jails.now] == [jails.root]
 

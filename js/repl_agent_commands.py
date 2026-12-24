@@ -1,5 +1,5 @@
 """The REPL's agent commands: /tools and /skill, the tools and skills a turn
-carries."""
+carries, and the main chat's change of agent (`go_on_as`)."""
 
 from __future__ import annotations
 
@@ -7,19 +7,31 @@ import asyncio
 import copy
 import fnmatch
 import json
+import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from . import (
+    board,
+    cli_options,
+    compaction,
+    config,
     exline,
     fset,
+    login_defaults,
+    memory as M,
     messages as msgs,
     paths,
+    providers,
     repl_settings_commands,
     repl_state,
+    routing,
     run_assembly,
+    run_opening,
     runtime,
     screen,
+    session_store,
     skill_picker,
     snippets,
     supervisor,
@@ -91,6 +103,66 @@ async def connect_eager_mcp(state: ReplState, cfg: Config) -> None:
     finally:
         if state.mcp_eager_ready is not None:
             state.mcp_eager_ready.set()
+
+
+def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.SettledRun:
+    """The main chat settled as ``agent``'s, as `run_assembly.settle_for` does
+    for one reopened with --agent: only here what the run was started with and
+    what was typed since stand for what a chat's file and a command line say."""
+    if cli_options.current().chat:
+        cli_options.restore_chat(agent)
+    now = state.config_for_turn(cfg)
+    first, *rest = state.loaded(cfg)
+    chosen = (any(ask.source == routing.MODEL_FLAG for ask in rest)
+              or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed))
+    if not chosen:
+        now = config.apply_route(now, routing.resolve((first,)), asks=(first,))
+    now = login_defaults.for_turn(run_assembly.as_agent(replace(now, layer_agent={}, layer_agent_default={}), agent))
+    return run_assembly.settle_for(run_assembly.REPL, now, resumed=run_assembly.Resume(
+        ask=next((ask for ask in rest if ask.source == routing.RESUME), None),
+        layer=state.live_resume, left=cfg.agent_id, stays=chosen))
+
+
+async def go_on_as(state: ReplState, agent: str) -> str | None:
+    """The main conversation is ``agent``'s from its next turn on: refused
+    while a turn runs, and nothing is changed when ``agent`` does not settle."""
+    turns = state.turns
+    while True:
+        if turns.sup.turn_active():
+            return msgs.TURN_RUNNING.said(command="/agent")
+        if agent == turns.cfg.agent_id:
+            msgs.say(msgs.AGENT_OF_WINDOW, number=state.windows.windows.main.number, agent=agent)
+            return None
+        cfg, asked = turns.cfg, (state.asked, state.typed, state.live_resume)
+        try:
+            settled = await asyncio.to_thread(_settled_as, state, cfg, agent)
+        except (run_assembly.RunNotSettled, ValueError) as exc:
+            return msgs.COMMAND_REFUSED.said(error=str(exc))
+        if (state.asked, state.typed, state.live_resume) == asked and not turns.sup.turn_active():
+            break
+    spec, resumed = settled.prompt_spec, settled.resume
+    now = run_assembly.as_agent(cfg, agent)
+    if not resumed.stays:
+        asks = settled.config.asks
+        now, state.asked = config.apply_route(now, routing.resolve(asks), asks=asks), None
+    if resumed.layer != state.live_resume:
+        state.live_resume, state.settings["EFFORT"] = resumed.layer, (cfg.settings or {}).get("EFFORT")
+    turns.cfg = now
+    state.system, state.prompt_spec = settled.system, spec
+    state.tool_registry, state.tool_selectors = settled.registry, spec.tool_selectors
+    changed = snippets.render("prompt-changed")
+    state.pending_notes[:] = [note for note in state.pending_notes if note != changed and not _is_tools_note(note)]
+    main, live = runtime.T.STOCK_CONTEXT, state.config_for_turn(now)
+    run_opening.go_on_as(settled, state.messages, Path(now.session_file), M.config_stamp(live))
+    if now.session_file != Path(os.devnull):
+        session_store.write_latest(now.agent_dir, now.session_file)
+    compaction.history_rewritten(main)
+    if main.seat is not None:
+        board.write_seat(main.seat, main, agent)
+    msgs.say(msgs.CHAT_AGENT_SET, number=state.windows.windows.main.number, agent=agent,
+             model=providers.qualified_model_id(live.provider_id, live.model))
+    turns.greet()
+    return None
 
 
 def _names(surface: TurnToolSurface) -> list[str]:

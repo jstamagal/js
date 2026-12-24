@@ -27,7 +27,7 @@ from . import (
     session_store,
     settings,
 )
-from .session_catalog import branch_session
+from .session_catalog import branch_session, last_agent
 
 RESUME = "resume"
 BRANCH = "branch"
@@ -106,7 +106,7 @@ def session_target(choice: Choice) -> SessionTarget:
         msgs.say(msgs.SESSIONS_BRANCHED, parent=session_store.display_name(path),
                  point=session_store.point_label(choice.message) if choice.message is not None else "-",
                  name=session_store.display_name(branch))
-        path = branch
+        return SessionTarget(branch, choice.cwd, last_agent(branch), choice.jailed)
     return SessionTarget(path, choice.cwd, choice.agent, choice.jailed)
 
 

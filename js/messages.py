@@ -576,7 +576,7 @@ WINDOW_OP_LIST = Message("List every window: who started its agent, its state, w
                          banner=False)
 WINDOW_OP_NEW = Message("Open a window under this one; the first line typed there launches the current agent in it.",
                         banner=False)
-WINDOW_OP_AGENT = Message("Go on in a new conversation with AGENT, as /agent AGENT does.",
+WINDOW_OP_AGENT = Message("Go on with AGENT in this window's conversation, as /agent AGENT does.",
                           banner=False)
 WINDOW_OP_MODEL = Message("Show the chat's model, or select MODEL for its next turn.", banner=False)
 WINDOW_OP_KILL = Message("Stop what runs in this window and close it; the original conversation stays.", banner=False)
@@ -634,8 +634,9 @@ WINDOW_ARG_MODEL = Message("a model ID, optionally prefixed with its provider", 
 WINDOW_ARG_CLOSED = Message("a number from /window closed, or a name", banner=False)
 WINDOW_ARG_OP = Message("a /window op", banner=False)
 # `/agent` and `/window agent`: the agent of the window you are in.
-AGENT_OF_WINDOW = Message("Window {number} runs agent {agent}; /agent NAME goes on with a new conversation with NAME.")
-WINDOW_AGENT_SET = Message("Window {number}: the next line starts a new conversation with {agent}.")
+AGENT_OF_WINDOW = Message("Window {number} runs agent {agent}; /agent NAME goes on with NAME.")
+WINDOW_AGENT_SET = Message("Window {number}: the next line starts a conversation with {agent}.")
+CHAT_AGENT_SET = Message("Window {number}: the chat goes on with {agent}, on {model}.")
 WINDOW_BENCH_START = Message("Window {number}: running the benchmark suite for {agent}.")
 WINDOW_BENCH_LABEL = Message("Benchmark suite", banner=False)
 WINDOW_BENCH_INPUT = Message("{agent} is a benchmark agent. Use /agent to select an agent or run the suite again.")
@@ -879,9 +880,9 @@ CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where t
 CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
-CMD_AGENT = Message("Show this window's agent. /agent NAME starts a new conversation with that agent in this "
-                    "window, or runs its benchmark suite; in the main window the main chat moves to a new "
-                    "window first. A busy window refuses. /agent prompt prints the system prompt.")
+CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "
+                    "prompt, tools and settings from the next line on. An agent with benchmarks runs its suite "
+                    "in a window of its own. A busy window refuses. /agent prompt prints the system prompt.")
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
                      "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
                      "/window help lists every op, /window keys every key.")

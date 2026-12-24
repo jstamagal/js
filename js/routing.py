@@ -53,8 +53,9 @@ CONFIG, ENV, FLAG = "config", "env", "flag"
 # How an agent.yaml's `model:` starts (`agent NAME`), and the route a Config
 # built in code was given.
 AGENT, GIVEN = "agent", "given"
-# A typed /set, a resumed session's last stamp, a row of the /model picker.
-SET, RESUME, PICK = "set", "resume", "/model picker"
+# The run's -m, a typed /set, a resumed session's last stamp, a row of the
+# /model picker.
+MODEL_FLAG, SET, RESUME, PICK = "--model flag", "set", "resume", "/model picker"
 # The settings that make up a route, and the `Ask` field of each.
 FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "API_KEY": "api_key"}
 

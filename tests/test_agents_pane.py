@@ -193,7 +193,7 @@ def test_bare_agents_gives_the_pane_the_focus_and_it_keeps_it_after_the_command(
     monkeypatch.chdir(tmp_path)
     cfg = from_env()
     state, spec = repl_state(cfg)
-    session = repl.Repl(cfg, state, spec)
+    session = repl.Repl(cfg, state)
     seen: dict = {}
 
     def keys_on_bar(app) -> bool:

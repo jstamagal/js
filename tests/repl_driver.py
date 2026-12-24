@@ -218,7 +218,7 @@ def run_async(monkeypatch, cfg, lines, *, wait: bool = False, screen_parts: dict
     cfg = run_assembly.route(cfg, model)
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     state.debug_file = trace_to
-    session = repl.Repl(cfg, state, prompt_spec)
+    session = repl.Repl(cfg, state)
     return owning_loop.run_owning_loop(session.run(_screen(lines, wait, screen_parts, lambda: session)))
 
 
@@ -446,7 +446,7 @@ def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 5
     that nothing reads, and ``await script(ReplScreen)`` once it is up; then
     Ctrl-D closes it. Returns the session's state."""
     state, prompt_spec = repl_state(cfg, **state_kwargs)
-    session = repl.Repl(cfg, state, prompt_spec, history=history)
+    session = repl.Repl(cfg, state, history=history)
 
     async def main():
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=_SizedOutput(columns, rows)):

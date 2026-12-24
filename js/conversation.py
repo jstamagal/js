@@ -34,6 +34,7 @@ from . import (
     messages as msgs,
     output,
     runtime,
+    session_text,
     snippets,
     stream_transport,
 )
@@ -230,10 +231,29 @@ def model_switch_note(cfg: Config) -> str | None:
     )
 
 
-def note_model_switch(cfg: Config, message: dict) -> dict:
-    """``message`` with the `model_switch_note` this turn gets."""
-    note = model_switch_note(cfg)
-    return message if note is None else attach.with_note(message, note)
+def agent_switch_note(cfg: Config) -> str | None:
+    """The reminder that the chat goes on as another agent than the one its
+    newest reply came from; None when it does not. Without it a model keeps
+    to who its earlier replies say it is."""
+    if cfg.session_file == Path(os.devnull):
+        return None
+    transcript = session_text.current(cfg.session_file)
+    previous, now = transcript.replying_agent(), transcript.last_agent
+    if previous is None or previous == now:
+        return None
+    return snippets.render("agent-changed", PREVIOUS=previous, CURRENT=now)
+
+
+def switch_notes(cfg: Config) -> list[str]:
+    """What a turn on ``cfg`` tells the model of a change since its newest reply."""
+    return [note for note in (agent_switch_note(cfg), model_switch_note(cfg)) if note]
+
+
+def noted(message: dict, notes: list[str]) -> dict:
+    """``message`` with each of ``notes`` after its text."""
+    for note in notes:
+        message = attach.with_note(message, note)
+    return message
 
 
 def append_turn(cfg: Config, message: dict) -> None:

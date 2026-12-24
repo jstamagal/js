@@ -10,15 +10,16 @@ started whom. `/window keys` lists every window key as the keymap binds it
 and every op, from `keys.WINDOW_KEYS` and `OPS`; `/window help` lists every op
 from `OPS`, and `/window help OP` one op with its argument and example.
 
-The agent of a window is set by `/agent NAME` or the `agent` op; `/agent
-prompt` prints the main chat's system prompt.
-The original conversation keeps its own view and can move to another slot.
+The agent of a window is set by `/agent NAME` or the `agent` op, and its
+conversation goes on with it; `/agent prompt` prints the main chat's system
+prompt.
 """
 
 from __future__ import annotations
 
+import inspect
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +31,7 @@ from . import (
     paths,
     persona,
     providers,
+    repl_agent_commands,
     repl_model_commands,
     routing,
     run_assembly,
@@ -67,6 +69,7 @@ class _Run:
     lines: list[Line] = field(default_factory=list)
     state: ReplState | None = None
     cfg: Config | None = None
+    slow: list[Coroutine] = field(default_factory=list)  # what the ops leave to wait for
 
     @property
     def screen(self):
@@ -106,7 +109,11 @@ def _op_new(run: _Run, arg):
 
 
 def _op_agent(run: _Run, agent: str):
-    return set_window_agent(run.state, run.cfg, run.screen.current, agent)
+    outcome = set_window_agent(run.state, run.cfg, run.screen.current, agent)
+    if inspect.iscoroutine(outcome):
+        run.slow.append(outcome)
+        return None
+    return outcome
 
 
 def _op_model(run: _Run, model: str | None):
@@ -508,8 +515,9 @@ def help_lines(name: str | None = None) -> list[Line]:
     return lines
 
 
-def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> msgs.Said | None:
-    """Select an agent in the window, starting its suite if it has one."""
+def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> Outcome:
+    """Window ``number`` is ``agent``'s from its next line on, the
+    conversation in it included; an agent with benchmarks starts its suite."""
     if state.windows is None:
         return msgs.REPL_ONLY.said(command="/agent")
     try:
@@ -517,8 +525,11 @@ def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> 
         roots = persona.config_roots(cfg)
         directories = paths.agent_dirs(agent, roots)
         if any(directory.is_dir() for directory in directories):
-            benchmark_dirs = directories if persona.has_benchmarks(directories) else ()
-            return state.windows.set_agent(number, agent, benchmark_dirs=benchmark_dirs)
+            if persona.has_benchmarks(directories):
+                return state.windows.set_agent(number, agent, benchmark_dirs=directories)
+            if number != state.windows.windows.main.number:
+                return state.windows.set_agent(number, agent)
+            return repl_agent_commands.go_on_as(state, agent)
     except ValueError as exc:
         return msgs.COMMAND_REFUSED.said(error=str(exc))
     agents_dir = paths.global_agents_dir()
@@ -565,9 +576,9 @@ def _current(state: ReplState) -> int:
     return state.windows.windows.current if state.windows is not None else 1
 
 
-def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
-    """`/agent [NAME]`: the agent of the window you are in, or the window goes
-    on with a new conversation with NAME (`set_window_agent`). `/agent prompt`
+def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> Outcome:
+    """`/agent [NAME]`: the agent of the window you are in, or the window's
+    conversation goes on with NAME (`set_window_agent`). `/agent prompt`
     prints the system prompt."""
     if state is None:
         msgs.say(msgs.REPL_ONLY, command="/agent")
@@ -583,8 +594,7 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
 
         if isinstance(owner, DemoWindow):
             return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=owner.who())
-        shown = owner.agent if owner is not None else state.config_for_turn(cfg).agent_id
-        msgs.say(msgs.AGENT_OF_WINDOW, number=number, agent=shown)
+        msgs.say(msgs.AGENT_OF_WINDOW, number=number, agent=owner.agent if owner is not None else cfg.agent_id)
         return None
     if len(agent.split()) > 1:
         return msgs.USAGE.said(usage="/agent [NAME | prompt]")
@@ -601,7 +611,12 @@ def keymap_of(state: ReplState | None) -> keys_mod.Keymap:
     return keymap if keymap is not None else keys_mod.default_keymap()
 
 
-def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+async def _one_by_one(slow: list[Coroutine]) -> str | None:
+    """What went wrong in ``slow``, each run once the one before it is over."""
+    return "\n".join([error for each in slow if (error := await each)]) or None
+
+
+def _cmd_window(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/window [op [arg]]...`: the ops in order (see `OPS`); bare, `list`."""
     windows = state.windows if state is not None else None
     words = arg.split() or ["list"]
@@ -621,6 +636,10 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     run = _Run(windows, agent, keymap_of(state), state=state, cfg=cfg)
     refused = _apply(run, steps)
     say_lines(run.lines)
+    if run.slow and refused is None:
+        return _one_by_one(run.slow)
+    for each in run.slow:
+        each.close()
     return refused
 
 

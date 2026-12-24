@@ -8,7 +8,7 @@ from repl_driver import turn_stub
 from turn_driver import config, js
 
 from js import cli, routing, run_assembly
-from js.config import InvocationSources, from_env
+from js.config import InvocationSources, asked, from_env
 from js.logins import Login, save_login
 
 LOGIN = Login(provider_id="openai", sdk_provider_id="openai",
@@ -177,7 +177,7 @@ def test_agent_model_switch_uses_only_a_generic_override(monkeypatch, tmp_path, 
     manifest = tmp_path / "agent.yaml"
     manifest.write_text("model: openai/gpt-5\ntools: []\n")
     spec = persona.load_agent_manifest(manifest)
-    selected = persona.apply_agent_model(cfg, spec, None, config_pins=False)
+    selected = asked(cfg, persona.agent_ask(cfg, spec, None, config_pins=False))
 
     assert (selected.provider_id, selected.model, selected.provider_api_key) == (
         "openai", "gpt-5", "generic-key" if generic else "saved-key")

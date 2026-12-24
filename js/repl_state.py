@@ -99,6 +99,12 @@ class ReplState:
     # The run named its endpoint (-u): the resume command names it too.
     explicit_endpoint: bool = False
 
+    def config_now(self, cfg: Config) -> Config:
+        """The Config the session is on: ``cfg``, an earlier one, until the
+        REPL runs, then the one `/agent` changes. For what waited since it
+        was given ``cfg``."""
+        return cfg if self.turns is None else self.turns.cfg
+
     def config_for_turn(self, cfg: Config) -> Config:
         """The Config a turn started now runs with: ``cfg`` on the live route
         and settings, and the login-default settings resolved over every layer
