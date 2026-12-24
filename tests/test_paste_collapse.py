@@ -1,4 +1,4 @@
-"""A bracketed paste over 10 lines or 1000 characters shows as one marker in
+"""A bracketed paste over 10 lines or 1000 characters shows as one label in
 the input line, and the line sends the full text."""
 
 from __future__ import annotations
@@ -97,11 +97,12 @@ def test_carriage_returns_in_a_paste_become_newlines():
     assert lines == ["see " + text.replace("\r\n", "\n")]
 
 
-def test_expand_is_one_pass_and_leaves_unknown_markers():
-    inner = pastes.keep("[paste #999 +3 lines]", 10)
+def test_expand_leaves_text_that_reads_like_a_label():
+    label = "[paste #1 +3 lines]"
+    part = pastes.keep(label, 10)
 
-    assert pastes.expand(f"a {inner} b") == "a [paste #999 +3 lines] b"
-    assert pastes.expand("[paste #999 +3 lines]") == "[paste #999 +3 lines]"
+    assert pastes.expand(f"a {part} b") == f"a {label} b"
+    assert pastes.expand(label) == label
 
 
 def test_history_file_keeps_the_full_paste(tmp_path):

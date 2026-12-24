@@ -962,7 +962,7 @@ def _joined_steer(steers):
 
     def joined(messages: list) -> dict | None:
         taken = [message["content"] for message in messages if message is not None]
-        return {"role": "user", "content": "\n\n".join(taken)} if taken else None
+        return {"role": "user", "content": "\n\n".join(taken), "steered": True} if taken else None
 
     def steer():
         messages = [each() for each in steers]

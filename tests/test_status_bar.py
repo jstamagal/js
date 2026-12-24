@@ -62,7 +62,7 @@ def _cfg(tmp_path, *, session_name: str = "s", model: str = "test-model") -> Con
 
 
 def test_status_line_overflow_order_at_40_columns():
-    line = status_bar.status_line(40, **BAR)
+    line = fset.plain(status_bar.status_line(40, **BAR))
 
     assert len(line) == 40
     assert "cache" not in line
@@ -79,7 +79,7 @@ def test_status_line_overflow_order_at_40_columns():
 
 def test_status_line_keeps_the_essentials_at_any_width():
     for width in range(18, 120):
-        line = status_bar.status_line(width, **BAR)
+        line = fset.plain(status_bar.status_line(width, **BAR))
         assert len(line) == width
         assert "[23:59]" in line and "*" in line and "b61643c8" in line
 
@@ -147,7 +147,7 @@ def test_a_named_session_is_whole_or_elided_never_cut_mid_word(tmp_path):
     assert name == "model-swap-comparison"
 
     for width in range(12, 120):
-        line = status_bar.status_line(width, **{**BAR, "session_short": name, "cache_pct": None})
+        line = fset.plain(status_bar.status_line(width, **{**BAR, "session_short": name, "cache_pct": None}))
         assert len(line) == width
         shown = line.rstrip().split()[-1].split("/")[-1]
         if shown != name:
@@ -206,7 +206,7 @@ def test_status_bar_line_never_raises_on_sparse_state(tmp_path, monkeypatch, tur
 
     assert state.settings == {}
     [line] = lines
-    assert len(line) == 60
+    assert len(fset.plain(line)) == 60
     assert "repl-2026" in line
 
 
