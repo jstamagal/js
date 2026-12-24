@@ -409,7 +409,7 @@ def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
     name = name.strip()
     if not logins.is_name(name):
         raise _Usage(msgs.AUTH_BAD_NAME.said(name=name))
-    name = providers.normalize_provider_id(name) or name
+    name = providers.normalize_provider_id(name)
     existing = saved.get(name)
     if provider is None and existing is None:
         known = logins.known_provider(name)
@@ -792,7 +792,7 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
         named = args.target
         if not named:
             raise _Usage(msgs.AUTH_MISSING.said(flag="NAME", why=msgs.AUTH_WHY_MODELS_NAME.said()))
-        if (providers.normalize_provider_id(named) or named) not in saved:
+        if providers.normalize_provider_id(named) not in saved:
             raise _Failed(msgs.AUTH_NOT_SAVED_YET.said(name=named))
     target = _target(args, ask, saved)
     login, provider = _build_login(args, target, ask, out)

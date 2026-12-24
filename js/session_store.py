@@ -39,7 +39,6 @@ import contextlib
 import errno
 import fcntl
 import functools
-import itertools
 import json
 import os
 import re
@@ -170,7 +169,7 @@ def restore_rotated(session_file: Path) -> bool:
     It holds the chat's directory while it does, so a rotation of the chat
     under way is waited for, not raced."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         return False
     chat = chat_of(session_file)
     if not chat.is_dir() or oslock.holds_chat(chat):
@@ -264,9 +263,10 @@ def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
     runs = Path(parent_chat) / paths.AGENTS_DIR
-    taken = set(os.listdir(runs)) if runs.is_dir() else set()
-    free = next(number for number in itertools.count(1) if paths.subagent_run(agent, number) not in taken)
-    return _claimed(_claim_first(lambda number: paths.subagent_dir(parent_chat, agent, number), free))
+    own = f"{paths.agent_slug(agent)}-"
+    taken = [int(number) for name in (os.listdir(runs) if runs.is_dir() else ())
+             if (number := name.removeprefix(own)) != name and number.isdecimal()]
+    return _claimed(_claim_first(lambda number: paths.subagent_dir(parent_chat, agent, number), max(taken, default=0) + 1))
 
 
 def named(folder: Path, name: str | Path) -> Path:
@@ -423,10 +423,7 @@ def branch_parent(metadata: Any) -> tuple[str, Any] | None:
 def link_name(session_file: Path) -> str:
     """How one record names another chat's session file: its path under the
     sessions directory, so the link survives the home moving."""
-    try:
-        return Path(session_file).relative_to(paths.sessions_root()).as_posix()
-    except ValueError:
-        return str(session_file)
+    return str(session_file).removeprefix(f"{paths.sessions_root()}/")
 
 
 def linked_file(name: str) -> Path:
@@ -439,15 +436,14 @@ def point_label(number: int) -> str:
     return f"#{number:04d}"
 
 
-def display_name(session_file: Path, root: Path | None = None) -> str:
+def display_name(session_file: Path) -> str:
     """The name `--session` takes for this file: its chat's path under its
     project's directory."""
-    try:
-        relative = chat_of(session_file).relative_to(paths.sessions_root() if root is None else root)
-    except ValueError:
+    chat, root = str(chat_of(session_file)), f"{paths.sessions_root()}/"
+    if not chat.startswith(root):
         return str(session_file)
-    parts = relative.parts
-    return "/".join(parts[1:] if len(parts) > 1 else parts)
+    project, _, name = chat[len(root):].partition("/")
+    return name or project
 
 
 def write_latest(agent_state_dir: Path, session_file: Path) -> None:
@@ -719,7 +715,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
     leaves it to the next append that has one, which covers the whole file:
     for bookkeeping a message always follows."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         return [dict(record) for record in records]
     session_file.parent.mkdir(parents=True, exist_ok=True)
     parts = [part for record in records for part in media.parts_of(record)]
@@ -770,7 +766,7 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     is replaced by a new claim. A run that saves no chat works in the agent's
     own `home/<agent>/`."""
     agent = agent_id or "none"
-    if session_file is None or Path(session_file) == Path(os.devnull):
+    if session_file is None or str(session_file) == os.devnull:
         directory = paths.work_dir() / paths.agent_slug(agent)
         directory.mkdir(parents=True, exist_ok=True)
         return directory

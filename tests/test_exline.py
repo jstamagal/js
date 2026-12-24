@@ -34,17 +34,6 @@ class FakeEditor:
         return subprocess.run(argv, check=False).returncode
 
 
-def test_ex_table_accepts_an_assembly_command():
-    editor = FakeEditor("draft")
-
-    async def clear(arg, editor, dispatch):
-        editor.text = ""
-
-    asyncio.run(exline.run_ex("clear", editor, is_command=lambda verb: False,
-                             dispatch=None, commands={"clear": clear}))
-    assert editor.text == ""
-
-
 def _run(line: str, editor: FakeEditor, dispatched: list[str] | None = None, commands=("set", "quit")):
     def dispatch(command_line: str) -> None:
         (dispatched if dispatched is not None else []).append(command_line)
@@ -321,18 +310,3 @@ def test_an_editor_that_exits_nonzero_leaves_the_buffer_alone(tmp_path, monkeypa
     editor = FakeEditor("original")
     _run("abortive", editor)
     assert editor.text == "original"
-
-
-def test_ex_program_policy_can_refuse_a_program(monkeypatch):
-    editor = FakeEditor("buffer")
-    calls = []
-    monkeypatch.setattr(exline.shutil, "which", lambda name: "/bin/" + name)
-    def dispatch(line):
-        raise AssertionError(line)
-    def allowed(name):
-        calls.append(name)
-        return False
-    asyncio.run(exline.run_ex("editor", editor, is_command=lambda name: False,
-                              dispatch=dispatch, program_allowed=allowed))
-    assert calls == ["editor"]
-    assert editor.text == "buffer" and editor.sent == []

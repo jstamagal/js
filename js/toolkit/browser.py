@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -56,7 +57,14 @@ def _start_local_server(path: Path, context: ToolContext) -> tuple[Any, str]:
             except (OSError, RuntimeError):
                 self.send_error(404)
                 return None
-            return super().send_head()
+            served = super().send_head()
+            if jail.active() is not None and isinstance(served, io.BufferedReader):
+                try:    # what was opened: a jailed program can have changed the name for a link by then
+                    context.resolve_path(os.readlink(f"/proc/self/fd/{served.fileno()}"))
+                except (jail.JailError, OSError):
+                    served.close()
+                    return None
+            return served
 
         def list_directory(self, directory: str) -> Any:
             try:

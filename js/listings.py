@@ -55,11 +55,12 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
     if cached is not None:
         return cached
     here = cfg is not None and provider_id == cfg.provider_id
-    found = logins.models_for_provider(provider_id, *((cfg.provider_base_url, cfg.provider_api_key) if here else (None, None)))
+    login = logins.login_for_provider(provider_id, *((cfg.provider_base_url, cfg.provider_api_key) if here else (None, None)))
+    found, metadata = logins.test_login_with_metadata(login)
     if provider_id in logins.load_logins():
         # Kept for what reads the lists offline: the model roles, `--verify`, the pickers.
         with contextlib.suppress(OSError, RuntimeError):
-            logins.cache_models(provider_id, found)
+            logins.cache_models(provider_id, found, metadata)
     return found
 
 
@@ -75,7 +76,7 @@ def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
         known = {provider_id.lower(): provider_id for provider_id in providers.known_provider_ids()}
         for word in term.split():
             if (named := known.get(word.removeprefix("^").partition("/")[0].lower())) is not None:
-                ids.add(providers.normalize_provider_id(named) or named)
+                ids.add(providers.normalize_provider_id(named))
     return sorted(ids)
 
 

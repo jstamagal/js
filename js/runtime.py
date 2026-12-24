@@ -692,7 +692,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                           suppress_output=suppress_output)
         budget = TurnBudget(
             cfg, convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
-            emit=events.emit, resolve_window=resolve_window, max_out=request.max_out,
+            emit=events.emit, resolve_window=resolve_window,
         )
         limits = CallLimits.from_settings(getattr(cfg, "settings", None))
         caller = ModelCaller(

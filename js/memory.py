@@ -264,7 +264,7 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     """
     memory_file = Path(memory_file)
     key = _file_key(memory_file)
-    if memory_file == Path(os.devnull):
+    if str(memory_file) == os.devnull:
         return _Snapshot([], key, None, [])
     media.adopt(session_store.chat_of(memory_file))
     with session_store.journal(memory_file) as stream:
@@ -524,7 +524,7 @@ def _append(memory_file: Path, records: list[dict], *, sync: bool = True) -> Non
     written = session_store.append_all(memory_file, [
         {**record, "message": _swap_paths(record["message"], chat, paths.CHAT_TOKEN + "/")}
         if "message" in record else record for record in records], sync=sync)
-    if memory_file != Path(os.devnull):
+    if str(memory_file) != os.devnull:
         _written.setdefault(_file_key(memory_file), set()).update(
             record["id"] for record in written if _changes_history(record))
 
@@ -589,7 +589,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
     the records are those of a save of each, in one write. Only for histories
     that are `whole`."""
     memory_file = Path(memory_file)
-    if memory_file == Path(os.devnull):
+    if str(memory_file) == os.devnull:
         return
     with session_store.journal(memory_file) as stream:
         saved = _on_disk(memory_file, stream, messages)
@@ -712,7 +712,7 @@ def hand_over(memory_file: Path, messages: list[dict], left: str, marks: list[di
     reasoning of ``left``'s turns is not sent again (`rewrite_history`)."""
     history_record.drop_signed_reasoning(messages)
     _append(memory_file, marks)
-    if memory_file == Path(os.devnull):
+    if str(memory_file) == os.devnull:
         history_record.credit_reply(messages, left)
     session_text.refresh_soon(memory_file)
 

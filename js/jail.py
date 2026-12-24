@@ -684,8 +684,9 @@ class _Layout:
     @cached_property
     def _over_tmp(self) -> tuple[str, ...]:
         """What the jail shows over its private /tmp, beside the tool results
-        and the PATH directories: DIR, the binds, a hidden tree (it stays hidden)."""
-        return _trees([*(path for path, _ in self.explicit), *self.explicit.values(), *self.hidden_roots])
+        and the PATH directories: DIR, the binds, a hidden tree (it stays hidden),
+        the private directory at its own path."""
+        return _trees([str(self.jail.private), *(path for path, _ in self.explicit), *self.explicit.values(), *self.hidden_roots])
 
     def host_path(self, path: str | Path) -> str:
         """``path`` as the host sees it: under the jail's /tmp or ~/.js/tmp it
@@ -702,7 +703,7 @@ class _Layout:
     def areas(self, real: str) -> dict[str, bool]:
         """Every tree a file tool may reach, as the host sees it, that can
         decide about host path ``real``, and whether it is writable."""
-        areas = {str(self.jail.private): True, **{at: rw for (_, rw), at in self.explicit.items()},
+        areas = {str(self.jail.private): False, str(self.jail.tmp): True, str(self.jail.js_tmp): True, **{at: rw for (_, rw), at in self.explicit.items()},
                  **dict.fromkeys(self.results, False)}
         # A PATH directory inside DIR or a bind is not bound back read-only by
         # `argv` (its `covered` check), so it keeps that bind's access here too;
@@ -717,7 +718,7 @@ class _Layout:
 class Jail:
     root: Path
     bwrap: str
-    private: Path                       # holds the jail's /tmp and ~/.js/tmp
+    private: Path                       # holds the jail's /tmp and ~/.js/tmp, and js's scratch files, which it only reads
     added: list[Bind] = field(default_factory=list)   # /jail add binds
     # What `js.jailed_git` turns off for its own: DIR writable, the chats' tool results shown,
     # a `JAIL_HIDE` entry that would hide one of ``unhidden``.
@@ -893,7 +894,10 @@ class Jail:
         # The entries of / the view leaves out are out of the jail like a
         # hidden tree, but get no tmpfs: nothing shows where they were.
         unshown = unshown_roots(view)
-        private = [("--bind", str(self.js_tmp), js_tmp), ("--bind", str(self.private), str(self.private))]
+        # Read-only but for its two tmp directories: a link in the place of one,
+        # or in js's own files beside them, would be followed on the host.
+        private = [("--bind", str(self.js_tmp), js_tmp), ("--ro-bind", str(self.private), str(self.private)),
+                   *(("--bind", str(at), str(at)) for at in (self.tmp, self.js_tmp))]
         rows = [*_root_rows(network, view), ("--dev", "/dev")]
         if gpu:
             rows += [("--dev-bind-try", "/dev/dri", "/dev/dri"), ("--ro-bind-try", "/sys", "/sys")]
@@ -1280,10 +1284,10 @@ def _results_dirs() -> list[str]:
 
 
 def scratch_dir() -> Path:
-    """Where js puts a scratch file a jailed command must reach: the jail's
-    ~/.js/tmp (visible inside at the host path), else js's scratch directory."""
+    """Where js puts a scratch file a jailed command must read: the jail's
+    private directory (read-only inside, at the host path), else js's scratch directory."""
     jail = active()
-    return jail.js_tmp if jail is not None else paths.tmp_dir()
+    return jail.private if jail is not None else paths.tmp_dir()
 
 
 # What a command that changes nothing has beside read-only mounts: no network,

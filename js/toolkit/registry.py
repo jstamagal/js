@@ -33,7 +33,7 @@ from . import (
     toolbox,
     web_search,
 )
-from .core import CatalogEntry, Tool
+from .core import CatalogEntry, Tool, sorted_json
 from .descriptions import render_tool_name_sections
 
 # `select` takes a `subagents` argument; this names the module beside it.
@@ -863,13 +863,13 @@ class TurnToolSurface:
                 instructions = self.mcp_host.server_instructions(loaded)
                 if instructions:
                     result["server_instructions"] = instructions
-                return discovery.compact_result(result)
+                return sorted_json(result)
         tool = self._lazy_tools().get(item_id)
         if tool is not None:
             self._loaded.add(tool.name)
             self._loaded_ids.add(item_id)
             self._state_changed()
-            return discovery.compact_result({
+            return sorted_json({
                 "loaded": [self.public_name(tool.name)], "id": item_id,
             })
         skill = self._skills.get(item_id)

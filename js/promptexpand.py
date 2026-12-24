@@ -139,7 +139,7 @@ class Confinement:
     readable: Callable[[Path], Path]
     # What a variable lookup sees and a command runs with.
     environ: Mapping[str, str]
-    # Where a snippet's file is written: a directory the jail shows.
+    # Where a snippet's file is written: a directory the jail can write.
     scratch: Path
 
     def holds(self, offset: int) -> bool:
@@ -580,7 +580,7 @@ def _interpreted(name: str, interpreter: str, ext: str):
     def runner(expansion: _Expansion, directive: Directive, body: str) -> str:
         with _snippet_dir(expansion) as d:
             src = Path(d) / f"snippet{ext}"
-            src.write_text(body, encoding="utf-8")
+            jail.named(src).write_text(body, encoding="utf-8")
             return expansion.capture(directive, [interpreter, str(src)], f"!{{{name}}}")
     return runner
 
@@ -589,7 +589,7 @@ def _sub_c(expansion: _Expansion, directive: Directive, body: str) -> str:
     """Write the body to a temp .c file, compile it there, run what came out."""
     with _snippet_dir(expansion) as d:
         src, exe = Path(d) / "snippet.c", Path(d) / "snippet.out"
-        src.write_text(body, encoding="utf-8")
+        jail.named(src).write_text(body, encoding="utf-8")
         expansion.capture(directive, [shutil.which("cc") or "cc", str(src), "-o", str(exe)], "!{c} compile",
                           cwd=d, strict=True)
         return expansion.capture(directive, [str(exe)], "!{c}")

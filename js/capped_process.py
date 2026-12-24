@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 import traceback
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -274,6 +275,13 @@ def session_members(sid: int) -> list[int]:
     return members
 
 
+def kill_pids(pids: Iterable[int]) -> None:
+    """SIGKILL each of ``pids``; one that is gone is skipped."""
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     """Append one line to KILL_LOG_FILE (unset = ~/.js/var/log/kill.log): when,
     which command, the pids hit, and the js calls that led to the kill."""
@@ -306,9 +314,7 @@ def _signal_tree(proc: subprocess.Popen) -> None:
     them to die."""
     members = session_members(proc.pid)
     _log_kill(proc, members)
-    for pid in members:
-        with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGKILL)
+    kill_pids(members)
     with contextlib.suppress(OSError):
         os.killpg(proc.pid, signal.SIGKILL)
 
