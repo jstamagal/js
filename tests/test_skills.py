@@ -247,20 +247,20 @@ def test_bom_skill_keeps_frontmatter_and_user_only_rule(tmp_path, newline):
 
 
 @pytest.mark.parametrize("prefix", ["", "\ufeff"])
-def test_frontmatter_offset_matches_body_after_bom(prefix):
+def test_frontmatter_is_read_after_a_bom(prefix):
     from js.skills import _split_frontmatter
 
     text = prefix + _USER_ONLY
-    manifest, body, end = _split_frontmatter(text)
+    manifest, body = _split_frontmatter(text)
     assert manifest["disable-model-invocation"] is True
-    assert text[end:] == body == "user-only body\n"
+    assert body == "user-only body\n"
 
 
 def test_frontmatter_strips_only_one_leading_bom():
     from js.skills import _split_frontmatter
 
-    assert _split_frontmatter("\ufeff\ufeffbody") == ({}, "\ufeffbody", 1)
-    assert _split_frontmatter("body\ufeff") == ({}, "body\ufeff", 0)
+    assert _split_frontmatter("\ufeff\ufeffbody") == ({}, "\ufeffbody")
+    assert _split_frontmatter("body\ufeff") == ({}, "body\ufeff")
 
 
 def test_user_only_skill_is_hidden_from_model_and_unloadable_by_it(tmp_path):

@@ -4,6 +4,7 @@ The schema these tests pin is in docs/headless-json.md."""
 
 from __future__ import annotations
 
+import io
 import json
 
 import ai
@@ -198,14 +199,7 @@ def test_a_command_line_refused_before_the_run_still_ends_with_error_and_result(
 
 
 def test_piped_stdin_with_json_is_a_headless_run(monkeypatch, capsys):
-    class Pipe:
-        def isatty(self):
-            return False
-
-        def read(self):
-            return "piped question"
-
-    monkeypatch.setattr(cli.sys, "stdin", Pipe())
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"piped question")))
     code, events, _err = _run(monkeypatch, capsys, [_reply("piped answer")], ["--json-stream"])
 
     assert code == 0

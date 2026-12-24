@@ -43,7 +43,7 @@ persists each completed turn.
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
 | `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
-| `js/commit_cli.py` | `--commit`: snapshot the worktree, then run the commit agent over it |
+| `js/commit_cli.py` | `--commit`: snapshot the worktree to `refs/js/snapshots/`, then run the commit agent over it |
 | `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories, a settings.json holding its comment and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
 | `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
@@ -258,10 +258,11 @@ error.
 #### The prompt in a user file
 
 `%%PROMPT%%` in a user file is the run's `-p` text; `-p -` reads it from
-stdin. When a user exchange uses it as message text and goes ahead, the run
-sends the prompt in that exchange. The last exchange's answer is the run's
-answer. A run that attaches files (`-f`)
-still sends its prompt turn, because the attachments ride on it.
+stdin. A user file that names it in its prose, or in inline code whose output
+holds the text, carries the prompt when it is sent, and the last exchange's
+answer is the run's answer. Otherwise the prompt is a turn of its own after
+the exchanges, as it is for a run that attaches files (`-f`), because the
+attachments ride on it.
 `\%%PROMPT%%` and `` `%%PROMPT%%` `` stay literal and do not take the prompt.
 The value is substituted into inline code bodies too, unquoted: a script that
 must not see raw prompt text reads it from `%%CURRENT_SESSION_FULLPATH%%`.
@@ -280,11 +281,8 @@ turns before it left: the saved session at `%%CURRENT_SESSION_FULLPATH%%`,
 files the model wrote. When the last line of the expanded text is a control
 word, the file is a control step: nothing of it is sent, and its agent file is
 not recorded. The word is written in the file or printed by its inline code.
-The final-line check treats text inserted from `%%PROMPT%%` as data. A shell
-directive can also forward the prompt with a literal format and one quoted
-argument, as in `!{sh printf 'Seed: %s' '%%PROMPT%%'}`. The format's own text
-can still supply a control line. For other shell scripts, stdout is treated
-as script output. A separate `-p` turn carries the prompt if no exchange took it.
+A word that ends the prompt is the operator's text, not a control word, in a
+file that names `%%PROMPT%%` and does not have that word written in it.
 
 | Word | Effect |
 |---|---|

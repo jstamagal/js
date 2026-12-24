@@ -335,9 +335,9 @@ class _Run:
         prompt is not sent."""
         inputs, cfg, chat = self.inputs, self.cfg, self.chat
         prompt_spec = self.opened.settled.prompt_spec
-        # A user file that names %%PROMPT%% carries the prompt to the model
-        # itself; the prompt's own turn is not sent after the exchanges. A prompt
-        # with attachments still sends its turn: the attachments ride on it.
+        # When a user file carried the prompt to the model (`takes_prompt`), the
+        # prompt's own turn is not sent after the exchanges. A prompt with
+        # attachments still sends its turn: the attachments ride on it.
         taken = False
         if prompt_spec.exchanges and not chat.messages:
             initialization = owning_loop.run_owning_loop(agent_messages.initialize(

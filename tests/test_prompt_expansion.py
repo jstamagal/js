@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from js import messages as msgs, promptexpand
-from js.promptexpand import PromptExpansionError, expand_prompt
+from js.promptexpand import expand_prompt
+
+
+def _failure(text: str, *, allow_code: bool = False, status: str = promptexpand.FAILED) -> str:
+    """Why the one directive ``text`` is could not be resolved."""
+    trace = []
+    assert expand_prompt(text, allow_code=allow_code, trace=trace) == ""
+    [directive] = trace
+    assert directive.status == status
+    return directive.reason
+
 
 # ---- {{VAR}} env shorthand (always on) ----
 
@@ -54,10 +64,8 @@ def test_file_missing_skips():
 
 
 def test_unknown_subsystem_errors():
-    with pytest.raises(PromptExpansionError) as e:
-        expand_prompt("!{wat hi}", env={}, on_error="raise")
     known = ", ".join(sorted(promptexpand._SUBSYSTEMS))
-    assert str(e.value) == msgs.DIRECTIVE_UNKNOWN_SUBSYSTEM.text(name="wat", known=known)
+    assert _failure("!{wat hi}") == msgs.DIRECTIVE_UNKNOWN_SUBSYSTEM.text(name="wat", known=known)
 
 
 # ---- backtick-quoted directives stay literal (documentation, not a request) ----
@@ -122,9 +130,7 @@ def test_unescaped_directive_after_escaped_one_still_runs():
 # ---- code subsystems are gated ----
 
 def test_sh_gated_off_errors():
-    with pytest.raises(PromptExpansionError) as e:
-        expand_prompt("!{sh echo hi}", allow_code=False, on_error="raise")
-    assert "--im-a-pussy" in str(e.value)
+    assert "--im-a-pussy" in _failure("!{sh echo hi}", status=promptexpand.OFF)
 
 
 def test_sh_inline_runs_when_allowed():
@@ -167,9 +173,8 @@ def test_nonzero_directives_use_available_stdout_and_warn(capsys):
 
 
 def test_sh_nonzero_exit_errors():
-    with pytest.raises(PromptExpansionError) as e:
-        expand_prompt("!{sh sh -c 'echo boom >&2; exit 4'}", allow_code=True, on_error="raise")
-    assert "4" in str(e.value) and "boom" in str(e.value)
+    reason = _failure("!{sh sh -c 'echo boom >&2; exit 4'}", allow_code=True)
+    assert "4" in reason and "boom" in reason
 
 
 # ---- fenced ```!sub blocks ----
@@ -180,9 +185,7 @@ def test_fence_sh_block():
 
 
 def test_fence_gated_off_errors():
-    text = "```!sh\necho hi\n```"
-    with pytest.raises(PromptExpansionError):
-        expand_prompt(text, allow_code=False, on_error="raise")
+    assert _failure("```!sh\necho hi\n```", status=promptexpand.OFF)
 
 
 @pytest.mark.skipif(not shutil.which("python3"), reason="python3 not on PATH")
@@ -197,12 +200,12 @@ def test_python_directive_uses_harness_interpreter(subsystem, monkeypatch):
 
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     directive = f"!{{{subsystem} import sys; print(sys.executable)}}"
-    assert expand_prompt(directive, allow_code=True, on_error="raise") == sys.executable
+    assert expand_prompt(directive, allow_code=True) == sys.executable
 
 
 def test_python_fence_nested_in_list_removes_markdown_indent():
     text = "- result:\n  ```!python\n  if True:\n      print(42)\n  ```"
-    assert expand_prompt(text, allow_code=True, on_error="raise") == "- result:\n  42"
+    assert expand_prompt(text, allow_code=True) == "- result:\n  42"
 
 
 @pytest.mark.skipif(not shutil.which("python3"), reason="python3 not on PATH")
@@ -382,24 +385,10 @@ def test_repo_agents_md_expands_to_itself(capsys):
 # --- the stock agent's environment block -----------------------------------------
 
 
-def _recording_sh(bodies: list[str]):
-    """An `sh` code subsystem that records each body it runs, then runs it;
-    its output loses its trailing newlines, as the stock runner's does."""
-
-    def run(body, *, timeout_s, max_output_bytes):
-        bodies.append(body)
-        result = subprocess.run(["sh", "-c", body], capture_output=True, text=True, timeout=timeout_s)
-        return result.stdout.rstrip("\n")
-
-    return run
-
-
 def test_fenced_directive_with_empty_body_does_not_swallow_the_next_fence():
     """An empty ```! body must not swallow the next fence."""
     text = "```!sh\n```\nfoo\n```!sh\necho HI\n```\n"
-    bodies = []
-    out = expand_prompt(text, allow_code=True, subsystems={"sh": (True, _recording_sh(bodies))})
-    assert bodies == ["", "echo HI"], bodies
+    out = expand_prompt(text, allow_code=True)
     assert out == "\nfoo\nHI\n", repr(out)
 
 
@@ -432,9 +421,7 @@ def test_fenced_directive_with_foreign_fence_in_body_never_executes(tmp_path):
     marker = tmp_path / "marker"
     text = "```!sh\nprintf SIDE_EFFECT > " + str(marker) + "\n```python\nprint(1)\n```\n"
     assert "\n" in text  # real newlines, not escaped ones
-    runner_calls = []
-    out = expand_prompt(text, allow_code=True, subsystems={"sh": (True, _recording_sh(runner_calls))})
-    assert runner_calls == [], runner_calls
+    out = expand_prompt(text, allow_code=True)
     assert not marker.exists()
     assert out == "```python\nprint(1)\n```\n"
 
@@ -444,27 +431,16 @@ def test_file_directive_with_non_utf8_bytes_embeds_nothing(tmp_path):
     embeds nothing either way."""
     path = tmp_path / "bin.dat"
     path.write_bytes(b"\xff\xfe\x00binary\xff")
-    # warns and embeds nothing (on_error=drop default)
-    out = expand_prompt(f"!{{file {path}}}", allow_code=True)
-    assert out == ""
-    # on_error=raise propagates
-    with pytest.raises(PromptExpansionError):
-        expand_prompt(f"!{{file {path}}}", allow_code=True, on_error="raise")
+    # warns and embeds nothing
+    assert str(path) in _failure(f"!{{file {path}}}")
     # a directive after the broken one still runs (warn path, not silent "")
     out2 = expand_prompt(f"!{{file {path}}} and !{{env AFTER}}", allow_code=True, env={"AFTER": "SURVIVED"})
     assert out2.endswith(" and SURVIVED"), repr(out2)
 
 
-def test_expansion_accepts_subsystems_and_warning_sink(capsys):
-    from js.promptexpand import expand_prompt
-
-    warnings = []
-    result = expand_prompt("!{custom hi} !{missing}",
-                           subsystems={"custom": (False, lambda body, **kwargs: "!{custom again}")},
-                           warn=lambda message, **fields: warnings.append((message, fields)))
-    assert result == "!{custom again} "
-    assert len(warnings) == 1
-    assert capsys.readouterr().err == ""
+def test_directives_a_command_prints_are_not_expanded():
+    assert expand_prompt("!{sh printf '!{env WHO} {{WHO}}'}", allow_code=True,
+                         env={**os.environ, "WHO": "leak"}) == "!{env WHO} {{WHO}}"
 
 
 # ---- braces inside inline arguments ----

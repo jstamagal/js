@@ -57,11 +57,11 @@ def test_grok_search_posts_the_question_through_the_cpa_login(monkeypatch: pytes
     _cpa(monkeypatch, {"cpa": Login("cpa", provider_base_url="http://proxy.test:8317", provider_api_key="cpa-key")})
     calls: list[tuple[Any, float]] = []
 
-    def fake_urlopen(request: Any, timeout: float) -> _Response:
+    def fake_urlopen(request: Any, timeout: float, _opened: Any) -> _Response:
         calls.append((request, timeout))
         return _Response(json.dumps(_REPLY).encode())
 
-    monkeypatch.setattr(web_search, "_urlopen", fake_urlopen)
+    monkeypatch.setattr(web_search, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path)
 
     result = web_search.grok_search("latest rich release?", excluded_domains=["reddit.com"], context=context)
@@ -138,4 +138,4 @@ def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypa
         server.server_close()
     [(_call, _args, result)] = progress.records.values()
     assert str(result).startswith("ERROR")
-    assert web_search.interrupt_inflight(context) == 0
+    assert context.stops.waiting_on() == []

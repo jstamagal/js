@@ -47,12 +47,13 @@ def test_sleeping_network_automount_is_hidden_without_stat(sleeping_mounts, monk
     def no_stat(path):
         raise AssertionError(f"unexpected stat: {path}")
 
-    monkeypatch.setattr(jail, "_is_dir", no_stat)
-    assert set(jail.hidden_roots()) == {remote, live}
-    assert local not in jail.hidden_roots()
-    assert absent not in jail.hidden_roots()
     current = jail.Jail(root=_parent / "project", bwrap="bwrap", private=_parent / "private")
-    assert current.host_path(remote / "file") == remote / "file"
+    layout = jail._Layout(current)
+    monkeypatch.setattr(os.path, "isdir", no_stat)
+    assert set(layout.hidden_roots) == {remote, live}
+    assert local not in layout.hidden_roots
+    assert absent not in layout.hidden_roots
+    assert layout.host_path(remote / "file") == remote / "file"
 
 
 def test_sleeping_network_automount_in_shell_plan(sleeping_mounts, tmp_path, monkeypatch):
@@ -96,24 +97,25 @@ def test_network_hiding_setting_disables_sleeping_automount(sleeping_mounts, tmp
         "JAIL_BASE_HIDDEN_DIRS": [], "JAIL_HIDE_OPERATOR_HOME": False,
         "JAIL_HIDE_NETWORK_FILESYSTEMS": False,
     })
-    assert jail.hidden_roots() == []
     seen = []
     monkeypatch.setattr(jail, "_mask_network_mounts", lambda network, hidden: seen.append(network) or [])
     current = jail.Jail(root=tmp_path / "project", bwrap="bwrap", private=tmp_path / "private")
     current.root.mkdir()
     current.private.mkdir()
     _parent, remote, _local, _live, _absent = sleeping_mounts
-    assert current.host_path(remote / "file") == current.tmp / remote.relative_to("/tmp") / "file"
+    assert jail._Layout(current).hidden_roots == []
+    assert jail._Layout(current).host_path(remote / "file") == current.tmp / remote.relative_to("/tmp") / "file"
     current.argv(["true"], hide=())
     assert seen == [set()]
 
 
 def test_registered_jail_settings_can_remove_implicit_hidden_roots(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "_mounts", lambda: [])
-    monkeypatch.setattr(jail, "_is_dir", lambda _path: True)
+    monkeypatch.setattr(os.path, "isdir", lambda _path: True)
     monkeypatch.setattr(jail, "operator_homes", lambda: [tmp_path / "home"])
     settings.bind_live_settings({
         "JAIL_BASE_HIDDEN_DIRS": [], "JAIL_HIDE_OPERATOR_HOME": False,
         "JAIL_HIDE_NETWORK_FILESYSTEMS": False,
     })
-    assert jail.hidden_roots() == []
+    current = jail.Jail(root=tmp_path / "project", bwrap="bwrap", private=tmp_path / "private")
+    assert jail._Layout(current).hidden_roots == []

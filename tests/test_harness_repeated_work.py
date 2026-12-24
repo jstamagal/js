@@ -77,22 +77,22 @@ def test_schema_error_still_names_bad_arguments_and_a_bad_schema():
     assert tool_args.schema_error({}, {"type": "no-such-type"}) is not None
 
 
-def test_wait_exit_ends_with_the_process_and_gives_none_while_it_runs():
-    quick = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
-    assert capped_process._wait_exit(quick, 10) == 3
-    slow = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+def test_a_wait_ends_with_the_process_and_gives_none_while_it_runs():
+    quick = capped_process.start_capped([sys.executable, "-c", "raise SystemExit(3)"], None, cwd=None, cap=100)
+    assert quick.wait(10).returncode == 3
+    slow = capped_process.start_capped([sys.executable, "-c", "import time; time.sleep(30)"], None, cwd=None, cap=100)
     try:
         started = time.monotonic()
-        assert capped_process._wait_exit(slow, 0.2) is None
+        assert slow.wait(0.2) is None
         assert time.monotonic() - started < 5
     finally:
-        slow.kill()
-        assert capped_process._wait_exit(slow, 10) is not None
+        slow.send_kill()
+        assert slow.wait(10) is not None
 
 
 def test_a_capped_run_returns_its_output_as_soon_as_the_process_ends():
     started = time.monotonic()
-    result = capped_process.run_capped(["sh", "-c", "printf out; printf err >&2"], timeout=10, cwd=None, cap=10_000)
+    result = capped_process.run_capped(["sh", "-c", "printf out; printf err >&2"], None, timeout=10, cwd=None, cap=10_000)
     assert (result.returncode, result.stdout, result.stderr) == (0, b"out", b"err")
     assert time.monotonic() - started < capped_process.READER_GRACE_S
 

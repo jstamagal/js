@@ -80,7 +80,8 @@ every saved claim, every saved `--session` resolve, by `/new`, and by every
 subagent run of that agent, so it is the most recently **used** session of that
 agent across every project, and it can name a nested worker run
 (`…/agents/defaultagent-11/agents/defaultagent-06`). No record →
-`No previous session for agent: X`, exit 2. `--last` with `--session` exits 2.
+`No previous session for agent: X`, exit 2. `--last` with `--session` or
+`--session-key` exits 2. A chat that was opened and left empty is passed over for the newest one with messages.
 
 ### `-n` with `--session NAME`
 
@@ -98,9 +99,8 @@ saved. Resume unavailable.`
   (`defaultagent`); a run of `defaultagent` under a jsrc that sets another
   `DEFAULT_AGENT` gets no `--agent`, and resuming from the line would switch
   agents.
-- **Not** carried: `-C`, `--extra`, `--preset`, `--max-out`,
-  `--template-kwargs`, `-f`, `--debug*`, `--json*`. Add `-C` yourself when
-  resuming a jailed run.
+- **Not** carried: `--extra`, `--preset`, `--max-out`, `--template-kwargs`,
+  `-f`, `--debug*`, `--json*`. `-C` is, with the jail's root.
 - The REPL prints `Resume: js [--agent A] [--model M] [--home] [--isolate] --session NAME`
   at exit, when the session is saved and has messages.
 
@@ -113,7 +113,7 @@ saved. Resume unavailable.`
 | reasoning effort | yes, from the stamp, unless `-r` is given |
 | system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it |
 | agent | **no** for `--session NAME` (it runs `--agent` or `DEFAULT_AGENT`; that is why Continue lines carry `--agent`). Yes through the picker, `/session`, `/new`, and for `--chat` sessions |
-| `-C` jail root | **no** for `--session NAME`. Yes through the picker / `/session` when the first launch used `-C` |
+| `-C` jail root | yes when the first launch used `-C`, however the chat is named; `-C` on the command line beats it |
 | `/jail add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
 | chat mode (`--chat`) | yes |
 | `/set` settings | **no**. Rebuilt from the config files, env and flags each launch; `/save` persists them to settings.json. Exception: `/set MODEL` writes a `model_switch`, which the last stamp follows |

@@ -394,7 +394,13 @@ def terminal_snapshot(
         target = context.resolve_path(raw_output_path, write=True)
     else:
         safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
-        target = paths.terminal_snapshots_dir(context.chat_dir) / f"{safe_session}-{snapshot_n:02d}.png"
+        # Where the jail lets the picture be read back.
+        if context.chat_dir is None and jail.active() is not None:
+            snapshots = jail.scratch_dir() / "terminal"
+        else:
+            snapshots = paths.terminal_snapshots_dir(context.chat_dir)
+            jail.share_results(snapshots)
+        target = snapshots / f"{safe_session}-{snapshot_n:02d}.png"
     try:
         context.changed(target)
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .. import jail, paths, settings as _settings
+from .. import jail, paranoid, paths, settings as _settings
 from .core import Tool, ToolContext
 from .descriptions import load_description
 from .sanitize import int_or_default, text_or_default
@@ -185,16 +185,31 @@ def _safe_label(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:50] or "step"
 
 
+def _headless_shell(chromium: str) -> Path:
+    """The browser Playwright starts when it is told none, which it does not
+    name: the headless shell installed beside the full ``chromium``, else that."""
+    build = Path(chromium).parents[1]
+    shell = build.with_name(build.name.replace("chromium", "chromium_headless_shell", 1))
+    return next(shell.glob("*/chrome-headless-shell"), Path(chromium))
+
+
 def _launch_browser(playwright: Any, context: ToolContext | None = None) -> Any:
+    def launch(**program: str) -> Any:
+        """Under `js -C` the browser runs in the jail, as every tool's process does."""
+        if jail.active() is None:
+            return playwright.chromium.launch(args=list(GL_ARGS), **program)
+        env = paranoid.tool_environment(context, context.shell_env_allow)
+        path = program.get("executable_path") or _headless_shell(playwright.chromium.executable_path)
+        with jail.browser_launcher(Path(path), context, env) as script:
+            return playwright.chromium.launch(executable_path=script, args=list(GL_ARGS), env=env)
+
     try:
-        return playwright.chromium.launch(args=list(GL_ARGS))
+        return launch()
     except Exception as first:
         fallback = _settings.knob_attr(context, "browser_fallback_file", "BROWSER_FALLBACK_FILE")
         if not fallback or not Path(fallback).is_file():
             raise first
-        return playwright.chromium.launch(
-            executable_path=str(fallback), args=list(GL_ARGS)
-        )
+        return launch(executable_path=str(fallback))
 
 
 def _webgl_report(page: Any) -> dict[str, Any]:

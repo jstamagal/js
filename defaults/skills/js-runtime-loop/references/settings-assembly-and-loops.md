@@ -261,9 +261,11 @@ From sync code, use `owning_loop.run_owning_loop(coro)` (as
   after it returns.
 - Then `cli._main` → `loop_controller.after_run(code, argv, ...)`. For a run
   started by hand, 76 → exit 0, and 75 → re-run the same command line as fresh
-  processes (no `--session`/`--session-key`, no `JS_SESSION`, the same stdin)
-  for as long as each ends on 75. A run that a controller started
-  (`JS_LOOP_CHILD` in its env, taken out by `claim_child`) hands the code up instead.
+  processes (no `--session`/`--session-key`, no `JS_SESSION`, the same stdin,
+  `-C` with the root of the jail the run was in) for as long as each ends on 75.
+  A run that a controller started (`JS_LOOP_CHILD` in its env, taken out by
+  `claim_child`) hands the code up instead, and on 75 writes its jail's root to
+  the file that variable names.
 
 ## --loop and the loop controller
 
@@ -273,7 +275,7 @@ calls `loop_controller.run(argv, limit, ...)` instead of running.
 - `parse_limit`: `""` (bare `--loop`) means unlimited. `5` means 5 completed
   runs, and `30m` / `2h` set a deadline.
 - Each run is `python -m js <argv without --loop>` in a new session group, with
-  `JS_LOOP_CHILD=1`. With no `-p`, `--bench`, stdin or `--commit`, it adds
+  `JS_LOOP_CHILD` set. With no `-p`, `--bench`, stdin or `--commit`, it adds
   `-p "Carry out your assigned task for this fresh session."`
   (`snippets/fresh-session.md`). Piped stdin is read once and replayed to each run.
 - Exit handling:

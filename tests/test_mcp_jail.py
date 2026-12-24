@@ -4,6 +4,7 @@ processes run in, and one that does not start there is off for the run."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import sys
@@ -11,8 +12,9 @@ from pathlib import Path
 
 import pytest
 from jail_probe import bwrap_starts
+from turn_driver import js, reply
 
-from js import jail
+from js import jail, runtime
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import ToolContext
@@ -176,3 +178,34 @@ def test_server_started_outside_the_jail_is_started_again_inside_it(tmp_path, mo
 
     assert "notes.txt" not in asyncio.run(scenario())
     assert not outside.exists()
+
+
+def test_the_jsrc_of_a_jailed_project_sets_its_servers_and_binds(tmp_path, monkeypatch):
+    """`js -C DIR -p` with a DIR/.js/jsrc: the servers it names start in the
+    jail, and the paths it binds show there."""
+    if not bwrap_starts():
+        pytest.skip("bubblewrap cannot start a jail here")
+    root, media = tmp_path / "project", tmp_path / "media"
+    (root / ".js").mkdir(parents=True)
+    media.mkdir()
+    shutil.copy(SERVER, root / "server.py")
+    servers = {"files": {"command": sys.executable, "args": [str(root / "server.py")], "load": "eager"}}
+    (root / ".js" / "jsrc").write_text(
+        f"set MCP_SERVERS {json.dumps(servers)}\nset JAIL_BIND {json.dumps([f'{media}:rw'])}\n")
+    monkeypatch.chdir(tmp_path)
+    calls = iter([
+        reply(("c1", "files__write", json.dumps({"path": str(media / "cut.txt"), "text": "by the server"}))),
+        reply(("c2", "shell", json.dumps({"command": f"cp {media}/cut.txt {media}/copy.txt"}))),
+        reply(text="done"),
+    ])
+
+    async def stream(**_kw):
+        return next(calls)
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+
+    assert js(monkeypatch, "-C", str(root), "-n", "-q", "-p", "go", "--extra", "MODEL=model",
+              "--extra", "PROVIDER=openai-completions", "--extra", "BASE_URL=http://local.test/v1",
+              "--extra", "API_KEY=sk-dummy-key") == 0
+
+    assert (media / "copy.txt").read_text() == "by the server"

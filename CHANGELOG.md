@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A short `js -p` reply costs a quarter fewer CPU instructions**, about 1.4 billion: on Python 3.15 the provider SDKs load the modules a run uses, not all of them, and YAML is read by the C parser.
+
+- **A chat started under `js -C` stays in its jail.** `--last`, `--session-key` and `JS_SESSION` resumed one with no jail at all, and `%%LOOP%%` and `--loop` ran the repeats of a resumed one outside it. Resuming it from another directory now works in the jail's directory, as `--session NAME` did. A repeat under a relative `-C DIR` no longer fails.
+
+- **js looks at what a user file sends to tell whether it carried the `-p` text**, not at how its command is written: a here-document or a shell variable no longer sends the text twice. Text the file does not hold is sent as a turn of its own, as before.
+
+- **`js --commit` keeps its snapshot of your uncommitted work in the repository**, as a commit under `refs/js/snapshots/`: `git restore -s REF -- FILE` takes a file back. The last ten are kept. It used to be a patch and file copies in `~/.js/var/lib/commit-backups/`; the ones there stay.
+
+- **`-u` reads `JS_MODEL` and `JS_API_KEY` from `.env`.** They were read after it.
+
+- **Piped text that is not UTF-8 reaches the model**, its bad bytes as U+FFFD. The whole text was dropped without a word.
+
+- **`--last` passes over a chat that was opened and left empty**, and refuses `--session-key` beside it.
+
+- **`--verify` reports a `--tools` entry the run would refuse**, an empty `-f -` with no prompt is an empty prompt, and a failure inside `--loop` is no longer shown as wrong usage.
+
 - **Nothing is drawn in the middle of an answer any more.** While a reply streams, a command's output, the line you send, "Queued. 1 ahead." and a subagent's lines are drawn above it, not between its paragraphs. A view that is scrolled up stands still when lines above it change or are dropped.
 
 - **An idle REPL computes no frames, and a window keeps a quarter of the memory.** The screen is redrawn when a line on it reads otherwise, not on every tick of the clock; a frame for a typed key takes a quarter of the work it did; and only the rows on screen are kept laid out (`docs/performance.md`).

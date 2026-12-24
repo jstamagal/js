@@ -8,7 +8,6 @@ dies with the turn when ^C cancels it.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import threading
 import time
@@ -21,7 +20,7 @@ from turn_driver import config, reply
 from js import cli, runtime
 from js.config import from_env
 from js.toolkit import ToolContext, shell
-from js.toolkit.core import Tool
+from js.toolkit.core import StopScope, Tool
 from js.toolkit.registry import ToolRegistry
 
 
@@ -106,15 +105,13 @@ def test_cancelling_a_turn_kills_the_running_shell_command(monkeypatch, tmp_path
     if late_register:
         # The cancel lands after the command started but before its call
         # registered it as killable: under load that gap is real.
-        registered = shell.blocking_command
+        registered = StopScope.stoppable
 
-        @contextlib.contextmanager
-        def late(context, command, process):
+        def late(self, stop, what=None):
             time.sleep(0.5)
-            with registered(context, command, process):
-                yield
+            return registered(self, stop, what)
 
-        monkeypatch.setattr(shell, "blocking_command", late)
+        monkeypatch.setattr(StopScope, "stoppable", late)
 
     async def model(**kwargs):
         return reply(("call_sleep", "run", f'{{"command": "{command}", "timeout": 60}}'))

@@ -216,7 +216,7 @@ any captured stderr.
 
 A failed C compilation, missing interpreter or compiler, timeout, or unknown
 subsystem also expands to nothing and emits a warning. Callers of
-`expand_prompt` can pass `on_error="raise"` to raise on expansion failures.
+`expand_prompt` can pass a `trace` list, which gets each directive's record.
 The default per-directive timeout is 300 seconds. Set `INLINE_CODE_TIMEOUT`
 or `JS_INLINE_CODE_TIMEOUT` to override it. `SHELL_OUTPUT_MAX` caps output.
 

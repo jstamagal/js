@@ -13,7 +13,7 @@ from ..capped_process import start_capped
 from .core import Tool, ToolContext, ToolResult, view
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
-from .shell import blocking_command, shell_environment
+from .shell import shell_environment
 
 _MAX_BYTES = 50 * 1024
 _MAX_LINES = 2000
@@ -72,17 +72,16 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
             if value:
                 env[key] = value
     context.invalidate_search_cache()
-    argv = jail.wrap([executable, "-c", command], context, cwd=context.cwd, env=env,
-                     extra_ro=(Path(executable),))
     try:
         process = start_capped(
-            argv, cwd=str(context.cwd), env=env, merge_stderr=True, cap=2 * (_MAX_BYTES + 5),
-            spill_prefix=context.tool_results_dir / f"pi-bash-{secrets.token_hex(8)}",
+            [executable, "-c", command], context, extra_ro=(Path(executable),),
+            cwd=str(context.cwd), env=env, merge_stderr=True, cap=2 * (_MAX_BYTES + 5),
+            spill_prefix=context.tool_results_dir / f"pi-bash-{secrets.token_hex(8)}", pipe_idle=0.1,
         )
     except OSError as exc:
         return ToolResult.text(str(exc), is_error=True)
-    with blocking_command(context, command, process):
-        result = process.wait(timeout, pipe_idle=0.1)
+    with context.stoppable(process.send_kill, (command, process)):
+        result = process.wait(timeout)
         timed_out = result is None
         if timed_out:
             result = process.kill()

@@ -110,8 +110,9 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 - **^C mid-stream**: `StreamSink.commit_partial` appends what streamed as an
   assistant record with `incomplete_reason: "cancelled"`.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
-  killed as threads, so `_interrupt_inflight` kills the shell command's process
-  tree, interrupts the kernel cell and stops `fs_search`, then waits for them.
+  killed as threads, so the cancel ends what each is blocked on
+  (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),
+  then waits for them.
   Finished results are recorded. The REPL then saves, marks `turn_interrupted`
   and gives calls that never ran orphan results
   (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded

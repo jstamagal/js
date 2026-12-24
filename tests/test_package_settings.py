@@ -311,12 +311,12 @@ def test_fetch_sends_the_configured_user_agent(monkeypatch, tmp_path):
         def __exit__(self, *exc):
             return False
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, _opened=None):
         seen["agent"] = req.get_header("User-agent")
         return Response()
 
     monkeypatch.setattr(fetch, "resolve_binary", lambda _name: None)
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(fetch, "urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path, user_agent="knob-agent/2")
 
     fetch.fetch("https://example.test/", context=context)

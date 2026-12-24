@@ -151,7 +151,7 @@ _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 def _load_yaml_manifest(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8-sig")
     try:
-        data = yaml.safe_load(text) if text.strip() else {}
+        data = policy.load_yaml(text) if text.strip() else {}
     except yaml.YAMLError as exc:
         raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN.format(path=path, exc=exc)) from exc
     if data is None:
@@ -189,7 +189,7 @@ def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str
         return None, text.rstrip()
     yaml_text, body = _frontmatter_source(path, text)
     try:
-        data = yaml.safe_load(yaml_text) if yaml_text.strip() else {}
+        data = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
         raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_FRONTMATTER_IN.format(path=path, exc=exc)) from exc
     if data is None:
@@ -197,10 +197,6 @@ def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str
     if not isinstance(data, dict):
         raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING.format(path=path))
     return data, body.rstrip()
-
-
-def _coerce_tool_selectors(path: Path, raw: Any) -> tuple[str, ...]:
-    return policy.parse_entries(raw, str(path))
 
 
 def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
@@ -261,8 +257,6 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
     if isinstance(raw, bool) or not isinstance(raw, int):
         raise ValueError(msgs.AGENT_MANIFEST_MAX_TOKENS_IN_MUST_BE_AN_INTEGER.format(path=path))
     return raw if raw > 0 else None
-
-
 
 
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
@@ -342,7 +336,7 @@ def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
         description=coerce_description(manifest_path, manifest.get("description")),
         kind=coerce_kind(manifest_path, manifest.get("kind")),
         subagents=coerce_subagents(manifest_path, manifest.get("subagents")),
-        tool_selectors=_coerce_tool_selectors(manifest_path, manifest.get("tools")),
+        tool_selectors=policy.parse_entries(manifest.get("tools"), str(manifest_path)),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),
         model=_coerce_model(manifest.get("model")),
@@ -494,6 +488,16 @@ def for_model(spec: PromptSpec, cfg) -> PromptSpec:
     return load_configured_prompt_spec(cfg, expand=False)
 
 
+def check_tools_option(cfg) -> None:
+    """Raise ValueError for a --tools entry that names no tool of the registry
+    the run's surface is selected from. An entry may also name an MCP server or
+    its tools, which the run loads through tool_discovery."""
+    registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
+    unmatched = current().unmatched_tools(registry.tools, getattr(cfg, "settings", None))
+    if unmatched:
+        raise ValueError(msgs.TOOLS_ENTRY_MATCHES_NOTHING.text(entry=unmatched[0]))
+
+
 def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
     options = current()
     if options.append_system_prompt:
@@ -506,13 +510,7 @@ def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
     # cycle fails the prompt load with one line instead of a later traceback.
     policy.expand(spec.tool_selectors, policy.load_tools_config(), f"agent {getattr(cfg, 'agent_id', '')!r}")
     if options.tools is not None:
-        # The registry the run's surface is selected from. An entry may also
-        # name an MCP server or its tools, which the run loads through
-        # tool_discovery.
-        registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
-        unmatched = options.unmatched_tools(registry.tools, getattr(cfg, "settings", None))
-        if unmatched:
-            raise ValueError(msgs.TOOLS_ENTRY_MATCHES_NOTHING.text(entry=unmatched[0]))
+        check_tools_option(cfg)
     if expand:
         spec = _expand_spec(spec, cfg)
     return spec
@@ -605,7 +603,6 @@ def _confinement(text: str, parts, cfg, environ: dict[str, str]) -> Confinement 
 
 
 def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
-                      variable_spans: dict[str, list[tuple[int, int]]] | None = None,
                       trace: list | None = None, parts=()) -> str:
     """Expand agent text with this session's built-ins and code policy.
     ``variables`` adds built-ins only this text sees, such as PROMPT.
@@ -634,13 +631,11 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         text,
         allow_code=allow_code,
         env=environ,
-        code_env=environ,
+        variables=session_variables(cfg) | (variables or {}) if "%%" in text else None,
         timeout_s=timeout_s,
         max_output_bytes=max_output_bytes,
-        variable_spans=variable_spans,
+        trace=trace,
         confinement=_confinement(text, parts, cfg, given),
-        **({"trace": trace} if trace is not None else {}),
-        **({"variables": session_variables(cfg) | (variables or {})} if "%%" in text else {}),
     )
 
 

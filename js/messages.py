@@ -763,6 +763,7 @@ CD_HIDDEN_IN_JAIL = Message("/cd: hidden in the jail, nothing to see there: {pat
 NO_JAIL = Message("There is no jail; /{verb} works under js -C DIR.")
 ADD_BAD = Message("/jail add: {error}")
 ADD_MISSING = Message("/jail add: no such path: {path}")
+ADD_HIDDEN = Message("/jail add: hidden in the jail (JAIL_HIDE), an add does not show it: {path}")
 ADD_DONE = Message(
     "{path} is visible in the jail, {access}, from the next tool call. A running kernel or "
     "terminal session sees it after a restart.")
@@ -1373,7 +1374,7 @@ JAIL_REFUSED = Message("{error}")
 LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
-LAST_WITH_SESSION = Message("--last and --session are mutually exclusive.")
+LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
