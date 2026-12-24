@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import cached_property
 from html import escape
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -55,31 +55,42 @@ class SkillMetadata:
     paths: tuple[str, ...] = ()
 
     def matches_path(self, relative: str) -> bool:
-        """Whether a path relative to the working directory matches ``paths``.
+        """Whether a path relative to the working directory, as
+        `os.path.relpath` gives it, matches ``paths``.
 
         A pattern without a ``/`` (a trailing one aside) matches a file or
         directory name at any depth, so ``*.rs`` matches ``src/main.rs``. A
         pattern with a ``/`` is anchored at the working directory; ``**`` spans directories. A pattern
         that names a directory matches everything under it.
         """
-        parts = PurePosixPath(relative).parts
-        if not parts or parts[0] in {"..", "/"}:
+        parts = relative.split("/")
+        if parts[0] in {"", ".", ".."}:
             return False
-        globs = self._globs
-        return any(_glob_match(parts, glob) for glob in (*globs.get(parts[0], ()), *globs.get("", ())))
+        names, name_globs, anchored = self._globs
+        return (not names.isdisjoint(parts)
+                or any(fnmatchcase(part, glob) for glob in name_globs for part in parts)
+                or any(_glob_match(parts, glob) for glob in (*anchored.get(parts[0], ()), *anchored.get("", ()))))
 
     @cached_property
-    def _globs(self) -> dict[str, list[tuple[str, ...]]]:
-        """The components of each pattern of ``paths``, by the first one when
-        it is a plain name, else under ""."""
-        globs: dict[str, list[tuple[str, ...]]] = {}
+    def _globs(self) -> tuple[frozenset[str], list[str], dict[str, list[tuple[str, ...]]]]:
+        """``paths`` taken apart: the plain names and the globs that match a
+        name at any depth, and the components of each anchored pattern by its
+        first one, "" when that is a glob."""
+        names: set[str] = set()
+        name_globs: list[str] = []
+        anchored: dict[str, list[tuple[str, ...]]] = {}
         for raw in self.paths:
-            anchored = "/" in raw.strip().rstrip("/")
             pattern = raw.strip().removeprefix("/").removesuffix("/**").rstrip("/")
-            if pattern:
-                glob = (*([] if anchored else ["**"]), *pattern.split("/"), "**")
-                globs.setdefault("" if _is_pattern(glob[0]) else glob[0], []).append(glob)
-        return globs
+            if not pattern:
+                continue
+            if "/" in raw.strip().rstrip("/"):
+                first = pattern.partition("/")[0]
+                anchored.setdefault("" if _is_glob(first) else first, []).append((*pattern.split("/"), "**"))
+            elif _is_glob(pattern):
+                name_globs.append(pattern)
+            else:
+                names.add(pattern)
+        return frozenset(names), name_globs, anchored
 
 
 @dataclass(frozen=True)
@@ -271,16 +282,16 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
     return f"{block}\n\n{request}" if request else block
 
 
-def _is_pattern(glob: str) -> bool:
+def _is_glob(glob: str) -> bool:
     return "*" in glob or "?" in glob or "[" in glob
 
 
 def _name_match(name: str, glob: str) -> bool:
     """`fnmatchcase`, without a regular expression for a plain name."""
-    return fnmatchcase(name, glob) if _is_pattern(glob) else name == glob
+    return fnmatchcase(name, glob) if _is_glob(glob) else name == glob
 
 
-def _glob_match(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+def _glob_match(parts: Sequence[str], pattern: tuple[str, ...]) -> bool:
     """Match path components against pattern components; ``**`` spans any number.
 
     A mismatch goes back to the last ``**`` alone, which takes one component
